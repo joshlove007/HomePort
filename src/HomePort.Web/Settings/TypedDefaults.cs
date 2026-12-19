@@ -6,10 +6,15 @@ using HomePort.Integrations.Pihole;
 using HomePort.Integrations.QBittorrent;
 using HomePort.Integrations.Seerr;
 using HomePort.Integrations.Deluge;
+using HomePort.Integrations.JDownloader;
 using HomePort.Integrations.Nzbget;
+using HomePort.Integrations.RTorrent;
 using HomePort.Integrations.Sabnzbd;
 using HomePort.Integrations.Transmission;
+using HomePort.Integrations.UTorrent;
 using HomePort.Integrations.HealthChecks;
+using HomePort.Integrations.Indexers;
+using HomePort.Integrations.OctoPrint;
 using HomePort.Integrations.Netdata;
 using HomePort.Integrations.Tautulli;
 using HomePort.Integrations.UniFi;
@@ -63,6 +68,9 @@ internal static class TypedDefaults
             [NzbgetSettings.Section] = Typed(new NzbgetSettings()),
             [TransmissionSettings.Section] = Typed(new TransmissionSettings()),
             [DelugeSettings.Section] = Typed(new DelugeSettings()),
+            [RTorrentSettings.Section] = Typed(new RTorrentSettings()),
+            [UTorrentSettings.Section] = Typed(new UTorrentSettings()),
+            [JDownloaderSettings.Section] = Typed(new JDownloaderSettings()),
             [TautulliSettings.Section] = Typed(new TautulliSettings()),
             [PiholeSettings.Section] = Typed(new PiholeSettings()),
             [AdGuardSettings.Section] = Typed(new AdGuardSettings()),
@@ -79,6 +87,9 @@ internal static class TypedDefaults
         sections[UptimeKumaSettings.Section] = Typed(new UptimeKumaSettings());
         sections[HealthChecksSettings.Section] = Typed(new HealthChecksSettings());
         sections[NetdataSettings.Section] = Typed(new NetdataSettings());
+        sections["homepage.jackett"] = Typed(new IndexerSettings());
+        sections["homepage.prowlarr"] = Typed(new IndexerSettings());
+        sections[OctoPrintSettings.Section] = Typed(new OctoPrintSettings());
         for (var slot = 1; slot <= NetdataChartSettings.Slots; slot++)
         {
             sections[NetdataChartSettings.SectionFor(slot)] = Typed(new NetdataChartSettings());

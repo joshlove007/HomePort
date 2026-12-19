@@ -280,6 +280,39 @@ public sealed class PortalNavigationTests : IClassFixture<HomePortFactory>
         Assert.Contains("<span class=\"hp-header-title\" data-hp-header-title>Title Tab</span>", html, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Launcher_gets_a_filter_past_twelve_apps_and_the_header_shows_the_open_apps_logo()
+    {
+        using var factory = new HomePortFactory();
+        await SeedAsync(factory, [.. Enumerable.Range(1, Web.Components.Portal.AppLauncher.FilterFrom).Select(i => NewTab($"Few {i:D2}", GroupLevels.Guest, order: i))]);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SettingsStore>()
+                .SaveAsync(PortalSettings.Section, new PortalSettings { NavigationStyle = PortalNavigation.Launcher }, Ct);
+        }
+
+        using var guest = factory.AnonymousClient();
+
+        var few = await guest.GetStringAsync(new Uri("/tab/Few%2003", UriKind.Relative), Ct);
+        await SeedAsync(factory, NewTab("Few 13", GroupLevels.Guest, order: 13));
+        var many = await guest.GetStringAsync(new Uri("/tab/Few%2003", UriKind.Relative), Ct);
+
+        Assert.DoesNotContain("data-hp-launcher-filter", few, StringComparison.Ordinal);
+        Assert.Contains("<label for=\"hp-launcher-filter\" class=\"hp-visually-hidden\">Filter apps</label>", many, StringComparison.Ordinal);
+        Assert.Contains("<input id=\"hp-launcher-filter\" type=\"search\" placeholder=\"Filter apps\"", many, StringComparison.Ordinal);
+        Assert.Matches("data-hp-header-icon aria-hidden=\"true\"><span class=\"hp-icon-tile\"><img class=\"hp-icon\"[^>]*></span></span>\\s*<span class=\"hp-header-title\" data-hp-header-title>Few 03</span>", few);
+    }
+
+    [Fact]
+    public async Task Pages_without_an_open_tab_leave_the_header_logo_slot_empty()
+    {
+        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync("icon-account", GroupLevels.User));
+
+        var html = await user.GetStringAsync(new Uri("/account", UriKind.Relative), Ct);
+
+        Assert.Contains("<span class=\"hp-header-app-icon\" data-hp-header-icon aria-hidden=\"true\"></span>", html, StringComparison.Ordinal);
+    }
+
     private static string Between(string html, string start, string end)
     {
         var from = html.IndexOf(start, StringComparison.Ordinal);
@@ -287,11 +320,11 @@ public sealed class PortalNavigationTests : IClassFixture<HomePortFactory>
         return html[from..html.IndexOf(end, from, StringComparison.Ordinal)];
     }
 
-    // The launcher panel: it holds sections and lists, never another div.
+    // The launcher's tiles: everything from the panel's start to the line under the last group.
     private static string Launcher(string html)
     {
         var start = html.IndexOf("id=\"hp-launcher\"", StringComparison.Ordinal);
         Assert.True(start >= 0, "No launcher on the page");
-        return html[start..html.IndexOf("</div>", start, StringComparison.Ordinal)];
+        return html[start..html.IndexOf("data-hp-launcher-empty", start, StringComparison.Ordinal)];
     }
 }

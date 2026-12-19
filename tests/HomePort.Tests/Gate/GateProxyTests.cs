@@ -4,6 +4,7 @@ using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
+using HomePort.Web.Tabs;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -554,6 +555,30 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         Assert.Equal(200, health.Status(fixture.Apps["sonarr.example.com"])?.StatusCode);
         Assert.False(health.Status(fixture.Apps["down.example.com"])?.Up);
         Assert.Null(health.Status(fixture.Apps["off.example.com"]));
+    }
+
+    [Fact]
+    public async Task Tabs_on_gated_hosts_answer_from_the_gates_health_check()
+    {
+        Tab[] tabs =
+        [
+            new() { Name = "Gated up", Url = "https://sonarr.example.com/", Type = TabType.Iframe, Enabled = true, GroupId = GroupLevels.User },
+            new() { Name = "Gated down", Url = "https://down.example.com/", Type = TabType.Iframe, Enabled = true, GroupId = GroupLevels.User },
+        ];
+        await Factory.UpdateAsync(async db =>
+        {
+            db.Tabs.AddRange(tabs);
+            await db.SaveChangesAsync(Cancel);
+        });
+        await Factory.Services.GetRequiredService<GateHealth>().CheckAllAsync(Cancel);
+        using var client = await Factory.SignedInClientAsync(await Factory.AddUserAsync("gate-reach", GroupLevels.User));
+
+        // Neither host resolves here, so "up" can only come from the gate's own check of its backend.
+        var up = await client.GetStringAsync(new Uri(TabsEndpoints.ReachablePath(tabs[0].Id), UriKind.Relative), Cancel);
+        var down = await client.GetStringAsync(new Uri(TabsEndpoints.ReachablePath(tabs[1].Id), UriKind.Relative), Cancel);
+
+        Assert.Equal("{\"up\":true}", up);
+        Assert.Equal("{\"up\":false}", down);
     }
 
     private async Task<(string Code, string State)> NewCodeAsync(string session)

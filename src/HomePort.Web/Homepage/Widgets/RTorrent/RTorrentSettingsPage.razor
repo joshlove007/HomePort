@@ -1,0 +1,10 @@
+@page "/admin/homepage/rtorrent"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("rTorrent", Icon = Icons.Material.Filled.Download, Group = "Homepage", EditsRefresh = true, Order = 54)]
+@using HomePort.Web.Homepage.Widgets.Downloaders
+
+<PageTitle>rTorrent · Homepage · Admin · HomePort</PageTitle>
+
+<DownloaderSettingsForm App="RTorrentWidget.App" />

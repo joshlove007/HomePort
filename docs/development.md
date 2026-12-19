@@ -139,6 +139,7 @@ into words; pass the `Group` rows the page read (any order):
 | `GroupLabels.Describe(id, groups)` | `Users`, `Guests`, `Family` | the people in one group |
 | `GroupLabels.AndAbove(level, groups)` | `Admins only`, `Users and above`, `Anyone signed in`, `Everyone` | a single "level N" threshold (widgets, OIDC defaults) |
 | `GroupLabels.DescribeRange(groupId, groupIdMax, groups)` | `Users and above`, `Super Users to Users`, `Guests only`, `Nobody` | a tab's two columns |
+| `GroupLabels.DescribeTab(groupId, groupIdMax, addToAdmin, groups)` | `Guests only, plus Admins and Co-Admins` | a tab, counting "always show to admins and co-admins" |
 | `GroupLabels.Choices(groups)` | `(id, label)` per group but Guest "and above", then 998 and 999 | a "Who can see it" select |
 
 Only role words are made plural (`User` → `Users`, `Co-Admin` → `Co-Admins`); a custom name like `Family` or `Staff` is
@@ -309,6 +310,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   do with `css/admin-access.css`).
 - Times on admin pages: wrap the page in `<BrowserZone>` and show each time with `<LocalTime Value="..." />` ("3 hours
   ago", the full date and time in the viewer's own time zone on hover and focus; UTC until the browser has answered).
+  "Yesterday" and "3 days ago" count calendar days in that zone, and the words move on once a minute while the page is
+  live (one timer per `BrowserZone`).
 - **Add a section to the account area the same way**: `@attribute [AccountLink("Sessions", "Where you're signed in",
   Order = 20, Icon = Icons.Material.Outlined.Devices)]` on a `Components/Portal/` page, and wrap the page in
   `<AccountShell Section="/account/sessions" Title="Sessions">`. The shell draws the section menu (left on wide screens,
@@ -362,6 +365,18 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   the default: the header's menu button hides and shows it; or `launcher`: no sidebar, content full width) is
   the default, set on *Admin > Portal > Menu*; signed-in people can pick their own on `/account/preferences`, stored in their own
   section `portal.user.<id>` (`UserPortalSettings`). `PortalNavigation.Resolve` decides; guests get the default.
+  The launcher on wide screens is a 472px popover, four tiles to a row, `max-height: min(70vh, 640px)`; its tiles
+  scroll in `.hp-launcher-body`, which shades an edge with more tiles beyond it (CSS only, `--hp-scroll-shadow`). Names
+  wrap to two lines. With more than 12 tabs (`AppLauncher.FilterFrom`) a "Filter apps" field sits at the top: it takes
+  focus on opening on wide screens (on phones the current tile does, so no keyboard pops up), matches tab and category
+  names, Enter opens the first match, Down moves to the tiles, Up from the top row and typing on a tile go back to it.
+  On phones the launcher is a full-width sheet under the header. In launcher navigation the desktop header shows the
+  open tab's logo and name after the brand (`HeaderModel.TitleIcon`/`Title`; `header.js` copies the logo from the
+  tab's menu link on `hp:tabshown`), since no sidebar shows where you are. Every tab is in the launcher; Organizr's
+  `splash` flag is kept for the compat routes and the importer but nothing reads it, and the tab editor doesn't offer it.
+- **Skip to content.** `PortalLayout` starts with a `.hp-skip-link` ("Skip to content", out of sight until focused),
+  the first thing Tab reaches; it moves focus to `<main id="hp-main" tabindex="-1">` (`portal.js` does it without a
+  `#fragment`, which would read as a tab name). Nothing takes focus on page load.
 - Admin lists (`wwwroot/css/admin-lists.css`, loaded by AdminLayout; Tabs, Categories and Groups use it, and any
   admin list can): `.hp-page-head` + `.hp-page-intro`, a `.hp-list-toolbar` with a search box, then `.hp-list` of
   48px `.hp-list-row`s laid out by a `--hp-list-grid` the page sets (`.hp-tab-list` and friends), sticky
@@ -461,21 +476,45 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   on the pane: `pending` (the app stays hidden under `--hp-bg`, so dark mode never flashes white; `visibility: hidden` while covered, so Tab and screen readers skip it; only under `.hp-scripted`, which `js/portal-start.js` sets), `loading` after
   300ms (logo, "Opening <app>…", a 2px bar), `loaded`, or `failed` with `data-reason`. `js/portal-start.js` runs before
   the markup so an app that loads before `portal.js` still counts. The failure panel offers Open in a new window, Try
-  again, Edit tab (Co-Admin and up) and, after a timeout, Show the page anyway. A browser can't see into another
-  site's frame (an app refusing to be framed fires `load` like any other), so the detectable reasons are: `timeout`
-  (no `load` in 8 seconds), `insecure` (http:// app in an https:// portal, except loopback hosts browsers trust:
+  again, Edit tab (Co-Admin and up) and, after a timeout or when the app isn't answering, Show the page anyway. A
+  browser can't see into another site's frame (an app refusing to be framed, and Chromium's own error page for an app
+  that is down, fire `load` like any other), so the detectable reasons are: `timeout`
+  (no `load` in 8 seconds), `down` (the server says the app isn't answering, below), `insecure` (http:// app in an https:// portal, except loopback hosts browsers trust:
   `localhost`, `*.localhost`, 127.0.0.0/8 and `[::1]`), `blocked` (a same-origin
-  frame left at `about:blank`, or the server hint below). For the rest, the header shows Reload and Open in a new
-  window while an iframe tab is open (`HeaderModel.ShowTabActions`/`FrameUrl`, `hp:tabshown` carries `url`).
+  frame left at `about:blank`, or the server hint below). Elements in the panel carry `data-hp-reason` with the
+  space-separated reasons they belong to; `portal.js` hides the rest. For the rest, the header shows Reload and Open in a new
+  window while an iframe tab is open (`HeaderModel.ShowTabActions`/`FrameUrl`, `hp:tabshown` carries `url`). The
+  iframe has the page colour behind it and the portal's `color-scheme` (light or dark, from the theme), so a page that
+  offers both, the browser's error page among them, matches the portal.
+- **Is the app answering?** Iframe panes carry `data-tab-id`. After the first `load` of another site's page (the app
+  stays covered while it asks, for 1.5 seconds at most), when a tab times out, and when a page arrives after the
+  timeout (the timeout card stays until the answer), `portal.js` asks
+  `GET /api/tabs/{id}/reachable` (`Tabs/TabReachability.cs`) and shows the `down` card on `{"up": false}`; any other
+  answer, an error or a 429 changes nothing. Try again and the header's reload add `?fresh=1` (ignored for guests).
+  The server only ever checks the tab's stored address, and only an absolute http(s) one without URL variables:
+  `{domain}` is the request's Host and the others are the caller's own values, so a tab using any of them, or a
+  relative or protocol-relative address, is never contacted and reads as up. Only for an enabled
+  iframe tab the caller can see (404 otherwise, guests included for guest tabs). One HEAD, then a GET when HEAD gets
+  405/501 or a hang-up, or when a proxy answers 502/503/504; 3 seconds in all; the frame check's handler (no cookies or
+  proxy, no redirects followed, never loopback, link-local, multicast or cloud metadata addresses). Any answer is up
+  except 502, 503 and 504 after the GET; a timeout, refusal or unknown name is down; an address it won't contact or a
+  certificate it doesn't trust can't be judged and reads as up. A tab whose host is on the built-in gate uses the
+  gate's own health check (`GateHealth`, once a minute) and contacts nothing. Answers are kept 30 seconds per tab,
+  shared by everyone, and a tab is probed at most once every 5 seconds whoever asks (`fresh` included). Each caller (a
+  user by id, a guest by address, IPv6 by its /64) may start 20 checks a minute; the counts start afresh each minute
+  and hold at most 4096 callers (newcomers past that get 429 until the next minute). The answer is only
+  `{"up": true|false}`, never a status code, body or timing, and nothing is audited.
 - **Server hint.** The tab editor's frame check remembers saved tabs that refuse framing (`Tabs/TabFrameHints.cs`,
   above); `Home.razor` renders `data-frame-hint="blocked"` on that tab's `section.hp-pane` and no iframe `src`, and
   `portal.js` shows the failure panel straight away instead of loading the app (Try again still loads it). The
   panel's Edit tab link is `/admin/tabs?edit=<tab id>` (`FramePaneStatus.EditHref`), which opens that tab's editor.
-- **Quick switcher.** Ctrl+K / Cmd+K or the header's Search pill (wide screens; a round search button between 701 and
-  900px) opens `Components/Portal/QuickSwitcher.razor` (`js/palette.js`): every tab the caller can see and, for
+- **Quick switcher.** Ctrl+K / Cmd+K or the header's Search pill (wide screens; a 40px round search button, labelled
+  "Search", at 900px and below) opens `Components/Portal/QuickSwitcher.razor` (`js/palette.js`); at 700px and below it
+  fills the screen, the search box at the top with Cancel beside it (in place of the round close button), results
+  below. It lists every tab the caller can see and, for
   Co-Admin and up, the admin pages from `AdminNav` (`QuickSwitcherEntries.For`). No single-key shortcut such as `/`
   (WCAG 2.1.4). Rows are links; tab rows carry `data-hp-tab`, so Enter opens them the way the sidebar does. Tab moves
-  between the search box and the Close button (`data-hp-palette-close`); keys are ignored while an IME is composing.
+  between the search box and whichever close button shows (`data-hp-palette-close`); keys are ignored while an IME is composing.
   Closing puts focus back on what opened it, or on the Apps button or account menu when it was opened from inside
   those; after a tab is picked, on the open tab's link or a header button if the opener is gone. Portal pages only
   for now; the admin layout could render the same markup.
@@ -492,6 +531,17 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Scrollbars.** The sidebar, launcher and quick switcher share thin overlay-style scrollbars (`app.css`): 8px with a
   kept gutter (`scrollbar-gutter: stable`, no shift when scrolling starts), a rounded thumb in the text colour at low
   opacity, no track or arrows; `scrollbar-width`/`scrollbar-color` for Firefox only.
+- **Same-window tabs (experimental).** `Tab.SameWindow` only counts for new-window tabs (`MenuTab.SameWindow`):
+  `TabLink` renders a plain link (no `target`, `rel="noopener noreferrer"`, no new-window arrow) and the quick switcher
+  opens it in place. The tab editor's "Opens" choice is `Components/Admin/TabDisplaySelect.razor`, which also says
+  whether the address's host is a gated app with the HomePort button on (`GateConfig.Routes`, `GateRoute.InjectBar`).
+  Organizr-compatible rows (`CompatRows.Tab`) never show `SameWindow`.
+- **HomePort button (experimental, docs/gate.md).** `Gate/Proxy/BarInjection.cs` holds the gate's request and
+  response transforms (registered last in `GateTransforms.Apply`, because writing the body sends the headers; any
+  transform that changes headers must run before it) and `ScriptAllowed`, the CSP check. `Gate/Proxy/BarScript.cs`
+  serves `/.homeport/bar.js` from `UseGate`; the script itself is `Gate/Proxy/bar.js`, embedded as the `GateBar.js`
+  resource, with `__HOMEPORT_BAR_CONFIG__` replaced by JSON (`{"portal": ..., "app": ...}`). Keep it to DOM calls and
+  CSSOM (no `innerHTML`, no inline `style` attributes, no requests), so strict CSP and Trusted Types pages run it.
 
 ### Iframe security
 
@@ -562,7 +612,7 @@ exactly) so moving between the portal and admin feels like one app.
 | --- | --- |
 | Height | 64px (`--hp-header-height`; MudBlazor `AppbarHeight`). |
 | Colours | Light: `--hp-surface` (#ffffff) background, `--hp-text` (#0f172a) text, 1px `--hp-border` (#e2e8f0) bottom divider. Dark: #0b1220 background, #e2e8f0 text, 1px #1e293b divider. Tokens `--hp-header-bg`, `--hp-header-text`, `--hp-header-border`. |
-| Order | `[menu (hamburger), sidebar navigation only] [apps 9-dot, launcher navigation only; never in the admin] [logo 32px + "HomePort" (+ open tab name on narrow screens)] [spacer] [reload + open in new window, while an iframe tab is open; reload on wide screens only] [Search pill, wide screens, when the page has a quick switcher] [admin gear, Co-Admin and up] [avatar menu]`. Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. |
+| Order | `[menu (hamburger), sidebar navigation only] [apps 9-dot, launcher navigation only; never in the admin] [logo 32px + "HomePort" (+ open tab name on narrow screens; open tab logo and name after a divider on wide screens in launcher navigation)] [spacer] [reload + open in new window, while an iframe tab is open; reload on wide screens only] [Search pill on wide screens, a 40px round Search button at 900px and below, when the page has a quick switcher] [admin gear, Co-Admin and up] [avatar menu]`. Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. Portal pages put a "Skip to content" link before the header. |
 | Brand | `a.hp-brand` to `/`: `homeport-logo.svg` at 32x32, then `span.hp-brand-name` "HomePort" (Inter 700, 1.25rem), optional `span.hp-brand-tag` (e.g. "Admin"). |
 | Icon buttons | `.hp-icon-button`: 40px circle, Material icon at 24px (`currentColor`), hover and open state `--hp-hover`, focus ring 2px `--hp-focus`, `aria-label` and `title` on each. |
 | Account menu | `details.hp-usermenu[data-hp-popup]`, avatar 32px; panel `.hp-usermenu-panel` (240px, radius 12px, `--hp-shadow`): name, Account, Admin, speed test, Theme, Sign out. |
@@ -588,7 +638,7 @@ own `-bg` in its theme, so status *text* can use them directly; a test (`Homepag
 | `--hp-ok` / `--hp-ok-bg` | up, done, available | #15803d / #f0fdf4 | #4ade80 / #0f2a1f |
 | `--hp-warn` / `--hp-warn-bg` | temporary trouble, needs a look (a widget that can't reach its app, a queue warning) | #b45309 / #fffbeb | #fbbf24 / #2e2410 |
 | `--hp-error` / `--hp-error-bg` | failed, down, blocking (someone has to act) | #b91c1c / #fef2f2 | #fca5a5 / #3b1a20 |
-| `--hp-info` / `--hp-info-bg` | neutral notes and chips ("Only admins see this") | #1d4ed8 / #eff6ff | #93c5fd / #13254a |
+| `--hp-info` / `--hp-info-bg` | neutral notes and chips (the homepage's "needs setup" strip) | #1d4ed8 / #eff6ff | #93c5fd / #13254a |
 
 - Use them for status text, dots, borders and bars instead of hard-coded colours (no `#dc2626`, no brand teal for
   "available": `--hp-teal` is 3.7:1 on white). On a status-coloured fill (a dot with a symbol in it) write the symbol
@@ -736,20 +786,33 @@ How it fits together:
 - **Which cards show.** Each widget has one `HomepageItems` row (its first by order, then id) with `Enabled`, `Order`
   and `RequiredGroupId`, edited on *Admin > Portal > Homepage* (or at the top of the widget's settings page). A card is shown when its row is enabled, the caller's
   group id is at most `RequiredGroupId` (998 any signed-in user, 999 everyone) and `MissingSettingAsync` returns null.
-  Cards are in ascending `Order`, ties by id. Co-Admins and up also get a dashed **ghost card** where a widget is
-  switched on but `MissingSettingAsync` says it can't show: "<Title> isn't set up yet" with *Set it up*, or, when the
-  missing setting is a plugin switch (`<NAME>-enabled`, as Bookmarks' `BOOKMARK-enabled`), "The <Title> plugin is
-  switched off" with *Turn on the plugin*; both link to `SettingsPage` (or `/admin/homepage`). Ghost cards load no data
-  and nobody else ever sees them.
+  Cards are in ascending `Order`, ties by id. Widgets that are switched on but can't show (`MissingSettingAsync` says
+  so) get no card at all: Co-Admins and up see one compact **"needs setup" strip** above the cards instead, "2 widgets
+  need setup: Plex, Bookmarks" with each name linking to its `SettingsPage` (or `/admin/homepage`; the reason, "<Title>
+  isn't set up yet." or, for a plugin switch such as Bookmarks' `BOOKMARK-enabled`, "The <Title> plugin is switched
+  off.", is its tooltip), then *Homepage settings* and a close button. The strip is rendered `hidden` with the
+  widget types (`data-hp-setup`, sorted) and a per-account key (`data-hp-store`, a hash, not the id); homepage.js shows
+  it unless that person closed it while it named the same widgets (local storage
+  `homeport.homepage.setup.<key>`), so it comes back as soon as the list changes. It loads no data and nobody else
+  ever sees it.
 - **Card chrome** (`Components/Portal/HomepageView.razor`, `wwwroot/css/homepage.css`, `wwwroot/js/homepage.js`).
   Every card is `article.hp-widget` with a header row: the app logo on a 24px tile, the name (a custom title the
   widget shows in a `.hp-widget-title` element is copied in, and that element is hidden), a status dot (`loading`,
-  `ok`, `warn`, `error`, with an `aria-label`), "Updated 2m ago" (refreshed every 30 s, the absolute local time as its
-  tooltip) and a refresh button. Until the first load the body is replaced by skeleton lines (a shimmer, off under
-  `prefers-reduced-motion`). When a load fails, an amber panel says what happened in plain words picked from the
-  status code alone (never text from the response) with *Retry* and, for Co-Admins and up, *Fix in settings*: 5xx,
+  `ok`, `warn`, `error`, with an `aria-label`), "Updated 2m ago" (refreshed every 30 s; it takes focus, and the exact
+  local time shows as a tooltip on hover and focus, stays while the pointer is on it, Escape hides it, and it is read out with the text) and a refresh button. Card icon buttons
+  (`.hp-widget-icon-button`: refresh, show details, the strip's close) are 32px round hit areas with a 20px icon and
+  a focus ring inside them. Until the first load the body is replaced by skeleton lines (a shimmer, off under
+  `prefers-reduced-motion`); the skeleton never comes back: a card refreshing over data or over a problem keeps
+  showing it, and its refresh icon spins while the card or any region inside it is loading (`aria-busy`; under reduced motion it only changes colour). When a load
+  fails, an amber panel says what happened in plain words picked from the status code alone (never text from the
+  response) with *Retry* and, for Co-Admins and up, *Fix in settings*: 5xx,
   timeouts and network errors are `warn` (amber, earlier data stays visible below, retried after 5 s and then twice as long each time up to 5 minutes, even on a card that loads once); 401, 403, 409 and
-  422 need someone to act, so they're `error` (red) and wait for Retry. The page header (`PageHeader` widget) greets
+  422 need someone to act, so they're `error` (red) and wait for Retry. When nothing in a card worked, nothing is
+  `error`, and every failing region has failed `warn` three times in a row (automatic retries and Retry both count),
+  the card **collapses** (`data-hp-collapsed`) to a 56px row: logo, name, "not answering since 14:02" (the first
+  failure of the run, in the browser's time) under it, *Retry*, and a toggle (`data-hp-expand`, `aria-expanded`) that
+  shows the whole card again (`data-hp-expanded`). It keeps retrying and opens up by itself once anything works;
+  keyboard focus on a part that disappears moves to the card's refresh or Retry. The page header (`PageHeader` widget) greets
   "Good morning/afternoon/evening, <name>" with today's date from the browser's clock. The grid is columns of at least
   320px, 16px apart, at most 1600px wide, filled in the configured order (no dense backfilling, so a narrow card never
   jumps ahead of a wide one and Tab order matches what you see); a card body taller than 36rem scrolls. A card with its own `data-hp-src`

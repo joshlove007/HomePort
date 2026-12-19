@@ -1,4 +1,4 @@
-/* Download client cards (SABnzbd, NZBGet, Transmission, Deluge): Homepage/Widgets/Downloaders/DownloaderCard.razor.
+/* Download client cards (SABnzbd, NZBGet, torrent clients, JDownloader): Homepage/Widgets/Downloaders/DownloaderCard.razor.
    The same look as the qBittorrent card. */
 .hp-dl [hidden] { display: none !important; }
 .hp-dl .hp-dl-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem 1rem; }

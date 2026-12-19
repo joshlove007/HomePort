@@ -1,0 +1,23 @@
+@* Admin > Gate > app: the experimental HomePort button (Gate/Proxy/BarInjection.cs, docs/gate.md). *@
+@inject HomePort.Web.Hosting.HomePortOptions Options
+
+<div class="my-2">
+    <MudSwitch T="bool" Value="Value" ValueChanged="ValueChanged" Label="Show the HomePort button (experimental)" />
+    <MudText Typo="Typo.body2" Class="mud-text-secondary ms-1">
+        Adds a small "HomePort" button to every page of this app when it's opened in a window of its own.
+    </MudText>
+    <MudAlert Severity="@(Value ? Severity.Warning : Severity.Normal)" Dense="true" Class="mt-2">
+        The button runs inside the app's pages. A misbehaving app can hide it or change where it points, so it's only a
+        shortcut: HomePort's sign-in page is always at @Portal. Turn it off if the app misbehaves.
+    </MudAlert>
+</div>
+
+@code {
+    [Parameter]
+    public bool Value { get; set; }
+
+    [Parameter]
+    public EventCallback<bool> ValueChanged { get; set; }
+
+    private string Portal => string.IsNullOrWhiteSpace(Options.PublicUrl) ? "HomePort's public address" : Options.PublicUrl.TrimEnd('/');
+}

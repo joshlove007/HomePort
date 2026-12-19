@@ -16,16 +16,19 @@ using HomePort.Web.Homepage.Widgets.Deluge;
 using HomePort.Web.Homepage.Widgets.Downloaders;
 using HomePort.Web.Homepage.Widgets.Emby;
 using HomePort.Web.Homepage.Widgets.HealthChecks;
+using HomePort.Web.Homepage.Widgets.JDownloader;
 using HomePort.Web.Homepage.Widgets.MediaServer;
 using HomePort.Web.Homepage.Widgets.Nzbget;
 using HomePort.Web.Homepage.Widgets.Ombi;
 using HomePort.Web.Homepage.Widgets.Pihole;
 using HomePort.Web.Homepage.Widgets.QBittorrent;
+using HomePort.Web.Homepage.Widgets.RTorrent;
 using HomePort.Web.Homepage.Widgets.Sabnzbd;
 using HomePort.Web.Homepage.Widgets.Tautulli;
 using HomePort.Web.Homepage.Widgets.Transmission;
 using HomePort.Web.Homepage.Widgets.Unifi;
 using HomePort.Web.Homepage.Widgets.UptimeKuma;
+using HomePort.Web.Homepage.Widgets.UTorrent;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -80,6 +83,9 @@ public sealed class SecretMaskTests : IDisposable
         "nzbget" => Downloader(NzbgetWidget.App),
         "transmission" => Downloader(TransmissionWidget.App),
         "deluge" => Downloader(DelugeWidget.App),
+        "rtorrent" => Downloader(RTorrentWidget.App),
+        "utorrent" => Downloader(UTorrentWidget.App),
+        "jdownloader" => Downloader(JDownloaderWidget.App),
         "emby" => (EmbySettings.Section, EmbySettings.ApiKeySecret,
             (s, admin, secret) => MediaServerAdmin.SaveAsync(s, admin, EmbyWidget.App, new EmbySettings { Url = NewUrl }, secret, Cancel)),
         _ => throw new ArgumentOutOfRangeException(nameof(type)),
@@ -98,7 +104,7 @@ public sealed class SecretMaskTests : IDisposable
     public static TheoryData<string> Widgets =>
     [
         "qbittorrent", "unifi", "uptimekuma", "healthchecks", "tautulli", "sonarr", "radarr", "lidarr", "ombi", "adguard", "pihole",
-        "sabnzbd", "nzbget", "transmission", "deluge", "emby",
+        "sabnzbd", "nzbget", "transmission", "deluge", "rtorrent", "utorrent", "jdownloader", "emby",
     ];
 
     [Theory]

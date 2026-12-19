@@ -1,3 +1,4 @@
+using System.Globalization;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Hosting;
@@ -11,6 +12,12 @@ internal static class TabsEndpoints
     /// (<see cref="FrameCheck"/>)? Co-admins and up; under <c>/api</c> so a missing session is a 401, not a redirect.
     /// </summary>
     public const string FrameCheckPath = "/api/tabs/frame-check";
+
+    /// <summary>
+    /// <c>GET /api/tabs/{id}/reachable</c> (<c>?fresh=1</c> skips the kept answer): <c>{"up": true|false}</c> for an iframe
+    /// tab the caller can see (<see cref="TabReachability"/>), 404 for any other id, 429 past the caller's limit.
+    /// </summary>
+    public static string ReachablePath(int tabId) => $"/api/tabs/{tabId.ToString(CultureInfo.InvariantCulture)}/reachable";
 
     /// <summary>
     /// Serves uploaded tab and category icons from <c>&lt;DataPath&gt;/images/tabs</c> (to everyone, like the menu) and
@@ -44,6 +51,36 @@ internal static class TabsEndpoints
                 return Results.Ok(new { verdict = result.Verdict.ToString().ToLowerInvariant(), message = result.Message, suggestNewWindow = result.SuggestNewWindow });
             })
             .RequireGroup(GroupLevels.CoAdmin);
+
+        // Anyone who can see the tab, guests included; only its own address is ever contacted. A GET another site can
+        // trigger but not read, and the limit and the kept answers keep that cheap.
+        app.MapGet("/api/tabs/{id:int}/reachable", async (int id, string? fresh, HttpContext http, TabReachability reachability) =>
+            {
+                var menu = await PortalMenu.GetAsync(http);
+                if (menu.PortalTabs.FirstOrDefault(tab => tab.Tab.Id == id && tab.Kind == TabKind.Iframe) is not { } tab)
+                {
+                    return Results.NotFound();
+                }
+
+                http.Response.Headers.CacheControl = "no-store";
+
+                // Only the address as stored decides what is contacted: one with variables ({domain} is the request's
+                // Host, the others the caller's own values), a relative or a protocol-relative one would let the caller
+                // pick the host, port or scheme, so those aren't checked. Relative ones are HomePort's own pages, which
+                // portal.js can look into anyway.
+                var stored = (string.IsNullOrWhiteSpace(tab.Tab.Url) ? tab.Tab.LocalUrl : tab.Tab.Url)?.Trim();
+                if (stored is null || stored.Contains('{', StringComparison.Ordinal) || !FrameCheck.IsCheckableUrl(stored, out var target))
+                {
+                    return Results.Ok(new { up = true });
+                }
+
+                // Guests can't skip the kept answer: Try again is for people with an account to count against.
+                var signedIn = menu.Caller.Id is not null;
+                var caller = TabReachability.CallerKey(menu.Caller.Id, http.Connection.RemoteIpAddress);
+                return await reachability.IsUpAsync(id, target, caller, signedIn && fresh == "1", http.RequestAborted) is { } up
+                    ? Results.Ok(new { up })
+                    : Results.Json(new { message = FrameCheckGate.LimitMessage }, statusCode: StatusCodes.Status429TooManyRequests);
+            });
     }
 
     internal sealed record FrameCheckRequest(string? Url, int? TabId = null);

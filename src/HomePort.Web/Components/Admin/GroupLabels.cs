@@ -92,6 +92,32 @@ public static class GroupLabels
     }
 
     /// <summary>
+    /// Who sees a tab: <see cref="DescribeRange"/>, plus the admins and co-admins a tab marked "always show to admins"
+    /// (<paramref name="addToAdmin"/>) reaches outside its range: "Guests only, plus Admins and Co-Admins".
+    /// </summary>
+    public static string DescribeTab(int groupId, int groupIdMax, bool addToAdmin, IReadOnlyList<Group> groups)
+    {
+        var range = DescribeRange(groupId, groupIdMax, groups);
+        if (!addToAdmin)
+        {
+            return range;
+        }
+
+        var extra = groups
+            .Where(g => g.Id <= GroupLevels.CoAdmin && !(groupIdMax <= g.Id && g.Id <= groupId))
+            .OrderBy(g => g.Id)
+            .Select(g => Plural(g.Name))
+            .ToList();
+        if (extra.Count == 0)
+        {
+            return range;
+        }
+
+        var who = string.Join(" and ", extra);
+        return range == Nobody ? who : $"{range}, plus {who}";
+    }
+
+    /// <summary>
     /// The "who can see it" choices for a single threshold, most privileged first: each group but Guest "and above",
     /// then "Anyone signed in" (998) and "Everyone" (999).
     /// </summary>

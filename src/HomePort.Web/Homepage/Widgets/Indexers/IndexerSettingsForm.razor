@@ -1,0 +1,153 @@
+@* The settings page of an indexer search widget (Jackett, Prowlarr); each widget's <Name>SettingsPage.razor is the route
+   and puts this on it. The rules are in IndexerAdmin: everything here is an admin's. *@
+@inherits AdminPage
+@using HomePort.Integrations
+@using HomePort.Integrations.Indexers
+@using HomePort.Web.Admin
+
+<div class="hp-page-header">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">@App.Title</MudText>
+        <MudText Class="mud-text-secondary">
+            A search over @App.Title's indexers on the homepage. HomePort talks to @App.Title from the server, so the API key never
+            reaches anyone's browser. Switch the card on, and choose who sees it and how often it refreshes, at the top of this page.
+        </MudText>
+    </div>
+</div>
+
+@if (_form is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    @if (!_isAdmin)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">@IndexerAdmin.AdminsOnly</MudAlert>
+    }
+    <MudPaper Outlined="true" Class="pa-4 mb-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+        <MudTextField T="string" @bind-Value="_form.Settings.Url" Label="URL" Placeholder="@App.UrlExample" Class="mt-2" Disabled="!_isAdmin"
+                      MaxLength="IndexerAdmin.MaxUrlLength" HelperText="@($"The address HomePort's server uses to reach {App.Title}.")" />
+        <MudTextField T="string" @bind-Value="_form.ApiKey" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
+                      autocomplete="new-password" MaxLength="IndexerAdmin.MaxApiKeyLength"
+                      HelperText="@($"From {App.Title}'s settings. Write-only: leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check.")" />
+        <MudSwitch T="bool" @bind-Value="_form.Settings.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
+        <MudSwitch T="bool" @bind-Value="_form.Settings.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
+                   Label="Check the HTTPS certificate against the custom CA uploaded under Widgets" />
+        @if (SkipsCertificateCheck)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
+                The certificate check is off for this URL, so anyone who can get between HomePort and @App.Title could read the API key.
+                Use a host name with a trusted certificate, or your uploaded CA, to have it checked.
+            </MudAlert>
+        }
+        <div class="mt-4">
+            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="@(_busy || !_isAdmin)">Test connection</MudButton>
+        </div>
+        @if (_test is { } test)
+        {
+            <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@test.Message</MudAlert>
+        }
+    </MudPaper>
+
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2">Search results</MudText>
+        <MudSwitch T="bool" @bind-Value="_form.Settings.BlackholeDownload" Color="Color.Primary" Class="mt-2" Disabled="!_isAdmin"
+                   Label="@($"Admins and Co-Admins can {App.SendLabel.ToLowerInvariant()}")" />
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">
+            @(App == IndexerApp.Jackett
+                ? "Adds a button to each search result that has Jackett save it in its blackhole folder, set in Jackett's own settings, where a download client can pick it up."
+                : "Adds a button to each search result that has Prowlarr hand it to its download client, as its own search page does.")
+            Everyone else who sees the card can search, but not download.
+        </MudText>
+    </MudPaper>
+
+    <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+}
+
+@code {
+    [Parameter]
+    [EditorRequired]
+    public IndexerApp App { get; set; } = default!;
+
+    private Form? _form;
+    private readonly FormSnapshot _saved = new();
+    private bool _isAdmin;
+    private bool _busy;
+    private (bool Ok, string Message)? _test;
+
+    /// <summary>What the page edits; the API key is saved with the rest (as typed, or the mask that keeps it).</summary>
+    private sealed class Form
+    {
+        public IndexerSettings Settings { get; set; } = new();
+
+        public string ApiKey { get; set; } = string.Empty;
+    }
+
+    // What the shared transport will actually do (IntegrationHttp.TlsFor): an https IPv4 URL is never verified.
+    private bool SkipsCertificateCheck =>
+        IntegrationServer.Create(_form?.Settings.Url, _form?.Settings.DisableCertCheck ?? false, _form?.Settings.UseCustomCertificate ?? false) is { } server &&
+        server.BaseUri.Scheme == Uri.UriSchemeHttps && IntegrationHttp.TlsFor(server, customCaAvailable: true) == IntegrationTls.Skip;
+
+    private protected override async Task LoadAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var settings = await services.GetRequiredService<SettingsStore>().GetAsync<IndexerSettings>(App.Section);
+        var hasKey = await services.GetRequiredService<SecretStore>().ExistsAsync(App.ApiKeySecret);
+        _form = new Form { Settings = settings, ApiKey = hasKey ? SecretStore.Masked : string.Empty };
+        _saved.Take(_form);
+        _isAdmin = Caller.GroupId == GroupLevels.Admin;
+    }
+
+    private void Discard() => _form = _saved.Restore<Form>();
+
+    private async Task SaveAsync()
+    {
+        var form = FormSnapshot.Copy(_form!);
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync((services, caller) => IndexerAdmin.SaveAsync(services, App, caller, form.Settings, form.ApiKey, CancellationToken.None),
+                $"{App.Title} settings saved");
+        }
+        catch (Exception)
+        {
+            // An exception here would end the page's connection; nothing about it is shown.
+            Snackbar.Add("Something went wrong while saving. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        _test = null;
+        try
+        {
+            // A fresh scope per test; the caller is checked again first, as for every change.
+            await using var scope = Scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            if (await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is not { } caller)
+            {
+                _test = (false, AdminError.NotAuthorized.Message);
+                return;
+            }
+
+            var form = FormSnapshot.Copy(_form!);
+            _test = await IndexerAdmin.TestAsync(scope.ServiceProvider, App, caller, form.Settings, form.ApiKey, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            _test = (false, $"Something went wrong while talking to {App.Title}. Check the URL and try again.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

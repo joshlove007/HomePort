@@ -179,7 +179,7 @@
         _rows.GroupBy(r => r.User.GroupId).OrderBy(g => g.Key).Select(g => (g.Key, GroupName(g.Key), g.Count()));
 
     private sealed record Loaded(List<User> Users, List<Group> Groups, Dictionary<int, DateTime> LastSeen, List<(int UserId, string Provider, string Issuer, string Subject)> Links,
-        Dictionary<string, string> ProviderNames, HashSet<int> TwoFactor, LdapSettings? Directory);
+        Dictionary<string, string> ProviderNames, HashSet<int> TwoFactor, LdapSettings? Directory, bool DirectoryOnly);
 
     private protected override async Task LoadAsync()
     {
@@ -196,8 +196,9 @@
             var oidc = await OidcConfig.LoadAsync(store, CancellationToken.None);
             var names = OidcPresets.All.ToDictionary(p => p.Id, p => p.NameFor(oidc.GetProvider(p.Id)));
             var twoFactor = callerIsAdmin ? await UserSignIns.WithTwoFactorAsync(db, CancellationToken.None) : [];
-            var directory = callerIsAdmin ? await store.GetAsync<LdapSettings>(LdapSettings.Section) : null;
-            return new Loaded(users, groups, lastSeen, links, names, twoFactor, directory);
+            // Everyone sees whether passwords count; the rest of the directory settings only reach admins.
+            var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section);
+            return new Loaded(users, groups, lastSeen, links, names, twoFactor, callerIsAdmin ? ldap : null, ldap.Mode == LdapSettings.External);
         });
 
         _groups = loaded.Groups;
@@ -227,7 +228,7 @@
                 lastActive = login;
             }
 
-            return new UserRow(user, GroupName(user.GroupId), UserSignInMethods.For(user, links.Select(l => l.Provider), loaded.ProviderNames), lastActive, facts, UserMenu.For(facts));
+            return new UserRow(user, GroupName(user.GroupId), UserSignInMethods.For(user, links.Select(l => l.Provider), loaded.ProviderNames, loaded.DirectoryOnly), lastActive, facts, UserMenu.For(facts));
         })];
     }
 

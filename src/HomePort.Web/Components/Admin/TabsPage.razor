@@ -87,7 +87,7 @@ else
                         <div class="hp-list-main">
                             <button type="button" class="hp-list-title" aria-label="@($"Edit {context.Name}")">
                                 <span class="hp-list-title-text">@context.Name</span>
-                                @if (context.IsDefault)
+                                @if (context.IsDefault && OpensInPortal(context))
                                 {
                                     <span class="hp-chip hp-chip-primary">Opens first</span>
                                 }
@@ -97,9 +97,9 @@ else
                                 }
                             </button>
                             <div class="hp-list-sub hp-list-sub-desktop" title="@Address(context)">@Address(context)</div>
-                            <div class="hp-list-sub hp-list-sub-mobile">@CategoryName(context.CategoryId) · @TypeName(context.Type)</div>
+                            <div class="hp-list-sub hp-list-sub-mobile">@CategoryName(context.CategoryId) · @TypeName(context.Type, context.SameWindow)</div>
                         </div>
-                        <span class="hp-list-col">@TypeName(context.Type)</span>
+                        <span class="hp-list-col">@TypeName(context.Type, context.SameWindow)</span>
                         <span class="hp-list-col hp-col-who" title="@Who(context)">@Who(context)</span>
                         <span @onclick:stopPropagation="true">
                             <MudTooltip Text="@(context.Enabled ? "In the menu" : "Hidden from everyone")">
@@ -111,11 +111,11 @@ else
                             <MudMenu Icon="@Icons.Material.Filled.MoreVert" AriaLabel="@($"More for {context.Name}")" Dense="true"
                                      AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
                                 <MudMenuItem Icon="@Icons.Material.Filled.Edit" OnClick="() => EditAsync(context)">Edit</MudMenuItem>
-                                @if (OpenHref(context) is { } href)
+                                @if (OpenHref(context, Caller.GroupId) is { } href)
                                 {
                                     <MudMenuItem Icon="@Icons.Material.Filled.OpenInNew" Href="@href" Target="_blank">Open in a new window</MudMenuItem>
                                 }
-                                @if (!context.IsDefault)
+                                @if (!context.IsDefault && OpensInPortal(context))
                                 {
                                     <MudMenuItem Icon="@Icons.Material.Filled.Home" OnClick="() => MakeDefaultAsync(context)">Open first in the portal</MudMenuItem>
                                 }
@@ -206,21 +206,43 @@ else
         !Searching ||
         tab.Name.Contains(_query!.Trim(), StringComparison.OrdinalIgnoreCase) ||
         (tab.Url?.Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase) ?? false) ||
+        (tab.LocalUrl?.Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase) ?? false) ||
         CategoryName(tab.CategoryId).Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private string CategoryName(int categoryId) =>
         _categories.FirstOrDefault(c => c.CategoryId == categoryId)?.Name ?? CategoryRules.UnsortedName;
 
-    private string Who(Tab tab) => GroupLabels.DescribeRange(tab.GroupId, tab.GroupIdMax, _groups);
+    private string Who(Tab tab) => GroupLabels.DescribeTab(tab.GroupId, tab.GroupIdMax, tab.AddToAdmin, _groups);
 
     private static string Address(Tab tab) => tab.Type == TabType.Internal
         ? $"HomePort page: {tab.Url ?? tab.LocalUrl}"
         : tab.Url ?? tab.LocalUrl ?? string.Empty;
 
-    /// <summary>Where "Open in a new window" goes: an http(s) address or a HomePort page, never anything else.</summary>
-    private static string? OpenHref(Tab tab)
+    /// <summary>What the portal does with the tab, from the address it uses (the local one only when there's no other).</summary>
+    private static TabKind Kind(Tab tab) => PortalMenu.KindOf(tab.Type, string.IsNullOrWhiteSpace(tab.Url) ? tab.LocalUrl : tab.Url);
+
+    /// <summary>Shown inside the portal, so it can open first (<see cref="TabRules.OpensInPortal"/>).</summary>
+    internal static bool OpensInPortal(Tab tab) => TabRules.OpensInPortal(tab);
+
+    /// <summary>
+    /// Where "Open in a new window" goes: an iframe or new-window tab's http(s) address or site path; an internal page
+    /// through the portal (<c>/tab/&lt;name&gt;</c>), only when it's on and the caller sees it there. Never anything else,
+    /// and nothing for the settings tab: that's the admin area, already open.
+    /// </summary>
+    internal static string? OpenHref(Tab tab, int callerGroupId)
     {
-        var url = tab.Url ?? tab.LocalUrl;
+        var kind = Kind(tab);
+        if (kind == TabKind.AdminSettings)
+        {
+            return null;
+        }
+
+        if (kind != TabKind.Iframe && kind != TabKind.NewWindow)
+        {
+            return TabVisibility.IsVisible(tab, callerGroupId) ? TabLink.Href(tab.Name) : null;
+        }
+
+        var url = string.IsNullOrWhiteSpace(tab.Url) ? tab.LocalUrl : tab.Url;
         return url is null || url.Contains('{', StringComparison.Ordinal) ? null
             : FrameCheck.IsCheckableUrl(url, out var uri) ? uri.AbsoluteUri
             : url.StartsWith('/') && !url.StartsWith("//", StringComparison.Ordinal) ? url
@@ -229,10 +251,11 @@ else
 
     private static string Count(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
 
-    internal static string TypeName(TabType type) => type switch
+    internal static string TypeName(TabType type, bool sameWindow = false) => type switch
     {
         TabType.Internal => "HomePort page",
         TabType.Iframe => "In the portal",
+        _ when sameWindow => "This window",
         _ => "New window",
     };
 
@@ -323,6 +346,11 @@ else
         if (existing is null)
         {
             return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
+        }
+
+        if (!OpensInPortal(existing))
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, "Only a tab that opens inside the portal can open first");
         }
 
         existing.IsDefault = true;

@@ -440,6 +440,33 @@ public sealed class SpeedtestTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task A_speedtest_tab_while_the_plugin_is_off_links_co_admins_to_its_settings()
+    {
+        await _factory.UpdateAsync(db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Speed off", Url = SpeedtestPageRoute, Type = TabType.Internal, Enabled = true, GroupId = GroupLevels.User });
+            return db.SaveChangesAsync(Ct);
+        });
+        using var coAdmin = await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("off-coadmin"), GroupLevels.CoAdmin));
+        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("off-user"), GroupLevels.User));
+        await ConfigureAsync(_factory, enabled: false);
+        try
+        {
+            var asCoAdmin = await coAdmin.GetStringAsync(Path("/tab/Speed%20off"), Ct);
+            var asUser = await user.GetStringAsync(Path("/tab/Speed%20off"), Ct);
+
+            Assert.Contains("The speed test is turned off. <a href=\"/admin/plugins/speedtest\">Turn it on in the speed test settings</a>.", asCoAdmin, StringComparison.Ordinal);
+            Assert.Contains("The speed test isn't available right now.", asUser, StringComparison.Ordinal);
+            Assert.DoesNotContain("/admin/plugins/speedtest", asUser, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-speedtest", asUser + asCoAdmin, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await ConfigureAsync(_factory, enabled: true);
+        }
+    }
+
+    [Fact]
     public async Task Two_speedtest_tabs_get_unique_ids_and_one_script()
     {
         await _factory.UpdateAsync(db =>

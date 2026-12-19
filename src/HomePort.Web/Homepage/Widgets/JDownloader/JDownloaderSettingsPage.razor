@@ -1,0 +1,10 @@
+@page "/admin/homepage/jdownloader"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("JDownloader", Icon = Icons.Material.Filled.CloudDownload, Group = "Homepage", EditsRefresh = true, Order = 56)]
+@using HomePort.Web.Homepage.Widgets.Downloaders
+
+<PageTitle>JDownloader · Homepage · Admin · HomePort</PageTitle>
+
+<DownloaderSettingsForm App="JDownloaderWidget.App" />
