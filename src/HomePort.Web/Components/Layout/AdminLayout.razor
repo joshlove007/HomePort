@@ -1,6 +1,7 @@
 @inherits LayoutComponentBase
 @implements IAsyncDisposable
 @using HomePort.Web.Tabs
+@using HomePort.Web.Components.Portal
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 
@@ -49,7 +50,16 @@
                     }
                     @foreach (var item in items)
                     {
-                        <MudNavLink Href="@item.Href" Icon="@item.Icon" Match="@(item.Href == "/admin" ? NavLinkMatch.All : NavLinkMatch.Prefix)">@item.Title</MudNavLink>
+                        var match = item.Href == "/admin" ? NavLinkMatch.All : NavLinkMatch.Prefix;
+                        @if (item.LogoIcon is { } logo)
+                        {
+                            @* A page about one app shows that app's logo, so Plex and Jellyfin don't share a glyph. *@
+                            <MudNavLink Href="@item.Href" Match="match" Class="hp-admin-nav-has-logo"><span class="hp-admin-nav-logo" aria-hidden="true"><TabIconView Icon="logo" /></span>@item.Title</MudNavLink>
+                        }
+                        else
+                        {
+                            <MudNavLink Href="@item.Href" Icon="@item.Icon" Match="match">@item.Title</MudNavLink>
+                        }
                     }
                 }
             </MudNavMenu>
@@ -65,7 +75,6 @@
                             <li aria-current="page">@widgetPage.Title</li>
                         </ol>
                     </nav>
-                    <WidgetPlacement @key="widgetPage.Href" SettingsPage="@widgetPage.Href" ShowRefresh="!widgetPage.EditsRefresh" />
                 }
                 @Body
             </MudContainer>
@@ -114,12 +123,18 @@
         var user = CurrentUser.From((await AuthenticationState).User);
         if (HttpContext is not null)
         {
-            var portal = await HeaderModel.ForPortalAsync(HttpContext, await PortalMenu.GetAsync(HttpContext), failed: false);
-            Header = portal with { Tag = "Admin", ShowMenuButton = false, ShowLauncher = false, Launcher = [], Title = null, ShowSignIn = false };
+            var menu = await PortalMenu.GetAsync(HttpContext);
+            var portal = await HeaderModel.ForPortalAsync(HttpContext, menu, failed: false);
+            // The quick switcher itself is static markup App.razor renders outside the live page (AdminSwitcher).
+            Header = portal with
+            {
+                Tag = "Admin", ShowMenuButton = false, ShowLauncher = false, Launcher = [], Title = null, TitleIcon = null, ShowSignIn = false,
+                ShowAdminButton = false, ShowSearch = AdminSwitcher.Entries(HttpContext, menu).Count > 0,
+            };
         }
 
         // Not prerendered: what the live connection knows; the launcher stays empty and header.js reports the theme.
-        Header ??= new HeaderModel { SignedIn = user.IsSignedIn, DisplayName = user.Username ?? string.Empty, ShowAdmin = true, Tag = "Admin" };
+        Header ??= new HeaderModel { SignedIn = user.IsSignedIn, DisplayName = user.Username ?? string.Empty, ShowAdmin = true, ShowAdminButton = false, Tag = "Admin" };
         _isDarkMode = Theme == HeaderTheme.Dark;
         _visibleItems = [.. AdminNav.Items.Where(item => user.Meets(item.MaxLevel))];
     }
