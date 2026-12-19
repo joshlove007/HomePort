@@ -83,28 +83,106 @@
 .hp-glyph-ti { font-family: "HomePort Themify"; --hp-glyph-scale: .85; }
 .hp-glyph-wi { font-family: "HomePort Weather"; --hp-glyph-scale: .7; }
 
-/* Larger preview and the search results of the admin icon picker (Components/Admin/IconPicker.razor). */
+/* The admin icon picker (Components/Admin/IconPicker.razor): a preview tile and a grid of matching logos and icons.
+   Both sit on the light logo tile in either theme, so glyphs there use dark ink. Picker dialogs live outside the
+   admin layout, so theme colours come from MudBlazor's palette. */
 .hp-icon.hp-icon-preview {
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
 }
 
 .hp-glyph.hp-icon-preview {
-  --hp-glyph-box: 40px;
+  --hp-glyph-box: 36px;
+}
+
+.hp-icon-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hp-icon-picker-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.hp-icon-picker-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.hp-icon-picker-tile {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin-top: 4px;
+  border: 1px solid var(--hp-icon-tile-border);
+  border-radius: 12px;
+  background: var(--hp-icon-tile);
+}
+
+.hp-icon-picker-tile-error {
+  border-color: var(--mud-palette-error);
+}
+
+.hp-icon-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
 }
 
 .hp-icon-choices {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
   gap: 6px;
-  max-height: 14rem;
+  max-height: 11.5rem;
   overflow-y: auto;
   padding: 2px;
 }
 
-.mud-button-root.hp-icon-choice {
-  min-width: 0;
-  padding: 6px;
+.hp-icon-choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--hp-icon-tile-border);
+  border-radius: 8px;
+  background: var(--hp-icon-tile);
+  cursor: pointer;
+}
+
+.hp-icon-choice .hp-icon {
+  width: 24px;
+  height: 24px;
+}
+
+.hp-icon-choice .hp-glyph {
+  --hp-glyph-box: 24px;
+}
+
+.hp-icon-picker-tile .hp-glyph,
+.hp-icon-choice .hp-glyph {
+  color: #0f172a;
+}
+
+.hp-icon-choice:hover {
+  border-color: var(--mud-palette-primary);
+}
+
+.hp-icon-choice:focus-visible {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 2px;
+}
+
+.hp-icon-choice[aria-pressed="true"] {
+  border-color: var(--mud-palette-primary);
+  box-shadow: inset 0 0 0 2px var(--mud-palette-primary);
 }
 
 /* Bookmark tiles put icons on a light badge whatever the tile's colours (css/bookmarks.css). */
