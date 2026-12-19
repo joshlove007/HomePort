@@ -5,7 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Downloaders;
 
-/// <summary>HomePort with the SABnzbd, NZBGet, Transmission and Deluge widgets pointed at fakes.</summary>
+/// <summary>HomePort with the download client widgets pointed at fakes.</summary>
 internal sealed class DownloaderTestApp : IDisposable
 {
     public DownloaderTestApp(TimeSpan? requestTimeout = null, Action<IServiceCollection>? configure = null)
@@ -14,7 +14,7 @@ internal sealed class DownloaderTestApp : IDisposable
         {
             TestServices = services =>
             {
-                foreach (var (type, fake) in new (string, HttpMessageHandler)[] { ("sabnzbd", Sabnzbd), ("nzbget", Nzbget), ("transmission", Transmission), ("deluge", Deluge) })
+                foreach (var (type, fake) in new (string, HttpMessageHandler)[] { ("sabnzbd", Sabnzbd), ("nzbget", Nzbget), ("transmission", Transmission), ("deluge", Deluge), ("rtorrent", RTorrent), ("utorrent", UTorrent), ("jdownloader", JDownloader) })
                 {
                     foreach (var tls in Enum.GetValues<IntegrationTls>())
                     {
@@ -41,6 +41,12 @@ internal sealed class DownloaderTestApp : IDisposable
     public FakeTransmission Transmission { get; } = new();
 
     public FakeDeluge Deluge { get; } = new();
+
+    public FakeRTorrent RTorrent { get; } = new();
+
+    public FakeUTorrent UTorrent { get; } = new();
+
+    public FakeJDownloader JDownloader { get; } = new();
 
     public static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -81,5 +87,8 @@ internal sealed class DownloaderTestApp : IDisposable
         Nzbget.Dispose();
         Transmission.Dispose();
         Deluge.Dispose();
+        RTorrent.Dispose();
+        UTorrent.Dispose();
+        JDownloader.Dispose();
     }
 }
