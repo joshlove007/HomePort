@@ -322,13 +322,6 @@
   }
 }
 
-/* MudBlazor's warning orange is under 4.5:1 as text on its tint in light mode; mixing it with the text colour keeps it
-   amber and readable in both themes (MudBlazor's own variables follow the admin's light/dark choice, dialogs included). */
-.hp-tab-dialog .mud-alert-text-warning,
-.mud-alert-text-warning.hp-warning-text {
-  color: color-mix(in srgb, var(--mud-palette-warning) 55%, var(--mud-palette-text-primary));
-}
-
 /* Tabs: handle, logo, name and address, opens, who sees it, switch, menu. */
 .hp-tab-list {
   --hp-list-grid: 20px 32px minmax(0, 1fr) 8.5rem 11rem 52px 40px;
