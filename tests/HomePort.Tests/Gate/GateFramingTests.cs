@@ -526,6 +526,14 @@ public sealed class GateFramingTests(GateFramingFixture fixture) : IClassFixture
         Assert.Null(await SeenAsync("allow.example.com", "If-Modified-Since", "Sat, 19 Dec 2026 01:00:00 GMT"));
         Assert.Null(await SeenAsync("decide.example.com", "If-None-Match", $"\"v1-hpf{tag}\""));
         Assert.Equal("\"v1\"", await SeenAsync("decide.example.com", "If-None-Match", "\"v1\""));
+        // An app's own unquoted validator still reaches it while the app decides.
+        Assert.Equal("v1", await SeenAsync("decide.example.com", "If-None-Match", "v1"));
+
+        // A resumed download whose copy came from other settings gets the whole page, not a part spliced onto it.
+        using var staleRange = await SendAsync("allow.example.com", "/x", headers: [("Range", "bytes=10-"), ("If-Range", "\"v1-hpf00000000\"")]);
+        var seen = System.Text.Json.JsonElement.Parse(await staleRange.Content.ReadAsStringAsync(Cancel)).GetProperty("headers");
+        Assert.False(seen.TryGetProperty("range", out _));
+        Assert.False(seen.TryGetProperty("if-range", out _));
     }
 
     private async Task<string?> SeenAsync(string host, string name, string value)

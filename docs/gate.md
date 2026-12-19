@@ -175,8 +175,10 @@ choices the gate adds a tag of the settings to every `ETag` (`"abc"` becomes `"a
 `Last-Modified`. On the way in, `If-None-Match` and `If-Range` keep only tags issued under the current settings (with
 the tag removed again, so the app sees its own); `If-Modified-Since` and date `If-Range`s are dropped. A copy from other
 settings, or from before the choice (and, after switching back to **Let the app decide**, any tagged copy), never
-reaches the app as a validator, so the app sends the whole page with the current headers. `If-Match` only loses the
-tag: it compares the app's content, which these settings don't change.
+reaches the app as a validator, so the app sends the whole page with the current headers (an `If-Range` that can't be
+kept takes its `Range` with it, so a resumed download restarts instead of mixing two versions). Apps on **Let the app
+decide** get their own validators as sent, unreadable ones included; only the gate's tagged ones are taken out.
+`If-Match` only loses the tag: it compares the app's content, which these settings don't change.
 
 Admin > Gate shows what the app's start page sends (from the last health check, for example "Sends X-Frame-Options:
 SAMEORIGIN") and the `frame-ancestors` the gate would send with the settings in the form; for a policy the gate can't

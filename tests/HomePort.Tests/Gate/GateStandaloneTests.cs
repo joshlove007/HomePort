@@ -558,7 +558,11 @@ public sealed class GateRulesTests
     [InlineData(false, "If-None-Match", "\"x-hpf{tag}\", \"y\"", "\"y\"")]
     [InlineData(false, "If-Modified-Since", "Sat, 19 Dec 2026 01:00:00 GMT", "Sat, 19 Dec 2026 01:00:00 GMT")]
     [InlineData(false, "If-Range", "\"x-hpf{tag}\"", null)]
-    [InlineData(false, "If-None-Match", "not a tag", null)]
+    [InlineData(false, "If-None-Match", "\"y\"", "\"y\"")]
+    // The app's own validators, even ones the gate can't read, pass as they came.
+    [InlineData(false, "If-None-Match", "not a tag", "not a tag")]
+    [InlineData(false, "If-Range", "\"y\"", "\"y\"")]
+    [InlineData(true, "If-None-Match", "not a tag", null)]
     public void Request_validators_reach_the_app_only_when_they_were_issued_under_the_current_settings(bool framed, string name, string sent, string? expected)
     {
         var tag = GateValidators.Tag(GateFraming.OnlyHomePort, "https://portal.example.com", [])!;
@@ -568,6 +572,28 @@ public sealed class GateRulesTests
         GateValidators.CleanRequest(request.Headers, framed ? tag : null);
 
         Assert.Equal(expected, request.Headers.TryGetValues(name, out var values) ? string.Join(", ", values) : null);
+    }
+
+    [Theory]
+    // A stale condition takes the range with it: the app answers with the whole page, never a part of another version.
+    [InlineData(true, "\"x-hpf00000000\"", false)]
+    [InlineData(true, "\"x\"", false)]
+    [InlineData(true, "Sat, 19 Dec 2026 01:00:00 GMT", false)]
+    [InlineData(true, "\"x-hpf{tag}\"", true)]
+    [InlineData(false, "\"x-hpf{tag}\"", false)]
+    [InlineData(false, "\"x\"", true)]
+    [InlineData(false, "Sat, 19 Dec 2026 01:00:00 GMT", true)]
+    public void A_range_whose_if_range_cant_be_kept_is_dropped_with_it(bool framed, string ifRange, bool rangeKept)
+    {
+        var tag = GateValidators.Tag(GateFraming.OnlyHomePort, "https://portal.example.com", [])!;
+        using var request = new HttpRequestMessage();
+        request.Headers.TryAddWithoutValidation("Range", "bytes=100-");
+        request.Headers.TryAddWithoutValidation("If-Range", ifRange.Replace("{tag}", tag, StringComparison.Ordinal));
+
+        GateValidators.CleanRequest(request.Headers, framed ? tag : null);
+
+        Assert.Equal(rangeKept, request.Headers.Contains("Range"));
+        Assert.Equal(rangeKept, request.Headers.Contains("If-Range"));
     }
 
     [Fact]

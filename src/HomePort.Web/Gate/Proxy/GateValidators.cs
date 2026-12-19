@@ -58,20 +58,37 @@ internal static class GateValidators
     /// <summary>
     /// On the way in: <c>If-None-Match</c> and <c>If-Range</c> keep only the entity tags issued under <paramref name="tag"/>
     /// (untagged again; with no tag, only untagged ones), dates are dropped while a tag applies, and <c>If-Match</c>
-    /// loses any tag (it compares the app's content, which the settings don't change).
+    /// loses any tag (it compares the app's content, which the settings don't change). Without a tag only the gate's own
+    /// tags are taken out: anything else, unreadable values included, reaches the app as the browser sent it. An
+    /// <c>If-Range</c> that can't be kept takes <c>Range</c> with it, so the app sends the whole page instead of a part
+    /// that may not fit the browser's copy.
     /// </summary>
     public static void CleanRequest(System.Net.Http.Headers.HttpRequestHeaders headers, string? tag)
     {
         if (headers.TryGetValues(HeaderNames.IfNoneMatch, out var noneMatch))
         {
-            Replace(headers, HeaderNames.IfNoneMatch, Keep(noneMatch, tag));
+            var value = string.Join(", ", noneMatch);
+            var tags = Parse(value);
+            if (tag is not null || tags?.Any(entity => entity != "*" && TagOf(entity) is not null) == true)
+            {
+                Replace(headers, HeaderNames.IfNoneMatch, Keep(value, tag));
+            }
         }
 
         if (headers.TryGetValues(HeaderNames.IfRange, out var ifRange))
         {
             var value = string.Join(", ", ifRange).Trim();
             // A date (or anything unreadable) can't say which settings the stored copy had.
-            Replace(headers, HeaderNames.IfRange, Parse(value) is [var single] && single != "*" ? Keep([value], tag) : tag is null ? value : null);
+            var kept = Parse(value) is [var single] && single != "*" ? Keep(value, tag) : tag is null ? value : null;
+            if (kept is null)
+            {
+                headers.Remove(HeaderNames.IfRange);
+                headers.Remove(HeaderNames.Range);
+            }
+            else if (kept != value)
+            {
+                Replace(headers, HeaderNames.IfRange, kept);
+            }
         }
 
         if (tag is not null)
@@ -86,9 +103,9 @@ internal static class GateValidators
         }
     }
 
-    private static string? Keep(IEnumerable<string> values, string? tag)
+    private static string? Keep(string value, string? tag)
     {
-        if (Parse(string.Join(", ", values)) is not { } tags)
+        if (Parse(value) is not { } tags)
         {
             return null;
         }
