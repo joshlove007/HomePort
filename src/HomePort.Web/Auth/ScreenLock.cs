@@ -15,32 +15,20 @@ internal static class ScreenLock
 
     /// <summary>The locked session this request's cookie named, if any (the caller itself is a guest).</summary>
     public static string? LockedSessionId(HttpContext http) =>
-        http.Items.TryGetValue(Item, out var value) ? value as string : null;
+        http.Items.TryGetValue(Item, out var value) && value is Noted noted ? noted.SessionId : null;
 
     /// <summary>
-    /// While authenticating: when <paramref name="sessionId"/> is a session behind the lock screen (and otherwise usable,
-    /// of <paramref name="userId"/> when given), notes it for <see cref="LockedSessionId"/> and returns true.
+    /// For a locked session an imported Organizr token named: the group the token was issued for, which the account must
+    /// still be in for the unlock (<see cref="CompatSession.CheckAsync"/> revokes such a token once the group changed).
     /// </summary>
-    internal static async Task<bool> NoteIfLockedAsync(HttpContext http, string? sessionId, int? userId, DateTime now, CancellationToken cancellationToken)
-    {
-        if (sessionId is null || !await IsLockedAsync(http.RequestServices.GetRequiredService<HomePortDb>(), sessionId, userId, now, cancellationToken))
-        {
-            return false;
-        }
+    public static int? LockedIssuedGroupId(HttpContext http) =>
+        http.Items.TryGetValue(Item, out var value) && value is Noted noted ? noted.IssuedGroupId : null;
 
-        Note(http, sessionId);
-        return true;
-    }
-
-    /// <summary>Whether <paramref name="sessionId"/> is a session behind the lock screen, otherwise usable (of <paramref name="userId"/> when given).</summary>
-    internal static Task<bool> IsLockedAsync(HomePortDb db, string sessionId, int? userId, DateTime now, CancellationToken cancellationToken) =>
-        db.Sessions.AsNoTracking().AnyAsync(
-            s => s.Id == sessionId && s.ScreenLocked && !s.Revoked && s.Expires > now && !s.User!.Locked && !s.User.Disabled &&
-                 (userId == null || s.UserId == userId),
-            cancellationToken);
-
-    /// <summary>Records <paramref name="sessionId"/> as this request's locked session (<see cref="LockedSessionId"/>).</summary>
-    internal static void Note(HttpContext http, string sessionId) => http.Items[Item] = sessionId;
+    /// <summary>
+    /// Records <paramref name="sessionId"/> as this request's locked session (<see cref="LockedSessionId"/>), with the
+    /// group an imported Organizr token was issued for when that's what named it.
+    /// </summary>
+    internal static void Note(HttpContext http, string sessionId, int? issuedGroupId = null) => http.Items[Item] = new Noted(sessionId, issuedGroupId);
 
     /// <summary>
     /// Locks or unlocks one of <paramref name="userId"/>'s live sessions. False when there's no such session, the account
@@ -59,4 +47,6 @@ internal static class ScreenLock
         db.AccessChanged();
         return changed == 1;
     }
+
+    private sealed record Noted(string SessionId, int? IssuedGroupId);
 }
