@@ -36,10 +36,18 @@ public sealed class JDownloaderWidgetTests : IDisposable
         Assert.Equal((50.0, "1.5 GiB", "6m"), (debian.GetProperty("percent").GetDouble(), debian.GetProperty("size").GetString(), debian.GetProperty("eta").GetString()));
         Assert.True(items[4].GetProperty("error").GetBoolean());
         compat.AssertSuccess(null);
-        var package = compat.Data.GetProperty("content").GetProperty("queueItems")[0];
-        Assert.Equal(("downloader", "Debian netinst", "1.5 GB", 50), (package.GetProperty("list").GetString(), package.GetProperty("name").GetString(),
-            package.GetProperty("size").GetString(), package.GetProperty("percentage").GetInt32()));
-        foreach (var field in new[] { "path", "urls", "url", "filenames", "linkids" })
+        // Downloads in queueItems, the LinkGrabber's packages in their own arrays.
+        var content = compat.Data.GetProperty("content");
+        string?[] Names(string list) => [.. content.GetProperty(list).EnumerateArray().Select(p => p.GetProperty("name").GetString())];
+        Assert.Equal(["Debian netinst", "Ubuntu desktop", "Fedora workstation"], Names("queueItems"));
+        Assert.Equal(["Arch iso"], Names("grabberItems"));
+        Assert.Equal(["Gentoo stage3"], Names("encryptedItems"));
+        Assert.Empty(Names("offlineItems"));
+        Assert.False(content.GetProperty("historyItems").GetBoolean());
+        var package = content.GetProperty("queueItems")[0];
+        Assert.Equal(("Debian netinst", "1.5 GB", 50, "1700000000123"), (package.GetProperty("name").GetString(),
+            package.GetProperty("size").GetString(), package.GetProperty("percentage").GetInt32(), package.GetProperty("uuid").GetRawText()));
+        foreach (var field in new[] { "path", "urls", "url", "filenames", "linkids", "list" })
         {
             Assert.False(package.TryGetProperty(field, out _), field);
         }
@@ -148,6 +156,24 @@ public sealed class JDownloaderWidgetTests : IDisposable
         var first = compat.Data.GetProperty("content").GetProperty("queueItems")[0];
         Assert.Equal(["ok.test"], first.GetProperty("hosts").EnumerateArray().Select(h => h.GetString()));
         Assert.Equal(JsonValueKind.Null, first.GetProperty("uuid").ValueKind);
+    }
+
+    [Fact]
+    public async Task Package_ids_keep_their_digits_and_ids_out_of_range_are_dropped()
+    {
+        await SetUpAsync();
+        _app.JDownloader.RawAnswer = """
+            {"downloader_state":"RUNNING","packages":{"downloader":[
+              {"name":"a","uuid":12345678901234567891,"links":2},{"name":"b","uuid":1e400,"links":1e999},{"name":"c","uuid":"text-id"}]}}
+            """;
+        using var user = await _app.UserAsync();
+
+        var result = await CompatCalls.GetAsync(user, QueuePath);
+
+        result.AssertSuccess(null);
+        var packages = result.Data.GetProperty("content").GetProperty("queueItems").EnumerateArray().ToList();
+        Assert.Equal(["12345678901234567891", "null", "\"text-id\""], packages.Select(p => p.GetProperty("uuid").GetRawText()));
+        Assert.Equal(["2", "null", "null"], packages.Select(p => p.GetProperty("links").GetRawText()));
     }
 
     [Theory]

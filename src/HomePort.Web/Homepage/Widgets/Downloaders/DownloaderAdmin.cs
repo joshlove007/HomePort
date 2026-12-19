@@ -26,7 +26,7 @@ internal static class DownloaderAdmin
 
     public const int MaxUsernameLength = 200;
 
-    public const int MaxLabelLength = 200;
+    public const int MaxLabelLength = 1000;
 
     public const int MaxRefreshMs = HomepageRules.MaxRefreshSeconds * 1000;
 
@@ -194,10 +194,10 @@ internal static class DownloaderAdmin
             rtorrent.SortOrder = RTorrentSettings.DefaultSortOrder;
         }
 
-        // Likewise an imported limit outside what the page takes: none (0) lists them all, which the largest limit does too.
-        if (stored is RTorrentSettings { Limit: < 1 or > RTorrentSettings.MaxLimit } limited)
+        // A negative imported limit means what 0 means (Organizr's 1,000), which is how the page shows it.
+        if (stored is RTorrentSettings { Limit: < 0 } limited)
         {
-            limited.Limit = RTorrentSettings.MaxLimit;
+            limited.Limit = 0;
         }
 
         return stored;
@@ -211,7 +211,8 @@ internal static class DownloaderAdmin
             return new AdminError(StatusCodes.Status422UnprocessableEntity, $"The {app.Title} URL must be one http or https address.");
         }
 
-        if (connection && settings is RTorrentSettings { UrlOverride: var endpoint } && !IsSingleUrl(endpoint?.Trim() ?? string.Empty))
+        if (connection && settings is RTorrentSettings { UrlOverride: var endpoint } && !string.IsNullOrWhiteSpace(endpoint) &&
+            RTorrentSettings.ParseEndpoint(endpoint) is null)
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "The XML-RPC address must be one http or https address.");
         }
@@ -230,12 +231,12 @@ internal static class DownloaderAdmin
 
             if ((rtorrent.IgnoreLabel?.Trim().Length ?? 0) > MaxLabelLength)
             {
-                return AdminError.Invalid("Label to hide");
+                return AdminError.Invalid("Labels to hide");
             }
 
-            if (rtorrent.Limit is < 1 or > RTorrentSettings.MaxLimit)
+            if (rtorrent.Limit < 0)
             {
-                return new AdminError(StatusCodes.Status422UnprocessableEntity, $"List 1 to {RTorrentSettings.MaxLimit} torrents.");
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, "List 1 or more torrents, or 0 for up to 1,000.");
             }
         }
 
@@ -291,7 +292,9 @@ internal static class DownloaderAdmin
         string.Equals(Address(saved), Address(next), StringComparison.Ordinal) &&
         !CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (next.DisableCertCheck, next.UseCustomCertificate));
 
-    /// <summary>The address the client actually sends to (SABnzbd: the first entry of a list), else the URL as typed.</summary>
-    private static string Address(DownloaderSettings settings) =>
-        settings.Server()?.BaseUri.ToString() ?? (settings.Url ?? string.Empty).Trim();
+    /// <summary>
+    /// The address the client actually sends to (SABnzbd: the first entry of a list; rTorrent: the XML-RPC request URI,
+    /// override and all), else the URL as typed.
+    /// </summary>
+    private static string Address(DownloaderSettings settings) => settings.CredentialTarget();
 }

@@ -71,19 +71,29 @@ public sealed class MoreDownloaderSettingsTests : IDisposable
         Assert.Equal(DownloaderAdmin.ReenterSecret(app), await SaveAsync(app, admin, Form(s => s.UrlOverride = "http://elsewhere.test/RPC2"), SecretStore.Masked));
         Assert.NotNull(await SaveAsync(app, admin, Form(s => s.UrlOverride = "not a url, really"), SecretStore.Masked));
         Assert.NotNull(await SaveAsync(app, coAdmin, Form(s => s.SortOrder = "random"), SecretStore.Masked));
-        Assert.NotNull(await SaveAsync(app, coAdmin, Form(s => s.Limit = 0), SecretStore.Masked));
+        Assert.NotNull(await SaveAsync(app, coAdmin, Form(s => s.Limit = -1), SecretStore.Masked));
         Assert.Null(await SaveAsync(app, admin, Form(s => s.UrlOverride = FakeRTorrent.BaseUrl + "/RPC2"), "retyped-synthetic"));
         Assert.Equal(FakeRTorrent.BaseUrl + "/RPC2", ((RTorrentSettings)await StoredAsync(app)).UrlOverride);
         Assert.Equal("retyped-synthetic", await SecretAsync(RTorrentSettings.PasswordSecret));
+
+        // The same host with another path or query is another request URI: the password has to be typed again.
+        Assert.Equal(DownloaderAdmin.ReenterSecret(app), await SaveAsync(app, admin, Form(s => s.UrlOverride = FakeRTorrent.BaseUrl + "/RPC2/"), SecretStore.Masked));
+        Assert.Equal(DownloaderAdmin.ReenterSecret(app), await SaveAsync(app, admin, Form(s => s.UrlOverride = FakeRTorrent.BaseUrl + "/RPC2?x=1"), SecretStore.Masked));
+        var test = await InScopeAsync(s => DownloaderAdmin.TestAsync(s, app, admin, Form(s => s.UrlOverride = FakeRTorrent.BaseUrl + "/other"), SecretStore.Masked, Cancel));
+        Assert.Equal((false, DownloaderAdmin.ReenterSecret(app)), test);
+        Assert.Null(await SaveAsync(app, admin, Form(s => s.UrlOverride = FakeRTorrent.BaseUrl + "/RPC2"), SecretStore.Masked));
     }
 
     [Fact]
-    public void An_imported_sort_order_or_limit_the_page_doesnt_offer_opens_as_its_default()
+    public void An_imported_sort_order_the_page_doesnt_offer_opens_as_its_default_and_a_limit_of_0_stays()
     {
         var form = (RTorrentSettings)DownloaderAdmin.FormOf(new RTorrentSettings { SortOrder = "addeda", Limit = 0 });
+        var labels = (RTorrentSettings)DownloaderAdmin.FormOf(new RTorrentSettings { SortOrder = "labeld", Limit = 5000 });
 
-        Assert.Equal((RTorrentSettings.DefaultSortOrder, RTorrentSettings.MaxLimit), (form.SortOrder, form.Limit));
+        Assert.Equal((RTorrentSettings.DefaultSortOrder, 0), (form.SortOrder, form.Limit));
         Assert.Null(DownloaderAdmin.Validate(RTorrentWidget.App, form));
+        Assert.Equal(("labeld", 5000), (labels.SortOrder, labels.Limit));
+        Assert.Null(DownloaderAdmin.Validate(RTorrentWidget.App, labels));
     }
 
     [Theory]
@@ -176,10 +186,13 @@ public sealed class MoreDownloaderSettingsTests : IDisposable
         Assert.DoesNotContain(FakeRTorrent.Password, config.GetRawText(), StringComparison.Ordinal);
         (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { ["rTorrentURLOverride"] = "http://evil.example.test/RPC2" }))
             .AssertError(HttpStatusCode.UnprocessableEntity, "Send rTorrentPassword again: with these changes it would go to another address or with a weaker certificate check.");
-        // With the override in place, the URL alone no longer decides where the password goes.
-        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { ["rTorrentURLOverride"] = FakeRTorrent.BaseUrl + "/", ["rTorrentPassword"] = "***Secure***" }))
+        // The same request URI written as an override keeps it; with the override in place, the URL no longer decides where it goes.
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { ["rTorrentURLOverride"] = FakeRTorrent.BaseUrl + "/RPC2", ["rTorrentPassword"] = "***Secure***" }))
             .AssertSuccess("Config items updated");
         (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { ["rTorrentURL"] = "http://anything.example.test" })).AssertSuccess("Config items updated");
+        // The override is the request URI as typed: another path or query on the same host needs the password again.
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { ["rTorrentURLOverride"] = FakeRTorrent.BaseUrl + "/?mode=other" }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, "Send rTorrentPassword again: with these changes it would go to another address or with a weaker certificate check.");
         Assert.Equal(FakeRTorrent.Password, await SecretAsync(RTorrentSettings.PasswordSecret));
 
         var mine = new JsonObject(JsonNode.Parse(config.GetRawText())!.AsObject()

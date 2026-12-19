@@ -55,6 +55,12 @@ public sealed class RTorrentWidgetTests : IDisposable
         var torrents = content.GetProperty("queueItems").EnumerateArray().ToList();
         Assert.Equal(["EEE555", "BBB222", "CCC333"], torrents.Select(t => t.GetProperty("hash").GetString()));
         Assert.Equal(1500, torrents[1].GetProperty("ratio").GetInt64());
+        // Organizr's row: on/off state, size in bytes, connected leechers and seeders, the date.
+        var ubuntu = torrents[1];
+        Assert.Equal(("on", 1_610_612_736L, 3L, 7L, 1_700_000_100L, "Seeding"),
+            (ubuntu.GetProperty("state").GetString(), ubuntu.GetProperty("size").GetInt64(), ubuntu.GetProperty("leech").GetInt64(),
+             ubuntu.GetProperty("seed").GetInt64(), ubuntu.GetProperty("date").GetInt64(), ubuntu.GetProperty("status").GetString()));
+        Assert.Equal("off", torrents[2].GetProperty("state").GetString());
         Assert.Equal(["d.multicall2", "d.multicall2"], _app.RTorrent.Methods);
         foreach (var text in new[] { body, compat.Data.GetRawText() })
         {
@@ -79,6 +85,46 @@ public sealed class RTorrentWidgetTests : IDisposable
         var debian = items[1];
         Assert.Equal(("Downloading", 45.6), (debian.GetProperty("state").GetString(), debian.GetProperty("percent").GetDouble()));
         Assert.Equal(JsonValueKind.String, debian.GetProperty("eta").ValueKind);
+    }
+
+    [Theory]
+    [InlineData("labeld", false, new[] { "private stuff", "linux", "linux", "", "" })]
+    [InlineData("hasha", false, new[] { "AAA111", "BBB222", "CCC333", "DDD444", "EEE555" })]
+    [InlineData("hasha", true, new[] { "EEE555", "DDD444", "CCC333", "BBB222", "AAA111" })]
+    public async Task Label_and_hash_orders_sort_by_the_decoded_label_and_the_hash(string order, bool reverse, string[] expected)
+    {
+        await SetUpAsync(Settings(s => { s.SortOrder = order; s.ReverseSorting = reverse; }));
+        using var user = await _app.UserAsync();
+
+        var torrents = (await CompatCalls.GetAsync(user, QueuePath)).Data.GetProperty("content").GetProperty("queueItems").EnumerateArray();
+
+        Assert.Equal(expected, torrents.Select(t => t.GetProperty(order.StartsWith("label", StringComparison.Ordinal) ? "label" : "hash").GetString()));
+    }
+
+    [Fact]
+    public async Task Several_labels_can_be_hidden_and_a_limit_of_0_lists_up_to_1000()
+    {
+        await SetUpAsync(Settings(s => { s.IgnoreLabel = "Linux, private%20stuff"; s.Limit = 0; }));
+        using var user = await _app.UserAsync();
+
+        var torrents = (await CompatCalls.GetAsync(user, QueuePath)).Data.GetProperty("content").GetProperty("queueItems").EnumerateArray();
+
+        Assert.Equal(["EEE555", "CCC333"], torrents.Select(t => t.GetProperty("hash").GetString()));
+        Assert.Equal(RTorrentSettings.UnsetLimit, Settings(s => s.Limit = 0).ListLimit());
+    }
+
+    [Theory]
+    [InlineData("/RPC2/")]
+    [InlineData("/rutorrent/plugins/httprpc/action.php?mode=xmlrpc")]
+    public async Task The_override_is_used_exactly_as_typed(string path)
+    {
+        _app.RTorrent.RpcPath = path;
+        await SetUpAsync(Settings(s => s.UrlOverride = FakeRTorrent.BaseUrl + path));
+        using var user = await _app.UserAsync();
+
+        (await CompatCalls.GetAsync(user, QueuePath)).AssertSuccess(null);
+
+        Assert.Equal([$"POST {path} d.multicall2"], _app.RTorrent.Requests);
     }
 
     [Fact]
@@ -130,6 +176,10 @@ public sealed class RTorrentWidgetTests : IDisposable
         FakeRTorrent.Fault(-501, "Unsupported target type found."),
         "<methodResponse><params><param><value><struct></struct></value></param></params></methodResponse>",
         "<html><body>Not rTorrent</body></html>",
+        // Cut off after the value, or carrying something after it.
+        "<methodResponse><params><param><value><array><data></data></array></value></param>",
+        "<methodResponse><params><param><value><array><data></data></array></value></param><param><value><string>x</string></value></param></params></methodResponse>",
+        "<methodResponse><fault><value><struct><member><name>faultCode</name><value><i4>-506</i4></value></member></struct></value>",
         "<methodResponse><params><param><value><array><data><value><i8>not a number</i8></value></data></array></value></param></params></methodResponse>",
     };
 

@@ -72,14 +72,21 @@ public static class XmlRpc
             if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "fault")
             {
                 reader.Read();
-                return new XmlRpcAnswer(null, FaultCode(ReadValue(reader, 0)));
+                var fault = FaultCode(ReadValue(reader, 0));
+                ReadEnd(reader, "fault");
+                ReadDocumentEnd(reader);
+                return new XmlRpcAnswer(null, fault);
             }
 
             Expect(reader, "params");
             reader.Read();
             Expect(reader, "param");
             reader.Read();
-            return new XmlRpcAnswer(ReadValue(reader, 0), null);
+            var value = ReadValue(reader, 0);
+            ReadEnd(reader, "param");
+            ReadEnd(reader, "params");
+            ReadDocumentEnd(reader);
+            return new XmlRpcAnswer(value, null);
         }
         catch (Exception exception) when (exception is XmlException or InvalidOperationException or DecoderFallbackException)
         {
@@ -213,6 +220,17 @@ public static class XmlRpc
         if (reader.NodeType != XmlNodeType.Element || reader.LocalName != name)
         {
             throw new FormatException("Unexpected XML-RPC content.");
+        }
+    }
+
+    /// <summary>The closing <c>methodResponse</c> and then nothing more: a cut-off or padded answer isn't one.</summary>
+    private static void ReadDocumentEnd(XmlReader reader)
+    {
+        ReadEnd(reader, "methodResponse");
+        // The reader skips trailing whitespace and comments and throws on a second element, so anything left is junk.
+        if (!reader.EOF)
+        {
+            throw new FormatException("Content after the XML-RPC answer.");
         }
     }
 

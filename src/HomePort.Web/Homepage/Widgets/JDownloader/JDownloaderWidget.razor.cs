@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using HomePort.Integrations.Downloaders;
 using HomePort.Integrations.JDownloader;
 using HomePort.Web.Homepage.Widgets.Downloaders;
@@ -20,7 +21,35 @@ public partial class JDownloaderWidget
         },
         Note: "HomePort reads JDownloader through a MyJD-API bridge (the rix1337/docker-myjd-api service), which signs in to " +
             "My.JDownloader for it. Enter the bridge's address as the URL. The username and password are the bridge's own optional " +
-            "login, not your My.JDownloader account; leave them empty when the bridge has none.");
+            "login, not your My.JDownloader account; leave them empty when the bridge has none.",
+        CompatContent: CompatContent);
 
     internal override DownloaderApp Downloader => App;
+
+    /// <summary>
+    /// The Organizr queue route's content: downloads in <c>queueItems</c>, and the LinkGrabber's packages by state in
+    /// <c>grabberItems</c> (decrypted, ready to add), <c>encryptedItems</c> (links that couldn't be decrypted) and
+    /// <c>offlineItems</c>. Each package as the card reads it, without the <c>list</c> it came from.
+    /// </summary>
+    private static Dictionary<string, object?> CompatContent(IReadOnlyList<DownloadItem> items)
+    {
+        List<JsonObject> From(string list) =>
+        [
+            .. items.Where(item => DownloaderHttp.Text(item.Upstream, "list") == list).Select(item =>
+            {
+                var package = (JsonObject)item.Upstream.DeepClone();
+                package.Remove("list");
+                return package;
+            }),
+        ];
+
+        return new Dictionary<string, object?>
+        {
+            ["queueItems"] = From("downloader"),
+            ["historyItems"] = false,
+            ["grabberItems"] = From("linkgrabber_decrypted"),
+            ["encryptedItems"] = From("linkgrabber_failed"),
+            ["offlineItems"] = From("linkgrabber_offline"),
+        };
+    }
 }

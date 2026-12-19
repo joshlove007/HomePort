@@ -101,7 +101,7 @@ public sealed partial class JDownloaderClient(HttpClient http)
         {
             ["list"] = list,
             ["name"] = name,
-            ["links"] = package["links"] is JsonValue links && links.TryGetValue<double>(out var count) && double.IsFinite(count) ? count : null,
+            ["links"] = DownloaderHttp.RawNumber(package["links"]),
             ["enabled"] = enabled,
             ["hosts"] = package["hosts"] is JsonArray hosts
                 ? new JsonArray([.. hosts.OfType<JsonValue>().Select(host => host.TryGetValue<string>(out var text) ? text : null)
@@ -112,7 +112,8 @@ public sealed partial class JDownloaderClient(HttpClient http)
             ["percentage"] = percent,
             ["speed"] = Short(DownloaderHttp.Text(package, "speed"), MaxShortText),
             ["eta"] = Short(DownloaderHttp.Text(package, "eta"), MaxShortText),
-            ["uuid"] = package["uuid"] is JsonValue uuid && (uuid.TryGetValue<double>(out _) || uuid.TryGetValue<string>(out _)) ? Uuid(uuid) : null,
+            // As the bridge wrote it: a JavaScript-sized id must not turn into a nearby double (or infinity).
+            ["uuid"] = package["uuid"] is JsonValue uuid && uuid.TryGetValue<string>(out var id) ? Short(id, MaxShortText) : DownloaderHttp.RawNumber(package["uuid"]),
         };
         var eta = Duration(DownloaderHttp.Text(package, "eta"));
         return new DownloadItem(
@@ -172,9 +173,6 @@ public sealed partial class JDownloaderClient(HttpClient http)
         JsonValue value when value.TryGetValue<double>(out var number) && double.IsFinite(number) => DownloaderHttp.Clamp(number),
         _ => 0,
     };
-
-    private static JsonNode Uuid(JsonValue uuid) =>
-        uuid.TryGetValue<string>(out var text) ? Short(text, MaxShortText) : JsonValue.Create(uuid.GetValue<double>());
 
     private static string Short(string text, int max) => text.Length > max ? text[..max] : text;
 

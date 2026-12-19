@@ -495,8 +495,10 @@ The calendar window, shared by every app that feeds a calendar.
 
 #### `homepage.rtorrent`
 
-`urlOverride`, when set, is the full XML-RPC address the widget calls (and sends the password to) instead of
-`<url>/RPC2`.
+`urlOverride`, when set, is the full XML-RPC address the widget calls (and sends the password to), path, trailing
+slash and query kept as typed, instead of `<url>/RPC2`. Changing it to any other request URI, even on the same host,
+needs the password again. `ignoreLabel` may list several labels, comma separated. A `limit` of 0 lists up to 1,000
+torrents, as in Organizr.
 
 | Property | Type | From | Organizr default |
 | --- | --- | --- | --- |

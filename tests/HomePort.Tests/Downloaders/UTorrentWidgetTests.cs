@@ -42,7 +42,8 @@ public sealed class UTorrentWidgetTests : IDisposable
         Assert.True(items[4].GetProperty("error").GetBoolean());
         compat.AssertSuccess(null);
         var torrent = compat.Data.GetProperty("content").GetProperty("queueItems")[0];
-        Assert.Equal(("AAA111", "Debian netinst", 456), (torrent.GetProperty("hash").GetString(), torrent.GetProperty("name").GetString(), torrent.GetProperty("percentProgress").GetInt32()));
+        Assert.Equal(("AAA111", 201, "Debian netinst", 456), (torrent.GetProperty("Hash").GetString(), torrent.GetProperty("TorrentStatus").GetInt32(),
+            torrent.GetProperty("Name").GetString(), torrent.GetProperty("Progress").GetInt32()));
         // One token for both calls, sent with its cookie.
         Assert.Equal(1, _app.UTorrent.TokenRequests);
         Assert.Equal(3, _app.UTorrent.Requests.Count);
@@ -75,6 +76,38 @@ public sealed class UTorrentWidgetTests : IDisposable
         Assert.True(JsonElement.Parse(body).GetProperty("ok").GetBoolean());
         Assert.Equal(2, _app.UTorrent.TokenRequests);
         Assert.Equal(5, _app.UTorrent.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_fresh_token_turned_down_once_is_fetched_again_without_a_credentials_pause()
+    {
+        await SetUpAsync();
+        _app.UTorrent.RefuseFirstList = true;
+        using var user = await _app.UserAsync();
+
+        var (status, body) = await DownloaderTestApp.DataAsync(user, "utorrent");
+        (await CompatCalls.GetAsync(user, QueuePath)).AssertSuccess(null);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.True(JsonElement.Parse(body).GetProperty("ok").GetBoolean());
+        // token, list (401), token, list; then the remembered token.
+        Assert.Equal(2, _app.UTorrent.TokenRequests);
+        Assert.Equal(5, _app.UTorrent.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Large_counters_keep_every_digit_and_numbers_out_of_range_are_dropped()
+    {
+        await SetUpAsync();
+        _app.UTorrent.RawAnswer = """{"torrents":[["AAA111",201,"Big",9007199254740993,1000,0,0,1e400,0,0,0,"",0,0,0,0,0,0,0]]}""";
+        using var user = await _app.UserAsync();
+
+        var result = await CompatCalls.GetAsync(user, QueuePath);
+
+        result.AssertSuccess(null);
+        var torrent = result.Data.GetProperty("content").GetProperty("queueItems")[0];
+        Assert.Equal("9007199254740993", torrent.GetProperty("Size").GetRawText());
+        Assert.Equal(JsonValueKind.Null, torrent.GetProperty("Ratio").ValueKind);
     }
 
     [Fact]

@@ -32,13 +32,13 @@ internal sealed partial class FakeRTorrent : FakeDownloader
         await ThrowIfDownAsync(request, cancellationToken);
         var body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
         var method = MethodName().Match(body).Groups[1].Value;
-        Record($"{request.Method} {request.RequestUri!.AbsolutePath} {method}");
+        Record($"{request.Method} {request.RequestUri!.PathAndQuery} {method}");
         lock (Methods)
         {
             Methods.Add(method);
         }
 
-        if (request.Method != HttpMethod.Post || request.RequestUri.AbsolutePath != RpcPath)
+        if (request.Method != HttpMethod.Post || request.RequestUri.PathAndQuery != RpcPath)
         {
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
@@ -109,7 +109,7 @@ internal sealed partial class FakeRTorrent : FakeDownloader
             ["d.is_hash_checking="] = hashing, ["d.size_bytes="] = size, ["d.completed_bytes="] = completed, ["d.left_bytes="] = size - completed,
             ["d.down.rate="] = down, ["d.up.rate="] = up, ["d.ratio="] = ratio, ["d.custom1="] = label,
             ["d.timestamp.started="] = started, ["d.timestamp.finished="] = 0,
-            ["d.base_path="] = "/downloads/" + name, ["d.message="] = "Tracker: https://tracker.test/announce?passkey=synthetic-passkey",
+            ["d.peers_accounted="] = active * 3, ["d.peers_complete="] = active * 7, ["d.message="] = "Tracker: https://tracker.test/announce?passkey=synthetic-passkey",
         };
     }
 
@@ -141,6 +141,11 @@ internal sealed class FakeUTorrent : FakeDownloader
     /// <summary>The status a stale token gets: 400 (uTorrent 2 and 3), 401 on some builds.</summary>
     public HttpStatusCode StaleStatus { get; set; } = HttpStatusCode.BadRequest;
 
+    /// <summary>Turns down the first list call (401) and starts a new token, as uTorrent can right after a restart.</summary>
+    public bool RefuseFirstList { get; set; }
+
+    private bool _refusedOnce;
+
     /// <summary>Starts a new token, as uTorrent does after a restart or when one times out.</summary>
     public void RotateToken() => _token++;
 
@@ -170,6 +175,13 @@ internal sealed class FakeUTorrent : FakeDownloader
 
         var query = HttpUtility.ParseQueryString(request.RequestUri.Query);
         var cookie = request.Headers.TryGetValues("Cookie", out var values) ? values.Single() : string.Empty;
+        if (RefuseFirstList && !_refusedOnce)
+        {
+            _refusedOnce = true;
+            RotateToken();
+            return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        }
+
         if (query["token"] != Token || cookie != $"GUID=synthetic-guid-{_token}")
         {
             return new HttpResponseMessage(StaleStatus) { Content = new StringContent("invalid request") };

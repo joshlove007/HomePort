@@ -27,6 +27,12 @@ public abstract class DownloaderSettings
     /// <summary>Whether an address is set at all (usable or not): what Organizr's "not empty" check asks of the URL.</summary>
     public virtual bool HasAddress() => !string.IsNullOrWhiteSpace(Url);
 
+    /// <summary>
+    /// Where the credential is sent, as comparable text: the address the client actually calls (normalized), or the
+    /// address as typed when it isn't usable. A stored credential may only stay while this stays the same.
+    /// </summary>
+    public virtual string CredentialTarget() => Server()?.BaseUri.AbsoluteUri ?? (Url ?? string.Empty).Trim();
+
     /// <summary>The most queue entries listed once the card's filters applied (rTorrent's limit); null lists them all.</summary>
     public virtual int? ListLimit() => null;
 }

@@ -26,15 +26,16 @@ public sealed partial class UTorrentClient(HttpClient http)
     private const int MaxTokenPage = 64 * 1024;
 
     /// <summary>
-    /// The array positions passed on, by name. Not the download and RSS feed URLs (which can carry passkeys), the save
-    /// path or the stream id.
+    /// The array positions passed on, under the names the Organizr-compatible route uses (<c>Hash</c>,
+    /// <c>TorrentStatus</c>, <c>Name</c>, <c>Progress</c> in thousandths, ...). Not the download and RSS feed URLs (which
+    /// can carry passkeys), the save path or the stream id.
     /// </summary>
     public static readonly IReadOnlyList<(int Index, string Field)> Columns =
     [
-        (0, "hash"), (1, "status"), (2, "name"), (3, "size"), (4, "percentProgress"), (5, "downloaded"), (6, "uploaded"), (7, "ratio"),
-        (8, "uploadSpeed"), (9, "downloadSpeed"), (10, "eta"), (11, "label"), (12, "peersConnected"), (13, "peersInSwarm"),
-        (14, "seedsConnected"), (15, "seedsInSwarm"), (16, "availability"), (17, "queueOrder"), (18, "remaining"), (21, "statusMessage"),
-        (23, "dateAdded"), (24, "dateCompleted"),
+        (0, "Hash"), (1, "TorrentStatus"), (2, "Name"), (3, "Size"), (4, "Progress"), (5, "Downloaded"), (6, "Uploaded"), (7, "Ratio"),
+        (8, "UploadSpeed"), (9, "DownloadSpeed"), (10, "Eta"), (11, "Label"), (12, "PeersConnected"), (13, "PeersInSwarm"),
+        (14, "SeedsConnected"), (15, "SeedsInSwarm"), (16, "Availability"), (17, "TorrentQueueOrder"), (18, "Remaining"),
+        (21, "StatusMessage"), (23, "DateAdded"), (24, "DateCompleted"),
     ];
 
     [Flags]
@@ -69,24 +70,34 @@ public sealed partial class UTorrentClient(HttpClient http)
                 sessions.Forget(App, session);
             }
 
-            var (refused, fresh) = await TokenAsync(auth, token);
-            if (refused)
+            // A fresh token can still be turned down once (it raced a restart, or the build answers a new session's first
+            // list with 401), so a second fresh token gets a second try; only its answer decides.
+            for (var round = 0; ; round++)
             {
-                return DownloaderSnapshot.Refused;
-            }
+                var (refused, fresh) = await TokenAsync(auth, token);
+                if (refused)
+                {
+                    return DownloaderSnapshot.Refused;
+                }
 
-            if (fresh is null)
-            {
-                return DownloaderSnapshot.Failed;
-            }
+                if (fresh is null)
+                {
+                    return DownloaderSnapshot.Failed;
+                }
 
-            var (_, snapshot) = await ListAsync(fresh, auth, token);
-            if (snapshot.Outcome == DownloaderOutcome.Ok)
-            {
-                sessions.Remember(App, key, fresh);
-            }
+                var (status, snapshot) = await ListAsync(fresh, auth, token);
+                if (round == 0 && status is (HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized))
+                {
+                    continue;
+                }
 
-            return snapshot;
+                if (snapshot.Outcome == DownloaderOutcome.Ok)
+                {
+                    sessions.Remember(App, key, fresh);
+                }
+
+                return snapshot;
+            }
         }, cancellationToken);
     }
 
@@ -190,8 +201,8 @@ public sealed partial class UTorrentClient(HttpClient http)
             torrent[field] = index < row.Count && row[index] is JsonValue value ? Copy(value) : null;
         }
 
-        var status = (Status)(int)Math.Clamp(DownloaderHttp.Number(torrent, "status"), 0, int.MaxValue);
-        var progress = Math.Clamp(DownloaderHttp.Number(torrent, "percentProgress") / 1000, 0, 1);
+        var status = (Status)(int)Math.Clamp(DownloaderHttp.Number(torrent, "TorrentStatus"), 0, int.MaxValue);
+        var progress = Math.Clamp(DownloaderHttp.Number(torrent, "Progress") / 1000, 0, 1);
         var finished = progress >= 1;
         var (kind, state) =
             status.HasFlag(Status.Error) ? (DownloadKind.Error, "Error")
@@ -201,27 +212,29 @@ public sealed partial class UTorrentClient(HttpClient http)
             : status.HasFlag(Status.Queued) ? finished ? (DownloadKind.Seeding, "Queued to seed") : (DownloadKind.Queued, "Queued")
             : finished ? (DownloadKind.Done, "Finished")
             : (DownloadKind.Paused, "Stopped");
-        var eta = DownloaderHttp.Number(torrent, "eta");
+        var eta = DownloaderHttp.Number(torrent, "Eta");
         return new DownloadItem(
             torrent,
-            DownloaderHttp.Text(torrent, "name"),
+            DownloaderHttp.Text(torrent, "Name"),
             kind,
             state,
             progress,
-            DownloaderHttp.Count(torrent, "downloadSpeed"),
-            DownloaderHttp.Count(torrent, "uploadSpeed"),
+            DownloaderHttp.Count(torrent, "DownloadSpeed"),
+            DownloaderHttp.Count(torrent, "UploadSpeed"),
             EtaSeconds: kind == DownloadKind.Downloading && eta > 0 ? DownloaderHttp.Clamp(eta) : null,
-            Size: DownloaderHttp.Count(torrent, "size"),
-            Ratio: DownloaderHttp.Number(torrent, "ratio") / 1000,
-            Category: DownloaderHttp.Text(torrent, "label"));
+            Size: DownloaderHttp.Count(torrent, "Size"),
+            Ratio: DownloaderHttp.Number(torrent, "Ratio") / 1000,
+            Category: DownloaderHttp.Text(torrent, "Label"));
     }
 
-    /// <summary>A number, flag or string (cut to <see cref="MaxText"/>); anything else is left out.</summary>
+    /// <summary>
+    /// A string (cut to <see cref="MaxText"/>), a flag, or a finite number as uTorrent wrote it (so byte counters keep
+    /// every digit); anything else is left out.
+    /// </summary>
     private static JsonNode? Copy(JsonValue value) =>
         value.TryGetValue<string>(out var text) ? (text.Length > MaxText ? text[..MaxText] : text)
-        : value.TryGetValue<double>(out var number) ? JsonValue.Create(number)
         : value.TryGetValue<bool>(out var flag) ? JsonValue.Create(flag)
-        : null;
+        : DownloaderHttp.RawNumber(value);
 
     [GeneratedRegex("""<div[^>]*\bid\s*=\s*['"]token['"][^>]*>\s*(?<token>[A-Za-z0-9_\-+/=]{1,256})\s*</div>""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex TokenPattern();

@@ -15,10 +15,10 @@ public partial class RTorrentWidget
         async (services, sessions, settings, password, cancellationToken) =>
         {
             var rtorrent = (RTorrentSettings)settings;
-            var exact = rtorrent.HasOverride();
-            var key = DownloaderSessions.Key(settings, rtorrent.Username, password, exact ? "override" : "rpc2");
+            var endpoint = rtorrent.Endpoint() ?? throw new HttpRequestException("The XML-RPC address isn't a usable http(s) URL.");
+            var key = DownloaderSessions.Key(settings, rtorrent.Username, password, endpoint.AbsoluteUri);
             var queue = await DownloaderSource.Client<RTorrentClient>(services, TypeId, settings)
-                .LoadAsync(sessions, key, rtorrent.Username, password, exact, cancellationToken);
+                .LoadAsync(sessions, key, rtorrent.Username, password, endpoint, cancellationToken);
             return RTorrentClient.Arrange(queue, rtorrent);
         });
 
