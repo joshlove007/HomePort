@@ -248,6 +248,11 @@ public static partial class SettingsMap
         new("homepage.lidarr", "useCustomCertificate", "lidarrUseCustomCertificate", Flag, false),
         new("homepage.calendar", "pastDays", "calendarStart", Number, 14),
         new("homepage.calendar", "futureDays", "calendarEnd", Number, 14),
+        new("homepage.calendar", "defaultView", "calendarDefault", Text, "month"),
+        new("homepage.calendar", "firstDay", "calendarFirstDay", Number, 1),
+        new("homepage.calendar", "timeFormat", "calendarTimeFormat", Text, "h(:mm)t"),
+        new("homepage.calendar", "limit", "calendarLimit", Number, 1000),
+        new("homepage.calendar", "refreshMs", "calendarRefresh", Number, 60000),
 
         new("homepage.sabnzbd", "url", "sabnzbdURL", Text, ""),
         new("homepage.sabnzbd", "combine", "sabnzbdCombine", Flag, false),
@@ -365,6 +370,8 @@ public static partial class SettingsMap
         new("homepage.sonarr.token", "sonarrToken"),
         new("homepage.radarr.token", "radarrToken"),
         new("homepage.lidarr.token", "lidarrToken"),
+        // The iCal addresses can carry a private key, so they're a secret (comma separated, as Organizr keeps them).
+        new("homepage.calendar.ical", "calendariCal"),
         new("homepage.sabnzbd.apiKey", "sabnzbdToken"),
         new("homepage.nzbget.password", "nzbgetPassword"),
         new("homepage.transmission.password", "transmissionPassword"),
@@ -396,6 +403,7 @@ public static partial class SettingsMap
         new("bookmarks", "homepageBookmarksEnabled", "homepageBookmarksAuth", new OrderKey("homepageOrderBookmarks", 40)),
         new("ombi", "homepageOmbiEnabled", "homepageOmbiAuth", new OrderKey("homepageOrderombi", 13)),
         new("overseerr", "homepageOverseerrEnabled", "homepageOverseerrAuth", new OrderKey("homepageOrderoverseerr", 39)),
+        new("calendar", "homepageCalendarEnabled", "homepageCalendarAuth", new OrderKey("homepageOrdercalendar", 14)),
         // Organizr shows these three inside its calendar item, so they have no order key of their own.
         new("sonarr", "homepageSonarrEnabled", "homepageSonarrAuth") { Position = 14 },
         new("radarr", "homepageRadarrEnabled", "homepageRadarrAuth") { Position = 14 },

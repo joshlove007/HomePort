@@ -435,12 +435,20 @@ then isn't called. `<app>Icon`, `<app>CalendarLink`, `<app>FrameTarget` and `<ap
 
 #### `homepage.calendar`
 
-The calendar window, shared by every app that feeds a calendar.
+The calendar card's settings. The window is shared by every app that feeds a calendar. The iCal feed addresses can hold a
+private key, so `calendariCal` is the secret `homepage.calendar.ical` (below), comma separated as Organizr keeps it;
+the feeds' names, colours and groups (`icalFeeds`), the source colours and the feeds' certificate options are
+HomePort's own. `calendarLocale` stays in the unmapped bag (HomePort uses the visitor's browser language).
 
 | Property | Type | From | Organizr default |
 | --- | --- | --- | --- |
 | `pastDays` | int | `calendarStart` | `14` |
 | `futureDays` | int | `calendarEnd` | `14` |
+| `defaultView` | string | `calendarDefault` | `month` |
+| `firstDay` | int | `calendarFirstDay` | `1` |
+| `timeFormat` | string | `calendarTimeFormat` | `h(:mm)t` |
+| `limit` | int | `calendarLimit` | `1000` |
+| `refreshMs` | int | `calendarRefresh` | `60000` |
 
 #### `homepage.sabnzbd`
 
@@ -686,6 +694,7 @@ again after a widget was turned off in Organizr turns it off here too. Its setti
 | `bookmarks` | `homepageBookmarksEnabled` | `homepageBookmarksAuth` | `homepageOrderBookmarks` (40) |
 | `ombi` | `homepageOmbiEnabled` | `homepageOmbiAuth` | `homepageOrderombi` (13) |
 | `overseerr` | `homepageOverseerrEnabled` | `homepageOverseerrAuth` | `homepageOrderoverseerr` (39) |
+| `calendar` | `homepageCalendarEnabled` | `homepageCalendarAuth` | `homepageOrdercalendar` (14) |
 | `sonarr` | `homepageSonarrEnabled` | `homepageSonarrAuth` | none (see below) |
 | `radarr` | `homepageRadarrEnabled` | `homepageRadarrAuth` | none (see below) |
 | `lidarr` | `homepageLidarrEnabled` | `homepageLidarrAuth` | none (see below) |
@@ -724,6 +733,7 @@ secrets are skipped).
 | `homepage.ombi.apiKey` | `ombiToken` |
 | `homepage.emby.apiKey` | `embyToken` |
 | `homepage.sonarr.token`, `homepage.radarr.token`, `homepage.lidarr.token` | `sonarrToken`, `radarrToken`, `lidarrToken` (one key per URL, comma separated) |
+| `homepage.calendar.ical` | `calendariCal` (the iCal feed addresses, comma separated) |
 | `homepage.sabnzbd.apiKey` | `sabnzbdToken` |
 | `homepage.nzbget.password` | `nzbgetPassword` |
 | `homepage.transmission.password` | `transmissionPassword` |
