@@ -1,0 +1,10 @@
+@page "/admin/homepage/utorrent"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("uTorrent", Icon = Icons.Material.Filled.Download, Group = "Homepage", EditsRefresh = true, Order = 55)]
+@using HomePort.Web.Homepage.Widgets.Downloaders
+
+<PageTitle>uTorrent · Homepage · Admin · HomePort</PageTitle>
+
+<DownloaderSettingsForm App="UTorrentWidget.App" />

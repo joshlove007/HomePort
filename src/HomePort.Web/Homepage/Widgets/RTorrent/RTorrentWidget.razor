@@ -1,0 +1,7 @@
+@attribute [HomepageWidget(TypeId, "rTorrent", Order = 15, RefreshSeconds = 60, SettingsPage = "/admin/homepage/rtorrent",
+    EnabledKey = "homepagerTorrentEnabled", Icon = "dashboard-icons::rutorrent",
+    Description = "Transfer speeds and the torrent list from rTorrent.")]
+@using HomePort.Web.Homepage.Widgets.Downloaders
+@inherits DownloaderWidget
+
+<DownloaderCard Title="rTorrent" />

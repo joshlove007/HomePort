@@ -4,6 +4,7 @@ using HomePort.Integrations;
 using HomePort.Integrations.Arr;
 using HomePort.Integrations.Sabnzbd;
 using HomePort.Integrations.HealthChecks;
+using HomePort.Integrations.RTorrent;
 using HomePort.Integrations.Pihole;
 using HomePort.Web.Sso;
 
@@ -22,8 +23,12 @@ internal static class CredentialBindings
     /// properties that point the same credentials at a file (<c>file:/run/secrets/...</c>), which win at runtime.
     /// <see cref="Address"/> is where its client actually sends for a configured URL, as comparable text (null when unusable).
     /// <see cref="Url"/> is the property holding that URL; a section with two (JellyStat's internal URL) has a binding for each.
+    /// <see cref="Resolve"/>, when set, works out the target from more than <c>url</c> (rTorrent's XML-RPC request URI,
+    /// which an override replaces): the text as typed and the address the client calls (null when unusable).
     /// </summary>
-    internal sealed record Binding(string Section, string[] Secrets, string[] Files, Func<string, string?> Address, string Url = "url");
+    internal sealed record Binding(
+        string Section, string[] Secrets, string[] Files, Func<string, string?> Address, string Url = "url",
+        Func<Func<string, JsonNode?>, (string Raw, string? Address)>? Resolve = null);
 
     public static IReadOnlyList<Binding> All { get; } =
     [
@@ -40,6 +45,9 @@ internal static class CredentialBindings
         new("homepage.nzbget", ["homepage.nzbget.password"], [], IntegrationAddress),
         new("homepage.transmission", ["homepage.transmission.password"], [], IntegrationAddress),
         new("homepage.deluge", ["homepage.deluge.password"], [], IntegrationAddress),
+        new("homepage.rtorrent", ["homepage.rtorrent.password"], [], IntegrationAddress, Resolve: RTorrentTarget),
+        new("homepage.utorrent", ["homepage.utorrent.password"], [], IntegrationAddress),
+        new("homepage.jdownloader", ["homepage.jdownloader.password"], [], IntegrationAddress),
         new("homepage.tautulli", ["homepage.tautulli.apiKey"], [], TautulliAddress),
         new("homepage.uptimekuma", ["homepage.uptimekuma.apiKey"], [], IntegrationAddress),
         new("homepage.healthchecks", ["homepage.healthchecks.apiKey"], [], HealthChecksAddresses),
@@ -70,12 +78,32 @@ internal static class CredentialBindings
     /// </summary>
     public static bool NeedsSecretsAgain(Binding binding, Func<string, JsonNode?> before, Func<string, JsonNode?> after)
     {
-        var url = Text(after(binding.Url));
-        return url.Trim().Length > 0 && (
-            !SameAddress(binding, Text(before(binding.Url)), url) ||
+        var next = Target(binding, after);
+        return next.Raw.Trim().Length > 0 && (
+            !SameAddress(Target(binding, before), next) ||
             Homepage.CertificateCheck.Weakens(
                 (IsOn(before("disableCertCheck")), IsOn(before("useCustomCertificate"))),
                 (IsOn(after("disableCertCheck")), IsOn(after("useCustomCertificate")))));
+    }
+
+    /// <summary>Where the credentials go: the URL as typed and the address its client calls.</summary>
+    private static (string Raw, string? Address) Target(Binding binding, Func<string, JsonNode?> read)
+    {
+        if (binding.Resolve is { } resolve)
+        {
+            return resolve(read);
+        }
+
+        var url = Text(read(binding.Url));
+        return (url, binding.Address(url));
+    }
+
+    /// <summary>rTorrent: the XML-RPC request URI, the override (path and query kept) when set, else the URL plus RPC2.</summary>
+    private static (string Raw, string? Address) RTorrentTarget(Func<string, JsonNode?> read)
+    {
+        var url = Text(read("url"));
+        var endpoint = Text(read("urlOverride"));
+        return (endpoint.Trim().Length > 0 ? endpoint : url, RTorrentSettings.EndpointFor(url, endpoint)?.AbsoluteUri);
     }
 
     /// <summary>The config key a secret is sent and read as.</summary>
@@ -84,10 +112,10 @@ internal static class CredentialBindings
     private static bool IsOn(JsonNode? value) => SettingsMap.Scalar(value) is true;
 
     /// <summary>Whether both URLs reach the same address the way the binding's client reads them; unusable ones must match exactly.</summary>
-    private static bool SameAddress(Binding binding, string before, string after) =>
-        binding.Address(before) is { } old && binding.Address(after) is { } next
+    private static bool SameAddress((string Raw, string? Address) before, (string Raw, string? Address) after) =>
+        before.Address is { } old && after.Address is { } next
             ? string.Equals(old, next, StringComparison.Ordinal)
-            : string.Equals(before, after, StringComparison.Ordinal);
+            : string.Equals(before.Raw, after.Raw, StringComparison.Ordinal);
 
     /// <summary>Single-URL homepage widgets: <see cref="IntegrationServer"/> drops spaces and trailing slashes.</summary>
     private static string? IntegrationAddress(string url) => IntegrationServer.TryNormalize(url, out var uri) ? uri.AbsoluteUri : null;

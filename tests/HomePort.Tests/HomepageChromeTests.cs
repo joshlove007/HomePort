@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests;
 
-/// <summary>The homepage's shared card chrome, ghost cards, page header and status colours.</summary>
+/// <summary>The homepage's shared card chrome, the "needs setup" strip, page header and status colours.</summary>
 public sealed class HomepageChromeTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -15,7 +15,7 @@ public sealed class HomepageChromeTests
     private static readonly Uri Home = new("/", UriKind.Relative);
 
     [Fact]
-    public async Task Widgets_switched_on_but_not_set_up_are_ghost_cards_for_co_admins_and_hidden_from_everyone_else()
+    public async Task Widgets_switched_on_but_not_set_up_are_one_strip_for_co_admins_and_hidden_from_everyone_else()
     {
         using var factory = new HomePortFactory { TestServices = services => services.AddSingleton(TestArtWidget.Catalog()) };
         await factory.UpdateAsync(async db =>
@@ -25,42 +25,53 @@ public sealed class HomepageChromeTests
             db.HomepageItems.Add(new HomepageItem { Type = "bookmarks", Enabled = true, Order = 2, RequiredGroupId = GroupLevels.Guest });
             await db.SaveChangesAsync();
         });
-        using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync("ghost-admin", GroupLevels.Admin));
+        var adminUser = await factory.AddUserAsync("ghost-admin", GroupLevels.Admin);
+        using var admin = await factory.SignedInClientAsync(adminUser);
         using var coAdmin = await factory.SignedInClientAsync(await factory.AddUserAsync("ghost-coadmin", GroupLevels.CoAdmin));
         using var user = await factory.SignedInClientAsync(await factory.AddUserAsync("ghost-user", GroupLevels.User));
         using var guest = factory.AnonymousClient();
 
+        var keys = new List<string>();
         foreach (var client in new[] { admin, coAdmin })
         {
             var page = await client.GetStringAsync(Home, Cancel);
-            var art = Card(page, "data-hp-ghost=\"test-art\"");
-            Assert.Contains("Test art isn&#x27;t set up yet", art, StringComparison.Ordinal);
-            Assert.Contains($"href=\"{HomepageCards.AdminPage}\"", art, StringComparison.Ordinal);
-            Assert.Contains("Only admins see this", art, StringComparison.Ordinal);
-            Assert.DoesNotContain("data-hp-src", art, StringComparison.Ordinal);
+            var strip = Strip(page);
+            // Hidden until homepage.js has checked it wasn't dismissed for this same list.
+            Assert.Matches("<aside class=\"hp-setup-strip\"[^>]* data-hp-setup=\"bookmarks,test-art\"[^>]* hidden>", strip);
+            Assert.Contains("2 widgets need setup:", strip, StringComparison.Ordinal);
+            Assert.Contains($"<a href=\"{HomepageCards.AdminPage}\" title=\"Test art isn&#x27;t set up yet.\" data-hp-ghost=\"test-art\">Test art</a>", strip, StringComparison.Ordinal);
+            Assert.Contains($"<a href=\"{BookmarksAdminPage.Route}\" title=\"The Bookmarks plugin is switched off.\" data-hp-ghost=\"bookmarks\">Bookmarks</a>", strip, StringComparison.Ordinal);
+            Assert.Contains($"<a class=\"hp-setup-link\" href=\"{HomepageCards.AdminPage}\">Homepage settings</a>", strip, StringComparison.Ordinal);
+            Assert.Contains("data-hp-setup-dismiss aria-label=\"Hide until another widget needs setup\"", strip, StringComparison.Ordinal);
+            keys.Add(Regex.Match(strip, "data-hp-store=\"([0-9a-f]{16})\"").Groups[1].Value);
 
-            var bookmarks = Card(page, "data-hp-ghost=\"bookmarks\"");
-            Assert.Contains("The Bookmarks plugin is switched off", bookmarks, StringComparison.Ordinal);
-            Assert.Contains($"href=\"{BookmarksAdminPage.Route}\"", bookmarks, StringComparison.Ordinal);
-            Assert.DoesNotContain("Nothing to show here yet", page, StringComparison.Ordinal);
+            // No card per widget any more, and the page still has its empty state and its script.
+            Assert.DoesNotContain("<article", page, StringComparison.Ordinal);
+            Assert.Contains("Nothing to show here yet", page, StringComparison.Ordinal);
+            Assert.Contains("js/homepage", page, StringComparison.Ordinal);
         }
+
+        // Each account remembers its own dismissal, under a key that isn't the user id.
+        Assert.Equal(2, keys.Distinct(StringComparer.Ordinal).Count());
+        Assert.DoesNotContain(keys, key => key == adminUser.Id.ToString(CultureInfo.InvariantCulture) || key.Length != 16);
 
         foreach (var client in new[] { user, guest })
         {
             var page = await client.GetStringAsync(Home, Cancel);
             Assert.DoesNotContain("data-hp-ghost", page, StringComparison.Ordinal);
-            Assert.DoesNotContain("hp-widget-ghost", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("hp-setup-strip", page, StringComparison.Ordinal);
             Assert.Contains("Nothing to show here yet", page, StringComparison.Ordinal);
         }
 
-        // Once it's set up, it's an ordinary card for everyone.
+        // Once it's set up, it's an ordinary card for everyone and the strip names one widget.
         await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync("homepage.test-art", new TestArtWidget.Settings { Url = "http://art.test" }, Cancel));
         var adminPage = await admin.GetStringAsync(Home, Cancel);
         Assert.DoesNotContain("data-hp-ghost=\"test-art\"", adminPage, StringComparison.Ordinal);
         Assert.Contains("data-hp-widget=\"test-art\"", adminPage, StringComparison.Ordinal);
+        Assert.Contains("1 widget needs setup:", Strip(adminPage), StringComparison.Ordinal);
+        Assert.Contains("data-hp-setup=\"bookmarks\"", Strip(adminPage), StringComparison.Ordinal);
         Assert.Contains("data-hp-widget=\"test-art\"", await user.GetStringAsync(Home, Cancel), StringComparison.Ordinal);
     }
-
     [Fact]
     public async Task Every_card_has_the_shared_chrome_with_retry_and_only_co_admins_get_the_settings_link()
     {
@@ -84,6 +95,13 @@ public sealed class HomepageChromeTests
             Assert.Contains("data-hp-status data-status=\"loading\"", card, StringComparison.Ordinal);
             Assert.Contains("data-hp-updated", card, StringComparison.Ordinal);
             Assert.Contains("aria-label=\"Refresh Test broken\"", card, StringComparison.Ordinal);
+            // Card icon buttons have a 32px hit area (homepage.css); "Updated" can take focus for its exact time.
+            Assert.Matches("<button type=\"button\" class=\"hp-icon-button hp-widget-icon-button hp-widget-refresh\" data-hp-refresh", card);
+            Assert.Contains("<time class=\"hp-widget-updated\" data-hp-updated tabindex=\"0\"></time>", card, StringComparison.Ordinal);
+            // The collapsed row's parts: "not answering since", its Retry and the toggle that shows the whole card.
+            Assert.Contains("data-hp-since", card, StringComparison.Ordinal);
+            Assert.Matches("<button type=\"button\" class=\"hp-widget-action hp-widget-collapsed-retry\" data-hp-retry>", card);
+            Assert.Matches("data-hp-expand aria-expanded=\"false\"\\s+aria-label=\"Show details about Test broken\"", card);
             Assert.Contains("class=\"hp-skeleton\"", card, StringComparison.Ordinal);
             Assert.Matches("<div class=\"hp-widget-problem\"[^>]*hidden", card);
             Assert.Contains("<button type=\"button\" class=\"hp-widget-action\" data-hp-retry>Retry</button>", card, StringComparison.Ordinal);
@@ -194,6 +212,13 @@ public sealed class HomepageChromeTests
         Assert.True(at >= 0, $"No card with {marker}.");
         var start = page.LastIndexOf("<article", at, StringComparison.Ordinal);
         return page[start..(page.IndexOf("</article>", at, StringComparison.Ordinal) + "</article>".Length)];
+    }
+
+    private static string Strip(string page)
+    {
+        var start = page.IndexOf("<aside class=\"hp-setup-strip\"", StringComparison.Ordinal);
+        Assert.True(start >= 0, "No setup strip.");
+        return page[start..(page.IndexOf("</aside>", start, StringComparison.Ordinal) + "</aside>".Length)];
     }
 
     private static string Block(string css, string opening)
