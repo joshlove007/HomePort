@@ -264,7 +264,7 @@ internal static partial class Registration
         !username.Equals("guest", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Used as anyone's user name or email, or as a directory name linked to an account.</summary>
-    private static async Task<bool> UsernameTakenAsync(HomePortDb db, string username, CancellationToken cancellationToken)
+    internal static async Task<bool> UsernameTakenAsync(HomePortDb db, string username, CancellationToken cancellationToken)
     {
         if (await UserRules.CheckUsernameAsync(db, username, 0, cancellationToken) is not null)
         {
@@ -286,7 +286,7 @@ internal static partial class Registration
         return CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(stored)), SHA256.HashData(Encoding.UTF8.GetBytes(submitted)));
     }
 
-    private static User NewUser(string username, string email, string passwordHash, int groupId, DateTime now) => new()
+    internal static User NewUser(string username, string email, string passwordHash, int groupId, DateTime now) => new()
     {
         Username = username,
         Email = email,

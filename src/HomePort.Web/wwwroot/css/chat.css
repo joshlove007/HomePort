@@ -1,0 +1,154 @@
+/* The Chat plugin's page (ChatPage.razor). Colours come from app.css. */
+.hp-chat {
+  display: flex;
+  flex-direction: column;
+  max-width: 820px;
+  height: calc(100dvh - var(--hp-header-height) - 4rem);
+  min-height: 420px;
+  padding: 1.25rem;
+}
+
+.hp-chat h2 {
+  margin: 0 0 12px;
+}
+
+.hp-chat-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.hp-chat-log {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  border-radius: 8px;
+}
+
+.hp-chat-log:focus-visible,
+.hp-chat-form textarea:focus-visible,
+.hp-chat-delete:focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 2px;
+}
+
+.hp-chat-message {
+  position: relative;
+  max-width: 85%;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--hp-icon-tile);
+  color: var(--hp-text);
+}
+
+.hp-chat-mine {
+  margin-left: auto;
+  background: var(--hp-selected-bg);
+}
+
+.hp-chat-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding-right: 28px;
+  font-size: .8125rem;
+}
+
+.hp-chat-author {
+  font-weight: 600;
+}
+
+.hp-chat-meta time {
+  color: var(--hp-muted);
+}
+
+.hp-chat-text {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.hp-chat-delete {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--hp-muted);
+  cursor: pointer;
+}
+
+.hp-chat-delete:hover,
+.hp-chat-delete:focus-visible {
+  background: var(--hp-hover);
+  color: var(--hp-error);
+}
+
+.hp-chat-delete svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+
+.hp-chat-empty {
+  margin: 8px 4px;
+}
+
+.hp-chat-form {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  margin-top: 12px;
+}
+
+.hp-chat-form textarea {
+  flex: 1;
+  min-height: 44px;
+  max-height: 160px;
+  padding: 10px 12px;
+  border: 1px solid var(--hp-border);
+  border-radius: 8px;
+  background: var(--hp-surface);
+  color: var(--hp-text);
+  font: inherit;
+  resize: vertical;
+}
+
+.hp-chat-hint {
+  margin: 6px 0 0;
+  font-size: .8125rem;
+}
+
+.hp-chat-status {
+  min-height: 1.25em;
+  margin: 4px 0 0;
+  color: var(--hp-warn);
+  font-size: .8125rem;
+}
+
+@media (max-width: 600px) {
+  .hp-chat {
+    margin: 0;
+    height: calc(100dvh - var(--hp-header-height));
+    border-radius: 0;
+    border-width: 0;
+    padding: 1rem;
+  }
+
+  .hp-chat-message {
+    max-width: 100%;
+  }
+}

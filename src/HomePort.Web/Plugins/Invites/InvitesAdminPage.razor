@@ -1,0 +1,335 @@
+@page "/admin/plugins/invites"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Invites", Icon = Icons.Material.Filled.PersonAdd, Group = "Plugins", Order = 52)]
+@inherits AdminPage
+@using HomePort.Web.Mail
+@using Microsoft.JSInterop
+@using HomePort.Web.Plugins.Invites
+@inject IJSRuntime JS
+
+<PageTitle>Invites · Admin · HomePort</PageTitle>
+
+<div class="hp-page-header">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">Invites</MudText>
+        <MudText Class="mud-text-secondary">
+            Codes that let someone create their own HomePort account in a group you choose. They open
+            <code>@InviteRules.RedeemPath</code>, enter the code and pick a user name and password.
+        </MudText>
+    </div>
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="OpenForm"
+               Disabled="@(_savedSettings is not { Enabled: true } || _showForm)">New invite</MudButton>
+</div>
+
+@if (_settings is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    return;
+}
+
+<BrowserZone>
+<MudStack Spacing="4">
+    @if (_created is { } created)
+    {
+        <MudPaper Outlined="true" Class="pa-4 hp-invite-created" role="status">
+            <MudText Typo="Typo.h6" HtmlTag="h2">Invite ready</MudText>
+            <MudText Class="mud-text-secondary mb-3">
+                @(created.Emailed ? "It's on its way by email. " : string.Empty)This is the only time HomePort shows the code; it keeps only a fingerprint of it.
+            </MudText>
+            <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
+                <span class="hp-invite-code" aria-label="Invite code">@created.Code</span>
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.ContentCopy" OnClick="@(() => CopyAsync(created.Code, "Code copied"))">Copy code</MudButton>
+                @if (created.Link is { } link)
+                {
+                    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Link" OnClick="@(() => CopyAsync(link, "Link copied"))">Copy link</MudButton>
+                }
+                <MudSpacer />
+                <MudButton Variant="Variant.Text" OnClick="@(() => _created = null)">Done</MudButton>
+            </MudStack>
+        </MudPaper>
+    }
+
+    @if (_showForm)
+    {
+        <MudPaper Outlined="true" Class="pa-4">
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">New invite</MudText>
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="6">
+                    <MudTextField T="string" @bind-Value="_form.Name" Label="Who it's for" MaxLength="InviteRules.NameLimit" HelperText="Optional. Only admins see it." />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudTextField T="string" @bind-Value="_form.Email" Label="Email" InputType="InputType.Email" HelperText="Optional. The account gets this address." />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudSelect T="int" @bind-Value="_form.GroupId" Label="Group of the new account">
+                        @foreach (var group in _choices)
+                        {
+                            <MudSelectItem T="int" Value="group.Id">@GroupLabels.Name(group.Id, _groups)</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="6" sm="4">
+                    <MudNumericField T="int" @bind-Value="_form.Days" Label="Works for" Min="1" Max="InvitesSettings.MaxExpiryDays" Adornment="Adornment.End" AdornmentText="days" />
+                </MudItem>
+                <MudItem xs="6" sm="4">
+                    <MudNumericField T="int" @bind-Value="_form.Uses" Label="Accounts it can create" Min="1" Max="InvitesSettings.MaxUsesLimit" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudSwitch T="bool" @bind-Value="_form.SendEmail" Color="Color.Primary" Disabled="!_canEmail"
+                               Label="@(_canEmail ? "Email the invite" : "Email the invite (set up email under System › Email first)")" />
+                </MudItem>
+            </MudGrid>
+            <MudStack Row="true" Spacing="2" Class="mt-3">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CreateAsync" Disabled="_busy">Create invite</MudButton>
+                <MudButton Variant="Variant.Text" OnClick="@(() => _showForm = false)" Disabled="_busy">Cancel</MudButton>
+            </MudStack>
+        </MudPaper>
+    }
+
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Settings</MudText>
+        <MudStack Spacing="3">
+            <MudSwitch T="bool" @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Turn on invites" />
+            <MudSelect T="int" @bind-Value="_settings.ManageGroupId" Label="Who can make invites"
+                       HelperText="People below Co-Admin only see their own invites and can't invite into a group above their own.">
+                @foreach (var (id, label) in _managerChoices)
+                {
+                    <MudSelectItem T="int" Value="id">@label</MudSelectItem>
+                }
+            </MudSelect>
+            <MudSelect T="int?" @bind-Value="_settings.DefaultGroupId" Label="Group new invites suggest">
+                <MudSelectItem T="int?" Value="null">The default group</MudSelectItem>
+                @foreach (var group in _allowedGroups)
+                {
+                    <MudSelectItem T="int?" Value="group.Id">@GroupLabels.Name(group.Id, _groups)</MudSelectItem>
+                }
+            </MudSelect>
+            <MudNumericField T="int" @bind-Value="_settings.ExpiryDays" Label="New invites work for" Min="1" Max="InvitesSettings.MaxExpiryDays"
+                             Adornment="Adornment.End" AdornmentText="days" />
+            <MudNumericField T="int" @bind-Value="_settings.MaximumInvites" Label="Unused invites per person" Min="0" Max="1000"
+                             HelperText="For people below Co-Admin. 0 is no limit." />
+            <MudSwitch T="bool" @bind-Value="_settings.AllowDelete" Color="Color.Primary" Label="People below Co-Admin may delete their own invites" />
+        </MudStack>
+    </MudPaper>
+
+    <div>
+        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Invites</MudText>
+        <MudTable T="Invite" Items="_invites" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
+            <HeaderContent>
+                <MudTh>For</MudTh>
+                <MudTh>Group</MudTh>
+                <MudTh>Used</MudTh>
+                <MudTh>Status</MudTh>
+                <MudTh>Made by</MudTh>
+                <MudTh><span class="hp-visually-hidden">Actions</span></MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="For">
+                    @(context.Name ?? context.Email ?? "Anyone with the code")
+                    @if (context.Name is not null && context.Email is not null)
+                    {
+                        <div class="mud-text-secondary">@context.Email</div>
+                    }
+                </MudTd>
+                <MudTd DataLabel="Group">@GroupLabels.Name(context.GroupId, _groups)</MudTd>
+                <MudTd DataLabel="Used">
+                    @context.UseCount of @context.MaxUses
+                    @if (context.LastUsedBy is { } by)
+                    {
+                        <div class="mud-text-secondary">last by @by</div>
+                    }
+                </MudTd>
+                <MudTd DataLabel="Status">
+                    @if (context.IsUsedUp)
+                    {
+                        <span class="hp-status-chip hp-status-chip-neutral">Used</span>
+                    }
+                    else if (context.IsExpired(_now))
+                    {
+                        <span class="hp-status-chip hp-status-chip-warn">Expired</span>
+                    }
+                    else
+                    {
+                        <span class="hp-status-chip hp-status-chip-ok">Active</span>
+                        @if (context.Expires is { } expires)
+                        {
+                            <div class="mud-text-secondary"><LocalTime Value="expires" Prefix="ends " /></div>
+                        }
+                    }
+                </MudTd>
+                <MudTd DataLabel="Made by">@(context.CreatedByName ?? "Imported")</MudTd>
+                <MudTd>
+                    <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Class="hp-row-delete"
+                                   aria-label="@($"Delete invite {context.Id}")" title="Delete invite" OnClick="@(() => DeleteAsync(context))" />
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                <EmptyState Icon="@Icons.Material.Outlined.PersonAdd" Text="No invites yet. Make one to let someone create their own account." />
+            </NoRecordsContent>
+        </MudTable>
+    </div>
+</MudStack>
+</BrowserZone>
+<link rel="stylesheet" href="@Assets["css/plugins-admin.css"]" />
+<UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+
+@code {
+    private readonly FormSnapshot _saved = new();
+    private InvitesSettings? _settings;
+    private InvitesSettings? _savedSettings;
+    private List<Group> _groups = [];
+    private List<Group> _choices = [];
+    private List<Group> _allowedGroups = [];
+    private IReadOnlyList<(int Id, string Label)> _managerChoices = [];
+    private List<Invite> _invites = [];
+    private DateTime _now;
+    private bool _canEmail;
+    private bool _busy;
+    private bool _showForm;
+    private InviteForm _form = new();
+    private (string Code, string? Link, bool Emailed)? _created;
+
+    private sealed class InviteForm
+    {
+        public string? Name { get; set; }
+
+        public string? Email { get; set; }
+
+        public int GroupId { get; set; }
+
+        public int Days { get; set; }
+
+        public int Uses { get; set; } = 1;
+
+        public bool SendEmail { get; set; }
+    }
+
+    private protected override async Task LoadAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<HomePortDb>();
+        var settings = await InviteRules.ReadSettingsAsync(services.GetRequiredService<SettingsStore>(), CancellationToken.None);
+        _groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
+        _allowedGroups = _groups.Where(g => SelfService.SelfServiceSettings.IsAllowedGroup(g.Id)).ToList();
+        _choices = await InviteRules.GroupChoicesAsync(db, Caller, CancellationToken.None);
+        _managerChoices = GroupLabels.Choices(_groups).Where(choice => choice.Id is not (GroupLevels.Guest or GroupLevels.AnySignedIn)).ToList();
+        _invites = await InviteRules.Visible(db, Caller).AsNoTracking().OrderByDescending(i => i.Id).Take(500).ToListAsync();
+        _canEmail = await services.GetRequiredService<Mailer>().CanSendLinksAsync(CancellationToken.None);
+        _now = Time.GetUtcNow().UtcDateTime;
+        _form.GroupId = await InviteRules.DefaultGroupAsync(db, settings, CancellationToken.None) ?? _choices.FirstOrDefault()?.Id ?? GroupLevels.User;
+        _form.Days = settings.ExpiryDays;
+        _settings = settings;
+        _savedSettings = FormSnapshot.Copy(settings);
+        _saved.Take(settings);
+    }
+
+    private void Discard() => _settings = _saved.Restore<InvitesSettings>();
+
+    private void OpenForm()
+    {
+        _created = null;
+        _showForm = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        var edited = FormSnapshot.Copy(_settings!);
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync(async (services, caller) =>
+            {
+                var db = services.GetRequiredService<HomePortDb>();
+                if (edited.ExpiryDays is < 1 or > InvitesSettings.MaxExpiryDays || edited.MaximumInvites < 0)
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Invites work for 1 to {InvitesSettings.MaxExpiryDays} days");
+                }
+
+                if (edited.ManageGroupId is GroupLevels.Guest or GroupLevels.AnySignedIn || !await db.Groups.AnyAsync(g => g.Id == edited.ManageGroupId))
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, "Choose an existing group for who can make invites");
+                }
+
+                if (edited.DefaultGroupId is { } group && (!SelfService.SelfServiceSettings.IsAllowedGroup(group) || !await db.Groups.AnyAsync(g => g.Id == group)))
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, "Invites can't be for Admins, Co-Admins or Guests");
+                }
+
+                AdminAudit.Add(db, caller, Time, "invite.settings",
+                    "Invites: enabled, manageGroupId, defaultGroupId, expiryDays, maximumInvites, allowDelete");
+                await services.GetRequiredService<SettingsStore>().SaveAsync(InvitesSettings.Section, edited);
+                return null;
+            }, "Invite settings saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        var form = _form;
+        var request = new InviteRequest(form.Name, form.Email, form.GroupId, form.Days, form.Uses, form.SendEmail);
+        NewInvite? created = null;
+        Uri? linkBase = null;
+        _busy = true;
+        try
+        {
+            var error = await ChangeInScopeAsync(async (services, caller) =>
+            {
+                var mailer = services.GetRequiredService<Mailer>();
+                linkBase = mailer.LinkBase(await mailer.GetSettingsAsync(CancellationToken.None));
+                (created, var failure) = await InviteRules.CreateAsync(services, caller, request, CancellationToken.None);
+                return failure;
+            }, "Invite created");
+            if (error is null && created is not null)
+            {
+                await using var scope = Scopes.CreateAsyncScope();
+                InviteRules.QueueMail(scope.ServiceProvider, created.Mail);
+                var link = linkBase is null ? null : Mailer.Link(linkBase, $"{InviteRules.RedeemPath.TrimStart('/')}?code={Uri.EscapeDataString(created.Code)}");
+                _created = (created.Code, link, created.Mail is not null);
+                _showForm = false;
+                _form = new InviteForm { GroupId = form.GroupId, Days = form.Days };
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DeleteAsync(Invite invite)
+    {
+        if (!await ConfirmAsync("Delete invite", "The code stops working at once. Accounts it already created stay.", "Delete"))
+        {
+            return;
+        }
+
+        var id = invite.Id;
+        await ChangeInScopeAsync(async (services, caller) =>
+        {
+            var db = services.GetRequiredService<HomePortDb>();
+            var settings = await InviteRules.ReadSettingsAsync(services.GetRequiredService<SettingsStore>(), CancellationToken.None);
+            return await InviteRules.Visible(db, caller).FirstOrDefaultAsync(i => i.Id == id) is { } row
+                ? await InviteRules.DeleteAsync(db, settings, caller, Time, row, CancellationToken.None)
+                : new AdminError(StatusCodes.Status404NotFound, "That invite is gone already");
+        }, "Invite deleted");
+    }
+
+    private async Task CopyAsync(string text, string done)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
+            Snackbar.Add(done, Severity.Normal);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("Couldn't copy. Select the code and copy it yourself", Severity.Warning);
+        }
+    }
+}

@@ -1,0 +1,82 @@
+@page "/plugins/chat"
+@using HomePort.Web.Plugins.Chat
+@layout PortalLayout
+@attribute [ExcludeFromInteractiveRouting]
+@inject NavigationManager Navigation
+@inject HomePortDb Db
+
+@* The Chat plugin's page: static HTML; chat.js posts, deletes and listens to the event stream. Messages are text:
+   Razor encodes them here and chat.js sets textContent, so nothing in a message is ever read as markup. *@
+<PageTitle>Chat · HomePort</PageTitle>
+<link rel="stylesheet" href="@Assets["css/chat.css"]" />
+<section class="hp-card hp-internal-page hp-chat" aria-labelledby="hp-chat-title">
+    <h2 id="hp-chat-title">Chat</h2>
+    @if (_access == ChatAccessResult.Allowed)
+    {
+        <div class="hp-chat-body" data-chat data-api="@ChatEndpoints.BasePath" data-me="@_me" data-can-delete="@(_canDelete ? "true" : null)">
+            <ol class="hp-chat-log" role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages" tabindex="0" data-chat-log>
+                @foreach (var message in _messages)
+                {
+                    <li class="hp-chat-message @(message.UserId == _me ? "hp-chat-mine" : null)" data-id="@message.Id">
+                        <div class="hp-chat-meta">
+                            <span class="hp-chat-author">@message.User</span>
+                            <time datetime="@message.Time.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)">@message.Time.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) UTC</time>
+                        </div>
+                        <p class="hp-chat-text">@message.Text</p>
+                    </li>
+                }
+            </ol>
+            <p class="hp-muted hp-chat-empty" data-chat-empty hidden="@(_messages.Count > 0)">No messages yet. Say hello.</p>
+            <form class="hp-chat-form" data-chat-form>
+                <label for="hp-chat-input" class="hp-visually-hidden">Message</label>
+                <textarea id="hp-chat-input" name="text" rows="2" maxlength="@ChatRules.MaxLength" placeholder="Write a message" required
+                          aria-describedby="hp-chat-hint"></textarea>
+                <button type="submit" class="hp-button">Send</button>
+            </form>
+            <p class="hp-chat-hint hp-muted" id="hp-chat-hint">Enter sends, Shift+Enter starts a new line. Text only, up to @ChatRules.MaxLength characters.</p>
+            <p class="hp-chat-status" role="status" data-chat-status></p>
+            <noscript><p class="hp-muted">Turn on JavaScript to send messages and see new ones as they arrive.</p></noscript>
+        </div>
+        <script src="@Assets["js/chat.js"]" defer></script>
+    }
+    else if (_access == ChatAccessResult.Forbidden)
+    {
+        <p class="hp-muted">Your account isn't allowed to use the chat. Ask an admin if you need it.</p>
+    }
+</section>
+
+@code {
+    public const string Path = "/plugins/chat";
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private ChatAccessResult _access;
+    private List<ChatMessageView> _messages = [];
+    private int? _me;
+    private bool _canDelete;
+
+    protected override async Task OnInitializedAsync()
+    {
+        HttpContext.Response.Headers.CacheControl = "no-store";
+        var settings = await ChatSettings.ReadAsync(HttpContext.RequestServices.GetRequiredService<SettingsStore>(), HttpContext.RequestAborted);
+        var caller = CurrentUser.From(HttpContext);
+        _access = ChatAccess.Check(settings, caller);
+        switch (_access)
+        {
+            case ChatAccessResult.Disabled:
+                Navigation.NotFound();
+                return;
+            case ChatAccessResult.SignInRequired:
+                Navigation.NavigateTo($"{AuthSetup.SignInPath}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(Path)}", forceLoad: true);
+                return;
+            case ChatAccessResult.Forbidden:
+                HttpContext.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+        }
+
+        _me = caller.Id;
+        _canDelete = caller.Meets(GroupLevels.CoAdmin);
+        _messages = (await ChatRules.RecentAsync(Db, settings, HttpContext.RequestAborted)).Select(ChatRules.View).ToList();
+    }
+}

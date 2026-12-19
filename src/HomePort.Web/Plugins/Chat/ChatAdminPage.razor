@@ -1,0 +1,147 @@
+@page "/admin/plugins/chat"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Chat", Icon = Icons.Material.Filled.Forum, Group = "Plugins", Order = 53)]
+@inherits AdminPage
+@using HomePort.Web.Plugins.Chat
+
+<PageTitle>Chat · Admin · HomePort</PageTitle>
+
+<div class="hp-page-header">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">Chat</MudText>
+        <MudText Class="mud-text-secondary">
+            A shared chat room for signed-in people in the chosen group and above, at <code>@ChatPage.Path</code> and in their
+            account menu. Messages are plain text and arrive as they're sent; nothing goes through an outside service.
+        </MudText>
+    </div>
+</div>
+
+@if (_settings is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    return;
+}
+
+<BrowserZone>
+<MudStack Spacing="4">
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudStack Spacing="3">
+            <MudSwitch T="bool" @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Turn on the chat" />
+            <MudSelect T="int" @bind-Value="_settings.GroupId" Label="Who can chat" HelperText="Signed-in people only, whatever you choose.">
+                @foreach (var (id, label) in _choices)
+                {
+                    <MudSelectItem T="int" Value="id">@label</MudSelectItem>
+                }
+            </MudSelect>
+            <MudNumericField T="int" @bind-Value="_settings.MessageLoadLimit" Label="Messages shown" Min="1" Max="ChatSettings.MaxLoadLimit"
+                             HelperText="The newest messages people see when they open the chat." />
+            <MudNumericField T="int" @bind-Value="_settings.RetentionDays" Label="Keep messages for" Min="0" Max="3650"
+                             Adornment="Adornment.End" AdornmentText="days" HelperText="Older messages are deleted once a day. 0 keeps them." />
+        </MudStack>
+    </MudPaper>
+
+    <div>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+            <MudText Typo="Typo.h6" HtmlTag="h2">Recent messages</MudText>
+            <MudSpacer />
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.DeleteSweep" OnClick="ClearAsync" Disabled="_messages.Count == 0">Delete all</MudButton>
+        </MudStack>
+        <MudTable T="ChatMessage" Items="_messages" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
+            <HeaderContent>
+                <MudTh>When</MudTh>
+                <MudTh>From</MudTh>
+                <MudTh>Message</MudTh>
+                <MudTh><span class="hp-visually-hidden">Actions</span></MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="When"><LocalTime Value="context.Time" /></MudTd>
+                <MudTd DataLabel="From">@context.Username</MudTd>
+                <MudTd DataLabel="Message"><span class="hp-plugin-message">@context.Text</span></MudTd>
+                <MudTd>
+                    <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Class="hp-row-delete"
+                                   aria-label="@($"Delete message from {context.Username}")" title="Delete message" OnClick="@(() => DeleteAsync(context.Id))" />
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                <EmptyState Icon="@Icons.Material.Outlined.Forum" Text="No messages yet." />
+            </NoRecordsContent>
+        </MudTable>
+    </div>
+</MudStack>
+</BrowserZone>
+<link rel="stylesheet" href="@Assets["css/plugins-admin.css"]" />
+<UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+
+@code {
+    private const int Shown = 100;
+
+    private readonly FormSnapshot _saved = new();
+    private ChatSettings? _settings;
+    private IReadOnlyList<(int Id, string Label)> _choices = [];
+    private List<ChatMessage> _messages = [];
+    private bool _busy;
+
+    private protected override async Task LoadAsync()
+    {
+        (_settings, var groups, _messages) = await ReadAsync(async db => (
+            await ChatSettings.ReadAsync(new SettingsStore(db, Time), CancellationToken.None),
+            await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
+            await db.ChatMessages.AsNoTracking().OrderByDescending(m => m.Id).Take(Shown).ToListAsync()));
+        _choices = GroupLabels.Choices(groups).Where(choice => choice.Id != GroupLevels.Guest).ToList();
+        _saved.Take(_settings);
+    }
+
+    private void Discard() => _settings = _saved.Restore<ChatSettings>();
+
+    private async Task SaveAsync()
+    {
+        var edited = FormSnapshot.Copy(_settings!);
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync(async (services, caller) =>
+            {
+                var db = services.GetRequiredService<HomePortDb>();
+                if (edited.MessageLoadLimit is < 1 or > ChatSettings.MaxLoadLimit || edited.RetentionDays is < 0 or > 3650)
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Show 1 to {ChatSettings.MaxLoadLimit} messages and keep them 0 to 3650 days");
+                }
+
+                if (edited.GroupId != GroupLevels.AnySignedIn && !await db.Groups.AnyAsync(g => g.Id == edited.GroupId && g.Id != GroupLevels.Guest))
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, "Choose an existing group");
+                }
+
+                AdminAudit.Add(db, caller, Time, "chat.settings", "Chat: enabled, groupId, messageLoadLimit, retentionDays");
+                await services.GetRequiredService<SettingsStore>().SaveAsync(ChatSettings.Section, edited);
+                return null;
+            }, "Chat settings saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DeleteAsync(long id)
+    {
+        if (await ConfirmAsync("Delete message", "Delete this message for everyone?"))
+        {
+            await ChangeInScopeAsync((services, caller) => ChatRules.DeleteAsync(services, caller, id, CancellationToken.None), "Message deleted");
+        }
+    }
+
+    private async Task ClearAsync()
+    {
+        if (await ConfirmAsync("Delete all messages", "Delete every chat message for everyone? This can't be undone.", "Delete all"))
+        {
+            await ChangeInScopeAsync(async (services, caller) =>
+            {
+                await ChatRules.ClearAsync(services, caller, CancellationToken.None);
+                return null;
+            }, "Chat messages deleted");
+        }
+    }
+}

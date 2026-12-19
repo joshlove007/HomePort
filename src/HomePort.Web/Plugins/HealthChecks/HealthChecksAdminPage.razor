@@ -1,0 +1,279 @@
+@page "/admin/plugins/healthchecks"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Health checks", Icon = Icons.Material.Filled.MonitorHeart, Group = "Plugins", Order = 54)]
+@inherits AdminPage
+@using HomePort.Web.Plugins.HealthChecks
+@using HomePort.Web.SelfService
+
+<PageTitle>Health checks · Admin · HomePort</PageTitle>
+
+<div class="hp-page-header">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">Health checks</MudText>
+        <MudText Class="mud-text-secondary">
+            HomePort requests each service's address and reports the result to its check on
+            <MudLink Href="https://healthchecks.io/docs/http_api/" Target="_blank" rel="noopener">healthchecks.io</MudLink> (or your own
+            Healthchecks server): a success ping when it answered, a failure ping when it didn't. Not the HealthChecks homepage widget,
+            which shows those checks' states.
+        </MudText>
+    </div>
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow" OnClick="RunAsync"
+               Disabled="@(_running || _savedEnabled != true)">Run now</MudButton>
+</div>
+
+@if (_form is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    return;
+}
+
+<BrowserZone>
+<MudStack Spacing="4">
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Settings</MudText>
+        <MudStack Spacing="3">
+            <MudSwitch T="bool" @bind-Value="_form.Settings.Enabled" Color="Color.Primary" Label="Turn on health checks" />
+            <MudTextField T="string" @bind-Value="_form.Settings.PingUrl" Label="Ping server" Placeholder="@HealthChecksPluginSettings.DefaultPingUrl"
+                          HelperText="Where the pings go: healthchecks.io's, or your own Healthchecks server's ping address." />
+            <MudSwitch T="bool" @bind-Value="_form.Settings.UnauthorizedIsUp" Color="Color.Primary" Label="A service asking to sign in (401) is up" />
+            <MudSwitch T="bool" @bind-Value="_form.Settings.ForbiddenIsUp" Color="Color.Primary" Label="A service refusing access (403) is up" />
+            <MudSelect T="int" @bind-Value="_form.Settings.RunGroupId" Label="Who can run the checks by hand" HelperText="Through the Organizr-compatible API.">
+                @foreach (var (id, label) in _choices)
+                {
+                    <MudSelectItem T="int" Value="id">@label</MudSelectItem>
+                }
+            </MudSelect>
+            <MudSwitch T="bool" @bind-Value="_form.Settings.CronEnabled" Color="Color.Primary" Label="Run on a schedule" />
+            <MudTextField T="string" @bind-Value="_form.Settings.CronSchedule" Label="Schedule" Disabled="!_form.Settings.CronEnabled"
+                          Error="!CronPlan.IsValid(_form.Settings.CronSchedule)" ErrorText="Five cron fields, like */5 * * * * (every 5 minutes)"
+                          HelperText="Cron, in the server's time zone. */5 * * * * is every 5 minutes." />
+        </MudStack>
+    </MudPaper>
+
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+            <MudText Typo="Typo.h6" HtmlTag="h2">Services</MudText>
+            <MudSpacer />
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="AddItem"
+                       Disabled="_form.Items.Count >= HealthCheckItem.MaxItems">Add a service</MudButton>
+        </MudStack>
+        <MudText Class="mud-text-secondary mb-3">
+            Private network addresses are fine. HomePort never contacts loopback, link-local or cloud metadata addresses and
+            doesn't follow redirects (a redirect counts as up).
+        </MudText>
+        @if (_form.Items.Count == 0)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.MonitorHeart" Text="No services yet. Add one with the check id from your Healthchecks project." />
+        }
+        @foreach (var item in _form.Items)
+        {
+            var problem = _showProblems ? item.Problem() : null;
+            <MudPaper Outlined="true" Class="pa-3 mb-3">
+                <MudGrid Spacing="2">
+                    <MudItem xs="12" sm="6">
+                        <MudTextField T="string" @bind-Value="item.Name" Label="Name" MaxLength="100" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudTextField T="string" @bind-Value="item.Uuid" Label="Check id" Placeholder="UUID, or ping-key/slug" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudTextField T="string" @bind-Value="item.InternalUrl" Label="Address" Placeholder="http://192.168.1.10:8080" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudTextField T="string" @bind-Value="item.ExternalUrl" Label="Second address (optional)" Placeholder="https://app.example.com"
+                                      HelperText="Also checked; both must answer." />
+                    </MudItem>
+                </MudGrid>
+                @if (problem is not null)
+                {
+                    <MudText Typo="Typo.body2" Class="mt-2" Style="color: var(--hp-error)">@problem</MudText>
+                }
+                <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-2">
+                    <MudSwitch T="bool" @bind-Value="item.Enabled" Color="Color.Primary" Label="Check it" />
+                    <MudSpacer />
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.Delete" Class="hp-row-delete" OnClick="@(() => _form.Items.Remove(item))"
+                               aria-label="@($"Remove {(string.IsNullOrWhiteSpace(item.Name) ? "this service" : item.Name)}")">Remove</MudButton>
+                </MudStack>
+            </MudPaper>
+        }
+    </MudPaper>
+
+    <div>
+        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Latest results</MudText>
+        <MudTable T="HealthCheckResult" Items="_latest" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
+            <HeaderContent>
+                <MudTh>Service</MudTh>
+                <MudTh>Status</MudTh>
+                <MudTh>Ping</MudTh>
+                <MudTh>When</MudTh>
+                <MudTh>Last day</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Service">@context.Name</MudTd>
+                <MudTd DataLabel="Status">
+                    <span class="hp-status-chip @(context.Up ? "hp-status-chip-ok" : "hp-status-chip-error")">@(context.Up ? "Up" : "Down")</span>
+                    <div class="hp-check-detail">@context.Detail</div>
+                </MudTd>
+                <MudTd DataLabel="Ping">
+                    @if (context.Pinged)
+                    {
+                        <span>Sent</span>
+                    }
+                    else
+                    {
+                        <span class="hp-status-chip hp-status-chip-warn">Not delivered</span>
+                    }
+                </MudTd>
+                <MudTd DataLabel="When"><LocalTime Value="context.Time" /></MudTd>
+                <MudTd DataLabel="Last day">@DayFigure(context.Uuid)</MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                <EmptyState Icon="@Icons.Material.Outlined.History" Text="No runs yet." />
+            </NoRecordsContent>
+        </MudTable>
+    </div>
+</MudStack>
+</BrowserZone>
+<link rel="stylesheet" href="@Assets["css/plugins-admin.css"]" />
+<UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+
+@code {
+    private readonly FormSnapshot _saved = new();
+    private Form? _form;
+    private bool? _savedEnabled;
+    private IReadOnlyList<(int Id, string Label)> _choices = [];
+    private List<HealthCheckResult> _latest = [];
+    private Dictionary<string, (int Up, int Total)> _day = new(StringComparer.Ordinal);
+    private bool _busy;
+    private bool _running;
+    private bool _showProblems;
+
+    private sealed class Form
+    {
+        public HealthChecksPluginSettings Settings { get; set; } = new();
+
+        public List<HealthCheckItem> Items { get; set; } = [];
+    }
+
+    private protected override async Task LoadAsync()
+    {
+        var since = Time.GetUtcNow().UtcDateTime.AddDays(-1);
+        var (settings, groups, recent) = await ReadAsync(async db => (
+            await HealthChecksPluginSettings.ReadAsync(new SettingsStore(db, Time), CancellationToken.None),
+            await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
+            await db.HealthCheckResults.AsNoTracking().Where(r => r.Time >= since).OrderByDescending(r => r.Id).Take(5000).ToListAsync()));
+        _choices = GroupLabels.Choices(groups).Where(choice => choice.Id is not (GroupLevels.Guest or GroupLevels.AnySignedIn)).ToList();
+        _latest = recent.GroupBy(r => r.Uuid).Select(g => g.First()).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        if (_latest.Count == 0)
+        {
+            _latest = await ReadAsync(db => db.HealthCheckResults.AsNoTracking().OrderByDescending(r => r.Id).Take(50).ToListAsync());
+            _latest = _latest.GroupBy(r => r.Uuid).Select(g => g.First()).ToList();
+        }
+
+        _day = recent.GroupBy(r => r.Uuid).ToDictionary(g => g.Key, g => (g.Count(r => r.Up), g.Count()), StringComparer.Ordinal);
+        _form = new Form { Settings = settings, Items = HealthCheckItem.Parse(settings.Items) };
+        _form.Settings.Items = string.Empty;
+        _savedEnabled = settings.Enabled;
+        _showProblems = false;
+        _saved.Take(_form);
+    }
+
+    private string DayFigure(string uuid) =>
+        _day.TryGetValue(uuid, out var day) ? $"{day.Up} of {day.Total} up" : "–";
+
+    private void Discard()
+    {
+        _form = _saved.Restore<Form>();
+        _showProblems = false;
+    }
+
+    private void AddItem() => _form!.Items.Add(new HealthCheckItem { Uuid = string.Empty });
+
+    private async Task SaveAsync()
+    {
+        var edited = FormSnapshot.Copy(_form!);
+        if (edited.Items.Any(item => item.Problem() is not null))
+        {
+            _showProblems = true;
+            Snackbar.Add("Fix the services marked below first", Severity.Error);
+            return;
+        }
+
+        if (!PluginNetwork.IsUsableUrl(edited.Settings.PingUrl, out _))
+        {
+            Snackbar.Add("The ping server must be an http:// or https:// address without a user name or password", Severity.Error);
+            return;
+        }
+
+        if (edited.Settings.CronEnabled && !CronPlan.IsValid(edited.Settings.CronSchedule))
+        {
+            Snackbar.Add("The schedule isn't a cron expression HomePort understands", Severity.Error);
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync(async (services, caller) =>
+            {
+                var db = services.GetRequiredService<HomePortDb>();
+                if (!await db.Groups.AnyAsync(g => g.Id == edited.Settings.RunGroupId) || edited.Settings.RunGroupId == GroupLevels.Guest)
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, "Choose an existing group for who can run the checks");
+                }
+
+                var settings = edited.Settings;
+                settings.PingUrl = settings.PingUrl.Trim();
+                settings.CronSchedule = settings.CronSchedule.Trim();
+                settings.Items = HealthCheckItem.Serialize(edited.Items);
+                AdminAudit.Add(db, caller, Time, "healthchecks.settings", string.Create(CultureInfo.InvariantCulture,
+                    $"HealthChecks: enabled, pingUrl, 401/403, runGroupId, cron; {edited.Items.Count} service(s)"));
+                await services.GetRequiredService<SettingsStore>().SaveAsync(HealthChecksPluginSettings.Section, settings);
+                return null;
+            }, "Health check settings saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RunAsync()
+    {
+        _running = true;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var db = services.GetRequiredService<HomePortDb>();
+            if (await AdminPage.ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is not { } caller)
+            {
+                Snackbar.Add(AdminError.NotAuthorized.Message, Severity.Error);
+                return;
+            }
+
+            var (run, error) = await HealthChecksCompatEndpoints.StartAsync(caller, services.GetRequiredService<HealthChecksRunner>(),
+                services.GetRequiredService<RequestLimits>(), db, Time, CancellationToken.None);
+            if (error is not null)
+            {
+                Snackbar.Add(error.Message, Severity.Error);
+                return;
+            }
+
+            var down = run!.Results.Count(r => !r.Up);
+            Snackbar.Add(run.Results.Count == 0 ? "No services to check" : down == 0 ? $"All {run.Results.Count} up" : $"{down} of {run.Results.Count} down", Severity.Normal);
+            var keep = _saved.IsDirty(_form) ? _form : null;
+            await LoadAsync();
+            if (keep is not null)
+            {
+                _form = keep;
+            }
+        }
+        finally
+        {
+            _running = false;
+        }
+    }
+}

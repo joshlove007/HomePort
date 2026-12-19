@@ -1,0 +1,190 @@
+@page "/admin/plugins/shuckstop"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("ShuckStop", Icon = Icons.Material.Filled.Storage, Group = "Plugins", Order = 55)]
+@inherits AdminPage
+@using HomePort.Web.Mail
+@using HomePort.Web.Plugins.ShuckStop
+@using HomePort.Web.SelfService
+
+<PageTitle>ShuckStop · Admin · HomePort</PageTitle>
+
+<div class="hp-page-header">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">ShuckStop</MudText>
+        <MudText Class="mud-text-secondary">
+            Watches a list of deals on external hard drives that are worth taking apart ("shucking") for the drive inside, and
+            emails new ones on the models and sizes you pick.
+        </MudText>
+    </div>
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow" OnClick="RunAsync"
+               Disabled="@(_running || _savedEnabled != true)">Check now</MudButton>
+</div>
+
+@if (_settings is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    return;
+}
+
+<MudStack Spacing="4">
+    @if (_result is { } result)
+    {
+        <MudPaper Outlined="true" Class="pa-4" role="status">
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Last check</MudText>
+            <MudText>@result.Deals deal(s) in the list, @result.Matches.Count on drives you watch, @result.NewMatches new; @result.Emailed email(s) sent.</MudText>
+            @if (result.Matches.Count > 0)
+            {
+                <ul class="mt-2">
+                    @foreach (var deal in result.Matches.Take(20))
+                    {
+                        <li>@deal.Title (@deal.CapacityTb TB)@(deal.Price is { } price ? $", {price:0.00} {deal.Currency}" : string.Empty)@(deal.Retailer is null ? string.Empty : $" at {deal.Retailer}")</li>
+                    }
+                </ul>
+            }
+        </MudPaper>
+    }
+
+    @if (!_canEmail)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true">
+            Email isn't set up, so no deals can be sent. Set it up under <MudLink Href="/admin/email">System › Email</MudLink>.
+        </MudAlert>
+    }
+
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudStack Spacing="3">
+            <MudSwitch T="bool" @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Turn on ShuckStop" />
+            <MudTextField T="string" @bind-Value="_settings.FeedUrl" Label="Deal list address" Placeholder="https://deals.example.com/shuck.json"
+                          HelperText="A JSON list of deals (format in HomePort's docs, docs/plugins.md). HomePort doesn't come with one." />
+            <MudTextField T="string" @bind-Value="_settings.Emails" Label="Email new deals to" Placeholder="me@example.com, friend@example.com"
+                          HelperText="Separate addresses with commas." />
+        </MudStack>
+    </MudPaper>
+
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Drives to watch</MudText>
+        <MudText Typo="Typo.subtitle2" HtmlTag="h3">Models</MudText>
+        <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mb-3">
+            <MudSwitch T="bool" @bind-Value="_settings.Easystore" Color="Color.Primary" Label="WD easystore" />
+            <MudSwitch T="bool" @bind-Value="_settings.MyBook" Color="Color.Primary" Label="WD My Book" />
+            <MudSwitch T="bool" @bind-Value="_settings.Elements" Color="Color.Primary" Label="WD Elements" />
+        </MudStack>
+        <MudText Typo="Typo.subtitle2" HtmlTag="h3">Sizes</MudText>
+        <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2">
+            <MudSwitch T="bool" @bind-Value="_settings.Tb8" Color="Color.Primary" Label="8 TB" />
+            <MudSwitch T="bool" @bind-Value="_settings.Tb10" Color="Color.Primary" Label="10 TB" />
+            <MudSwitch T="bool" @bind-Value="_settings.Tb12" Color="Color.Primary" Label="12 TB" />
+            <MudSwitch T="bool" @bind-Value="_settings.Tb14" Color="Color.Primary" Label="14 TB" />
+            <MudSwitch T="bool" @bind-Value="_settings.Tb16" Color="Color.Primary" Label="16 TB" />
+            <MudSwitch T="bool" @bind-Value="_settings.Tb18" Color="Color.Primary" Label="18 TB" />
+            <MudSwitch T="bool" @bind-Value="_settings.Tb20" Color="Color.Primary" Label="20 TB" />
+        </MudStack>
+    </MudPaper>
+
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudStack Spacing="3">
+            <MudSwitch T="bool" @bind-Value="_settings.CronEnabled" Color="Color.Primary" Label="Check on a schedule" />
+            <MudTextField T="string" @bind-Value="_settings.CronSchedule" Label="Schedule" Disabled="!_settings.CronEnabled"
+                          Error="!CronPlan.IsValid(_settings.CronSchedule)" ErrorText="Five cron fields, like 0 */6 * * * (every 6 hours)"
+                          HelperText="Cron, in the server's time zone. Each deal is emailed once." />
+        </MudStack>
+    </MudPaper>
+</MudStack>
+<UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+
+@code {
+    private readonly FormSnapshot _saved = new();
+    private ShuckStopSettings? _settings;
+    private bool? _savedEnabled;
+    private bool _canEmail;
+    private bool _busy;
+    private bool _running;
+    private ShuckStopRun? _result;
+
+    private protected override async Task LoadAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var settings = await ShuckStopSettings.ReadAsync(services.GetRequiredService<SettingsStore>(), CancellationToken.None);
+        _canEmail = (await services.GetRequiredService<Mailer>().GetSettingsAsync(CancellationToken.None)).IsConfigured;
+        _savedEnabled = settings.Enabled;
+        _settings = settings;
+        _saved.Take(settings);
+    }
+
+    private void Discard() => _settings = _saved.Restore<ShuckStopSettings>();
+
+    private async Task SaveAsync()
+    {
+        var edited = FormSnapshot.Copy(_settings!);
+        edited.FeedUrl = edited.FeedUrl.Trim();
+        edited.CronSchedule = edited.CronSchedule.Trim();
+        if (edited.FeedUrl.Length > 0 && !PluginNetwork.IsUsableUrl(edited.FeedUrl, out _))
+        {
+            Snackbar.Add("The deal list address must be http:// or https:// without a user name or password", Severity.Error);
+            return;
+        }
+
+        var bad = edited.EmailList().Where(address => !MailAddresses.IsUsable(address)).ToList();
+        if (bad.Count > 0)
+        {
+            Snackbar.Add($"Not an email address: {string.Join(", ", bad)}", Severity.Error);
+            return;
+        }
+
+        if (edited.CronEnabled && !CronPlan.IsValid(edited.CronSchedule))
+        {
+            Snackbar.Add("The schedule isn't a cron expression HomePort understands", Severity.Error);
+            return;
+        }
+
+        edited.Emails = string.Join(", ", edited.EmailList());
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync(async (services, caller) =>
+            {
+                AdminAudit.Add(services.GetRequiredService<HomePortDb>(), caller, Time, "shuckstop.settings",
+                    string.Create(CultureInfo.InvariantCulture, $"ShuckStop: enabled, feedUrl, models, sizes, cron; {edited.EmailList().Count} address(es)"));
+                await services.GetRequiredService<SettingsStore>().SaveAsync(ShuckStopSettings.Section, edited);
+                return null;
+            }, "ShuckStop settings saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RunAsync()
+    {
+        _running = true;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var db = services.GetRequiredService<HomePortDb>();
+            if (await AdminPage.ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is not { } caller)
+            {
+                Snackbar.Add(AdminError.NotAuthorized.Message, Severity.Error);
+                return;
+            }
+
+            var (run, error) = await ShuckStopCompatEndpoints.StartAsync(caller, services.GetRequiredService<ShuckStopRunner>(),
+                services.GetRequiredService<RequestLimits>(), db, Time, CancellationToken.None);
+            if (error is not null)
+            {
+                Snackbar.Add(error.Message, Severity.Error);
+                return;
+            }
+
+            _result = run;
+        }
+        finally
+        {
+            _running = false;
+        }
+    }
+}
