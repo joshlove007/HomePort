@@ -251,6 +251,7 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
     [Theory]
     [InlineData("/admin/signin")]
     [InlineData("/admin/portal")]
+    [InlineData("/admin/backups")]
     public async Task Settings_pages_open_without_unsaved_changes_and_with_outlined_inputs(string path)
     {
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync($"forms-{path.Replace('/', '-')}", GroupLevels.Admin));
