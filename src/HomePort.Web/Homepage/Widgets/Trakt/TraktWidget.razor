@@ -1,0 +1,6 @@
+@attribute [HomepageWidget(TypeId, "Trakt", Order = 14, RefreshSeconds = 600, EnabledKey = "homepageTraktEnabled",
+    SettingsPage = SettingsPagePath, Description = "Episodes and movies coming up on a Trakt account's calendar.")]
+@inherits HomepageWidgetComponent
+@using HomePort.Web.Homepage.Widgets.Upcoming
+
+<UpcomingMarkup Title="Trakt" />

@@ -15,10 +15,10 @@ public sealed partial class OrganizrImport
         var items = await db.HomepageItems.ToListAsync(cancellationToken);
         foreach (var widget in SettingsMap.Widgets)
         {
-            // Organizr leaves out keys that equal their default (off, group 1), so a missing key means exactly that.
+            // Organizr leaves out keys that equal their default (off, group 1 or the widget's own), so a missing key means exactly that.
             var configured = run.Config.Has(widget.EnabledKey);
             var enabled = Loose.Bool(run.Config.Take(widget.EnabledKey)) ?? false;
-            var groupId = Loose.Int(run.Config.Take(widget.GroupKey)) ?? GroupLevels.CoAdmin;
+            var groupId = Loose.Int(run.Config.Take(widget.GroupKey)) ?? widget.DefaultGroupId;
             var item = items.Find(i => i.Type == widget.Type);
             // A widget without an order key keeps its place; a new one goes to its default position.
             var order = widget.OrderKeys.Length == 0

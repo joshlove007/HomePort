@@ -1,0 +1,48 @@
+@attribute [HomepageWidget(TypeId, "Donate", Order = 41, RefreshSeconds = 0, EnabledKey = "homepageDonateEnabled",
+    SettingsPage = "/admin/homepage/donate", Icon = "materialize::hand-heart", Script = "js/widgets/donate.js",
+    Description = "Lets people donate through Stripe's checkout, and shows them their own donations.")]
+@inherits HomepageWidgetComponent
+
+@* Filled in by homepage.js from LoadAsync's JSON; donate.js sends the amount to /homepage/donate/checkout and opens the
+   Stripe page it answers with. Stripe's keys never reach the browser. *@
+<style>
+    .hp-widget-donate [hidden] { display: none !important; }
+    .hp-widget-donate .hp-donate-heading { margin: 0 0 .25rem; font-size: 1.05rem; font-weight: 600; }
+    .hp-widget-donate .hp-donate-text { margin: 0 0 .75rem; color: var(--hp-muted); }
+    .hp-widget-donate .hp-donate-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; }
+    .hp-widget-donate .hp-donate-field { display: grid; gap: .25rem; font-size: .85rem; }
+    .hp-widget-donate .hp-donate-amount { display: flex; align-items: center; gap: .4rem; }
+    .hp-widget-donate .hp-donate-amount input { width: 8rem; padding: .45rem .6rem; font: inherit; color: var(--hp-text); background: var(--hp-surface);
+        border: 1px solid var(--hp-border); border-radius: 8px; }
+    .hp-widget-donate .hp-donate-amount input:focus-visible { outline: 2px solid var(--hp-focus); outline-offset: 1px; }
+    .hp-widget-donate .hp-donate-history { margin-top: 1rem; padding-top: .75rem; border-top: 1px solid var(--hp-border); }
+    .hp-widget-donate .hp-donate-history h3 { margin: 0 0 .35rem; font-size: .8rem; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--hp-muted); }
+    .hp-widget-donate .hp-donate-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem; font-size: .9rem; }
+    .hp-widget-donate .hp-donate-list li { display: flex; justify-content: space-between; gap: 1rem; font-variant-numeric: tabular-nums; }
+</style>
+
+<p class="hp-donate-heading" data-hp-text="heading"></p>
+<p class="hp-donate-text" data-hp-text="description" data-hp-show="description"></p>
+<form class="hp-donate-form" data-hp-donate data-hp-attr="data-decimals:decimals" novalidate>
+    <label class="hp-donate-field">
+        <span>Amount</span>
+        <span class="hp-donate-amount">
+            <input type="number" inputmode="decimal" name="amount" required data-hp-attr="min:minimum; step:step; value:minimum" aria-describedby="hp-donate-minimum" />
+            <span data-hp-text="currency"></span>
+        </span>
+    </label>
+    <button type="submit" class="hp-button">Donate</button>
+</form>
+<p id="hp-donate-minimum" class="hp-muted" data-hp-text="minimumText"></p>
+<p class="hp-widget-error" role="alert" data-hp-donate-error hidden></p>
+
+<section class="hp-donate-history" data-hp-show="showHistory" hidden>
+    <h3>Your donations</h3>
+    <p class="hp-widget-error" role="status" data-hp-text="historyProblem" data-hp-show="historyProblem" hidden></p>
+    <p class="hp-muted" data-hp-show="historyEmpty" hidden>None yet.</p>
+    <ul class="hp-donate-list" data-hp-list="history">
+        <template>
+            <li><time data-hp-datetime="date"></time><span data-hp-text="amount"></span></li>
+        </template>
+    </ul>
+</section>

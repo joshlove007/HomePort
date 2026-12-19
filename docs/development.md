@@ -639,7 +639,7 @@ own `-bg` in its theme, so status *text* can use them directly; a test (`Homepag
 | `--hp-ok` / `--hp-ok-bg` | up, done, available | #15803d / #f0fdf4 | #4ade80 / #0f2a1f |
 | `--hp-warn` / `--hp-warn-bg` | temporary trouble, needs a look (a widget that can't reach its app, a queue warning) | #b45309 / #fffbeb | #fbbf24 / #2e2410 |
 | `--hp-error` / `--hp-error-bg` | failed, down, blocking (someone has to act) | #b91c1c / #fef2f2 | #fca5a5 / #3b1a20 |
-| `--hp-info` / `--hp-info-bg` | neutral notes and chips ("Only admins see this") | #1d4ed8 / #eff6ff | #93c5fd / #13254a |
+| `--hp-info` / `--hp-info-bg` | neutral notes and chips (the homepage's "needs setup" strip) | #1d4ed8 / #eff6ff | #93c5fd / #13254a |
 
 - Use them for status text, dots, borders and bars instead of hard-coded colours (no `#dc2626`, no brand teal for
   "available": `--hp-teal` is 3.7:1 on white). On a status-coloured fill (a dot with a symbol in it) write the symbol
@@ -746,7 +746,7 @@ client, so an unverified connection is never reused for a verified one. Exceptio
 tokens in them: log the exception type, never its message.
 
 For a body of unknown size, `CappedResponse.SendAsync(http, request, maxBytes, ct)` reads at most `maxBytes` within the
-client's timeout (the body included) and gives no body for anything too big, undecodable or cut off. A widget whose
+client's timeout (the body included) and gives no body for anything too big, undecodable or cut off. `CappedJson.SendAsync` does the same for a JSON API and gives a `JsonAnswer` (status, parsed body or none, `IsRejected` for 401/403). A widget whose
 data every viewer asks for can share one reading with `UpstreamCache<T>` (a singleton per widget, see
 `Homepage/UpstreamCache.cs`): one fetch at a time, with its own timeout, cached for a few seconds, failures too.
 
@@ -787,20 +787,33 @@ How it fits together:
 - **Which cards show.** Each widget has one `HomepageItems` row (its first by order, then id) with `Enabled`, `Order`
   and `RequiredGroupId`, edited on *Admin > Portal > Homepage* (or at the top of the widget's settings page). A card is shown when its row is enabled, the caller's
   group id is at most `RequiredGroupId` (998 any signed-in user, 999 everyone) and `MissingSettingAsync` returns null.
-  Cards are in ascending `Order`, ties by id. Co-Admins and up also get a dashed **ghost card** where a widget is
-  switched on but `MissingSettingAsync` says it can't show: "<Title> isn't set up yet" with *Set it up*, or, when the
-  missing setting is a plugin switch (`<NAME>-enabled`, as Bookmarks' `BOOKMARK-enabled`), "The <Title> plugin is
-  switched off" with *Turn on the plugin*; both link to `SettingsPage` (or `/admin/homepage`). Ghost cards load no data
-  and nobody else ever sees them.
+  Cards are in ascending `Order`, ties by id. Widgets that are switched on but can't show (`MissingSettingAsync` says
+  so) get no card at all: Co-Admins and up see one compact **"needs setup" strip** above the cards instead, "2 widgets
+  need setup: Plex, Bookmarks" with each name linking to its `SettingsPage` (or `/admin/homepage`; the reason, "<Title>
+  isn't set up yet." or, for a plugin switch such as Bookmarks' `BOOKMARK-enabled`, "The <Title> plugin is switched
+  off.", is its tooltip), then *Homepage settings* and a close button. The strip is rendered `hidden` with the
+  widget types (`data-hp-setup`, sorted) and a per-account key (`data-hp-store`, a hash, not the id); homepage.js shows
+  it unless that person closed it while it named the same widgets (local storage
+  `homeport.homepage.setup.<key>`), so it comes back as soon as the list changes. It loads no data and nobody else
+  ever sees it.
 - **Card chrome** (`Components/Portal/HomepageView.razor`, `wwwroot/css/homepage.css`, `wwwroot/js/homepage.js`).
   Every card is `article.hp-widget` with a header row: the app logo on a 24px tile, the name (a custom title the
   widget shows in a `.hp-widget-title` element is copied in, and that element is hidden), a status dot (`loading`,
-  `ok`, `warn`, `error`, with an `aria-label`), "Updated 2m ago" (refreshed every 30 s, the absolute local time as its
-  tooltip) and a refresh button. Until the first load the body is replaced by skeleton lines (a shimmer, off under
-  `prefers-reduced-motion`). When a load fails, an amber panel says what happened in plain words picked from the
-  status code alone (never text from the response) with *Retry* and, for Co-Admins and up, *Fix in settings*: 5xx,
+  `ok`, `warn`, `error`, with an `aria-label`), "Updated 2m ago" (refreshed every 30 s; it takes focus, and the exact
+  local time shows as a tooltip on hover and focus, stays while the pointer is on it, Escape hides it, and it is read out with the text) and a refresh button. Card icon buttons
+  (`.hp-widget-icon-button`: refresh, show details, the strip's close) are 32px round hit areas with a 20px icon and
+  a focus ring inside them. Until the first load the body is replaced by skeleton lines (a shimmer, off under
+  `prefers-reduced-motion`); the skeleton never comes back: a card refreshing over data or over a problem keeps
+  showing it, and its refresh icon spins while the card or any region inside it is loading (`aria-busy`; under reduced motion it only changes colour). When a load
+  fails, an amber panel says what happened in plain words picked from the status code alone (never text from the
+  response) with *Retry* and, for Co-Admins and up, *Fix in settings*: 5xx,
   timeouts and network errors are `warn` (amber, earlier data stays visible below, retried after 5 s and then twice as long each time up to 5 minutes, even on a card that loads once); 401, 403, 409 and
-  422 need someone to act, so they're `error` (red) and wait for Retry. The page header (`PageHeader` widget) greets
+  422 need someone to act, so they're `error` (red) and wait for Retry. When nothing in a card worked, nothing is
+  `error`, and every failing region has failed `warn` three times in a row (automatic retries and Retry both count),
+  the card **collapses** (`data-hp-collapsed`) to a 56px row: logo, name, "not answering since 14:02" (the first
+  failure of the run, in the browser's time) under it, *Retry*, and a toggle (`data-hp-expand`, `aria-expanded`) that
+  shows the whole card again (`data-hp-expanded`). It keeps retrying and opens up by itself once anything works;
+  keyboard focus on a part that disappears moves to the card's refresh or Retry. The page header (`PageHeader` widget) greets
   "Good morning/afternoon/evening, <name>" with today's date from the browser's clock. The grid is columns of at least
   320px, 16px apart, at most 1600px wide, filled in the configured order (no dense backfilling, so a narrow card never
   jumps ahead of a wide one and Tab order matches what you see); a card body taller than 36rem scrolls. A card with its own `data-hp-src`
@@ -867,12 +880,36 @@ How it fits together:
   `ImageCacheScopeAsync` to return the server's identity (Plex: its URL and machine id); it's part of the cache file's
   hash, so after the app moves or is replaced, the old server's artwork is never served.
 
+- **Admin HTML (custom HTML blocks).** `Homepage/Widgets/CustomHtml/` holds Organizr's eight `customHTML01`...`08` blocks,
+  one widget each (`customhtml01`...), so every block has its own switch, group and place. Their HTML is never put into a
+  HomePort page: it's its own document at `/homepage/customhtml/<type>` (same gate as the card), shown in an
+  `<iframe sandbox>` and served with `Content-Security-Policy: sandbox ...` that replaces HomePort's policy for that
+  response. Neither ever has `allow-same-origin`, so the block runs in an opaque origin (no HomePort cookies, storage or
+  DOM, and its requests to HomePort are cross-site, so the `SameSite` session cookie stays home), even when the URL is
+  opened directly; there's no `allow-top-navigation` and no `allow-forms`. By default there's no `allow-scripts` and the
+  policy says `script-src 'none'`, so scripts, inline event handlers and `javascript:` links don't run at all. An admin can
+  allow scripts per block (`allowScripts`): then they run, still in the opaque origin, and a small script reports the
+  content's height so `js/widgets/customhtml.js` fits the frame (messages are matched by `event.source`, only a clamped
+  number is read). Links open in a new tab (`<base target="_blank">`, `allow-popups-to-escape-sandbox`); images, styles,
+  fonts, media and frames load from any http(s) address. Only admins change a block's HTML or its script switch (the
+  page ignores a co-admin's, the config API refuses `customHTML0n` from them); every save is audited by field name.
+  `/homepage/customhtml/<type>/preview` serves the saved block to co-admins and up for the settings page, whether it's on.
+- **Routes without a card.** Organizr's Misc settings only hold the YouTube key for `/api/v2/homepage/youtube/{query}`;
+  `HomepageSetup` registers its client and `HomepageCompatEndpoints` maps it (`Homepage/Widgets/Misc/`); admins set the
+  key on *Admin > Settings > YouTube* (`/admin/youtube`). Answers are cached by query for an hour, and searches that reach
+  YouTube are limited per person (5 a minute with `RequestLimits`, 20 a day) and for everyone together (90 a day by default,
+  set on that page; `YouTubeQuota`), so the free quota of about 100 searches a day can't be drained.
+- **Donation history** is matched only by the tag HomePort puts on each checkout it creates (`client_reference_id` and
+  `metadata[homeport_donor]` = `homeport-<install>-<donor>`, plus `metadata[homeport_product]`). Both ids are random: the
+  donor id is `Users.DonorId`, made on a person's first donation and cleared by the importer when it gives the row to
+  someone new; the install id is in the settings section `homepage.donate.install`. Never the user id or the email.
 `Homepage/Widgets/UptimeKuma/` is a small complete example; the homepage tests use their own widgets
 (`tests/HomePort.Tests/HomepageTestWidgets.cs`).
 
 ### Calendar events
 
-Apps that have a calendar (Sonarr, Radarr and Lidarr so far, in `Homepage/Widgets/Arr/`) turn it into
+Apps that have a calendar (Sonarr, Radarr and Lidarr in `Homepage/Widgets/Arr/`; CouchPotato, SickRage and Trakt, whose
+upcoming cards share `Homepage/Widgets/Upcoming/`) turn it into
 `CalendarEvent`s, one shape for every source, so a calendar can merge them by concatenating and sorting. It's what
 `/api/v2/homepage/<app>/calendar` returns as `data`:
 
@@ -883,14 +920,15 @@ Apps that have a calendar (Sonarr, Radarr and Lidarr so far, in `Homepage/Widget
 
 | Field | Meaning |
 | --- | --- |
-| `source` | The app (`sonarr`, `radarr`, `lidarr`). |
-| `kind` | `episode`, `movie` or `album`. |
-| `id` | Unique across apps and servers: `<source>-<server index>-<app's id>`, plus `-<releaseType>` for movies. |
+| `source` | The app (`sonarr`, `radarr`, `lidarr`, `couchpotato`, `sickrage`, `trakt`), or `ical` for an iCal feed. |
+| `kind` | `episode`, `movie`, `album` or `event` (iCal). |
+| `id` | Unique across apps and servers: `<source>-<server index>-<app's id>`, plus `-<releaseType>` for movies (Trakt: `trakt-0-e<episode id>` or `trakt-0-m<movie id>`); iCal: `ical-<feed index>-<hash of UID and start>`. |
 | `title`, `subtitle` | The main line (series, movie with year, artist) and the second one (episode code and title, release type, album), or null. |
 | `start` | A UTC time (`2026-12-18T01:00:00Z`), or a date (`2026-12-18`) when `allDay`. |
-| `allDay` | The app only knows the day (movie and album releases). |
+| `allDay` | The app only knows the day (movie and album releases, SickRage episodes, Trakt movies). |
 | `hasFile`, `monitored` | Already downloaded; the app is looking out for it. |
-| `releaseType` | Movies: `cinema`, `digital` or `physical` (one event each, as Radarr's settings choose); else null. |
+| `releaseType` | Movies: `cinema`, `digital` or `physical` (one event each, as Radarr's settings choose; CouchPotato gives `cinema` and `physical`); else null. |
+| `end` | iCal events that last only: when they end, exclusive, in the same form as `start`. Left out otherwise. |
 
 The window is the `homepage.calendar` section (`pastDays`, `futureDays`: Organizr's `calendarStart` and `calendarEnd`),
 whole days in HomePort's time zone (`TimeProvider.LocalTimeZone`, the container's `TZ`); `CalendarWindow` works it out
@@ -898,6 +936,66 @@ and `CalendarEvent.StartsAt(zone)` / `Day(zone)` sort and group events in that z
 `ArrSource.CalendarAsync(services, ArrApp.Sonarr, ct)` (and Radarr, Lidarr) for each source whose own gate passes,
 concatenates the `Items` and sorts by `StartsAt`. Reads are shared and cached per app (`ArrFeed`), so that costs the
 apps nothing extra.
+
+The other sources plug in without the calendar knowing them: each registers a `CalendarFeed` (`Homepage/Widgets/Upcoming/CalendarFeed.cs`:
+`Type`, `Label`, `ReadAsync(context)`) in its widget's `AddServices`. A merged calendar takes
+`services.GetServices<CalendarFeed>()`, runs each feed's own card gate (`HomepageGate.CheckAsync(http, widgets.Find(feed.Type), callerGroupId)`)
+and calls `ReadAsync` with the context that gate gave, so a feed only reads what its settings and group allow. The result is an
+`ArrResult<CalendarEvent>` like `ArrSource.CalendarAsync`'s (per-server outcomes, the events in the feed's window). CouchPotato and
+SickRage use the shared window; Trakt has its own (`homepage.trakt` `pastDays`/`futureDays`, Organizr's `calendarStartTrakt` and
+`calendarEndTrakt`), so trim its events with `CalendarWindow.Contains`.
+
+Trakt's account is linked once, by an admin, with OAuth's authorization code flow at `GET /api/v2/oauth/trakt` (the redirect URI to
+register in the Trakt app; the settings page shows it). The tokens are secrets (`homepage.trakt.accessToken`, `.refreshToken`);
+`TraktTokenKeeper` renews them a day before they run out or when Trakt refuses them, one renewal at a time for the whole app (Trakt
+replaces the refresh token each time), and the card says `failure: credentials` when Trakt won't renew them.
+
+### Calendar card and iCal feeds
+
+`Homepage/Widgets/Calendar/` is Organizr's calendar item (`calendar`, `homepageCalendarEnabled`/`Auth`): one card that
+merges Sonarr, Radarr and Lidarr (each only for callers who pass that app's own card gate) with the admin's iCal feeds,
+in the `homepage.calendar` window. Settings (`CalendarSettings`, merged into the section the *arr pages share):
+`defaultView` (`month`, `week`, `agenda`; Organizr's FullCalendar names are mapped), `firstDay` (0 Sunday), `timeFormat`
+(`h(:mm)t` and the other moment-style tokens in `CalendarTimeFormat`), `limit` (the events nearest today are kept),
+`refreshMs`, a colour per app, and per feed a name, colour and group (`icalFeeds`, by position). The feed addresses
+are the secret `homepage.calendar.ical` (comma separated, as Organizr's `calendariCal`), since a private calendar
+address carries its own key: they're write-only on *Admin > Homepage > Calendar* (only the host is shown) and never
+logged. Only admins add, remove or re-address feeds or change their certificate options; co-admins change the rest.
+
+- **Routes.** `GET /homepage/data/calendar` is the card. `GET /api/v2/homepage/calendar` (everything) and
+  `GET /api/v2/homepage/ical/calendar` (feeds only; 422 `calendariCal was not supplied` without one) answer a sorted
+  list of `CalendarEvent`s; 409 or 500 `Calendar connection error` when no source could be read.
+- **Fetching.** One GET per feed through the `ical` integration client (HomePort's User-Agent, no cookies, the feeds'
+  certificate switches), 10 seconds at most (or the integrations' timeout when shorter), 2 MB at most, up to 3
+  redirects on the same host (http to https allowed). `webcal://` means https; a user name and password in the address
+  go as basic authentication. Each feed's events for the window are shared by every viewer (`IcalFeedCache`) for 5
+  minutes (a failure for 1), keyed by the address hash, certificate options and window.
+- **What's read** (`IcalReader`, `IcalRule`, `IcalZones`, `IcalCalendar`, RFC 5545): VEVENT `DTSTART`, `DTEND` or
+  `DURATION` (its days are calendar days, so a `P1D` event keeps its time of day across a clock change), `SUMMARY`, `LOCATION`, `UID`, `STATUS:CANCELLED` (left out), `CLASS:PRIVATE`/`CONFIDENTIAL` (shown as
+  "Busy" without a location), `RRULE` (`FREQ` DAILY/WEEKLY/MONTHLY/YEARLY with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`
+  incl. ordinals within a month, `BYMONTHDAY` (with WEEKLY too, as a filter on every day of the week), `BYMONTH`, `WKST`), `RDATE`, `EXDATE` and `RECURRENCE-ID` (changed or
+  cancelled instances). All-day dates, UTC, `TZID` (a system zone by IANA or Windows name, else the feed's own
+  `VTIMEZONE` with yearly rules) and floating times (`X-WR-TIMEZONE`, the feed's own zone of that name first, else HomePort's zone).
+  A repeat that falls in an hour the clocks skip is left out and doesn't count towards `COUNT`; a `VTIMEZONE` part whose
+  `TZOFFSETTO` is beyond ±14 hours is left out and marks the feed partial (a `TZOFFSETFROM` that far, like the local
+  mean times old histories start with, is brought within range); each distinct `TZID` looked up among the system's
+  zones costs 250 steps of the budget; work on a feed's own zones counts against the
+  budget below. UIDs are kept whole (one longer than 1,000 characters is replaced by its hash). A rule using anything
+  else (`BYSETPOS`, `BYWEEKNO`, `BYYEARDAY`, `BYHOUR`..., HOURLY and finer, or a `BY` list longer than a rule can need:
+  53 days, 31 month days, 12 months; repeats are dropped) shows only its first occurrence, and so does a rule with
+  `COUNT` that would take more than 20,000 steps to walk from its start to the window. An `RDATE` that repeats an instance is shown once. Bounded so a hostile feed
+  can't tie up the server: 10,000 VEVENTs per feed (more mark the feed partial), 10,000 periods per rule, and one budget of 500,000 steps (rule
+  periods, candidate days, events, exception dates) and 5,000 events per feed, after which it stops and the card says
+  the feed is too big to show in full; a rule stops after 1,000 periods in a row that give no day once 8 years have passed without one (leap days still work), and a period costs
+  what building its candidate days does. A `VTIMEZONE` is read up to 100 parts with 100 `RDATE`s each; its fixed
+  changes are sorted once and its yearly rules worked out only for the window's years and one either side (a time
+  further away, such as an old `EXDATE`, only looks at the fixed changes). The expansion checks the fetch's cancellation as it goes, and the settings page's test
+  stops after 30 seconds. Lines it can't read are skipped.
+- **Card.** `js/widgets/calendar.js` draws month (a keyboard grid: arrows, Home/End, Page Up/Down; the chosen day's
+  events listed below it; titles in the cells once the card is 600px wide), week and agenda views from the card's
+  JSON (days and times worked out on the server, in HomePort's zone). Phones start in the agenda; each browser
+  remembers the last view chosen (`localStorage` `homeport.calendar.view`). Every event names its source in text
+  beside its colour, and the palette (`CalendarColors`) keeps 3:1 against the card in both themes.
 
 ### Plugins
 

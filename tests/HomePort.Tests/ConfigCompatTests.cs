@@ -70,7 +70,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
     {
         using var client = await SignedInAsync(GroupLevels.CoAdmin);
         await SetSecretAsync("homepage.plex.token", "synthetic-plex-token-1");
-        await SetSecretAsync(SettingsMap.UnmappedSecretName("couchpotatoToken"), "synthetic-couchpotato-token-1");
+        await SetSecretAsync(SettingsMap.UnmappedSecretName("examplePluginToken"), "synthetic-example-plugin-token-1");
         await SetSecretAsync(CompatKeys.HashSecret, "synthetic-install-hash-1");
         await _factory.UpdateAsync(db => db.Secrets.Where(s => s.Name == "homepage.unifi.password").ExecuteDeleteAsync(Cancel));
 
@@ -80,7 +80,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(Masked, data.GetProperty("plexToken").GetString());
-        Assert.Equal(Masked, data.GetProperty("couchpotatoToken").GetString());
+        Assert.Equal(Masked, data.GetProperty("examplePluginToken").GetString());
         Assert.Equal(Masked, data.GetProperty("organizrHash").GetString());
         Assert.Equal(string.Empty, data.GetProperty("unifiPassword").GetString());
         Assert.DoesNotContain("synthetic-", text, StringComparison.Ordinal);
@@ -197,27 +197,27 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
 
         var result = await PutAsync(client, "/api/v2/config", new
         {
-            couchpotatoURL = "https://couchpotato.example.test",
-            homepageCouchpotatoEnabled = "true",
-            couchpotatoNote = (string?)null,
+            examplePluginURL = "https://plugin.example.test",
+            homepageExamplePluginEnabled = "true",
+            examplePluginNote = (string?)null,
             dbLocation = @"data\db",
-            sickrageToken = "synthetic-sickrage",
+            otherPluginToken = "synthetic-other-plugin",
             nested = new { inner = 1 },
         });
 
         result.AssertSuccess("Config items updated");
         using var bag = JsonDocument.Parse((await SectionAsync(SettingsMap.UnmappedSection))!);
-        Assert.Equal("https://couchpotato.example.test", bag.RootElement.GetProperty("couchpotatoURL").GetString());
-        Assert.True(bag.RootElement.GetProperty("homepageCouchpotatoEnabled").GetBoolean());
-        Assert.Equal(string.Empty, bag.RootElement.GetProperty("couchpotatoNote").GetString());
+        Assert.Equal("https://plugin.example.test", bag.RootElement.GetProperty("examplePluginURL").GetString());
+        Assert.True(bag.RootElement.GetProperty("homepageExamplePluginEnabled").GetBoolean());
+        Assert.Equal(string.Empty, bag.RootElement.GetProperty("examplePluginNote").GetString());
         Assert.Equal("/data/db/", bag.RootElement.GetProperty("dbLocation").GetString());
         Assert.Equal(1, bag.RootElement.GetProperty("nested").GetProperty("inner").GetInt32());
-        Assert.False(bag.RootElement.TryGetProperty("sickrageToken", out _));
-        Assert.Equal("synthetic-sickrage", await SecretAsync(SettingsMap.UnmappedSecretName("sickrageToken")));
+        Assert.False(bag.RootElement.TryGetProperty("otherPluginToken", out _));
+        Assert.Equal("synthetic-other-plugin", await SecretAsync(SettingsMap.UnmappedSecretName("otherPluginToken")));
 
         var config = (await GetAsync(client, "/api/v2/config")).Data;
-        Assert.Equal("https://couchpotato.example.test", config.GetProperty("couchpotatoURL").GetString());
-        Assert.Equal(Masked, config.GetProperty("sickrageToken").GetString());
+        Assert.Equal("https://plugin.example.test", config.GetProperty("examplePluginURL").GetString());
+        Assert.Equal(Masked, config.GetProperty("otherPluginToken").GetString());
     }
 
     [Fact]

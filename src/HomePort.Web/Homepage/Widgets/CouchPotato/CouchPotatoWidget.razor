@@ -1,0 +1,10 @@
+@attribute [HomepageWidget("couchpotato", "CouchPotato", Order = 14, RefreshSeconds = 60, EnabledKey = "homepageCouchpotatoEnabled",
+    Icon = "materialize::sofa", SettingsPage = "/admin/homepage/couchpotato", Description = "Release days of the movies CouchPotato wants.")]
+@inherits KeyedCalendarWidget
+@using HomePort.Web.Homepage.Widgets.Upcoming
+
+<UpcomingMarkup Title="CouchPotato" />
+
+@code {
+    public override KeyedCalendarApp App => CouchPotatoApp.Instance;
+}

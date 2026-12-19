@@ -42,6 +42,9 @@ public sealed record WidgetRule(string Type, string EnabledKey, string GroupKey,
     /// </summary>
     public int Position { get; init; }
 
+    /// <summary>The group Organizr gives the widget when its group key is left out (1 for most, 999 for Donate).</summary>
+    public int DefaultGroupId { get; init; } = HomePort.Data.GroupLevels.CoAdmin;
+
     /// <summary>Where the widget goes when nothing says otherwise.</summary>
     public int DefaultOrder => OrderKeys.Length > 0 ? OrderKeys.Min(key => key.Default) : Position;
 }
@@ -254,6 +257,11 @@ public static partial class SettingsMap
         new("homepage.lidarr", "useCustomCertificate", "lidarrUseCustomCertificate", Flag, false),
         new("homepage.calendar", "pastDays", "calendarStart", Number, 14),
         new("homepage.calendar", "futureDays", "calendarEnd", Number, 14),
+        new("homepage.calendar", "defaultView", "calendarDefault", Text, "month"),
+        new("homepage.calendar", "firstDay", "calendarFirstDay", Number, 1),
+        new("homepage.calendar", "timeFormat", "calendarTimeFormat", Text, "h(:mm)t"),
+        new("homepage.calendar", "limit", "calendarLimit", Number, 1000),
+        new("homepage.calendar", "refreshMs", "calendarRefresh", Number, 60000),
 
         new("homepage.sabnzbd", "url", "sabnzbdURL", Text, ""),
         new("homepage.sabnzbd", "combine", "sabnzbdCombine", Flag, false),
@@ -289,6 +297,7 @@ public static partial class SettingsMap
         new("homepage.deluge", "disableCertCheck", "delugeDisableCertCheck", Flag, false),
         new("homepage.deluge", "useCustomCertificate", "delugeUseCustomCertificate", Flag, false),
         new("homepage.deluge", "refreshMs", "delugeRefresh", Number, 60000),
+        .. MoreDownloaderSettings(),
         new("homepage.tautulli", "url", "tautulliURL", Text, ""),
         new("homepage.tautulli", "disableCertCheck", "tautulliDisableCertCheck", Flag, false),
         new("homepage.tautulli", "useCustomCertificate", "tautulliUseCustomCertificate", Flag, false),
@@ -311,6 +320,8 @@ public static partial class SettingsMap
         new("homepage.tautulli", "socksEnabled", "tautulliSocksEnabled", Flag, false),
         new("homepage.tautulli", "socksGroupId", "tautulliSocksAuth", Number, 999),
         .. MonitorSettings(),
+        .. PvrAndStatsSettings(),
+        .. ExtraSettings(),
         .. IndexerSettings(),
         new("homepage.pihole", "url", "piholeURL", Text, ""),
         new("homepage.pihole", "combine", "homepagePiholeCombine", Flag, false),
@@ -373,12 +384,17 @@ public static partial class SettingsMap
         new("homepage.sonarr.token", "sonarrToken"),
         new("homepage.radarr.token", "radarrToken"),
         new("homepage.lidarr.token", "lidarrToken"),
+        // The iCal addresses can carry a private key, so they're a secret (comma separated, as Organizr keeps them).
+        new("homepage.calendar.ical", "calendariCal"),
         new("homepage.sabnzbd.apiKey", "sabnzbdToken"),
         new("homepage.nzbget.password", "nzbgetPassword"),
         new("homepage.transmission.password", "transmissionPassword"),
         new("homepage.deluge.password", "delugePassword"),
+        .. MoreDownloaderSecrets(),
         new("homepage.tautulli.apiKey", "tautulliApikey"),
         .. MonitorSecrets(),
+        .. PvrAndStatsSecrets(),
+        .. ExtraSecrets(),
         .. IndexerSecrets(),
         new("homepage.pihole.token", "piholeToken"),
         new("homepage.adguard.password", "adGuardPassword"),
@@ -399,12 +415,14 @@ public static partial class SettingsMap
         new("nzbget", "homepageNzbgetEnabled", "homepageNzbgetAuth", new OrderKey("homepageOrdernzbget", 6)),
         new("transmission", "homepageTransmissionEnabled", "homepageTransmissionAuth", new OrderKey("homepageOrdertransmission", 3)),
         new("deluge", "homepageDelugeEnabled", "homepageDelugeAuth", new OrderKey("homepageOrderdeluge", 5)),
+        .. MoreDownloaderWidgets(),
         new("tautulli", "homepageTautulliEnabled", "homepageTautulliAuth", new OrderKey("homepageOrdertautulli", 21)),
         new("pihole", "homepagePiholeEnabled", "homepagePiholeAuth", new OrderKey("homepageOrderPihole", 20)),
         new("adguard", "homepageAdGuardEnabled", "homepageAdGuardAuth", new OrderKey("homepageOrderAdguard", 42)),
         new("bookmarks", "homepageBookmarksEnabled", "homepageBookmarksAuth", new OrderKey("homepageOrderBookmarks", 40)),
         new("ombi", "homepageOmbiEnabled", "homepageOmbiAuth", new OrderKey("homepageOrderombi", 13)),
         new("overseerr", "homepageOverseerrEnabled", "homepageOverseerrAuth", new OrderKey("homepageOrderoverseerr", 39)),
+        new("calendar", "homepageCalendarEnabled", "homepageCalendarAuth", new OrderKey("homepageOrdercalendar", 14)),
         // Organizr shows these three inside its calendar item, so they have no order key of their own.
         new("sonarr", "homepageSonarrEnabled", "homepageSonarrAuth") { Position = 14 },
         new("radarr", "homepageRadarrEnabled", "homepageRadarrAuth") { Position = 14 },
@@ -412,6 +430,8 @@ public static partial class SettingsMap
         new("sonarrqueue", "homepageSonarrQueueEnabled", "homepageSonarrQueueAuth", new OrderKey("homepageOrderSonarrQueue", 26)),
         new("radarrqueue", "homepageRadarrQueueEnabled", "homepageRadarrQueueAuth", new OrderKey("homepageOrderRadarrQueue", 27)),
         .. MonitorWidgets(),
+        .. PvrAndStatsWidgets(),
+        .. ExtraWidgets(),
         .. IndexerWidgets(),
     ];
 }

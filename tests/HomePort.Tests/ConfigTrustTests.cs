@@ -126,6 +126,9 @@ public sealed class ConfigTrustTests : IDisposable
         { "nzbgetURL", "nzbgetPassword" },
         { "transmissionURL", "transmissionPassword" },
         { "delugeURL", "delugePassword" },
+        { "rTorrentURL", "rTorrentPassword" },
+        { "uTorrentURL", "uTorrentPassword" },
+        { "jdownloaderURL", "jdownloaderPassword" },
     };
 
     [Theory]
@@ -275,6 +278,9 @@ public sealed class ConfigTrustTests : IDisposable
         { "nzbgetURL", "nzbgetPassword", "nzbget" },
         { "transmissionURL", "transmissionPassword", "transmission" },
         { "delugeURL", "delugePassword", "deluge" },
+        { "rTorrentURL", "rTorrentPassword", "rTorrent" },
+        { "uTorrentURL", "uTorrentPassword", "uTorrent" },
+        { "jdownloaderURL", "jdownloaderPassword", "jdownloader" },
         { "tautulliURL", "tautulliApikey", "tautulli" },
         { "healthChecksURL", "healthChecksToken", "healthChecks" },
         { "jellyfinURL", "jellyfinToken", "jellyfin" },

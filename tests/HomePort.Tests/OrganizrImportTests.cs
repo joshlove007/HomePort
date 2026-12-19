@@ -25,7 +25,7 @@ public sealed class OrganizrImportTests
         Assert.Equal(3, report.Count("Users").Created);
         Assert.Equal(5, report.Count("Tabs").Created);
         Assert.Contains("ldap.bindPassword", report.Secrets);
-        Assert.Contains("couchpotatoURL", report.UnmappedKeys);
+        Assert.Contains("examplePluginURL", report.UnmappedKeys);
         Assert.Contains(report.Mappings, m => m.From == "authBackendHost" && m.To == "settings ldap.hosts");
         await factory.UpdateAsync(async db =>
         {
@@ -125,7 +125,7 @@ public sealed class OrganizrImportTests
         Assert.Equal("fakeapikey0000000000", await secrets.GetAsync("compat.apiKey", Cancel));
         Assert.Equal("fake-plex-server-token", await secrets.GetAsync("homepage.plex.token", Cancel));
         Assert.Equal("fake-sonarr-token", await secrets.GetAsync("homepage.sonarr.token", Cancel));
-        Assert.Equal("fake-couchpotato-token", await secrets.GetAsync("unmapped.couchpotatoToken", Cancel));
+        Assert.Equal("fake-example-plugin-token", await secrets.GetAsync("unmapped.examplePluginToken", Cancel));
         Assert.Contains("fake-nested-api-key", await secrets.GetAsync("unmapped.myPlugin", Cancel), StringComparison.Ordinal);
         Assert.Equal("FAKETOTPSECRET", await secrets.GetAsync("users.2.totpSecret", Cancel));
         // Sign-in uses imported TOTP secrets (see Re_importing_the_same_person...), and the report says so.
@@ -178,9 +178,9 @@ public sealed class OrganizrImportTests
         Assert.Equal(14, (await SectionAsync(factory, "homepage.calendar"))["pastDays"]!.GetValue<int>());
 
         var unmapped = await SectionAsync(factory, OrganizrImport.UnmappedSection);
-        Assert.Equal("http://couchpotato.example.test", unmapped["couchpotatoURL"]!.GetValue<string>());
+        Assert.Equal("http://plugin.example.test", unmapped["examplePluginURL"]!.GetValue<string>());
         Assert.Equal("x", unmapped["installedPlugins"]!["0"]!.GetValue<string>());
-        Assert.Null(unmapped["couchpotatoToken"]);
+        Assert.Null(unmapped["examplePluginToken"]);
         Assert.Null(unmapped["sonarrURL"]);
         Assert.Null(unmapped["myPlugin"]);
         Assert.Null(unmapped["title"]);
@@ -295,7 +295,7 @@ public sealed class OrganizrImportTests
         using var organizr = new OrganizrFixture();
         await factory.UpdateAsync(async db =>
         {
-            db.Users.Add(new User { Id = 1, Username = "local-admin", GroupId = GroupLevels.User, Created = DateTime.UtcNow, Disabled = true, LastLogin = DateTime.UtcNow, DisplayName = "Old Owner", PrincipalName = "old.owner@example.test", OtherEmails = "old.alias@example.test" });
+            db.Users.Add(new User { Id = 1, Username = "local-admin", GroupId = GroupLevels.User, Created = DateTime.UtcNow, Disabled = true, LastLogin = DateTime.UtcNow, DisplayName = "Old Owner", PrincipalName = "old.owner@example.test", OtherEmails = "old.alias@example.test", DonorId = "old-owners-donor-id" });
             db.Sessions.Add(new Session { Id = "old-session", UserId = 1, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
             db.ExternalLogins.Add(new ExternalLogin { Provider = "entra", Issuer = "https://issuer.example.test", Subject = "old-person", UserId = 1, Linked = DateTime.UtcNow });
             db.SpeedtestResults.Add(new SpeedtestResult { UserId = 1, Username = "local-admin", Time = DateTime.UtcNow, DownloadMbps = 1 });
@@ -319,7 +319,9 @@ public sealed class OrganizrImportTests
             Assert.Null(admin.DisplayName);
             Assert.Null(admin.PrincipalName);
             Assert.Null(admin.OtherEmails);
+            Assert.Null(admin.DonorId);
             admin.DisplayName = "Kept By The Same Person";
+            admin.DonorId = "same-persons-donor-id";
             admin.OtherEmails = "same.person@example.test";
             Assert.Equal(DirectoryIdentity.Provider, admin.AuthSource);
             (await db.Users.SingleAsync(u => u.Id == 3, Cancel)).Disabled = true;
@@ -344,6 +346,7 @@ public sealed class OrganizrImportTests
             var same = await db.Users.SingleAsync(u => u.Id == 1, Cancel);
             Assert.Equal("Kept By The Same Person", same.DisplayName);
             Assert.Equal("same.person@example.test", same.OtherEmails);
+            Assert.Equal("same-persons-donor-id", same.DonorId);
         });
     }
 
@@ -1126,15 +1129,15 @@ public sealed class OrganizrImportTests
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
         await RunAsync(factory, organizr, apply: true);
-        Assert.NotNull(await SecretAsync(factory, "unmapped.couchpotatoToken"));
-        organizr.EditConfig("'couchpotatoToken' => 'fake-couchpotato-token'", "'couchpotatoToken' => ''");
+        Assert.NotNull(await SecretAsync(factory, "unmapped.examplePluginToken"));
+        organizr.EditConfig("'examplePluginToken' => 'fake-example-plugin-token'", "'examplePluginToken' => ''");
         organizr.EditConfig("'myPlugin' =>", "'myPluginGone' => 'x', 'notUsed' =>");
 
         await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
-        Assert.NotNull(await SecretAsync(factory, "unmapped.couchpotatoToken"));
+        Assert.NotNull(await SecretAsync(factory, "unmapped.examplePluginToken"));
 
         await RunAsync(factory, organizr, apply: true);
-        Assert.Null(await SecretAsync(factory, "unmapped.couchpotatoToken"));
+        Assert.Null(await SecretAsync(factory, "unmapped.examplePluginToken"));
         Assert.Null(await SecretAsync(factory, "unmapped.myPlugin"));
     }
 

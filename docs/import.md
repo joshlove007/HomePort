@@ -437,12 +437,87 @@ then isn't called. `<app>Icon`, `<app>CalendarLink`, `<app>FrameTarget` and `<ap
 
 #### `homepage.calendar`
 
-The calendar window, shared by every app that feeds a calendar.
+The calendar card's settings. The window is shared by every app that feeds a calendar. The iCal feed addresses can hold a
+private key, so `calendariCal` is the secret `homepage.calendar.ical` (below), comma separated as Organizr keeps it;
+the feeds' names, colours and groups (`icalFeeds`), the source colours and the feeds' certificate options are
+HomePort's own. `calendarLocale` stays in the unmapped bag (HomePort uses the visitor's browser language).
 
 | Property | Type | From | Organizr default |
 | --- | --- | --- | --- |
 | `pastDays` | int | `calendarStart` | `14` |
 | `futureDays` | int | `calendarEnd` | `14` |
+| `defaultView` | string | `calendarDefault` | `month` |
+| `firstDay` | int | `calendarFirstDay` | `1` |
+| `timeFormat` | string | `calendarTimeFormat` | `h(:mm)t` |
+| `limit` | int | `calendarLimit` | `1000` |
+| `refreshMs` | int | `calendarRefresh` | `60000` |
+
+#### `homepage.couchpotato`, `homepage.sickrage`
+
+As for Sonarr: `url` may list several servers, comma separated, and the token secret holds one API key per URL, in the
+same order. The calendar window is `homepage.calendar`'s. `refreshMs` (the card's refresh, default `60000`) is HomePort's
+own.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `couchpotatoURL`, `sickrageURL` | empty |
+| `disableCertCheck` | bool | `couchpotatoDisableCertCheck`, `sickrageDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `couchpotatoUseCustomCertificate`, `sickrageUseCustomCertificate` | `false` |
+
+#### `homepage.trakt`
+
+The client secret and the account's tokens are secrets (below). `redirectUri` (the redirect URI the account was linked
+with, used again to renew the tokens) and `refreshMs` (default `600000`) are HomePort's own.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `clientId` | string | `traktClientId` | empty |
+| `pastDays` | int | `calendarStartTrakt` | `14` |
+| `futureDays` | int | `calendarEndTrakt` | `14` |
+| `accessTokenExpires` | string | `traktAccessTokenExpires` (kept as written; HomePort writes an ISO 8601 time and reads that or a Unix time) | empty |
+
+#### `homepage.embylivetvtracker`
+
+The Emby Live TV card uses `homepage.emby`'s server and API key (`embyURL`, `embyToken`). Organizr's
+`homepageEmbyLiveTVTrackerRefresh` (default `5`, unit unknown) and `homepageEmbyLiveTVTrackerDebug` stay in the unmapped
+bag; the card's `refreshMs` defaults to `60000`.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `daysShown` | int | `homepageEmbyLiveTVTrackerDaysShown` | `7` |
+| `compactView` | bool | `homepageEmbyLiveTVTrackerCompactView` | `false` |
+| `showDuration` | bool | `homepageEmbyLiveTVTrackerShowDuration` | `true` |
+| `showSeriesInfo` | bool | `homepageEmbyLiveTVTrackerShowSeriesInfo` | `true` |
+| `showUserInfo` | bool | `homepageEmbyLiveTVTrackerShowUserInfo` (kept; Emby's Live TV answers name no user to show) | `false` |
+| `maxItems` | int | `homepageEmbyLiveTVTrackerMaxItems` | `10` |
+| `showCompleted` | bool | `homepageEmbyLiveTVTrackerShowCompleted` | `true` |
+| `maxCompletedItems` | int | `homepageEmbyLiveTVTrackerMaxCompletedItems` | `5` |
+
+#### `homepage.jellystat`
+
+HomePort's server calls `internalUrl` when it's set, else `url`; the frame (display mode `iframe`) shows `url`. The API
+key is bound to both addresses. Organizr's `homepageJellyStatRefresh` (default `5`, unit unknown) stays in the unmapped
+bag; the card's `refreshMs` defaults to `300000`.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `jellyStatURL` | empty |
+| `internalUrl` | string | `jellyStatInternalURL` | empty |
+| `disableCertCheck` | bool | `jellyStatDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `jellyStatUseCustomCertificate` | `false` |
+| `displayMode` | string | `homepageJellyStatDisplayMode` (`native` or `iframe`) | `native` |
+| `days` | int | `homepageJellyStatDays` | `30` |
+| `showLibraries` | bool | `homepageJellyStatShowLibraries` | `true` |
+| `showUsers` | bool | `homepageJellyStatShowUsers` | `true` |
+| `showMostWatched` | bool | `homepageJellyStatShowMostWatched` | `true` |
+| `showRecentActivity` | bool | `homepageJellyStatShowRecentActivity` | `true` |
+| `maxItems` | int | `homepageJellyStatMaxItems` | `10` |
+| `showMostWatchedMovies` | bool | `homepageJellyStatShowMostWatchedMovies` | `true` |
+| `showMostWatchedShows` | bool | `homepageJellyStatShowMostWatchedShows` | `true` |
+| `showMostListenedMusic` | bool | `homepageJellyStatShowMostListenedMusic` | `true` |
+| `mostWatchedCount` | int | `homepageJellyStatMostWatchedCount` | `10` |
+| `iframeHeight` | int | `homepageJellyStatIframeHeight` | `800` |
+| `iframeScrolling` | bool | `homepageJellyStatIframeScrolling` | `true` |
 
 #### `homepage.sabnzbd`
 
@@ -494,6 +569,58 @@ The calendar window, shared by every app that feeds a calendar.
 | `disableCertCheck` | bool | `delugeDisableCertCheck` | `false` |
 | `useCustomCertificate` | bool | `delugeUseCustomCertificate` | `false` |
 | `refreshMs` | int | `delugeRefresh` | `60000` |
+
+#### `homepage.rtorrent`
+
+`urlOverride`, when set, is the full XML-RPC address the widget calls (and sends the password to), path, trailing
+slash and query kept as typed, instead of `<url>/RPC2`. Changing it to any other request URI, even on the same host,
+needs the password again. `ignoreLabel` may list several labels, comma separated. A `limit` of 0 lists up to 1,000
+torrents, as in Organizr.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `rTorrentURL` | empty |
+| `urlOverride` | string | `rTorrentURLOverride` | empty |
+| `username` | string | `rTorrentUsername` | empty |
+| `hideSeeding` | bool | `rTorrentHideSeeding` | `false` |
+| `hideCompleted` | bool | `rTorrentHideCompleted` | `false` |
+| `sortOrder` | string | `rTorrentSortOrder` | `datea` |
+| `reverseSorting` | bool | `rTorrentReverseSorting` | `false` |
+| `combine` | bool | `rTorrentCombine` | `false` |
+| `ignoreLabel` | string | `rTorrentIgnoreLabel` | empty |
+| `disableCertCheck` | bool | `rTorrentDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `rTorrentUseCustomCertificate` | `false` |
+| `limit` | int | `rTorrentLimit` | `200` |
+| `refreshMs` | int | `rTorrentRefresh` | `60000` |
+
+#### `homepage.utorrent`
+
+`uTorrentToken` and `uTorrentCookie` are Organizr's cached WebUI session; HomePort keeps its own in memory, so they
+stay in the unmapped bag (as `unmapped.<key>` secrets).
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `uTorrentURL` | empty |
+| `username` | string | `uTorrentUsername` | empty |
+| `hideSeeding` | bool | `uTorrentHideSeeding` | `false` |
+| `hideCompleted` | bool | `uTorrentHideCompleted` | `false` |
+| `combine` | bool | `uTorrentCombine` | `false` |
+| `disableCertCheck` | bool | `uTorrentDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `uTorrentUseCustomCertificate` | `false` |
+| `refreshMs` | int | `uTorrentRefresh` | `60000` |
+
+#### `homepage.jdownloader`
+
+`url` is the address of a MyJD-API bridge, not of JDownloader; `username` and the password are the bridge's login.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `jdownloaderURL` | empty |
+| `username` | string | `jdownloaderUsername` | empty |
+| `combine` | bool | `jdownloaderCombine` | `false` |
+| `disableCertCheck` | bool | `jdownloaderDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `jdownloaderUseCustomCertificate` | `false` |
+| `refreshMs` | int | `jdownloaderRefresh` | `60000` |
 
 #### `homepage.tautulli`
 
@@ -614,6 +741,73 @@ HomePort-only properties (no Organizr key, edited on the admin page): `showTopBl
 
 HomePort-only properties (no Organizr key, edited on the admin page): `disableCertCheck` (`false`),
 `useCustomCertificate` (`false`).
+
+#### `homepage.customhtml01` ... `homepage.customhtml08`
+
+One section per custom HTML block `<nn>` (01 to 08):
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `html` | string | `customHTML<nn>` | empty |
+
+HomePort-only properties (no Organizr key, edited on the admin page): `title` (empty), `allowScripts` (`false`) and
+`height` (`240`, pixels). HomePort shows each block in its own sandboxed frame instead of in the page (see
+[development.md](development.md#homepage-widgets)), so a block's scripts only run when an admin turns `allowScripts` on.
+
+#### `homepage.weather`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `latitude` | string | `homepageWeatherAndAirLatitude` | empty |
+| `longitude` | string | `homepageWeatherAndAirLongitude` | empty |
+| `units` | string | `homepageWeatherAndAirUnits` | `imperial` |
+| `weatherEnabled` | bool | `homepageWeatherAndAirWeatherEnabled` | `false` |
+| `airQualityEnabled` | bool | `homepageWeatherAndAirAirQualityEnabled` | `false` |
+| `pollenEnabled` | bool | `homepageWeatherAndAirPollenEnabled` | `false` |
+| `header` | string | `homepageWeatherAndAirWeatherHeader` | empty |
+| `headerToggle` | bool | `homepageWeatherAndAirWeatherHeaderToggle` | `false` |
+| `refreshMs` | int | `homepageWeatherAndAirRefresh` | `3600000` |
+
+HomePort reads the weather from Open-Meteo, which needs no key, so `breezometerToken` isn't mapped (it stays an
+`unmapped.breezometerToken` secret). A section nobody saved runs with the weather and air quality on and pollen off.
+
+#### `homepage.monitorr`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `monitorrURL` | empty |
+| `header` | string | `monitorrHeader` | `Monitorr` |
+| `headerToggle` | bool | `monitorrHeaderToggle` | `true` |
+| `compact` | bool | `monitorrCompact` | `false` |
+| `disableCertCheck` | bool | `monitorrDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `monitorrUseCustomCertificate` | `false` |
+| `refreshMs` | int | `homepageMonitorrRefresh` | `60000` |
+
+#### `homepage.prompage`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `promPageURL` | empty |
+| `header` | string | `homepagePromPageHeader` | `Status Page` |
+| `headerToggle` | bool | `homepagePromPageHeaderToggle` | `true` |
+| `compact` | bool | `homepagePromPageCompact` | `true` |
+| `showUptime` | bool | `homepagePromPageShowUptime` | `true` |
+| `refreshMs` | int | `homepagePromPageRefresh` | `60000` |
+
+HomePort-only properties (no Organizr key, edited on the admin page): `disableCertCheck` (`false`),
+`useCustomCertificate` (`false`).
+
+#### `homepage.donate`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `productId` | string | `homepageDonateProductID` | empty |
+| `heading` | string | `homepageDonateCustomizeHeading` | (left out when missing) |
+| `description` | string | `homepageDonateCustomizeDescription` | (left out when missing) |
+| `minimum` | int | `homepageDonateMinimum` (cents) | `100` |
+| `showUserHistory` | bool | `homepageDonateShowUserHistory` | `false` |
+
+HomePort-only property (no Organizr key, edited on the admin page): `currency` (`usd`).
 
 #### `homepage.jackett`, `homepage.prowlarr`
 
@@ -765,28 +959,47 @@ again after a widget was turned off in Organizr turns it off here too. Its setti
 | `nzbget` | `homepageNzbgetEnabled` | `homepageNzbgetAuth` | `homepageOrdernzbget` (6) |
 | `transmission` | `homepageTransmissionEnabled` | `homepageTransmissionAuth` | `homepageOrdertransmission` (3) |
 | `deluge` | `homepageDelugeEnabled` | `homepageDelugeAuth` | `homepageOrderdeluge` (5) |
+| `rtorrent` | `homepagerTorrentEnabled` | `homepagerTorrentAuth` | `homepageOrderrTorrent` (15) |
+| `jdownloader` | `homepageJdownloaderEnabled` | `homepageJdownloaderAuth` | `homepageOrderjdownloader` (18) |
+| `utorrent` | `homepageuTorrentEnabled` | `homepageuTorrentAuth` | `homepageOrderuTorrent` (38) |
 | `tautulli` | `homepageTautulliEnabled` | `homepageTautulliAuth` | `homepageOrdertautulli` (21) |
 | `pihole` | `homepagePiholeEnabled` | `homepagePiholeAuth` | `homepageOrderPihole` (20) |
 | `adguard` | `homepageAdGuardEnabled` | `homepageAdGuardAuth` | `homepageOrderAdguard` (42) |
 | `bookmarks` | `homepageBookmarksEnabled` | `homepageBookmarksAuth` | `homepageOrderBookmarks` (40) |
 | `ombi` | `homepageOmbiEnabled` | `homepageOmbiAuth` | `homepageOrderombi` (13) |
 | `overseerr` | `homepageOverseerrEnabled` | `homepageOverseerrAuth` | `homepageOrderoverseerr` (39) |
+| `calendar` | `homepageCalendarEnabled` | `homepageCalendarAuth` | `homepageOrdercalendar` (14) |
 | `sonarr` | `homepageSonarrEnabled` | `homepageSonarrAuth` | none (see below) |
 | `radarr` | `homepageRadarrEnabled` | `homepageRadarrAuth` | none (see below) |
 | `lidarr` | `homepageLidarrEnabled` | `homepageLidarrAuth` | none (see below) |
 | `sonarrqueue` | `homepageSonarrQueueEnabled` | `homepageSonarrQueueAuth` | `homepageOrderSonarrQueue` (26) |
 | `radarrqueue` | `homepageRadarrQueueEnabled` | `homepageRadarrQueueAuth` | `homepageOrderRadarrQueue` (27) |
 
-Organizr shows Sonarr's, Radarr's and Lidarr's calendars inside its calendar item, so those three have no order key of
-their own: a new row goes to position 14 (the calendar's default) and an existing one keeps its place. In HomePort
-each is a card of upcoming episodes, movies or albums. Lidarr's queue card (`lidarrqueue`) is HomePort's own, so the
+Organizr shows Sonarr's, Radarr's and Lidarr's calendars (and CouchPotato's, SickRage's and Trakt's) inside its calendar item,
+so they have no order key of their own: a new row goes to position 14 (the calendar's default) and an existing one keeps its place. In HomePort
+each is a card of upcoming episodes, movies or albums, and a source of the calendar. Lidarr's queue card (`lidarrqueue`) is HomePort's own, so the
 importer never creates it.
 | `healthchecks` | `homepageHealthChecksEnabled` | `homepageHealthChecksAuth` | `homepageOrderhealthchecks` (17) |
 | `netdata` | `homepageNetdataEnabled` | `homepageNetdataAuth` | `homepageOrderNetdata` (25) |
 | `uptimekuma` | `homepageUptimeKumaEnabled` | `homepageUptimeKumaAuth` | `homepageOrderUptimeKuma` (44) |
+| `couchpotato` | `homepageCouchpotatoEnabled` | `homepageCouchpotatoAuth` | none (as Sonarr's) |
+| `sickrage` | `homepageSickrageEnabled` | `homepageSickrageAuth` | none (as Sonarr's) |
+| `trakt` | `homepageTraktEnabled` | `homepageTraktAuth` | none (as Sonarr's) |
+| `embylivetvtracker` | `homepageEmbyLiveTVTrackerEnabled` | `homepageEmbyLiveTVTrackerAuth` | `homepageOrderEmbyLiveTVTracker` (46) |
+| `jellystat` | `homepageJellyStatEnabled` | `homepageJellyStatAuth` | `homepageOrderJellyStat` (48) |
+| `customhtml01` ... `customhtml08` | `homepageCustomHTML<nn>Enabled` | `homepageCustomHTML<nn>Auth` | `homepageOrdercustomhtml<nn>` (01: 1, 02: 2, 03 to 08: 32 to 37) |
+| `weather` | `homepageWeatherAndAirEnabled` | `homepageWeatherAndAirAuth` | `homepageOrderWeatherAndAir` (23) |
+| `monitorr` | `homepageMonitorrEnabled` | `homepageMonitorrAuth` | `homepageOrderMonitorr` (22) |
+| `prompage` | `homepagePromPageEnabled` | `homepagePromPageAuth` (HomePort's, default 999) | `homepageOrderPromPage` (45) |
+| `donate` | `homepageDonateEnabled` | `homepageDonateAuth` (default 999) | `homepageOrderDonate` (41) |
 | `octoprint` | `homepageOctoprintEnabled` | `homepageOctoprintAuth` | `homepageOrderOctoprint` (28) |
 | `jackett` | `homepageJackettEnabled` | `homepageJackettAuth` | `homepageOrderJackett` (31) |
 | `prowlarr` | `homepageProwlarrEnabled` | `homepageProwlarrAuth` | `homepageOrderProwlarr` (43) |
+
+Organizr's PromPage route only checks its switch, so everyone sees it; HomePort gives it a group like every widget, under
+the key `homepagePromPageAuth`, which reads 999 (everyone) until set. Donate's group defaults to 999 in Organizr too, so
+a left-out `homepageDonateAuth` imports as 999, not 1. Organizr's Misc settings have no widget: they only hold the
+YouTube key below.
 
 ## Secrets
 
@@ -812,15 +1025,25 @@ secrets are skipped).
 | `homepage.ombi.apiKey` | `ombiToken` |
 | `homepage.emby.apiKey` | `embyToken` |
 | `homepage.sonarr.token`, `homepage.radarr.token`, `homepage.lidarr.token` | `sonarrToken`, `radarrToken`, `lidarrToken` (one key per URL, comma separated) |
+| `homepage.calendar.ical` | `calendariCal` (the iCal feed addresses, comma separated) |
 | `homepage.sabnzbd.apiKey` | `sabnzbdToken` |
 | `homepage.nzbget.password` | `nzbgetPassword` |
 | `homepage.transmission.password` | `transmissionPassword` |
 | `homepage.deluge.password` | `delugePassword` |
+| `homepage.rtorrent.password` | `rTorrentPassword` |
+| `homepage.utorrent.password` | `uTorrentPassword` |
+| `homepage.jdownloader.password` | `jdownloaderPassword` |
 | `homepage.tautulli.apiKey` | `tautulliApikey` |
 | `homepage.uptimekuma.apiKey` | `uptimeKumaToken` |
 | `homepage.healthchecks.apiKey` | `healthChecksToken` (comma-separated, one key per URL) |
 | `homepage.pihole.token` | `piholeToken` (the Pi-hole password or app password; with several Pi-holes, one per URL separated by commas, as Organizr keeps it) |
 | `homepage.adguard.password` | `adGuardPassword` |
+| `homepage.couchpotato.token`, `homepage.sickrage.token` | `couchpotatoToken`, `sickrageToken` (one key per URL, comma separated) |
+| `homepage.trakt.clientSecret`, `homepage.trakt.accessToken`, `homepage.trakt.refreshToken` | `traktClientSecret`, `traktAccessToken`, `traktRefreshToken` |
+| `homepage.jellystat.apiKey` | `jellyStatApikey` |
+| `homepage.prompage.token` | `promPageToken` |
+| `homepage.donate.secretKey`, `homepage.donate.publicKey` | `homepageDonateSecretToken`, `homepageDonatePublicToken` |
+| `homepage.misc.youtubeApiKey` | `youtubeAPI` |
 | `homepage.jackett.apiKey` | `jackettToken` |
 | `homepage.prowlarr.apiKey` | `prowlarrToken` |
 | `homepage.octoprint.apiKey` | `octoprintToken` |
@@ -871,14 +1094,16 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   auto-redirect, and never a certificate option (`<app>DisableCertCheck`, `<app>UseCustomCertificate`, for any app).
   Like the settings pages, a stored credential only follows its app's URL while the URL stays the same and the
   certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `tautulliURL`, `piholeURL`,
-  `adguardURL`, `ombiURL`, `embyURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL`, `jackettURL`, `prowlarrURL`,
+  `adguardURL`, `ombiURL`, `embyURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL`, `promPageURL`, `jackettURL`, `prowlarrURL`,
   `octoprintURL` or `healthChecksURL` (any URL in its list) (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA) needs
   `qBittorrentPassword`, `unifiPassword`, `plexToken`, `tautulliApikey`, `piholeToken`, `adGuardPassword`,
   `ombiToken`, `embyToken`, `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`, `uptimeKumaToken`,
   `jackettToken`, `prowlarrToken`, `octoprintToken` and `healthChecksToken` (whichever are stored) sent again or cleared in the same request,
   else it's refused with 422, for Admins and the API key too. The download clients follow the same rule: `sabnzbdURL`
-  with `sabnzbdToken`, `nzbgetURL` with `nzbgetPassword`, `transmissionURL` with `transmissionPassword` and
-  `delugeURL` with `delugePassword`. A URL counts as unchanged only when the app's client
+  with `sabnzbdToken`, `nzbgetURL` with `nzbgetPassword`, `transmissionURL` with `transmissionPassword`,
+  `delugeURL` with `delugePassword`, `rTorrentURL` (or `rTorrentURLOverride` when it's set, since that's where the
+  password then goes) with `rTorrentPassword`, `uTorrentURL` with `uTorrentPassword` and `jdownloaderURL` with
+  `jdownloaderPassword`. A URL counts as unchanged only when the app's client
   reaches the same address with it: the homepage widgets ignore spaces and trailing slashes (a `piholeURL` list with
   several Pi-holes must stay exactly the same text), Jellyfin and Seerr don't
   (`/media server/` and `/mediaserver/`, or `/seerr/` and `/seerr//`, are different). Turning a check back on, even

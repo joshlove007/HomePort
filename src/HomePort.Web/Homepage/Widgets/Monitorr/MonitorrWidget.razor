@@ -1,0 +1,44 @@
+@attribute [HomepageWidget(TypeId, "Monitorr", Order = 22, RefreshSeconds = 60, EnabledKey = "homepageMonitorrEnabled",
+    SettingsPage = "/admin/homepage/monitorr", Icon = "materialize::monitor-dashboard", Description = "Which services Monitorr sees online, offline or unresponsive.")]
+@inherits HomepageWidgetComponent
+
+@* Filled in by homepage.js from LoadAsync's JSON (see MonitorrCard). Each status has its own symbol as well as its colour,
+   so compact tiles (where the status text is only for screen readers) don't rely on colour alone. *@
+<style>
+    .hp-widget-monitorr [hidden] { display: none !important; }
+    .hp-widget-monitorr .hp-mon-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem 1rem; }
+    .hp-widget-monitorr .hp-mon-head .hp-widget-title { margin: 0; }
+    .hp-widget-monitorr .hp-mon-summary { margin: 0; font-size: .85rem; }
+    .hp-widget-monitorr .hp-mon-list { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .35rem; }
+    .hp-widget-monitorr .hp-mon-list.hp-mon-compact { grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)); gap: .4rem; }
+    .hp-widget-monitorr .hp-mon-item { position: relative; display: flex; align-items: center; gap: .5rem; min-width: 0; padding: .4rem .6rem;
+        border: 1px solid var(--hp-border); border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); }
+    .hp-widget-monitorr .hp-mon-dot { flex: none; display: inline-grid; place-items: center; width: 1.1rem; height: 1.1rem; border-radius: 50%;
+        background: var(--hp-warn); color: var(--hp-surface); font-size: .7rem; font-weight: 700; line-height: 1; }
+    .hp-widget-monitorr .hp-mon-online .hp-mon-dot { background: var(--hp-ok); }
+    .hp-widget-monitorr .hp-mon-offline { border-color: var(--hp-error); }
+    .hp-widget-monitorr .hp-mon-offline .hp-mon-dot { background: var(--hp-error); }
+    .hp-widget-monitorr .hp-mon-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: inherit; }
+    .hp-widget-monitorr a.hp-mon-name { text-decoration: none; }
+    .hp-widget-monitorr a.hp-mon-name:hover, .hp-widget-monitorr a.hp-mon-name:focus-visible { text-decoration: underline; }
+    .hp-widget-monitorr .hp-mon-meta { flex: none; color: var(--hp-muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+    .hp-widget-monitorr .hp-mon-compact .hp-mon-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+
+<header class="hp-mon-head">
+    <h2 class="hp-widget-title" data-hp-text="title" data-hp-show="showTitle">Monitorr</h2>
+    <p class="hp-muted hp-mon-summary" data-hp-text="summary" data-hp-show="summary" hidden></p>
+</header>
+<p class="hp-muted" data-hp-show="empty" hidden>Monitorr has no services switched on.</p>
+<ul class="hp-mon-list" data-hp-list="services" data-hp-class="hp-mon-compact:compact" aria-label="Services">
+    <template>
+        <li class="hp-mon-item" data-hp-attr="title:label" data-hp-class="hp-mon-online:online; hp-mon-offline:offline; hp-mon-unresponsive:unresponsive">
+            <span class="hp-mon-dot" aria-hidden="true" data-hp-text="symbol"></span>
+            <a class="hp-mon-name" target="_blank" rel="noopener noreferrer" data-hp-text="name" data-hp-attr="href:link" data-hp-show="link"></a>
+            <span class="hp-mon-name" data-hp-text="name" data-hp-hide="link"></span>
+            <span class="hp-mon-meta" data-hp-text="ping" data-hp-show="ping"></span>
+            <span class="hp-mon-meta hp-mon-status" data-hp-text="status"></span>
+        </li>
+    </template>
+</ul>
+<p class="hp-muted" data-hp-text="more" data-hp-show="more" hidden></p>
