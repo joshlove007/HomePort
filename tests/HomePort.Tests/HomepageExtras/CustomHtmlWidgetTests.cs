@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Homepage.Widgets.CustomHtml;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.HomepageExtras;
@@ -180,6 +181,49 @@ public sealed partial class CustomHtmlWidgetTests : IDisposable
 
         Assert.Equal(["Custom HTML 1: title, height", "Custom HTML 1: html, scripts allowed"],
             (await _factory.AuditAsync("homepage.update")).Select(entry => entry.Detail));
+    }
+
+    [Fact]
+    public async Task The_page_saves_every_block_at_once_and_a_block_switched_on_joins_the_others()
+    {
+        await SetUpAsync(block: 1, html: "<p>one</p>");
+        await _factory.UpdateAsync(db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "weather", Enabled = true, Order = 2 });
+            db.HomepageItems.Add(new HomepageItem { Type = CustomHtmlSettings.TypeFor(3), Enabled = false, Order = 3 });
+            return db.SaveChangesAsync(Cancel);
+        });
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var widgets = scope.ServiceProvider.GetRequiredService<HomePort.Web.Homepage.HomepageWidgets>();
+        var admin = new CurrentUser(1, "admin", GroupLevels.Admin, null);
+        Task<HomePort.Web.Admin.AdminError?> SaveAsync(IReadOnlyList<CustomHtmlBlock> blocks) =>
+            HomePort.Web.Admin.AdminWrite.RunAsync(db, () => CustomHtmlAdmin.SaveBlocksAsync(db, store, widgets, TimeProvider.System, admin, blocks, Cancel), Cancel);
+
+        var blocks = await CustomHtmlAdmin.LoadBlocksAsync(db, store, Cancel);
+        Assert.Equal([1], blocks.Where(block => block.Listed).Select(block => block.Block));
+        var three = blocks.Single(block => block.Block == 3);
+        (three.Listed, three.Enabled, three.GroupId, three.Settings.Html) = (true, true, GroupLevels.PowerUser, "<p>three</p>");
+
+        Assert.Null(await SaveAsync(blocks));
+
+        var items = await db.HomepageItems.AsNoTracking().OrderBy(i => i.Order).ThenBy(i => i.Id).ToListAsync(Cancel);
+        Assert.Equal(["customhtml01", "customhtml03", "weather"], items.Select(i => i.Type).Where(type => type is "customhtml01" or "customhtml03" or "weather"));
+        Assert.Equal((true, GroupLevels.PowerUser), items.Where(i => i.Type == "customhtml03").Select(i => (i.Enabled, i.RequiredGroupId)).Single());
+        Assert.Equal("<p>three</p>", (await store.GetAsync<CustomHtmlSettings>(CustomHtmlSettings.SectionFor(3), Cancel)).Html);
+
+        // Taking a block off the page empties it and switches it off; its number is free for the next one.
+        blocks = await CustomHtmlAdmin.LoadBlocksAsync(db, store, Cancel);
+        Assert.Equal([1, 3], blocks.Where(block => block.Listed).Select(block => block.Block));
+        blocks.Single(block => block.Block == 1).Listed = false;
+
+        Assert.Null(await SaveAsync(blocks));
+
+        Assert.Equal(string.Empty, (await store.GetAsync<CustomHtmlSettings>(CustomHtmlSettings.SectionFor(1), Cancel)).Html);
+        Assert.False(await db.HomepageItems.Where(i => i.Type == "customhtml01").Select(i => i.Enabled).SingleAsync(Cancel));
+        Assert.Equal([3], (await CustomHtmlAdmin.LoadBlocksAsync(db, store, Cancel)).Where(block => block.Listed).Select(block => block.Block));
+        Assert.Contains("Homepage widget 'customhtml03': enabled True, group 3", (await _factory.AuditAsync("homepage.update")).Select(entry => entry.Detail));
     }
 
     [Fact]

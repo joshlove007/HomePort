@@ -2,127 +2,204 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Custom HTML", Icon = Icons.Material.Filled.Code, Group = "Homepage", Order = 1)]
+@attribute [AdminNav("Custom HTML", Icon = Icons.Material.Filled.Code, Group = "Homepage", Order = 1, GroupsWidgets = true)]
 @inherits AdminPage
 @using HomePort.Web.Admin
+@using HomePort.Web.Homepage
 @using HomePort.Web.Homepage.Widgets.CustomHtml
+@inject HomepageWidgets Widgets
 
+@* One widget to an admin, eight to the homepage and to Organizr's data (customHTML01..08, one homepage item each): each
+   block is a card here with its own switch and who-sees-it, saved together through the bar. *@
 <PageTitle>Custom HTML · Homepage · Admin · HomePort</PageTitle>
 
 <AdminPageShell Title="Custom HTML">
     <DescriptionContent>
-        Up to eight blocks of your own HTML on the homepage: links, pictures, small embeds. Each block is shown in an isolated
-        frame, so nothing in it can reach HomePort, its sign-in or other cards. Links open in a new tab.
+        Your own HTML on the homepage, in up to @CustomHtmlSettings.Blocks blocks: links, pictures, small embeds. Each block is
+        its own card, shown in an isolated frame, so nothing in it can reach HomePort, its sign-in or other cards. Links open
+        in a new tab.
     </DescriptionContent>
+    <Actions>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddBlock"
+                   Disabled="@(_blocks is null || NextFree is null)">Add block</MudButton>
+    </Actions>
     <ChildContent>
-        @if (_form is null)
+        @if (_blocks is null)
         {
             <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
         }
         else
         {
-            <MudPaper Outlined="true" Class="pa-4 mb-4">
-                <MudStack Spacing="3">
-                    <MudSelect T="int" Value="_block" ValueChanged="ChooseBlockAsync" Label="Block" HelperText="Switch each block on and choose who sees it at the top of this page.">
-                        @for (var block = 1; block <= CustomHtmlSettings.Blocks; block++)
-                        {
-                            var value = block;
-                            <MudSelectItem T="int" Value="value">Block @value</MudSelectItem>
-                        }
-                    </MudSelect>
-                    <MudTextField @bind-Value="_form.Title" Label="Title" MaxLength="CustomHtmlSettings.MaxTitleLength"
-                                  HelperText="@($"Shown at the top of the card. Empty shows \"Custom HTML {_block}\".")" />
-                    <MudTextField @bind-Value="_form.Html" Label="HTML" Lines="12" MaxLength="CustomHtmlSettings.MaxHtmlLength" Disabled="!_isAdmin"
-                                  Class="hp-customhtml-editor" spellcheck="false" autocomplete="off"
-                                  HelperText="Images, styles, fonts and frames may come from any http or https address. Forms don't work." />
-                    <MudSwitch T="bool" @bind-Value="_form.AllowScripts" Color="Color.Warning" Disabled="!_isAdmin"
-                               Label="Let this block run its own scripts" />
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block" Style="margin-top: -0.5rem">
-                        Off, scripts, event handlers such as onclick and javascript: links don't run. On, they run inside the isolated
-                        frame only, and the frame grows to fit its content. Only turn this on for code you trust.
-                    </MudText>
-                    <MudNumericField T="int" @bind-Value="_form.Height" Label="Height" Min="CustomHtmlSettings.MinHeight" Max="CustomHtmlSettings.MaxHeight"
-                                     Adornment="Adornment.End" AdornmentText="px" HideSpinButtons="true"
-                                     HelperText="How tall the frame is. A block that may run scripts starts at this height and then fits its content." />
-                    @if (!_isAdmin)
-                    {
-                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change a block's HTML or let it run scripts.</MudText>
-                    }
-                </MudStack>
-            </MudPaper>
+            @if (!Listed.Any())
+            {
+                <EmptyState Icon="@Icons.Material.Outlined.Code" Text="No blocks yet. Add one to put your own HTML on the homepage." />
+            }
 
-            <MudPaper Outlined="true" Class="pa-4">
-                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Preview</MudText>
-                @if (string.IsNullOrWhiteSpace(_stored.Html))
+            <div class="hp-stack">
+                @foreach (var block in Listed)
                 {
-                    <EmptyState Icon="@Icons.Material.Outlined.Code" Text="This block has no HTML yet. Save some to see it here." />
+                    var saved = Saved(block.Block);
+                    <MudPaper @key="block.Block" Outlined="true" Class="pa-4 hp-customhtml-block">
+                        <section aria-labelledby="@($"hp-block-{block.Block}")">
+                            <div class="hp-customhtml-head">
+                                <div class="hp-admin-card-body">
+                                    <h2 id="@($"hp-block-{block.Block}")" class="hp-admin-card-title">@block.Name</h2>
+                                    <StatusBadge Status="StatusOf(block, saved)" />
+                                </div>
+                                <MudSwitch T="bool" @bind-Value="block.Enabled" Color="Color.Primary" aria-label="@($"Show {block.Name} on the homepage")">
+                                    @(block.Enabled ? "Shown" : "Hidden")
+                                </MudSwitch>
+                                @if (_isAdmin)
+                                {
+                                    <MudMenu Icon="@Icons.Material.Filled.MoreVert" Size="Size.Small" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight"
+                                             aria-label="@($"More for {block.Name}")">
+                                        <MudMenuItem OnClick="() => Remove(block)" Class="hp-menu-danger">Remove block</MudMenuItem>
+                                    </MudMenu>
+                                }
+                            </div>
+                            <MudStack Spacing="3" Class="mt-3">
+                                <div class="hp-customhtml-fields">
+                                    <MudTextField T="string" Immediate="true" @bind-Value="block.Settings.Title" Label="Title" MaxLength="CustomHtmlSettings.MaxTitleLength"
+                                                  HelperText="@($"Shown at the top of the card. Empty shows \"Custom HTML {block.Block}\".")" />
+                                    <MudSelect T="int" @bind-Value="block.GroupId" Label="Who sees it">
+                                        @foreach (var (id, name) in _groupChoices)
+                                        {
+                                            <MudSelectItem T="int" Value="id">@name</MudSelectItem>
+                                        }
+                                    </MudSelect>
+                                </div>
+                                <MudTextField T="string" Immediate="true" @bind-Value="block.Settings.Html" Label="HTML" Lines="10" MaxLength="CustomHtmlSettings.MaxHtmlLength"
+                                              Disabled="!_isAdmin" Class="hp-customhtml-editor" spellcheck="false" autocomplete="off"
+                                              HelperText="Images, styles, fonts and frames may come from any http or https address. Forms don't work." />
+                                <div>
+                                    <MudSwitch T="bool" @bind-Value="block.Settings.AllowScripts" Color="Color.Warning" Disabled="!_isAdmin"
+                                               Label="Let this block run its own scripts" />
+                                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">
+                                        Off, scripts, event handlers such as onclick and javascript: links don't run. On, they run inside the
+                                        isolated frame only, and the frame grows to fit its content. Only turn this on for code you trust.
+                                    </MudText>
+                                </div>
+                                <MudNumericField T="int" Immediate="true" @bind-Value="block.Settings.Height" Label="Height" Min="CustomHtmlSettings.MinHeight"
+                                                 Max="CustomHtmlSettings.MaxHeight" Adornment="Adornment.End" AdornmentText="px" HideSpinButtons="true" Style="max-width: 14rem"
+                                                 HelperText="How tall the frame is. A block that may run scripts starts at this height and then fits its content." />
+                                @if (!_isAdmin)
+                                {
+                                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change a block's HTML or let it run scripts.</MudText>
+                                }
+
+                                <div>
+                                    <MudText Typo="Typo.subtitle2" HtmlTag="h3">Preview</MudText>
+                                    @if (saved is null || string.IsNullOrWhiteSpace(saved.Settings.Html))
+                                    {
+                                        <MudText Typo="Typo.body2" Class="mud-text-secondary">Save the block's HTML to see it here.</MudText>
+                                    }
+                                    else
+                                    {
+                                        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">
+                                            The saved block, as people see it on the homepage.@(BlockChanged(block, saved) ? " Save to see your changes." : "")
+                                        </MudText>
+                                        <iframe @key="PreviewUrl(saved)" class="hp-customhtml-preview" src="@PreviewUrl(saved)" sandbox="@CustomHtmlFrame.Sandbox(saved.Settings.AllowScripts)"
+                                                referrerpolicy="no-referrer" title="@($"Preview of {saved.Name}")" height="@saved.Settings.EffectiveHeight"></iframe>
+                                    }
+                                </div>
+                            </MudStack>
+                        </section>
+                    </MudPaper>
                 }
-                else
-                {
-                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">The saved block, as people see it on the homepage.</MudText>
-                    <iframe @key="_previewUrl" class="hp-customhtml-preview" src="@_previewUrl" sandbox="@CustomHtmlFrame.Sandbox(_stored.AllowScripts)"
-                            referrerpolicy="no-referrer" title="@($"Preview of custom HTML block {_block}")" height="@_stored.EffectiveHeight"></iframe>
-                }
-            </MudPaper>
+            </div>
 
             <style>
+                .hp-customhtml-head { display: flex; align-items: center; gap: 12px; }
+                .hp-customhtml-head h2 { margin: 0; font-size: 1rem; }
+                .hp-customhtml-fields { display: grid; grid-template-columns: minmax(0, 1fr) 14rem; gap: 12px; align-items: start; }
+                @@media (max-width: 599.98px) { .hp-customhtml-fields { grid-template-columns: minmax(0, 1fr); } }
                 .hp-customhtml-editor textarea { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .85rem; }
                 .hp-customhtml-preview { display: block; width: 100%; border: 1px dashed var(--mud-palette-lines-default); border-radius: 8px; background: transparent; }
             </style>
 
-            <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+            <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
         }
     </ChildContent>
 </AdminPageShell>
 
 @code {
-    private CustomHtmlSettings? _form;
-    private CustomHtmlSettings _stored = new();
+    private List<CustomHtmlBlock>? _blocks;
+    private List<CustomHtmlBlock> _loaded = [];
+    private List<(int Id, string Name)> _groupChoices = [];
     private readonly FormSnapshot _saved = new();
-    private int _block = 1;
     private bool _isAdmin;
     private bool _busy;
-    private string _previewUrl = string.Empty;
+
+    private IEnumerable<CustomHtmlBlock> Listed => (_blocks ?? []).Where(block => block.Listed);
+
+    // Lowest free block number: Organizr's data has them as numbered keys, so "add" fills the first gap.
+    private CustomHtmlBlock? NextFree => (_blocks ?? []).Where(block => !block.Listed).OrderBy(block => block.Block).FirstOrDefault();
+
+    // By number, so where a block sits on the page (an added one goes last) never counts as a change.
+    private List<CustomHtmlBlock> Snapshot => [.. (_blocks ?? []).OrderBy(block => block.Block)];
 
     private protected override async Task LoadAsync()
     {
-        var block = _block;
-        _form = await ReadAsync(db => new SettingsStore(db, Time).GetAsync<CustomHtmlSettings>(CustomHtmlSettings.SectionFor(block)));
-        _saved.Take(_form);
-        _stored = FormSnapshot.Copy(_form);
+        await using var scope = Scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<HomePortDb>();
+        _blocks = await CustomHtmlAdmin.LoadBlocksAsync(db, services.GetRequiredService<SettingsStore>(), CancellationToken.None);
+        _groupChoices = await HomepageWidgetRows.GroupChoicesAsync(db);
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
-        _previewUrl = $"homepage/customhtml/{CustomHtmlSettings.TypeFor(block)}/preview?v={CustomHtmlFrame.Version(_form)}";
+        _saved.Take(Snapshot);
+        _loaded = _saved.Restore<List<CustomHtmlBlock>>();
     }
 
-    private async Task ChooseBlockAsync(int block)
+    private CustomHtmlBlock? Saved(int block) => _loaded.FirstOrDefault(saved => saved.Block == block && saved.Listed);
+
+    private static AdminStatus StatusOf(CustomHtmlBlock block, CustomHtmlBlock? saved) =>
+        !block.Enabled ? AdminStatus.Off : string.IsNullOrWhiteSpace(saved?.Settings.Html) ? AdminStatus.NeedsSetup : AdminStatus.Ok;
+
+    private static bool BlockChanged(CustomHtmlBlock block, CustomHtmlBlock saved) =>
+        block.Settings.Html != saved.Settings.Html || block.Settings.AllowScripts != saved.Settings.AllowScripts || block.Settings.Height != saved.Settings.Height;
+
+    private static string PreviewUrl(CustomHtmlBlock saved) =>
+        $"homepage/customhtml/{saved.Type}/preview?v={CustomHtmlFrame.Version(saved.Settings)}";
+
+    private void AddBlock()
     {
-        if (block == _block)
+        if (NextFree is not { } block)
         {
             return;
         }
 
-        if (_form is not null && _saved.IsDirty(_form) &&
-            !await ConfirmAsync("Discard changes?", $"Block {_block} has changes that aren't saved.", "Discard"))
-        {
-            return;
-        }
-
-        _block = block;
-        await LoadAsync();
+        block.Listed = true;
+        block.Enabled = true;
+        // Added blocks go to the end of the page, as they do on the homepage.
+        _blocks!.Remove(block);
+        _blocks.Add(block);
     }
 
-    private void Discard() => _form = _saved.Restore<CustomHtmlSettings>();
+    // Taken off the list now; emptied and switched off on Save (Discard brings it back).
+    private void Remove(CustomHtmlBlock block)
+    {
+        block.Listed = false;
+        block.Enabled = false;
+        block.Settings = new CustomHtmlSettings();
+        block.GroupId = _loaded.FirstOrDefault(saved => saved.Block == block.Block)?.GroupId ?? GroupLevels.User;
+    }
+
+    private void Discard()
+    {
+        var order = _blocks!.Select(block => block.Block).ToList();
+        _blocks = [.. _saved.Restore<List<CustomHtmlBlock>>().OrderBy(block => order.IndexOf(block.Block))];
+    }
 
     private async Task SaveAsync()
     {
-        var (block, form) = (_block, FormSnapshot.Copy(_form!));
+        var blocks = FormSnapshot.Copy(Snapshot);
         _busy = true;
         try
         {
             await ChangeInScopeAsync((services, caller) =>
-                CustomHtmlAdmin.SaveAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>(), Time, caller, block, form,
-                    CancellationToken.None),
-                $"Custom HTML block {block} saved");
+                CustomHtmlAdmin.SaveBlocksAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>(), Widgets, Time, caller,
+                    blocks, CancellationToken.None),
+                "Custom HTML saved");
         }
         finally
         {

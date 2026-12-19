@@ -104,6 +104,36 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task The_widget_list_keeps_a_settings_slot_on_every_row_and_shows_custom_html_once()
+    {
+        string[] types = ["welcome", "customhtml01", "customhtml04", "pihole"];
+        await _factory.UpdateAsync(async db =>
+        {
+            var have = await db.HomepageItems.Select(item => item.Type).ToListAsync(Ct);
+            foreach (var type in types.Except(have))
+            {
+                db.HomepageItems.Add(new HomepageItem { Type = type, Enabled = true, Order = 600 });
+            }
+
+            await db.SaveChangesAsync(Ct);
+            await db.HomepageItems.Where(item => types.Contains(item.Type)).ExecuteUpdateAsync(set => set.SetProperty(item => item.Enabled, true), Ct);
+        });
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-rows", GroupLevels.CoAdmin));
+
+        var html = await GetHtmlAsync(client, HomepagePage.Path);
+
+        // Welcome has no settings page; its row still has the slot, so its switch lines up with the rest.
+        var rows = Regex.Count(html, "hp-widget-list-row");
+        Assert.True(rows >= types.Length - 1, $"{rows} rows");
+        Assert.Equal(rows, Regex.Count(html, "<div class=\"hp-widget-settings\">"));
+        Assert.Single(Regex.Matches(html, "aria-label=\"Custom HTML\""));
+        Assert.Single(Regex.Matches(html, "<div class=\"hp-gallery-name\">Custom HTML</div>"));
+        Assert.Matches("\\d blocks? shown", html);
+        Assert.DoesNotContain("Custom HTML 1", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/homepage/customhtml\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Co_admins_still_do_not_see_admin_only_pages_in_the_drawer()
     {
         using var coAdmin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-co", GroupLevels.CoAdmin));
