@@ -65,13 +65,13 @@ internal static class ClientLists
         }
 
         // At most the admin's 50 names, all at once, within one time budget.
-        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(LookupBudget);
+        using var budget = new CancellationTokenSource(LookupBudget, lookups.Time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, budget.Token);
         var matches = await Task.WhenAll(names.Select(async name =>
         {
             try
             {
-                return await lookups.MatchAsync(name, clientIp, budget.Token);
+                return await lookups.MatchAsync(name, clientIp, linked.Token);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {

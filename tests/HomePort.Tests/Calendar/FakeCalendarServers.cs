@@ -52,10 +52,20 @@ internal sealed class FakeCalendarServers : HttpMessageHandler
         return Task.FromResult(Feeds.TryGetValue(uri.Host + uri.AbsolutePath, out var answer) ? answer(request) : new HttpResponseMessage(HttpStatusCode.NotFound));
     }
 
-    /// <summary>A body that starts and then never ends: each read after the first waits until it's cancelled.</summary>
+    /// <summary>
+    /// A body that starts and then never ends: each read after the first waits until it's cancelled. <see cref="Stalled"/>
+    /// completes once a read is waiting, <see cref="GaveUp"/> once the reader cancelled it.
+    /// </summary>
     public sealed class StallingStream : Stream
     {
         private bool _started;
+
+        public TaskCompletionSource Stalled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource GaveUp { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>The token the stalled read waits on, once <see cref="Stalled"/> has completed.</summary>
+        public CancellationToken StalledOn { get; private set; }
 
         public override bool CanRead => true;
 
@@ -75,7 +85,18 @@ internal sealed class FakeCalendarServers : HttpMessageHandler
                 return Encoding.ASCII.GetBytes("BEGIN:VCALENDAR\r\n", buffer.Span);
             }
 
-            await Task.Delay(Timeout.Infinite, cancellationToken);
+            StalledOn = cancellationToken;
+            Stalled.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                GaveUp.TrySetResult();
+                throw;
+            }
+
             return 0;
         }
 

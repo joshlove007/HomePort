@@ -16,10 +16,15 @@ internal sealed class IcalBudget(int units, CancellationToken cancellationToken)
 {
     public const int PerFeed = 500_000;
 
-    private const int CheckEvery = 4096;
+    /// <summary>Units spent between looks at the cancellation token.</summary>
+    internal const int CheckEvery = 4096;
 
+    private readonly long _total = units;
     private long _left = units;
     private int _sinceCheck;
+
+    /// <summary>Units spent so far, including the take that ran out (so tests can measure work instead of time).</summary>
+    public long Used => _total - _left;
 
     /// <summary>The budget ran out: whatever was being expanded was cut short.</summary>
     public bool Spent { get; private set; }
@@ -108,9 +113,12 @@ internal sealed class IcalCalendar
     /// either runs out it stops and says the result is <see cref="IcalExpansion.Partial"/>. Throws
     /// <see cref="OperationCanceledException"/> soon after <paramref name="cancellationToken"/> is cancelled.
     /// </summary>
-    public IcalExpansion Expand(int feed, CalendarWindow window, CancellationToken cancellationToken)
+    public IcalExpansion Expand(int feed, CalendarWindow window, CancellationToken cancellationToken) =>
+        Expand(feed, window, new IcalBudget(IcalBudget.PerFeed, cancellationToken));
+
+    /// <summary><see cref="Expand(int, CalendarWindow, CancellationToken)"/> with the caller's budget (tests count its work).</summary>
+    internal IcalExpansion Expand(int feed, CalendarWindow window, IcalBudget budget)
     {
-        var budget = new IcalBudget(IcalBudget.PerFeed, cancellationToken);
         var zones = new IcalZones(_root, window.Zone, window.First.Year - 1, window.Last.Year + 1, budget);
         var range = new Range(window, CalendarWindow.Midnight(window.First, window.Zone), CalendarWindow.Midnight(window.Last.AddDays(1), window.Zone));
         var overrides = Events.Where(e => e.RecurrenceId is not null)
@@ -253,9 +261,20 @@ internal sealed class IcalCalendar
         bool SameClock(IcalTime time) => e.Start.Kind == IcalTimeKind.Local && time.Kind == IcalTimeKind.Local && time.TzId == e.Start.TzId;
         var exceptions = e.ExDates.Where(t => !t.IsDate).Concat(overrides.Select(o => o.RecurrenceId!).Where(t => !t.IsDate)).ToList();
         var skipClock = exceptions.Where(SameClock).Select(t => t.Value).ToHashSet();
-        // A date in the first or last day of the calendar (year 1, 9999) has no moment at every offset: it keeps its
-        // wall-clock entry only.
-        var skipMoments = exceptions.Where(t => IcalZones.Representable(t.Value)).Select(t => zones.ToInstant(t, exact: true)).ToHashSet();
+        // Only an instance starting between these wall-clock bounds can show (an instance that starts before the window
+        // by up to its length still reaches into it), so only exceptions between them need a moment: one far outside
+        // can't match anything, and working out its exact moment (its year's zone rules) would be wasted work. A date in
+        // the first or last day of the calendar (year 1, 9999) has no moment at every offset. Either way the exception
+        // keeps its wall-clock entry.
+        var longest = duration is { } nominal ? nominal.Nominal.Duration() + TimeSpan.FromDays(1) : exact ?? TimeSpan.Zero;
+        // Wall-clock bounds with two days to spare either way: no zone is more than 14 hours from UTC.
+        var earliest = range.From.UtcDateTime.AddDays(-2);
+        var from = earliest - (longest < TimeSpan.Zero ? TimeSpan.Zero : longest > earliest - DateTime.MinValue ? earliest - DateTime.MinValue : longest);
+        var to = range.To.UtcDateTime.AddDays(2);
+        var skipMoments = exceptions
+            .Where(t => IcalZones.Representable(t.Value) && t.Value >= from && t.Value <= to)
+            .Select(t => zones.ToInstant(t, exact: true))
+            .ToHashSet();
         var skipDays = e.ExDates.Where(t => t.IsDate).Select(t => DateOnly.FromDateTime(t.Value)).ToHashSet();
         // An RDATE that repeats DTSTART or a rule's instance is the same instance, shown once.
         var emitted = new HashSet<DateTimeOffset>();
@@ -278,11 +297,6 @@ internal sealed class IcalCalendar
         }
 
         var rule = single ? null : e.Rule;
-        var longest = duration is { } nominal ? nominal.Nominal.Duration() + TimeSpan.FromDays(1) : exact ?? TimeSpan.Zero;
-        // Wall-clock bounds with two days to spare either way: no zone is more than 14 hours from UTC.
-        var earliest = range.From.UtcDateTime.AddDays(-2);
-        var from = earliest - (longest < TimeSpan.Zero ? TimeSpan.Zero : longest > earliest - DateTime.MinValue ? earliest - DateTime.MinValue : longest);
-        var to = range.To.UtcDateTime.AddDays(2);
         var occurrences = rule?.Occurrences(e.Start.Value, from, local => PastUntil(rule.Until, local, Instant), budget,
             local => e.Start.Kind == IcalTimeKind.Utc || zones.Exists(local, e.Start.TzId)) ?? [e.Start.Value];
         foreach (var local in occurrences)

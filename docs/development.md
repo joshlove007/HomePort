@@ -34,6 +34,20 @@ When the tests themselves run in a container (Docker socket mounted), the server
 on `localhost`; put both containers on one network and set `HOMEPORT_LDAP_TLS_NETWORK=<network>`, and the server is
 reached by its container name instead.
 
+### Tests that wait
+
+The suite runs on busy machines and in random order, so a test never depends on how fast something happens:
+
+- No wall-clock limits as the measure. Waits, deadlines and timeouts run on the registered `TimeProvider`, and tests
+  pass `ManualTimers` (fires only when the test says so, optionally with a stopped clock it can `Advance`) and fire
+  them once the fake reports it got where it should. Work limits are checked in units of work (the iCal budget's
+  `Used`), not seconds.
+- A stalled fake only ends when it's cancelled and records that, so answering at all proves the timeout did it. Give
+  everything else in the class a request timeout far beyond a fake's instant answer; only the stall test sets a short one.
+- Wait for events (a `TaskCompletionSource`, a signal from the fake), not for a fixed delay. A time limit on such a
+  wait is only a guard that turns a hang into a failure, minutes rather than seconds.
+- Tests sharing a factory (`IClassFixture`) seed the users, tabs and settings they rely on themselves.
+
 ### Bootstrap settings
 
 Read from the `HomePort` configuration section, so environment variables are `HomePort__<Name>`. Everything else is

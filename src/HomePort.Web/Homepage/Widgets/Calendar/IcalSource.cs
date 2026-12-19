@@ -183,12 +183,12 @@ internal sealed class IcalFeedCache(TimeProvider time) : IDisposable
         try
         {
             IcalReading result;
-            using (var timeout = new CancellationTokenSource(FetchTimeout))
+            using (var timeout = new CancellationTokenSource(FetchTimeout, time))
             {
                 try
                 {
                     // Bounded even if something under the read doesn't honour its token.
-                    result = await read(timeout.Token).WaitAsync(FetchTimeout + TimeSpan.FromSeconds(1));
+                    result = await read(timeout.Token).WaitAsync(FetchTimeout + TimeSpan.FromSeconds(1), time);
                 }
                 catch (TimeoutException)
                 {

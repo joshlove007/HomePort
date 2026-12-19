@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
@@ -22,6 +21,11 @@ public sealed class CalendarWidgetTests : IDisposable
     private const string WorkFeed = "https://work.test/work.ics";
 
     private readonly FakeCalendarServers _servers = new();
+
+    // Shared reads end on timers only the test fires, and the clock stands still, so readings stay cached for the whole
+    // test. The apps get a two minute request timeout; iCal feeds keep IcalSource's own cap (IcalSource.RequestTimeout,
+    // real time), still far beyond a fake's instant answer, so a busy machine can't fail a feed.
+    private readonly ManualTimers _timers = new() { StoppedAt = DateTimeOffset.UtcNow };
     private readonly HomePortFactory _factory;
 
     public CalendarWidgetTests()
@@ -41,8 +45,8 @@ public sealed class CalendarWidgetTests : IDisposable
                 // A second feed behind SickRage's gate that always throws, for the "one failing feed" test.
                 services.AddSingleton(new CalendarFeed("sickrage", "Broken feed", _ => throw new InvalidOperationException("synthetic failure")));
 
-                // Short, so the stalled feed doesn't hold the test for long.
-                services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = TimeSpan.FromSeconds(1));
+                services.AddSingleton(new IcalFeedCache(_timers));
+                services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = TimeSpan.FromMinutes(2));
             },
         };
     }
@@ -75,6 +79,12 @@ public sealed class CalendarWidgetTests : IDisposable
         {
             await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(CalendarSettings.IcalSecret, addresses, Cancel);
         }
+    }
+
+    private async Task SetAddressesAsync(string addresses)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(CalendarSettings.IcalSecret, addresses, Cancel);
     }
 
     private async Task SetUpAppAsync(ArrApp app, string host, JsonArray calendar, int groupId = GroupLevels.User, Action<ArrSettings>? change = null)
@@ -202,15 +212,26 @@ public sealed class CalendarWidgetTests : IDisposable
             response.Content.Headers.ContentLength = 64L * 1024 * 1024;
             return response;
         };
-        _servers.Feeds["slow.test/stall.ics"] = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new FakeCalendarServers.StallingStream()) };
+        var stall = new FakeCalendarServers.StallingStream();
+        _servers.Feeds["slow.test/stall.ics"] = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stall) };
         _servers.Feed("cal.test/family.ics", Ics(("a", Now.AddHours(30), "Family dinner")));
-        await SetUpAsync($"https://big.test/stream.ics,https://big.test/claims.ics,https://slow.test/stall.ics,{FamilyFeed}");
+        // First with a missing feed where the stalled one goes, so the others are read (and kept) before anything
+        // stalls: once it does, the stalled read is the only one a fired timeout can end.
+        await SetUpAsync($"https://big.test/stream.ics,https://big.test/claims.ics,https://slow.test/missing.ics,{FamilyFeed}");
         using var user = await UserAsync();
-        var watch = Stopwatch.StartNew();
+        await CardAsync(user);
+        await SetAddressesAsync($"https://big.test/stream.ics,https://big.test/claims.ics,https://slow.test/stall.ics,{FamilyFeed}");
 
-        var (status, card) = await CardAsync(user);
+        var load = CardAsync(user);
+        // The body never ends, so only a timeout can: the test fires the shared read's own once it stalls. Cancellation
+        // runs through the linked tokens synchronously, so the stalled read's token is cancelled as soon as it's fired
+        // (not only later by the client's real-time request timeout, or by the read's backstop leaving it running).
+        await stall.Stalled.Task.WaitAsync(Cancel);
+        _timers.FireAll();
+        Assert.True(stall.StalledOn.IsCancellationRequested);
+        var (status, card) = await load;
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(15), watch.Elapsed.ToString());
+        await stall.GaveUp.Task.WaitAsync(Cancel);
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(["Family dinner"], Titles(card.GetProperty("events")));
         Assert.Equal("3 calendars couldn't be read.", card.GetProperty("problem").GetString());
@@ -219,7 +240,21 @@ public sealed class CalendarWidgetTests : IDisposable
         await CardAsync(user);
         await CompatCalls.GetAsync(user, "/api/v2/homepage/calendar");
         Assert.Equal(1, _servers.Count("cal.test/family.ics"));
-        Assert.Equal(1, _servers.Count("slow.test"));
+        Assert.Equal(1, _servers.Count("big.test/stream.ics"));
+        Assert.Equal(1, _servers.Count("slow.test/stall.ics"));
+    }
+
+    [Fact]
+    public async Task The_request_timeout_covers_a_body_that_stalls()
+    {
+        var stall = new FakeCalendarServers.StallingStream();
+        _servers.Feeds["slow.test/stall.ics"] = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stall) };
+        using var http = new HttpClient(_servers, disposeHandler: false) { Timeout = IntegrationHttp.MinTimeout };
+
+        // HttpClient's own timeout stops at the headers; without the client's, this read would never end (the guard
+        // only turns that into a failure instead of a hang).
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new IcalClient(http).GetAsync(new Uri("https://slow.test/stall.ics"), null, IcalSource.MaxBytes, Cancel).WaitAsync(TimeSpan.FromMinutes(2), Cancel));
     }
 
     [Fact]
@@ -265,9 +300,11 @@ public sealed class CalendarWidgetTests : IDisposable
     public async Task A_shared_read_outlives_the_request_that_started_it()
     {
         using var hold = new ManualResetEventSlim();
+        var redirecting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _servers.Feeds["cal.test/old.ics"] = _ =>
         {
-            hold.Wait(TimeSpan.FromSeconds(10), Cancel);
+            redirecting.TrySetResult();
+            hold.Wait(Cancel);
             return new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri("/family.ics", UriKind.Relative) } };
         };
         _servers.Feed("cal.test/family.ics", Ics(("a", Now.AddHours(30), "Family dinner")));
@@ -278,10 +315,17 @@ public sealed class CalendarWidgetTests : IDisposable
         var request = _factory.Services.CreateAsyncScope();
         using var leaving = new CancellationTokenSource();
         var first = Task.Run(() => IcalSource.ReadAsync(request.ServiceProvider, feed, new CalendarSettings(), window, leaving.Token), Cancel);
-        SpinWait.SpinUntil(() => _servers.Count("cal.test/old.ics") == 1, TimeSpan.FromSeconds(10));
-        await leaving.CancelAsync();
-        await request.DisposeAsync();
-        hold.Set();
+        try
+        {
+            await redirecting.Task.WaitAsync(Cancel);
+            await leaving.CancelAsync();
+            await request.DisposeAsync();
+        }
+        finally
+        {
+            hold.Set();
+        }
+
         // Whether the first viewer saw it end or had already stopped waiting, the read itself carried on.
         var firstOutcome = await first.ContinueWith(t => t.IsCompletedSuccessfully ? t.Result.Outcome : (UpstreamOutcome?)null, TaskScheduler.Default);
         Assert.NotEqual(UpstreamOutcome.Unreachable, firstOutcome);

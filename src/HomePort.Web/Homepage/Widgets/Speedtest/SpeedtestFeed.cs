@@ -73,7 +73,7 @@ internal sealed partial class SpeedtestFeed(TimeProvider time, ILogger<Speedtest
     {
         try
         {
-            using var timeout = new CancellationTokenSource(FetchTimeout);
+            using var timeout = new CancellationTokenSource(FetchTimeout, time);
             var reading = await FetchAsync(clients, server, key, timeout.Token);
             lock (_lock)
             {
