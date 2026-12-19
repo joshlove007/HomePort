@@ -1,0 +1,51 @@
+@* The upcoming card's markup, shared by the CouchPotato, SickRage and Trakt widgets. Filled in by homepage.js from
+   UpcomingCard's JSON; days and times are in HomePort's time zone. Badges are words, not colours alone. *@
+<style>
+    .hp-upcoming [hidden] { display: none !important; }
+    .hp-upcoming .hp-upcoming-day { margin: .75rem 0 .25rem; font-size: .75rem; font-weight: 600; color: var(--hp-muted); text-transform: uppercase; letter-spacing: .04em; }
+    .hp-upcoming .hp-upcoming-day:first-child { margin-top: 0; }
+    .hp-upcoming .hp-upcoming-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+    .hp-upcoming .hp-upcoming-event { display: flex; align-items: baseline; gap: .75rem; padding: .5rem .75rem; border: 1px solid var(--hp-border);
+        border-radius: 8px; background: var(--hp-bg); min-width: 0; }
+    .hp-upcoming .hp-upcoming-time { flex: none; min-width: 2.75rem; color: var(--hp-muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+    .hp-upcoming .hp-upcoming-text { min-width: 0; flex: 1; display: grid; }
+    .hp-upcoming .hp-upcoming-title, .hp-upcoming .hp-upcoming-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hp-upcoming .hp-upcoming-title { font-weight: 600; }
+    .hp-upcoming .hp-upcoming-sub { color: var(--hp-muted); font-size: .85rem; }
+    .hp-upcoming .hp-upcoming-badge { flex: none; padding: 0 .5rem; border: 1px solid var(--hp-border); border-radius: 999px; font-size: .75rem; color: var(--hp-muted); }
+    .hp-upcoming .hp-upcoming-done { border-color: var(--hp-ok); color: var(--hp-ok); background: var(--hp-ok-bg); }
+</style>
+
+<div class="hp-upcoming">
+    <h2 class="hp-widget-title" data-hp-text="title">@Title</h2>
+    <p class="hp-widget-error" role="status" data-hp-show="problem" data-hp-text="problem" hidden></p>
+    <div data-hp-list="days">
+        <template>
+            <section>
+                <h3 class="hp-upcoming-day" data-hp-text="label"></h3>
+                <ul class="hp-upcoming-list" data-hp-list="events">
+                    <template>
+                        <li class="hp-upcoming-event">
+                            <span class="hp-upcoming-time" data-hp-text="time"></span>
+                            <span class="hp-upcoming-text">
+                                <span class="hp-upcoming-title" data-hp-text="title" data-hp-attr="title:title"></span>
+                                <span class="hp-upcoming-sub" data-hp-text="subtitle" data-hp-show="subtitle" data-hp-attr="title:subtitle"></span>
+                            </span>
+                            <span class="hp-upcoming-badge hp-upcoming-done" data-hp-show="downloaded">Downloaded</span>
+                            <span class="hp-upcoming-badge" data-hp-show="unmonitored">Unmonitored</span>
+                        </li>
+                    </template>
+                </ul>
+            </section>
+        </template>
+    </div>
+    <p class="hp-muted" data-hp-text="more" data-hp-show="more" hidden></p>
+    <p class="hp-muted" data-hp-text="emptyText" data-hp-show="empty" hidden></p>
+</div>
+
+@code {
+    /// <summary>The title until the data arrives (the card's header shows it).</summary>
+    [Parameter]
+    [EditorRequired]
+    public string Title { get; set; } = string.Empty;
+}

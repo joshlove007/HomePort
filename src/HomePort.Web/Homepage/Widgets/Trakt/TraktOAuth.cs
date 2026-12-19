@@ -1,0 +1,184 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using HomePort.Data;
+using HomePort.Integrations;
+using HomePort.Integrations.Trakt;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using HomePort.Web.Compat;
+using HomePort.Web.Components.Admin;
+using HomePort.Web.Hosting;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.WebUtilities;
+
+namespace HomePort.Web.Homepage.Widgets.Trakt;
+
+/// <summary>
+/// <c>GET /api/v2/oauth/trakt</c> (docs/spec/api/index.md, "oauth"): links a Trakt account with OAuth's authorization
+/// code flow. Without a <c>code</c> it sends the admin's browser to Trakt's authorize page, with a one-time
+/// <c>state</c> kept in a short-lived, protected, HttpOnly cookie bound to that admin; Trakt sends the browser back here
+/// with the code, which HomePort swaps (with the client secret, server to server) for the account's tokens and stores
+/// in <see cref="SecretStore"/>. Then it goes back to the Trakt settings page with <c>?trakt=linked</c> (or what went
+/// wrong). Admins only, signed in with a session: it sets the credential the server uses for everyone's card.
+/// </summary>
+internal static partial class TraktOAuth
+{
+    public const string RoutePath = "oauth/trakt";
+
+    public const string CookieName = "homeport_trakt_link";
+
+    public static readonly TimeSpan LinkLifetime = TimeSpan.FromMinutes(10);
+
+    private const string Purpose = "HomePort.Trakt.Link";
+
+    /// <summary>The redirect URI to register in the Trakt app: <c>&lt;HomePort&gt;/api/v2/oauth/trakt</c>.</summary>
+    public static string RedirectUri(string baseUrl) => baseUrl.TrimEnd('/') + "/api/v2/" + RoutePath;
+
+    /// <summary>HomePort's base URL ending in <c>/</c>: the configured public URL, else the one this request came in on.</summary>
+    public static string BaseUrl(HttpContext http) =>
+        http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl is { Length: > 0 } publicUrl && !string.IsNullOrWhiteSpace(publicUrl)
+            ? publicUrl.Trim().TrimEnd('/') + "/"
+            : $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/";
+
+    public static void Map(RouteGroupBuilder api) =>
+        api.MapGet("/" + RoutePath, (Delegate)HandleAsync).RequireCompatGroup(GroupLevels.Admin).WithWidgetErrors(TraktWidget.TypeId);
+
+    internal static async Task<IResult> HandleAsync(HttpContext http)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        var caller = CurrentUser.From(http);
+        if (!caller.IsSignedIn || caller.GroupId != GroupLevels.Admin)
+        {
+            // An API key can't follow a browser through Trakt's pages.
+            return OrganizrResponse.NotAuthorized();
+        }
+
+        var query = http.Request.Query;
+        if (!string.IsNullOrEmpty(query["error"]) || !string.IsNullOrEmpty(query["code"]))
+        {
+            return Back(http, await CompleteAsync(http, caller));
+        }
+
+        var saved = await TraktFeed.ReadSavedAsync(http.RequestServices, http.RequestAborted);
+        var clientId = saved.Settings.ClientId.Trim();
+        if (!TraktClient.IsUsable(clientId) || string.IsNullOrEmpty(saved.ClientSecret))
+        {
+            return Back(http, "setup");
+        }
+
+        var state = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        var redirectUri = RedirectUri(BaseUrl(http));
+        http.Response.Cookies.Append(CookieName, Protector(http).Protect($"{caller.Id}\n{state}\n{redirectUri}", LinkLifetime), CookieOptions(http));
+        return Results.Redirect(QueryHelpers.AddQueryString(TraktClient.AuthorizeUrl, new Dictionary<string, string?>
+        {
+            ["response_type"] = "code",
+            ["client_id"] = clientId,
+            ["redirect_uri"] = redirectUri,
+            ["state"] = state,
+        }));
+    }
+
+    /// <summary>Trakt's redirect back: checks the state, swaps the code and stores the tokens. Returns the outcome word for the page.</summary>
+    private static async Task<string> CompleteAsync(HttpContext http, CurrentUser caller)
+    {
+        var services = http.RequestServices;
+        var link = TakeLink(http);
+        var state = http.Request.Query["state"].ToString();
+        if (link is null || link.Value.UserId != caller.Id ||
+            !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(link.Value.State), Encoding.UTF8.GetBytes(state)))
+        {
+            return "expired";
+        }
+
+        var code = http.Request.Query["code"].ToString();
+        if (!string.IsNullOrEmpty(http.Request.Query["error"]) || code.Length is 0 or > 512)
+        {
+            return "denied";
+        }
+
+        var saved = await TraktFeed.ReadSavedAsync(services, http.RequestAborted);
+        if (string.IsNullOrEmpty(saved.ClientSecret))
+        {
+            return "setup";
+        }
+
+        TraktTokenAnswer answer;
+        try
+        {
+            answer = await services.GetRequiredService<IntegrationClients>().Create<TraktClient>(TraktFeed.ClientName, TraktFeed.Server)
+                .ExchangeCodeAsync(saved.Settings.ClientId.Trim(), saved.ClientSecret, code, link.Value.RedirectUri, http.RequestAborted);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException && !http.RequestAborted.IsCancellationRequested)
+        {
+            LogExchangeFailed(Logger(http), exception.GetType().Name);
+            return "unreachable";
+        }
+
+        if (answer.Tokens is not { } tokens)
+        {
+            LogExchangeFailed(Logger(http), ((int)answer.Status).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            return answer.Status is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? "refused" : "unreachable";
+        }
+
+        var time = services.GetRequiredService<TimeProvider>();
+        var current = await AdminPage.ResolveCallerAsync(services.GetRequiredService<HomePortDb>(), caller, time.GetUtcNow().UtcDateTime, http.RequestAborted);
+        if (current is not { GroupId: GroupLevels.Admin })
+        {
+            return "expired";
+        }
+
+        await services.GetRequiredService<TraktTokenKeeper>().StoreAsync(tokens, null, link.Value.RedirectUri, http.RequestAborted, async db =>
+        {
+            AdminAudit.Add(db, current, time, "homepage.update", "Trakt account linked");
+            await db.SaveChangesAsync(http.RequestAborted);
+        });
+        return "linked";
+    }
+
+    /// <summary>The pending link from the cookie, which is deleted: each one is used once.</summary>
+    private static (int UserId, string State, string RedirectUri)? TakeLink(HttpContext http)
+    {
+        var cookie = http.Request.Cookies[CookieName];
+        http.Response.Cookies.Delete(CookieName, CookieOptions(http));
+        if (string.IsNullOrEmpty(cookie))
+        {
+            return null;
+        }
+
+        try
+        {
+            var parts = Protector(http).Unprotect(cookie).Split('\n');
+            return parts.Length == 3 && int.TryParse(parts[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var userId)
+                ? (userId, parts[1], parts[2])
+                : null;
+        }
+        catch (CryptographicException)
+        {
+            // Expired, from another install or tampered with.
+            return null;
+        }
+    }
+
+    private static ITimeLimitedDataProtector Protector(HttpContext http) =>
+        http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector(Purpose).ToTimeLimitedDataProtector();
+
+    private static CookieOptions CookieOptions(HttpContext http) => new()
+    {
+        HttpOnly = true,
+        Secure = http.Request.IsHttps,
+        SameSite = SameSiteMode.Lax,
+        Path = $"{http.Request.PathBase}/api/v2/{RoutePath}",
+        MaxAge = LinkLifetime,
+        IsEssential = true,
+    };
+
+    /// <summary>Back to the settings page, saying how it went (a fixed word, never Trakt's text).</summary>
+    private static IResult Back(HttpContext http, string outcome) =>
+        Results.Redirect($"{http.Request.PathBase}{TraktWidget.SettingsPagePath}?trakt={outcome}");
+
+    private static ILogger Logger(HttpContext http) => http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(TraktOAuth));
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Trakt didn't give tokens for the code ({Reason}).")]
+    private static partial void LogExchangeFailed(ILogger logger, string reason);
+}

@@ -1,0 +1,221 @@
+@page "/admin/homepage/trakt"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Trakt", Icon = Icons.Material.Filled.EventNote, Group = "Homepage", Order = 55)]
+@inherits AdminPage
+@using HomePort.Integrations.Trakt
+@using HomePort.Web.Admin
+@using HomePort.Web.Hosting
+@using Microsoft.AspNetCore.DataProtection
+@inject IServiceScopeFactory ScopeFactory
+@inject IDataProtectionProvider Protection
+@inject ILogger<SecretStore> SecretLog
+@inject NavigationManager Navigation
+@inject HomePortOptions Options
+
+<PageTitle>Trakt · Homepage · Admin · HomePort</PageTitle>
+
+<div class="hp-page-header">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">Trakt</MudText>
+        <MudText Class="mud-text-secondary">
+            Episodes and movies coming up on one Trakt account's calendar, as a homepage card and in the calendar. HomePort
+            keeps the account's tokens on the server and renews them on its own; nobody's browser ever sees them.
+        </MudText>
+    </div>
+</div>
+
+@if (_form is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    @if (_outcome is { } outcome)
+    {
+        <MudAlert Severity="@(outcome.Ok ? Severity.Success : Severity.Warning)" Class="mb-4" role="status">@outcome.Message</MudAlert>
+    }
+
+    <MudPaper Outlined="true" Class="pa-4 mb-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2">Trakt app</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">
+            Create an app at <MudLink Href="https://trakt.tv/oauth/applications/new" Target="_blank" rel="noopener noreferrer">trakt.tv/oauth/applications</MudLink>
+            with this redirect URI, then copy its client id and secret here.
+        </MudText>
+        <MudTextField T="string" Value="_redirectUri" Label="Redirect URI" ReadOnly="true" Class="mt-2"
+                      HelperText="Set HomePort's public URL (HomePort__PublicUrl) if Trakt should send people back to another address." />
+        @if (!_isAdmin)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-4">@TraktAdmin.OnlyAdmins</MudAlert>
+        }
+        <MudTextField T="string" @bind-Value="_form.ClientId" Label="Client id" Class="mt-4" MaxLength="TraktAdmin.MaxClientIdLength" Disabled="!_isAdmin" />
+        <MudTextField T="string" @bind-Value="_form.ClientSecret" Label="Client secret" InputType="InputType.Password" Class="mt-4" MaxLength="512"
+                      Disabled="!_isAdmin" autocomplete="new-password"
+                      HelperText="Write-only: leave as is to keep it, clear it to remove it." />
+    </MudPaper>
+
+    <MudPaper Outlined="true" Class="pa-4 mb-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2">Account</MudText>
+        <MudText Class="mt-1" role="status">@AccountText</MudText>
+        <div class="d-flex flex-wrap gap-2 mt-4">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Connect" Disabled="!CanConnect">
+                @(_linked ? "Connect another account" : "Connect a Trakt account")
+            </MudButton>
+            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin || !_linked">Test connection</MudButton>
+            <MudButton Variant="Variant.Text" Color="Color.Error" OnClick="UnlinkAsync" Disabled="_busy || !_isAdmin || !_linked">Disconnect</MudButton>
+        </div>
+        @if (_isAdmin && !CanConnect)
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">Save the client id and secret first.</MudText>
+        }
+        @if (_test is { } test)
+        {
+            <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@test.Message</MudAlert>
+        }
+    </MudPaper>
+
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2">Calendar</MudText>
+        <MudGrid Class="mt-1">
+            <MudItem xs="12" sm="6">
+                <MudNumericField T="int" @bind-Value="_form.PastDays" Label="Days back" Min="0" Max="TraktSettings.MaxDays" HideSpinButtons="true"
+                                 HelperText="How far back the calendar reads Trakt" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudNumericField T="int" @bind-Value="_form.FutureDays" Label="Days ahead" Min="0" Max="TraktSettings.MaxDays" HideSpinButtons="true"
+                                 HelperText="The card shows today to this many days ahead" />
+            </MudItem>
+        </MudGrid>
+    </MudPaper>
+    <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+}
+
+@code {
+    private readonly FormSnapshot _saved = new();
+    private Fields? _form;
+    private bool _isAdmin;
+    private bool _linked;
+    private bool _savedApp;
+    private string? _expires;
+    private string _redirectUri = string.Empty;
+    private (bool Ok, string Message)? _test;
+    private (bool Ok, string Message)? _outcome;
+    private bool _busy;
+
+    private bool CanConnect => _isAdmin && _savedApp && !_saved.IsDirty(_form);
+
+    // A full page load: the route sends the browser on to Trakt.
+    private void Connect() => Navigation.NavigateTo("api/v2/" + TraktOAuth.RoutePath, forceLoad: true);
+
+    private string AccountText => !_linked ? "No Trakt account is connected yet."
+        : _expires is { } expires ? $"A Trakt account is connected. Its access token runs out on {expires} and is renewed a day before."
+        : "A Trakt account is connected.";
+
+    protected override void OnInitialized()
+    {
+        var baseUrl = Options.PublicUrl is { Length: > 0 } publicUrl && !string.IsNullOrWhiteSpace(publicUrl) ? publicUrl.Trim().TrimEnd('/') + "/" : Navigation.BaseUri;
+        _redirectUri = TraktOAuth.RedirectUri(baseUrl);
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(Navigation.ToAbsoluteUri(Navigation.Uri).Query);
+        _outcome = query.TryGetValue("trakt", out var value) ? Outcome(value.ToString()) : null;
+    }
+
+    private protected override async Task LoadAsync()
+    {
+        var (settings, hasSecret, hasToken) = await ReadAsync(async db =>
+        {
+            var secrets = new SecretStore(db, Protection, Time, SecretLog);
+            return (await new SettingsStore(db, Time).GetAsync<TraktSettings>(TraktSettings.Section),
+                await secrets.ExistsAsync(TraktSettings.ClientSecretSecret),
+                await secrets.ExistsAsync(TraktSettings.AccessTokenSecret));
+        });
+        _isAdmin = await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is { GroupId: GroupLevels.Admin };
+        _linked = hasToken;
+        _savedApp = settings.ClientId.Trim().Length > 0 && hasSecret;
+        _expires = TraktFeed.Expiry(settings.AccessTokenExpires)?.ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        _form = Fields.From(TraktAdmin.FormOf(settings, hasSecret));
+        _saved.Take(_form);
+    }
+
+    private void Discard() => _form = _saved.Restore<Fields>();
+
+    private async Task SaveAsync()
+    {
+        var form = _form!.ToForm();
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync((services, caller) => TraktAdmin.SaveAsync(services, caller, form, CancellationToken.None), "Trakt settings saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task UnlinkAsync()
+    {
+        if (!await ConfirmAsync("Disconnect Trakt?", "The Trakt card and calendar stop showing this account until someone connects one again.", "Disconnect"))
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            _test = null;
+            _outcome = null;
+            await ChangeInScopeAsync((services, caller) => TraktAdmin.UnlinkAsync(services, caller, CancellationToken.None), "Trakt account disconnected");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        _test = null;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            _test = await TraktAdmin.TestAsync(scope.ServiceProvider, Caller, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            _test = (false, "Something went wrong while talking to Trakt. Try again.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>The word <c>/api/v2/oauth/trakt</c> came back with, in a sentence; anything else is ignored.</summary>
+    private static (bool Ok, string Message)? Outcome(string word) => word switch
+    {
+        "linked" => (true, "Trakt account connected."),
+        "denied" => (false, "Trakt wasn't given access. Connect again and choose Yes on Trakt's page."),
+        "expired" => (false, "That sign-in to Trakt took too long or was started elsewhere. Connect again."),
+        "refused" => (false, "Trakt refused the code. Check the client id, the client secret and the redirect URI, then connect again."),
+        "setup" => (false, "Save the Trakt app's client id and secret first."),
+        "unreachable" => (false, "Trakt couldn't be reached. Try again later."),
+        _ => null,
+    };
+
+    private sealed class Fields
+    {
+        public string? ClientId { get; set; }
+
+        public string? ClientSecret { get; set; }
+
+        public int PastDays { get; set; }
+
+        public int FutureDays { get; set; }
+
+        public static Fields From(TraktForm form) => new() { ClientId = form.ClientId, ClientSecret = form.ClientSecret, PastDays = form.PastDays, FutureDays = form.FutureDays };
+
+        public TraktForm ToForm() => new(ClientId, ClientSecret, PastDays, FutureDays);
+    }
+}

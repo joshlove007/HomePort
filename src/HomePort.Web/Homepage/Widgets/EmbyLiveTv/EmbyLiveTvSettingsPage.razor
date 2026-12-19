@@ -1,0 +1,108 @@
+@page "/admin/homepage/embylivetv"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Emby Live TV", Icon = Icons.Material.Filled.LiveTv, Group = "Homepage", Order = 22)]
+@inherits AdminPage
+@using HomePort.Integrations.EmbyLiveTv
+@inject IServiceScopeFactory ScopeFactory
+
+<PageTitle>Emby Live TV · Homepage · Admin · HomePort</PageTitle>
+
+<div class="hp-page-header">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">Emby Live TV</MudText>
+        <MudText Class="mud-text-secondary">
+            What Emby is recording now, what's scheduled and what it recorded last. The card uses the server and API key from the
+            <MudLink Href="/admin/homepage/emby">Emby page</MudLink>; HomePort calls Emby from the server, so the key never reaches anyone's browser.
+        </MudText>
+    </div>
+</div>
+
+@if (_form is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
+        <MudGrid Class="mt-1">
+            <MudItem xs="12" sm="4">
+                <MudNumericField T="int" @bind-Value="_form.DaysShown" Label="Scheduled recordings" Min="1" Max="60" HideSpinButtons="true"
+                                 Adornment="Adornment.End" AdornmentText="days" HelperText="How far ahead the Scheduled list looks" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudNumericField T="int" @bind-Value="_form.MaxItems" Label="Longest list" Min="1" Max="EmbyLiveTvSettings.MaxListItems" HideSpinButtons="true"
+                                 HelperText="Recordings shown now and scheduled" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudNumericField T="int" @bind-Value="_form.MaxCompletedItems" Label="Finished recordings" Min="0" Max="EmbyLiveTvSettings.MaxListItems" HideSpinButtons="true"
+                                 HelperText="How many of the latest to show" />
+            </MudItem>
+        </MudGrid>
+        <MudSwitch T="bool" @bind-Value="_form.ShowCompleted" Color="Color.Primary" Class="mt-4" Label="Show recently finished recordings" />
+        <MudSwitch T="bool" @bind-Value="_form.ShowSeriesInfo" Color="Color.Primary" Label="Show episode titles and series recordings" />
+        <MudSwitch T="bool" @bind-Value="_form.ShowDuration" Color="Color.Primary" Label="Show how long each recording is" />
+        <MudSwitch T="bool" @bind-Value="_form.CompactView" Color="Color.Primary" Label="Compact: titles only, no channel or times" />
+        <div class="mt-4">
+            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
+        </div>
+        @if (_test is { } test)
+        {
+            <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@test.Message</MudAlert>
+        }
+    </MudPaper>
+    <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+}
+
+@code {
+    private readonly FormSnapshot _saved = new();
+    private EmbyLiveTvSettings? _form;
+    private (bool Ok, string Message)? _test;
+    private bool _busy;
+
+    private protected override async Task LoadAsync()
+    {
+        _form = await ReadAsync(db => new SettingsStore(db, Time).GetAsync<EmbyLiveTvSettings>(EmbyLiveTvSettings.Section));
+        _saved.Take(_form);
+    }
+
+    private void Discard() => _form = _saved.Restore<EmbyLiveTvSettings>();
+
+    private async Task SaveAsync()
+    {
+        var form = FormSnapshot.Copy(_form!);
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync((services, caller) => EmbyLiveTvAdmin.SaveAsync(services, caller, form, CancellationToken.None), "Emby Live TV settings saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        _test = null;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            _test = await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is null
+                ? (false, HomePort.Web.Admin.AdminError.NotAuthorized.Message)
+                : await EmbyLiveTvAdmin.TestAsync(scope.ServiceProvider, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            _test = (false, "Something went wrong while talking to Emby. Try again.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
