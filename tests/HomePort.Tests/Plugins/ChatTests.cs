@@ -138,6 +138,62 @@ public sealed class ChatTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task A_busy_stream_still_ends_soon_after_its_session_is_revoked()
+    {
+        await UseAsync(new ChatSettings { Enabled = true, GroupId = GroupLevels.User });
+        using var listener = await SignInAsync(GroupLevels.User);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        var interval = ChatEndpoints.RecheckInterval;
+        ChatEndpoints.RecheckInterval = TimeSpan.FromSeconds(1);
+        try
+        {
+            using var stream = await listener.GetAsync(new Uri($"{ChatEndpoints.BasePath}/stream", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            using var reader = new StreamReader(await stream.Content.ReadAsStreamAsync(timeout.Token));
+            await ReadUntilAsync(reader, "event: ready", timeout.Token);
+            using (var signOut = await listener.GetAsync(new Uri("/test/signout", UriKind.Relative), timeout.Token))
+            {
+                signOut.EnsureSuccessStatusCode();
+            }
+
+            // Messages more often than the check interval: the stream must still check, and end.
+            using var busy = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+            var chatter = Task.Run(async () =>
+            {
+                var senders = new List<HttpClient>();
+                try
+                {
+                    for (var i = 0; !busy.IsCancellationRequested; i++)
+                    {
+                        if (i % ChatRules.MessagesPerMinute == 0)
+                        {
+                            senders.Add(await SignInAsync(GroupLevels.User));
+                        }
+
+                        using var posted = await SendAsync(senders[^1], HttpMethod.Post, "messages", new { text = $"busy {i}" });
+                        await Task.Delay(150, busy.Token);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                finally
+                {
+                    senders.ForEach(sender => sender.Dispose());
+                }
+            }, timeout.Token);
+
+            await ReadUntilAsync(reader, "event: end", timeout.Token);
+            await busy.CancelAsync();
+            await chatter;
+        }
+        finally
+        {
+            ChatEndpoints.RecheckInterval = interval;
+        }
+    }
+
+    [Fact]
     public async Task Organizr_routes_follow_the_chat_group()
     {
         await UseAsync(new ChatSettings { Enabled = true, GroupId = GroupLevels.PowerUser });

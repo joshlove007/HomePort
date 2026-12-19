@@ -87,13 +87,17 @@ internal static class ChatEndpoints
         var scopes = http.RequestServices.GetRequiredService<IServiceScopeFactory>();
         var time = http.RequestServices.GetRequiredService<TimeProvider>();
         yield return new SseItem<object?>(null, "ready") { ReconnectionInterval = TimeSpan.FromSeconds(5) };
+        // Checked on a clock of its own, so a busy chat can't keep a stream going for someone signed out or demoted.
+        var lastCheck = time.GetTimestamp();
         while (!cancellationToken.IsCancellationRequested)
         {
             ChatEvent? next = null;
             var closed = false;
-            using (var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            var untilCheck = RecheckInterval - time.GetElapsedTime(lastCheck);
+            if (untilCheck > TimeSpan.Zero)
             {
-                wait.CancelAfter(RecheckInterval);
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                wait.CancelAfter(untilCheck);
                 try
                 {
                     if (await listener.Reader.WaitToReadAsync(wait.Token))
@@ -107,7 +111,7 @@ internal static class ChatEndpoints
                 }
                 catch (OperationCanceledException)
                 {
-                    // The recheck timer, or the browser went away (the loop condition notices).
+                    // Time for the check, or the browser went away (the loop condition notices).
                 }
             }
 
@@ -116,19 +120,26 @@ internal static class ChatEndpoints
                 yield break;
             }
 
+            var checkDue = time.GetElapsedTime(lastCheck) >= RecheckInterval;
+            if (checkDue)
+            {
+                if (!await StillAllowedAsync(scopes, time, caller, cancellationToken))
+                {
+                    yield return new SseItem<object?>(null, "end");
+                    yield break;
+                }
+
+                lastCheck = time.GetTimestamp();
+            }
+
             if (next is not null)
             {
                 yield return new SseItem<object?>(next.Data, next.Type);
-                continue;
             }
-
-            if (!await StillAllowedAsync(scopes, time, caller, cancellationToken))
+            else if (checkDue)
             {
-                yield return new SseItem<object?>(null, "end");
-                yield break;
+                yield return new SseItem<object?>(null, "ping");
             }
-
-            yield return new SseItem<object?>(null, "ping");
         }
     }
 
