@@ -916,25 +916,35 @@ name, action prefix and result.
 
 `SecurityAlerts/` tells admins about security events at once, built on the audit log so nothing on the request path
 waits for it. *Admin > System > Security alerts* (`/admin/security-alerts`, Admins only) switches each event and
-channel; settings section `securityAlerts`, secrets `securityAlerts.webhookSecret` and `securityAlerts.ntfyToken`.
+channel; settings section `securityAlerts`. The webhook address (Discord and Slack put a token in it), its signing
+secret, the ntfy topic (on ntfy.sh, a read credential) and token are write-only secrets (`securityAlerts.webhookUrl`,
+`.webhookSecret`, `.ntfyTopic`, `.ntfyToken`); the section only keeps the webhook's host and the ntfy server.
+`SecurityAlertSettings.LoadAsync` moves a plain address or topic an older version saved into the secret store. A
+topic or token only stays with the ntfy server it was saved for.
 
 - **Watcher** (`SecurityAlertWatcher`, a hosted service): every 5 seconds it reads the audit entries after its cursor
   (`AuditAlerts` turns them into alerts), the set of Admin and Co-Admin accounts (so a promotion by any path counts:
   users page, API, command line, group mapping at sign-in, import) and the stored `ldap`, `sso.jellyfin` and
-  `sso.seerr` sections (a save that `CredentialBindings.WeakensTls` calls weaker is "protection turned off"). Its cursor
-  and the admin set live in `<DataPath>/security-alerts.json` (not the database, so its bookkeeping never reads as a
+  `sso.seerr` sections (a save that `CredentialBindings.WeakensTls` calls weaker is "protection turned off") and
+  `gate.proxyEnabled` (on to off, whatever changed it; audit retention can't hide it). Its cursor, the admin set and
+  the gate's state live in `<DataPath>/security-alerts.json` (not the database, so its bookkeeping never reads as a
   changed setting), so a restart (an import run while HomePort was stopped, say) neither repeats nor skips events;
-  entries more than a day old when it catches up don't alert.
+  entries more than a day old when it catches up don't alert. A look that fails part way still queues what it raised
+  and moves the cursor only past the entries it finished.
 - **Events**: a new Admin or Co-Admin; N failed sign-ins (`signin.failed`) for one account or from one address within
   a window, and every lockout (`signin.blocked`, written by the sign-in when failures lock it); an Admin's sign-in
   (`signin.ok`, `signin.oidc`) with a browser family and network (IPv4 /24, IPv6 /64) not in `KnownDevices` for them
   (the first check seeds it from their earlier sessions, and an admin with nothing to go on learns the first one
   quietly); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), the built-in gate switched
-  from on to off (`gate.proxy`), a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
+  from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`). A feature whose change should alert writes an audit entry with one of these keys.
-- **Throttle**: one alert per event and account (or address) per 10 minutes; what's held back follows as one summary
-  with a count. In memory.
-- **Delivery** (`SecurityAlertSender`): a bounded queue (full: dropped and logged), a few at a time, two retries with
+- **Throttle**: one alert per event and account (or address, IPv6 by /64) per 10 minutes; what's held back follows as
+  one summary with a count. Failed sign-ins and lockouts are capped across keys too: a look with 4 or more failing
+  accounts or addresses raises one "N accounts or addresses" alert, and at most 5 such alerts go out per window. In
+  memory.
+- **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only new-admin and protection-off alerts
+  may take (the watcher queues those first); what doesn't fit is counted into one "held back" summary sent once
+  there's room, never silently dropped. A few at a time, two retries with
   backoff, through email (`Mailer`, to the chosen accounts still in the Admin group), a webhook (JSON `POST`, header
   `X-HomePort-Signature-256: sha256=<hex HMAC-SHA256 of the body>`) and ntfy (JSON publish, optional bearer token).
   Webhook and ntfy are https only and go through `SecurityAlertNetwork`: the frame check's connection rules, plus

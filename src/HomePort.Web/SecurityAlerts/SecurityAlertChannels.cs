@@ -101,7 +101,13 @@ internal sealed class SecurityAlertChannels(HomePortDb db, SecretStore secrets, 
     private async Task<ChannelResult> WebhookAsync(SecurityAlert alert, SecurityAlertSettings settings, CancellationToken cancellationToken)
     {
         var webhook = settings.Webhook;
-        if (SecurityAlertNetwork.Problem(webhook.Url, "webhook address", webhook.AllowLan) is { } problem)
+        var url = await secrets.GetAsync(SecurityAlertSettings.WebhookUrlName, cancellationToken) ?? string.Empty;
+        if (url.Length == 0)
+        {
+            return new(false, "No webhook address is stored", Retry: false);
+        }
+
+        if (SecurityAlertNetwork.Problem(url, "webhook address", webhook.AllowLan) is { } problem)
         {
             return new(false, problem, Retry: false);
         }
@@ -112,7 +118,7 @@ internal sealed class SecurityAlertChannels(HomePortDb db, SecretStore secrets, 
         }
 
         var body = SecurityAlertPayload.Webhook(alert);
-        using var request = new HttpRequestMessage(HttpMethod.Post, webhook.Url) { Content = Json(body) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = Json(body) };
         request.Headers.Add(SecurityAlertPayload.EventHeader, SecurityAlert.Key(alert.Event));
         request.Headers.Add(SecurityAlertPayload.SignatureHeader, SecurityAlertPayload.Sign(body, secret));
         return await PostAsync(request, webhook.AllowLan, cancellationToken);
@@ -126,13 +132,14 @@ internal sealed class SecurityAlertChannels(HomePortDb db, SecretStore secrets, 
             return new(false, problem, Retry: false);
         }
 
-        if (!SecurityAlertsAdmin.IsTopic(ntfy.Topic))
+        var topic = await secrets.GetAsync(SecurityAlertSettings.NtfyTopicName, cancellationToken);
+        if (!SecurityAlertsAdmin.IsTopic(topic))
         {
             return new(false, "No usable ntfy topic is set", Retry: false);
         }
 
         var root = new Uri(ntfy.Server.TrimEnd('/') + "/");
-        using var request = new HttpRequestMessage(HttpMethod.Post, root) { Content = Json(SecurityAlertPayload.Ntfy(alert, ntfy.Topic)) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, root) { Content = Json(SecurityAlertPayload.Ntfy(alert, topic)) };
         if (await secrets.GetAsync(SecurityAlertSettings.NtfyTokenName, cancellationToken) is { Length: > 0 } token)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);

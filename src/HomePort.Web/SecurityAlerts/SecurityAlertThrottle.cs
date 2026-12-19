@@ -11,10 +11,18 @@ internal sealed class SecurityAlertThrottle
 {
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(10);
 
+    /// <summary>Where failed sign-in alerts over <see cref="FailureCap"/> (and the aggregated ones) are counted.</summary>
+    public const string ManyFailuresKey = "failed-signins:many";
+
+    /// <summary>At most this many failed sign-in and lockout alerts go out per window, whatever their accounts or addresses.</summary>
+    public const int FailureCap = 5;
+
     private const int MaxKeys = 10_000;
 
     private readonly Dictionary<string, Slot> _slots = new(StringComparer.Ordinal);
     private readonly Lock _lock = new();
+    private DateTime _failuresStart = DateTime.MinValue;
+    private int _failuresPassed;
 
     /// <summary>
     /// Whether <paramref name="alert"/> goes out now. When it doesn't, it's counted for its key's summary. A summary due
@@ -25,14 +33,32 @@ internal sealed class SecurityAlertThrottle
         summary = null;
         lock (_lock)
         {
-            if (_slots.TryGetValue(alert.ThrottleKey, out var slot))
+            var open = _slots.TryGetValue(alert.ThrottleKey, out var slot) && alert.Time - slot.Start < Window;
+            if (!open && alert.Event == SecurityEvent.FailedSignIns && alert.ThrottleKey != ManyFailuresKey)
             {
-                if (alert.Time - slot.Start < Window)
+                if (alert.Time - _failuresStart >= Window)
                 {
-                    slot.HeldBack++;
+                    _failuresStart = alert.Time;
+                    _failuresPassed = 0;
+                }
+
+                if (_failuresPassed >= FailureCap)
+                {
+                    summary = HoldAsMany(alert);
                     return false;
                 }
 
+                _failuresPassed++;
+            }
+
+            if (open)
+            {
+                slot!.HeldBack++;
+                return false;
+            }
+
+            if (slot is not null)
+            {
                 summary = Summary(slot, alert.Time);
             }
             else if (_slots.Count >= MaxKeys)
@@ -43,6 +69,23 @@ internal sealed class SecurityAlertThrottle
             _slots[alert.ThrottleKey] = new Slot(alert);
             return true;
         }
+    }
+
+    // Counted under one key, so the window's summary says how many more accounts or addresses were failing. Returns the
+    // summary of that key's previous window when it ended without one going out yet.
+    private SecurityAlert? HoldAsMany(SecurityAlert alert)
+    {
+        SecurityAlert? ended = null;
+        if (!_slots.TryGetValue(ManyFailuresKey, out var many) || alert.Time - many.Start >= Window)
+        {
+            ended = many is null ? null : Summary(many, alert.Time);
+            many = new Slot(new SecurityAlert(SecurityEvent.FailedSignIns, "Failed sign-ins for more accounts or addresses",
+                "More accounts or addresses went over the failed sign-in limit.", alert.Time, ManyFailuresKey));
+            _slots[ManyFailuresKey] = many;
+        }
+
+        many.HeldBack++;
+        return ended;
     }
 
     /// <summary>Ends the windows that are over by <paramref name="now"/> and returns a summary for each that held alerts back.</summary>

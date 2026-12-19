@@ -107,8 +107,8 @@
                     </MudCardHeader>
                     <MudCardContent>
                         <MudSwitch T="bool" @bind-Value="_settings.Webhook.Enabled" Color="Color.Primary" Label="Call a webhook" />
-                        <MudTextField T="string" Immediate="true" @bind-Value="_settings.Webhook.Url" Label="Webhook address" Placeholder="https://hooks.example.com/homeport"
-                                      HelperText="https only. Gets a signed JSON POST for every alert." Class="mt-2" />
+                        <MudTextField T="string" Immediate="true" @bind-Value="_webhookUrl" Label="Webhook address" Placeholder="https://hooks.example.com/homeport"
+                                      InputType="InputType.Password" autocomplete="off" Class="mt-2" HelperText="@WebhookHelp" />
                         <div class="hp-secret-row mt-4">
                             <MudTextField T="string" Immediate="true" @bind-Value="_webhookSecret" Label="Signing secret" autocomplete="new-password"
                                           InputType="@(_showSecret ? InputType.Text : InputType.Password)"
@@ -132,8 +132,8 @@
                         <MudSwitch T="bool" @bind-Value="_settings.Ntfy.Enabled" Color="Color.Primary" Label="Publish to ntfy" />
                         <MudTextField T="string" Immediate="true" @bind-Value="_settings.Ntfy.Server" Label="Server" Placeholder="https://ntfy.sh" Class="mt-2"
                                       HelperText="ntfy.sh or your own server, https only." />
-                        <MudTextField T="string" Immediate="true" @bind-Value="_settings.Ntfy.Topic" Label="Topic" Class="mt-4"
-                                      HelperText="Letters, digits, - and _. On ntfy.sh anyone who knows the topic can read it: pick a long, random one, or use a token." />
+                        <MudTextField T="string" Immediate="true" @bind-Value="_ntfyTopic" Label="Topic" InputType="InputType.Password" autocomplete="off" Class="mt-4"
+                                      HelperText="Write-only: on ntfy.sh anyone who knows the topic can read it. Letters, digits, - and _; pick a long, random one, or use a token." />
                         <MudTextField T="string" Immediate="true" @bind-Value="_ntfyToken" Label="Access token (optional)" InputType="InputType.Password" Class="mt-4" autocomplete="new-password"
                                       HelperText="Write-only. Leave as is to keep the stored token, clear it to remove it." />
                         <MudSwitch T="bool" @bind-Value="_settings.Ntfy.AllowLan" Color="Color.Warning" Label="Allow LAN addresses" Class="mt-3" />
@@ -187,19 +187,27 @@
     private readonly FormSnapshot _saved = new();
     private SecurityAlertSettings? _settings;
     private SecurityAlertSettings? _stored;
+    private string? _webhookUrl;
     private string? _webhookSecret;
+    private string? _ntfyTopic;
     private string? _ntfyToken;
     private bool _showSecret;
     private bool _busy;
     private bool _mailConfigured;
     private bool _hasWebhookSecret;
+    private bool _hasWebhookUrl;
+    private bool _hasNtfyTopic;
     private List<(int Id, string Label)> _admins = [];
     private List<SecurityAlertDelivery> _deliveries = [];
 
     // What the unsaved-changes bar compares; Discard reads the saved settings again.
-    private object Snapshot => new { _settings, _webhookSecret, _ntfyToken };
+    private object Snapshot => new { _settings, _webhookUrl, _webhookSecret, _ntfyTopic, _ntfyToken };
 
     private bool IsDirty => _saved.IsDirty(Snapshot);
+
+    private string WebhookHelp => _hasWebhookUrl && _stored is { Webhook.Host.Length: > 0 }
+        ? $"Write-only (it can hold a token). Sends to {_stored.Webhook.Host}. Leave as is to keep it, clear it to remove it."
+        : "Write-only: it can hold a token. https only; gets a signed JSON POST for every alert.";
 
     private protected override async Task LoadAsync()
     {
@@ -207,11 +215,15 @@
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();
         var secrets = services.GetRequiredService<SecretStore>();
-        _settings = await services.GetRequiredService<SettingsStore>().GetAsync<SecurityAlertSettings>(SecurityAlertSettings.Section);
+        _settings = await SecurityAlertSettings.LoadAsync(services.GetRequiredService<SettingsStore>(), secrets, CancellationToken.None);
         _stored = FormSnapshot.Copy(_settings);
         _hasWebhookSecret = await secrets.ExistsAsync(SecurityAlertSettings.WebhookSecretName);
         _webhookSecret = _hasWebhookSecret ? SecretStore.Masked : string.Empty;
         _ntfyToken = await secrets.ExistsAsync(SecurityAlertSettings.NtfyTokenName) ? SecretStore.Masked : string.Empty;
+        _hasWebhookUrl = await secrets.ExistsAsync(SecurityAlertSettings.WebhookUrlName);
+        _webhookUrl = _hasWebhookUrl ? SecretStore.Masked : string.Empty;
+        _hasNtfyTopic = await secrets.ExistsAsync(SecurityAlertSettings.NtfyTopicName);
+        _ntfyTopic = _hasNtfyTopic ? SecretStore.Masked : string.Empty;
         _showSecret = false;
         _mailConfigured = (await services.GetRequiredService<Mailer>().GetSettingsAsync(CancellationToken.None)).IsConfigured;
         var admins = await db.Users.AsNoTracking()
@@ -230,9 +242,8 @@
         try
         {
             var settings = _settings!;
-            var secret = _webhookSecret;
-            var token = _ntfyToken;
-            await ChangeInScopeAsync((services, caller) => SecurityAlertsAdmin.SaveAsync(services, caller, settings, secret, token), "Security alerts saved");
+            var typed = new SecurityAlertSecrets(_webhookUrl, _webhookSecret, _ntfyTopic, _ntfyToken);
+            await ChangeInScopeAsync((services, caller) => SecurityAlertsAdmin.SaveAsync(services, caller, settings, typed), "Security alerts saved");
         }
         finally
         {
@@ -268,8 +279,8 @@
         var (enabled, ready) = channel switch
         {
             AlertChannel.Email => (settings.Email.Enabled, _mailConfigured && settings.Email.UserIds.Count > 0),
-            AlertChannel.Webhook => (settings.Webhook.Enabled, _hasWebhookSecret && settings.Webhook.Url.Length > 0),
-            _ => (settings.Ntfy.Enabled, settings.Ntfy.Topic.Length > 0),
+            AlertChannel.Webhook => (settings.Webhook.Enabled, _hasWebhookSecret && _hasWebhookUrl),
+            _ => (settings.Ntfy.Enabled, _hasNtfyTopic),
         };
         var name = SecurityAlertChannels.Name(channel);
         return !enabled ? AdminStatus.Off

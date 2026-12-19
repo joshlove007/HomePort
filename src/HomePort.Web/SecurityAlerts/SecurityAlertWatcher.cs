@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Gate;
 using HomePort.Web.Hosting;
 using HomePort.Web.Settings;
 using HomePort.Web.Sso.Jellyfin;
@@ -10,12 +11,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.SecurityAlerts;
 
-
 /// <summary>
 /// Reads what happened since its last look and raises alerts for it, every few seconds in the background: new audit
-/// entries (<see cref="AuditAlerts"/>), accounts that joined the Admin or Co-Admin group by any path, and directory or
-/// app sign-on settings saved with weaker TLS. Nothing on the request path waits for it. Alerts pass the
-/// <see cref="SecurityAlertThrottle"/> and go to the <see cref="SecurityAlertSender"/>'s queue.
+/// entries (<see cref="AuditAlerts"/>), accounts that joined the Admin or Co-Admin group by any path, directory or
+/// app sign-on settings saved with weaker TLS, and the built-in gate switched off. Nothing on the request path waits
+/// for it. Alerts pass the <see cref="SecurityAlertThrottle"/> and go to the <see cref="SecurityAlertSender"/>'s queue.
 /// </summary>
 internal sealed partial class SecurityAlertWatcher(
     IServiceScopeFactory scopes, TimeProvider time, HomePortOptions options, SecurityAlertThrottle throttle, SecurityAlertSender sender,
@@ -66,8 +66,10 @@ internal sealed partial class SecurityAlertWatcher(
     }
 
     /// <summary>
-    /// One look: returns the alerts it raised (after the throttle), which are queued when a channel is on. The first
-    /// look after a fresh install only notes where things stand.
+    /// One look: returns the alerts it raised (after the throttle), which are queued when a channel is on, new-admin and
+    /// protection-off ones first. The first look after a fresh install only notes where things stand. A look that fails
+    /// part way still queues what it raised and moves the cursor only past the entries it finished, so the next look
+    /// neither loses nor repeats an alert.
     /// </summary>
     public async Task<IReadOnlyList<SecurityAlert>> ScanAsync(CancellationToken cancellationToken)
     {
@@ -78,13 +80,13 @@ internal sealed partial class SecurityAlertWatcher(
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
             var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
             var now = time.GetUtcNow().UtcDateTime;
-            if (_state is null && await StartAsync(db, now, cancellationToken))
+            var settings = await SecurityAlertSettings.LoadAsync(store, scope.ServiceProvider.GetRequiredService<SecretStore>(), cancellationToken);
+            if (_state is null && await StartAsync(db, store, now, cancellationToken))
             {
                 return [];
             }
 
             var state = _state!;
-            var settings = await store.GetAsync<SecurityAlertSettings>(SecurityAlertSettings.Section, cancellationToken);
             var raised = new List<SecurityAlert>();
             void Raise(SecurityAlert alert)
             {
@@ -93,49 +95,62 @@ internal sealed partial class SecurityAlertWatcher(
                     return;
                 }
 
-                if (throttle.TryPass(alert, out var summary))
+                var passed = throttle.TryPass(alert, out var summary);
+                if (summary is not null)
                 {
-                    if (summary is not null)
-                    {
-                        raised.Add(summary);
-                    }
+                    raised.Add(summary);
+                }
 
+                if (passed)
+                {
                     raised.Add(alert);
                 }
             }
 
             var scan = new ScanContext(db, settings, _failures, Raise);
-            var entries = await db.AuditLog.AsNoTracking()
-                .Where(a => a.Id > state.AuditCursor)
-                .OrderBy(a => a.Id)
-                .Take(BatchSize)
-                .ToListAsync(cancellationToken);
-            var cursorMoved = entries.Count > 0;
-            foreach (var entry in entries)
+            var cursor = state.AuditCursor;
+            var changed = false;
+            try
             {
-                if (now - entry.Time < CatchUpLimit)
+                var entries = await db.AuditLog.AsNoTracking()
+                    .Where(a => a.Id > cursor)
+                    .OrderBy(a => a.Id)
+                    .Take(BatchSize)
+                    .ToListAsync(cancellationToken);
+                foreach (var entry in entries)
                 {
-                    await AuditAlerts.ClassifyAsync(scan, entry, cancellationToken);
+                    if (now - entry.Time < CatchUpLimit)
+                    {
+                        await AuditAlerts.ClassifyAsync(scan, entry, cancellationToken);
+                    }
+
+                    cursor = entry.Id;
                 }
 
-                state.AuditCursor = entry.Id;
+                changed |= await CheckAdminsAsync(db, state, entries, now, Raise, cancellationToken);
+                changed |= await CheckGateAsync(store, state, entries, now, Raise, cancellationToken);
+                await CheckTlsAsync(db, now, Raise, cancellationToken);
+                _failures.Prune(now, TimeSpan.FromMinutes(Math.Clamp(settings.FailedSignInMinutes, 1, 24 * 60)));
             }
-
-            var adminsChanged = await CheckAdminsAsync(db, state, entries, now, Raise, cancellationToken);
-            await CheckTlsAsync(db, now, Raise, cancellationToken);
-            _failures.Prune(now, TimeSpan.FromMinutes(Math.Clamp(settings.FailedSignInMinutes, 1, 24 * 60)));
-            raised.AddRange(throttle.Due(now));
-
-            if (adminsChanged || raised.Count > 0 || (cursorMoved && now - _stateWritten >= CursorWriteInterval))
+            finally
             {
-                SaveState(now);
-            }
-
-            if (settings.AnyChannel)
-            {
-                foreach (var alert in raised)
+                // Whatever this look got to: alerts already through the throttle must go out, or they'd be lost.
+                AuditAlerts.RaiseFailures(scan.FailureAlerts, now, Raise);
+                raised.AddRange(throttle.Due(now));
+                raised = [.. raised.OrderByDescending(SecurityAlertSender.IsUrgent)];
+                if (settings.AnyChannel)
                 {
-                    sender.TryQueue(alert);
+                    foreach (var alert in raised)
+                    {
+                        sender.TryQueue(alert);
+                    }
+                }
+
+                var cursorMoved = cursor != state.AuditCursor;
+                state.AuditCursor = cursor;
+                if (changed || raised.Count > 0 || (cursorMoved && now - _stateWritten >= CursorWriteInterval))
+                {
+                    SaveState(now);
                 }
             }
 
@@ -148,7 +163,7 @@ internal sealed partial class SecurityAlertWatcher(
     }
 
     /// <summary>Loads where the last run got to. True on a fresh install: everything until now is the starting point.</summary>
-    private async Task<bool> StartAsync(HomePortDb db, DateTime now, CancellationToken cancellationToken)
+    private async Task<bool> StartAsync(HomePortDb db, SettingsStore store, DateTime now, CancellationToken cancellationToken)
     {
         foreach (var (section, json) in await ReadTlsAsync(db, cancellationToken))
         {
@@ -156,17 +171,42 @@ internal sealed partial class SecurityAlertWatcher(
         }
 
         var last = await db.AuditLog.MaxAsync(a => (long?)a.Id, cancellationToken) ?? 0;
+        var gateOn = (await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken)).ProxyEnabled;
         if (SecurityAlertState.Load(StatePath) is { } saved)
         {
             // A database restored from an older backup: start from its end rather than wait for ids to catch up.
             saved.AuditCursor = Math.Min(saved.AuditCursor, last);
+            saved.GateOn ??= gateOn;
             _state = saved;
             _stateWritten = now;
             return false;
         }
 
-        _state = new SecurityAlertState { AuditCursor = last, Admins = await CurrentAdminsAsync(db, cancellationToken) };
+        _state = new SecurityAlertState { AuditCursor = last, Admins = await CurrentAdminsAsync(db, cancellationToken), GateOn = gateOn };
         SaveState(now);
+        return true;
+    }
+
+    /// <summary>
+    /// The built-in gate going from on to off, read from its stored setting (so retention deleting old audit entries, the
+    /// config API or an import can't hide it). Who did it comes from this look's <c>gate.proxy</c> entry, when there is
+    /// one. Returns whether the remembered state changed.
+    /// </summary>
+    private static async Task<bool> CheckGateAsync(
+        SettingsStore store, SecurityAlertState state, List<AuditEntry> entries, DateTime now, Action<SecurityAlert> raise, CancellationToken cancellationToken)
+    {
+        var on = (await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken)).ProxyEnabled;
+        if (state.GateOn == on)
+        {
+            return false;
+        }
+
+        if (state.GateOn == true)
+        {
+            raise(AuditAlerts.GateOff(entries.LastOrDefault(e => e.Action == "gate.proxy"), now));
+        }
+
+        state.GateOn = on;
         return true;
     }
 

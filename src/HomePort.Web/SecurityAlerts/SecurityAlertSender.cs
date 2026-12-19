@@ -12,13 +12,19 @@ internal sealed record SecurityAlertRetry(IReadOnlyList<TimeSpan> Delays)
 
 /// <summary>
 /// Delivers queued alerts in the background through every channel that's on, a few at a time, retrying failures with
-/// backoff. The queue is bounded: when it's full an alert is dropped and logged, never anyone held up. Every delivery
+/// backoff. The queue is bounded and keeps <see cref="Reserved"/> places for new-admin and protection-off alerts, which
+/// a flood of anything else can't take. An alert that doesn't fit is counted, never anyone held up, and the count goes
+/// out as one summary as soon as there's room again. Every delivery
 /// is listed for the Security alerts page; one that failed for good is audited too (channel and reason, no payload).
 /// </summary>
 internal sealed partial class SecurityAlertSender(
     IServiceScopeFactory scopes, TimeProvider time, SecurityAlertRetry retry, ILogger<SecurityAlertSender> logger) : BackgroundService
 {
     public const int Capacity = 100;
+
+    /// <summary>Places only <see cref="IsUrgent"/> alerts (and the held-back summary) may take.</summary>
+    public const int Reserved = 20;
+
     public const string FailedAction = "alerts.delivery-failed";
 
     private const int Parallel = 4;
@@ -26,17 +32,56 @@ internal sealed partial class SecurityAlertSender(
 
     private readonly Channel<SecurityAlert> _queue = Channel.CreateBounded<SecurityAlert>(new BoundedChannelOptions(Capacity) { SingleReader = true });
     private readonly SemaphoreSlim _running = new(Parallel, Parallel);
+    private readonly Dictionary<SecurityEvent, int> _heldBack = [];
+    private readonly Lock _lock = new();
 
-    /// <summary>Queues <paramref name="alert"/>; false (and logged) when the queue is full.</summary>
+    /// <summary>Alerts that must never wait behind a flood: a new admin and protection being turned off.</summary>
+    public static bool IsUrgent(SecurityAlert alert) => alert.Event is SecurityEvent.NewAdmin or SecurityEvent.ProtectionOff;
+
+    /// <summary>
+    /// Queues <paramref name="alert"/>. False when there's no place for it: it's then counted for the held-back summary
+    /// (logged once per burst).
+    /// </summary>
     public bool TryQueue(SecurityAlert alert)
     {
-        if (_queue.Writer.TryWrite(alert))
+        lock (_lock)
         {
-            return true;
+            FlushHeldBack();
+            if ((IsUrgent(alert) || _queue.Reader.Count < Capacity - Reserved) && _queue.Writer.TryWrite(alert))
+            {
+                return true;
+            }
+
+            if (_heldBack.Count == 0)
+            {
+                LogQueueFull(logger, SecurityAlert.Key(alert.Event));
+            }
+
+            _heldBack[alert.Event] = _heldBack.GetValueOrDefault(alert.Event) + alert.Count;
+            return false;
+        }
+    }
+
+    // One alert for everything that didn't fit, once the flood has drained enough for ordinary alerts to fit again.
+    private void FlushHeldBack()
+    {
+        if (_heldBack.Count == 0 || _queue.Reader.Count >= Capacity - Reserved)
+        {
+            return;
         }
 
-        LogQueueFull(logger, SecurityAlert.Key(alert.Event));
-        return false;
+        var total = _heldBack.Values.Sum();
+        var kinds = string.Join(", ", _heldBack.OrderBy(pair => pair.Key).Select(pair => $"{pair.Value} {SecurityAlert.Words(pair.Key).ToLowerInvariant()}"));
+        var kind = _heldBack.Keys.Any(k => k is SecurityEvent.NewAdmin or SecurityEvent.ProtectionOff)
+            ? _heldBack.Keys.First(k => k is SecurityEvent.NewAdmin or SecurityEvent.ProtectionOff)
+            : _heldBack.Keys.Min();
+        var summary = new SecurityAlert(kind, $"{total} security alerts held back",
+            $"Too many alerts came at once, so these weren't sent one by one: {kinds}. The audit log has each event.",
+            time.GetUtcNow().UtcDateTime, "held-back") { Count = total };
+        if (_queue.Writer.TryWrite(summary))
+        {
+            _heldBack.Clear();
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -45,6 +90,11 @@ internal sealed partial class SecurityAlertSender(
         {
             await foreach (var alert in _queue.Reader.ReadAllAsync(stoppingToken))
             {
+                lock (_lock)
+                {
+                    FlushHeldBack();
+                }
+
                 await _running.WaitAsync(stoppingToken);
                 _ = Task.Run(async () =>
                 {
@@ -77,7 +127,7 @@ internal sealed partial class SecurityAlertSender(
         SecurityAlertSettings settings;
         await using (var scope = scopes.CreateAsyncScope())
         {
-            settings = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<SecurityAlertSettings>(SecurityAlertSettings.Section, cancellationToken);
+            settings = await SecurityAlertSettings.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), scope.ServiceProvider.GetRequiredService<SecretStore>(), cancellationToken);
         }
 
         await Task.WhenAll(SecurityAlertChannels.Enabled(settings).Select(channel => DeliverAsync(channel, alert, settings, cancellationToken)));
@@ -140,7 +190,7 @@ internal sealed partial class SecurityAlertSender(
         await db.SecurityAlertDeliveries.Where(d => d.Time < cutoff).ExecuteDeleteAsync(cancellationToken);
     }
 
-    [LoggerMessage(EventId = 2111, Level = LogLevel.Warning, Message = "The security alert queue is full; a {Event} alert wasn't sent")]
+    [LoggerMessage(EventId = 2111, Level = LogLevel.Warning, Message = "The security alert queue is full; a {Event} alert and any more until there is room are counted into one summary")]
     private static partial void LogQueueFull(ILogger logger, string @event);
 
     [LoggerMessage(EventId = 2112, Level = LogLevel.Error, Message = "Delivering a security alert failed ({Exception})")]

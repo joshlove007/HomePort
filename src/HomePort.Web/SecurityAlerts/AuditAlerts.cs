@@ -9,7 +9,14 @@ using Microsoft.EntityFrameworkCore;
 namespace HomePort.Web.SecurityAlerts;
 
 /// <summary>What one scan of the audit log works with, and where the alerts it finds go.</summary>
-internal sealed record ScanContext(HomePortDb Db, SecurityAlertSettings Settings, FailedSignInCounter Failures, Action<SecurityAlert> Raise);
+/// <summary>
+/// What one scan of the audit log works with, and where the alerts it finds go. Failed sign-in and lockout alerts are
+/// collected in <see cref="FailureAlerts"/> first, so a flood becomes one alert (<see cref="AuditAlerts.RaiseFailures"/>).
+/// </summary>
+internal sealed record ScanContext(HomePortDb Db, SecurityAlertSettings Settings, FailedSignInCounter Failures, Action<SecurityAlert> Raise)
+{
+    public List<SecurityAlert> FailureAlerts { get; } = [];
+}
 
 /// <summary>
 /// Turns audit entries into alerts. It reads only the action, who did it, the time and HomePort's own parts of the detail
@@ -31,12 +38,13 @@ internal static partial class AuditAlerts
                 FailedSignIn(scan, entry);
                 break;
             case LockoutAction:
-                scan.Raise(new SecurityAlert(SecurityEvent.FailedSignIns,
-                    entry.UserId is null ? $"Sign-in locked for {AddressWords(IpOf(entry.Detail))}" : $"Sign-in locked for {Name(entry.Username)}",
+                var lockedFrom = IpOf(entry.Detail);
+                scan.FailureAlerts.Add(new SecurityAlert(SecurityEvent.FailedSignIns,
+                    entry.UserId is null ? $"Sign-in locked for {AddressWords(lockedFrom)}" : $"Sign-in locked for {Name(entry.Username)}",
                     $"Too many failed sign-ins locked out {(entry.UserId is null ? "an address" : Name(entry.Username))} " +
-                    $"(latest from {AddressWords(IpOf(entry.Detail))}). It unlocks by itself after the lockout time.",
-                    entry.Time, $"lockout:{entry.UserId?.ToString(CultureInfo.InvariantCulture) ?? IpOf(entry.Detail) ?? "unknown"}",
-                    entry.Username, IpOf(entry.Detail)));
+                    $"(latest from {AddressWords(lockedFrom)}). It unlocks by itself after the lockout time.",
+                    entry.Time, $"lockout:{entry.UserId?.ToString(CultureInfo.InvariantCulture) ?? AddressKey(lockedFrom) ?? "unknown"}",
+                    entry.Username, lockedFrom));
                 break;
             case "signin.ok" or "signin.oidc" when entry.UserId is { } userId:
                 await NewDeviceAsync(scan, entry, userId, cancellationToken);
@@ -47,9 +55,7 @@ internal static partial class AuditAlerts
             case "user.2fa.reset":
                 await TwoFactorOffAsync(scan, entry, ResetUserId(entry.Detail), cancellationToken);
                 break;
-            case "gate.proxy" when entry.Detail?.StartsWith("Built-in gate off", StringComparison.Ordinal) == true:
-                await GateOffAsync(scan, entry, cancellationToken);
-                break;
+
             case ApiKeyAction:
                 ApiKey(scan, entry);
                 break;
@@ -71,27 +77,60 @@ internal static partial class AuditAlerts
         var threshold = Math.Clamp(scan.Settings.FailedSignInCount, 2, 1000);
         var minutes = ((int)window.TotalMinutes).ToString(CultureInfo.InvariantCulture);
         var ip = IpOf(entry.Detail);
+        // IPv6 by /64: one machine usually has a whole one.
+        var from = AddressKey(ip);
         if (entry.UserId is { } userId && scan.Failures.Add($"account:{userId.ToString(CultureInfo.InvariantCulture)}", entry.Time, window) is var count && count >= threshold)
         {
-            scan.Raise(new SecurityAlert(SecurityEvent.FailedSignIns, $"{Count(count)} failed sign-ins for {Name(entry.Username)}",
+            scan.FailureAlerts.Add(new SecurityAlert(SecurityEvent.FailedSignIns, $"{Count(count)} failed sign-ins for {Name(entry.Username)}",
                 $"{Count(count)} failed sign-ins for {Name(entry.Username)} in the last {minutes} minutes, the latest from {AddressWords(ip)}.",
                 entry.Time, $"failed-signins:account:{userId.ToString(CultureInfo.InvariantCulture)}", entry.Username, ip));
             // One alert for one account guessed at from one place: the address's count still goes on.
-            if (ip is not null)
+            if (from is not null)
             {
-                scan.Failures.Add($"ip:{ip}", entry.Time, window);
+                scan.Failures.Add($"ip:{from}", entry.Time, window);
             }
 
             return;
         }
 
-        if (ip is not null && scan.Failures.Add($"ip:{ip}", entry.Time, window) is var fromIp && fromIp >= threshold)
+        if (from is not null && scan.Failures.Add($"ip:{from}", entry.Time, window) is var fromIp && fromIp >= threshold)
         {
-            scan.Raise(new SecurityAlert(SecurityEvent.FailedSignIns, $"{Count(fromIp)} failed sign-ins from {ip}",
-                $"{Count(fromIp)} failed sign-ins from {AddressWords(ip)} in the last {minutes} minutes, for one or more accounts.",
-                entry.Time, $"failed-signins:ip:{ip}", Address: ip));
+            scan.FailureAlerts.Add(new SecurityAlert(SecurityEvent.FailedSignIns, $"{Count(fromIp)} failed sign-ins from {from}",
+                $"{Count(fromIp)} failed sign-ins from {AddressWords(from)} in the last {minutes} minutes, for one or more accounts.",
+                entry.Time, $"failed-signins:ip:{from}", Address: ip));
         }
     }
+
+    /// <summary>A scan with this many failing accounts or addresses raises one alert for all of them.</summary>
+    public const int AggregateFrom = 4;
+
+    /// <summary>
+    /// Raises the failed sign-in and lockout alerts one scan collected: each account or address on its own (its latest
+    /// count) when there are a few, or one alert naming how many and the first few when there are
+    /// <see cref="AggregateFrom"/> or more, so a flood from many addresses can't crowd out everything else.
+    /// </summary>
+    public static void RaiseFailures(List<SecurityAlert> found, DateTime now, Action<SecurityAlert> raise)
+    {
+        var latest = found.GroupBy(a => a.ThrottleKey).Select(g => g.Last()).ToList();
+        if (latest.Count < AggregateFrom)
+        {
+            latest.ForEach(raise);
+            return;
+        }
+
+        var who = latest.Select(a => a.Account is { } account ? Name(account) : AddressKey(a.Address) ?? "an unknown address").Distinct().ToList();
+        var named = string.Join(", ", who.Take(5)) + (who.Count > 5 ? $" and {Count(who.Count - 5)} more" : string.Empty);
+        raise(new SecurityAlert(SecurityEvent.FailedSignIns, $"Failed sign-ins for {Count(who.Count)} accounts or addresses",
+            $"{Count(who.Count)} accounts or addresses went over the failed sign-in limit or were locked out: {named}. The audit log has each failure.",
+            now, SecurityAlertThrottle.ManyFailuresKey) { Count = latest.Count });
+    }
+
+    /// <summary>An IPv4 address as it is, an IPv6 address as its /64; null for none.</summary>
+    internal static string? AddressKey(string? ip) =>
+        ip is null ? null
+        : IPAddress.TryParse(ip, out var address) && address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && !address.IsIPv4MappedToIPv6
+            ? NewDevices.Network(ip)
+            : ip;
 
     private static async Task NewDeviceAsync(ScanContext scan, AuditEntry entry, int userId, CancellationToken cancellationToken)
     {
@@ -127,27 +166,16 @@ internal static partial class AuditAlerts
             entry.Time, $"protection-off:2fa:{id.ToString(CultureInfo.InvariantCulture)}", user.Username));
     }
 
-    private static async Task GateOffAsync(ScanContext scan, AuditEntry entry, CancellationToken cancellationToken)
-    {
-        var previous = await scan.Db.AuditLog.AsNoTracking()
-            .Where(a => a.Action == "gate.proxy" && a.Id < entry.Id)
-            .OrderByDescending(a => a.Id)
-            .Select(a => a.Detail)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (previous?.StartsWith("Built-in gate on", StringComparison.Ordinal) != true)
-        {
-            return;
-        }
-
-        scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Built-in gate switched off",
-            $"{By(entry)} switched the built-in gate off. The apps it protected are no longer behind HomePort's sign-in.",
-            entry.Time, "protection-off:gate", entry.Username));
-    }
-
     private static void ApiKey(ScanContext scan, AuditEntry entry) =>
         scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "API key replaced",
             $"{By(entry)} replaced HomePort's API key. Apps still using the old key stop working; anyone holding the new one acts as an Admin.",
             entry.Time, "protection-off:apikey", entry.Username));
+
+    /// <summary>The built-in gate went from on to off (the watcher compares the stored setting, whatever changed it).</summary>
+    public static SecurityAlert GateOff(AuditEntry? entry, DateTime time) =>
+        new(SecurityEvent.ProtectionOff, "Built-in gate switched off",
+            $"{(entry is null ? "Someone" : By(entry))} switched the built-in gate off. The apps it protected are no longer behind HomePort's sign-in.",
+            time, "protection-off:gate", entry?.Username);
 
     /// <summary>The TLS weakening of a settings section, found by comparing what was stored before and after.</summary>
     public static SecurityAlert TlsWeakened(string label, DateTime time, string section) =>

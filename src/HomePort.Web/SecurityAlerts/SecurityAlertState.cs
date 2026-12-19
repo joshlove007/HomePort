@@ -18,6 +18,9 @@ internal sealed class SecurityAlertState
     /// <summary>Accounts in the Admin or Co-Admin group at the last look, with their group.</summary>
     public Dictionary<int, int> Admins { get; set; } = [];
 
+    /// <summary>Whether the built-in gate was on at the last look (<c>gate.proxyEnabled</c>).</summary>
+    public bool? GateOn { get; set; }
+
     /// <summary>The saved state, or null when there's none or it can't be read.</summary>
     public static SecurityAlertState? Load(string path)
     {
