@@ -289,6 +289,62 @@
   margin-top: 4px;
 }
 
+/* Tab editor: iframe security presets and Custom's checkboxes (a name, then one line on what it allows). */
+.hp-choice-name {
+  display: block;
+}
+
+.hp-choice-hint {
+  display: block;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+.hp-frame-choices {
+  margin: 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 12px;
+}
+
+.hp-frame-choices legend {
+  padding: 0 4px;
+  color: var(--mud-palette-text-secondary);
+  font-size: .75rem;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.hp-frame-choices .mud-checkbox {
+  align-items: flex-start;
+  margin: 4px 0;
+}
+
+.hp-frame-choices .hp-choice-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .8125rem;
+}
+
+.hp-choice-warning {
+  margin: 0 0 4px 36px;
+}
+
+@media (max-width: 599.98px) {
+  .hp-choice-warning {
+    margin-left: 0;
+  }
+}
+
+/* MudBlazor's warning orange is under 4.5:1 as text on its tint in light mode; mixing it with the text colour keeps it
+   amber and readable in both themes (MudBlazor's own variables follow the admin's light/dark choice, dialogs included). */
+.hp-tab-dialog .mud-alert-text-warning,
+.mud-alert-text-warning.hp-warning-text {
+  color: color-mix(in srgb, var(--mud-palette-warning) 55%, var(--mud-palette-text-primary));
+}
+
 /* Tabs: handle, logo, name and address, opens, who sees it, switch, menu. */
 .hp-tab-list {
   --hp-list-grid: 20px 32px minmax(0, 1fr) 8.5rem 11rem 52px 40px;

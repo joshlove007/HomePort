@@ -96,6 +96,21 @@ internal static class UserRules
     }
 
     /// <summary>
+    /// Every change of an account's email goes through here. Password reset links already sent went to the old address:
+    /// they're deleted for good, so changing the address away and back can't bring one back. (The importer rotates the
+    /// security stamp of every account it rewrites, which ends them as well.)
+    /// </summary>
+    public static async Task SetEmailAsync(HomePortDb db, User user, string? email, CancellationToken cancellationToken)
+    {
+        if (!string.Equals(email, user.Email, StringComparison.Ordinal) && user.Id > 0)
+        {
+            await db.AccountTokens.Where(t => t.UserId == user.Id && t.Purpose == AccountToken.ResetPurpose).ExecuteDeleteAsync(cancellationToken);
+        }
+
+        user.Email = email;
+    }
+
+    /// <summary>
     /// A username change: not empty, at most 50, not a name a directory or single sign-on provider manages for this
     /// account (<see cref="UserIdentity"/>), not used as another user's username, principal name or email.
     /// </summary>

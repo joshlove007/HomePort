@@ -76,7 +76,7 @@ before the switch.
 | `groups` | `Groups` | `group_id` becomes the id. Exactly one default group is kept (the least privileged if several were flagged). Name clashes get the next free number: `Family (2)`, `Family (3)`, ... (also for categories and tabs). |
 | `users` | `Users` | `id` kept. `AuthSource` = `import`. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. Each imported user gets a provenance record (an `ExternalLogin` with provider `organizr-import`, issuer = the Organizr install's `uuid`, subject = its Organizr id; not a sign-in method). If the id belongs to a different HomePort account (not imported, or imported from another Organizr install, whatever its name), that account's sessions, SSO links and `users.<id>.*` secrets are removed, whatever the session option, its HomePort-only state (disabled flag, last sign-in) is reset, and the report says so. Whether a row is "the same person" depends only on that provenance record: re-importing the same person keeps their sessions, links, disabled and locked flags, whatever they or an admin edited meanwhile. Organizr's `users.locked` is its idle lock screen, not a block, so it's never copied: new and replaced accounts start unlocked (HomePort's `Locked` is an admin's block), and the report counts how many users had the lock screen on. It doesn't affect the admin check either. Usernames and emails of accounts the import creates (or gives to someone new) count as trusted for single sign-on linking (`IdentifiersTrusted`, auth-and-sso.md §9 item 7); re-importing the same person keeps the account's current trust, so an SSO link someone removed isn't made again automatically. Names are compared like the database does (ASCII letters without case, so `Änne` and `änne` are two people). Usernames and avatar references are HTML-decoded (`O&#039;Connor` becomes `O'Connor`). Admins can reset imported accounts' passwords like local ones; the account stays `import`. With LDAP sign-in imported, `AuthSource` becomes `ldap`, see [Directory accounts](#directory-accounts). |
 | `categories` | `Categories` | `category_id` kept (tabs refer to it); the row id is HomePort's own. Exactly one default category. Names are HTML-decoded. |
-| `tabs` | `Tabs` | `id`, order, group range, type, ping and timeout kept. A missing category becomes 0 (Unsorted). Type 3 becomes new window. Only one start-up tab is kept. |
+| `tabs` | `Tabs` | `id`, order, group range, type, ping and timeout kept. A missing category becomes 0 (Unsorted). Type 3 becomes new window. Only one start-up tab is kept. New tabs get the Recommended iframe security ([development.md](development.md#iframe-security)); a re-import keeps a tab's current choice. |
 | `BOOKMARK-categories`, `BOOKMARK-tabs` | `BookmarkCategories`, `Bookmarks` | Only when `BOOKMARK-enabled` is on. |
 | `tokens` | `Sessions` | Only with the opt-in, see [Sessions](#sessions). |
 | config `homepage*Enabled/Auth`, `homepageOrder*` | `HomepageItems` | See [Homepage widgets](#homepage-widgets). |
@@ -649,7 +649,9 @@ HomePort-only properties (no Organizr key, edited on the admin page): `disableCe
 | `autoCollapseCategories` | bool | `autoCollapseCategories` | `false` |
 | `autoExpandNavBar` | bool | `autoExpandNavBar` | `true` |
 
-`sandbox` and `iframeAllow` stay comma-separated strings, as Organizr stores them.
+`sandbox` and `iframeAllow` stay comma-separated strings, as Organizr stores them. Only tabs set to the Compatible iframe
+security use them (without camera, microphone and screen capture); imported tabs start as Recommended, see
+[development.md](development.md#iframe-security).
 
 #### `avatars`
 

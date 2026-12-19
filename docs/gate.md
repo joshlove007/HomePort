@@ -198,6 +198,11 @@ new-window tab. Admin > Gate warns about such apps and names the iframe tabs tha
 absolute URL on that host; the site is worked out without the public suffix list, so treat it as a hint). Apps on
 HomePort's own site work in iframe tabs either way.
 
+**Iframe tabs of gated apps need `allow-same-origin`.** Every tab's "Security inside HomePort" preset (tab editor,
+Advanced) has it: Recommended (the default for every tab), Strict, and Compatible with the default portal list. Only a
+Custom tab (or a changed `portal.sandbox`) can leave it out, and then a gated app can't load: its files are requested
+from an opaque origin, without the HomePort sign-in cookie, and the gate answers 401. See [development.md](development.md#iframe-security) for what each preset allows.
+
 The cookie names the session, so signing out or revoking the session ends it too. Return URLs never leave the app's
 host. `/.homeport/` on a gated host belongs to the gate.
 
