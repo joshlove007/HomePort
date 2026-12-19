@@ -258,13 +258,22 @@ sign-on group mappings.
   refresh on *Profile pictures* (or *Refresh linked accounts now*). The refresh never refuses anyone.
 - **Guard rails.** When the directory can't be reached (in `both` mode people then sign in with the local copy of their
   password), a search fails, or someone is in more than 1000 groups, nobody's group changes. The last active Admin is
-  never demoted (audited as `ldap.lastAdminKept`); make another account Admin or map their group to Admin. Saving a
-  mapping that newly makes people Admins (a group, or "everyone else", mapped to Admin) asks for a confirmation first.
-  "Refuse sign-in" is final for that attempt: `both` doesn't fall back to the local password. A new account whose groups
-  can't be read is refused too while it's on. While the directory is down, `both` still lets directory accounts in with
-  their last directory password, as it always does.
+  never demoted, refused or kept from its local password (audited as `ldap.lastAdminKept`); make another account Admin
+  or map their group to Admin. Saving a mapping that newly makes people Admins (a group, or "everyone else", mapped to
+  Admin) asks for a confirmation first.
+- **Admins keep no directory password.** As for every directory Admin and Co-Admin (auth-and-sso.md §9 item 11), an
+  account the mapping moves up to Co-Admin or Admin (at sign-in or in the refresh) loses its local password copy, and its
+  security stamp changes and its earlier sessions end; the sign-in that promoted it keeps working. A sign-in whose
+  mapping gives Co-Admin or Admin doesn't save the copy in the first place. So an old directory password never works as
+  an Admin with `both`, also while the directory is down.
+- **Refusing sign-in.** "Refuse sign-in" is final for that attempt: `both` doesn't fall back to the local password. A
+  refused directory account also loses its local password copy, its security stamp changes and its sessions end. While
+  it's on, directory accounts only fall back to their local copy in `both` mode when the directory can't be reached (an
+  old password the directory now refuses, or a bind failing for any other reason, gets nobody in). A new account whose
+  groups can't be read is refused too.
 - **Audit and alerts.** A change is a `user.update` entry with the wording every group change uses,
-  `User 5 'bob': group 4 to 0, by the directory group mapping` (no acting user: HomePort made it), and a new directory
+  `User 5 'bob': group 4 to 0, by the directory group mapping` (no acting user: HomePort made it; a promotion to
+  Co-Admin or Admin adds `local password copy removed` before `by`), and a new directory
   account's `user.create` ends in its group (`User 7 'carol': from the LDAP directory at sign-in; in group 0`), so the
   security alerts raise "is now an Admin" for both. A refused sign-in is `signin.directory-denied`; a saved mapping
   `ldap.groups`; each "Test as user" lookup `ldap.groups-preview`.

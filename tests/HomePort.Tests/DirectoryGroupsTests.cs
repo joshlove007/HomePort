@@ -84,7 +84,7 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         Assert.Equal(HttpStatusCode.OK, await SignInAsync("gia"));
         Assert.Equal(GroupLevels.Admin, (await UserAsync("gia")).GroupId);
         var change = Assert.Single(await AuditAsync("user.update"), a => a.Detail!.StartsWith($"User {gia.Id} 'gia'", StringComparison.Ordinal));
-        Assert.Equal($"User {gia.Id} 'gia': group 3 to 0, {DirectoryGroupSync.AuditReason}", change.Detail);
+        Assert.Equal($"User {gia.Id} 'gia': group 3 to 0, {DirectoryGroupSync.PasswordCleared}, {DirectoryGroupSync.AuditReason}", change.Detail);
         Assert.Null(change.UserId);
     }
 
@@ -130,6 +130,92 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         AddPerson("dan");
         Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("dan"));
         Assert.False(await fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.AnyAsync(u => u.Username == "dan", Cancel)));
+    }
+
+    [Fact]
+    public async Task A_refused_account_cant_get_in_with_an_old_password_or_an_open_session()
+    {
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser });
+        AddPerson("ola", "HP Power");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("ola"));
+        var ola = await UserAsync("ola");
+        Assert.NotNull(ola.PasswordHash);
+        var session = await OpenSessionAsync(ola);
+
+        // Out of every mapped group, and a new directory password: the old one is only HomePort's local copy now.
+        await UseLdapAsync(g => (g.Mappings, g.DenyWhenNoMatch) = (new() { ["HP Power"] = GroupLevels.PowerUser }, true));
+        AddPerson("ola");
+        fixture.Ldap.Accounts["ola@corp.test"] = "New-dir-pass-1";
+        Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("ola"));
+
+        // The new password reaches the mapping, which refuses her: the local copy and her sessions go.
+        Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("ola", "New-dir-pass-1"));
+        var refused = await UserAsync("ola");
+        Assert.Null(refused.PasswordHash);
+        Assert.NotEqual(ola.SecurityStamp, refused.SecurityStamp);
+        Assert.True((await SessionsAsync(ola.Id)).Single(s => s.Id == session).Revoked);
+        Assert.Contains(await AuditAsync("signin.directory-denied"), a => a.UserId == ola.Id && a.Detail!.Contains("sessions ended", StringComparison.Ordinal));
+
+        // Someone the mapping allows still gets in with the local copy while the directory can't be reached.
+        AddPerson("uma", "HP Power");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("uma"));
+        fixture.Ldap.Outage = LdapBindStatus.Unreachable;
+        try
+        {
+            Assert.Equal(HttpStatusCode.OK, await SignInAsync("uma"));
+            Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("ola", Password));
+        }
+        finally
+        {
+            fixture.Ldap.Outage = null;
+        }
+    }
+
+    [Fact]
+    public async Task A_promotion_to_Co_Admin_or_Admin_drops_the_local_password_copy_and_earlier_sessions()
+    {
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser, ["HP Admins"] = GroupLevels.Admin, ["HP Deputies"] = GroupLevels.CoAdmin });
+        await UseLookupAccountAsync();
+        AddPerson("pam", "HP Power");
+        AddPerson("rex", "HP Power");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("pam"));
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("rex"));
+        var pam = await UserAsync("pam");
+        var rex = await UserAsync("rex");
+        Assert.NotNull(pam.PasswordHash);
+        var pamSession = await OpenSessionAsync(pam);
+        var rexSession = await OpenSessionAsync(rex);
+
+        // At sign-in: promoted, no local copy kept, earlier sessions ended, and this sign-in's session works.
+        AddPerson("pam", "HP Power", "HP Admins");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("pam"));
+        var promoted = await UserAsync("pam");
+        Assert.Equal(GroupLevels.Admin, promoted.GroupId);
+        Assert.Null(promoted.PasswordHash);
+        var sessions = await SessionsAsync(pam.Id);
+        Assert.True(sessions.Single(s => s.Id == pamSession).Revoked);
+        Assert.Single(sessions, s => !s.Revoked);
+        Assert.Contains(await AuditAsync("user.update"), a => a.Detail == $"User {pam.Id} 'pam': group 3 to 0, {DirectoryGroupSync.PasswordCleared}, {DirectoryGroupSync.AuditReason}");
+
+        // The old password no longer works as an Admin, even while the directory can't be reached.
+        fixture.Ldap.Outage = LdapBindStatus.Unreachable;
+        try
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("pam"));
+        }
+        finally
+        {
+            fixture.Ldap.Outage = null;
+        }
+
+        // In the scheduled refresh: the same for a Co-Admin.
+        AddPerson("rex", "HP Deputies");
+        await Refresh().RefreshAsync(Cancel);
+        var deputy = await UserAsync("rex");
+        Assert.Equal(GroupLevels.CoAdmin, deputy.GroupId);
+        Assert.Null(deputy.PasswordHash);
+        Assert.NotEqual(rex.SecurityStamp, deputy.SecurityStamp);
+        Assert.True((await SessionsAsync(rex.Id)).Single(s => s.Id == rexSession).Revoked);
     }
 
     [Fact]
@@ -331,13 +417,24 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
 
     private DirectoryAttributeRefresh Refresh() => fixture.Factory.Services.GetRequiredService<DirectoryAttributeRefresh>();
 
-    private Task<HttpStatusCode> SignInAsync(string name) => SignInAsync(fixture, name);
+    private Task<HttpStatusCode> SignInAsync(string name, string password = Password) => SignInAsync(fixture, name, password);
 
-    private static async Task<HttpStatusCode> SignInAsync(SigninFixture target, string name)
+    private static async Task<HttpStatusCode> SignInAsync(SigninFixture target, string name, string password = Password)
     {
-        using var response = await SigninFixture.CompatLoginAsync(target.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", name), ("password", Password));
+        using var response = await SigninFixture.CompatLoginAsync(target.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", name), ("password", password));
         return response.StatusCode;
     }
+
+    // An open session of the account (as a browser would have), to see which sign-ins end it.
+    private async Task<string> OpenSessionAsync(User user)
+    {
+        using var client = await fixture.Factory.SignedInClientAsync(user);
+        return await fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
+            .Where(x => x.UserId == user.Id && !x.Revoked).OrderByDescending(x => x.Created).Select(x => x.Id).FirstAsync(Cancel));
+    }
+
+    private Task<List<Session>> SessionsAsync(int userId) =>
+        fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.AsNoTracking().Where(x => x.UserId == userId).ToListAsync(Cancel));
 
     private Task<User> UserAsync(string username) =>
         fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.AsNoTracking().SingleAsync(u => u.Username == username, Cancel));

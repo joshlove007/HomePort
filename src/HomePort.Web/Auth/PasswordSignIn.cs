@@ -117,7 +117,8 @@ internal sealed partial class PasswordSignIn(
         // One snapshot of the directory settings for the whole sign-in: the bind, the issuer of any link and the account
         // checks all refer to the same directory, even if an admin changes the settings meanwhile.
         var directory = await settingsStore.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
-        if (directory.UsedForSignIn && await ldap.SignInAsync(directory, loginName, password, cancellationToken) is { } person)
+        var directorySignIn = directory.UsedForSignIn ? await ldap.SignInAsync(directory, loginName, password, cancellationToken) : null;
+        if (directorySignIn?.Person is { } person)
         {
             DirectoryPhoto.Remember(http, person);
             var issuer = DirectoryIssuer(directory);
@@ -175,13 +176,18 @@ internal sealed partial class PasswordSignIn(
 
                     // Compared against what was read before the bind, unless this account only appeared since (a race).
                     var readBeforeBind = local.Id == loadedId;
-                    if (groups is { Outcome: DirectoryGroupOutcome.Deny } && DirectoryGroupSync.Manages(local, subject))
+                    var managed = groups is not null && DirectoryGroupSync.Manages(local, subject);
+                    if (managed && groups!.Outcome == DirectoryGroupOutcome.Deny &&
+                        await DirectoryGroupSync.RefuseAsync(db, local.Id, subject, time.GetUtcNow().UtcDateTime, logger, cancellationToken))
                     {
                         return await DenyByGroupsAsync(local, groups.Outcome, cancellationToken);
                     }
 
+                    // No local copy of the password for someone the mapping makes an Admin or Co-Admin (§9 item 11).
+                    var mappedGroup = managed ? await DirectoryGroupSync.TargetAsync(db, directory.Groups, groups!, cancellationToken) : null;
                     var result = await UseExistingAccountAsync(
-                        local, password, issuer, subject, readBeforeBind ? loadedHash : null, readBeforeBind ? loadedStamp : null, cancellationToken);
+                        local, password, issuer, subject, readBeforeBind ? loadedHash : null, readBeforeBind ? loadedStamp : null,
+                        keepLocalCopy: mappedGroup is not { } mappedTo || mappedTo > GroupLevels.CoAdmin, cancellationToken);
                     switch (result)
                     {
                         case DirectoryOutcome.Accepted:
@@ -226,6 +232,15 @@ internal sealed partial class PasswordSignIn(
         {
             LocalPasswords.SpendTimeAsIfVerifying(password);
             return await FailAsync(ip, account, null, settings, cancellationToken);
+        }
+
+        // While "no match means no sign-in" is on, the directory decides for its accounts: the local copy of their password
+        // only stands in when the directory couldn't be reached (an old password the directory now refuses must not work).
+        if (directorySignIn is { Status: not LdapBindStatus.Unreachable } && directory.Groups is { InUse: true, DenyWhenNoMatch: true } &&
+            local.AuthSource == LdapMethod && !await DirectoryGroupSync.IsLastActiveAdminAsync(db, local, cancellationToken))
+        {
+            LocalPasswords.SpendTimeAsIfVerifying(password);
+            return await FailAsync(ip, account, local, settings, cancellationToken);
         }
 
         if (!LocalPasswords.Verify(local, password, out var needsRehash) || local.Disabled || local.Locked)
@@ -412,6 +427,12 @@ internal sealed partial class PasswordSignIn(
             if (await DirectoryGroupSync.ApplyAsync(own, settings, user.Id, subject, decision, time.GetUtcNow().UtcDateTime, logger, cancellationToken) is { } change)
             {
                 SyncTracked(user, nameof(User.GroupId), change.To);
+                if (change.PasswordCleared)
+                {
+                    // Every earlier session ended; this sign-in's starts under the new stamp.
+                    SyncTracked<string?>(user, nameof(User.PasswordHash), null);
+                    SyncTracked(user, nameof(User.SecurityStamp), change.Stamp);
+                }
             }
         }
         catch (Exception exception) when (exception is DbUpdateException or System.Data.Common.DbException)
@@ -422,14 +443,16 @@ internal sealed partial class PasswordSignIn(
 
     /// <summary>
     /// Refuses a directory sign-in the group mapping doesn't allow. The password was right, so it doesn't count towards the
-    /// lockout, and it's final: with "both", the local copy of the directory password mustn't get them in instead.
+    /// lockout, and it's final: with "both", the local copy of the directory password mustn't get them in instead (an
+    /// existing account's copy and sessions are already gone, <see cref="DirectoryGroupSync.RefuseAsync"/>).
     /// </summary>
     private async Task<PasswordCheck> DenyByGroupsAsync(User? user, DirectoryGroupOutcome outcome, CancellationToken cancellationToken)
     {
         LogDeniedByGroups(logger, user?.Id);
         Audit(user, "signin.directory-denied", outcome == DirectoryGroupOutcome.Unreadable
             ? "the directory groups of a new account couldn't be read, and sign-in needs a group mapping to match"
-            : "no directory group mapping matches, and sign-in needs one to");
+            : user is null ? "no directory group mapping matches, and sign-in needs one to"
+            : "no directory group mapping matches, and sign-in needs one to; local password copy removed and sessions ended");
         await db.SaveChangesAsync(cancellationToken);
         return PasswordCheck.Failed;
     }
@@ -487,7 +510,7 @@ internal sealed partial class PasswordSignIn(
     /// (<paramref name="loadedHash"/>/<paramref name="loadedStamp"/>, when it was).
     /// </summary>
     private async Task<DirectoryOutcome> UseExistingAccountAsync(
-        User local, string password, string issuer, string subject, string? loadedHash, string? loadedStamp, CancellationToken cancellationToken)
+        User local, string password, string issuer, string subject, string? loadedHash, string? loadedStamp, bool keepLocalCopy, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         await db.Entry(local).ReloadAsync(cancellationToken);
@@ -538,7 +561,7 @@ internal sealed partial class PasswordSignIn(
         // Likewise only the account's own name refreshes its local password: someone else's directory password must not
         // become a way into this account once the directory is bypassed. Admin and Co-Admin hashes are never written
         // from a directory sign-in (docs/spec/auth-and-sso.md §9 item 11).
-        if (byUsername && local.GroupId > GroupLevels.CoAdmin)
+        if (keepLocalCopy && byUsername && local.GroupId > GroupLevels.CoAdmin)
         {
             var same = LocalPasswords.Verify(local, password, out var needsRehash);
             if ((!same || needsRehash) && !await WriteHashAsync(local, LocalPasswords.Hash(local, password), rotateStamp: !same, cancellationToken))
