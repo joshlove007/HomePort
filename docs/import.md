@@ -77,17 +77,19 @@ before the switch.
 
 The report flags what would surprise an admin moving from Organizr:
 
-- **LDAPS and StartTLS.** When the imported directory sign-in uses LDAPS (`ldapSSL` or an `ldaps://` server) or
-  StartTLS, the report says that HomePort checks the directory's certificate, unlike Organizr, and that a directory
+- **LDAPS and StartTLS.** When the imported directory sign-in uses LDAPS (`ldapSSL`, or `ldaps://` on the first usable
+  server, as the directory client reads it) or StartTLS, the report says that HomePort checks the directory's certificate, unlike Organizr, and that a directory
   with its own CA needs that CA uploaded on *Admin > Sign-in* first ([`ldap`](#ldap)). Each server given as an IP
   address gets its own warning: the certificate's names are checked, so it fails unless the certificate lists that
   address.
-- **Addresses on the loopback.** Each imported address HomePort's server connects to (an app's, widget's or single
-  sign-on app's `url`, rTorrent's `urlOverride`, JellyStat's `internalUrl`, an OIDC discovery URL, the HealthChecks
-  ping URL, the LDAP servers) that is `localhost`, in 127.0.0.0/8 or `::1` is listed: inside a container that is
-  HomePort itself. Links only a browser follows (`tabUrl`, Jellyfin's public URL, the sign-in page links) aren't. A
-  stored credential doesn't follow a changed address ([Secrets](#secrets)), so enter the key or password again
-  after changing it.
+- **Addresses on the loopback.** Each imported address HomePort's server actually calls that is `localhost`, in
+  127.0.0.0/8 or `::1` is listed: inside a container that is HomePort itself. Which address that is comes from the
+  same targets the credential rule compares (`CredentialBindings.ServerAddressesForImport`): an app's, widget's or
+  single sign-on app's `url`, but rTorrent's `urlOverride` when it's set and JellyStat's `internalUrl` when it's set
+  (and nothing for JellyStat shown as an iframe), each LDAP server, an OIDC discovery URL, the HealthChecks ping URL
+  and the PHP Mailer's SMTP host (`mail.host`). Links only a browser follows (`tabUrl`, Jellyfin's public URL, the
+  sign-in page links) aren't. A stored credential doesn't follow a changed address ([Secrets](#secrets)), so enter
+  the key or password again after changing it.
 - **Organizr settings HomePort ignores.** These are kept in the unmapped bag but do nothing in HomePort; the report
   lists each one that was on in Organizr (the list is `SettingsMap.Ignored`, from the spec's Later features): the IP
   block list (`blacklisted`), extra local IP ranges (`localIPList`), auth proxy sign-in (`authProxyEnabled`),

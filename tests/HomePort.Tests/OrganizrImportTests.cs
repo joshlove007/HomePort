@@ -1551,10 +1551,47 @@ public sealed class OrganizrImportTests
         Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: server [2001:db8::5] is an IP address", StringComparison.Ordinal));
         Assert.DoesNotContain(report.Warnings, w => w.Message.StartsWith("ldap: server dc2", StringComparison.Ordinal));
 
-        // A plain bind (no LDAPS, no StartTLS) gets the "without TLS" warning instead; nothing about certificates.
-        organizr.EditConfig("'ldaps://192.0.2.5:636, ldaps://dc2.example.test, [2001:db8::5]'", "'ldap://192.0.2.5'");
+        // A plain bind gets the "without TLS" warning instead; nothing about certificates. LDAPS comes from the first
+        // usable host only, as the directory client reads it, so a later ldaps:// entry doesn't make it one.
+        organizr.EditConfig("'ldaps://192.0.2.5:636, ldaps://dc2.example.test, [2001:db8::5]'", "'ldap://dc1.example.test, ldaps://192.0.2.5'");
         report = await RunAsync(factory, organizr, apply: false);
         Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("certificate", StringComparison.Ordinal) && w.Message.StartsWith("ldap:", StringComparison.Ordinal));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: passwords go to the directory without TLS", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Only_addresses_the_server_calls_are_checked_for_the_loopback_including_the_mail_server()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        UseMailer(organizr, "https://portal.example.test");
+        organizr.EditConfig("'PHPMAILER-smtpHost' => 'smtp.example.test'", "'PHPMAILER-smtpHost' => 'localhost'");
+        organizr.EditConfig("'title' => 'Test Portal',", """
+            'title' => 'Test Portal',
+            'jellyStatURL' => 'http://localhost:3000',
+            'jellyStatInternalURL' => 'http://jellystat.example.test:3000',
+            'rTorrentURL' => 'http://localhost:8080',
+            'rTorrentURLOverride' => 'http://127.0.0.1:8000/RPC2',
+            """);
+
+        var report = await RunAsync(factory, organizr, apply: false);
+
+        Assert.Equal(
+            ["homepage.rtorrent: rTorrentURLOverride points at 127.0.0.1.", "mail: PHPMAILER-smtpHost points at localhost."],
+            Loopback(report).Order(StringComparer.Ordinal));
+
+        // Shown as an iframe, JellyStat is only ever opened by browsers.
+        organizr.EditConfig("'jellyStatInternalURL' => 'http://jellystat.example.test:3000',", "'jellyStatInternalURL' => '', 'homepageJellyStatDisplayMode' => 'iframe',");
+        report = await RunAsync(factory, organizr, apply: false);
+        Assert.DoesNotContain(Loopback(report), m => m.StartsWith("homepage.jellystat", StringComparison.Ordinal));
+
+        organizr.EditConfig("'homepageJellyStatDisplayMode' => 'iframe',", "'homepageJellyStatDisplayMode' => 'native',");
+        report = await RunAsync(factory, organizr, apply: false);
+        Assert.Contains("homepage.jellystat: jellyStatURL points at localhost.", Loopback(report));
+
+        static IEnumerable<string> Loopback(ImportReport report) => report.Warnings
+            .Where(w => w.Message.Contains("points at HomePort itself", StringComparison.Ordinal))
+            .Select(w => w.Message[..(w.Message.IndexOf(" Inside", StringComparison.Ordinal))]);
     }
 
     [Fact]
