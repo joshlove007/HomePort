@@ -357,6 +357,27 @@ public sealed class OpsCompatTests(OpsCompatFixture fixture) : IClassFixture<Ops
         (await CompatCalls.GetAsync(coAdmin, "/api/v2/settings/homepage/ldap/debug")).AssertError(HttpStatusCode.NotFound, "Homepage item not found");
     }
 
+    [Theory]
+    [InlineData("sonarrqueue", "sonarr")]
+    [InlineData("radarrqueue", "radarr")]
+    public async Task Queue_widget_debug_shows_the_settings_they_share_with_their_app(string item, string app)
+    {
+        using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
+        var secret = $"synthetic-{app}-key-789";
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync($"homepage.{app}.token", secret, Cancel);
+        }
+
+        var debug = await CompatCalls.GetAsync(coAdmin, $"/api/v2/settings/homepage/{item}/debug");
+
+        debug.AssertSuccess($"Settings of {item}");
+        var keys = debug.Data.EnumerateObject().Select(p => p.Name).ToList();
+        Assert.Contains(app + "URL", keys);
+        Assert.Contains(app + "Token", keys);
+        Assert.DoesNotContain(secret, debug.Data.GetRawText(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Php_mailer_routes_use_the_email_settings_for_admins_only()
     {

@@ -106,26 +106,29 @@ internal static class OpsCompatEndpoints
     }
 
     /// <summary>
-    /// The config keys of one homepage item (<see cref="SettingsMap.Widgets"/>; anything else is 404), as
+    /// The config keys of one homepage item (a registered widget, <see cref="HomepageWidgets"/>; anything else is 404), as
     /// <c>GET /api/v2/config</c> shows them (secrets read <c>***Secure***</c>): every key the settings map puts in the
-    /// item's <c>homepage.&lt;item&gt;</c> section or its secrets, its enabled, group and order keys, and keys starting
-    /// with the item's name, <c>homepage&lt;item&gt;</c> or <c>homepageOrder&lt;item&gt;</c>.
+    /// widget's settings section (<see cref="HomepageWidgetInfo.SettingsSection"/>, shared by the queue widgets and their
+    /// app) or its secrets, its enabled, group and order keys, and keys starting with the item's name,
+    /// <c>homepage&lt;item&gt;</c> or <c>homepageOrder&lt;item&gt;</c>.
     /// </summary>
-    private static async Task<IResult> HomepageItemDebugAsync(string item, HttpContext http, HomePortDb db, CancellationToken cancellationToken)
+    private static async Task<IResult> HomepageItemDebugAsync(string item, HttpContext http, HomePortDb db, HomepageWidgets widgets, CancellationToken cancellationToken)
     {
         var name = item.Trim();
-        if (name.Length is 0 or > 50 || !name.All(char.IsAsciiLetterOrDigit) ||
-            SettingsMap.Widgets.FirstOrDefault(w => string.Equals(w.Type, name, StringComparison.OrdinalIgnoreCase)) is not { } widget)
+        if (name.Length is 0 or > 50 || !name.All(char.IsAsciiLetterOrDigit) || widgets.Find(name) is not { } widget)
         {
             return OrganizrResponse.Error("Homepage item not found", StatusCodes.Status404NotFound);
         }
 
-        var section = "homepage." + widget.Type;
-        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { widget.EnabledKey, widget.GroupKey };
-        keys.UnionWith(widget.OrderKeys.Select(order => order.Key));
-        keys.UnionWith(SettingsMap.Settings.Where(rule => rule.Section == section).Select(rule => rule.Key));
-        keys.UnionWith(SettingsMap.Secrets.Where(rule => rule.Name.StartsWith(section + ".", StringComparison.Ordinal)).Select(rule => rule.Key));
+        var section = widget.SettingsSection;
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { widget.EnabledKey };
+        if (SettingsMap.Widgets.FirstOrDefault(rule => string.Equals(rule.Type, widget.Type, StringComparison.OrdinalIgnoreCase)) is { } rule)
+        {
+            keys.UnionWith([rule.EnabledKey, rule.GroupKey, .. rule.OrderKeys.Select(order => order.Key)]);
+        }
 
+        keys.UnionWith(SettingsMap.Settings.Where(setting => setting.Section == section).Select(setting => setting.Key));
+        keys.UnionWith(SettingsMap.Secrets.Where(secret => secret.Name.StartsWith(section + ".", StringComparison.Ordinal)).Select(secret => secret.Key));
         string[] prefixes = [name, "homepage" + name, "homepageOrder" + name];
         var config = await ConfigCompatEndpoints.ReadAsync(http, db, cancellationToken);
         var settings = new SortedDictionary<string, JsonNode?>(StringComparer.Ordinal);
