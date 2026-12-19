@@ -13,8 +13,8 @@
 
 <MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Calendar</MudText>
 <MudText Class="mud-text-secondary mb-4">
-    One card with what Sonarr, Radarr and Lidarr have coming up and the events of any iCal feeds you add, as a month, a
-    week or an agenda. HomePort reads everything from the server, so feed addresses and API keys never reach anyone's
+    One card with what Sonarr, Radarr, Lidarr, CouchPotato, SickRage and Trakt have coming up and the events of any iCal
+    feeds you add, as a month, a week or an agenda. HomePort reads everything from the server, so feed addresses and API keys never reach anyone's
     browser. Switch the card on and choose who sees it under <MudLink Href="/admin/homepage">Widgets</MudLink>.
 </MudText>
 
@@ -72,17 +72,21 @@ else
                 </MudItem>
             </MudGrid>
 
-            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Sonarr, Radarr and Lidarr</MudText>
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Apps</MudText>
             <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">
                 Each app is in the calendar for the people who can see its own card, as set under
                 <MudLink Href="/admin/homepage">Widgets</MudLink>; connect them on their pages
                 (<MudLink Href="/admin/homepage/sonarr">Sonarr</MudLink>, <MudLink Href="/admin/homepage/radarr">Radarr</MudLink>,
-                <MudLink Href="/admin/homepage/lidarr">Lidarr</MudLink>).
+                <MudLink Href="/admin/homepage/lidarr">Lidarr</MudLink>, <MudLink Href="/admin/homepage/couchpotato">CouchPotato</MudLink>,
+                <MudLink Href="/admin/homepage/sickrage">SickRage</MudLink>, <MudLink Href="/admin/homepage/trakt">Trakt</MudLink>).
             </MudText>
             <MudGrid Class="mt-1">
                 <MudItem xs="12" sm="4"><ColorSelect Label="Sonarr colour" @bind-Value="_form.SonarrColor" /></MudItem>
                 <MudItem xs="12" sm="4"><ColorSelect Label="Radarr colour" @bind-Value="_form.RadarrColor" /></MudItem>
                 <MudItem xs="12" sm="4"><ColorSelect Label="Lidarr colour" @bind-Value="_form.LidarrColor" /></MudItem>
+                <MudItem xs="12" sm="4"><ColorSelect Label="CouchPotato colour" @bind-Value="_form.CouchpotatoColor" /></MudItem>
+                <MudItem xs="12" sm="4"><ColorSelect Label="SickRage colour" @bind-Value="_form.SickrageColor" /></MudItem>
+                <MudItem xs="12" sm="4"><ColorSelect Label="Trakt colour" @bind-Value="_form.TraktColor" /></MudItem>
             </MudGrid>
         </MudCardContent>
     </MudCard>
