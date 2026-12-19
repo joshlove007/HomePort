@@ -40,8 +40,16 @@ internal sealed class FakeSeerr : HttpMessageHandler
 
     public bool Stall { get; set; }
 
+    private int _stallsCancelled;
+
+    /// <summary>Stalled calls (<see cref="Stall"/>) that HomePort gave up on.</summary>
+    public int StallsCancelled => Volatile.Read(ref _stallsCancelled);
+
     /// <summary>Only the title lookups (<c>/movie</c>, <c>/tv</c>) never answer.</summary>
     public bool StallTitles { get; set; }
+
+    /// <summary>Released once for each title lookup that reached the fake and stalled (<see cref="StallTitles"/>).</summary>
+    public SemaphoreSlim TitleStalled { get; } = new(0);
 
     public bool IgnoreRequestedBy { get; set; }
 
@@ -86,6 +94,16 @@ internal sealed class FakeSeerr : HttpMessageHandler
         }
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            TitleStalled.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var path = request.RequestUri!.AbsolutePath;
@@ -114,7 +132,15 @@ internal sealed class FakeSeerr : HttpMessageHandler
 
         if (Stall)
         {
-            await Task.Delay(Timeout.Infinite, cancellationToken);
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                Interlocked.Increment(ref _stallsCancelled);
+                throw;
+            }
         }
 
         if (!request.Headers.TryGetValues("X-Api-Key", out var keys) || keys.Single() != ApiKey)
@@ -126,6 +152,7 @@ internal sealed class FakeSeerr : HttpMessageHandler
         var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries)[2..];
         if (StallTitles && segments is ["movie" or "tv", _])
         {
+            TitleStalled.Release();
             await Task.Delay(Timeout.Infinite, cancellationToken);
         }
 

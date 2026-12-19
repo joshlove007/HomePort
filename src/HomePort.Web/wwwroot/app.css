@@ -39,9 +39,11 @@
   --hp-selected-text: #1d4ed8;
   --hp-focus: #2563eb;
   --hp-shadow: 0 12px 32px rgba(15, 23, 42, .18), 0 2px 6px rgba(15, 23, 42, .08);
-  /* The optional tile behind app logos (Icon backgrounds: subtle): light here, a step above the surface in dark. */
+  /* The optional tile behind app logos (Icon backgrounds: subtle): light here, a step above the surface in dark. The
+     admin icon picker and lists always use it, with font glyphs in --hp-icon-tile-glyph. */
   --hp-icon-tile: #f1f5f9;
   --hp-icon-tile-border: #e2e8f0;
+  --hp-icon-tile-glyph: #0f172a;
   /* Status colours (docs/development.md, "Status colours"): text on --hp-surface, --hp-bg or its own -bg is 4.5:1 or more. */
   --hp-ok: #15803d;
   --hp-ok-bg: #f0fdf4;
@@ -70,6 +72,7 @@
     --hp-shadow: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);
     --hp-icon-tile: #1c2740;
     --hp-icon-tile-border: transparent;
+    --hp-icon-tile-glyph: #e2e8f0;
     --hp-ok: #4ade80;
     --hp-ok-bg: #0f2a1f;
     --hp-warn: #fbbf24;
@@ -99,6 +102,7 @@
   --hp-shadow: 0 12px 32px rgba(15, 23, 42, .18), 0 2px 6px rgba(15, 23, 42, .08);
   --hp-icon-tile: #f1f5f9;
   --hp-icon-tile-border: #e2e8f0;
+  --hp-icon-tile-glyph: #0f172a;
   --hp-ok: #15803d;
   --hp-ok-bg: #f0fdf4;
   --hp-warn: #b45309;
@@ -126,6 +130,7 @@
   --hp-shadow: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);
   --hp-icon-tile: #1c2740;
   --hp-icon-tile-border: transparent;
+  --hp-icon-tile-glyph: #e2e8f0;
   --hp-ok: #4ade80;
   --hp-ok-bg: #0f2a1f;
   --hp-warn: #fbbf24;
@@ -134,6 +139,20 @@
   --hp-error-bg: #3b1a20;
   --hp-info: #93c5fd;
   --hp-info-bg: #13254a;
+}
+
+/* MudBlazor's dialogs sit outside .hp-admin (which carries the admin's choice), so the icon picker in the tab editor
+   gets the chosen tile colours this way. */
+:root:has(.hp-admin[data-theme="light"]) {
+  --hp-icon-tile: #f1f5f9;
+  --hp-icon-tile-border: #e2e8f0;
+  --hp-icon-tile-glyph: #0f172a;
+}
+
+:root:has(.hp-admin[data-theme="dark"]) {
+  --hp-icon-tile: #1c2740;
+  --hp-icon-tile-border: transparent;
+  --hp-icon-tile-glyph: #e2e8f0;
 }
 
 html, body {
@@ -308,10 +327,10 @@ details[open] > .hp-icon-button,
 /* "Search  Ctrl K": opens the quick switcher. Wide screens only; narrow ones have the menu and the launcher. */
 .hp-search-pill {
   display: inline-flex;
-  flex-shrink: 0;
+  flex: 0 1 220px;
   align-items: center;
   gap: 8px;
-  width: 220px;
+  min-width: 120px;
   height: 40px;
   margin: 0 .25rem 0 .5rem;
   padding: 0 8px 0 12px;
@@ -338,6 +357,37 @@ details[open] > .hp-icon-button,
 
 .hp-search-pill kbd {
   margin-left: auto;
+}
+
+.hp-search-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Between phones and wide screens the header is crowded: the pill becomes a round search button. */
+@media (min-width: 701px) and (max-width: 900px) {
+  .hp-search-pill {
+    flex: 0 0 auto;
+    justify-content: center;
+    width: 40px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border-color: transparent;
+    background: none;
+    color: inherit;
+  }
+
+  .hp-search-pill svg {
+    width: 24px;
+    height: 24px;
+  }
+
+  .hp-search-pill-text,
+  .hp-search-pill kbd {
+    display: none;
+  }
 }
 
 .hp-usermenu {
@@ -1103,8 +1153,17 @@ details[open] > .hp-icon-button,
   color: var(--hp-muted);
 }
 
-.hp-palette-field:focus-within {
+.hp-palette-field:has(input:focus) {
   box-shadow: inset 0 -2px 0 var(--hp-focus);
+}
+
+/* Close (Escape does the same), on every screen size. */
+.hp-palette-close {
+  margin-right: -8px;
+}
+
+.hp-palette-close:hover {
+  color: var(--hp-text);
 }
 
 .hp-palette-field svg {
@@ -1245,8 +1304,7 @@ details[open] > .hp-icon-button,
 
 /* Touch screens: no keyboard hints; the box sits near the top, above an on-screen keyboard. */
 @media (hover: none), (max-width: 700px) {
-  .hp-palette-hint,
-  .hp-palette-esc {
+  .hp-palette-hint {
     display: none;
   }
 

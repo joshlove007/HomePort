@@ -256,6 +256,19 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Quick_switcher_has_a_close_button_and_no_single_key_shortcut()
+    {
+        await SeedAsync(Iframe("Switch Close", GroupLevels.User, order: 1));
+        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync("switch-close", GroupLevels.User));
+
+        var html = await user.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+        var switcher = Switcher(html);
+
+        Assert.Matches("<button type=\"button\" class=\"[^\"]*hp-palette-close\" data-hp-palette-close aria-label=\"Close search\"", switcher);
+        Assert.Contains("aria-keyshortcuts=\"Control+K Meta+K\"", WebUtility.HtmlDecode(html), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task No_quick_switcher_without_anything_to_switch_to()
     {
         using var factory = new HomePortFactory();
