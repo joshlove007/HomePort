@@ -21,6 +21,12 @@ internal sealed class IcalZones
     /// <summary>What working out one yearly change costs the budget.</summary>
     private const int OnsetCost = 10;
 
+    /// <summary>
+    /// What looking a TZID up among the system's zones costs the budget: a miss is several slow lookups, so a feed gets
+    /// a couple of thousand distinct TZIDs at most (real ones use a handful).
+    /// </summary>
+    private const int LookupCost = 250;
+
     private readonly Dictionary<string, Zone> _resolved = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IcalComponent> _definitions;
     private readonly Zone _floating;
@@ -43,7 +49,7 @@ internal sealed class IcalZones
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var named = calendar.First("X-WR-TIMEZONE")?.Value.Trim();
         _floating = named is not null && _definitions.TryGetValue(named, out var own) ? Defined(own)
-            : Find(named) is { } zone ? FromSystem(zone)
+            : Lookup(named) is { } zone ? FromSystem(zone)
             : FromSystem(home);
     }
 
@@ -70,7 +76,8 @@ internal sealed class IcalZones
 
         if (!_resolved.TryGetValue(tzid, out var zone))
         {
-            zone = Find(tzid) is { } system ? FromSystem(system)
+            // Resolved once per TZID for this expansion, misses included.
+            zone = Lookup(tzid) is { } system ? FromSystem(system)
                 : _definitions.TryGetValue(tzid, out var definition) ? Defined(definition)
                 : _floating;
             _resolved[tzid] = zone;
@@ -78,6 +85,9 @@ internal sealed class IcalZones
 
         return zone;
     }
+
+    /// <summary><see cref="Find"/>, paid for from the budget: nothing once it's gone.</summary>
+    private TimeZoneInfo? Lookup(string? tzid) => string.IsNullOrWhiteSpace(tzid) || !_budget.Take(LookupCost) ? null : Find(tzid);
 
     /// <summary>A system time zone for an iCal TZID, or null.</summary>
     internal static TimeZoneInfo? Find(string? tzid)
@@ -88,10 +98,10 @@ internal sealed class IcalZones
             return null;
         }
 
-        // The whole id, then ever shorter tails of it (longest first, so /mozilla.org/x/America/Argentina/Buenos_Aires
-        // finds America/Argentina/Buenos_Aires), keeping at least two parts.
+        // The whole id, then its last three and last two parts: an IANA name has at most three, so
+        // /mozilla.org/x/America/Argentina/Buenos_Aires finds America/Argentina/Buenos_Aires.
         var parts = id.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        IEnumerable<string> candidates = [id, .. Enumerable.Range(1, Math.Max(0, parts.Length - 2)).Select(skip => string.Join('/', parts[skip..]))];
+        IEnumerable<string> candidates = [id, .. parts.Length > 3 ? [string.Join('/', parts[^3..])] : Array.Empty<string>(), .. parts.Length > 2 ? [string.Join('/', parts[^2..])] : Array.Empty<string>()];
         foreach (var candidate in candidates)
         {
             if (TryFind(candidate) is { } zone)
@@ -203,14 +213,16 @@ internal sealed class IcalZones
     private ZoneObservance? Observance(IcalComponent component)
     {
         var toText = component.First("TZOFFSETTO")?.Value;
-        var fromText = component.First("TZOFFSETFROM")?.Value;
         var to = Offset(toText);
-        var from = Offset(fromText);
-        if ((toText is not null && to is null) || (fromText is not null && from is null))
+        if (toText is not null && to is null)
         {
-            // An offset no clock has (or can't be read): this part of the zone is left out.
+            // An offset no clock can have now (or can't be read): this part of the zone is left out.
             _budget.MarkCut();
         }
+
+        // TZOFFSETFROM only matters before the first change, and real histories start from local mean times beyond
+        // ±14 hours (Juneau's +15:02:19), so it's brought within range rather than refused.
+        var from = RawOffset(component.First("TZOFFSETFROM")?.Value) is { } raw ? (raw > MaxOffset ? MaxOffset : raw < -MaxOffset ? -MaxOffset : raw) : (TimeSpan?)null;
 
         if (IcalReader.Time(component.First("DTSTART")) is not { } start || to is null)
         {
@@ -223,7 +235,10 @@ internal sealed class IcalZones
     }
 
     /// <summary>A UTC offset such as <c>-0500</c> or <c>+053000</c>, within the ±14 hours a clock can be off UTC.</summary>
-    internal static TimeSpan? Offset(string? value)
+    internal static TimeSpan? Offset(string? value) => RawOffset(value) is { } offset && offset.Duration() <= MaxOffset ? offset : null;
+
+    /// <summary>A UTC offset as written (seconds ignored), however large; null when it can't be read.</summary>
+    private static TimeSpan? RawOffset(string? value)
     {
         var text = value?.Trim() ?? string.Empty;
         if (text.Length is not (5 or 7) || text[0] is not ('+' or '-') || !text[1..].All(char.IsAsciiDigit))
@@ -234,7 +249,7 @@ internal sealed class IcalZones
         var hours = int.Parse(text[1..3], System.Globalization.CultureInfo.InvariantCulture);
         var minutes = int.Parse(text[3..5], System.Globalization.CultureInfo.InvariantCulture);
         var offset = new TimeSpan(hours, minutes, 0);
-        return minutes > 59 || offset > MaxOffset ? null : text[0] == '-' ? -offset : offset;
+        return minutes > 59 || hours > 23 ? null : text[0] == '-' ? -offset : offset;
     }
 
     /// <summary>A zone: the moment a wall-clock time stands for (exactly, or roughly far from the window) and whether it exists.</summary>

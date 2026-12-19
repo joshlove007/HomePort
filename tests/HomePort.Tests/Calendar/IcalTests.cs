@@ -582,6 +582,38 @@ public sealed class IcalTests
         Assert.True(result.Partial);
     }
     [Fact]
+    public void A_full_history_zone_with_local_mean_time_offsets_is_not_partial()
+    {
+        // Like Juneau's: local mean time +15:02:19 before 1867, then -08:57:41, then standard and daylight time.
+        string[] juneau =
+        [
+            "BEGIN:VTIMEZONE", "TZID:Juneau History",
+            "BEGIN:STANDARD", "DTSTART:18671018T000000", "TZOFFSETFROM:+150219", "TZOFFSETTO:-085741", "END:STANDARD",
+            "BEGIN:STANDARD", "DTSTART:19001001T000000", "TZOFFSETFROM:-085741", "TZOFFSETTO:-0800", "END:STANDARD",
+            "BEGIN:STANDARD", "DTSTART:19831106T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "TZOFFSETFROM:-0800", "TZOFFSETTO:-0900", "END:STANDARD",
+            "BEGIN:DAYLIGHT", "DTSTART:19840311T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", "TZOFFSETFROM:-0900", "TZOFFSETTO:-0800", "END:DAYLIGHT",
+            "END:VTIMEZONE",
+        ];
+
+        var (result, _) = Timed(Ics([.. juneau, .. Event("j", "DTSTART;TZID=Juneau History:20261201T090000")]), Window("2026-12-01", "2026-12-31"));
+
+        Assert.Equal("2026-12-01T18:00:00Z", Assert.Single(result.Events).Start);
+        Assert.False(result.Partial);
+    }
+
+    [Fact]
+    public void Many_unknown_tzids_cost_little()
+    {
+        var junk = string.Join('/', Enumerable.Range(0, 48).Select(i => $"p{i}"));
+        var ics = Many(5_000, i => Event($"t{i}", $"DTSTART;TZID=/{junk}/zone{i}:20261201T090000", null, "Unknown zone"));
+
+        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        Assert.True(result.Partial);
+        Assert.NotEmpty(result.Events);
+    }
+    [Fact]
     public void Cancelling_stops_an_expansion_promptly()
     {
         var calendar = IcalCalendar.Read(Many(20_000, i => Event($"d{i}", "DTSTART:20260101T090000Z", null, "Daily", "RRULE:FREQ=DAILY")))!;

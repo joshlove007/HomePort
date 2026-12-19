@@ -875,8 +875,10 @@ logged. Only admins add, remove or re-address feeds or change their certificate 
   incl. ordinals within a month, `BYMONTHDAY` (with WEEKLY too, as a filter on every day of the week), `BYMONTH`, `WKST`), `RDATE`, `EXDATE` and `RECURRENCE-ID` (changed or
   cancelled instances). All-day dates, UTC, `TZID` (a system zone by IANA or Windows name, else the feed's own
   `VTIMEZONE` with yearly rules) and floating times (`X-WR-TIMEZONE`, the feed's own zone of that name first, else HomePort's zone).
-  A repeat that falls in an hour the clocks skip is left out and doesn't count towards `COUNT`; a `VTIMEZONE` part with
-  an offset beyond ±14 hours is left out and marks the feed partial; work on a feed's own zones counts against the
+  A repeat that falls in an hour the clocks skip is left out and doesn't count towards `COUNT`; a `VTIMEZONE` part whose
+  `TZOFFSETTO` is beyond ±14 hours is left out and marks the feed partial (a `TZOFFSETFROM` that far, like the local
+  mean times old histories start with, is brought within range); each distinct `TZID` looked up among the system's
+  zones costs 250 steps of the budget; work on a feed's own zones counts against the
   budget below. UIDs are kept whole (one longer than 1,000 characters is replaced by its hash). A rule using anything
   else (`BYSETPOS`, `BYWEEKNO`, `BYYEARDAY`, `BYHOUR`..., HOURLY and finer, or a `BY` list longer than a rule can need:
   53 days, 31 month days, 12 months; repeats are dropped) shows only its first occurrence, and so does a rule with
