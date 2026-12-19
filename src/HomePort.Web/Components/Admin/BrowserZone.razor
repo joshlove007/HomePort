@@ -12,6 +12,9 @@
     private BrowserTimeZone _zone = BrowserTimeZone.Utc;
     private ITimer? _timer;
 
+    /// <summary>The viewer's time zone once the browser has answered; UTC until then.</summary>
+    internal BrowserTimeZone Zone => _zone;
+
     [Parameter]
     public RenderFragment? ChildContent { get; set; }
 

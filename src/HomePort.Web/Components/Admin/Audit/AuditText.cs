@@ -173,12 +173,16 @@ internal static partial class AuditText
 
     /// <summary>
     /// Who did it: the (redacted) username; "HomePort" for the jobs HomePort runs by itself (<see cref="SystemActions"/>);
-    /// "No user" for anything else recorded without one, like a failed sign-in.
+    /// "Unknown account" for a sign-in recorded without one (the name typed matched no account, and isn't kept: it is
+    /// sometimes a password); "No user" for anything else recorded without one.
     /// </summary>
     public static string Who(string action, string? username) =>
         AuditRedaction.Redact(username) is { Length: > 0 } name ? name
         : SystemActions.Contains(action) ? "HomePort"
+        : action.StartsWith("signin.", StringComparison.Ordinal) ? UnknownAccount
         : "No user";
+
+    public const string UnknownAccount = "Unknown account";
 
     // Written by HomePort itself, never on someone's behalf.
     private static readonly HashSet<string> SystemActions = new(StringComparer.Ordinal) { "audit.prune" };
@@ -190,9 +194,11 @@ internal static partial class AuditText
     /// <summary>
     /// The detail without the bits that read like code: "User 5 'bob': email" is "User 'bob': email", "enabled True" is
     /// "turned on", "group 4" is who can see it for a widget or tab and the group's name for an account or a group
-    /// mapping, "method=local ip=…" is "Password · from …" ("Password · this computer" for a loopback address).
+    /// mapping, "group 4 to 3" is "group: User → Power User", "method=local ip=…" is "Password · from …" ("Password ·
+    /// this computer" for a loopback address). With <paramref name="widgetTitles"/> (widget type → title), "Homepage
+    /// widget 'customhtml01'" is "Custom HTML 1".
     /// </summary>
-    public static string Detail(string action, string? detail, IReadOnlyDictionary<int, string> groupNames)
+    public static string Detail(string action, string? detail, IReadOnlyDictionary<int, string> groupNames, IReadOnlyDictionary<string, string>? widgetTitles = null)
     {
         if (string.IsNullOrWhiteSpace(detail))
         {
@@ -208,19 +214,33 @@ internal static partial class AuditText
         {
             var text = EnabledFlag().Replace(parts[i], m => m.Groups[1].Value == "True" ? "turned on" : "turned off");
             text = Flag().Replace(text, m => m.Groups[1].Value == "True" ? "on" : "off");
-            text = GroupLevel().Replace(text, m => int.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var level)
+            text = GroupChange().Replace(text, m => Level(m.Groups[1].Value) is { } from && Level(m.Groups[2].Value) is { } to
+                ? $"group: {ShortGroupName(from, groupNames)} → {ShortGroupName(to, groupNames)}"
+                : m.Value);
+            text = GroupLevel().Replace(text, m => Level(m.Groups[2].Value) is { } level
                 ? m.Groups[1].Length > 0 ? "group to " + GroupName(level, groupNames)
                     : visibility ? "visible to " + Visibility(level, groupNames)
                     : GroupName(level, groupNames)
                 : m.Value);
+            text = FieldName().Replace(text, m => m.Groups[1].Length == 0 && !visibility ? "group" : "who sees it");
             text = MethodAndAddress().Replace(text, m => $"{Method(m.Groups[1].Value)} · {Address(m.Groups[2].Value)}");
             text = SignInMethod().Replace(text, m => Method(m.Groups[1].Value));
             parts[i] = ClientAddress().Replace(text, m => Address(m.Groups[1].Value));
         }
 
         // "Signed in with entra" under "Signed in with single sign-on": the provider is what's left to say.
-        return SignedInWith().Replace(string.Concat(parts), m => ProviderName(m.Groups[2].Value));
+        var words = SignedInWith().Replace(string.Concat(parts), m => ProviderName(m.Groups[2].Value));
+
+        // A widget's type is HomePort's own id, never something typed, so its title can replace it.
+        return widgetTitles is null ? words
+            : WidgetType().Replace(words, m => widgetTitles.TryGetValue(m.Groups[1].Value, out var title) ? title : m.Value);
     }
+
+    private static int? Level(string digits) =>
+        int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var level) ? level : null;
+
+    private static string ShortGroupName(int id, IReadOnlyDictionary<int, string> groupNames) =>
+        groupNames.TryGetValue(id, out var name) ? name : "a group that no longer exists";
 
     private static string GroupName(int id, IReadOnlyDictionary<int, string> groupNames) =>
         groupNames.TryGetValue(id, out var name) ? $"the {name} group"
@@ -272,6 +292,17 @@ internal static partial class AuditText
 
     [GeneratedRegex(@"\bgroup (to )?([0-9]+)\b")]
     private static partial Regex GroupLevel();
+
+    // An account moved from one group to another (UserForm, the users API).
+    [GeneratedRegex(@"\bgroup ([0-9]+) to ([0-9]+)\b")]
+    private static partial Regex GroupChange();
+
+    // Field names from the Organizr-compatible API.
+    [GeneratedRegex(@"\bgroup_id(_max)?(?:, group_id_max)?\b")]
+    private static partial Regex FieldName();
+
+    [GeneratedRegex(@"^Homepage widget '([a-z0-9-]+)'")]
+    private static partial Regex WidgetType();
 
     [GeneratedRegex(@"\bmethod=(\S+)")]
     private static partial Regex SignInMethod();

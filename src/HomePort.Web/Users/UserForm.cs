@@ -77,7 +77,7 @@ internal static class UserFormSave
 
         db.Users.Add(user);
         await db.SaveChangesAsync(cancellationToken);
-        AdminAudit.Add(db, caller, time, "user.create", AdminAudit.Describe("User", user.Id, user.Username, changed));
+        AdminAudit.Add(db, caller, time, "user.create", AdminAudit.Describe("User", user.Id, user.Username, changed) + AdminAudit.InGroup(user.GroupId));
         await db.SaveChangesAsync(cancellationToken);
         return null;
     }
@@ -141,8 +141,9 @@ internal static class UserFormSave
                 return groupError;
             }
 
+            var previousGroup = user.GroupId;
             user.GroupId = form.GroupId;
-            changed.Add("group");
+            changed.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"group {previousGroup} to {form.GroupId}"));
         }
 
         if ((form.Locked && !user.Locked) || (form.Disabled && !user.Disabled))
