@@ -221,9 +221,10 @@ internal sealed class IcalCalendar
 
     private static void AddTimes(List<CalendarEvent> results, int feed, IcalEvent e, IcalZones zones, Range range, List<IcalEvent> overrides, bool single, IcalBudget budget)
     {
+        // Instances and their nominal ends are resolved exactly: a long event can start years before the window.
         DateTimeOffset Instant(DateTime local) => e.Start.Kind == IcalTimeKind.Utc
             ? new DateTimeOffset(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), TimeSpan.Zero)
-            : zones.ToInstant(local, e.Start.TzId);
+            : zones.ToInstant(local, e.Start.TzId, exact: true);
 
         // The event's own start and end are resolved exactly, whatever their year: they give every instance its length.
         var begins = zones.ToInstant(e.Start, exact: true);
@@ -244,18 +245,23 @@ internal sealed class IcalCalendar
             : replaced.IsDate ? CalendarEvent.DateText(DateOnly.FromDateTime(replaced.Value))
             : CalendarEvent.InstantText(zones.ToInstant(replaced, exact: true));
 
-        // EXDATEs and replaced instances by moment; a date-only EXDATE removes that day's instance.
-        var skipMoments = e.ExDates.Where(t => !t.IsDate).Concat(overrides.Select(o => o.RecurrenceId!).Where(t => !t.IsDate))
-            .Select(t => zones.ToInstant(t)).ToHashSet();
+        // EXDATEs and replaced instances: those written on the event's own clock (the usual case) are matched by wall-clock
+        // time, so no conversion can tell them apart from their instance; the rest by moment, resolved exactly like the
+        // instances. A date-only EXDATE removes that day's instance.
+        bool SameClock(IcalTime time) => e.Start.Kind == IcalTimeKind.Local && time.Kind == IcalTimeKind.Local && time.TzId == e.Start.TzId;
+        var exceptions = e.ExDates.Where(t => !t.IsDate).Concat(overrides.Select(o => o.RecurrenceId!).Where(t => !t.IsDate)).ToList();
+        var skipClock = exceptions.Where(SameClock).Select(t => t.Value).ToHashSet();
+        var skipMoments = exceptions.Where(t => !SameClock(t)).Select(t => zones.ToInstant(t, exact: true)).ToHashSet();
         var skipDays = e.ExDates.Where(t => t.IsDate).Select(t => DateOnly.FromDateTime(t.Value)).ToHashSet();
         // An RDATE that repeats DTSTART or a rule's instance is the same instance, shown once.
         var emitted = new HashSet<DateTimeOffset>();
 
-        void Emit(DateTimeOffset at, DateTime local, Func<DateTime, DateTimeOffset> instant)
+        void Emit(DateTimeOffset at, DateTime local, Func<DateTime, DateTimeOffset> instant, bool sameClock)
         {
             var ends = EndOf(at, local, instant);
             var inside = at < range.To && (ends > at ? ends > range.From : at >= range.From);
-            if (inside && !skipMoments.Contains(at) && !skipDays.Contains(DateOnly.FromDateTime(local)) && results.Count < MaxOccurrences && emitted.Add(at))
+            if (inside && !(sameClock && skipClock.Contains(local)) && !skipMoments.Contains(at) && !skipDays.Contains(DateOnly.FromDateTime(local)) &&
+                results.Count < MaxOccurrences && emitted.Add(at))
             {
                 results.Add(Build(feed, e, CalendarEvent.InstantText(at), ends > at ? CalendarEvent.InstantText(ends) : null, allDay: false, identity));
             }
@@ -276,16 +282,16 @@ internal sealed class IcalCalendar
                 break;
             }
 
-            Emit(Instant(local), local, Instant);
+            Emit(Instant(local), local, Instant, sameClock: true);
         }
 
         if (!single)
         {
             foreach (var extra in e.RDates.Where(r => !r.IsDate))
             {
-                Emit(zones.ToInstant(extra), extra.Value, local => extra.Kind == IcalTimeKind.Utc
+                Emit(zones.ToInstant(extra, exact: true), extra.Value, local => extra.Kind == IcalTimeKind.Utc
                     ? new DateTimeOffset(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), TimeSpan.Zero)
-                    : zones.ToInstant(local, extra.TzId));
+                    : zones.ToInstant(local, extra.TzId, exact: true), SameClock(extra));
             }
         }
     }
