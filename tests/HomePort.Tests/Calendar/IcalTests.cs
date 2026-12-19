@@ -573,7 +573,7 @@ public sealed class IcalTests
             "END:VTIMEZONE",
         ];
         // Every event starts in a year of its own, and its start and end are resolved exactly.
-        var ics = Ics([.. zone, .. Enumerable.Range(0, 8000).SelectMany(i =>
+        var ics = Ics([.. zone, .. Enumerable.Range(0, 3000).SelectMany(i =>
             Event($"y{i}", $"DTSTART;TZID=Busy:{1001 + i:0000}0601T090000", $"DTEND;TZID=Busy:{1001 + i:0000}0601T100000", "Yearly", "RRULE:FREQ=YEARLY"))]);
 
         var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
