@@ -150,6 +150,29 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task User_attributes_check_every_changed_source_first_and_save_them_together()
+    {
+        static UserAttributesPage.SourceMapping Source(string key, string title, bool directory, string displayName) =>
+            new(key, title, directory, CanUseGraph: false, new HomePort.Web.Users.Identity.IdentityMapping { DisplayName = displayName });
+
+        // A later card with a problem stops the whole save before anything is written or reloaded.
+        var problem = UserAttributesPage.Problem([Source("keycloak", "Keycloak", false, "name"), Source("ldap", "Directory (LDAP)", true, "userPassword")]);
+        Assert.StartsWith("Directory (LDAP): 'userPassword' can't be used", problem, StringComparison.Ordinal);
+
+        List<UserAttributesPage.SourceMapping> changed = [Source("keycloak", "Keycloak", false, "nickname"), Source("authentik", "Authentik", false, "given_name")];
+        Assert.Null(UserAttributesPage.Problem(changed));
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var error = await HomePort.Web.Admin.AdminWrite.RunAsync(db, () => UserAttributesPage.SaveAsync(
+            scope.ServiceProvider, new CurrentUser(null, "api", GroupLevels.Admin, null), TimeProvider.System, changed), Ct);
+
+        Assert.Null(error);
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        Assert.Equal("nickname", (await store.GetAsync<HomePort.Web.Auth.Oidc.OidcProviderSettings>("oidc.keycloak", Ct)).Attributes.DisplayName);
+        Assert.Equal("given_name", (await store.GetAsync<HomePort.Web.Auth.Oidc.OidcProviderSettings>("oidc.authentik", Ct)).Attributes.DisplayName);
+    }
+
+    [Fact]
     public void Every_saved_text_and_number_field_on_the_sign_in_page_updates_as_you_type()
     {
         // Deferred binding would only update the form on blur, so closing the tab while typing would skip the warning.

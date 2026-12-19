@@ -141,16 +141,38 @@
 
     private bool Dirty => _cards?.Any(card => _savedCards.GetValueOrDefault(card.Key) != MappingOf(card)) == true;
 
+    // Every changed card is checked first and all of them are saved in one change: a problem in any card saves nothing,
+    // and only a save of them all reloads the cards, so no card's edits are lost to a reload halfway.
     private async Task SaveAllAsync()
     {
-        foreach (var card in _cards!.Where(card => _savedCards.GetValueOrDefault(card.Key) != MappingOf(card)).ToList())
+        var changed = _cards!
+            .Where(card => _savedCards.GetValueOrDefault(card.Key) != MappingOf(card))
+            .Select(card => new SourceMapping(card.Key, card.Title, card.IsDirectory, card.Defaults.CanUseGraph, card.ToMapping()))
+            .ToList();
+        if (Problem(changed) is { } problem)
         {
-            if (!await SaveAsync(card))
-            {
-                return;
-            }
+            Snackbar.Add(problem, Severity.Error);
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync((services, caller) => SaveAsync(services, caller, Time, changed), "User attributes saved");
+        }
+        finally
+        {
+            _busy = false;
         }
     }
+
+    /// <summary>One source's mapping as the page saves it.</summary>
+    internal sealed record SourceMapping(string Key, string Title, bool IsDirectory, bool CanUseGraph, IdentityMapping Mapping);
+
+    /// <summary>The first problem among <paramref name="changed"/>, named after its source, or null (each mapping is normalised).</summary>
+    internal static string? Problem(IEnumerable<SourceMapping> changed) =>
+        changed.Select(source => source.Mapping.Normalize(source.IsDirectory) is { } problem ? $"{source.Title}: {problem}" : null)
+            .FirstOrDefault(problem => problem is not null);
 
     private static readonly AdminError OnlyAdmins = new(StatusCodes.Status403Forbidden, "Only admins can change user attributes.");
 
@@ -190,54 +212,42 @@
         _ => "Several names: the first with a value wins",
     };
 
-    private async Task<bool> SaveAsync(Card card)
+    /// <summary>Saves the checked mappings (<see cref="Problem"/>) together; Admins only.</summary>
+    internal static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser caller, TimeProvider time, IReadOnlyList<SourceMapping> changed)
     {
-        var mapping = card.ToMapping();
-        if (mapping.Normalize(card.IsDirectory) is { } problem)
+        if (caller.GroupId != GroupLevels.Admin)
         {
-            Snackbar.Add($"{card.Title}: {problem}", Severity.Error);
-            return false;
+            return OnlyAdmins;
         }
 
-        _busy = true;
-        try
+        var store = services.GetRequiredService<SettingsStore>();
+        var db = services.GetRequiredService<HomePortDb>();
+        foreach (var source in changed)
         {
-            return await ChangeInScopeAsync(async (services, caller) =>
+            var mapping = source.Mapping;
+            IdentityMapping before;
+            if (source.IsDirectory)
             {
-                if (caller.GroupId != GroupLevels.Admin)
-                {
-                    return OnlyAdmins;
-                }
+                var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section);
+                before = ldap.Attributes;
+                ldap.Attributes = mapping;
+                await store.SaveAsync(LdapSettings.Section, ldap);
+            }
+            else
+            {
+                var section = OidcProviderSettings.SectionFor(source.Key);
+                var provider = await store.GetAsync<OidcProviderSettings>(section);
+                before = provider.Attributes;
+                mapping.GraphOtherMails &= source.CanUseGraph;
+                provider.Attributes = mapping;
+                await store.SaveAsync(section, provider);
+            }
 
-                var store = services.GetRequiredService<SettingsStore>();
-                IdentityMapping before;
-                if (card.IsDirectory)
-                {
-                    var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section);
-                    before = ldap.Attributes;
-                    ldap.Attributes = mapping;
-                    await store.SaveAsync(LdapSettings.Section, ldap);
-                }
-                else
-                {
-                    var section = OidcProviderSettings.SectionFor(card.Key);
-                    var provider = await store.GetAsync<OidcProviderSettings>(section);
-                    before = provider.Attributes;
-                    mapping.GraphOtherMails &= card.Defaults.CanUseGraph;
-                    provider.Attributes = mapping;
-                    await store.SaveAsync(section, provider);
-                }
+            AdminAudit.Add(db, caller, time, "signin.attributes", $"{source.Title}: {Describe(before, mapping)}");
+        }
 
-                var db = services.GetRequiredService<HomePortDb>();
-                AdminAudit.Add(db, caller, Time, "signin.attributes", $"{card.Title}: {Describe(before, mapping)}");
-                await db.SaveChangesAsync();
-                return null;
-            }, "User attributes saved") is null;
-        }
-        finally
-        {
-            _busy = false;
-        }
+        await db.SaveChangesAsync();
+        return null;
     }
 
     // Names what changed, never a value read from anyone's entry.
