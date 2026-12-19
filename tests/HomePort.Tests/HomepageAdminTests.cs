@@ -4,6 +4,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 using Microsoft.EntityFrameworkCore;
@@ -39,25 +40,53 @@ public sealed class HomepageAdminTests : IDisposable
     }
 
     [Fact]
-    public async Task Switched_on_widgets_say_whether_they_still_need_setup_and_the_rest_are_offered_to_add()
+    public async Task Switched_on_widgets_say_whether_they_still_need_setup_and_the_gallery_offers_the_rest()
     {
         await _factory.UpdateAsync(async db =>
         {
             db.HomepageItems.Add(new HomepageItem { Type = "test-art", Enabled = true, Order = 1 });
             db.HomepageItems.Add(new HomepageItem { Type = "welcome", Enabled = true, Order = 2 });
+            db.HomepageItems.Add(new HomepageItem { Type = "pihole", Enabled = true, Order = 3 });
             await db.SaveChangesAsync();
+            await new SettingsStore(db, TimeProvider.System).SaveAsync("homepage.pihole",
+                new Dictionary<string, System.Text.Json.Nodes.JsonNode?> { ["url"] = "http://pi.hole.test" }, Cancel);
         });
+        _factory.Services.GetRequiredService<WidgetHealth>().Failed("pihole");
         using var coAdmin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("hp-status", GroupLevels.CoAdmin));
 
         using var response = await coAdmin.GetAsync(new Uri("/admin/homepage", UriKind.Relative), Cancel);
         var html = await response.Content.ReadAsStringAsync(Cancel);
 
-        // test-art has no URL yet; Welcome needs nothing.
-        var shown = html[..html.IndexOf("Add widget", StringComparison.Ordinal)];
-        Assert.Matches("Test art</div>\\s*<span class=\"hp-admin-state hp-admin-state-setup\">Needs setup", shown);
-        Assert.Matches("Welcome</div>\\s*<span class=\"hp-admin-state hp-admin-state-on\">On", shown);
-        Assert.Contains("aria-label=\"Add Plex\"", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("aria-label=\"Add Welcome\"", html, StringComparison.Ordinal);
+        // test-art has no URL yet; Welcome needs nothing; Pi-hole's latest load failed. One word and colour each.
+        var shown = html[..html.IndexOf("Widget gallery", StringComparison.Ordinal)];
+        Assert.Matches("Test art</div>\\s*<span class=\"hp-status hp-status-setup\"[^>]*>Needs setup", shown);
+        Assert.Matches("Welcome</div>\\s*<span class=\"hp-status hp-status-ok\"[^>]*>OK", shown);
+        Assert.Matches("Pi-hole</div>\\s*<span class=\"hp-status hp-status-problem\"[^>]*>Problem", shown);
+
+        // The gallery: a search box and category chips, then a tile per widget. Off ones offer Add and no settings
+        // yet; ones on the homepage show their status and Settings. Each tile has the widget's logo.
+        var gallery = html[html.IndexOf("Widget gallery", StringComparison.Ordinal)..];
+        Assert.Contains("aria-label=\"Search widgets\"", gallery, StringComparison.Ordinal);
+        Assert.All(WidgetCategories.All, category => Assert.Contains($">{category}<", gallery, StringComparison.Ordinal));
+        var plex = Tile(gallery, "Plex");
+        Assert.Contains("aria-label=\"Add Plex\"", plex, StringComparison.Ordinal);
+        Assert.DoesNotContain("Plex settings", plex, StringComparison.Ordinal);
+        Assert.Contains("dashboard-icons/svg/plex.svg", plex, StringComparison.Ordinal);
+        var pihole = Tile(gallery, "Pi-hole");
+        Assert.DoesNotContain("aria-label=\"Add Pi-hole\"", pihole, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Pi-hole settings\"", pihole, StringComparison.Ordinal);
+        Assert.Contains("dashboard-icons/svg/pi-hole.svg", pihole, StringComparison.Ordinal);
+        Assert.DoesNotContain("aria-label=\"Add Welcome\"", gallery, StringComparison.Ordinal);
+    }
+
+    // A gallery tile, from its <li> to the next.
+    private static string Tile(string gallery, string title)
+    {
+        var name = gallery.IndexOf($"<div class=\"hp-gallery-name\">{title}</div>", StringComparison.Ordinal);
+        Assert.True(name >= 0, $"No {title} tile");
+        var start = gallery.LastIndexOf("<li class=\"hp-gallery-tile\"", name, StringComparison.Ordinal);
+        var end = gallery.IndexOf("</li>", name, StringComparison.Ordinal);
+        return gallery[start..end];
     }
 
     [Fact]

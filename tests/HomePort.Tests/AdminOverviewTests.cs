@@ -121,6 +121,33 @@ public sealed class AdminOverviewTests : IDisposable
         Assert.Equal(expected, ActivityText.Describe(action, user));
 
     [Fact]
+    public void Activity_folds_a_persons_sign_ins_per_day_leaves_out_checks_and_keeps_changes_and_failures()
+    {
+        var now = new DateTime(2026, 12, 18, 18, 0, 0, DateTimeKind.Utc);
+        var entries = new List<AuditEntry>
+        {
+            new() { Id = 20, Time = now.AddMinutes(-1), Action = "signin.ok", Username = "bob", Detail = "method=local ip=::1" },
+            new() { Id = 19, Time = now.AddMinutes(-2), Action = "tab.framecheck", Username = "bob", Detail = "host app.example.test:443" },
+            new() { Id = 18, Time = now.AddMinutes(-3), Action = "tab.create", Username = "bob", Detail = "Tab 4 'Sonarr'" },
+            new() { Id = 17, Time = now.AddMinutes(-4), Action = "signin.failed", Detail = "ip=192.0.2.7" },
+        };
+        for (var i = 0; i < 8; i++)
+        {
+            entries.Add(new AuditEntry { Id = 10 - i, Time = now.AddHours(-1 - i), Action = "signin.ok", Username = "bob", Detail = "method=local ip=::1" });
+        }
+
+        entries.Add(new AuditEntry { Id = 1, Time = now.AddDays(-1), Action = "signin.ok", Username = "bob", Detail = "method=local ip=192.0.2.8" });
+
+        var lines = AdminOverview.ActivityLines(entries, new Dictionary<int, string>(), now);
+
+        Assert.Equal(["bob signed in 9 times today", "bob added a tab", "Someone failed to sign in", "bob signed in"], lines.Select(line => line.Text));
+        Assert.Equal("Password · this computer", lines[0].Detail);
+        Assert.Equal(now.AddMinutes(-1), lines[0].Time);
+        Assert.True(lines[2].Failed);
+        Assert.Equal("Password · from 192.0.2.8", lines[3].Detail);
+    }
+
+    [Fact]
     public void A_widget_is_failing_until_it_loads_again()
     {
         var clock = new ManualClock(DateTimeOffset.UtcNow);
