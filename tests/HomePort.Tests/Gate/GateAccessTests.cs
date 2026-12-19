@@ -1,10 +1,13 @@
 using System.Net;
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
+using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Gate;
@@ -310,5 +313,157 @@ public sealed class GatePathRuleTests
         Assert.NotNull(GatePathRules.Parse([new() { Prefix = "/admin", Access = GatePathAccess.SignIn, MinGroupId = GroupLevels.Guest }]).Error);
         Assert.NotNull(GatePathRules.Parse([new() { Prefix = "/admin", Access = (GatePathAccess)9 }]).Error);
         Assert.NotNull(GatePathRules.Parse(Enumerable.Range(0, GatePathRules.MaxRules + 1).Select(i => new GatePathRule { Prefix = $"/p{i}" })).Error);
+    }
+}
+
+public sealed class GateImportTests
+{
+    private const string Example = """
+        {
+          // Translated by hand from an nginx gate.
+          "format": "homeport-gate/1",
+          "lanNetworks": ["192.168.0.0/24"],
+          "apps": [
+            { "host": "sonarr.example.com", "upstream": "http://192.168.0.20:8989", "group": 4, "mode": "lan" },
+            { "host": "flaresolverr.example.com", "upstream": "http://192.168.0.20:8191", "mode": "lan-only" },
+            {
+              "host": "vault.example.com", "upstream": "http://192.168.0.21:80", "group": "User", "mode": "lan",
+              "allowUsers": ["import-friend"], "allowGroups": ["Power User"],
+              "paths": [
+                { "prefix": "/admin", "access": "sign-in", "group": 0 },
+                { "prefix": "/api", "access": "public" },
+              ],
+            },
+          ],
+        }
+        """;
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task The_admin_form_saves_lan_only_apps_and_path_rules_and_audits_them()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com")] };
+        var admin = await factory.AddUserAsync("rules-admin", GroupLevels.Admin);
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
+        var options = factory.Services.GetRequiredService<HomePortOptions>();
+        GateAppForm Form(Action<GateAppForm>? change = null)
+        {
+            var form = new GateAppForm { Host = "vault.example.com", BackendUrl = "http://192.168.1.10:80" };
+            change?.Invoke(form);
+            return form;
+        }
+
+        Task<AdminError?> Save(GateAppForm form) => RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form));
+
+        foreach (var invalid in new Action<GateAppForm>[]
+                 {
+                     f => f.Mode = GateMode.LanOnly,
+                     f => f.PathRules = [new() { Prefix = "/api", Access = GatePathAccess.LanOnly }],
+                     f => f.PathRules = [new() { Prefix = "/a%2fb", Access = GatePathAccess.Public }],
+                     f => f.PathRules = [new() { Prefix = "/admin", Access = GatePathAccess.SignIn, MinGroupId = GroupLevels.Guest }],
+                     f => f.Mode = (GateMode)42,
+                 })
+        {
+            Assert.Equal(StatusCodes.Status422UnprocessableEntity, (await Save(Form(invalid)))?.Status);
+        }
+
+        Assert.Null(await Save(Form(f => f.PathRules = [new() { Prefix = "/admin/", Access = GatePathAccess.SignIn, MinGroupId = GroupLevels.Admin }])));
+        var saved = await QueryAsync(factory, db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Host == "vault.example.com", Cancel));
+        Assert.Equal("/admin", Assert.Single(saved.PathRules).Prefix);
+        Assert.Equal(GroupLevels.Admin, saved.PathRules[0].MinGroupId);
+
+        Assert.Null(await Save(Form(f => (f.Id, f.Mode, f.LanCidrs, f.PathRules) = (saved.Id, GateMode.LanOnly, "10.0.0.0/8", [new() { Prefix = "/admin", Access = GatePathAccess.SignIn }]))));
+        var edited = GateAdmin.ToForm(await QueryAsync(factory, db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Id == saved.Id, Cancel)), new HashSet<int>(), new HashSet<int>());
+        Assert.Null(await Save(edited));
+        var audit = await QueryAsync(factory, db => db.AuditLog.AsNoTracking().Where(a => a.Action.StartsWith("gate.app")).OrderBy(a => a.Id).Select(a => a.Detail).ToListAsync(Cancel));
+
+        Assert.Equal(GateMode.LanOnly, edited.Mode);
+        Assert.Null(Assert.Single(edited.PathRules).MinGroupId);
+        Assert.Contains("Mode (Gate -> LanOnly)", audit[1], StringComparison.Ordinal);
+        Assert.Contains("PathRules", audit[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("PathRules", audit[2], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_import_previews_without_changing_anything_then_adds_and_updates_apps_for_admins_only()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com")] };
+        var admin = await factory.AddUserAsync("import-admin", GroupLevels.Admin);
+        var friend = await factory.AddUserAsync("import-friend", GroupLevels.Guest);
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
+        var options = factory.Services.GetRequiredService<HomePortOptions>();
+        await factory.UpdateAsync(async db =>
+        {
+            db.GatedApps.Add(new GatedApp { Host = "sonarr.example.com", BackendUrl = "http://192.168.0.9:8989/", Framing = GateFraming.OnlyHomePort, MinGroupId = 0 });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var preview = await QueryAsync(factory, db => GateImport.PreviewAsync(db, caller, TimeProvider.System, options, Example));
+        Assert.Empty(preview.Errors);
+        Assert.Equal(["Update", "Add", "Add"], preview.Changes.Select(c => c.Action));
+        Assert.Contains("BackendUrl", preview.Changes[0].Details, StringComparison.Ordinal);
+        Assert.NotNull(preview.LanChange);
+        Assert.Equal(1, await QueryAsync(factory, db => db.GatedApps.CountAsync(Cancel)));
+        Assert.Empty((await QueryAsync(factory, db => new SettingsStore(db, TimeProvider.System).GetAsync<GateSettings>(GateSettings.Section, Cancel))).LanNetworks);
+
+        Assert.Equal(AdminError.NotAuthorized, await RunAsync(factory, async db => (await GateImport.ImportAsync(db, caller with { GroupId = GroupLevels.CoAdmin }, TimeProvider.System, options, Example)).Error));
+        Assert.Null(await RunAsync(factory, async db => (await GateImport.ImportAsync(db, caller, TimeProvider.System, options, Example)).Error));
+
+        var apps = await QueryAsync(factory, db => db.GatedApps.AsNoTracking().OrderBy(a => a.Host).ToListAsync(Cancel));
+        var vault = apps.Single(a => a.Host == "vault.example.com");
+        var sonarr = apps.Single(a => a.Host == "sonarr.example.com");
+        Assert.Equal(GateMode.LanOnly, apps.Single(a => a.Host == "flaresolverr.example.com").Mode);
+        Assert.Equal(GroupLevels.Admin, apps.Single(a => a.Host == "flaresolverr.example.com").MinGroupId);
+        Assert.Equal((GateMode.Lan, GroupLevels.User), (vault.Mode, vault.MinGroupId));
+        Assert.Equal([friend.Id], vault.AllowedUserIds);
+        Assert.Equal([GroupLevels.PowerUser], vault.AllowedGroupIds);
+        Assert.Equal([("/admin", GatePathAccess.SignIn, (int?)0), ("/api", GatePathAccess.Public, null)], vault.PathRules.Select(r => (r.Prefix, r.Access, r.MinGroupId)));
+        Assert.Equal(("http://192.168.0.20:8989/", GroupLevels.User, GateFraming.OnlyHomePort), (sonarr.BackendUrl, sonarr.MinGroupId, sonarr.Framing));
+        Assert.Equal(["192.168.0.0/24"], (await QueryAsync(factory, db => new SettingsStore(db, TimeProvider.System).GetAsync<GateSettings>(GateSettings.Section, Cancel))).LanNetworks);
+        var audit = await QueryAsync(factory, db => db.AuditLog.AsNoTracking().Where(a => a.Action.StartsWith("gate.")).OrderBy(a => a.Id).Select(a => a.Action).ToListAsync(Cancel));
+        Assert.Equal(["gate.app.update", "gate.app.create", "gate.app.create", "gate.import"], audit);
+
+        var again = await QueryAsync(factory, db => GateImport.PreviewAsync(db, caller, TimeProvider.System, options, Example));
+        Assert.All(again.Changes, change => Assert.Equal("No change", change.Action));
+        Assert.Null(again.LanChange);
+    }
+
+    [Theory]
+    [InlineData("""{ "apps": [] }""")]
+    [InlineData("""{ "format": "homeport-gate/1", "apps": [{ "host": "x.example.com", "upsteam": "http://192.168.0.2/" }] }""")]
+    [InlineData("""{ "format": "homeport-gate/1", "apps": [{ "host": "x.example.com" }] }""")]
+    [InlineData("""{ "format": "homeport-gate/1", "apps": [{ "host": "x.example.com", "upstream": "http://192.168.0.2/", "allowUsers": ["nobody-here"] }] }""")]
+    [InlineData("""{ "format": "homeport-gate/1", "apps": [{ "host": "x.example.com", "upstream": "http://192.168.0.2/", "mode": "open" }] }""")]
+    [InlineData("""{ "format": "homeport-gate/1", "apps": [{ "host": "x.example.com", "upstream": "http://192.168.0.2/", "paths": [{ "prefix": "/%2fadmin", "access": "public" }] }] }""")]
+    [InlineData("""{ "format": "homeport-gate/1", "apps": [{ "host": "x.example.com", "upstream": "http://192.168.0.2/", "paths": [{ "prefix": "/api", "access": "public", "group": 0 }] }] }""")]
+    [InlineData("""{ "format": "homeport-gate/1", "apps": [{ "host": "x.example.com", "upstream": "http://192.168.0.2/", "mode": "lan-only" }] }""")]
+    [InlineData("""{ "format": "homeport-gate/1", "apps": [{ "host": "x.example.com", "upstream": "http://192.168.0.2/" }, { "host": "X.example.com.", "upstream": "http://192.168.0.3/" }] }""")]
+    [InlineData("""{ "format": "homeport-gate/1", "lanNetworks": ["0.0.0.0/0"], "apps": [{ "host": "x.example.com", "upstream": "http://192.168.0.2/" }] }""")]
+    public async Task A_file_with_any_problem_imports_nothing(string text)
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com")] };
+        var admin = await factory.AddUserAsync("import-bad", GroupLevels.Admin);
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
+        var options = factory.Services.GetRequiredService<HomePortOptions>();
+
+        var error = await RunAsync(factory, async db => (await GateImport.ImportAsync(db, caller, TimeProvider.System, options, text)).Error);
+
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, error?.Status);
+        Assert.Equal(0, await QueryAsync(factory, db => db.GatedApps.CountAsync(Cancel)));
+        Assert.False(await QueryAsync(factory, db => db.AuditLog.AnyAsync(a => a.Action.StartsWith("gate."), Cancel)));
+    }
+
+    private static async Task<AdminError?> RunAsync(HomePortFactory factory, Func<HomePortDb, Task<AdminError?>> change)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        return await AdminWrite.RunAsync(db, () => change(db), Cancel);
+    }
+
+    private static async Task<T> QueryAsync<T>(HomePortFactory factory, Func<HomePortDb, Task<T>> query)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        return await query(scope.ServiceProvider.GetRequiredService<HomePortDb>());
     }
 }

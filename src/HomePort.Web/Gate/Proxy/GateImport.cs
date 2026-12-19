@@ -1,0 +1,365 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using HomePort.Web.Hosting;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Gate.Proxy;
+
+/// <summary>One app of an import file (docs/gate.md "Importing gate rules"). A field left out keeps the app's current value.</summary>
+internal sealed class GateImportApp
+{
+    public string? Host { get; set; }
+    public string? Upstream { get; set; }
+    public string? Mode { get; set; }
+    public JsonElement? Group { get; set; }
+    public List<string>? AllowUsers { get; set; }
+    public List<JsonElement>? AllowGroups { get; set; }
+    public List<string>? LanNetworks { get; set; }
+    public List<string>? SignInPaths { get; set; }
+    public List<GateImportPath>? Paths { get; set; }
+    public bool? AcceptAnyCertificate { get; set; }
+    public bool? AllowLocalBackend { get; set; }
+    public bool? PreserveHost { get; set; }
+    public bool? Enabled { get; set; }
+}
+
+internal sealed class GateImportPath
+{
+    public string? Prefix { get; set; }
+    public string? Access { get; set; }
+    public JsonElement? Group { get; set; }
+}
+
+internal sealed class GateImportFile
+{
+    public string? Format { get; set; }
+    public List<string>? LanNetworks { get; set; }
+    public List<GateImportApp>? Apps { get; set; }
+}
+
+/// <summary>What an import does (or did) to one app: <c>Add</c>, <c>Update</c> or <c>No change</c>.</summary>
+public sealed record GateImportChange(string Host, string Action, string Details);
+
+/// <summary>The outcome of an import, previewed or applied. Nothing is applied while <see cref="Errors"/> has any.</summary>
+public sealed record GateImportPlan(IReadOnlyList<GateImportChange> Changes, string? LanChange, IReadOnlyList<string> Errors);
+
+/// <summary>
+/// Imports gate rules from a small JSON format (docs/gate.md "Importing gate rules"): apps by host, upstream, group, allow
+/// lists by name, mode (LAN-only included) and path rules. Apps already gated are updated, others added, none removed.
+/// Every app goes through the same checks as the admin form. Admin only; audited.
+/// </summary>
+internal static class GateImport
+{
+    public const string Format = "homeport-gate/1";
+    public const int MaxLength = 1_000_000;
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        MaxDepth = 16,
+    };
+
+    /// <summary>
+    /// What importing <paramref name="text"/> would do, worked out by importing it inside a transaction that is always
+    /// rolled back, so the preview runs exactly the checks the real import does.
+    /// </summary>
+    public static async Task<GateImportPlan> PreviewAsync(HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, string? text)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        try
+        {
+            return (await ImportAsync(db, caller, time, options, text)).Plan;
+        }
+        finally
+        {
+            await transaction.RollbackAsync();
+            db.ChangeTracker.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Imports <paramref name="text"/>. Run it in one transaction (<see cref="AdminWrite"/>): on any error the caller rolls
+    /// everything back. Returns the plan and, when nothing may be applied, the error.
+    /// </summary>
+    public static async Task<(GateImportPlan Plan, AdminError? Error)> ImportAsync(HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, string? text)
+    {
+        if (caller.GroupId != GroupLevels.Admin)
+        {
+            return (new GateImportPlan([], null, ["Only an Admin can import gate rules."]), AdminError.NotAuthorized);
+        }
+
+        var (file, readError) = Read(text);
+        if (file is null)
+        {
+            return Failed([], null, [readError!]);
+        }
+
+        var errors = new List<string>();
+        var changes = new List<GateImportChange>();
+        var settings = new SettingsStore(db, time);
+        string? lanChange = null;
+        if (file.LanNetworks is { } lanList)
+        {
+            var lan = lanList.Select(n => n.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+            if (GateRules.ParseNetworks(lan).Invalid is { } bad)
+            {
+                errors.Add($"lanNetworks: not a LAN network: {bad}");
+            }
+            else
+            {
+                var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
+                if (!gate.LanNetworks.SequenceEqual(lan, StringComparer.Ordinal))
+                {
+                    gate.LanNetworks = lan;
+                    await settings.SaveAsync(GateSettings.Section, gate);
+                    lanChange = $"The gate's LAN networks become {(lan.Count == 0 ? "none" : string.Join(", ", lan))}.";
+                }
+            }
+        }
+
+        var users = await db.Users.AsNoTracking().Select(u => new { u.Id, u.Username }).ToListAsync();
+        var groups = await db.Groups.AsNoTracking().Select(g => new { g.Id, g.Name }).ToListAsync();
+        var userIds = users.Select(u => u.Id).ToHashSet();
+        var groupIds = groups.Select(g => g.Id).ToHashSet();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (item, index) in (file.Apps ?? []).Select((item, index) => (item, index)))
+        {
+            var label = string.IsNullOrWhiteSpace(item.Host) ? $"apps[{index}]" : item.Host.Trim();
+            var problems = new List<string>();
+            var host = GateRules.NormalizeAppHost(item.Host);
+            if (host is null)
+            {
+                errors.Add($"{label}: the host must be a host name like sonarr.example.com.");
+                continue;
+            }
+
+            if (!seen.Add(host))
+            {
+                errors.Add($"{label}: listed more than once.");
+                continue;
+            }
+
+            var existing = await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Host == host);
+            var form = existing is null
+                ? new GateAppForm { Host = host, MinGroupId = GroupLevels.Admin }
+                : GateAdmin.ToForm(existing, userIds, groupIds);
+            if (existing is null && string.IsNullOrWhiteSpace(item.Upstream))
+            {
+                problems.Add("a new app needs an upstream, such as http://192.168.1.10:8989.");
+            }
+
+            form.BackendUrl = item.Upstream ?? form.BackendUrl;
+            form.AllowLocalBackend = item.AllowLocalBackend ?? form.AllowLocalBackend;
+            form.AcceptAnyCertificate = item.AcceptAnyCertificate ?? form.AcceptAnyCertificate;
+            form.PreserveHost = item.PreserveHost ?? form.PreserveHost;
+            form.Enabled = item.Enabled ?? form.Enabled;
+            if (item.Mode is not null)
+            {
+                if (ParseMode(item.Mode) is { } mode)
+                {
+                    form.Mode = mode;
+                }
+                else
+                {
+                    problems.Add($"mode \"{item.Mode}\" isn't gate, lan, lan-only or paths.");
+                }
+            }
+
+            if (item.Group is { } group)
+            {
+                if (GroupId(group, groups.Select(g => (g.Id, g.Name))) is { } id)
+                {
+                    form.MinGroupId = id;
+                }
+                else
+                {
+                    problems.Add($"group {group.GetRawText()} isn't a group number or name.");
+                }
+            }
+
+            if (item.AllowUsers is { } names)
+            {
+                var ids = new List<int>();
+                foreach (var name in names)
+                {
+                    if (users.FirstOrDefault(u => string.Equals(u.Username, name?.Trim(), StringComparison.OrdinalIgnoreCase)) is { } user)
+                    {
+                        ids.Add(user.Id);
+                    }
+                    else
+                    {
+                        problems.Add($"there is no user \"{name}\".");
+                    }
+                }
+
+                form.AllowedUserIds = ids;
+            }
+
+            if (item.AllowGroups is { } allowGroups)
+            {
+                var ids = new List<int>();
+                foreach (var entry in allowGroups)
+                {
+                    if (GroupId(entry, groups.Select(g => (g.Id, g.Name))) is { } id && groupIds.Contains(id))
+                    {
+                        ids.Add(id);
+                    }
+                    else
+                    {
+                        problems.Add($"there is no group {entry.GetRawText()}.");
+                    }
+                }
+
+                form.AllowedGroupIds = ids;
+            }
+
+            form.LanCidrs = item.LanNetworks is { } networks ? string.Join(", ", networks) : form.LanCidrs;
+            form.PathPrefixes = item.SignInPaths is { } prefixes ? string.Join(", ", prefixes) : form.PathPrefixes;
+            if (item.Paths is { } paths)
+            {
+                form.PathRules = [];
+                foreach (var path in paths)
+                {
+                    var access = ParseAccess(path.Access);
+                    int? ruleGroup = null;
+                    if (access is null)
+                    {
+                        problems.Add($"path {path.Prefix}: access \"{path.Access}\" isn't public, sign-in, lan-only or app.");
+                    }
+
+                    if (path.Group is { } value && access == GatePathAccess.SignIn)
+                    {
+                        ruleGroup = GroupId(value, groups.Select(g => (g.Id, g.Name)));
+                        if (ruleGroup is null)
+                        {
+                            problems.Add($"path {path.Prefix}: group {value.GetRawText()} isn't a group number or name.");
+                        }
+                    }
+                    else if (path.Group is not null)
+                    {
+                        problems.Add($"path {path.Prefix}: only sign-in paths take a group.");
+                    }
+
+                    form.PathRules.Add(new GatePathRule { Prefix = path.Prefix ?? string.Empty, Access = access ?? GatePathAccess.App, MinGroupId = ruleGroup });
+                }
+            }
+
+            if (problems.Count > 0)
+            {
+                errors.AddRange(problems.Select(problem => $"{host}: {problem}"));
+                continue;
+            }
+
+            var (app, changed, error) = await GateAdmin.StageAppAsync(db, time, options, form);
+            if (error is not null)
+            {
+                errors.Add($"{host}: {error.Message}");
+                continue;
+            }
+
+            if (changed is { Count: 0 })
+            {
+                changes.Add(new GateImportChange(host, "No change", string.Empty));
+                continue;
+            }
+
+            await db.SaveChangesAsync();
+            AdminAudit.Add(db, caller, time, changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
+            changes.Add(changed is null
+                ? new GateImportChange(host, "Add", Summary(app))
+                : new GateImportChange(host, "Update", string.Join(", ", changed)));
+        }
+
+        if (errors.Count > 0)
+        {
+            return Failed(changes, lanChange, errors);
+        }
+
+        var added = changes.Count(c => c.Action == "Add");
+        var updated = changes.Count(c => c.Action == "Update");
+        AdminAudit.Add(db, caller, time, "gate.import", string.Create(CultureInfo.InvariantCulture,
+            $"Imported gate rules: {added} added, {updated} updated, {changes.Count - added - updated} unchanged{(lanChange is null ? string.Empty : ", LAN networks replaced")}"));
+        await db.SaveChangesAsync();
+        return (new GateImportPlan(changes, lanChange, []), null);
+    }
+
+    /// <summary>The file, or why it can't be read.</summary>
+    internal static (GateImportFile? File, string? Error) Read(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return (null, "Paste or upload a gate rules file first.");
+        }
+
+        if (text.Length > MaxLength)
+        {
+            return (null, "The file is larger than 1 MB.");
+        }
+
+        GateImportFile? file;
+        try
+        {
+            file = JsonSerializer.Deserialize<GateImportFile>(text, Json);
+        }
+        catch (JsonException e)
+        {
+            return (null, $"That isn't a gate rules file: {e.Message}");
+        }
+
+        if (file?.Format != Format)
+        {
+            return (null, $"The file must say \"format\": \"{Format}\".");
+        }
+
+        if ((file.Apps?.Count ?? 0) > GateRules.MaxApps)
+        {
+            return (null, $"The file lists more than {GateRules.MaxApps} apps.");
+        }
+
+        return (file, null);
+    }
+
+    internal static GateMode? ParseMode(string? text) => text?.Trim().ToLowerInvariant() switch
+    {
+        "gate" => GateMode.Gate,
+        "lan" => GateMode.Lan,
+        "lan-only" => GateMode.LanOnly,
+        "paths" => GateMode.Paths,
+        _ => null,
+    };
+
+    internal static GatePathAccess? ParseAccess(string? text) => text?.Trim().ToLowerInvariant() switch
+    {
+        "public" => GatePathAccess.Public,
+        "sign-in" => GatePathAccess.SignIn,
+        "lan-only" => GatePathAccess.LanOnly,
+        "app" => GatePathAccess.App,
+        _ => null,
+    };
+
+    /// <summary>A group as a number (0 to 998), a group's name (ignoring case), or <c>"anyone signed in"</c> (998).</summary>
+    private static int? GroupId(JsonElement value, IEnumerable<(int Id, string Name)> groups) => value.ValueKind switch
+    {
+        JsonValueKind.Number when value.TryGetInt32(out var number) => number,
+        JsonValueKind.String when value.GetString()!.Trim().Equals("anyone signed in", StringComparison.OrdinalIgnoreCase) => GroupLevels.AnySignedIn,
+        JsonValueKind.String => groups.Where(g => string.Equals(g.Name, value.GetString()!.Trim(), StringComparison.OrdinalIgnoreCase)).Select(g => (int?)g.Id).FirstOrDefault(),
+        _ => null,
+    };
+
+    private static string Summary(GatedApp app) => string.Create(CultureInfo.InvariantCulture,
+        $"{ModeName(app.Mode)}, group {app.MinGroupId}{(app.PathRules.Count > 0 ? $", {app.PathRules.Count} path rule(s)" : string.Empty)}, upstream {app.BackendUrl}");
+
+    /// <summary>The mode as the admin page and the import file write it.</summary>
+    public static string ModeName(GateMode mode) => mode == GateMode.LanOnly ? "lan-only" : mode.ToString().ToLowerInvariant();
+
+    private static (GateImportPlan, AdminError?) Failed(List<GateImportChange> changes, string? lanChange, List<string> errors) =>
+        (new GateImportPlan(changes, lanChange, errors),
+         new AdminError(StatusCodes.Status422UnprocessableEntity, errors.Count == 1 ? errors[0] : $"{errors.Count} problems; nothing was imported. See the preview."));
+}

@@ -1,0 +1,162 @@
+@* Admin > Gate: import gate rules from a JSON file (Gate/Proxy/GateImport.cs, docs/gate.md "Importing gate rules"). *@
+@using HomePort.Web.Gate.Proxy
+@using Microsoft.AspNetCore.Components.Forms
+
+<MudCard Outlined="true">
+    <MudCardHeader>
+        <CardHeaderContent>
+            <MudText Typo="Typo.h6" HtmlTag="h2">Import gate rules</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                Paste or upload a gate rules file (<code>"format": "@GateImport.Format"</code>, see docs/gate.md "Importing gate
+                rules" for how to write one from an nginx gate). Apps already gated are updated with what the file says,
+                others are added, none are removed. Preview first: nothing changes until you apply.
+            </MudText>
+        </CardHeaderContent>
+    </MudCardHeader>
+    <MudCardContent>
+        <MudTextField T="string" Label="Gate rules (JSON)" Lines="12" Immediate="true" Value="_text" ValueChanged="TextChanged"
+                      Class="hp-gate-import-text" Disabled="_busy" spellcheck="false" />
+        <div class="mt-2">
+            <label class="mud-typography-body2" for="gate-import-file">Or upload a file (.json, at most 1 MB):</label>
+            <InputFile id="gate-import-file" accept=".json,application/json" OnChange="UploadAsync" disabled="@_busy" />
+        </div>
+
+        @if (_uploadError is not null)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2 hp-gate-warn">@_uploadError</MudAlert>
+        }
+
+        @if (_plan is { } plan)
+        {
+            <div class="mt-4" aria-live="polite">
+                @if (plan.Errors.Count > 0)
+                {
+                    <MudAlert Severity="Severity.Warning" Class="hp-gate-warn mb-2">
+                        <strong>Nothing can be imported until these are fixed:</strong>
+                        <ul class="mt-1 mb-0">
+                            @foreach (var error in plan.Errors)
+                            {
+                                <li>@error</li>
+                            }
+                        </ul>
+                    </MudAlert>
+                }
+                else if (_applied)
+                {
+                    <MudAlert Severity="Severity.Success" Dense="true" Class="mb-2">Imported. The gate uses the new rules now.</MudAlert>
+                }
+                else
+                {
+                    <MudText Typo="Typo.body2" Class="mb-2">Preview: this is what applying the file does.</MudText>
+                }
+
+                @if (plan.LanChange is { } lan)
+                {
+                    <MudText Typo="Typo.body2" Class="mb-2">@lan</MudText>
+                }
+
+                @if (plan.Changes.Count > 0)
+                {
+                    <MudSimpleTable Dense="true" Outlined="true" Elevation="0">
+                        <thead>
+                            <tr><th scope="col">Host</th><th scope="col">Change</th><th scope="col">Details</th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var change in plan.Changes)
+                            {
+                                <tr><td>@change.Host</td><td>@change.Action</td><td>@change.Details</td></tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                }
+            </div>
+        }
+    </MudCardContent>
+    <MudCardActions>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="PreviewAsync" Disabled="@(_busy || string.IsNullOrWhiteSpace(_text))">Preview</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ApplyAsync" Disabled="@(_busy || !CanApply)">Apply import</MudButton>
+        <MudButton Variant="Variant.Text" OnClick="Close">Close</MudButton>
+    </MudCardActions>
+</MudCard>
+
+@code {
+    [Parameter, EditorRequired]
+    public Func<string, Task<GateImportPlan?>> Preview { get; set; } = default!;
+
+    /// <summary>Applies the file; returns the plan it applied (or why it couldn't).</summary>
+    [Parameter, EditorRequired]
+    public Func<string, Task<GateImportPlan?>> Apply { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback Close { get; set; }
+
+    private string? _text;
+    private string? _previewed;
+    private GateImportPlan? _plan;
+    private string? _uploadError;
+    private bool _busy;
+    private bool _applied;
+
+    // Only the very text that was previewed, without problems, can be applied.
+    private bool CanApply => _plan is { Errors.Count: 0 } plan && !_applied && _previewed == _text &&
+                             (plan.Changes.Any(c => c.Action != "No change") || plan.LanChange is not null);
+
+    private void TextChanged(string? text)
+    {
+        _text = text;
+        if (_text != _previewed)
+        {
+            _plan = null;
+            _applied = false;
+        }
+    }
+
+    private async Task UploadAsync(InputFileChangeEventArgs e)
+    {
+        _uploadError = null;
+        try
+        {
+            await using var stream = e.File.OpenReadStream(GateImport.MaxLength);
+            using var reader = new StreamReader(stream);
+            TextChanged(await reader.ReadToEndAsync());
+        }
+        catch (IOException)
+        {
+            _uploadError = "That file is larger than 1 MB or couldn't be read.";
+        }
+    }
+
+    private async Task PreviewAsync()
+    {
+        _busy = true;
+        try
+        {
+            var text = _text ?? string.Empty;
+            _plan = await Preview(text);
+            _previewed = text;
+            _applied = false;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ApplyAsync()
+    {
+        _busy = true;
+        try
+        {
+            var text = _text ?? string.Empty;
+            if (await Apply(text) is { } plan)
+            {
+                _plan = plan;
+                _applied = plan.Errors.Count == 0;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
