@@ -37,7 +37,7 @@
             <div class="hp-page-actions">@Actions</div>
         }
     </div>
-    @if (AdminNav.HomepageSettingsAt(CurrentPath) is { } widgetPage)
+    @if (AdminNav.HomepageSettingsAt(CurrentPath) is { GroupsWidgets: false } widgetPage)
     {
         <WidgetPlacement @key="widgetPage.Href" SettingsPage="@widgetPage.Href" ShowRefresh="!widgetPage.EditsRefresh" />
     }

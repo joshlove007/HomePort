@@ -29,9 +29,9 @@
             <MudCard Outlined="true" Class="mb-4">
                 <MudCardContent>
                     <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
-                    <MudTextField @bind-Value="_form.Url" Label="Uptime Kuma URL" Placeholder="http://uptime-kuma.lan:3001" Class="mt-2" Disabled="!_isAdmin"
+                    <MudTextField Immediate="true" @bind-Value="_form.Url" Label="Uptime Kuma URL" Placeholder="http://uptime-kuma.lan:3001" Class="mt-2" Disabled="!_isAdmin"
                                   MaxLength="UptimeKumaAdmin.MaxUrlLength" HelperText="The address HomePort's server uses to reach Uptime Kuma." />
-                    <MudTextField @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin" autocomplete="new-password"
+                    <MudTextField Immediate="true" @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin" autocomplete="new-password"
                                   MaxLength="UptimeKumaAdmin.MaxApiKeyLength"
                                   HelperText="Write-only. Leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
                     <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
@@ -43,12 +43,11 @@
                     }
 
                     <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Card</MudText>
-                    <MudTextField @bind-Value="_form.Header" Label="Title" Class="mt-2" MaxLength="UptimeKumaAdmin.MaxHeaderLength" />
+                    <MudTextField Immediate="true" @bind-Value="_form.Header" Label="Title" Class="mt-2" MaxLength="UptimeKumaAdmin.MaxHeaderLength" />
                     <MudSwitch @bind-Value="_form.HeaderToggle" Color="Color.Primary" Class="mt-4" Label="Show the title" />
                     <MudSwitch @bind-Value="_form.Compact" Color="Color.Primary" Label="Compact tiles" />
                     <MudSwitch @bind-Value="_form.ShowLatency" Color="Color.Primary" Label="Show response times" />
-                    <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
-                                     HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
+                    <RefreshField @bind-Seconds="_refreshSeconds" DefaultSeconds="new HomePort.Integrations.UptimeKuma.UptimeKumaSettings().RefreshMs / 1000" Class="mt-4" />
                 </MudCardContent>
                 <MudCardActions>
                     <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" >Test connection</MudButton>

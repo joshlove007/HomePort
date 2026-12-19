@@ -27,9 +27,9 @@
                 {
                     <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">Only admins can change the connection or test it.</MudAlert>
                 }
-                <MudTextField T="string" @bind-Value="_form.Settings.Url" Label="OctoPrint URL" Placeholder="http://octopi.lan" Class="mt-2" Disabled="!_isAdmin"
+                <MudTextField T="string" Immediate="true" @bind-Value="_form.Settings.Url" Label="OctoPrint URL" Placeholder="http://octopi.lan" Class="mt-2" Disabled="!_isAdmin"
                               MaxLength="OctoprintAdmin.MaxUrlLength" HelperText="The address HomePort's server uses to reach OctoPrint." />
-                <MudTextField T="string" @bind-Value="_form.ApiKey" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin" autocomplete="new-password"
+                <MudTextField T="string" Immediate="true" @bind-Value="_form.ApiKey" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin" autocomplete="new-password"
                               MaxLength="OctoprintAdmin.MaxApiKeyLength"
                               HelperText="Write-only. Leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
                 <MudSwitch T="bool" @bind-Value="_form.Settings.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
@@ -46,11 +46,9 @@
 
             <MudPaper Outlined="true" Class="pa-4">
                 <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
-                <MudTextField T="string" @bind-Value="_form.Settings.Header" Label="Title" Class="mt-2" MaxLength="OctoprintAdmin.MaxHeaderLength" />
+                <MudTextField T="string" Immediate="true" @bind-Value="_form.Settings.Header" Label="Title" Class="mt-2" MaxLength="OctoprintAdmin.MaxHeaderLength" />
                 <MudSwitch T="bool" @bind-Value="_form.Settings.HeaderToggle" Color="Color.Primary" Class="mt-4" Label="Show the title" />
-                <MudNumericField T="int" @bind-Value="_form.RefreshSeconds" Label="Refresh" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
-                                 HideSpinButtons="true" Adornment="Adornment.End" AdornmentText="seconds"
-                                 HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
+                <RefreshField @bind-Seconds="_form.RefreshSeconds" DefaultSeconds="new OctoPrintSettings().RefreshMs / 1000" Class="mt-4" />
             </MudPaper>
 
             <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />

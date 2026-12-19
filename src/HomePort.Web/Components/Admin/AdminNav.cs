@@ -36,9 +36,15 @@ internal sealed class AdminNavAttribute(string title) : Attribute
     /// admin layout adds at the top leaves refresh out: one field per setting, and no Save writing back a stale value.
     /// </summary>
     public bool EditsRefresh { get; set; }
+
+    /// <summary>
+    /// A settings page for several widgets that are one thing to an admin (Custom HTML's eight blocks): it shows each
+    /// one's switch and who-sees-it itself, so the shell adds no strip, and the Homepage page lists them as one row.
+    /// </summary>
+    public bool GroupsWidgets { get; set; }
 }
 
-internal sealed record AdminNavItem(string Title, string? Icon, string? Group, int Order, string Href, int MaxLevel, bool EditsRefresh = false, string? Logo = null)
+internal sealed record AdminNavItem(string Title, string? Icon, string? Group, int Order, string Href, int MaxLevel, bool EditsRefresh = false, string? Logo = null, bool GroupsWidgets = false)
 {
     /// <summary>The app logo when the page has one (the generic icon for a name dashboard-icons doesn't have).</summary>
     public Tabs.TabIcon? LogoIcon => Logo is null ? null : Tabs.TabIcons.Logo(Logo);
@@ -67,7 +73,8 @@ internal static class AdminNav
                 // Pages say who may open them; the menu hides what the caller can't open anyway.
                 page.Type.GetCustomAttribute<RequireGroupAttribute>()?.MaxLevel ?? Data.GroupLevels.AnySignedIn,
                 page.Nav.EditsRefresh,
-                page.Nav.Logo))
+                page.Nav.Logo,
+                page.Nav.GroupsWidgets))
             .OrderBy(item => item.Order)
             .ThenBy(item => item.Title, StringComparer.OrdinalIgnoreCase)];
 

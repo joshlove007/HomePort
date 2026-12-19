@@ -28,9 +28,9 @@
             <MudPaper Outlined="true" Class="pa-4 mb-4">
                 <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
                 <MudStack Spacing="3" Class="mt-2">
-                    <MudTextField @bind-Value="_form.Settings.Url" Label="PromPage URL" Placeholder="http://status.lan:3000" Disabled="!_isAdmin"
+                    <MudTextField Immediate="true" @bind-Value="_form.Settings.Url" Label="PromPage URL" Placeholder="http://status.lan:3000" Disabled="!_isAdmin"
                                   MaxLength="PromPageAdmin.MaxUrlLength" HelperText="The address HomePort's server uses to reach PromPage." />
-                    <MudTextField @bind-Value="_form.Token" Label="Bearer token" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
+                    <MudTextField Immediate="true" @bind-Value="_form.Token" Label="Bearer token" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
                                   MaxLength="PromPageAdmin.MaxTokenLength"
                                   HelperText="Optional and write-only. Leave as is to keep the stored token, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
                     <MudSwitch T="bool" @bind-Value="_form.Settings.DisableCertCheck" Color="Color.Warning" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
@@ -53,11 +53,11 @@
             <MudPaper Outlined="true" Class="pa-4">
                 <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
                 <MudStack Spacing="3" Class="mt-2">
-                    <MudTextField @bind-Value="_form.Settings.Header" Label="Title" MaxLength="PromPageAdmin.MaxHeaderLength" />
+                    <MudTextField Immediate="true" @bind-Value="_form.Settings.Header" Label="Title" MaxLength="PromPageAdmin.MaxHeaderLength" />
                     <MudSwitch T="bool" @bind-Value="_form.Settings.HeaderToggle" Color="Color.Primary" Label="Show the title" />
                     <MudSwitch T="bool" @bind-Value="_form.Settings.Compact" Color="Color.Primary" Label="Compact tiles" />
                     <MudSwitch T="bool" @bind-Value="_form.Settings.ShowUptime" Color="Color.Primary" Label="Show uptime" />
-                    <DurationField Label="Refresh" @bind-Milliseconds="_form.Settings.RefreshMs" HelperText="How often the card asks PromPage again. 0 loads once when the page opens." />
+                    <RefreshField Seconds="_form.Settings.RefreshMs / 1000" SecondsChanged="seconds => _form.Settings.RefreshMs = seconds * 1000" DefaultSeconds="new HomePort.Integrations.PromPage.PromPageSettings().RefreshMs / 1000" HelperText="How often the card asks PromPage again. 0 loads once when the page opens." />
                 </MudStack>
             </MudPaper>
 

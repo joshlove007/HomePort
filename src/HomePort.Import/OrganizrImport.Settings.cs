@@ -87,10 +87,15 @@ public sealed partial class OrganizrImport
         WarnAboutWeakSettings(run, sections);
 
         var count = run.Report.Count("Settings sections");
+        // Skipped secrets stay as stored, so a changed address must not take them along (KeepCredentialAddresses); in a
+        // full import Organizr's secrets replace them, and only credentials read from files stay.
+        IReadOnlySet<string> storedSecrets = run.Options.SkipSecrets
+            ? await db.Secrets.Select(s => s.Name).ToHashSetAsync(StringComparer.Ordinal, cancellationToken)
+            : new HashSet<string>();
         foreach (var (name, values) in sections)
         {
             count.Read++;
-            if (await MergeSectionAsync(name, values, run.Now, cancellationToken))
+            if (await MergeSectionAsync(run, name, values, storedSecrets, cancellationToken))
             {
                 count.Created++;
             }
@@ -180,25 +185,43 @@ public sealed partial class OrganizrImport
         }
     }
 
-    /// <summary>Sets the imported properties on a settings section, keeping any others already there.</summary>
+    /// <summary>
+    /// Sets the imported properties on a settings section, keeping any others already there. An address or TLS option a
+    /// credential HomePort keeps is bound to (one of <paramref name="storedSecrets"/>, or one read from a file) keeps its
+    /// saved value, as <see cref="KeepCredentialAddresses"/> decides, and the report says so.
+    /// </summary>
     /// <returns>True when the section didn't exist yet.</returns>
-    private async Task<bool> MergeSectionAsync(string name, JsonObject values, DateTime now, CancellationToken cancellationToken)
+    private async Task<bool> MergeSectionAsync(Run run, string name, JsonObject values, IReadOnlySet<string> storedSecrets, CancellationToken cancellationToken)
     {
         var row = await db.Settings.FindAsync([name], cancellationToken);
-        var merged = row is null ? [] : ParseObject(row.Json);
+        var saved = row is null ? [] : ParseObject(row.Json);
+        var merged = (JsonObject)saved.DeepClone();
         foreach (var (property, value) in values)
         {
             merged[property] = value?.DeepClone();
         }
 
+        var proposed = name == SettingsMap.LdapSection ? (JsonObject)merged.DeepClone() : null;
+        foreach (var kept in keepCredentialAddresses(name, saved, merged, storedSecrets))
+        {
+            run.Report.Warn(kept.Note);
+            run.HeldSecrets.UnionWith(kept.Secrets);
+        }
+
+        // Only kept servers or base DN make it another directory than Organizr's; kept TLS options don't.
+        if (proposed is not null && DirectoryKey(ParseDirectory(proposed)) != DirectoryKey(ParseDirectory(merged)))
+        {
+            run.KeptOtherDirectory = true;
+        }
+
         if (row is null)
         {
-            db.Settings.Add(new SettingsSection { Name = name, Json = merged.ToJsonString(), Updated = now });
+            db.Settings.Add(new SettingsSection { Name = name, Json = merged.ToJsonString(), Updated = run.Now });
         }
         else
         {
             row.Json = merged.ToJsonString();
-            row.Updated = now;
+            row.Updated = run.Now;
         }
 
         await db.SaveChangesAsync(cancellationToken);
@@ -222,7 +245,15 @@ public sealed partial class OrganizrImport
         foreach (var rule in SettingsMap.Secrets)
         {
             var value = run.Config.Text(rule.Key);
-            if (!string.IsNullOrEmpty(value))
+            if (run.HeldSecrets.Contains(rule.Name))
+            {
+                // Its address kept HomePort's saved value, so Organizr's credential (or its absence) belongs elsewhere.
+                if (!run.Options.SkipSecrets)
+                {
+                    run.Report.Warn($"{rule.Key} wasn't imported and secret {rule.Name} stays as it is: HomePort kept the saved address it's sent to.");
+                }
+            }
+            else if (!string.IsNullOrEmpty(value))
             {
                 run.Report.Mappings.Add(new(rule.Key, $"secret {rule.Name}"));
                 await StoreSecretAsync(run, rule.Name, Reveal(run, rule.Key, value), cancellationToken);

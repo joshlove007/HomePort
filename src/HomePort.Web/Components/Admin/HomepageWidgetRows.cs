@@ -15,7 +15,13 @@ namespace HomePort.Web.Components.Admin;
 /// </summary>
 internal sealed record WidgetRow(string Type, string Title, HomepageWidgetInfo? Widget, HomepageItem? Item, int? RefreshSeconds, AdminStatus Status)
 {
-    public bool Enabled => Item?.Enabled ?? false;
+    /// <summary>
+    /// The widgets this row stands for when one settings page edits them together (<see cref="AdminNavAttribute.GroupsWidgets"/>):
+    /// Custom HTML's blocks are one row, switched on and placed together.
+    /// </summary>
+    public IReadOnlyList<WidgetRow>? Parts { get; init; }
+
+    public bool Enabled => Parts?.Any(part => part.Enabled) ?? Item?.Enabled ?? false;
 
     public int GroupId => Item?.RequiredGroupId ?? GroupLevels.User;
 
@@ -84,6 +90,38 @@ internal static class HomepageWidgetRows
             // A broken check shouldn't break the admin page; the homepage reports the widget's own error.
             return AdminStatus.Ok;
         }
+    }
+
+    /// <summary>
+    /// <paramref name="rows"/> with the widgets of a page that edits several together (<see cref="AdminNavAttribute.GroupsWidgets"/>)
+    /// as one row, named after the page, where the first of them that's on is (or the first of them, when none is).
+    /// It's on when any of them is, and its status is the worst of theirs that are on.
+    /// </summary>
+    public static List<WidgetRow> Bundle(IReadOnlyList<WidgetRow> rows, IReadOnlyList<AdminNavItem> pages)
+    {
+        var result = new List<WidgetRow>();
+        foreach (var row in rows)
+        {
+            var page = pages.FirstOrDefault(page => page.GroupsWidgets && WidgetSettingsLinks.SamePath(page.Href, row.SettingsPage));
+            if (page is null)
+            {
+                result.Add(row);
+                continue;
+            }
+
+            var parts = rows.Where(other => WidgetSettingsLinks.SamePath(page.Href, other.SettingsPage)).ToList();
+            if (ReferenceEquals(row, parts.FirstOrDefault(part => part.Enabled) ?? parts[0]))
+            {
+                var on = parts.Where(part => part.Enabled).ToList();
+                var status = on.Count == 0 ? AdminStatus.Off
+                    : on.Any(part => part.Status == AdminStatus.Problem) ? AdminStatus.Problem
+                    : on.Any(part => part.Status == AdminStatus.NeedsSetup) ? AdminStatus.NeedsSetup
+                    : AdminStatus.Ok;
+                result.Add(new WidgetRow(page.Href, page.Title, row.Widget, null, null, status) { Parts = parts });
+            }
+        }
+
+        return result;
     }
 
     /// <summary>The "who sees it" choices: each group "and above", then anyone signed in and everyone.</summary>

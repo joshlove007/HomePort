@@ -56,9 +56,9 @@
     <MudPaper Outlined="true" Class="pa-4">
         <MudStack Spacing="3">
             <MudSwitch T="bool" @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Turn on ShuckStop" />
-            <MudTextField T="string" @bind-Value="_settings.FeedUrl" Label="Deal list address" Disabled="!_isAdmin" Placeholder="https://deals.example.com/shuck.json"
+            <MudTextField T="string" Immediate="true" @bind-Value="_settings.FeedUrl" Label="Deal list address" Disabled="!_isAdmin" Placeholder="https://deals.example.com/shuck.json"
                           HelperText="A JSON list of deals (format in HomePort's docs, docs/plugins.md). HomePort doesn't come with one." />
-            <MudTextField T="string" @bind-Value="_settings.Emails" Label="Email new deals to" Disabled="!_isAdmin" Placeholder="me@example.com, friend@example.com"
+            <MudTextField T="string" Immediate="true" @bind-Value="_settings.Emails" Label="Email new deals to" Disabled="!_isAdmin" Placeholder="me@example.com, friend@example.com"
                           HelperText="Separate addresses with commas." />
             @if (!_isAdmin)
             {
@@ -90,7 +90,7 @@
     <MudPaper Outlined="true" Class="pa-4">
         <MudStack Spacing="3">
             <MudSwitch T="bool" @bind-Value="_settings.CronEnabled" Color="Color.Primary" Label="Check on a schedule" />
-            <MudTextField T="string" @bind-Value="_settings.CronSchedule" Label="Schedule" Disabled="!_settings.CronEnabled"
+            <MudTextField T="string" Immediate="true" @bind-Value="_settings.CronSchedule" Label="Schedule" Disabled="!_settings.CronEnabled"
                           Error="!CronPlan.IsValid(_settings.CronSchedule)" ErrorText="Five cron fields, like 0 */6 * * * (every 6 hours)"
                           HelperText="Cron, in the server's time zone. Each deal is emailed once to each address; a failed email is tried again next time." />
         </MudStack>

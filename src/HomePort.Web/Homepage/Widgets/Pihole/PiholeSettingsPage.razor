@@ -29,9 +29,9 @@
                     {
                         <MudAlert Severity="Severity.Info" Class="my-2">Only admins can change the addresses, the password and the certificate options.</MudAlert>
                     }
-                    <MudTextField @bind-Value="_form.Url" Label="Pi-hole URL" Placeholder="http://pi.hole" Class="mt-2" Disabled="!_isAdmin" MaxLength="PiholeAdmin.MaxUrlLength"
+                    <MudTextField Immediate="true" @bind-Value="_form.Url" Label="Pi-hole URL" Placeholder="http://pi.hole" Class="mt-2" Disabled="!_isAdmin" MaxLength="PiholeAdmin.MaxUrlLength"
                                   HelperText="The address HomePort's server uses. Several Pi-holes: up to four addresses, separated by commas." />
-                    <MudTextField @bind-Value="_token" Label="Password or app password" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
+                    <MudTextField Immediate="true" @bind-Value="_token" Label="Password or app password" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
                                   MaxLength="PiholeAdmin.MaxTokenLength" autocomplete="new-password"
                                   HelperText="Write-only. Empty when Pi-hole has no password. With two-factor sign-in on, use an app password (Settings > Web interface / API). Several Pi-holes: one per address, separated by commas, in the same order. Type it again when you change an address or weaken the certificate check." />
                     <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
@@ -41,8 +41,7 @@
                     <MudSwitch @bind-Value="_form.HeaderToggle" Color="Color.Primary" Class="mt-2" Label="Show the title" />
                     <MudSwitch @bind-Value="_form.ShowTopBlocked" Color="Color.Primary" Label="List the most blocked domains" />
                     <MudSwitch @bind-Value="_form.Combine" Color="Color.Primary" Label="Several Pi-holes: show them as one set of totals" />
-                    <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
-                                     HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
+                    <RefreshField @bind-Seconds="_refreshSeconds" DefaultSeconds="new HomePort.Integrations.Pihole.PiholeSettings().RefreshMs / 1000" Class="mt-4" />
                 </MudCardContent>
                 <MudCardActions>
                     <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" >Test connection</MudButton>

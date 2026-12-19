@@ -16,7 +16,7 @@ namespace HomePort.Web.Homepage.Widgets.Jellyfin;
 /// </summary>
 internal sealed class JellyfinApp : MediaServerApp
 {
-    public const string ConnectionPage = "/admin/sso/jellyfin";
+    public const string ConnectionPage = "/admin/sso/apps#jellyfin";
 
     public override string Type => JellyfinWidget.Type;
 

@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Import;
 using HomePort.Web.Auth;
+using HomePort.Web.Import;
 using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -427,6 +428,193 @@ public sealed class OrganizrImportTests
         Assert.Contains(report.Warnings, w => w.Message.StartsWith("myPlugin holds secrets, so it was dropped", StringComparison.Ordinal));
         Assert.Null((await SectionAsync(factory, OrganizrImport.UnmappedSection))["myPlugin"]);
         await factory.UpdateAsync(async db => Assert.Empty(await db.Secrets.ToListAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task Skipping_secrets_keeps_the_address_a_stored_credential_goes_to()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        organizr.EditConfig("'sonarrURL' => 'http://sonarr.example.test'", "'sonarrURL' => 'http://other.example.test', 'sonarrDisableCertCheck' => true");
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
+
+        // The kept token would otherwise go to Organizr's new address, without a certificate check.
+        var sonarr = await SectionAsync(factory, "homepage.sonarr");
+        Assert.Equal(("http://sonarr.example.test", false), (sonarr["url"]!.GetValue<string>(), sonarr["disableCertCheck"]!.GetValue<bool>()));
+        Assert.Equal("fake-sonarr-token", await SecretAsync(factory, "homepage.sonarr.token"));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("homepage.sonarr: kept HomePort's saved url, disableCertCheck instead of Organizr's", StringComparison.Ordinal));
+
+        // With no stored credential nothing is bound to the address, so Organizr's is imported.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().RemoveAsync("homepage.sonarr.token", Cancel);
+        }
+
+        report = await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
+        Assert.Equal("http://other.example.test", (await SectionAsync(factory, "homepage.sonarr"))["url"]!.GetValue<string>());
+        Assert.DoesNotContain(report.Warnings, w => w.Message.StartsWith("homepage.sonarr: kept", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Skipping_secrets_keeps_the_directory_and_identity_provider_a_stored_secret_goes_to()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        var hosts = (await SectionAsync(factory, "ldap"))["hosts"]!.ToJsonString();
+        organizr.EditConfig("'authBackendHost' => 'ldap://dc1.example.test, ldaps://dc2.example.test'", "'authBackendHost' => 'ldap://other.example.test'");
+        organizr.EditConfig("'oidcEntraEnabled' => true,", "'oidcEntraEnabled' => true, 'oidcEntraDiscoveryUrl' => 'https://other.example.test/.well-known/openid-configuration',");
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
+
+        Assert.Equal(hosts, (await SectionAsync(factory, "ldap"))["hosts"]!.ToJsonString());
+        Assert.Equal("", (await SectionAsync(factory, "oidc.entra"))["discoveryUrl"]?.GetValue<string>() ?? "");
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: kept HomePort's saved hosts", StringComparison.Ordinal));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("oidc.entra: kept HomePort's saved discoveryUrl", StringComparison.Ordinal));
+        Assert.Equal(OrganizrFixture.BindPassword, await SecretAsync(factory, "ldap.bindPassword"));
+    }
+
+    [Fact]
+    public async Task A_full_import_keeps_the_address_a_credential_read_from_a_file_goes_to()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection
+            {
+                Name = "sso.jellyfin",
+                Json = new JsonObject { ["url"] = "https://jellyfin.example.test", ["apiKeyFile"] = "file:/run/secrets/synthetic" }.ToJsonString(),
+            });
+            await db.SaveChangesAsync(Cancel);
+        });
+        organizr.EditConfig("'title' => 'Test Portal',", "'title' => 'Test Portal', 'jellyfinURL' => 'https://other.example.test',");
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        // The file wins over the key the import stores, so Organizr's address would get the Docker secret.
+        var jellyfin = await SectionAsync(factory, "sso.jellyfin");
+        Assert.Equal(("https://jellyfin.example.test", "file:/run/secrets/synthetic"), (jellyfin["url"]!.GetValue<string>(), jellyfin["apiKeyFile"]!.GetValue<string>()));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith(
+            "sso.jellyfin: kept HomePort's saved url instead of Organizr's, because HomePort reads the credential from the file named in sso.jellyfin.apiKeyFile", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Secrets_bound_to_a_kept_address_are_neither_replaced_nor_removed()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection
+            {
+                Name = "sso.seerr",
+                Json = new JsonObject { ["url"] = "https://seerr.example.test", ["fallbackUser"] = "homeport-user", ["fallbackPasswordFile"] = "file:/run/secrets/synthetic" }.ToJsonString(),
+            });
+            db.Settings.Add(new SettingsSection
+            {
+                Name = "oidc.synology",
+                Json = new JsonObject
+                {
+                    ["discoveryUrl"] = "https://nas.example.test/.well-known/openid-configuration", ["clientId"] = "homeport-client",
+                    ["clientSecretFile"] = "file:/run/secrets/synthetic",
+                }.ToJsonString(),
+            });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<SecretStore>();
+            await store.SetAsync("sso.seerr.apiKey", "synthetic-homeport-key", Cancel);
+            await store.SetAsync("sso.seerr.fallbackPassword", "synthetic-homeport-fallback", Cancel);
+            await store.SetAsync("oidc.synology.clientSecret", "synthetic-homeport-client", Cancel);
+        }
+
+        // Organizr has other addresses, a key for its own Seerr (and no fallback password), and its own Synology secret.
+        organizr.EditConfig("'title' => 'Test Portal',",
+            "'title' => 'Test Portal', 'overseerrURL' => 'https://other.example.test', 'overseerrToken' => 'fake-organizr-seerr-key', " +
+            "'overseerrFallbackUser' => 'organizr-user', 'oidcSynologyDiscoveryUrl' => 'https://other.example.test/.well-known/openid-configuration', " +
+            "'oidcSynologyClientId' => 'organizr-client', 'oidcSynologyClientSecret' => 'fake-organizr-client',");
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        // The file keeps the saved address, so Organizr's key (or its missing fallback password) must not reach it.
+        Assert.Equal("https://seerr.example.test", (await SectionAsync(factory, "sso.seerr"))["url"]!.GetValue<string>());
+        Assert.Equal("synthetic-homeport-key", await SecretAsync(factory, "sso.seerr.apiKey"));
+        Assert.Equal("synthetic-homeport-fallback", await SecretAsync(factory, "sso.seerr.fallbackPassword"));
+        Assert.Equal("https://nas.example.test/.well-known/openid-configuration", (await SectionAsync(factory, "oidc.synology"))["discoveryUrl"]!.GetValue<string>());
+        Assert.Equal("synthetic-homeport-client", await SecretAsync(factory, "oidc.synology.clientSecret"));
+        // Whom the kept secrets belong to stays too: never HomePort's secret with Organizr's client id or user.
+        Assert.Equal("homeport-client", (await SectionAsync(factory, "oidc.synology"))["clientId"]!.GetValue<string>());
+        Assert.Equal("homeport-user", (await SectionAsync(factory, "sso.seerr"))["fallbackUser"]!.GetValue<string>());
+        Assert.DoesNotContain("sso.seerr.apiKey", report.Secrets);
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("overseerrToken wasn't imported", StringComparison.Ordinal));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("oidcSynologyClientSecret wasn't imported", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Imported_accounts_are_linked_when_only_tls_options_of_the_same_directory_were_kept()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection
+            {
+                Name = "ldap",
+                Json = new JsonObject { ["hosts"] = new JsonArray("ldap://dc1.example.test", "ldaps://dc2.example.test"), ["useStartTls"] = true }.ToJsonString(),
+            });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync("ldap.bindPassword", "synthetic-homeport-bind", Cancel);
+        }
+
+        // Only the directory signs people in, and Organizr's config would drop StartTLS: the import keeps it.
+        organizr.EditConfig("'authType' => 'both'", "'authType' => 'external'");
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
+
+        // Same servers, so the same directory: accounts are linked as usual and the admin can still sign in.
+        Assert.True((await SectionAsync(factory, "ldap"))["useStartTls"]!.GetValue<bool>());
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: kept HomePort's saved", StringComparison.Ordinal) && w.Message.Contains("useStartTls", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("weren't linked to a directory", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db =>
+        {
+            var admin = await db.Users.SingleAsync(u => u.Username == "admin", Cancel);
+            Assert.Equal(DirectoryIdentity.Provider, admin.AuthSource);
+            Assert.True(await db.ExternalLogins.AnyAsync(l => l.Provider == DirectoryIdentity.Provider && l.UserId == admin.Id, Cancel));
+        });
+    }
+
+    [Fact]
+    public async Task Imported_accounts_arent_linked_to_a_kept_directory_that_isnt_organizrs()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = "ldap", Json = new JsonObject { ["hosts"] = new JsonArray("ldap://homeport-dc.example.test") }.ToJsonString() });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync("ldap.bindPassword", "synthetic-homeport-bind", Cancel);
+        }
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
+
+        // HomePort's directory isn't the one Organizr signed these people in with: a same-named person there isn't them.
+        Assert.Equal("[\"ldap://homeport-dc.example.test\"]", (await SectionAsync(factory, "ldap"))["hosts"]!.ToJsonString());
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.False(await db.ExternalLogins.AnyAsync(l => l.Provider == DirectoryIdentity.Provider, Cancel));
+            Assert.NotEqual(DirectoryIdentity.Provider, (await db.Users.SingleAsync(u => u.Username == "admin", Cancel)).AuthSource);
+        });
+        Assert.Contains(report.Warnings, w => w.Message.Contains("imported user(s) weren't linked to a directory", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1351,7 +1539,7 @@ public sealed class OrganizrImportTests
     private static async Task<ImportReport> RunAsync(HomePortFactory factory, OrganizrFixture organizr, bool apply, ImportOptions? options = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
-        var importer = ActivatorUtilities.CreateInstance<OrganizrImport>(scope.ServiceProvider);
+        var importer = ImportRunner.Create(scope.ServiceProvider);
         return apply
             ? await importer.ApplyAsync(organizr.DatabasePath, organizr.ConfigPath, factory.DataPath, options, Cancel)
             : await importer.DryRunAsync(organizr.DatabasePath, organizr.ConfigPath, factory.DataPath, options, Cancel);

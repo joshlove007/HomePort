@@ -30,9 +30,9 @@
                     {
                         <MudAlert Severity="Severity.Info" Class="mt-2">Only Admins can change Ombi's URL, API key and certificate options.</MudAlert>
                     }
-                    <MudTextField @bind-Value="_form.Url" Label="Ombi URL" Placeholder="http://ombi.lan:3579" Class="mt-2" Disabled="!_isAdmin"
+                    <MudTextField Immediate="true" @bind-Value="_form.Url" Label="Ombi URL" Placeholder="http://ombi.lan:3579" Class="mt-2" Disabled="!_isAdmin"
                                   HelperText="The address HomePort's server uses to reach Ombi." />
-                    <MudTextField @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
+                    <MudTextField Immediate="true" @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
                                   HelperText="Write-only. Leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
                     <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
                     <MudSwitch @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin" Label="Check the HTTPS certificate against the custom CA uploaded under Homepage widgets" />
@@ -52,7 +52,7 @@
                         <MudSelectItem T="string" Value="@("first")">The first season</MudSelectItem>
                         <MudSelectItem T="string" Value="@("last")">The latest season</MudSelectItem>
                     </MudSelect>
-                    <MudNumericField T="int" @bind-Value="_form.Limit" Label="Requests listed" Min="1" Max="Requests.RequestOptions.MaxLimit" Class="mt-2" HideSpinButtons="true" />
+                    <MudNumericField T="int" Immediate="true" @bind-Value="_form.Limit" Label="Requests listed" Min="1" Max="Requests.RequestOptions.MaxLimit" Class="mt-2" HideSpinButtons="true" />
 
                     <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mt-4">Show</MudText>
                     <MudSwitch @bind-Value="_form.DefaultFilterAvailable" Color="Color.Primary" Label="Available" />
@@ -61,8 +61,7 @@
                     <MudSwitch @bind-Value="_form.DefaultFilterUnapproved" Color="Color.Primary" Label="Waiting for approval" />
                     <MudSwitch @bind-Value="_form.DefaultFilterDenied" Color="Color.Primary" Label="Declined" />
 
-                    <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
-                                     HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
+                    <RefreshField @bind-Seconds="_refreshSeconds" DefaultSeconds="new HomePort.Integrations.Ombi.OmbiSettings().RefreshMs / 1000" Class="mt-4" />
                 </MudCardContent>
                 <MudCardActions>
                     <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" >Test connection</MudButton>

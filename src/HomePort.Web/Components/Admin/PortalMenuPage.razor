@@ -50,7 +50,7 @@
                             An app that sends you to another site inside its tab, for example to sign in with Microsoft, Google or your own
                             sign-in provider, goes blank there unless that site is in the list below.
                         </MudAlert>
-                        <MudTextField T="string" @bind-Value="_settings.FrameSourcesList" Label="Other sites the portal may show" Variant="Variant.Outlined"
+                        <MudTextField T="string" Immediate="true" @bind-Value="_settings.FrameSourcesList" Label="Other sites the portal may show" Variant="Variant.Outlined"
                                       Lines="3" Placeholder="https://login.example.com" Error="_invalidSources.Count > 0"
                                       ErrorText="@($"Not an address like https://login.example.com: {string.Join(", ", _invalidSources)}")"
                                       HelperText="One per line: https://host or https://host:port, nothing after it." />

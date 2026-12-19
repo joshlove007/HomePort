@@ -29,10 +29,10 @@
             <MudCard Outlined="true" Class="mb-4">
                 <MudCardContent>
                     <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
-                    <MudTextField @bind-Value="_form.Url" Label="Checks API URL" Placeholder="@HealthChecksSettings.DefaultUrl" Class="mt-2" Disabled="!_isAdmin"
+                    <MudTextField Immediate="true" @bind-Value="_form.Url" Label="Checks API URL" Placeholder="@HealthChecksSettings.DefaultUrl" Class="mt-2" Disabled="!_isAdmin"
                                   MaxLength="HealthChecksAdmin.MaxUrlLength"
                                   HelperText="The API's checks endpoint. For several projects, separate the URLs with commas." />
-                    <MudTextField @bind-Value="_apiKeys" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin" autocomplete="new-password"
+                    <MudTextField Immediate="true" @bind-Value="_apiKeys" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin" autocomplete="new-password"
                                   MaxLength="HealthChecksAdmin.MaxApiKeyLength"
                                   HelperText="Write-only. One key per URL, comma separated, in the same order. Leave as is to keep the stored keys, clear it to remove them. Type them again when you change the URL or weaken the certificate check." />
                     <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
@@ -44,12 +44,11 @@
                     }
 
                     <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Card</MudText>
-                    <MudTextField @bind-Value="_form.Tags" Label="Only checks with these tags" Class="mt-2" MaxLength="HealthChecksAdmin.MaxTagsLength"
+                    <MudTextField Immediate="true" @bind-Value="_form.Tags" Label="Only checks with these tags" Class="mt-2" MaxLength="HealthChecksAdmin.MaxTagsLength"
                                   HelperText="Separated by spaces; a check needs all of them. Empty shows every check." />
                     <MudSwitch @bind-Value="_form.ShowDesc" Color="Color.Primary" Class="mt-4" Label="Show descriptions" />
                     <MudSwitch @bind-Value="_form.ShowTags" Color="Color.Primary" Label="Show tags" />
-                    <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
-                                     HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
+                    <RefreshField @bind-Seconds="_refreshSeconds" DefaultSeconds="new HomePort.Integrations.HealthChecks.HealthChecksSettings().RefreshMs / 1000" Class="mt-4" />
                 </MudCardContent>
                 <MudCardActions>
                     <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" >Test connection</MudButton>
