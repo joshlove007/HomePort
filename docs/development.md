@@ -520,7 +520,8 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   in dark), 4.5:1 on their tint in both themes.
 - **Widget gallery** (Admin > Portal > Homepage): "On your homepage" (drag to order, switch, who sees it, Settings),
   then a gallery of every widget with a search box and category chips (`WidgetCategories`: Media, Downloads, Network,
-  Monitoring, Other) over 96px tiles, four to a row on wide screens and two on phones. A tile is the logo, the name,
+  Monitoring, Other; every download client widget is a download by its type, and a test fails for any widget left in
+  Other that isn't one of the general ones) over 96px tiles, four to a row on wide screens and two on phones. A tile is the logo, the name,
   one line of description and Add; once added it shows its status and Settings instead.
 
 ### Tab shell

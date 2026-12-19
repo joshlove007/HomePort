@@ -296,6 +296,24 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public void Every_widget_lands_in_a_gallery_category_and_only_the_general_ones_in_other()
+    {
+        // On purpose in Other: widgets about no app. Anything else in Other is a new widget nobody sorted.
+        string[] general = ["welcome", "bookmarks", "donate", "weather", "youtube", .. Enumerable.Range(1, 8).Select(i => $"customhtml{i:00}")];
+        var widgets = _factory.Services.GetRequiredService<HomepageWidgets>().All;
+
+        Assert.All(widgets, widget =>
+        {
+            var category = WidgetCategories.Of(widget, widget.Type);
+            Assert.True(category == WidgetCategories.Other == general.Contains(widget.Type), $"{widget.Type} is in {category}");
+        });
+        // Download clients are found by what they are, so a new one is a download without being listed.
+        Assert.All(widgets.Where(widget => typeof(HomePort.Web.Homepage.Widgets.Downloaders.DownloaderWidget).IsAssignableFrom(widget.Component)),
+            widget => Assert.Equal(WidgetCategories.Downloads, WidgetCategories.Of(widget, widget.Type)));
+        Assert.Contains(widgets, widget => widget.Type == "rtorrent");
+    }
+
+    [Fact]
     public async Task The_admin_header_has_no_app_launcher_even_for_launcher_users()
     {
         await _factory.UpdateAsync(db =>

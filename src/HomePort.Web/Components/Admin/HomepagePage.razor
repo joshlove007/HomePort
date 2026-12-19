@@ -169,13 +169,13 @@
     // The gallery: every widget this version has (on the homepage or not) and settings pages no widget claims, by name,
     // narrowed to the chosen category and what's typed in the search box (name, description or type).
     private IEnumerable<WidgetRow> GalleryRows => (_rows ?? [])
-        .Where(row => row.Widget is not null && InCategory(row.Type) && Matches(row.Title, row.Widget.Attribute.Description, row.Type))
+        .Where(row => row.Widget is not null && InCategory(row.Widget, row.Type) && Matches(row.Title, row.Widget.Attribute.Description, row.Type))
         .OrderBy(row => row.Title, StringComparer.OrdinalIgnoreCase);
 
     private IEnumerable<AdminNavItem> GalleryOrphans => _unclaimed
-        .Where(page => InCategory(string.Empty) && Matches(page.Title, null, null));
+        .Where(page => InCategory(null, string.Empty) && Matches(page.Title, null, null));
 
-    private bool InCategory(string type) => _category.Length == 0 || WidgetCategories.Of(type) == _category;
+    private bool InCategory(HomepageWidgetInfo? widget, string type) => _category.Length == 0 || WidgetCategories.Of(widget, type) == _category;
 
     private bool Matches(string title, string? description, string? type)
     {
