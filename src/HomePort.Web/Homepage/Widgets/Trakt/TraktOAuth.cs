@@ -32,6 +32,11 @@ internal static partial class TraktOAuth
 
     private const string Purpose = "HomePort.Trakt.Link";
 
+    /// <summary>Marks the start route reached through the redirect to the public URL, so it never redirects twice.</summary>
+    private const string OnPublicMarker = "onpublic";
+
+    private static int _warnedHost;
+
     /// <summary>The redirect URI to register in the Trakt app: <c>&lt;HomePort&gt;/api/v2/oauth/trakt</c>.</summary>
     public static string RedirectUri(string baseUrl) => baseUrl.TrimEnd('/') + "/api/v2/" + RoutePath;
 
@@ -147,10 +152,22 @@ internal static partial class TraktOAuth
     /// <summary>
     /// This route on HomePort's public URL, when the request came in on another host; null when it's the same host or
     /// there's no public URL. Trakt sends the browser back to the public URL, and the state cookie is host-only, so the
-    /// link has to start there. Only ever the configured address, never one the request names.
+    /// link has to start there. Only ever the configured address, never one the request names. At most once: a proxy that
+    /// doesn't pass the public host on (or isn't trusted to) makes every request look like another host, so a request
+    /// that already came through this redirect (<see cref="OnPublicMarker"/>) carries on where it is, with a warning.
     /// </summary>
     private static string? OnPublicHost(HttpContext http)
     {
+        if (http.Request.Query.ContainsKey(OnPublicMarker))
+        {
+            if (Interlocked.Exchange(ref _warnedHost, 1) == 0)
+            {
+                LogHostNotPublic(Logger(http));
+            }
+
+            return null;
+        }
+
         var publicUrl = http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl;
         if (string.IsNullOrWhiteSpace(publicUrl) || !Uri.TryCreate(publicUrl.Trim(), UriKind.Absolute, out var portal))
         {
@@ -162,7 +179,7 @@ internal static partial class TraktOAuth
         var host = http.Request.Host.Host;
         return string.Equals(host, portal.IdnHost, StringComparison.OrdinalIgnoreCase) || string.Equals(host, portal.Host, StringComparison.OrdinalIgnoreCase)
             ? null
-            : RedirectUri(BaseUrl(http));
+            : RedirectUri(BaseUrl(http)) + "?" + OnPublicMarker + "=1";
     }
 
     /// <summary>The pending link from the cookie, which is deleted: each one is used once.</summary>
@@ -207,6 +224,9 @@ internal static partial class TraktOAuth
         Results.Redirect($"{http.Request.PathBase}{TraktWidget.SettingsPagePath}?trakt={outcome}");
 
     private static ILogger Logger(HttpContext http) => http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(TraktOAuth));
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A Trakt link started on HomePort's public URL still arrived on another host name; check that the reverse proxy passes the public host on and is in TrustedProxyNetworks. Linking carries on where the request arrived.")]
+    private static partial void LogHostNotPublic(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Trakt didn't give tokens for the code ({Reason}).")]
     private static partial void LogExchangeFailed(ILogger logger, string reason);

@@ -428,10 +428,31 @@ public sealed class TraktWidgetTests : IDisposable
         onPublic.Headers.Host = "portal.example.test";
         using var started = await admin.SendAsync(onPublic, Cancel);
 
-        Assert.Equal("http://portal.example.test/api/v2/oauth/trakt", elsewhere.Headers.Location!.OriginalString);
+        Assert.Equal("http://portal.example.test/api/v2/oauth/trakt?onpublic=1", elsewhere.Headers.Location!.OriginalString);
         Assert.False(elsewhere.Headers.TryGetValues("Set-Cookie", out var cookies) && cookies.Any(c => c.StartsWith("homeport_trakt_link=", StringComparison.Ordinal)));
         Assert.Equal("https://trakt.tv/oauth/authorize", started.Headers.Location!.GetLeftPart(UriPartial.Path));
         Assert.Contains(started.Headers.GetValues("Set-Cookie"), c => c.StartsWith("homeport_trakt_link=", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_proxy_that_hides_the_public_host_gets_one_redirect_then_the_link_goes_on()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "http://portal.example.test")] };
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(TraktSettings.Section, new TraktSettings { ClientId = ClientId }, Cancel);
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(TraktSettings.ClientSecretSecret, ClientSecret, Cancel);
+        }
+
+        using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync(CompatCalls.Unique("traktproxy"), GroupLevels.Admin));
+
+        // Every request arrives as localhost, as behind a proxy that rewrites Host: following the redirect lands here again.
+        using var first = await admin.GetAsync(new Uri("/api/v2/oauth/trakt", UriKind.Relative), Cancel);
+        using var second = await admin.GetAsync(new Uri(first.Headers.Location!.PathAndQuery, UriKind.Relative), Cancel);
+
+        Assert.Equal("http://portal.example.test/api/v2/oauth/trakt?onpublic=1", first.Headers.Location!.OriginalString);
+        Assert.Equal("https://trakt.tv/oauth/authorize", second.Headers.Location!.GetLeftPart(UriPartial.Path));
+        Assert.Contains(second.Headers.GetValues("Set-Cookie"), c => c.StartsWith("homeport_trakt_link=", StringComparison.Ordinal));
     }
 
     [Fact]
