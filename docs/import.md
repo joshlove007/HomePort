@@ -953,11 +953,14 @@ report flags it. The other secrets are stored in clear in `config.php` and taken
 out of `config.php` removes the stored secret, and so does a TOTP secret or Plex token a user no longer has (unless
 secrets are skipped).
 
-With `--skip-secrets` the credentials HomePort already stores stay, so they must not follow an address the import
-changes: wherever a stored credential would then go to another URL or with a weaker certificate check (the rule
-`PUT /api/v2/config` applies, for every widget and single sign-on app), the import keeps HomePort's saved URL and
-certificate options for it and the report lists each section kept that way. Change them on the admin page and enter
-the credential again to use Organizr's.
+A credential HomePort keeps must not follow an address the import changes: with `--skip-secrets` that is every stored
+credential, and in a full import a credential HomePort reads from a file (`sso.jellyfin.apiKeyFile`,
+`sso.seerr.apiKeyFile` and `fallbackPasswordFile`, an OIDC provider's `clientSecretFile`), which wins over the
+imported secret at runtime. Wherever such a credential would then go to another address or with weaker TLS (the rule
+`PUT /api/v2/config` applies, for every widget, single sign-on app, the directory's bind password with `ldap.hosts`,
+`useSsl` and `useStartTls`, and each `oidc.<provider>` client secret with its discovery URL, or Entra's tenant when
+there's none), the import keeps HomePort's saved address and TLS options for it and the report lists each section kept
+that way. Change them on the admin page and enter the credential again to use Organizr's.
 
 | Secret | From |
 | --- | --- |
@@ -1060,6 +1063,14 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   file (`apiKeyFile`, `fallbackPasswordFile`), which the config can't replace, those changes are refused outright:
   make them on the admin page. Every change is in the audit log as `config.update`,
   with key names only.
+- The directory and the identity providers follow it too. `ldapBindPassword` must be sent again (or cleared) when
+  `authBackendHost` names other servers (order and case don't matter, a port on the first host does) or TLS gets
+  weaker: from LDAPS (`ldapSSL`, or an `ldaps://` first host) or StartTLS (`ldapTLS`) to a plain bind. Switching
+  between LDAPS and StartTLS, or turning either on, needs nothing. `oidcEntraClientSecret` and
+  `oidcSynologyClientSecret` must be sent again when their discovery URL changes (`oidcEntraDiscoveryUrl`,
+  `oidcSynologyDiscoveryUrl`; for Entra without one, `oidcEntraTenantId`, which builds it), since sign-in sends the
+  secret to the token endpoint that document names. While a provider's secret is read from `clientSecretFile`, those
+  changes are refused: make them on the provider's page.
 - Sonarr, Radarr and Lidarr follow the same rule: changing `sonarrURL`, `radarrURL` or `lidarrURL` (or loosening
   their certificate check) needs `sonarrToken`, `radarrToken` or `lidarrToken` sent again or cleared. A list of several
   URLs is compared entry by entry, in order, each normalized like the client does.

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using HomePort.Data;
 using HomePort.Import;
 using HomePort.Integrations;
 using HomePort.Integrations.Arr;
@@ -7,15 +8,16 @@ using HomePort.Integrations.HealthChecks;
 using HomePort.Integrations.JellyStat;
 using HomePort.Integrations.RTorrent;
 using HomePort.Integrations.Pihole;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Sso;
 
 namespace HomePort.Web.Settings;
 
 /// <summary>
 /// The rule the qBittorrent and UniFi settings pages enforce, for every app whose stored credential HomePort sends to
-/// a configured URL: a stored secret is only kept while the URL stays the same and the certificate check isn't
-/// loosened. Otherwise whoever makes the change must send the secret again (or clear it), so changing settings can
-/// never send a stored credential somewhere new.
+/// a configured address (homepage widgets, single sign-on apps, the directory's bind account, OIDC client secrets): a
+/// stored secret is only kept while the address stays the same and TLS isn't loosened. Otherwise whoever makes the
+/// change must send the secret again (or clear it), so changing settings can never send a stored credential somewhere new.
 /// </summary>
 internal static class CredentialBindings
 {
@@ -26,11 +28,13 @@ internal static class CredentialBindings
     /// <see cref="Url"/> is the property holding that URL.
     /// <see cref="Resolve"/>, when set, works out the target from more than <c>url</c> (rTorrent's XML-RPC request URI,
     /// which an override replaces; JellyStat's internal URL, used instead of the URL when set): the text as typed and the
-    /// address the client calls (null when unusable).
+    /// address the client calls (null when unusable). <see cref="Weakens"/>, when set, replaces the certificate options
+    /// check (<c>disableCertCheck</c>, <c>useCustomCertificate</c>) with the section's own TLS rule.
     /// </summary>
     internal sealed record Binding(
         string Section, string[] Secrets, string[] Files, Func<string, string?> Address, string Url = "url",
-        Func<Func<string, JsonNode?>, (string Raw, string? Address)>? Resolve = null);
+        Func<Func<string, JsonNode?>, (string Raw, string? Address)>? Resolve = null,
+        Func<Func<string, JsonNode?>, Func<string, JsonNode?>, bool>? Weakens = null);
 
     public static IReadOnlyList<Binding> All { get; } =
     [
@@ -64,6 +68,12 @@ internal static class CredentialBindings
         new("homepage.octoprint", ["homepage.octoprint.apiKey"], [], IntegrationAddress),
         new("sso.jellyfin", ["sso.jellyfin.apiKey"], ["apiKeyFile"], SsoAddress),
         new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"], SsoAddress),
+        // The bind account's password goes to the directory's hosts, with LDAPS or StartTLS as set.
+        new(SettingsMap.LdapSection, ["ldap.bindPassword"], [], IntegrationAddress, Resolve: LdapTarget, Weakens: LdapWeakens),
+        // A client secret goes to the token endpoint the discovery document names.
+        .. OidcPresets.All.Select(preset => new Binding(
+            OidcProviderSettings.SectionFor(preset.Id), [OidcProviderSettings.SecretName(preset.Id)], ["clientSecretFile"], IntegrationAddress,
+            Resolve: read => OidcTarget(preset, read), Weakens: static (_, _) => false)),
     ];
 
     public static string Message(string key) =>
@@ -81,12 +91,13 @@ internal static class CredentialBindings
     public static bool NeedsSecretsAgain(Binding binding, Func<string, JsonNode?> before, Func<string, JsonNode?> after)
     {
         var next = Target(binding, after);
-        return next.Raw.Trim().Length > 0 && (
-            !SameAddress(Target(binding, before), next) ||
-            Homepage.CertificateCheck.Weakens(
-                (IsOn(before("disableCertCheck")), IsOn(before("useCustomCertificate"))),
-                (IsOn(after("disableCertCheck")), IsOn(after("useCustomCertificate")))));
+        return next.Raw.Trim().Length > 0 && (!SameAddress(Target(binding, before), next) || (binding.Weakens ?? CertificateOptionsWeaken)(before, after));
     }
+
+    private static bool CertificateOptionsWeaken(Func<string, JsonNode?> before, Func<string, JsonNode?> after) =>
+        Homepage.CertificateCheck.Weakens(
+            (IsOn(before("disableCertCheck")), IsOn(before("useCustomCertificate"))),
+            (IsOn(after("disableCertCheck")), IsOn(after("useCustomCertificate"))));
 
     /// <summary>
     /// The importer's side of the rule (<see cref="KeepCredentialAddresses"/>): for each binding of <paramref name="section"/>
@@ -176,6 +187,44 @@ internal static class CredentialBindings
         var endpoint = Text(read("urlOverride"));
         return (endpoint.Trim().Length > 0 ? endpoint : url, RTorrentSettings.EndpointFor(url, endpoint)?.AbsoluteUri);
     }
+
+    /// <summary>
+    /// The directory: the hosts (as the gateway reads them, order and case aside) and a port written on the first one.
+    /// Whether it's LDAPS or StartTLS is <see cref="LdapWeakens"/>'s, so turning TLS on keeps the password.
+    /// </summary>
+    private static (string Raw, string? Address) LdapTarget(Func<string, JsonNode?> read)
+    {
+        var entries = ListEntries(read("hosts"));
+        var (hosts, _, _) = DirectoryIdentity.Endpoints(entries, useSsl: false);
+        var first = entries.SelectMany(entry => entry.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).FirstOrDefault();
+        var port = first is not null && Uri.TryCreate(first.Contains("://", StringComparison.Ordinal) ? first : "ldap://" + first, UriKind.Absolute, out var uri) &&
+                   !uri.IsDefaultPort && uri.Port > 0
+            ? uri.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : string.Empty;
+        var address = hosts.Length == 0 ? null : string.Join(',', hosts.Select(host => host.ToLowerInvariant()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)) + ":" + port;
+        return (string.Join(',', entries), address);
+    }
+
+    /// <summary>LDAP: dropping LDAPS and StartTLS both (a plain bind), or no longer checking the certificate.</summary>
+    private static bool LdapWeakens(Func<string, JsonNode?> before, Func<string, JsonNode?> after) =>
+        (LdapUsesTls(before) && !LdapUsesTls(after)) || (VerifiesCertificate(before) && !VerifiesCertificate(after));
+
+    private static bool LdapUsesTls(Func<string, JsonNode?> read) =>
+        DirectoryIdentity.Endpoints(ListEntries(read("hosts")), IsOn(read("useSsl"))).UseSsl || IsOn(read("useStartTls"));
+
+    /// <summary>HomePort's own <c>verifyCertificate</c>, on unless it's saved as off.</summary>
+    private static bool VerifiesCertificate(Func<string, JsonNode?> read) => SettingsMap.Scalar(read("verifyCertificate")) is not false;
+
+    /// <summary>OIDC: the discovery URL sign-in fetches (<see cref="OidcPreset.DiscoveryUrlFor"/>), the token endpoint's source.</summary>
+    private static (string Raw, string? Address) OidcTarget(OidcPreset preset, Func<string, JsonNode?> read)
+    {
+        var url = preset.DiscoveryUrlFor(new OidcProviderSettings { DiscoveryUrl = Text(read("discoveryUrl")), TenantId = Text(read("tenantId")) }) ?? string.Empty;
+        return (url, Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.AbsoluteUri : null);
+    }
+
+    /// <summary>A list setting as stored (an array) or as the config reads it (comma separated).</summary>
+    private static List<string> ListEntries(JsonNode? value) =>
+        value is JsonArray items ? [.. items.Select(item => SettingsMap.Scalar(item) as string ?? string.Empty)] : [Text(value)];
 
     /// <summary>
     /// JellyStat: the key goes to the internal URL when there is one, else to the URL (<see cref="JellyStatSettings.Server"/>).

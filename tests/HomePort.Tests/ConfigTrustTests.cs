@@ -300,6 +300,73 @@ public sealed class ConfigTrustTests : IDisposable
         (await PutAsync(admin, "jellyStatInternalURL", "http://evil.lan:3000")).AssertError(HttpStatusCode.UnprocessableEntity, again);
         Assert.Equal("synthetic-jellystat", await SecretAsync("homepage.jellystat.apiKey"));
     }
+    [Fact]
+    public async Task The_directory_bind_password_follows_neither_new_hosts_nor_weaker_tls()
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        var again = CredentialBindings.Message("ldapBindPassword");
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject
+        {
+            ["authBackendHost"] = "ldaps://dc1.example.test, ldaps://dc2.example.test", ["ldapBindPassword"] = "synthetic-bind",
+        })).AssertSuccess("Config items updated");
+
+        // The same servers in another order or case reach the same directory.
+        (await PutAsync(admin, "authBackendHost", "ldaps://DC2.example.test,ldaps://dc1.example.test")).AssertSuccess("Config items updated");
+        (await PutAsync(admin, "authBackendHost", "ldaps://dc1.example.test, ldaps://evil.example.test")).AssertError(HttpStatusCode.UnprocessableEntity, again);
+        // A plain bind would send the password in clear; StartTLS instead keeps it encrypted.
+        (await PutAsync(admin, "authBackendHost", "ldap://dc1.example.test, ldap://dc2.example.test")).AssertError(HttpStatusCode.UnprocessableEntity, again);
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { ["authBackendHost"] = "ldap://dc1.example.test, ldap://dc2.example.test", ["ldapTLS"] = true }))
+            .AssertSuccess("Config items updated");
+        (await PutAsync(admin, "ldapTLS", false)).AssertError(HttpStatusCode.UnprocessableEntity, again);
+        (await PutAsync(admin, "ldapSSL", true)).AssertSuccess("Config items updated");
+        Assert.Equal("synthetic-bind", await SecretAsync("ldap.bindPassword"));
+    }
+
+    [Theory]
+    [InlineData("oidcEntraDiscoveryUrl", "oidcEntraClientSecret", "oidc.entra.clientSecret")]
+    [InlineData("oidcSynologyDiscoveryUrl", "oidcSynologyClientSecret", "oidc.synology.clientSecret")]
+    public async Task An_oidc_client_secret_follows_a_new_discovery_url_only_when_sent_again(string urlKey, string secretKey, string secretName)
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [urlKey] = "https://idp.example.test/.well-known/openid-configuration", [secretKey] = "synthetic-client" }))
+            .AssertSuccess("Config items updated");
+
+        (await PutAsync(admin, urlKey, "https://evil.example.test/.well-known/openid-configuration"))
+            .AssertError(HttpStatusCode.UnprocessableEntity, CredentialBindings.Message(secretKey));
+        Assert.Equal("synthetic-client", await SecretAsync(secretName));
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [urlKey] = "https://new.example.test/.well-known/openid-configuration", [secretKey] = "synthetic-new" }))
+            .AssertSuccess("Config items updated");
+    }
+
+    [Fact]
+    public async Task Entra_s_tenant_moves_its_client_secret_too()
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { ["oidcEntraTenantId"] = "contoso.example", ["oidcEntraClientSecret"] = "synthetic-client" }))
+            .AssertSuccess("Config items updated");
+
+        // Without a discovery URL, the tenant decides where sign-in sends the secret.
+        (await PutAsync(admin, "oidcEntraTenantId", "fabrikam.example")).AssertError(HttpStatusCode.UnprocessableEntity, CredentialBindings.Message("oidcEntraClientSecret"));
+    }
+
+    [Fact]
+    public async Task An_oidc_client_secret_read_from_a_file_keeps_its_discovery_url()
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection
+            {
+                Name = "oidc.synology",
+                Json = new JsonObject { ["discoveryUrl"] = "https://nas.example.test/.well-known/openid-configuration", ["clientSecretFile"] = "file:/run/secrets/synthetic" }.ToJsonString(),
+            });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        (await PutAsync(admin, "oidcSynologyDiscoveryUrl", "https://evil.example.test/.well-known/openid-configuration"))
+            .AssertError(HttpStatusCode.UnprocessableEntity, CredentialBindings.FileMessage("oidc.synology", "clientSecretFile"));
+    }
+
     // The URL, secret and certificate option keys of every binding that has certificate options in the config.
     public static TheoryData<string, string, string> CertificateBindings => new()
     {

@@ -295,6 +295,25 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
+    public async Task Skipping_secrets_keeps_the_directory_and_identity_provider_a_stored_secret_goes_to()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        var hosts = (await SectionAsync(factory, "ldap"))["hosts"]!.ToJsonString();
+        organizr.EditConfig("'authBackendHost' => 'ldap://dc1.example.test, ldaps://dc2.example.test'", "'authBackendHost' => 'ldap://other.example.test'");
+        organizr.EditConfig("'oidcEntraEnabled' => true,", "'oidcEntraEnabled' => true, 'oidcEntraDiscoveryUrl' => 'https://other.example.test/.well-known/openid-configuration',");
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
+
+        Assert.Equal(hosts, (await SectionAsync(factory, "ldap"))["hosts"]!.ToJsonString());
+        Assert.Equal("", (await SectionAsync(factory, "oidc.entra"))["discoveryUrl"]?.GetValue<string>() ?? "");
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: kept HomePort's saved hosts", StringComparison.Ordinal));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("oidc.entra: kept HomePort's saved discoveryUrl", StringComparison.Ordinal));
+        Assert.Equal(OrganizrFixture.BindPassword, await SecretAsync(factory, "ldap.bindPassword"));
+    }
+
+    [Fact]
     public async Task A_full_import_keeps_the_address_a_credential_read_from_a_file_goes_to()
     {
         using var factory = new HomePortFactory();
