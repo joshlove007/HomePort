@@ -74,7 +74,8 @@
                     <MudNumericField T="int" @bind-Value="_form.Days" Label="Works for" Min="1" Max="InvitesSettings.MaxExpiryDays" Adornment="Adornment.End" AdornmentText="days" />
                 </MudItem>
                 <MudItem xs="6" sm="4">
-                    <MudNumericField T="int" @bind-Value="_form.Uses" Label="Accounts it can create" Min="1" Max="InvitesSettings.MaxUsesLimit" />
+                    <MudNumericField T="int" @bind-Value="_form.Uses" Label="Accounts it can create" Min="1" Max="InvitesSettings.MaxUsesLimit"
+                                     Disabled="@(!string.IsNullOrWhiteSpace(_form.Email))" HelperText="@(string.IsNullOrWhiteSpace(_form.Email) ? null : "One, with an email address")" />
                 </MudItem>
                 <MudItem xs="12">
                     <MudSwitch T="bool" @bind-Value="_form.SendEmail" Color="Color.Primary" Disabled="!_canEmail"
@@ -257,7 +258,7 @@
     private async Task CreateAsync()
     {
         var form = _form;
-        var request = new InviteRequest(form.Name, form.Email, form.GroupId, form.Days, form.Uses, form.SendEmail);
+        var request = new InviteRequest(form.Name, form.Email, form.GroupId, form.Days, string.IsNullOrWhiteSpace(form.Email) ? form.Uses : 1, form.SendEmail);
         NewInvite? created = null;
         Uri? linkBase = null;
         _busy = true;

@@ -169,6 +169,21 @@ public sealed partial class InvitesTests : IClassFixture<SelfServiceFixture>
     }
 
     [Fact]
+    public async Task An_invite_for_an_email_address_is_single_use()
+    {
+        await UseAsync(new InvitesSettings { Enabled = true });
+        using var admin = await SignInAsync(GroupLevels.Admin);
+
+        var several = await CompatCalls.PostAsync(admin, Path, new { email = "one-person@example.test", uses = 3, sendEmail = false });
+        var once = await CompatCalls.PostAsync(admin, Path, new { email = "one-person@example.test", uses = 1, sendEmail = false });
+        var open = await CompatCalls.PostAsync(admin, Path, new { uses = 3 });
+
+        several.AssertError(HttpStatusCode.UnprocessableEntity, "An invite for an email address works once. Leave the address out to let it make more accounts");
+        once.AssertSuccess("Invite created");
+        open.AssertSuccess("Invite created");
+    }
+
+    [Fact]
     public async Task Rejected_code_checks_are_audited_with_the_address_and_never_the_code()
     {
         await UseAsync(new InvitesSettings { Enabled = true });

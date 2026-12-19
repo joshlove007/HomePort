@@ -155,6 +155,12 @@ internal static class InviteRules
             return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, $"An invite can be used 1 to {InvitesSettings.MaxUsesLimit} times"));
         }
 
+        // Every account an invite makes gets its address, and an address belongs to one account.
+        if (email is not null && uses > 1)
+        {
+            return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, "An invite for an email address works once. Leave the address out to let it make more accounts"));
+        }
+
         var now = time.GetUtcNow().UtcDateTime;
         if (!IsSupervisor(caller) && settings.MaximumInvites > 0 &&
             await db.Invites.CountAsync(i => i.CreatedByUserId == caller.Id && i.UseCount < i.MaxUses && (i.Expires == null || i.Expires > now), cancellationToken) >= settings.MaximumInvites)

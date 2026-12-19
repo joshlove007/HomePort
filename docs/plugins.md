@@ -23,7 +23,7 @@ account in a group you pick, without opening self-registration to everyone.
   and case don't matter when it's typed. Copy it, or tick *Email the invite* (needs [email](email-and-self-service.md)
   and a link address): the email carries a link to `/signin/invite?code=...` and the code.
 - **Each invite** has a group (never Admin, Co-Admin or Guest), a number of uses (1 to 100, default 1) and an
-  expiry (1 to 365 days, default from the settings). An address on the invite becomes the new account's address.
+  expiry (1 to 365 days, default from the settings). An address on the invite becomes the new account's address, so an invite with an address works once.
 - **Redeeming** (`/signin/invite`, or `POST /api/v2/plugins/invites/{code}`) creates a local account under the
   self-registration rules: the user name, email, principal names and directory names must be free, the password
   follows the usual rules, and the account's name and email aren't trusted for single sign-on matching (`AuthSource`
