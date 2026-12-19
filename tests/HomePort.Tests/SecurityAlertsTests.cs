@@ -44,6 +44,9 @@ public sealed class SecurityAlertsFixture : IDisposable
     /// <summary>While set, requests wait for it before they're answered (a receiver that's slow to answer).</summary>
     public Task? Hold { get; set; }
 
+    /// <summary>The bodies of the requests that waited for <see cref="Hold"/>, as they started waiting.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<string> Held { get; } = new();
+
     public void Dispose() => Factory.Dispose();
 
     public sealed record Captured(Uri Uri, IReadOnlyDictionary<string, string> Headers, byte[] Body)
@@ -59,6 +62,7 @@ public sealed class SecurityAlertsFixture : IDisposable
             var headers = request.Headers.ToDictionary(h => h.Key, h => string.Join(",", h.Value), StringComparer.OrdinalIgnoreCase);
             if (owner.Hold is { } hold)
             {
+                owner.Held.Enqueue(Encoding.UTF8.GetString(body));
                 await hold.WaitAsync(cancellationToken);
             }
 
@@ -775,8 +779,11 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     public async Task Urgent_alerts_go_before_the_backlog()
     {
         await UseWebhookAsync();
-        var sender = Factory.Services.GetRequiredService<SecurityAlertSender>();
+        // Its own sender, so no other test's deliveries share its workers.
+        var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        await sender.StartAsync(Ct);
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fixture.Held.Clear();
         _fixture.Hold = hold.Task;
         try
         {
@@ -785,6 +792,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
                 Assert.True(sender.TryQueue(new SecurityAlert(SecurityEvent.NewDevice, $"Backlog check {i}", "Synthetic", Now, $"backlog-check:{i}")));
             }
 
+            // Every worker is busy with the backlog, held by the receiver, when the urgent alert comes in.
+            await WaitUntilAsync(() => Task.FromResult(_fixture.Held.Count(body => body.Contains("Backlog check", StringComparison.Ordinal)) >= SecurityAlertSender.Parallel));
             Assert.True(sender.TryQueue(new SecurityAlert(SecurityEvent.ProtectionOff, "Urgent backlog check", "Synthetic", Now, "urgent-backlog-check")));
         }
         finally
@@ -793,14 +802,17 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
             hold.SetResult();
         }
 
-        // Only what the workers had already taken goes before it.
+        // The held ones finish first; the first worker free takes the urgent alert, the others may each start one more of
+        // the backlog meanwhile. The rest of the backlog waits.
         var before = 0;
         while (!(await NextRequestAsync(r => r.Text.Contains("acklog check", StringComparison.Ordinal))).Text.Contains("Urgent backlog check", StringComparison.Ordinal))
         {
             before++;
         }
 
-        Assert.InRange(before, 0, 6);
+        await sender.StopAsync(Ct);
+        sender.Dispose();
+        Assert.InRange(before, 0, (2 * SecurityAlertSender.Parallel) - 1);
     }
 
     [Fact]
@@ -1493,6 +1505,58 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         var alert = Assert.Single(await restarted.ScanAsync(Ct), a => a.Account == user.Username);
         Assert.Equal("3 failed sign-ins for alerts-recount-all", alert.Title);
+    }
+    [Fact]
+    public async Task A_start_that_fails_while_recounting_never_counts_a_failure_twice()
+    {
+        await UseSettingsAsync(s => s.FailedSignInCount = 4);
+        var user = await Factory.AddUserAsync("alerts-recount-once", GroupLevels.User);
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+
+        // The account's two failures in the first page, more than a page of others after them, then an entry whose time
+        // can't be read, in a later page.
+        await AuditAsync("signin.failed", "ip=203.0.113.91", user);
+        await AuditAsync("signin.failed", "ip=203.0.113.91", user);
+        await Factory.UpdateAsync(async db =>
+        {
+            for (var i = 0; i < 1_100; i++)
+            {
+                db.AuditLog.Add(new AuditEntry { Time = Now, Action = "signin.failed", Detail = $"ip=198.18.11.{i % 10}" });
+            }
+
+            await db.SaveChangesAsync(Ct);
+        });
+        for (var i = 0; i < 5; i++)
+        {
+            await ScanAsync();
+        }
+
+        await Watcher.StopAsync(Ct);
+        var statePath = Path.Combine(Factory.Services.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>().ResolvedDataPath, SecurityAlertState.FileName);
+        await Factory.UpdateAsync(db => db.Database.ExecuteSqlRawAsync(
+            "INSERT INTO \"AuditLog\" (\"Time\", \"Action\", \"Detail\") VALUES ('not a time', 'signin.failed', 'ip=198.18.12.1')", Ct));
+        await AuditAsync("tab.update", "Tab 1 'Filler'", null);
+        // The last run got past both (as if it read them before the damage).
+        var state = SecurityAlertState.Load(statePath)!;
+        state.AuditCursor = await ReadDbAsync(db => db.AuditLog.MaxAsync(a => a.Id, Ct));
+        state.Save(statePath);
+        try
+        {
+            using var restarted = ActivatorUtilities.CreateInstance<SecurityAlertWatcher>(Factory.Services, new SecurityAlertThrottle());
+            await Assert.ThrowsAnyAsync<Exception>(() => restarted.ScanAsync(Ct));
+            await Factory.UpdateAsync(db => db.AuditLog.Where(a => a.Detail == "ip=198.18.12.1").ExecuteDeleteAsync(Ct));
+
+            // Counted once on the start that works: two before, one more is three, the fourth alerts.
+            await AuditAsync("signin.failed", "ip=203.0.113.91", user);
+            Assert.DoesNotContain(await restarted.ScanAsync(Ct), a => a.Account == user.Username);
+            await AuditAsync("signin.failed", "ip=203.0.113.91", user);
+            Assert.Equal("4 failed sign-ins for alerts-recount-once", Assert.Single(await restarted.ScanAsync(Ct), a => a.Account == user.Username).Title);
+        }
+        finally
+        {
+            await Factory.UpdateAsync(db => db.AuditLog.Where(a => a.Detail == "ip=198.18.12.1").ExecuteDeleteAsync(Ct));
+        }
     }
     private IServiceScopeFactory Scopes => Factory.Services.GetRequiredService<IServiceScopeFactory>();
 

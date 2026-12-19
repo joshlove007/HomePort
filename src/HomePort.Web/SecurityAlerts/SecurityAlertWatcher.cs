@@ -31,7 +31,7 @@ internal sealed partial class SecurityAlertWatcher(
     private const int RecountPage = 1_000;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly FailedSignInCounter _failures = new();
+    private FailedSignInCounter _failures = new();
 
     private SecurityAlertState? _state;
     private DateTime _stateWritten;
@@ -197,7 +197,7 @@ internal sealed partial class SecurityAlertWatcher(
                 saved.Tls.TryAdd(section, json);
             }
 
-            await RecountFailuresAsync(db, saved.AuditCursor, AuditAlerts.FailureWindow(settings), cancellationToken);
+            _failures = await RecountFailuresAsync(db, saved.AuditCursor, AuditAlerts.FailureWindow(settings), cancellationToken);
             _state = saved;
             _stateWritten = now;
             sender.Restore(saved.Pending, saved.HeldBack);
@@ -221,14 +221,17 @@ internal sealed partial class SecurityAlertWatcher(
 
     /// <summary>
     /// The failed sign-ins counted before a restart aren't kept: they're counted again from the entries before the
-    /// cursor that are still within the window of the last one, so failures either side of a restart still add up.
+    /// cursor that are still within the window of the last one, so failures either side of a restart still add up. The
+    /// count is built on its own and only used once every page was read: a start that fails part way and is tried again
+    /// never counts a failure twice.
     /// </summary>
-    private async Task RecountFailuresAsync(HomePortDb db, long cursor, TimeSpan window, CancellationToken cancellationToken)
+    private static async Task<FailedSignInCounter> RecountFailuresAsync(HomePortDb db, long cursor, TimeSpan window, CancellationToken cancellationToken)
     {
+        var counted = new FailedSignInCounter();
         var end = await db.AuditLog.AsNoTracking().Where(a => a.Id <= cursor).OrderByDescending(a => a.Id).Select(a => (DateTime?)a.Time).FirstOrDefaultAsync(cancellationToken);
         if (end is not { } until)
         {
-            return;
+            return counted;
         }
 
         // Every one in the window, a page at a time in order, so no account or address loses failures that still count.
@@ -244,12 +247,12 @@ internal sealed partial class SecurityAlertWatcher(
                 .ToListAsync(cancellationToken);
             foreach (var failure in page)
             {
-                AuditAlerts.CountFailure(_failures, failure.UserId, AuditAlerts.AddressKey(AuditAlerts.IpOf(failure.Detail)), failure.Time, window);
+                AuditAlerts.CountFailure(counted, failure.UserId, AuditAlerts.AddressKey(AuditAlerts.IpOf(failure.Detail)), failure.Time, window);
             }
 
             if (page.Count < RecountPage)
             {
-                return;
+                return counted;
             }
 
             after = page[^1].Id;

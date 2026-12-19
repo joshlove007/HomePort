@@ -36,7 +36,8 @@ internal sealed partial class SecurityAlertSender(
 
     public const string FailedAction = "alerts.delivery-failed";
 
-    private const int Parallel = 4;
+    /// <summary>How many deliveries run at once.</summary>
+    internal const int Parallel = 4;
     private static readonly TimeSpan Keep = TimeSpan.FromDays(30);
 
     private readonly Queue<SecurityAlert> _urgent = new();
