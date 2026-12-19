@@ -62,6 +62,12 @@
             }
 
             var host = GateSettings.NormalizeHostName(url.IdnHost);
+            if (url.Scheme == "http")
+            {
+                // Browsers send Sec-Fetch-Dest (which the gate needs to tell a window from a frame) to https sites only.
+                return (Severity.Warning, "http:// addresses never get the HomePort button: browsers only tell the gate a page opens in its own window over https. Use the app's https:// address.");
+            }
+
             return Gate.Routes.Any(route => route.Host == host && route.InjectBar)
                 ? (Severity.Success, $"{host} shows the HomePort button, so people can get back here.")
                 : (Severity.Warning, $"{host} doesn't have the HomePort button on, so people get no way back here. Turn it on for this app on Admin > Gate.");

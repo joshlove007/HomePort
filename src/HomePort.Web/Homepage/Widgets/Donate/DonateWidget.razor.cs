@@ -17,11 +17,19 @@ public sealed partial class DonateWidget
 
     public const string CheckoutPath = "/homepage/donate/checkout";
 
+    public const string OldPageMessage = "This page is out of date. Reload it, then donate again.";
+
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
         var (settings, _) = await DonateFeed.ReadSavedAsync(context);
         var currency = settings.Currency.Trim().ToUpperInvariant();
         var decimals = DonateFeed.Decimals(currency);
+        if (!DonateFeed.IsSupported(currency))
+        {
+            // Before any history lookup, so a currency the widget can't take is never masked by Stripe's answer.
+            return new { failure = HomepageCardFailure.Settings };
+        }
+
         var signedIn = CurrentUser.From(context.Http).Id is not null;
         var (outcome, donations) = settings.ShowUserHistory && signedIn ? await DonateFeed.HistoryAsync(context) : (UpstreamOutcome.Ok, []);
         if (outcome == UpstreamOutcome.Refused)
@@ -66,7 +74,8 @@ public sealed partial class DonateWidget
     public override void MapCompat(RouteGroupBuilder api) => DonateCompat.Map(api);
 
     /// <summary>
-    /// The card's Donate button (donate.js): <c>{"amount": cents}</c> in, <c>{"url": ...}</c> out, after the card's gate.
+    /// The card's Donate button (donate.js): <c>{"amount": "7.50"}</c> (as typed, in the currency's own units) in,
+    /// <c>{"url": ...}</c> out, after the card's gate. The amount is read exactly (<see cref="DonateFeed.ParseAmount"/>).
     /// Errors are <c>{"error": "..."}</c> in words the card shows as they are.
     /// </summary>
     internal static async Task<IResult> CheckoutAsync(HttpContext http, HomepageWidgets widgets)
@@ -80,23 +89,31 @@ public sealed partial class DonateWidget
             return Results.Json(new { error = "Donations aren't available to you right now." }, statusCode: status);
         }
 
-        long? amount = null;
+        string? text = null;
         try
         {
             using var body = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: http.RequestAborted);
-            if (body.RootElement.ValueKind == JsonValueKind.Object && body.RootElement.TryGetProperty("amount", out var value) &&
-                value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var cents))
+            if (body.RootElement.ValueKind == JsonValueKind.Object && body.RootElement.TryGetProperty("amount", out var value))
             {
-                amount = cents;
+                // Only text: a card from before the amount was sent as typed sent cents as a number, which would
+                // read as 100 times the amount. Its page has to be reloaded.
+                if (value.ValueKind == JsonValueKind.Number)
+                {
+                    return Results.Json(new { error = OldPageMessage }, statusCode: StatusCodes.Status409Conflict);
+                }
+
+                text = value.ValueKind == JsonValueKind.String ? value.GetString() : null;
             }
         }
         catch (JsonException)
         {
         }
 
-        if (amount is null)
+        var (settings, _) = await DonateFeed.ReadSavedAsync(context!);
+        var (amount, invalid) = DonateFeed.ParseAmount(text, settings.Currency);
+        if (invalid is not null)
         {
-            return Results.Json(new { error = "Enter an amount." }, statusCode: StatusCodes.Status422UnprocessableEntity);
+            return Results.Json(new { error = invalid }, statusCode: StatusCodes.Status422UnprocessableEntity);
         }
 
         var (checkout, problem) = await DonateFeed.CheckoutAsync(context!, amount);
@@ -105,6 +122,7 @@ public sealed partial class DonateWidget
             CheckoutProblem.None => Results.Json(new { url = checkout!.Url }),
             CheckoutProblem.Amount => Results.Json(new { error = "That amount isn't allowed. Check the minimum." }, statusCode: StatusCodes.Status422UnprocessableEntity),
             CheckoutProblem.Fraction => Results.Json(new { error = "Donate a whole amount: this currency has no fractions." }, statusCode: StatusCodes.Status422UnprocessableEntity),
+            CheckoutProblem.Currency => Results.Json(new { error = "Donations aren't set up for this currency." }, statusCode: StatusCodes.Status409Conflict),
             _ => Results.Json(new { error = "Stripe couldn't start the donation. Try again later." }, statusCode: StatusCodes.Status502BadGateway),
         };
     }
