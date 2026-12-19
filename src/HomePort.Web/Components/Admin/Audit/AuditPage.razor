@@ -108,12 +108,12 @@ else
                                 <span class="hp-access-pill hp-access-pill-warn">Failed</span>
                             }
                         </div>
-                        @if (AuditText.Detail(detail, _groupNames) is { Length: > 0 } words)
+                        @if (AuditText.Detail(entry.Action, detail, _groupNames) is { Length: > 0 } words)
                         {
                             <div class="hp-access-audit-detail">@words</div>
                         }
                         <div class="hp-access-audit-meta">
-                            <span>@(AuditRedaction.Redact(entry.Username) is { Length: > 0 } name ? name : "System")</span>
+                            <span>@AuditText.Who(entry.Action, entry.Username)</span>
                             <span aria-hidden="true">·</span>
                             <LocalTime Value="entry.Time" />
                         </div>
