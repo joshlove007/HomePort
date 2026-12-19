@@ -48,7 +48,7 @@
 
     @if (!_canEmail)
     {
-        <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true">
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="hp-warning-text">
             Email isn't set up, so no deals can be sent. Set it up under <MudLink Href="/admin/email">System › Email</MudLink>.
         </MudAlert>
     }

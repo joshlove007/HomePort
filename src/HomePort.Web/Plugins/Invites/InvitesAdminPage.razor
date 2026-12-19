@@ -88,32 +88,6 @@
         </MudPaper>
     }
 
-    <MudPaper Outlined="true" Class="pa-4">
-        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Settings</MudText>
-        <MudStack Spacing="3">
-            <MudSwitch T="bool" @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Turn on invites" />
-            <MudSelect T="int" @bind-Value="_settings.ManageGroupId" Label="Who can make invites"
-                       HelperText="People below Co-Admin only see their own invites and can't invite into a group above their own.">
-                @foreach (var (id, label) in _managerChoices)
-                {
-                    <MudSelectItem T="int" Value="id">@label</MudSelectItem>
-                }
-            </MudSelect>
-            <MudSelect T="int?" @bind-Value="_settings.DefaultGroupId" Label="Group new invites suggest">
-                <MudSelectItem T="int?" Value="null">The default group</MudSelectItem>
-                @foreach (var group in _allowedGroups)
-                {
-                    <MudSelectItem T="int?" Value="group.Id">@GroupLabels.Name(group.Id, _groups)</MudSelectItem>
-                }
-            </MudSelect>
-            <MudNumericField T="int" @bind-Value="_settings.ExpiryDays" Label="New invites work for" Min="1" Max="InvitesSettings.MaxExpiryDays"
-                             Adornment="Adornment.End" AdornmentText="days" />
-            <MudNumericField T="int" @bind-Value="_settings.MaximumInvites" Label="Unused invites per person" Min="0" Max="1000"
-                             HelperText="For people below Co-Admin. 0 is no limit." />
-            <MudSwitch T="bool" @bind-Value="_settings.AllowDelete" Color="Color.Primary" Label="People below Co-Admin may delete their own invites" />
-        </MudStack>
-    </MudPaper>
-
     <div>
         <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Invites</MudText>
         <MudTable T="Invite" Items="_invites" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
@@ -170,6 +144,32 @@
             </NoRecordsContent>
         </MudTable>
     </div>
+
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Settings</MudText>
+        <MudStack Spacing="3">
+            <MudSwitch T="bool" @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Turn on invites" />
+            <MudSelect T="int" @bind-Value="_settings.ManageGroupId" Label="Who can make invites"
+                       HelperText="People below Co-Admin only see their own invites and can't invite into a group above their own.">
+                @foreach (var (id, label) in _managerChoices)
+                {
+                    <MudSelectItem T="int" Value="id">@label</MudSelectItem>
+                }
+            </MudSelect>
+            <MudSelect T="int?" @bind-Value="_settings.DefaultGroupId" Label="Group new invites suggest">
+                <MudSelectItem T="int?" Value="null">The default group</MudSelectItem>
+                @foreach (var group in _allowedGroups)
+                {
+                    <MudSelectItem T="int?" Value="group.Id">@GroupLabels.Name(group.Id, _groups)</MudSelectItem>
+                }
+            </MudSelect>
+            <MudNumericField T="int" @bind-Value="_settings.ExpiryDays" Label="New invites work for" Min="1" Max="InvitesSettings.MaxExpiryDays"
+                             Adornment="Adornment.End" AdornmentText="days" />
+            <MudNumericField T="int" @bind-Value="_settings.MaximumInvites" Label="Unused invites per person" Min="0" Max="1000"
+                             HelperText="For people below Co-Admin. 0 is no limit." />
+            <MudSwitch T="bool" @bind-Value="_settings.AllowDelete" Color="Color.Primary" Label="People below Co-Admin may delete their own invites" />
+        </MudStack>
+    </MudPaper>
 </MudStack>
 </BrowserZone>
 <link rel="stylesheet" href="@Assets["css/plugins-admin.css"]" />
