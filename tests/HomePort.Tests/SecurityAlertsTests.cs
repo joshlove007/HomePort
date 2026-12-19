@@ -302,12 +302,16 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     public async Task A_failing_webhook_is_retried_then_audited_without_the_payload()
     {
         await UseWebhookAsync();
-        var sender = Factory.Services.GetRequiredService<SecurityAlertSender>();
         var alert = new SecurityAlert(SecurityEvent.ImportRun, "Retry check alert", "Synthetic text for the retry check", Now, "retry-check");
-        _fixture.Respond = _ => HttpStatusCode.ServiceUnavailable;
+        const string audited = "Webhook, import alert: HTTP 503 after 3 attempt(s)";
+        var auditedBefore = (await EntriesAsync(SecurityAlertSender.FailedAction)).Count(e => e.Detail == audited);
+        // Only this alert fails: anything else still on its way is answered as usual.
+        _fixture.Respond = request => request.Content!.ReadAsStringAsync().GetAwaiter().GetResult().Contains(alert.Id.ToString(), StringComparison.Ordinal)
+            ? HttpStatusCode.ServiceUnavailable
+            : HttpStatusCode.OK;
         try
         {
-            await sender.DeliverAsync(alert, Ct);
+            await DeliverWithOwnSenderAsync(alert);
         }
         finally
         {
@@ -319,12 +323,12 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
             await NextRequestAsync(r => r.Text.Contains(alert.Id.ToString(), StringComparison.Ordinal));
         }
 
-        var delivery = await ReadDbAsync(db => db.SecurityAlertDeliveries.SingleAsync(d => d.Title == alert.Title, Ct));
+        var delivery = await ReadDbAsync(db => db.SecurityAlertDeliveries.SingleAsync(d => d.AlertId == alert.Id, Ct));
         Assert.False(delivery.Delivered);
         Assert.Equal(3, delivery.Attempts);
-        var failure = Assert.Single(await EntriesAsync(SecurityAlertSender.FailedAction), e => e.Detail!.StartsWith("Webhook, import alert", StringComparison.Ordinal));
-        Assert.Equal("Webhook, import alert: HTTP 503 after 3 attempt(s)", failure.Detail);
-        Assert.DoesNotContain("Synthetic text", failure.Detail, StringComparison.Ordinal);
+        var failures = await EntriesAsync(SecurityAlertSender.FailedAction);
+        Assert.Equal(auditedBefore + 1, failures.Count(e => e.Detail == audited));
+        Assert.DoesNotContain(failures, e => e.Detail!.Contains("Synthetic text", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -550,7 +554,9 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     public async Task A_full_queue_keeps_room_for_urgent_alerts_and_counts_the_rest_into_one_summary()
     {
         await UseWebhookAsync();
-        var sender = Factory.Services.GetRequiredService<SecurityAlertSender>();
+        // Its own sender: only its own flood is counted into its summaries.
+        var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        await sender.StartAsync(Ct);
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _fixture.Hold = hold.Task;
         bool urgent;
@@ -586,6 +592,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
             }
         }
 
+        await sender.StopAsync(Ct);
+        sender.Dispose();
         Assert.Equal(refused, summarised);
     }
 
@@ -764,15 +772,18 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         });
         await UseSettingsAsync(s => s.Email = new() { Enabled = true, UserIds = [good.Id, refused.Id] });
 
-        var alert = new SecurityAlert(SecurityEvent.ImportRun, "Per recipient check", "Synthetic", Now, "per-recipient-check");
-        await Factory.Services.GetRequiredService<SecurityAlertSender>().DeliverAsync(alert, Ct);
+        // A title of its own: any other alert still on its way while these settings are on goes to the same admins.
+        var alert = new SecurityAlert(SecurityEvent.ImportRun, $"Per recipient check {Guid.NewGuid():N}", "Synthetic", Now, "per-recipient-check");
+        await DeliverWithOwnSenderAsync(alert);
 
-        Assert.Single(smtp.Messages, m => m.To == "good-admin@example.test");
-        var rows = await ReadDbAsync(db => db.SecurityAlertDeliveries.Where(d => d.Title == alert.Title).ToListAsync(Ct));
-        Assert.Contains(rows, d => d.Delivered && d.Attempts == 1 && d.Detail == "Sent to g***@example.test");
-        Assert.Contains(rows, d => !d.Delivered && d.Attempts == 3 && d.Detail.StartsWith("r***@example.test", StringComparison.Ordinal));
-        var failure = Assert.Single(await EntriesAsync(SecurityAlertSender.FailedAction), e => e.Detail!.Contains("@example.test", StringComparison.Ordinal));
-        Assert.StartsWith("Email, import alert: r***@example.test", failure.Detail, StringComparison.Ordinal);
+        Assert.Single(smtp.Messages, m => m.To == "good-admin@example.test" && m.Subject == SecurityAlertPayload.EmailSubject(alert));
+        var rows = await ReadDbAsync(db => db.SecurityAlertDeliveries.Where(d => d.AlertId == alert.Id).ToListAsync(Ct));
+        Assert.Equal(2, rows.Count);
+        Assert.Contains(rows, d => d.Target == $"email:{good.Id}" && d.Delivered && d.Attempts == 1 && d.Detail == "Sent to g***@example.test");
+        Assert.Contains(rows, d => d.Target == $"email:{refused.Id}" && !d.Delivered && d.Attempts == 3 && d.Detail.StartsWith("r***@example.test", StringComparison.Ordinal));
+        var failures = await EntriesAsync(SecurityAlertSender.FailedAction);
+        Assert.Contains(failures, e => e.Detail!.StartsWith("Email, import alert: r***@example.test", StringComparison.Ordinal));
+        Assert.DoesNotContain(failures, e => e.Detail!.Contains("g***@example.test", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1104,11 +1115,12 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         await UseSettingsAsync(s => s.Email = new() { Enabled = true, UserIds = [demoted.Id] });
 
         var alert = new SecurityAlert(SecurityEvent.ImportRun, "Recipient recheck", "Synthetic", Now, "recipient-recheck");
-        await Factory.Services.GetRequiredService<SecurityAlertSender>().DeliverAsync(alert, Ct);
+        await DeliverWithOwnSenderAsync(alert);
 
-        Assert.Equal(1, refusals);
-        var row = await ReadDbAsync(db => db.SecurityAlertDeliveries.SingleAsync(d => d.Title == alert.Title, Ct));
+        // Counted by this alert's own delivery: another alert still on its way could take the refusal that demotes.
+        var row = await ReadDbAsync(db => db.SecurityAlertDeliveries.SingleAsync(d => d.AlertId == alert.Id, Ct));
         Assert.False(row.Delivered);
+        Assert.InRange(row.Attempts, 0, 1);
         Assert.Equal("Not sent: r***@example.test is no longer an Admin to email", row.Detail);
     }
 
@@ -1561,6 +1573,14 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     private IServiceScopeFactory Scopes => Factory.Services.GetRequiredService<IServiceScopeFactory>();
 
     private Task<IReadOnlyList<SecurityAlert>> ScanAsync() => Watcher.ScanAsync(Ct);
+
+    // Delivers one alert with a sender of its own, so no other test's deliveries share its workers, and waits until every
+    // channel is done with it.
+    private async Task DeliverWithOwnSenderAsync(SecurityAlert alert)
+    {
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        await sender.DeliverAsync(alert, Ct);
+    }
 
     private async Task UseSettingsAsync(Action<SecurityAlertSettings>? change = null)
     {
