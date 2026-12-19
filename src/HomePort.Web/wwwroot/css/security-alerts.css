@@ -34,23 +34,23 @@
   vertical-align: top;
 }
 
-.hp-alert-deliveries td:first-child {
-  white-space: nowrap;
+.hp-alert-title {
+  font-weight: 500;
+}
+
+.hp-alert-meta {
+  color: var(--mud-palette-text-secondary);
+  font-size: 0.8125rem;
 }
 
 @media (max-width: 599.98px) {
   .hp-alert-threshold {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     padding-left: 0;
   }
 
   .hp-secret-row {
     flex-direction: column;
     align-items: stretch;
-  }
-
-  .hp-alert-deliveries th:nth-child(3),
-  .hp-alert-deliveries td:nth-child(3) {
-    display: none;
   }
 }

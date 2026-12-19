@@ -76,7 +76,7 @@
                 <MudCard Outlined="true">
                     <MudCardHeader>
                         <CardHeaderContent><MudText Typo="Typo.h6" HtmlTag="h2">Email</MudText></CardHeaderContent>
-                        <CardHeaderActions><StatusBadge Status="Status(AlertChannel.Email)" /></CardHeaderActions>
+                        <CardHeaderActions><StatusBadge Status="Status(AlertChannel.Email)" Label="@StatusLabel(AlertChannel.Email)" /></CardHeaderActions>
                     </MudCardHeader>
                     <MudCardContent>
                         @if (!_mailConfigured)
@@ -103,7 +103,7 @@
                 <MudCard Outlined="true">
                     <MudCardHeader>
                         <CardHeaderContent><MudText Typo="Typo.h6" HtmlTag="h2">Webhook</MudText></CardHeaderContent>
-                        <CardHeaderActions><StatusBadge Status="Status(AlertChannel.Webhook)" /></CardHeaderActions>
+                        <CardHeaderActions><StatusBadge Status="Status(AlertChannel.Webhook)" Label="@StatusLabel(AlertChannel.Webhook)" /></CardHeaderActions>
                     </MudCardHeader>
                     <MudCardContent>
                         <MudSwitch T="bool" @bind-Value="_settings.Webhook.Enabled" Color="Color.Primary" Label="Call a webhook" />
@@ -126,7 +126,7 @@
                 <MudCard Outlined="true">
                     <MudCardHeader>
                         <CardHeaderContent><MudText Typo="Typo.h6" HtmlTag="h2">ntfy</MudText></CardHeaderContent>
-                        <CardHeaderActions><StatusBadge Status="Status(AlertChannel.Ntfy)" /></CardHeaderActions>
+                        <CardHeaderActions><StatusBadge Status="Status(AlertChannel.Ntfy)" Label="@StatusLabel(AlertChannel.Ntfy)" /></CardHeaderActions>
                     </MudCardHeader>
                     <MudCardContent>
                         <MudSwitch T="bool" @bind-Value="_settings.Ntfy.Enabled" Color="Color.Primary" Label="Publish to ntfy" />
@@ -152,20 +152,26 @@
                         }
                         else
                         {
-                            <MudSimpleTable Dense="true" Elevation="0" Class="hp-alert-deliveries">
-                                <thead><tr><th>When</th><th>Alert</th><th>Channel</th><th>Result</th></tr></thead>
-                                <tbody>
-                                    @foreach (var delivery in _deliveries)
-                                    {
-                                        <tr>
-                                            <td><LocalTime Value="delivery.Time" /></td>
-                                            <td>@delivery.Title</td>
-                                            <td>@ChannelWords(delivery.Channel)</td>
-                                            <td><StatusBadge Status="@(delivery.Delivered ? AdminStatus.Ok : AdminStatus.Problem)" Label="@(delivery.Delivered ? "Sent" : "Failed")" Detail="@delivery.Detail" /></td>
-                                        </tr>
-                                    }
-                                </tbody>
-                            </MudSimpleTable>
+                            <MudTable T="SecurityAlertDelivery" Items="_deliveries" Dense="true" Elevation="0" Breakpoint="Breakpoint.Sm" Class="hp-alert-deliveries">
+                                <HeaderContent>
+                                    <MudTh>Alert</MudTh>
+                                    <MudTh>Result</MudTh>
+                                </HeaderContent>
+                                <RowTemplate>
+                                    <MudTd DataLabel="Alert">
+                                        <div>
+                                            <div class="hp-alert-title">@context.Title</div>
+                                            <div class="hp-alert-meta">@ChannelWords(context.Channel) · <LocalTime Value="context.Time" /></div>
+                                        </div>
+                                    </MudTd>
+                                    <MudTd DataLabel="Result">
+                                        <div>
+                                            <StatusBadge Status="@(context.Delivered ? AdminStatus.Ok : AdminStatus.Problem)" Label="@(context.Delivered ? "Sent" : "Failed")" />
+                                            <div class="hp-alert-meta">@context.Detail@(context.Attempts > 1 ? $" · {context.Attempts} tries" : string.Empty)</div>
+                                        </div>
+                                    </MudTd>
+                                </RowTemplate>
+                            </MudTable>
                         }
                     </MudCardContent>
                 </MudCard>
@@ -214,7 +220,7 @@
             .Select(u => new { u.Id, u.Username, u.Email })
             .ToListAsync();
         _admins = [.. admins.Where(a => MailAddresses.IsUsable(a.Email) && !User.IsReservedEmail(a.Email)).Select(a => (a.Id, $"{a.Username} ({a.Email})"))];
-        _deliveries = await db.SecurityAlertDeliveries.AsNoTracking().OrderByDescending(d => d.Id).Take(20).ToListAsync();
+        _deliveries = await db.SecurityAlertDeliveries.AsNoTracking().OrderByDescending(d => d.Time).ThenByDescending(d => d.Id).Take(20).ToListAsync();
         _saved.Take(Snapshot);
     }
 
@@ -247,7 +253,7 @@
         {
             var (sent, message) = await SecurityAlertsAdmin.SendTestAsync(Scopes, Caller, channel, CancellationToken.None);
             Snackbar.Add(message, sent ? Severity.Success : Severity.Warning);
-            _deliveries = await ReadAsync(db => db.SecurityAlertDeliveries.AsNoTracking().OrderByDescending(d => d.Id).Take(20).ToListAsync());
+            _deliveries = await ReadAsync(db => db.SecurityAlertDeliveries.AsNoTracking().OrderByDescending(d => d.Time).ThenByDescending(d => d.Id).Take(20).ToListAsync());
         }
         finally
         {
@@ -271,6 +277,10 @@
             : _deliveries.FirstOrDefault(d => d.Channel == name) is { Delivered: false } ? AdminStatus.Problem
             : AdminStatus.Ok;
     }
+
+    // Set up but nothing sent through it yet: ready, not known to work.
+    private string? StatusLabel(AlertChannel channel) =>
+        Status(channel) == AdminStatus.Ok && !_deliveries.Any(d => d.Channel == SecurityAlertChannels.Name(channel)) ? "Ready" : null;
 
     // Tests use the saved settings, so they wait for unsaved changes to be saved or discarded.
     private RenderFragment TestAction(AlertChannel channel) =>
