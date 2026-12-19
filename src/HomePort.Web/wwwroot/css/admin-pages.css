@@ -1,0 +1,388 @@
+/* Shared admin page patterns (docs/development.md, "Settings forms"): the page header, the Overview dashboard, the
+   unsaved-changes bar, duration fields and snackbars. Colors are MudBlazor's palette (HomePortTheme.cs, which mirrors
+   app.css) and the shared status tokens (--hp-ok, --hp-warn and their -bg variants) where they exist. */
+
+/* Page header: title and one line of description on the left, the page's main action on the right. */
+.hp-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 24px;
+}
+
+/* Overview: a main column (checklist, activity) and a side column (health, quick links). */
+.hp-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+@media (min-width: 960px) {
+  .hp-overview {
+    grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr);
+    align-items: start;
+  }
+}
+
+.hp-overview-main,
+.hp-overview-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+
+.hp-overview-card {
+  padding: 20px;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 12px;
+  background: var(--mud-palette-surface);
+}
+
+.hp-overview-skeleton {
+  border-radius: 12px;
+}
+
+.hp-overview-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.hp-overview-count {
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+  white-space: nowrap;
+}
+
+.hp-overview-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 24px 8px;
+  color: var(--mud-palette-text-secondary);
+  text-align: center;
+}
+
+.hp-overview-empty .mud-icon-root {
+  width: 48px;
+  height: 48px;
+}
+
+.hp-overview-empty p {
+  margin: 0;
+}
+
+/* Setup checklist: each step is one link row. */
+.hp-checklist {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hp-checklist a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px;
+  border-radius: 8px;
+  color: var(--mud-palette-text-primary);
+  text-decoration: none;
+}
+
+.hp-checklist a:hover {
+  background: var(--hp-hover, var(--mud-palette-action-default-hover));
+}
+
+.hp-checklist a:focus-visible,
+.hp-quicklinks a:focus-visible,
+.hp-health-link:focus-visible {
+  outline: 2px solid var(--hp-focus, var(--mud-palette-primary));
+  outline-offset: 2px;
+}
+
+.hp-checklist-mark {
+  display: inline-flex;
+  color: var(--mud-palette-text-secondary);
+}
+
+.hp-checklist-done .hp-checklist-mark {
+  color: var(--hp-ok, var(--mud-palette-success));
+}
+
+.hp-checklist-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.hp-checklist-title {
+  font-weight: 600;
+}
+
+.hp-checklist-done .hp-checklist-title {
+  color: var(--mud-palette-text-secondary);
+  font-weight: 500;
+}
+
+.hp-checklist-hint {
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+}
+
+.hp-checklist-go {
+  color: var(--mud-palette-text-secondary);
+}
+
+/* Recent activity */
+.hp-activity {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hp-activity li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+.hp-activity li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.hp-activity-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--mud-palette-text-secondary);
+}
+
+.hp-activity-failed .hp-activity-icon {
+  color: var(--hp-warn, var(--mud-palette-warning));
+}
+
+.hp-activity-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.hp-activity-detail {
+  overflow: hidden;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-activity time {
+  flex-shrink: 0;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+  white-space: nowrap;
+}
+
+/* Health: label on the left, value (and a detail line) on the right. */
+.hp-health {
+  margin: 0;
+}
+
+.hp-health-row {
+  display: grid;
+  grid-template-columns: minmax(96px, 2fr) 3fr;
+  gap: 4px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+.hp-health-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.hp-health dt {
+  color: var(--mud-palette-text-secondary);
+  font-size: .875rem;
+}
+
+.hp-health dd {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+}
+
+.hp-health-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.hp-health-ok .hp-health-value::before {
+  content: "";
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--hp-ok, var(--mud-palette-success));
+}
+
+.hp-health-warn .hp-health-value {
+  color: var(--hp-warn, var(--mud-palette-text-primary));
+}
+
+.hp-health-warn .hp-health-value .mud-icon-root {
+  color: var(--hp-warn, var(--mud-palette-warning));
+}
+
+.hp-health-detail {
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+}
+
+.hp-health-link {
+  color: var(--mud-palette-primary);
+  font-size: .875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.hp-health-link:hover {
+  text-decoration: underline;
+}
+
+/* Quick links: two columns of icon + name. */
+.hp-quicklinks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hp-quicklinks a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 8px;
+  color: var(--mud-palette-text-primary);
+  text-decoration: none;
+}
+
+.hp-quicklinks a:hover {
+  background: var(--hp-hover, var(--mud-palette-action-default-hover));
+}
+
+.hp-quicklinks .mud-icon-root {
+  color: var(--mud-palette-text-secondary);
+}
+
+/* The unsaved-changes bar: sticks to the bottom of the window while the form has changes. */
+.hp-unsaved {
+  position: sticky;
+  bottom: 16px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 24px;
+  padding: 10px 12px 10px 20px;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 12px;
+  background: var(--mud-palette-surface);
+  box-shadow: var(--hp-shadow, 0 8px 24px rgba(15, 23, 42, .18));
+  animation: hp-unsaved-in 160ms cubic-bezier(.2, 0, 0, 1);
+}
+
+.hp-unsaved-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.hp-unsaved-text .mud-icon-root {
+  color: var(--mud-palette-primary);
+}
+
+.hp-unsaved-actions {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+@keyframes hp-unsaved-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (max-width: 599.98px) {
+  .hp-unsaved {
+    bottom: 8px;
+    padding: 8px 8px 8px 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hp-unsaved {
+    animation: none;
+  }
+}
+
+/* A duration: the number, then its unit in words. */
+.hp-duration {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.hp-duration-amount {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.hp-duration-unit {
+  flex: 0 0 132px;
+}
+
+/* Snackbars (bottom centre, UiSetup): plain messages and successes are a calm inverse surface, not saturated green. */
+.mud-snackbar.mud-alert-filled-normal,
+.mud-snackbar.mud-alert-filled-success,
+.mud-snackbar.mud-alert-filled-info {
+  background-color: var(--mud-palette-text-primary);
+  color: var(--mud-palette-surface);
+}
+
+.mud-snackbar.mud-alert-filled-success .mud-snackbar-icon,
+.mud-snackbar.mud-alert-filled-info .mud-snackbar-icon,
+.mud-snackbar.mud-alert-filled-normal .mud-snackbar-icon,
+.mud-snackbar.mud-alert-filled-success .mud-icon-button,
+.mud-snackbar.mud-alert-filled-info .mud-icon-button,
+.mud-snackbar.mud-alert-filled-normal .mud-icon-button {
+  color: inherit;
+}
+
+.mud-snackbar {
+  border-radius: 8px;
+}

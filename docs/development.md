@@ -207,7 +207,20 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   its `Leading` slot. The drawer is always there from 600px up. Light/dark is the header's `homeport_theme` choice:
   AdminLayout reads the cookie while prerendering (so MudBlazor's first paint is right; with no cookie a
   `prefers-color-scheme` stylesheet covers it until the live connection asks the browser) and
-  `wwwroot/js/admin-theme.js` passes header.js's `hp:themechange` to MudBlazor. Snackbars are bottom centre.
+  `wwwroot/js/admin-theme.js` passes header.js's `hp:themechange` to MudBlazor. Snackbars are bottom centre (set once
+  in `Components/UiSetup.cs`, see [Settings forms](#settings-forms)).
+- The admin Overview (`/admin`, `Components/Admin/AdminHome.razor`) reads `Admin/Overview/AdminOverview.cs`: a setup
+  checklist, a health card and the last ten audit entries in words (`ActivityText`). It must stay fast and work while
+  apps are down, so it never calls an app or identity provider: only the database, settings, local files and memory
+  (homepage loads are counted in memory by `Homepage/WidgetHealth.cs`: a card's data load, or a `GET` route with
+  `.WithWidgetErrors` whose own path words aren't `test`, `search`, `metadata` or `names`, counts when it fails or
+  when it got an answer from the app; one that read nothing counts as neither). Facts only admins may see (database, backups,
+  two-factor sign-in of admins, the importer) are left out for co-admins.
+- Admin pages don't use `<HeadContent>`: only the last one rendered shows, and AdminLayout's carries `admin.css` and
+  `header.js`. A page that needs its own stylesheet links it in its body (as the users, single sign-on and audit pages
+  do with `css/admin-access.css`).
+- Times on admin pages: wrap the page in `<BrowserZone>` and show each time with `<LocalTime Value="..." />` ("3 hours
+  ago", the full date and time in the viewer's own time zone on hover and focus; UTC until the browser has answered).
 - **Add a section to the account area the same way**: `@attribute [AccountLink("Sessions", "Where you're signed in",
   Order = 20, Icon = Icons.Material.Outlined.Devices)]` on a `Components/Portal/` page, and wrap the page in
   `<AccountShell Section="/account/sessions" Title="Sessions">`. The shell draws the section menu (left on wide screens,
@@ -296,6 +309,50 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   (homarr-labs/dashboard-icons, names only; `update-dashboard-icons.py` next to it refreshes them); leaving a tab's
   name with no icon picks the logo of the same name (`DashboardIcons.Suggest`).
 
+### Settings forms
+
+Every admin settings page follows one pattern (styles in `wwwroot/css/admin-pages.css`):
+
+- **Page header:** `<div class="hp-page-header">` with the `h1` title and one line of description, the page's main
+  action (if any) on the right.
+- **Inputs are outlined and dense everywhere.** `Components/MudInputDefaults.cs` sets `Variant.Outlined` and
+  `Margin.Dense` on every MudBlazor text field, numeric field, select, autocomplete and picker, so don't pass `Variant`
+  or `Margin` on inputs (only to deliberately differ). Buttons are untouched.
+- **Labels say what, helper text says why.** The label is short; `HelperText` (shown below the field) explains it.
+- **Units in words.** Never ask for milliseconds. A duration stored in milliseconds (Organizr's names and values) is
+  edited with `<DurationField Label="Lockout" @bind-Milliseconds="_settings.LockoutMs" HelperText="..." />`: a number
+  and seconds / minutes / hours, shown in the largest unit that holds the stored value exactly, so opening and saving a
+  page never changes a value (`Durations`). Other units go in an end adornment: `Adornment="Adornment.End" AdornmentText="days"`.
+- **One save model: the unsaved-changes bar.** No Save button at the bottom of the form; instead
+  `UnsavedChangesBar` sticks to the bottom of the window, only while the form differs from what was loaded, with
+  "Unsaved changes · Discard · Save". Leaving the page with changes asks first (a dialog inside the admin, the
+  browser's own prompt for a reload or another site). Actions that apply at once (uploads, generating a key, test
+  buttons) stay where they are and aren't part of the form. To adopt it:
+
+  ```razor
+  <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+
+  @code {
+      private readonly FormSnapshot _saved = new();
+
+      private protected override async Task LoadAsync()
+      {
+          _settings = await ReadAsync(...);
+          _saved.Take(_settings);          // after loading, and again after every successful save
+      }
+
+      private void Discard() => _settings = _saved.Restore<MySettings>();
+  }
+  ```
+
+  A page that edits several objects bundles them in a small record (`SigninSettingsPage`'s `Form`) and snapshots
+  that. `FormSnapshot` compares JSON, so everything the record holds counts; keep typed passwords out of it unless
+  they're saved with the form (masked placeholders are fine). Pages on `AdminPage.ChangeAsync` get the snapshot
+  retaken for free, since a successful change calls `LoadAsync` again.
+- **Messages:** snackbars sit at the bottom centre for 4 seconds, one of each at a time. Success is short and names
+  the thing: "Menu settings saved", "Tab deleted" (no "Saved!" and no trailing period); it shows as a neutral
+  inverse-surface toast. Errors say what to do next.
+
 ### Tab shell
 
 - **Loading and failure.** Each iframe pane has `FramePaneStatus.razor` under its iframe; `portal.js` sets `data-state`
@@ -304,7 +361,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   the markup so an app that loads before `portal.js` still counts. The failure panel offers Open in a new window, Try
   again, Edit tab (Co-Admin and up) and, after a timeout, Show the page anyway. A browser can't see into another
   site's frame (an app refusing to be framed fires `load` like any other), so the detectable reasons are: `timeout`
-  (no `load` in 8 seconds), `insecure` (http:// app in an https:// portal, except localhost), `blocked` (a same-origin
+  (no `load` in 8 seconds), `insecure` (http:// app in an https:// portal, except loopback hosts browsers trust:
+  `localhost`, `*.localhost`, 127.0.0.0/8 and `[::1]`), `blocked` (a same-origin
   frame left at `about:blank`, or the server hint below). For the rest, the header shows Reload and Open in a new
   window while an iframe tab is open (`HeaderModel.ShowTabActions`/`FrameUrl`, `hp:tabshown` carries `url`).
 - **Server hint (TODO, tab editor).** An admin-only, cached check of a *saved* tab URL's `X-Frame-Options` and
@@ -312,14 +370,19 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   portal's origin, render `data-frame-hint="blocked"` on that tab's `section.hp-pane` in `Home.razor`: `portal.js`
   then shows the failure panel straight away instead of loading the app (Try again still loads it). The panel's Edit
   tab link is `/admin/tabs?edit=<tab id>` (`FramePaneStatus.EditHref`); the tabs page should open that tab's editor.
-- **Quick switcher.** Ctrl+K / Cmd+K, `/` (when not typing) or the header's Search pill (wide screens) opens
-  `Components/Portal/QuickSwitcher.razor` (`js/palette.js`): every tab the caller can see and, for Co-Admin and up, the
-  admin pages from `AdminNav` (`QuickSwitcherEntries.For`). Rows are links; tab rows carry `data-hp-tab`, so Enter
-  opens them the way the sidebar does. Portal pages only for now; the admin layout could render the same markup.
+- **Quick switcher.** Ctrl+K / Cmd+K or the header's Search pill (wide screens; a round search button between 701 and
+  900px) opens `Components/Portal/QuickSwitcher.razor` (`js/palette.js`): every tab the caller can see and, for
+  Co-Admin and up, the admin pages from `AdminNav` (`QuickSwitcherEntries.For`). No single-key shortcut such as `/`
+  (WCAG 2.1.4). Rows are links; tab rows carry `data-hp-tab`, so Enter opens them the way the sidebar does. Tab moves
+  between the search box and the Close button (`data-hp-palette-close`); keys are ignored while an IME is composing.
+  Closing puts focus back on what opened it, or on the Apps button or account menu when it was opened from inside
+  those; after a tab is picked, on the open tab's link or a header button if the opener is gone. Portal pages only
+  for now; the admin layout could render the same markup.
 - **Remembered categories.** The sidebar's open and closed categories are kept in `localStorage` under
   `homeport.menu.<hash>` (`data-hp-store` on `#hp-sidebar`: the first 16 hex digits of SHA-256 of
   `homeport-menu:<user id>`, `guest` for guests), by category name. Only what people click counts, so the admin's
-  "expanded by default" still applies to the other categories. On wide screens the menu button hides the sidebar,
+  "expanded by default" still applies to the other categories. Switching tabs opens the new tab's category, but on page
+  load a category the user closed stays closed even when it holds the open tab. On wide screens the menu button hides the sidebar,
   remembered as `homeport.sidebar.<hash>` = `hidden`; `js/portal-start.js` (given the hash as `data-hp-store`) applies it
   before the first paint. On phones the sidebar slides over the content instead.
 - **Icons.** App icons are drawn bare by default; the `portal` section's `iconBackgrounds` (`none` or `subtle`, on
@@ -443,6 +506,10 @@ Record who did what in `AuditLog` (`AuditEntry`), in the same `SaveChanges` (and
 The audit log is at `/admin/audit` (Admin and Co-Admin; only admins export CSV or change retention). The `audit`
 settings section holds `retentionDays` (default 365, 0 keeps everything); a background job deletes older entries daily
 in small batches and leaves an `audit.prune` entry.
+
+The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage
+widget") with an icon for its area, and the detail without ids, `True`/`False` or group numbers. When you add an action
+key, add its phrase there; an unknown key reads as "Area: verb". The CSV export keeps the stored text.
 
 ### Integrations
 

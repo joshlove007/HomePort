@@ -218,11 +218,14 @@
     ]);
   };
 
-  // Browsers refuse http:// frames in an https:// page (this computer's own addresses excepted).
+  // Browsers refuse http:// frames in an https:// page, except from this computer's own addresses, which they trust:
+  // localhost and *.localhost, 127.0.0.0/8 and [::1]. URL() has already put the host in its canonical form.
+  const loopback = host => host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
   const insecure = url => {
     try {
       const target = new URL(url, location.href);
-      return location.protocol === 'https:' && target.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(target.hostname);
+      return location.protocol === 'https:' && target.protocol === 'http:' && !loopback(target.hostname);
     } catch {
       return false;
     }
@@ -377,11 +380,18 @@
     return null;
   };
 
+  // The open tab's category opens to show it, except on page load when the user closed that category themselves.
+  let firstMark = true;
   const markLinks = name => {
+    const keepClosed = firstMark && storeKey ? savedCategories() : {};
+    firstMark = false;
     document.querySelectorAll('a[data-hp-tab]').forEach(link => {
       if (link.dataset.hpTab.toLowerCase() === (name || '').toLowerCase()) {
         link.setAttribute('aria-current', 'page');
-        link.closest('details.hp-category')?.setAttribute('open', '');
+        const category = link.closest('details.hp-category');
+        if (category && keepClosed[category.dataset.hpCategory] !== false) {
+          category.open = true;
+        }
       } else {
         link.removeAttribute('aria-current');
       }
