@@ -7,7 +7,7 @@
 //   hp:themechange   (document) detail { choice: 'system'|'light'|'dark', dark: boolean }.
 //   hp:tabreload     (document) the header's reload button was pressed (portal.js reloads the open tab).
 // And it listens for:
-//   hp:tabshown      (document) detail { name, url }: a tab was shown; closes the launcher, updates the header title,
+//   hp:tabshown      (document) detail { name, url }: a tab was shown; closes the launcher, updates the header title and logo,
 //                    and shows the reload and new-window buttons when url (an iframe tab's address) is set.
 (() => {
   'use strict';
@@ -72,12 +72,44 @@
   });
 
   // --- App launcher --------------------------------------------------------------------------------------------------
-  // A popover of tiles under the 9-dot button. Opening moves focus to the current (or first) tile; Escape and the
-  // button put it back on the button. A click elsewhere, focus moving out, or opening a tab closes it.
+  // A popover of tiles under the 9-dot button. Opening moves focus to the filter field on wide screens when there is
+  // one (more than 12 apps), otherwise to the current (or first) tile; Escape and the button put it back on the button.
+  // A click elsewhere, focus moving out, or opening a tab closes it.
   const launcher = () => document.getElementById('hp-launcher');
   const launcherButton = () => document.querySelector('[data-hp-launcher-toggle]');
-  const tiles = () => [...(launcher()?.querySelectorAll('.hp-launcher-tile') ?? [])];
+  const launcherFilter = () => launcher()?.querySelector('[data-hp-launcher-filter]') ?? null;
+  const wide = window.matchMedia('(min-width: 701px)');
+  // Tiles the filter left in view.
+  const tiles = () => [...(launcher()?.querySelectorAll('.hp-launcher-tile') ?? [])].filter(tile => !tile.closest('[hidden]'));
   const launcherOpen = () => launcher()?.hidden === false;
+
+  const fold = text => (text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+  // A tile stays when its name or its category's name contains what was typed.
+  const filterLauncher = () => {
+    const panel = launcher();
+    const field = launcherFilter();
+    if (!panel || !field) {
+      return;
+    }
+    const query = fold(field.value.trim());
+    let shown = 0;
+    panel.querySelectorAll('.hp-launcher-group').forEach(group => {
+      const heading = fold(group.dataset.hpHeading);
+      let inGroup = 0;
+      group.querySelectorAll('.hp-launcher-tile').forEach(tile => {
+        const match = !query || fold(tile.title).includes(query) || heading.includes(query);
+        tile.parentElement.hidden = !match;
+        inGroup += match ? 1 : 0;
+      });
+      group.hidden = inGroup === 0;
+      shown += inGroup;
+    });
+    const empty = panel.querySelector('[data-hp-launcher-empty]');
+    if (empty) {
+      empty.textContent = shown > 0 ? '' : 'No apps match';
+    }
+  };
 
   const setLauncherOpen = (open, returnFocus) => {
     const panel = launcher();
@@ -89,19 +121,45 @@
     if (open) {
       closePopups(null);
       document.dispatchEvent(new CustomEvent('hp:launcheropen'));
-      panel.scrollTop = 0;
+      const field = launcherFilter();
+      if (field && field.value) {
+        field.value = '';
+        filterLauncher();
+      }
+      const body = panel.querySelector('.hp-launcher-body');
+      if (body) {
+        body.scrollTop = 0;
+      }
       const all = tiles();
-      (all.find(tile => tile.getAttribute('aria-current') === 'page') || all[0])?.focus();
+      // A phone's on-screen keyboard would cover the tiles, so the field only takes focus on wide screens.
+      (field && wide.matches ? field : all.find(tile => tile.getAttribute('aria-current') === 'page') || all[0])?.focus();
     } else if (returnFocus) {
       launcherButton()?.focus();
     }
   };
 
-  // Arrow keys move between tiles by where they are on screen, so they follow the grid across groups.
+  // Arrow keys move between tiles by where they are on screen, so they follow the grid across groups. Up from the top
+  // row goes to the filter field; typing on a tile types into it.
   const moveInLauncher = event => {
+    const field = launcherFilter();
     const all = tiles();
+    if (field && document.activeElement === field) {
+      if (event.key === 'ArrowDown' && all.length > 0) {
+        event.preventDefault();
+        all[0].focus();
+      } else if (event.key === 'Enter' && all.length > 0) {
+        event.preventDefault();
+        all[0].click();
+      }
+      return;
+    }
     const index = all.indexOf(document.activeElement);
     if (index < 0) {
+      return;
+    }
+    if (field && event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      // Focus moves before the key's character is typed, so it lands in the field.
+      field.focus();
       return;
     }
     let next = null;
@@ -128,6 +186,9 @@
           }
         }
       });
+      if (!next && !down) {
+        next = field;
+      }
     } else {
       return;
     }
@@ -189,6 +250,12 @@
     }
   });
 
+  document.addEventListener('input', event => {
+    if (event.target instanceof Element && event.target.matches('[data-hp-launcher-filter]')) {
+      filterLauncher();
+    }
+  });
+
   // Focus leaving both the panel and its button (Tab past the last tile, Shift+Tab past the button) closes it.
   document.addEventListener('focusout', event => {
     const panel = launcher();
@@ -210,6 +277,12 @@
     setLauncherOpen(false, launcher()?.contains(document.activeElement) === true);
     document.querySelectorAll('[data-hp-header-title]').forEach(title => {
       title.textContent = event.detail?.name ?? '';
+    });
+    // The open tab's logo beside its name (wide screens, launcher navigation): a copy of its menu tile's.
+    const name = event.detail?.name;
+    const source = name ? [...document.querySelectorAll('a[data-hp-tab]')].find(link => link.dataset.hpTab === name)?.querySelector('.hp-icon-tile') : null;
+    document.querySelectorAll('[data-hp-header-icon]').forEach(slot => {
+      slot.replaceChildren(...(source ? [source.cloneNode(true)] : []));
     });
     // Reload and open-in-a-new-window, for iframe tabs only.
     const url = event.detail?.url;

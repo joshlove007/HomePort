@@ -45,6 +45,7 @@ else
             var isSelected = tab == _selected;
             var timeout = TimeoutMode(tab);
             <section class="hp-pane" data-tab="@tab.Name" hidden="@(!isSelected)" aria-label="@tab.Name"
+                     data-tab-id="@(tab.Kind == TabKind.Iframe ? (int?)tab.Tab.Id : null)"
                      data-state="@(isSelected && tab.Kind == TabKind.Iframe ? "pending" : null)"
                      data-preload="@(tab.Tab.Preload && tab.Kind == TabKind.Iframe ? "true" : null)"
                      data-timeout="@timeout" data-timeout-ms="@(timeout is null ? null : tab.Tab.TimeoutMs)">
