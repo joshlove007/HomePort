@@ -411,6 +411,8 @@
     observer?.observe(chip);
     syncStrip(strip);
     setExpanded(card, card.hasAttribute('data-hp-expanded'));
+    // Its regions may still be loading when the card folds.
+    syncChipBusy(card);
     return chip;
   };
 
@@ -616,6 +618,20 @@
     }
   };
 
+  // A chip's Retry spins while its card or any region the card owns is loading (Jellyfin and Emby load through their
+  // regions), automatic retries and Retry alike, and stops only once all of them are done.
+  const syncChipBusy = region => {
+    const owner = region.closest('.hp-widget[data-hp-src]');
+    const chip = owner ? chips.get(owner) : null;
+    if (chip) {
+      if (cardRegions(owner).some(other => state.get(other).busy)) {
+        chip.setAttribute('aria-busy', 'true');
+      } else {
+        chip.removeAttribute('aria-busy');
+      }
+    }
+  };
+
   const load = async region => {
     const entry = state.get(region);
     if (entry.busy) {
@@ -626,7 +642,7 @@
     entry.stale = false;
     const card = isCard(region);
     region.setAttribute('aria-busy', 'true');
-    chips.get(region)?.setAttribute('aria-busy', 'true');
+    syncChipBusy(region);
     // The skeleton only stands in before anything is known. A card already showing data or a problem keeps it while
     // it refreshes; its refresh icon spins (homepage.css) instead of the card flickering back to grey lines.
     if (card && !region.hasAttribute('data-hp-loaded') && cardRegions(region).every(other => !state.get(other).result)) {
@@ -680,8 +696,8 @@
     } finally {
       clearTimeout(timeout);
       region.removeAttribute('aria-busy');
-      chips.get(region)?.removeAttribute('aria-busy');
       entry.busy = false;
+      syncChipBusy(region);
       const owner = region.closest('.hp-widget[data-hp-src]');
       if (owner && state.has(owner)) {
         refreshCard(owner);

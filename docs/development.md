@@ -920,7 +920,7 @@ How it fits together:
   shows the whole card again (`data-hp-expanded`). A collapsed card then leaves the grid (`data-hp-chipped`), so it
   leaves no hole, for a chip in one **"Not answering (N)" strip** under the grid (`section.hp-down-strip[data-hp-down]`,
   rendered empty and `hidden`; homepage.js fills it in the cards' order and hides it when it's empty): the logo, the
-  name, "since 14:02", *Retry* (spins while the card loads) and a details toggle that brings the whole card back into
+  name, "since 14:02", *Retry* (spins while the card or any region it owns is loading, until all of them are done) and a details toggle that brings the whole card back into
   the grid; the card's own toggle folds it back into its chip, and focus follows. A card counts as visible for its
   refreshes while its chip is. It keeps retrying and opens up by itself once anything works;
   keyboard focus on a part that disappears moves to the card's refresh or Retry, or its chip's Retry. The page header (`PageHeader` widget) greets
