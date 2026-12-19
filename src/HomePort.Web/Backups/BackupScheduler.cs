@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Web.Compat;
 using HomePort.Web.Hosting;
+using HomePort.Web.SecurityAlerts;
 using Microsoft.Data.Sqlite;
 
 namespace HomePort.Web.Backups;
@@ -8,7 +9,8 @@ namespace HomePort.Web.Backups;
 /// <summary>
 /// Scheduled backups (settings section <c>backups</c>): every <see cref="Tick"/> it checks whether the newest scheduled
 /// backup is a day (or a week) old and makes one, then applies the retention. It also clears expired exports and
-/// abandoned uploads, and on start writes the audit entry for a restore applied at this start.
+/// abandoned uploads, and on start writes the audit entry for a restore applied at this start (after the security
+/// alerts watcher took its fresh baseline from the restored database).
 /// </summary>
 internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeProvider time, ILogger<BackupScheduler> logger) : BackgroundService
 {
@@ -22,6 +24,13 @@ internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeP
         try
         {
             await using var scope = scopes.CreateAsyncScope();
+            if (scope.ServiceProvider.GetRequiredService<RestoreOutcomes>().Last is { Applied: true })
+            {
+                // The restore set the watcher's old checkpoint aside: its first look now takes the baseline at the end
+                // of the restored log, so the restore's own entry below is the first thing it reads afterwards.
+                await scope.ServiceProvider.GetRequiredService<SecurityAlertWatcher>().ScanAsync(cancellationToken);
+            }
+
             await BackupsAdmin.AuditOutcomeAsync(scope.ServiceProvider, cancellationToken);
         }
         catch (SqliteException exception)

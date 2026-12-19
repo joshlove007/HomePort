@@ -78,8 +78,12 @@ At the next start, before anything opens the database:
   removed, so everyone signs in again and nothing revoked since the export comes back;
 - the archive's keys are **added** to the key ring (none are removed, so the copy from before the restore can still
   read its secrets); the Entra certificate is replaced;
-- then the migrations run as on every start, and the audit log gets *Restored from a backup archive* naming who
-  staged it and the safety copy.
+- the security alerts checkpoint (`security-alerts.json`) moves aside with them: it belongs to the replaced database
+  (its audit cursor can be past the restored log's end, which would skip new entries), so the watcher takes a fresh
+  baseline from the restored database;
+- then the migrations run as on every start, the watcher takes that baseline, and the restored audit log gets a
+  `database.restore` entry (*Restored from a backup archive*) naming who staged it and the safety copy, the first
+  entry the watcher reads afterwards.
 
 If the swap fails, the old database is put back, the marker is renamed `restore.failed.json` and HomePort starts as it
 was, with the reason in its log and on the page. If even putting it back fails, HomePort stops instead of starting
@@ -94,8 +98,8 @@ To undo a restore (the safety copy is a database, not an export, so the page can
 Every step is in the audit log under *Database*, without passphrases or file contents: `database.backup`
 (`.download`, `.delete`, `.settings`, `.prune`), `database.export` (`.download`), `database.restore.preview`,
 `database.restore.rejected` (wrong passphrase, damaged or refused archive), `database.restore.rehearsal`
-(`.rehearsal.failed`), `database.restore.staged`, `database.restore.cancel`, `database.restore.applied` and
-`database.restore.failed`. Exports and restores always get their own line on the Overview.
+(`.rehearsal.failed`), `database.restore.staged`, `database.restore.cancel`, `database.restore` (applied at startup, written into the
+restored log) and `database.restore.failed`. Exports and restores always get their own line on the Overview.
 
 ## Limits and checks
 

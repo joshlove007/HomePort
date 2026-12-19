@@ -2,6 +2,7 @@ using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Backups;
+using HomePort.Web.SecurityAlerts;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -88,10 +89,20 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
 
             // Staging changes nothing yet.
             Assert.Equal(2, await before.QueryAsync(db => db.Tabs.CountAsync(t => t.Name.EndsWith(" export"), Ct)));
+
+            // The alerts watcher has read everything up to now, well past the end of the archive's audit log.
+            await before.Services.GetRequiredService<SecurityAlertWatcher>().ScanAsync(Ct);
         }
 
+        var oldCursor = SecurityAlertState.Load(Path.Combine(data.Path, SecurityAlertState.FileName))!.AuditCursor;
         SqliteConnection.ClearAllPools();
-        using var after = new HomePortFactory { Settings = [("HomePort:DataPath", data.Path)] };
+
+        // Timers only fire when the test says so: the watcher looks only when it's asked to.
+        using var after = new HomePortFactory
+        {
+            Settings = [("HomePort:DataPath", data.Path)],
+            TestServices = services => services.AddSingleton<TimeProvider>(new ManualTimers()),
+        };
         _ = after.Services;
 
         Assert.Equal(["Before export"], await after.QueryAsync(db => db.Tabs.Where(t => t.Name.EndsWith(" export")).Select(t => t.Name).ToListAsync(Ct)));
@@ -105,9 +116,34 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
         var safety = Assert.Single(await after.QueryAsync(db => Task.FromResult(BackupCatalog.List(db))), b => b.Note.Kind == BackupNote.BeforeRestore);
         var facts = DatabaseFacts.Read(Path.Combine(data.Path, "backups", safety.Name));
         Assert.Equal(2, facts.Count("Tabs"));
-        var applied = Assert.Single(await after.AuditAsync("database.restore.applied"));
+        var applied = Assert.Single(await after.AuditAsync("database.restore"));
         Assert.Contains("restore-admin", applied.Detail, StringComparison.Ordinal);
         Assert.Contains(safety.Name, applied.Detail, StringComparison.Ordinal);
+
+        // The watcher's old checkpoint went aside with the replaced database; the new one starts at the restored log's
+        // end, before the restore's own entry, instead of after ids the restored log hasn't reached.
+        Assert.True(oldCursor >= applied.Id, "The old cursor was ahead of the restored log");
+        var setAside = Assert.Single(Directory.EnumerateFiles(Path.Combine(data.Path, BackupFolders.PreviousFolderName), SecurityAlertState.FileName, SearchOption.AllDirectories));
+        Assert.Equal(oldCursor, SecurityAlertState.Load(setAside)!.AuditCursor);
+        Assert.True(SecurityAlertState.Load(Path.Combine(data.Path, SecurityAlertState.FileName))!.AuditCursor < applied.Id);
+
+        // So a promotion after the restore still raises an alert.
+        var promoted = await after.AddUserAsync("restore-promoted", GroupLevels.User);
+        await after.UpdateAsync(async db =>
+        {
+            var row = await db.Users.SingleAsync(u => u.Id == promoted.Id, Ct);
+            row.GroupId = GroupLevels.Admin;
+            db.AuditLog.Add(new AuditEntry
+            {
+                Time = DateTime.UtcNow,
+                Username = "restore-actor",
+                Action = "user.update",
+                Detail = $"User {promoted.Id} 'restore-promoted': group {GroupLevels.User} to {GroupLevels.Admin}",
+            });
+            await db.SaveChangesAsync(Ct);
+        });
+        var raised = await after.Services.GetRequiredService<SecurityAlertWatcher>().ScanAsync(Ct);
+        Assert.Contains(raised, alert => alert.Event == SecurityEvent.NewAdmin && alert.ThrottleKey == $"new-admin:{promoted.Id}");
     }
 
     [Fact]

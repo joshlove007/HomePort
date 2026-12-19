@@ -102,7 +102,7 @@ internal static partial class AuditText
         ["database.restore.rehearsal.failed"] = "Restore rehearsal found problems",
         ["database.restore.staged"] = "Staged a restore for the next start",
         ["database.restore.cancel"] = "Cancelled a staged restore",
-        ["database.restore.applied"] = "Restored from a backup archive",
+        ["database.restore"] = "Restored from a backup archive",
         ["database.restore.failed"] = "A staged restore failed",
         ["database.journal"] = "Changed database journal mode",
         ["category.create"] = "Added category",

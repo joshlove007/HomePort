@@ -3,6 +3,7 @@ using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Compat;
 using HomePort.Web.Hosting;
+using HomePort.Web.SecurityAlerts;
 using Microsoft.Data.Sqlite;
 
 namespace HomePort.Web.Backups;
@@ -32,6 +33,7 @@ internal static partial class PendingRestore
     private const int PreviousKept = 3;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly string[] DatabaseFiles = ["", "-wal", "-shm", "-journal"];
+    private static readonly string[] AlertStateFiles = [SecurityAlertState.FileName, SecurityAlertState.FileName + ".tmp"];
 
     // Sign-ins don't survive a restore: an old copy would bring back sessions and links that were ended since.
     private static readonly string[] ClearedTables = ["Sessions", "AccountTokens", "GateHandshakeCodes"];
@@ -98,9 +100,9 @@ internal static partial class PendingRestore
     /// Applies a staged restore, if there is one: a copy of the current database goes to <c>backups/</c>, the current
     /// database, images and certificates move to <c>restore-previous/&lt;time&gt;/</c>, the staged ones take their
     /// place, and the archive's Data Protection keys join the key ring (none are removed, so the safety copy's secrets
-    /// stay readable). A failure before the database was swapped leaves everything as it was and the marker renamed to
-    /// <see cref="FailedMarkerName"/>; if the old database can't even be put back, startup stops rather than run on an
-    /// empty one.
+    /// stay readable), and the security alerts checkpoint moves aside too. A failure before the database was swapped
+    /// leaves everything as it was and the marker renamed to <see cref="FailedMarkerName"/>; if the old database can't
+    /// even be put back, startup stops rather than run on an empty one.
     /// </summary>
     public static async Task<RestoreOutcome?> ApplyAsync(string dataPath, TimeProvider time, ILogger logger)
     {
@@ -159,6 +161,7 @@ internal static partial class PendingRestore
         }
 
         MergeKeyRing(dataPath, files, previous, warnings);
+        SetAlertStateAside(dataPath, previous, warnings);
         foreach (var warning in warnings)
         {
             LogWarning(logger, warning);
@@ -260,6 +263,27 @@ internal static partial class PendingRestore
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             warnings.Add($"The files in {relative} couldn't be restored; the ones from before the restore are in {BackupFolders.PreviousFolderName}.");
+        }
+    }
+
+    // The security alerts watcher's checkpoint belongs to the database that was replaced: its audit cursor can be past
+    // the restored log's end (new entries would be skipped until the ids caught up) and its snapshots of admins and
+    // settings describe the old data. Without it the watcher takes a fresh baseline from the restored database.
+    private static void SetAlertStateAside(string dataPath, string previous, List<string> warnings)
+    {
+        try
+        {
+            foreach (var name in AlertStateFiles)
+            {
+                if (File.Exists(Path.Combine(dataPath, name)))
+                {
+                    File.Move(Path.Combine(dataPath, name), Path.Combine(previous, name), overwrite: true);
+                }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            warnings.Add($"The security alerts checkpoint ({SecurityAlertState.FileName}) couldn't be moved aside; delete it so alerts start afresh.");
         }
     }
 

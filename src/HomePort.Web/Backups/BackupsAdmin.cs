@@ -330,7 +330,7 @@ internal static class BackupsAdmin
         return null;
     }
 
-    /// <summary>Writes this start's restore outcome to the (now restored) audit log, once.</summary>
+    /// <summary>Writes this start's restore outcome to the (now restored) audit log, once, after the swap.</summary>
     internal static async Task AuditOutcomeAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         var outcomes = services.GetRequiredService<RestoreOutcomes>();
@@ -351,7 +351,7 @@ internal static class BackupsAdmin
         db.AuditLog.Add(new AuditEntry
         {
             Time = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime,
-            Action = outcome.Applied ? "database.restore.applied" : "database.restore.failed",
+            Action = outcome.Applied ? "database.restore" : "database.restore.failed",
             Detail = Cap(detail),
         });
         await db.SaveChangesAsync(cancellationToken);
