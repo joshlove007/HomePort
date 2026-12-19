@@ -64,10 +64,10 @@ internal static partial class AuditAlerts
                 break;
 
             case "user.create" or "user.update" or "invite.redeem" or "user.delete":
-                AdminChange(scan, entry);
+                AdminChange(scan, entry, notify: true);
                 break;
             case "gate.proxy":
-                GateChange(scan, entry);
+                GateChange(scan, entry, notify: true);
                 break;
             case TlsChanges.Action:
                 TlsChange(scan, entry);
@@ -172,7 +172,9 @@ internal static partial class AuditAlerts
     /// </summary>
     public static void RaiseFailures(List<SecurityAlert> found, DateTime now, Action<SecurityAlert> raise)
     {
-        var latest = found.GroupBy(a => a.ThrottleKey).Select(g => g.Last()).OrderByDescending(a => a.Privileged).ToList();
+        // A key's latest alert, unless an earlier one was about an Admin or Co-Admin (demoted later in the same look):
+        // that one stays, so it still goes on its own and urgently.
+        var latest = found.GroupBy(a => a.ThrottleKey).Select(g => g.LastOrDefault(a => a.Privileged) ?? g.Last()).OrderByDescending(a => a.Privileged).ToList();
         if (latest.Count < AggregateFrom || latest.TrueForAll(a => a.Privileged))
         {
             latest.ForEach(raise);
@@ -186,6 +188,24 @@ internal static partial class AuditAlerts
             $"{Count(who.Count)} accounts or addresses went over the failed sign-in limit or were locked out: {named}. The audit log has each failure.",
             now, SecurityAlertThrottle.ManyFailuresKey) { Count = latest.Count, Subjects = who });
     }
+
+    /// <summary>
+    /// An entry too old to alert on (the watcher catching up after a long stop) still moves what the state remembers:
+    /// the admins and the gate follow it, quietly, so a later entry is judged by the role it really had then.
+    /// </summary>
+    public static void Replay(ScanContext scan, AuditEntry entry)
+    {
+        switch (entry.Action)
+        {
+            case "user.create" or "user.update" or "invite.redeem" or "user.delete":
+                AdminChange(scan, entry, notify: false);
+                break;
+            case "gate.proxy":
+                GateChange(scan, entry, notify: false);
+                break;
+        }
+    }
+
     /// <summary>An IPv4 address as it is, an IPv6 address as its /64; null for none.</summary>
     internal static string? AddressKey(string? ip) =>
         ip is null ? null
@@ -197,7 +217,7 @@ internal static partial class AuditAlerts
     {
         var user = await scan.Db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => new { u.Username, u.GroupId }).FirstOrDefaultAsync(cancellationToken);
         if (user?.GroupId != GroupLevels.Admin ||
-            await NewDevices.CheckAsync(scan.Db, userId, entry.Time, entry.SessionId, IpOf(entry.Detail), cancellationToken) is not { } device)
+            await NewDevices.CheckAsync(scan.Db, userId, entry.SessionId, cancellationToken) is not { } device)
         {
             return;
         }
@@ -238,9 +258,9 @@ internal static partial class AuditAlerts
     /// An account created in, moved into or out of, or deleted from the Admin or Co-Admin group, as the entry says, in
     /// the order it happened, so promoting someone and demoting (or deleting) them again before the next look still
     /// alerts. What <see cref="ScanContext.State"/> remembers follows, and the watcher's snapshot of the group stays the
-    /// fallback for changes no entry describes.
+    /// fallback for changes no entry describes. Without <paramref name="notify"/> (<see cref="Replay"/>) only the state follows.
     /// </summary>
-    private static void AdminChange(ScanContext scan, AuditEntry entry)
+    private static void AdminChange(ScanContext scan, AuditEntry entry, bool notify)
     {
         if (DescribedAccount(entry.Detail) is not { } account)
         {
@@ -270,7 +290,7 @@ internal static partial class AuditAlerts
             return;
         }
 
-        if (!admins.TryGetValue(id, out var before) || before > to)
+        if (notify && (!admins.TryGetValue(id, out var before) || before > to))
         {
             scan.Raise(NewAdmin(id, name, to, entry.UserId == id ? null : entry.Username is null ? "HomePort" : Name(entry.Username), entry.Time));
         }
@@ -284,7 +304,7 @@ internal static partial class AuditAlerts
     }
 
     /// <summary>The built-in gate switched by an admin, in order: off after on alerts, even when it's back on by the next look.</summary>
-    private static void GateChange(ScanContext scan, AuditEntry entry)
+    private static void GateChange(ScanContext scan, AuditEntry entry, bool notify)
     {
         bool? on = entry.Detail?.StartsWith("Built-in gate on", StringComparison.Ordinal) == true ? true
             : entry.Detail?.StartsWith("Built-in gate off", StringComparison.Ordinal) == true ? false
@@ -294,7 +314,7 @@ internal static partial class AuditAlerts
             return;
         }
 
-        if (scan.State.GateOn == true && !now)
+        if (notify && scan.State.GateOn == true && !now)
         {
             scan.Raise(GateOff(entry, entry.Time));
         }

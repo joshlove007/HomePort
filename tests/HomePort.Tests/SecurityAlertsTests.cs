@@ -1343,6 +1343,157 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         var alert = Assert.Single(await restarted.ScanAsync(Ct), a => a.Account == user.Username);
         Assert.Equal("3 failed sign-ins for alerts-restart-failures", alert.Title);
     }
+    [Fact]
+    public async Task A_role_given_more_than_a_day_before_a_long_stop_still_counts_for_what_follows()
+    {
+        await UseSettingsAsync();
+        var user = await Factory.AddUserAsync("alerts-old-promotion", GroupLevels.User);
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+
+        // Made an Admin two days ago (too old to alert on), locked out just now.
+        await Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == user.Id, Ct)).GroupId = GroupLevels.Admin;
+            db.AuditLog.Add(new AuditEntry
+            {
+                Time = Now.AddDays(-2), Username = "alerts-actor", Action = "user.update",
+                Detail = $"User {user.Id} '{user.Username}': group {GroupLevels.User} to {GroupLevels.Admin}",
+            });
+            await db.SaveChangesAsync(Ct);
+        });
+        await AuditAsync(AuditAlerts.LockoutAction, $"ip=192.0.2.81 {AuditAlerts.LockedAccount}", user);
+
+        var raised = await ScanAsync();
+
+        Assert.Equal("Sign-in locked for admin alerts-old-promotion", Assert.Single(raised).Title);
+    }
+
+    [Fact]
+    public async Task Failures_while_an_admin_stay_an_admins_alert_after_a_demotion_in_the_same_look()
+    {
+        await UseSettingsAsync(s => s.FailedSignInCount = 2);
+        var admin = await Factory.AddUserAsync("alerts-demoted-mid-look", GroupLevels.Admin);
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+
+        await AuditAsync("signin.failed", "ip=192.0.2.82", admin);
+        await AuditAsync("signin.failed", "ip=192.0.2.82", admin);
+        await SetGroupAsync(admin, GroupLevels.User, "alerts-actor");
+        await AuditAsync("signin.failed", "ip=192.0.2.82", admin);
+
+        var alert = Assert.Single(await ScanAsync(), a => a.Event == SecurityEvent.FailedSignIns);
+
+        Assert.True(alert.Privileged);
+        Assert.Equal("2 failed sign-ins for admin alerts-demoted-mid-look", alert.Title);
+    }
+
+    [Fact]
+    public async Task A_group_a_sign_in_mapping_gave_alerts_from_its_entry()
+    {
+        await UseSettingsAsync();
+        var user = await Factory.AddUserAsync("alerts-mapped-admin", GroupLevels.User);
+        await ScanAsync();
+
+        // Made an Admin by a single sign-on group mapping, and back, before the next look.
+        await Factory.UpdateAsync(async db =>
+        {
+            db.AuditLog.Add(HomePort.Web.Admin.AdminAudit.MappedGroup(user, GroupLevels.User, GroupLevels.Admin, "keycloak group mapping", Now));
+            db.AuditLog.Add(HomePort.Web.Admin.AdminAudit.MappedGroup(user, GroupLevels.Admin, GroupLevels.User, "keycloak group mapping", Now));
+            await db.SaveChangesAsync(Ct);
+        });
+
+        var alert = Assert.Single(await ScanAsync());
+
+        Assert.Equal("alerts-mapped-admin is now an Admin", alert.Title);
+        Assert.Contains("HomePort made the change", alert.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_sign_in_whose_session_cannot_be_read_is_skipped_not_called_a_new_device()
+    {
+        await UseSettingsAsync();
+        var admin = await Factory.AddUserAsync("alerts-no-session", GroupLevels.Admin);
+        await AddSessionAsync(admin, FirefoxOnWindows, "203.0.113.5", Now.AddDays(-3));
+        await ScanAsync();
+        await SignInAsync(admin, FirefoxOnWindows, "203.0.113.6");
+        Assert.Empty(await ScanAsync());
+
+        // From before entries named their session, and one whose session was deleted since.
+        await AuditAsync("signin.ok", "method=local ip=198.51.100.9", admin);
+        await AuditAsync("signin.ok", "method=local ip=198.51.100.9", admin, "no-such-session");
+
+        Assert.Empty(await ScanAsync());
+        Assert.Equal(1, await ReadDbAsync(db => db.KnownDevices.CountAsync(d => d.UserId == admin.Id, Ct)));
+    }
+
+    [Fact]
+    public async Task While_catching_up_the_roles_follow_the_entries_not_the_database_as_it_is_now()
+    {
+        await UseSettingsAsync();
+        var user = await Factory.AddUserAsync("alerts-batch-role", GroupLevels.User);
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+
+        // A promotion, a full batch later a lockout, then a demotion: the database already says "user".
+        await Factory.UpdateAsync(async db =>
+        {
+            db.AuditLog.Add(new AuditEntry
+            {
+                Time = Now, Username = "alerts-actor", Action = "user.update",
+                Detail = $"User {user.Id} '{user.Username}': group {GroupLevels.User} to {GroupLevels.Admin}",
+            });
+            for (var i = 0; i < SecurityAlertWatcher.BatchSize; i++)
+            {
+                db.AuditLog.Add(new AuditEntry { Time = Now, Action = "tab.update", Detail = "Tab 1 'Filler'" });
+            }
+
+            db.AuditLog.Add(new AuditEntry { Time = Now, UserId = user.Id, Username = user.Username, Action = AuditAlerts.LockoutAction, Detail = $"ip=192.0.2.83 {AuditAlerts.LockedAccount}" });
+            db.AuditLog.Add(new AuditEntry
+            {
+                Time = Now, Username = "alerts-actor", Action = "user.update",
+                Detail = $"User {user.Id} '{user.Username}': group {GroupLevels.Admin} to {GroupLevels.User}",
+            });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        var raised = (await ScanAsync()).Concat(await ScanAsync()).ToList();
+
+        Assert.Equal("Sign-in locked for admin alerts-batch-role", Assert.Single(raised, a => a.Event == SecurityEvent.FailedSignIns).Title);
+    }
+
+    [Fact]
+    public async Task Failures_before_a_restart_all_count_however_many_others_came_after_them()
+    {
+        await UseSettingsAsync(s => s.FailedSignInCount = 3);
+        var user = await Factory.AddUserAsync("alerts-recount-all", GroupLevels.User);
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+
+        // Two of the account's failures, then more than ten thousand from a few addresses, all inside the window.
+        await AuditAsync("signin.failed", "ip=203.0.113.90", user);
+        await AuditAsync("signin.failed", "ip=203.0.113.90", user);
+        await Factory.UpdateAsync(async db =>
+        {
+            for (var i = 0; i < 10_050; i++)
+            {
+                db.AuditLog.Add(new AuditEntry { Time = Now, Action = "signin.failed", Detail = $"ip=198.18.9.{i % 10}" });
+            }
+
+            await db.SaveChangesAsync(Ct);
+        });
+        for (var i = 0; i < 25; i++)
+        {
+            await ScanAsync();
+        }
+
+        await Watcher.StopAsync(Ct);
+        await AuditAsync("signin.failed", "ip=203.0.113.90", user);
+        using var restarted = ActivatorUtilities.CreateInstance<SecurityAlertWatcher>(Factory.Services, new SecurityAlertThrottle());
+
+        var alert = Assert.Single(await restarted.ScanAsync(Ct), a => a.Account == user.Username);
+        Assert.Equal("3 failed sign-ins for alerts-recount-all", alert.Title);
+    }
     private IServiceScopeFactory Scopes => Factory.Services.GetRequiredService<IServiceScopeFactory>();
 
     private Task<IReadOnlyList<SecurityAlert>> ScanAsync() => Watcher.ScanAsync(Ct);

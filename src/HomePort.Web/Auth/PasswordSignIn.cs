@@ -584,7 +584,8 @@ internal sealed partial class PasswordSignIn(
         db.Users.Add(user);
         db.ExternalLogins.Add(NewLink(user, issuer, subject));
         await db.SaveChangesAsync(cancellationToken);
-        Audit(user, "user.create", "from the LDAP directory at sign-in");
+        // Names the account and its group, so the security alerts follow it like any new account.
+        db.AuditLog.Add(Admin.AdminAudit.CreatedAtSignIn(user, "from the LDAP directory", time.GetUtcNow().UtcDateTime));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         LogCreatedFromDirectory(logger, user.Id);

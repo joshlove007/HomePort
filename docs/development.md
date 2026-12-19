@@ -933,9 +933,12 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   in order (`AuditAlerts` turns them into alerts, and follows `user.create`/`user.update`/`invite.redeem`/`user.delete`
   group changes, `gate.proxy` switches and `config.tls-weakened`, so a change undone before the next look still
   alerts). Whether an account is an Admin or Co-Admin, for a lockout or two-factor change, is its role as the entries
-  before it left it (the checkpoint keeps the admins' names too, so one deleted since is still named). Then, as a
-  fallback for changes no entry describes, it compares the Admin and Co-Admin accounts (group mapping at sign-in, an
-  import), `gate.proxyEnabled` (the config API; audit retention can't hide it) and the stored `ldap`, `sso.jellyfin`
+  before it left it (the checkpoint keeps the admins' names too, so one deleted since is still named; a failing
+  account's alert stays an admin's when they're demoted later in the same look). Every path that changes an account's
+  group writes it as `user.update` "group A to B" (`AdminAudit.GroupChange`); a sign-in's group mapping writes
+  `AdminAudit.MappedGroup` ("..., from keycloak group mapping", no actor) and an account a sign-in creates
+  `AdminAudit.CreatedAtSignIn` ("...; in group N"). Then, as a fallback for changes no entry describes, it compares
+  the Admin and Co-Admin accounts (an import), `gate.proxyEnabled` (the config API; audit retention can't hide it) and the stored `ldap`, `sso.jellyfin`
   and `sso.seerr` sections (a save that `CredentialBindings.WeakensTls` calls weaker, https to plain http included, is
   "protection turned off") with what it last saw. The admin pages of those sections write `config.tls-weakened` (the
   section only, no values: `TlsChanges`) when they save weaker TLS; the comparison covers the config API and an
@@ -944,10 +947,12 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   count, which are taken up again after a restart (each skips the channels and recipients already recorded for it, see
   Delivery). It's saved again on the next look whenever that set changed, and right after a restart takes it up. So a
   restart (an import run, or a weaker TLS setting saved, while HomePort was stopped) neither repeats nor skips events;
-  entries more than a day old when it catches up don't alert. A look that fails part way still queues what it raised
+  entries more than a day old when it catches up don't alert, but the admins and the gate still follow them. While it
+  works through a backlog the fallbacks only alert and add (a new admin, the gate switched off); taking a role away or
+  the gate back on from the database waits until it's caught up, since a later batch may be judged by it. A look that fails part way still queues what it raised
   and moves the cursor only past the entries it finished. Failed sign-ins are counted by their own times, and old ones
-  only dropped once the backlog is read; at a start, those before the cursor still within the window are counted
-  again, so failures either side of a restart add up. While it works through a backlog (batches of 500), the
+  only dropped once the backlog is read; at a start, every one before the cursor still within the window is counted
+  again (read in pages), so failures either side of a restart add up. While it works through a backlog (batches of 500), the
   throttle's windows end by the time of the entries read so far, and by the clock once caught up.
 - **Events**: a new Admin or Co-Admin; N failed sign-ins (`signin.failed`) for one account or from one address within
   a window, and every lockout (`signin.blocked`, written by the sign-in for the key the failure locked: an account's
@@ -955,7 +960,8 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   and throttled by the address); an Admin's sign-in (`signin.ok`, `signin.oidc`, whose entry names the session it
   started in `AuditEntry.SessionId`) with that session's browser family and network (IPv4 /24, IPv6 /64) not in
   `KnownDevices` for them (the first check seeds it from their sessions started before that one, and an admin with
-  nothing to go on learns the first one quietly); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), the built-in gate switched
+  nothing to go on learns the first one quietly; a sign-in whose session can't be read, from before entries named it
+  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), the built-in gate switched
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`). A feature whose change should alert writes an audit entry with one of these keys.
 - **Throttle**: one alert per event and account (or address, IPv6 by /64) per 10 minutes; what's held back follows as

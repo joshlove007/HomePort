@@ -27,11 +27,12 @@ internal sealed partial class SecurityAlertWatcher(
     private static readonly TimeSpan CursorWriteInterval = TimeSpan.FromMinutes(1);
     private static readonly JsonSerializerOptions StoredJson = new(JsonSerializerDefaults.Web);
 
-    // At most this many failed sign-ins before the cursor are counted again at a start.
-    private const int RecountLimit = 10_000;
+    // Failed sign-ins counted again at a start are read this many at a time.
+    private const int RecountPage = 1_000;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly FailedSignInCounter _failures = new();
+
     private SecurityAlertState? _state;
     private DateTime _stateWritten;
 
@@ -115,17 +116,25 @@ internal sealed partial class SecurityAlertWatcher(
                     {
                         await AuditAlerts.ClassifyAsync(scan, entry, cancellationToken);
                     }
+                    else
+                    {
+                        // Too old to alert on, but the roles and the gate still follow it.
+                        AuditAlerts.Replay(scan, entry);
+                    }
 
                     cursor = entry.Id;
                     lastTime = lastTime > entry.Time ? lastTime : entry.Time;
                 }
 
                 caughtUp = entries.Count < BatchSize;
-                scan.StateChanged |= await CheckAdminsAsync(db, state, entries, now, Raise, cancellationToken);
-                scan.StateChanged |= await CheckGateAsync(store, state, entries, now, Raise, cancellationToken);
+                // While working through a backlog the state follows the entries as they happened: the fallbacks still
+                // alert at once (a flood of entries mustn't hold back a new admin), but only once caught up may the
+                // database as it is now take a role or the gate back, which the next batch may still be judged by.
+                scan.StateChanged |= await CheckAdminsAsync(db, state, entries, now, caughtUp, Raise, cancellationToken);
+                scan.StateChanged |= await CheckGateAsync(store, state, entries, now, caughtUp, Raise, cancellationToken);
                 scan.StateChanged |= await CheckTlsAsync(db, state, scan.TlsAlerted, now, Raise, cancellationToken);
-                // Only once caught up: while working through a backlog, failures are counted by their own times, and the
-                // wall clock would drop the ones the next batch still needs.
+                // Only once caught up: failures are counted by their own times, and the wall clock would drop the ones
+                // the next batch still needs.
                 if (caughtUp)
                 {
                     _failures.Prune(now, AuditAlerts.FailureWindow(settings));
@@ -222,28 +231,42 @@ internal sealed partial class SecurityAlertWatcher(
             return;
         }
 
+        // Every one in the window, a page at a time in order, so no account or address loses failures that still count.
         var since = until - window;
-        var failures = await db.AuditLog.AsNoTracking()
-            .Where(a => a.Id <= cursor && a.Action == "signin.failed" && a.Time > since)
-            .OrderByDescending(a => a.Id)
-            .Take(RecountLimit)
-            .Select(a => new { a.Id, a.Time, a.UserId, a.Detail })
-            .ToListAsync(cancellationToken);
-        foreach (var failure in failures.OrderBy(f => f.Id))
+        var after = 0L;
+        while (true)
         {
-            AuditAlerts.CountFailure(_failures, failure.UserId, AuditAlerts.AddressKey(AuditAlerts.IpOf(failure.Detail)), failure.Time, window);
+            var page = await db.AuditLog.AsNoTracking()
+                .Where(a => a.Id > after && a.Id <= cursor && a.Action == "signin.failed" && a.Time > since)
+                .OrderBy(a => a.Id)
+                .Take(RecountPage)
+                .Select(a => new { a.Id, a.Time, a.UserId, a.Detail })
+                .ToListAsync(cancellationToken);
+            foreach (var failure in page)
+            {
+                AuditAlerts.CountFailure(_failures, failure.UserId, AuditAlerts.AddressKey(AuditAlerts.IpOf(failure.Detail)), failure.Time, window);
+            }
+
+            if (page.Count < RecountPage)
+            {
+                return;
+            }
+
+            after = page[^1].Id;
         }
     }
 
     /// <summary>
     /// The fallback for the built-in gate going from on to off without a <c>gate.proxy</c> entry saying so (the config
-    /// API, an import): the stored setting against the state the entries left. Returns whether that state changed.
+    /// API, an import): the stored setting against the state the entries left. Returns whether that state changed. Until
+    /// <paramref name="caughtUp"/>, a gate that's on now isn't taken as on yet: later entries may still switch it off.
     /// </summary>
     private static async Task<bool> CheckGateAsync(
-        SettingsStore store, SecurityAlertState state, List<AuditEntry> entries, DateTime now, Action<SecurityAlert> raise, CancellationToken cancellationToken)
+        SettingsStore store, SecurityAlertState state, List<AuditEntry> entries, DateTime now, bool caughtUp, Action<SecurityAlert> raise,
+        CancellationToken cancellationToken)
     {
         var on = (await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken)).ProxyEnabled;
-        if (state.GateOn == on)
+        if (state.GateOn == on || (on && !caughtUp))
         {
             return false;
         }
@@ -303,19 +326,33 @@ internal sealed partial class SecurityAlertWatcher(
 
     /// <summary>
     /// The fallback for accounts that are Admins or Co-Admins now and weren't (or were only Co-Admins) after this look's
-    /// entries, however they got there without an entry saying so: a group mapping at sign-in or an import. Returns
-    /// whether the set changed.
+    /// entries, however they got there without an entry saying so: an import, a change from before entries named it.
+    /// Returns whether the set changed. Until <paramref name="caughtUp"/> it only adds (or raises) roles: one taken away
+    /// since may still be what a later entry of the backlog is judged by.
     /// </summary>
     private static async Task<bool> CheckAdminsAsync(
-        HomePortDb db, SecurityAlertState state, List<AuditEntry> entries, DateTime now, Action<SecurityAlert> raise, CancellationToken cancellationToken)
+        HomePortDb db, SecurityAlertState state, List<AuditEntry> entries, DateTime now, bool caughtUp, Action<SecurityAlert> raise,
+        CancellationToken cancellationToken)
     {
         var current = await db.Users.AsNoTracking()
             .Where(u => u.GroupId <= GroupLevels.CoAdmin)
             .Select(u => new { u.Id, u.Username, u.GroupId })
             .ToListAsync(cancellationToken);
-        foreach (var user in current.Where(u => !state.Admins.TryGetValue(u.Id, out var before) || before > u.GroupId))
+        var added = current.Where(u => !state.Admins.TryGetValue(u.Id, out var before) || before > u.GroupId).ToList();
+        foreach (var user in added)
         {
             raise(AuditAlerts.NewAdmin(user.Id, user.Username, user.GroupId, ChangedBy(entries, user.Id), now));
+        }
+
+        if (!caughtUp)
+        {
+            foreach (var user in added)
+            {
+                state.Admins[user.Id] = user.GroupId;
+                state.AdminNames[user.Id] = user.Username;
+            }
+
+            return added.Count > 0;
         }
 
         var changed = current.Count != state.Admins.Count || current.Count != state.AdminNames.Count ||
