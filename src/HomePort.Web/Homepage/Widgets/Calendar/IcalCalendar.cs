@@ -177,22 +177,27 @@ internal sealed class IcalCalendar
         var days = e.End is { } end ? DateOnly.FromDateTime(end.Value).DayNumber - start.DayNumber
             : e.Duration is { } duration ? duration.Days
             : 1;
-        days = Math.Clamp(days, 1, 366);
+        // Not capped: a long event's real end is what the API reports and what decides whether it overlaps the window
+        // (the card caps what it draws). Only kept within the calendar's range.
+        days = Math.Max(days, 1);
         var (first, last) = (range.Window.First, range.Window.Last);
+        int Span(DateOnly day) => (int)Math.Min(days, DateOnly.MaxValue.DayNumber - day.DayNumber);
+        // An exception keeps the id of the instance it replaces: its RECURRENCE-ID, not where it moved.
+        var identity = single && e.RecurrenceId is { } replaced ? CalendarEvent.DateText(DateOnly.FromDateTime(replaced.Value)) : null;
         var skip = e.ExDates.Concat(overrides.Select(o => o.RecurrenceId!)).Select(t => DateOnly.FromDateTime(t.Value)).ToHashSet();
         // An RDATE that repeats DTSTART or a rule's day is the same instance, shown once.
         var emitted = new HashSet<DateOnly>();
 
         void Emit(DateOnly day)
         {
-            if (day <= last && day.AddDays(days - 1) >= first && !skip.Contains(day) && results.Count < MaxOccurrences && emitted.Add(day))
+            if (day <= last && day.AddDays(Span(day) - 1) >= first && !skip.Contains(day) && results.Count < MaxOccurrences && emitted.Add(day))
             {
-                results.Add(Build(feed, e, CalendarEvent.DateText(day), days > 1 ? CalendarEvent.DateText(day.AddDays(days)) : null, allDay: true));
+                results.Add(Build(feed, e, CalendarEvent.DateText(day), days > 1 ? CalendarEvent.DateText(day.AddDays(Span(day))) : null, allDay: true, identity));
             }
         }
 
         var rule = single ? null : e.Rule;
-        var from = first.AddDays(-days - 1).ToDateTime(TimeOnly.MinValue);
+        var from = DateOnly.FromDayNumber((int)Math.Max(0L, first.DayNumber - (long)days - 1)).ToDateTime(TimeOnly.MinValue);
         var occurrences = rule?.Occurrences(e.Start.Value, from, at => PastUntil(rule.Until, at, null), budget) ?? [e.Start.Value];
         foreach (var at in occurrences)
         {
@@ -216,11 +221,11 @@ internal sealed class IcalCalendar
 
     private static void AddTimes(List<CalendarEvent> results, int feed, IcalEvent e, IcalZones zones, Range range, List<IcalEvent> overrides, bool single, IcalBudget budget)
     {
+        // Instances and their nominal ends are resolved exactly: a long event can start years before the window.
         DateTimeOffset Instant(DateTime local) => e.Start.Kind == IcalTimeKind.Utc
             ? new DateTimeOffset(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), TimeSpan.Zero)
-            : zones.ToInstant(local, e.Start.TzId);
+            : zones.ToInstant(local, e.Start.TzId, exact: true);
 
-        var maxLength = TimeSpan.FromDays(366);
         // The event's own start and end are resolved exactly, whatever their year: they give every instance its length.
         var begins = zones.ToInstant(e.Start, exact: true);
         // DTEND gives every instance the first one's exact length. A DURATION's days are nominal: they're added to each
@@ -230,31 +235,43 @@ internal sealed class IcalCalendar
 
         DateTimeOffset EndOf(DateTimeOffset at, DateTime local, Func<DateTime, DateTimeOffset> instant)
         {
-            var ends = duration is { } d ? (d.Days != 0 ? instant(local.AddDays(Math.Clamp(d.Days, -366, 366))) : at) + d.Exact : at + (exact ?? TimeSpan.Zero);
-            return ends < at ? at : ends - at > maxLength ? at + maxLength : ends;
+            // Not capped (the card caps what it draws): the real end is what the API reports and what overlaps the window.
+            var ends = duration is { } d ? (d.Days != 0 ? instant(local.AddDays(d.Days)) : at) + d.Exact : at + (exact ?? TimeSpan.Zero);
+            return ends < at ? at : ends;
         }
 
-        // EXDATEs and replaced instances by moment; a date-only EXDATE removes that day's instance.
-        var skipMoments = e.ExDates.Where(t => !t.IsDate).Concat(overrides.Select(o => o.RecurrenceId!).Where(t => !t.IsDate))
-            .Select(t => zones.ToInstant(t)).ToHashSet();
+        // An exception keeps the id of the instance it replaces: its RECURRENCE-ID as a moment, not where it moved.
+        var identity = !single || e.RecurrenceId is not { } replaced ? null
+            : replaced.IsDate ? CalendarEvent.DateText(DateOnly.FromDateTime(replaced.Value))
+            : CalendarEvent.InstantText(zones.ToInstant(replaced, exact: true));
+
+        // EXDATEs and replaced instances: those written on the event's own clock (the usual case) are matched by wall-clock
+        // time, so no conversion can tell them apart from their instance; the rest by moment, resolved exactly like the
+        // instances. A date-only EXDATE removes that day's instance.
+        bool SameClock(IcalTime time) => e.Start.Kind == IcalTimeKind.Local && time.Kind == IcalTimeKind.Local && time.TzId == e.Start.TzId;
+        var exceptions = e.ExDates.Where(t => !t.IsDate).Concat(overrides.Select(o => o.RecurrenceId!).Where(t => !t.IsDate)).ToList();
+        var skipClock = exceptions.Where(SameClock).Select(t => t.Value).ToHashSet();
+        var skipMoments = exceptions.Where(t => !SameClock(t)).Select(t => zones.ToInstant(t, exact: true)).ToHashSet();
         var skipDays = e.ExDates.Where(t => t.IsDate).Select(t => DateOnly.FromDateTime(t.Value)).ToHashSet();
         // An RDATE that repeats DTSTART or a rule's instance is the same instance, shown once.
         var emitted = new HashSet<DateTimeOffset>();
 
-        void Emit(DateTimeOffset at, DateTime local, Func<DateTime, DateTimeOffset> instant)
+        void Emit(DateTimeOffset at, DateTime local, Func<DateTime, DateTimeOffset> instant, bool sameClock)
         {
             var ends = EndOf(at, local, instant);
             var inside = at < range.To && (ends > at ? ends > range.From : at >= range.From);
-            if (inside && !skipMoments.Contains(at) && !skipDays.Contains(DateOnly.FromDateTime(local)) && results.Count < MaxOccurrences && emitted.Add(at))
+            if (inside && !(sameClock && skipClock.Contains(local)) && !skipMoments.Contains(at) && !skipDays.Contains(DateOnly.FromDateTime(local)) &&
+                results.Count < MaxOccurrences && emitted.Add(at))
             {
-                results.Add(Build(feed, e, CalendarEvent.InstantText(at), ends > at ? CalendarEvent.InstantText(ends) : null, allDay: false));
+                results.Add(Build(feed, e, CalendarEvent.InstantText(at), ends > at ? CalendarEvent.InstantText(ends) : null, allDay: false, identity));
             }
         }
 
         var rule = single ? null : e.Rule;
         var longest = duration is { } nominal ? nominal.Nominal.Duration() + TimeSpan.FromDays(1) : exact ?? TimeSpan.Zero;
         // Wall-clock bounds with two days to spare either way: no zone is more than 14 hours from UTC.
-        var from = range.From.UtcDateTime.AddDays(-2) - (longest > maxLength ? maxLength : longest < TimeSpan.Zero ? TimeSpan.Zero : longest);
+        var earliest = range.From.UtcDateTime.AddDays(-2);
+        var from = earliest - (longest < TimeSpan.Zero ? TimeSpan.Zero : longest > earliest - DateTime.MinValue ? earliest - DateTime.MinValue : longest);
         var to = range.To.UtcDateTime.AddDays(2);
         var occurrences = rule?.Occurrences(e.Start.Value, from, local => PastUntil(rule.Until, local, Instant), budget,
             local => e.Start.Kind == IcalTimeKind.Utc || zones.Exists(local, e.Start.TzId)) ?? [e.Start.Value];
@@ -265,16 +282,16 @@ internal sealed class IcalCalendar
                 break;
             }
 
-            Emit(Instant(local), local, Instant);
+            Emit(Instant(local), local, Instant, sameClock: true);
         }
 
         if (!single)
         {
             foreach (var extra in e.RDates.Where(r => !r.IsDate))
             {
-                Emit(zones.ToInstant(extra), extra.Value, local => extra.Kind == IcalTimeKind.Utc
+                Emit(zones.ToInstant(extra, exact: true), extra.Value, local => extra.Kind == IcalTimeKind.Utc
                     ? new DateTimeOffset(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), TimeSpan.Zero)
-                    : zones.ToInstant(local, extra.TzId));
+                    : zones.ToInstant(local, extra.TzId, exact: true), SameClock(extra));
             }
         }
     }
@@ -287,15 +304,18 @@ internal sealed class IcalCalendar
         _ => local > until.Value,
     };
 
-    private static CalendarEvent Build(int feed, IcalEvent e, string start, string? end, bool allDay)
+    /// <summary>An event; its id is a hash of the UID and <paramref name="identity"/> (the instance it stands for), or its start.</summary>
+    private static CalendarEvent Build(int feed, IcalEvent e, string start, string? end, bool allDay, string? identity = null)
     {
-        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{e.Uid}|{start}")))[..16];
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{e.Uid}|{identity ?? start}")))[..16];
         return new CalendarEvent("ical", "event", $"ical-{feed}-{hash}", e.Title, e.Location, start, allDay, false, true, null, end);
     }
 
     private static IcalEvent? Event(IcalComponent component)
     {
-        if (IcalReader.Time(component.First("DTSTART")) is not { } start)
+        // An exception without a DTSTART (as some feeds write a cancelled one) starts at the instance it replaces.
+        var recurrenceId = IcalReader.Time(component.First("RECURRENCE-ID"));
+        if ((IcalReader.Time(component.First("DTSTART")) ?? recurrenceId) is not { } start)
         {
             return null;
         }
@@ -309,7 +329,7 @@ internal sealed class IcalCalendar
         var hidden = component.First("CLASS")?.Value.Trim().ToUpperInvariant() is "PRIVATE" or "CONFIDENTIAL";
         var title = hidden ? "Busy" : Clean(component.First("SUMMARY")?.Value) ?? "Untitled event";
         var location = hidden ? null : Clean(component.First("LOCATION")?.Value);
-        var uid = Uid(component.First("UID")?.Value) ?? $"{title}|{component.First("DTSTART")!.Value}";
+        var uid = Uid(component.First("UID")?.Value) ?? $"{title}|{(component.First("DTSTART") ?? component.First("RECURRENCE-ID"))!.Value}";
         return new IcalEvent(
             uid, title, location, start, end,
             IcalReader.Duration(component.First("DURATION")?.Value),
@@ -317,7 +337,7 @@ internal sealed class IcalCalendar
             // Not capped here: the feed's size bounds them, and every one is charged to the expansion's budget.
             [.. IcalReader.Times(component.All("EXDATE"))],
             [.. IcalReader.Times(component.All("RDATE"))],
-            IcalReader.Time(component.First("RECURRENCE-ID")),
+            recurrenceId,
             string.Equals(component.First("STATUS")?.Value.Trim(), "CANCELLED", StringComparison.OrdinalIgnoreCase));
     }
 

@@ -62,8 +62,11 @@ internal sealed record IcalRule(
         }
 
         var supported = parts.Keys.All(key => key is "FREQ" or "INTERVAL" or "COUNT" or "UNTIL" or "BYDAY" or "BYMONTHDAY" or "BYMONTH" or "WKST");
+        // A COUNT or INTERVAL that's there but can't be read makes the rule unsupported (first instance only), never
+        // "no COUNT" (endless) or "every period".
         var interval = Number(parts.GetValueOrDefault("INTERVAL")) ?? 1;
         var count = Number(parts.GetValueOrDefault("COUNT"));
+        supported &= (!parts.ContainsKey("INTERVAL") || Number(parts["INTERVAL"]) is not null) && (!parts.ContainsKey("COUNT") || count is not null);
         var until = parts.TryGetValue("UNTIL", out var untilText) ? IcalReader.Time(untilText, null, false) : null;
         // Repeats are dropped; a list longer than any real one could be (53 weekdays with ordinals, 31 month days, 12
         // months) makes the rule unsupported rather than expensive.
