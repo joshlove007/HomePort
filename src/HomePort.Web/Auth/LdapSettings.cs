@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using HomePort.Data;
+using HomePort.Web.Users.Identity;
 
 namespace HomePort.Web.Auth;
 
@@ -54,6 +55,26 @@ internal sealed class LdapSettings
     /// upload it instead (<see cref="LdapCertificateAuthority"/>).
     /// </summary>
     public bool VerifyCertificate { get; set; } = true;
+
+    /// <summary>HomePort's own: which directory attributes fill an account's name, principal name and addresses.</summary>
+    public IdentityMapping Attributes { get; set; } = new();
+
+    /// <summary>The identity mapping's defaults for this kind of directory.</summary>
+    [JsonIgnore]
+    public IdentityDefaults AttributeDefaults => IdentityDefaults.ForDirectory(DirectoryType);
+
+    /// <summary>How pages name this directory, for example "From Active Directory".</summary>
+    [JsonIgnore]
+    public string Label => DirectoryType switch
+    {
+        "openLdap" => "OpenLDAP",
+        "freeIpa" => "FreeIPA",
+        _ => "Active Directory",
+    };
+
+    /// <summary>Every text attribute the identity mapping reads, for directory lookups.</summary>
+    public IReadOnlyList<string> AttributeNames() =>
+        [.. Enum.GetValues<IdentityField>().SelectMany(field => Attributes.Names(field, AttributeDefaults) ?? []).Distinct(StringComparer.OrdinalIgnoreCase)];
 
     /// <summary>Properties other code (or a newer version) wrote, kept when this section is saved again.</summary>
     [JsonExtensionData]

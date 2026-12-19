@@ -148,6 +148,31 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task Identity_attributes_leave_the_compat_headers_alone_and_name_the_person_in_remote_name()
+    {
+        var user = await AddUserAsync("named", GroupLevels.User, email: "named@example.test");
+        await Factory.UpdateAsync(async db =>
+        {
+            var row = await db.Users.SingleAsync(u => u.Id == user.Id, Cancel);
+            (row.DisplayName, row.PrincipalName, row.OtherEmails) = ("Named Person", user.Username + "@corp.example", "named.other@example.test");
+            await db.SaveChangesAsync(Cancel);
+        });
+        var cookie = await SessionCookieAsync(user);
+
+        using var compat = await SendAsync("/api/v2/auth/4", cookie, headers: GateHeaders());
+        using var native = await SendAsync("/auth/check?group=4", cookie);
+
+        Assert.Equal(HttpStatusCode.OK, compat.StatusCode);
+        // The short user name and the primary address keep their meaning for the nginx gate and Organizr-style apps.
+        Assert.Equal(user.Username, Header(compat, "X-Organizr-User"));
+        Assert.Equal("named@example.test", Header(compat, "X-Organizr-Email"));
+        Assert.Equal(HttpStatusCode.OK, native.StatusCode);
+        Assert.Equal(user.Username, Header(native, "Remote-User"));
+        Assert.Equal("named@example.test", Header(native, "Remote-Email"));
+        Assert.Equal("Named Person", Header(native, "Remote-Name"));
+    }
+
+    [Fact]
     public async Task Guests_pass_999_only_and_say_so_in_the_headers()
     {
         using var everyone = await SendAsync("/api/v2/auth/999");

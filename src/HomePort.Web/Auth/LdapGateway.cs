@@ -13,11 +13,18 @@ internal enum LdapBindStatus
     Failed,
 }
 
-/// <summary>What to read after a successful bind: the entry at <see cref="Dn"/>, or a search for <see cref="LoginName"/> under <see cref="BaseDn"/>.</summary>
-internal sealed record LdapLookup(string? Dn, string? LoginName, string BaseDn, bool IncludePhoto);
+/// <summary>
+/// What to read after a successful bind: the entry at <see cref="Dn"/>, or a search for <see cref="LoginName"/> under
+/// <see cref="BaseDn"/>. <see cref="Attributes"/> are further text attributes to read (the identity mapping's).
+/// </summary>
+internal sealed record LdapLookup(string? Dn, string? LoginName, string BaseDn, bool IncludePhoto, IReadOnlyList<string>? Attributes = null);
 
-/// <summary><see cref="PhotoRead"/>: the photo attributes were asked for, so a null <see cref="Photo"/> means the person has none.</summary>
-internal sealed record LdapPerson(string? Email, string? DisplayName, byte[]? Photo, bool PhotoRead = false);
+/// <summary>
+/// <see cref="PhotoRead"/>: the photo attributes were asked for, so a null <see cref="Photo"/> means the person has none.
+/// <see cref="Values"/>: every text attribute read from the entry (all values of each, attribute names case-insensitive),
+/// or null when the entry's attributes weren't read.
+/// </summary>
+internal sealed record LdapPerson(string? Email, string? DisplayName, byte[]? Photo, bool PhotoRead = false, IReadOnlyDictionary<string, string[]>? Values = null);
 
 /// <summary><see cref="Error"/> is the directory's own message (never contains the password); <see cref="Server"/> the configured host that answered (or was tried last).</summary>
 internal sealed record LdapBindResult(LdapBindStatus Status, string? Error = null, LdapPerson? Person = null, string? Server = null);
@@ -209,9 +216,12 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
         return LdapCertificateAuthority.IsTrusted(certificate as X509Certificate2 ?? copy!, roots, host);
     }
 
+    private static readonly string[] StandardAttributes = ["mail", "displayName"];
+
     private static LdapPerson? Find(LdapConnection connection, LdapLookup lookup)
     {
-        string[] attributes = lookup.IncludePhoto ? ["mail", "displayName", "thumbnailPhoto", "jpegPhoto"] : ["mail", "displayName"];
+        string[] text = [.. StandardAttributes.Concat(lookup.Attributes ?? []).Distinct(StringComparer.OrdinalIgnoreCase)];
+        string[] attributes = lookup.IncludePhoto ? [.. text, "thumbnailPhoto", "jpegPhoto"] : text;
         var request = lookup.Dn is { Length: > 0 } dn
             ? new SearchRequest(dn, "(objectClass=*)", SearchScope.Base, attributes)
             : new SearchRequest(lookup.BaseDn, LdapFilter.ForLoginName(lookup.LoginName ?? string.Empty), SearchScope.Subtree, attributes) { SizeLimit = 1 };
@@ -225,7 +235,9 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
             }
 
             var entry = response.Entries[0];
-            return new LdapPerson(Text(entry, "mail"), Text(entry, "displayName"), lookup.IncludePhoto ? Bytes(entry, "thumbnailPhoto") ?? Bytes(entry, "jpegPhoto") : null, lookup.IncludePhoto);
+            var values = text.ToDictionary(name => name, name => Texts(entry, name), StringComparer.OrdinalIgnoreCase);
+            return new LdapPerson(
+                Text(entry, "mail"), Text(entry, "displayName"), lookup.IncludePhoto ? Bytes(entry, "thumbnailPhoto") ?? Bytes(entry, "jpegPhoto") : null, lookup.IncludePhoto, values);
         }
         catch (DirectoryException)
         {
@@ -236,6 +248,9 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
 
     private static string? Text(SearchResultEntry entry, string attribute) =>
         entry.Attributes.Contains(attribute) && entry.Attributes[attribute].GetValues(typeof(string)) is [string value, ..] ? value : null;
+
+    private static string[] Texts(SearchResultEntry entry, string attribute) =>
+        entry.Attributes.Contains(attribute) ? [.. entry.Attributes[attribute].GetValues(typeof(string)).OfType<string>()] : [];
 
     private static byte[]? Bytes(SearchResultEntry entry, string attribute) =>
         entry.Attributes.Contains(attribute) && entry.Attributes[attribute].GetValues(typeof(byte[])) is [byte[] value, ..] && value.Length > 0 ? value : null;

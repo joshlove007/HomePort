@@ -10,12 +10,15 @@ using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 using HomePort.Web.Import;
+using HomePort.Web.Mail;
 using HomePort.Web.Plugins.Speedtest;
+using HomePort.Web.SelfService;
 using HomePort.Web.Sso;
 using HomePort.Web.Sso.Plex;
 using HomePort.Web.Tabs;
 using HomePort.Web.Users;
 using HomePort.Web.Users.Avatars;
+using HomePort.Web.Users.Identity;
 
 // The runtime image has no shell or curl, so Docker's HEALTHCHECK runs the app itself in probe mode.
 if (args is ["--healthcheck", ..])
@@ -40,8 +43,11 @@ var options = builder.AddHomePortHosting();
 builder.AddHomePortData(options.ResolvedDataPath);
 builder.AddHomePortAuth(options);
 builder.AddHomePortSignin();
+builder.AddHomePortMail();
+builder.AddHomePortSelfService();
 builder.AddHomePortOidc();
 builder.AddHomePortAvatars();
+builder.AddHomePortIdentity();
 builder.AddHomePortForwardAuth();
 builder.AddHomePortGate();
 builder.AddHomePortSessionConsole();

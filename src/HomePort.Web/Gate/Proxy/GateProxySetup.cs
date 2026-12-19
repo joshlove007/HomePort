@@ -18,6 +18,8 @@ internal static class GateProxySetup
         services.AddSingleton<IForwarderHttpClientFactory, GateHttpClientFactory>();
         services.AddSingleton<GateConfig>();
         services.AddSingleton<GateDenials>();
+        services.AddSingleton<GateResponseIssues>();
+        services.AddSingleton<GateFrameHints>();
         services.AddSingleton<GateHealth>();
         services.AddHostedService(provider => provider.GetRequiredService<GateHealth>());
         services.AddHttpClient(GateHealth.Client, client => client.Timeout = GateHealth.Timeout * 2)
