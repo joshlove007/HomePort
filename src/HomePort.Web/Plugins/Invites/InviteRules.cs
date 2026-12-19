@@ -155,6 +155,12 @@ internal static class InviteRules
             return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, $"An invite can be used 1 to {InvitesSettings.MaxUsesLimit} times"));
         }
 
+        // Every account an invite makes gets its address, and an address belongs to one account.
+        if (email is not null && uses > 1)
+        {
+            return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, "An invite for an email address works once. Leave the address out to let it make more accounts"));
+        }
+
         var now = time.GetUtcNow().UtcDateTime;
         if (!IsSupervisor(caller) && settings.MaximumInvites > 0 &&
             await db.Invites.CountAsync(i => i.CreatedByUserId == caller.Id && i.UseCount < i.MaxUses && (i.Expires == null || i.Expires > now), cancellationToken) >= settings.MaximumInvites)
@@ -274,8 +280,17 @@ internal static class InviteRules
         }
 
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
-        var invite = await FindUsableAsync(services.GetRequiredService<HomePortDb>(), code, now, http.RequestAborted);
-        return invite is null ? (RedeemResult.InvalidCode, null) : (RedeemResult.Created, invite);
+        var db = services.GetRequiredService<HomePortDb>();
+        var invite = await FindUsableAsync(db, code, now, http.RequestAborted);
+        if (invite is null)
+        {
+            // Never the code: it may be someone's real one, mistyped. The address limit above bounds these entries.
+            Audit(db, now, null, "invite.redeem-rejected", $"unknown, used up or expired code checked; ip={PasswordSignIn.ClientIp(http)}");
+            await db.SaveChangesAsync(http.RequestAborted);
+            return (RedeemResult.InvalidCode, null);
+        }
+
+        return (RedeemResult.Created, invite);
     }
 
     /// <summary>Creates the account an invite is for. <paramref name="checkOrigin"/> is off for the compat route, which has its own check.</summary>

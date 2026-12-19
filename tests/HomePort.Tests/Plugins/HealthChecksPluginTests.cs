@@ -130,6 +130,22 @@ public sealed class HealthChecksPluginTests : IClassFixture<StubPluginNetwork>
         Assert.Equal(usable, new HealthCheckItem { Name = "App", Uuid = uuid, InternalUrl = url }.Problem() is null);
 
     [Fact]
+    public void Two_spellings_of_one_field_keep_the_first_and_fail_strict_checks()
+    {
+        const string Json = """
+            [{"name":"Plex","uuid":"first-id","UUID":"second-id","internalURL":"http://one.example.test/","internal_url":"http://two.example.test/"}]
+            """;
+
+        var item = Assert.Single(HealthCheckItem.Parse(Json));
+        var masked = HealthCheckItem.MaskIds(Json);
+
+        Assert.Equal(("first-id", "http://one.example.test/"), (item.Uuid, item.InternalUrl));
+        Assert.False(HealthCheckItem.TryParseStrict(Json, out _));
+        Assert.DoesNotContain("first-id", masked, StringComparison.Ordinal);
+        Assert.DoesNotContain("second-id", masked, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Organizr_item_lists_are_read_leniently()
     {
         var items = HealthCheckItem.Parse("""

@@ -169,6 +169,53 @@ public sealed partial class InvitesTests : IClassFixture<SelfServiceFixture>
     }
 
     [Fact]
+    public void The_new_invite_form_shows_one_use_while_an_address_is_filled_in()
+    {
+        var form = new InviteForm { Uses = 3 };
+
+        form.Email = "one-person@example.test";
+        var withEmail = form.Uses;
+        form.Uses = 5;
+        var stillOne = form.Uses;
+        form.Email = "  ";
+
+        Assert.Equal((1, 1), (withEmail, stillOne));
+        Assert.Equal(3, form.Uses);
+    }
+
+    [Fact]
+    public async Task An_invite_for_an_email_address_is_single_use()
+    {
+        await UseAsync(new InvitesSettings { Enabled = true });
+        using var admin = await SignInAsync(GroupLevels.Admin);
+
+        var several = await CompatCalls.PostAsync(admin, Path, new { email = "one-person@example.test", uses = 3, sendEmail = false });
+        var once = await CompatCalls.PostAsync(admin, Path, new { email = "one-person@example.test", uses = 1, sendEmail = false });
+        var open = await CompatCalls.PostAsync(admin, Path, new { uses = 3 });
+
+        several.AssertError(HttpStatusCode.UnprocessableEntity, "An invite for an email address works once. Leave the address out to let it make more accounts");
+        once.AssertSuccess("Invite created");
+        open.AssertSuccess("Invite created");
+    }
+
+    [Fact]
+    public async Task Rejected_code_checks_are_audited_with_the_address_and_never_the_code()
+    {
+        await UseAsync(new InvitesSettings { Enabled = true });
+        using var guest = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+
+        var verify = await SendAsync(guest, ip, HttpMethod.Get, $"{Path}/WRONG-CODE-AAAA");
+        var page = await SelfServiceFixture.GetPageAsync(guest, ip, $"{InviteRules.RedeemPath}?code=WRONG-CODE-BBBB");
+        var entries = (await _fixture.Factory.AuditAsync("invite.redeem-rejected")).Where(a => a.Detail!.EndsWith($"ip={ip}", StringComparison.Ordinal)).ToList();
+
+        verify.AssertError(HttpStatusCode.NotFound, "Invite code is invalid");
+        Assert.Contains("That invite code isn't valid.", page, StringComparison.Ordinal);
+        Assert.Equal(2, entries.Count);
+        Assert.All(entries, entry => Assert.DoesNotContain("WRONG", entry.Detail, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task Attempts_are_limited_per_address()
     {
         await UseAsync(new InvitesSettings { Enabled = true });
@@ -181,6 +228,9 @@ public sealed partial class InvitesTests : IClassFixture<SelfServiceFixture>
         }
 
         (await SendAsync(guest, ip, HttpMethod.Get, $"{Path}/WRONG-CODE-XX")).AssertError(HttpStatusCode.TooManyRequests, "Too many attempts. Try again later");
+        // Refused by the limit before the lookup: no audit entry past the limit either.
+        Assert.Equal(InviteRules.AttemptsPerAddress,
+            (await _fixture.Factory.AuditAsync("invite.redeem-rejected")).Count(a => a.Detail!.EndsWith($"ip={ip}", StringComparison.Ordinal)));
         (await SendAsync(guest, SigninFixture.NewIp(), HttpMethod.Get, $"{Path}/WRONG-CODE-XX")).AssertError(HttpStatusCode.NotFound, "Invite code is invalid");
     }
 
