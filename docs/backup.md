@@ -68,8 +68,9 @@ Restoring takes three steps on the page and a restart:
 2. **Rehearse.** HomePort restores the archive's database into a throwaway folder, applies this version's migrations
    there, runs SQLite's integrity and foreign key checks, reads the main tables through its own model, checks that the
    settings sections are valid JSON and that every known section fits the class HomePort reads it as (the settings
-   classes' `Section` constants; one that doesn't, like `gate` with `"proxyEnabled": "bad"`, would stop HomePort at
-   startup, so the rehearsal names it and staging checks it again), clears the sign-in tables the way the restore
+   classes' `Section` constants; one that doesn't, like `gate` with `"proxyEnabled": "bad"`, or that has `null` for a
+   list, a list entry or a nested object, like `"lanNetworks": [null]`, would stop HomePort at startup, so the
+   rehearsal names it and where, and staging checks it again), clears the sign-in tables the way the restore
    will (triggers dropped first), and checks that every stored secret (and the Entra certificate) can be read, with this
    install's key ring or the archive's own, the same way the restore will. Then it deletes the folder. Problems stop
    the restore; notes (the names of secrets that will need entering again, no enabled Admin account) are shown.
@@ -85,8 +86,10 @@ At the next start, before anything opens the database:
   `<data>/restore-previous/<time>/` (the newest three are kept);
 - the archive's database and files take their place, with its sessions, password reset links and sign-in codes
   removed, so everyone signs in again and nothing revoked since the export comes back. HomePort's schema has no
-  triggers, so any trigger in the archive's database is dropped first (one could quietly skip those deletes), and the
-  three tables are checked to be empty; if a trigger stays or a row survives, the restore is refused before the swap;
+  triggers and no views, so any trigger in the archive's database is dropped first (one could quietly skip those
+  deletes) and any view refuses the archive (a `Sessions` view would be read in place of the table). Table names are
+  matched without case, as SQLite resolves them, and the three tables are checked to be empty; if a trigger stays, a
+  view is there or a row survives, the restore is refused before the swap;
 - the stored secrets and the Entra certificate are **protected again with this server's key ring**. The archive's
   keys never go into `keys/`: key files are stored unencrypted, so whoever made the archive knows them, and Data
   Protection chooses the key that protects new data by dates in those files, so a planted key could end up protecting
@@ -115,7 +118,8 @@ staged files stay, so fixing the cause (the log says what failed) and starting a
 value that can't be read is a warning rather than a stop.
 
 Should a settings section still not fit its class once HomePort runs (a database edited by hand), the built-in gate
-and the security alerts watcher log it and treat the gate as off instead of stopping HomePort.
+and the security alerts watcher log it and treat the gate as off instead of stopping HomePort; so does the gate for
+a `lanNetworks` list that is `null` or has a `null` in it.
 
 If the swap fails, the old database is put back, the marker is renamed `restore.failed.json` and HomePort starts as it
 was, with the reason in its log and on the page. If even putting it back fails, HomePort stops instead of starting

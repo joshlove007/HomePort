@@ -28,7 +28,7 @@ internal static class ArchiveSecrets
         connection.Open();
         using (var exists = connection.CreateCommand())
         {
-            exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Secrets'";
+            exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Secrets' COLLATE NOCASE";
             if (Convert.ToInt64(exists.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 0)
             {
                 return new Result(0, 0, []);

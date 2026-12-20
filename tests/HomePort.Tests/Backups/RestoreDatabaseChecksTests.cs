@@ -1,0 +1,134 @@
+using System.Text.Json;
+using HomePort.Data;
+using HomePort.Web.Backups;
+using HomePort.Web.Gate.Proxy;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Backups;
+
+/// <summary>What a restore checks in an archive's database before it's swapped in: the sign-in tables and the settings.</summary>
+public sealed class RestoreDatabaseChecksTests
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    [Fact]
+    public void Sign_in_tables_are_found_whatever_their_case_and_emptied()
+    {
+        using var temp = new TempDirectory();
+        var path = Database(temp, """
+            CREATE TABLE sessions (Id TEXT); INSERT INTO sessions VALUES ('old session');
+            CREATE TABLE ACCOUNTTOKENS (Id TEXT); INSERT INTO ACCOUNTTOKENS VALUES ('old link');
+            CREATE TABLE GateHandshakeCodes (Id TEXT); INSERT INTO GateHandshakeCodes VALUES ('old code');
+            """);
+
+        PendingRestore.ClearSignIns(path);
+
+        foreach (var table in new[] { "Sessions", "AccountTokens", "GateHandshakeCodes" })
+        {
+            Assert.Equal(0L, Scalar(path, $"SELECT COUNT(*) FROM \"{table}\""));
+        }
+    }
+
+    [Theory]
+    [InlineData("Sessions")]
+    [InlineData("sessions")]
+    [InlineData("AccountTokens")]
+    public void A_sign_in_name_that_is_a_view_refuses_the_archive(string name)
+    {
+        using var temp = new TempDirectory();
+        var path = Database(temp, $"""
+            CREATE TABLE Kept (Id TEXT); INSERT INTO Kept VALUES ('old session');
+            CREATE VIEW "{name}" AS SELECT * FROM Kept;
+            """);
+
+        Assert.Throws<InvalidDataException>(() => PendingRestore.ClearSignIns(path));
+        Assert.Equal(1L, Scalar(path, "SELECT COUNT(*) FROM Kept"));
+    }
+
+    [Theory]
+    [InlineData("gate", """{"lanNetworks":null}""", "LanNetworks")]
+    [InlineData("gate", """{"lanNetworks":[null]}""", "LanNetworks[0]")]
+    [InlineData("gate", """{"hosts":["portal.example.test",null]}""", "Hosts[1]")]
+    [InlineData("securityAlerts", """{"email":null}""", "Email")]
+    public void Settings_with_nulls_where_a_value_is_needed_are_refused_naming_where(string section, string json, string where)
+    {
+        using var temp = new TempDirectory();
+        var path = SettingsDatabase(temp, [(section, json)]);
+
+        var problem = Assert.Single(SettingsCheck.Problems(path));
+
+        Assert.Contains($"'{section}'", problem, StringComparison.Ordinal);
+        Assert.Contains($".{where})", problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Every_known_section_saved_with_its_defaults_or_real_values_passes()
+    {
+        using var temp = new TempDirectory();
+        var rows = SettingsCheck.KnownSections
+            .Select(section => (section.Key, JsonSerializer.Serialize(Activator.CreateInstance(section.First()), section.First(), Json)))
+            .Where(row => row.Key != "gate")
+            .Append(("gate", """{"proxyEnabled":true,"hosts":["portal.example.test"],"lanNetworks":["10.0.0.0/8"]}"""))
+            .ToArray();
+        Assert.True(rows.Length > 40);
+
+        Assert.Empty(SettingsCheck.Problems(SettingsDatabase(temp, rows)));
+    }
+
+    [Theory]
+    [InlineData("""{"proxyEnabled":true,"lanNetworks":null}""")]
+    [InlineData("""{"proxyEnabled":true,"lanNetworks":["10.0.0.0/8",null]}""")]
+    public async Task The_gate_reads_null_networks_as_off_instead_of_stopping(string json)
+    {
+        using var factory = new HomePortFactory();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = "gate", Json = json, Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        });
+        var gate = factory.Services.GetRequiredService<GateConfig>();
+
+        await gate.ReloadAsync(TestContext.Current.CancellationToken);
+
+        Assert.Empty(gate.Routes);
+        Assert.Contains(factory.Logs.Entries, entry => entry.Message.Contains("settings section gate can't be read", StringComparison.Ordinal));
+    }
+
+    private static string SettingsDatabase(TempDirectory temp, (string Name, string Json)[] rows)
+    {
+        var path = Database(temp, "CREATE TABLE Settings (Name TEXT PRIMARY KEY, Json TEXT NOT NULL, Updated TEXT NOT NULL);");
+        using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+        connection.Open();
+        foreach (var (name, json) in rows)
+        {
+            using var insert = connection.CreateCommand();
+            insert.CommandText = "INSERT INTO Settings VALUES ($name, $json, '2026-01-01')";
+            insert.Parameters.AddWithValue("$name", name);
+            insert.Parameters.AddWithValue("$json", json);
+            insert.ExecuteNonQuery();
+        }
+
+        return path;
+    }
+
+    private static string Database(TempDirectory temp, string sql)
+    {
+        var path = Path.Combine(temp.Path, $"{Guid.NewGuid():N}.db");
+        using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+        return path;
+    }
+
+    private static object? Scalar(string path, string sql)
+    {
+        using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteScalar();
+    }
+}

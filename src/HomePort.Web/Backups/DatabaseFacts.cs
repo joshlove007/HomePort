@@ -36,7 +36,8 @@ internal sealed record DatabaseFacts(IReadOnlyList<string> Migrations, IReadOnly
     public static DatabaseFacts Read(string path)
     {
         using var connection = Open(path);
-        var tables = new HashSet<string>(StringComparer.Ordinal);
+        // SQLite resolves table names without case.
+        var tables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table'";

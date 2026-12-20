@@ -141,6 +141,29 @@ public sealed class RestoreApplyTests
     }
 
     [Fact]
+    public async Task A_sessions_view_in_the_archive_fails_the_rehearsal()
+    {
+        using var data = new TempDirectory();
+        using var before = Factory(data);
+        var admin = await AdminAsync(before, "view-admin");
+
+        // The sessions HomePort reads would come from a view over a table the clearing doesn't know.
+        ExecuteSql(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName),
+            "ALTER TABLE Sessions RENAME TO Kept; CREATE VIEW sessions AS SELECT * FROM Kept;");
+        var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+        await using var scope = before.Services.CreateAsyncScope();
+        using var upload = new RestoreUpload(data.Path);
+        await upload.SaveAsync(new MemoryStream(archive), Ct);
+        Assert.Null((await BackupsAdmin.OpenAsync(scope.ServiceProvider, admin, upload, Passphrase, Ct)).Error);
+
+        var (report, _) = await BackupsAdmin.RehearseAsync(scope.ServiceProvider, admin, upload, Ct);
+
+        Assert.False(report!.Passed);
+        Assert.Contains(report.Problems, problem => problem.Contains("views", StringComparison.Ordinal));
+        Assert.NotNull((await BackupsAdmin.StageAsync(scope.ServiceProvider, admin, upload, Ct)).Error);
+    }
+
+    [Fact]
     public async Task Settings_that_do_not_fit_their_class_are_refused_and_do_not_stop_a_running_install()
     {
         using var data = new TempDirectory();

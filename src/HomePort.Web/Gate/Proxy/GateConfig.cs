@@ -125,6 +125,12 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
             var gate = await ReadAsync<GateSettings>(scope.ServiceProvider, GateSettings.Section, cancellationToken);
+            if (gate.LanNetworks is null || gate.LanNetworks.Any(network => network is null))
+            {
+                // JSON's null fits the class but not the network parser: off, like a section that can't be read at all.
+                LogUnreadable(logger, GateSettings.Section);
+                gate = new GateSettings();
+            }
             var enabled = gate.ProxyEnabled && PortalHost is not null;
             var apps = enabled
                 ? await db.GatedApps.AsNoTracking().Where(a => a.Enabled).OrderBy(a => a.Id).ToListAsync(cancellationToken)

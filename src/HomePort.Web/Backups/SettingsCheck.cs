@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Reflection;
 using System.Text.Json;
 using HomePort.Data;
@@ -16,6 +17,9 @@ internal static class SettingsCheck
 {
     private static readonly Lazy<ILookup<string, Type>> Known = new(FindKnown);
 
+    /// <summary>Each known section with the classes it's read as.</summary>
+    internal static ILookup<string, Type> KnownSections => Known.Value;
+
     /// <summary>One line per section that doesn't fit its type, naming the section and the type, never the values.</summary>
     public static List<string> Problems(string databasePath)
     {
@@ -23,7 +27,7 @@ internal static class SettingsCheck
         connection.Open();
         using (var exists = connection.CreateCommand())
         {
-            exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Settings'";
+            exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Settings' COLLATE NOCASE";
             if (Convert.ToInt64(exists.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 0)
             {
                 return [];
@@ -49,13 +53,20 @@ internal static class SettingsCheck
 
             foreach (var type in Known.Value[name])
             {
+                string? missing;
                 try
                 {
-                    SettingsStore.Deserialize(json, type);
+                    missing = SettingsStore.Deserialize(json, type) is { } value ? MissingValue(value, type.Name, 0) : type.Name;
                 }
                 catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
                 {
                     problems.Add($"The settings section '{name}' can't be read by this HomePort ({type.Name}); correct it in the source install, export again and restore that.");
+                    break;
+                }
+
+                if (missing is not null)
+                {
+                    problems.Add($"The settings section '{name}' has no value where HomePort needs one ({missing}); correct it in the source install, export again and restore that.");
                     break;
                 }
             }
@@ -63,6 +74,83 @@ internal static class SettingsCheck
 
         return problems;
     }
+
+    // A null where the class says there's always a value (a list, a list entry, a nested settings object): JSON's null
+    // gets past the deserializer, and the code reading the section would throw later. Returns the path to it, or null.
+    private static string? MissingValue(object value, string path, int depth)
+    {
+        if (depth > 8)
+        {
+            return null;
+        }
+
+        var nullability = new NullabilityInfoContext();
+        foreach (var property in value.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.CanRead && p.GetIndexParameters().Length == 0))
+        {
+            var info = nullability.Create(property);
+            var at = $"{path}.{property.Name}";
+            object? item;
+            try
+            {
+                item = property.GetValue(value);
+            }
+            catch (TargetInvocationException)
+            {
+                continue;
+            }
+
+            // A missing string reads as empty in practice; a missing list or nested object throws where it's used.
+            if (item is null)
+            {
+                if (info.ReadState == NullabilityState.NotNull && property.PropertyType != typeof(string))
+                {
+                    return at;
+                }
+
+                continue;
+            }
+
+            if (item is IDictionary dictionary)
+            {
+                var valueInfo = info.GenericTypeArguments is [_, var second] ? second : null;
+                foreach (DictionaryEntry entry in dictionary)
+                {
+                    if (Check(entry.Value, valueInfo, $"{at}[{entry.Key}]") is { } found)
+                    {
+                        return found;
+                    }
+                }
+            }
+            else if (item is IEnumerable sequence and not string)
+            {
+                var elementInfo = info.ElementType ?? (info.GenericTypeArguments is [var only] ? only : null);
+                var index = 0;
+                foreach (var element in sequence)
+                {
+                    if (Check(element, elementInfo, $"{at}[{index++}]") is { } found)
+                    {
+                        return found;
+                    }
+                }
+            }
+            else if (IsSettingsObject(item.GetType()) && MissingValue(item, at, depth + 1) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+
+        string? Check(object? element, NullabilityInfo? elementInfo, string elementPath) =>
+            element is null ? (elementInfo?.ReadState == NullabilityState.NotNull ? elementPath : null)
+            : IsSettingsObject(element.GetType()) ? MissingValue(element, elementPath, depth + 1)
+            : null;
+    }
+
+    // HomePort's own classes; strings, numbers, JSON elements and the like hold no settings of their own.
+    private static bool IsSettingsObject(Type type) =>
+        type.IsClass && type != typeof(string) && type.Namespace?.StartsWith("HomePort", StringComparison.Ordinal) == true;
 
     private static ILookup<string, Type> FindKnown() =>
         new[] { typeof(SettingsCheck).Assembly, typeof(SettingsStore).Assembly, typeof(Integrations.Pihole.PiholeSettings).Assembly }
