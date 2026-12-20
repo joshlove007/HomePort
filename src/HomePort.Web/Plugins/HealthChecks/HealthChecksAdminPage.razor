@@ -2,26 +2,25 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Health checks", Icon = Icons.Material.Filled.MonitorHeart, Group = "Plugins", Order = 54)]
+@attribute [AdminNav("Health checks", Icon = Icons.Material.Filled.MonitorHeart, Group = "Plugins", Parent = PluginsPage.Path, Order = 54)]
 @inherits AdminPage
 @using HomePort.Web.Plugins.HealthChecks
 @using HomePort.Web.SelfService
 
 <PageTitle>Health checks · Admin · HomePort</PageTitle>
 
-<div class="hp-page-header">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">Health checks</MudText>
-        <MudText Class="mud-text-secondary">
-            HomePort requests each service's address and reports the result to its check on
-            <MudLink Href="https://healthchecks.io/docs/http_api/" Target="_blank" rel="noopener">healthchecks.io</MudLink> (or your own
-            Healthchecks server): a success ping when it answered, a failure ping when it didn't. Not the HealthChecks homepage widget,
-            which shows those checks' states.
-        </MudText>
-    </div>
+<AdminPageShell Title="Health checks" Wide="true" Docs="plugins.md#health-checks">
+<DescriptionContent>
+    HomePort requests each service's address and reports the result to its check on
+    <MudLink Href="https://healthchecks.io/docs/http_api/" Target="_blank" rel="noopener">healthchecks.io</MudLink> (or your own
+    Healthchecks server): a success ping when it answered, a failure ping when it didn't. Not the HealthChecks homepage widget,
+    which shows those checks' states.
+</DescriptionContent>
+<Actions>
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow" OnClick="RunAsync"
                Disabled="@(_running || _savedEnabled != true)">Run now</MudButton>
-</div>
+</Actions>
+<ChildContent>
 
 @if (_form is null)
 {
@@ -139,8 +138,10 @@
     </MudPaper>
 </MudStack>
 </BrowserZone>
-<link rel="stylesheet" href="@Assets["css/plugins-admin.css"]" />
 <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+</ChildContent>
+</AdminPageShell>
+<link rel="stylesheet" href="@Assets["css/plugins-admin.css"]" />
 
 @code {
     private readonly FormSnapshot _saved = new();

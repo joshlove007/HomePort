@@ -5,7 +5,7 @@ namespace HomePort.Web.Users.Avatars;
 /// <summary>
 /// Profile pictures (docs/spec/auth-and-sso.md §8): sync at sign-in through a signed-in hook, the scheduled directory
 /// refresh, the account page's upload and remove forms (<see cref="AvatarEndpoints"/>) and the admin settings page
-/// (<c>Components/Admin/AvatarSettingsPage.razor</c>). Pictures are served by the existing <c>/images/avatars/</c> route.
+/// (<c>Components/Admin/ProfilePicturesSection.razor</c>). Pictures are served by the existing <c>/images/avatars/</c> route.
 /// </summary>
 internal static class AvatarSetup
 {

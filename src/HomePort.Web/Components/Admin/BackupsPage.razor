@@ -18,6 +18,7 @@
 <BrowserZone>
 <AdminPageShell Title="Backup &amp; restore" Docs="backup.md"
                 Description="Copies of the database on this server, and encrypted exports you can restore here or on a new install. Only Admins see this page.">
+    <DescriptionContent>@(" Moving from Organizr? ")<MudLink Href="/admin/import">Import from Organizr</MudLink>.</DescriptionContent>
     <Actions>
         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Backup" OnClick="BackUpNowAsync" Disabled="_busy">Back up now</MudButton>
     </Actions>

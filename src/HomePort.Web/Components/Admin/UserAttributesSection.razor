@@ -1,7 +1,3 @@
-@page "/admin/user-attributes"
-@rendermode InteractiveServer
-@attribute [RequireGroup(GroupLevels.Admin)]
-@attribute [AdminNav("User attributes", Icon = Icons.Material.Filled.Badge, Group = "Sign-in & SSO", Order = 35)]
 @inherits AdminPage
 @using System.Text.Json
 @using HomePort.Web.Admin
@@ -10,130 +6,135 @@
 @inject IdentityPreviews Previews
 @inject DirectoryAttributeRefresh AttributeRefresh
 
-<PageTitle>User attributes · Admin · HomePort</PageTitle>
-
-<AdminPageShell Title="User attributes" Description="Which directory attributes and single sign-on claims fill in each person's names and email addresses.">
-    <Help>
-        <p>
-            They're read at every sign-in (and for the directory, in the scheduled refresh on
-            <MudLink Href="/admin/avatars">Profile pictures</MudLink>). For people linked to a source, the fields it fills are
-            read-only in HomePort and a value the source no longer has is cleared; switch a field off to keep it editable in
-            HomePort.
-        </p>
-        <p>
-            Leave a box empty for the default shown in grey. HomePort never renames an account, and never takes a principal
-            name or address another account already has (the audit log says so).
-        </p>
-    </Help>
-    <ChildContent>
-
-        @if (_cards is null)
+@* Profiles › User attributes (Admins only): which directory attributes and single sign-on claims fill in each person's
+   names and email addresses, one card per source. Saved by the Profiles page's unsaved-changes bar. *@
+@if (_cards is null)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else if (_cards.Count == 0)
+{
+    <MudAlert Severity="Severity.Info">
+        Nothing to map yet: set up the directory on <MudLink Href="/admin/signin">Sign-in</MudLink> or a provider on
+        <MudLink Href="/admin/oidc">Single sign-on</MudLink> first.
+    </MudAlert>
+}
+else
+{
+    <MudStack Spacing="4">
+        @foreach (var card in _cards)
         {
-            <MudProgressLinear Indeterminate="true" />
-        }
-        else if (_cards.Count == 0)
-        {
-            <MudAlert Severity="Severity.Info">
-                Nothing to map yet: set up the directory on <MudLink Href="/admin/signin">Sign-in</MudLink> or a provider on
-                <MudLink Href="/admin/oidc">Single sign-on</MudLink> first.
-            </MudAlert>
-        }
-        else
-        {
-            <MudStack Spacing="4">
-                @foreach (var card in _cards)
-                {
-                    <MudCard Outlined="true" @key="card.Key">
-                        <MudCardHeader>
-                            <CardHeaderContent>
-                                <MudText Typo="Typo.h6" HtmlTag="h2">@card.Title</MudText>
-                                @if (!card.InUse)
-                                {
-                                    <MudText Typo="Typo.body2">Switched off, so it fills nothing and manages no fields right now.</MudText>
-                                }
-                            </CardHeaderContent>
-                        </MudCardHeader>
-                        <MudCardContent>
-                            @foreach (var field in Enum.GetValues<IdentityField>())
-                            {
-                                <div class="d-flex align-center flex-wrap gap-4 mb-2">
-                                    <div style="min-width:16rem">
-                                        <MudSwitch T="bool" Value="card.Syncs[field]" ValueChanged="@(on => card.Syncs[field] = on)" Color="Color.Primary"
-                                                   Label="@UserIdentity.Describe(field)" />
-                                    </div>
-                                    <div style="flex:1;min-width:16rem">
-                                        <MudTextField T="string" Immediate="true" Value="card.Text[field]" ValueChanged="@(text => card.Text[field] = text)"
-                                                      Label="@(card.IsDirectory ? "Attributes" : "Claims")" Placeholder="@card.Defaults.Describe(field)"
-                                                      HelperText="@Help(card, field)" Disabled="!card.Syncs[field]" Variant="Variant.Outlined" Margin="Margin.Dense" />
-                                    </div>
-                                </div>
-                            }
-                            @if (card.Defaults.CanUseGraph)
-                            {
-                                <MudSwitch T="bool" @bind-Value="card.Graph" Color="Color.Primary" Disabled="!card.Syncs[IdentityField.OtherEmails]"
-                                           Label="Also read otherMails from Microsoft Graph (needs only User.Read, which the default scopes ask for)" />
-                            }
-                        </MudCardContent>
-                        @if (card.IsDirectory)
+            <MudCard Outlined="true" @key="card.Key">
+                <MudCardHeader>
+                    <CardHeaderContent>
+                        <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="hp-settings-card-title">@card.Title</MudText>
+                        @if (!card.InUse)
                         {
-                            <MudCardActions>
-                                <MudButton Variant="Variant.Outlined" OnClick="RefreshAsync" Disabled="_busy">Refresh linked accounts now</MudButton>
-                            </MudCardActions>
+                            <MudText Typo="Typo.body2">Switched off, so it fills nothing and manages no fields right now.</MudText>
                         }
-                        <MudDivider />
-                        <MudCardContent>
-                            <MudText Typo="Typo.subtitle1" HtmlTag="h3">Preview</MudText>
-                            @if (card.IsDirectory)
-                            {
-                                <MudText Typo="Typo.body2" Class="mb-2">
-                                    Looks one person up with the lookup account and shows what the mapping above (saved or not) gives. Only
-                                    these fields are shown, nothing is saved, and every lookup is in the audit log.
-                                </MudText>
-                                <div class="d-flex align-center gap-2">
-                                    <MudTextField T="string" Immediate="true" @bind-Value="card.PreviewName" Label="Short user name" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:20rem" />
-                                    <MudButton Variant="Variant.Outlined" OnClick="@(() => PreviewDirectoryAsync(card))" Disabled="@(_busy || string.IsNullOrWhiteSpace(card.PreviewName))">Preview</MudButton>
-                                </div>
-                            }
-                            else
-                            {
-                                <MudText Typo="Typo.body2" Class="mb-2">
-                                    Uses the claims from your own latest sign-in with @card.Title (HomePort keeps them in memory for a day,
-                                    for admins only). At sign-in, principal names and addresses are only taken when the provider vouches
-                                    for them@(card.Defaults.CanUseGraph ? ", and Graph's otherMails aren't part of the preview" : string.Empty).
-                                </MudText>
-                                <MudButton Variant="Variant.Outlined" OnClick="@(() => PreviewClaims(card))" Disabled="_busy">Preview with my last sign-in</MudButton>
-                            }
-                            @if (card.PreviewMessage is { } message)
-                            {
-                                <MudAlert Severity="card.PreviewSeverity" Class="mt-3">@message</MudAlert>
-                            }
-                            @if (card.Preview is { } rows)
-                            {
-                                <MudSimpleTable Dense="true" Class="mt-3">
-                                    <thead><tr><th>Field</th><th>Read from</th><th>Value</th></tr></thead>
-                                    <tbody>
-                                        @foreach (var row in rows)
-                                        {
-                                            <tr><td>@row.Field</td><td>@row.From</td><td>@row.Value</td></tr>
-                                        }
-                                    </tbody>
-                                </MudSimpleTable>
-                            }
-                            @if (card.ClaimNames is { Count: > 0 } names)
-                            {
-                                <MudText Typo="Typo.body2" Class="mt-2">Claims in that sign-in: @string.Join(", ", names)</MudText>
-                            }
-                        </MudCardContent>
-                    </MudCard>
+                    </CardHeaderContent>
+                </MudCardHeader>
+                <MudCardContent>
+                    @foreach (var field in Enum.GetValues<IdentityField>())
+                    {
+                        <div class="d-flex align-center flex-wrap gap-4 mb-2">
+                            <div style="min-width:16rem">
+                                <MudSwitch T="bool" Value="card.Syncs[field]" ValueChanged="@(on => card.Syncs[field] = on)" Color="Color.Primary"
+                                           Label="@UserIdentity.Describe(field)" />
+                            </div>
+                            <div style="flex:1;min-width:16rem">
+                                <MudTextField T="string" Immediate="true" Value="card.Text[field]" ValueChanged="@(text => card.Text[field] = text)"
+                                              Label="@(card.IsDirectory ? "Attributes" : "Claims")" Placeholder="@card.Defaults.Describe(field)"
+                                              HelperText="@Help(card, field)" Disabled="!card.Syncs[field]" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            </div>
+                        </div>
+                    }
+                    @if (card.Defaults.CanUseGraph)
+                    {
+                        <MudSwitch T="bool" @bind-Value="card.Graph" Color="Color.Primary" Disabled="!card.Syncs[IdentityField.OtherEmails]"
+                                   Label="Also read otherMails from Microsoft Graph (needs only User.Read, which the default scopes ask for)" />
+                    }
+                </MudCardContent>
+                @if (card.IsDirectory)
+                {
+                    <MudCardActions>
+                        <MudButton Variant="Variant.Outlined" OnClick="RefreshAsync" Disabled="_busy">Refresh linked accounts now</MudButton>
+                    </MudCardActions>
                 }
-            </MudStack>
+                <MudDivider />
+                <MudCardContent>
+                    <MudText Typo="Typo.subtitle2" HtmlTag="h4">Preview</MudText>
+                    @if (card.IsDirectory)
+                    {
+                        <MudText Typo="Typo.body2" Class="mb-2">
+                            Looks one person up with the lookup account and shows what the mapping above (saved or not) gives. Only
+                            these fields are shown, nothing is saved, and every lookup is in the audit log.
+                        </MudText>
+                        <div class="d-flex align-center gap-2">
+                            <MudTextField T="string" Immediate="true" @bind-Value="card.PreviewName" Label="Short user name" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:20rem" />
+                            <MudButton Variant="Variant.Outlined" OnClick="@(() => PreviewDirectoryAsync(card))" Disabled="@(_busy || string.IsNullOrWhiteSpace(card.PreviewName))">Preview</MudButton>
+                        </div>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.body2" Class="mb-2">
+                            Uses the claims from your own latest sign-in with @card.Title (HomePort keeps them in memory for a day,
+                            for admins only). At sign-in, principal names and addresses are only taken when the provider vouches
+                            for them@(card.Defaults.CanUseGraph ? ", and Graph's otherMails aren't part of the preview" : string.Empty).
+                        </MudText>
+                        <MudButton Variant="Variant.Outlined" OnClick="@(() => PreviewClaims(card))" Disabled="_busy">Preview with my last sign-in</MudButton>
+                    }
+                    @if (card.PreviewMessage is { } message)
+                    {
+                        <MudAlert Severity="card.PreviewSeverity" Class="mt-3">@message</MudAlert>
+                    }
+                    @if (card.Preview is { } rows)
+                    {
+                        <MudSimpleTable Dense="true" Class="mt-3">
+                            <thead><tr><th>Field</th><th>Read from</th><th>Value</th></tr></thead>
+                            <tbody>
+                                @foreach (var row in rows)
+                                {
+                                    <tr><td>@row.Field</td><td>@row.From</td><td>@row.Value</td></tr>
+                                }
+                            </tbody>
+                        </MudSimpleTable>
+                    }
+                    @if (card.ClaimNames is { Count: > 0 } names)
+                    {
+                        <MudText Typo="Typo.body2" Class="mt-2">Claims in that sign-in: @string.Join(", ", names)</MudText>
+                    }
+                </MudCardContent>
+            </MudCard>
         }
-
-        <UnsavedChangesBar Dirty="Dirty" Busy="_busy" OnSave="SaveAllAsync" OnDiscard="LoadAsync" />
-    </ChildContent>
-</AdminPageShell>
+    </MudStack>
+}
 
 @code {
+    /// <summary>The section differs from what was saved; the Profiles page's one unsaved-changes bar asks.</summary>
+    public bool IsDirty => Dirty;
+
+    /// <summary>Renders the section again after the page saved or discarded it through its reference.</summary>
+    public void Render() => StateHasChanged();
+
+    /// <summary>Tells the page when <see cref="IsDirty"/> changed, so its bar follows.</summary>
+    [Parameter]
+    public EventCallback DirtyChanged { get; set; }
+
+    private bool _wasDirty;
+
+    public Task DiscardAsync() => LoadAsync();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await base.OnAfterRenderAsync(firstRender);
+        if (IsDirty != _wasDirty)
+        {
+            _wasDirty = IsDirty;
+            await DirtyChanged.InvokeAsync();
+        }
+    }
+
     private List<Card>? _cards;
     private Dictionary<string, string> _savedCards = [];
     private bool _busy;
@@ -145,7 +146,7 @@
 
     // Every changed card is checked first and all of them are saved in one change: a problem in any card saves nothing,
     // and only a save of them all reloads the cards, so no card's edits are lost to a reload halfway.
-    private async Task SaveAllAsync()
+    public async Task SaveEditsAsync()
     {
         var changed = _cards!
             .Where(card => _savedCards.GetValueOrDefault(card.Key) != MappingOf(card))

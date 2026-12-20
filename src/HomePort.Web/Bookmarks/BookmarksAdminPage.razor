@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Bookmarks", Icon = Icons.Material.Filled.Bookmarks, Group = "Plugins", Order = 50)]
+@attribute [AdminNav("Bookmarks", Icon = Icons.Material.Filled.Bookmarks, Group = "Plugins", Parent = PluginsPage.Path, Order = 50)]
 @inherits AdminPage
 @using HomePort.Web.Admin
 @using Microsoft.EntityFrameworkCore

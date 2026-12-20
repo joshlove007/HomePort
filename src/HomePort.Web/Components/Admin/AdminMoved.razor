@@ -2,11 +2,13 @@
 @page "/admin/sso/plex"
 @page "/admin/sso/jellyfin"
 @page "/admin/sso/seerr"
+@page "/admin/avatars"
+@page "/admin/user-attributes"
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @inject NavigationManager Navigation
 
 @* Admin pages that moved: bookmarks and links to the old addresses land on the new place (a redirect while
-   prerendering, a client-side move once live). *@
+   prerendering, a client-side move once live). Categories kept its address as a view of the Tabs page. *@
 
 @code {
     internal static readonly IReadOnlyDictionary<string, string> Moved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -15,6 +17,8 @@
         ["/admin/sso/plex"] = AppSignOn + "#plex",
         ["/admin/sso/jellyfin"] = AppSignOn + "#jellyfin",
         ["/admin/sso/seerr"] = AppSignOn + "#seerr",
+        ["/admin/avatars"] = ProfilesPage.PicturesHref,
+        ["/admin/user-attributes"] = ProfilesPage.AttributesHref,
     };
 
     internal const string AppSignOn = "/admin/sso/apps";

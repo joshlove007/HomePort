@@ -59,12 +59,16 @@
   border-right: 1px solid var(--mud-palette-lines-default);
 }
 
+/* 32px links and 28px group headings: twenty links and six groups fit under the header of a 900px-tall window. */
 .hp-admin-nav {
-  padding: .5rem .75rem 1.5rem;
+  padding: .5rem .75rem;
 }
 
 .hp-admin-nav-heading {
-  margin: .9rem .75rem .2rem;
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+  margin: .5rem .75rem 0;
   color: var(--mud-palette-text-secondary);
   font-size: .72rem;
   font-weight: 700;
@@ -72,9 +76,56 @@
   text-transform: uppercase;
 }
 
+/* A group that isn't the open page's folds: its heading is a button with a chevron (the open page's group has none). */
+.hp-admin-nav-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: calc(100% + 16px);
+  min-height: 20px;
+  margin: 0 -8px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.hp-admin-nav-toggle:hover {
+  background: var(--hp-hover, var(--mud-palette-action-default-hover));
+  color: var(--mud-palette-text-primary);
+}
+
+.hp-admin-nav-toggle:focus-visible {
+  outline: 2px solid var(--hp-focus, var(--mud-palette-primary));
+  outline-offset: 0;
+}
+
+.hp-admin-nav-toggle svg {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+
+.hp-admin-nav-folded .hp-admin-nav-toggle svg {
+  transform: rotate(-90deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hp-admin-nav-toggle svg {
+    transition: transform var(--hp-motion-fast, 120ms) var(--hp-ease, ease);
+  }
+}
+
 .hp-admin-nav .mud-nav-link {
-  margin: 1px 0;
-  padding: 7px 12px;
+  min-height: 32px;
+  margin: 0;
+  padding: 4px 12px;
   border-radius: 999px;
   color: var(--mud-palette-drawer-text);
 }
@@ -89,13 +140,16 @@
 
 /* Specific enough to beat MudBlazor's own active and hover backgrounds, so it's one pill, not two shades. */
 .hp-admin .hp-admin-nav.mud-navmenu .mud-nav-link.active:not(.mud-nav-link-disabled),
-.hp-admin .hp-admin-nav.mud-navmenu .mud-nav-link.active:not(.mud-nav-link-disabled):hover {
+.hp-admin .hp-admin-nav.mud-navmenu .mud-nav-link.active:not(.mud-nav-link-disabled):hover,
+.hp-admin .hp-admin-nav.mud-navmenu .hp-admin-nav-current > .mud-nav-link,
+.hp-admin .hp-admin-nav.mud-navmenu .hp-admin-nav-current > .mud-nav-link:hover {
   background-color: var(--hp-selected-bg, rgba(var(--mud-palette-primary-rgb), .14));
   color: var(--hp-selected-text, var(--mud-palette-primary));
   font-weight: 600;
 }
 
-.hp-admin-nav .mud-nav-link.active .mud-nav-link-icon {
+.hp-admin-nav .mud-nav-link.active .mud-nav-link-icon,
+.hp-admin-nav .hp-admin-nav-current > .mud-nav-link .mud-nav-link-icon {
   color: var(--hp-selected-text, var(--mud-palette-primary));
 }
 
@@ -103,7 +157,7 @@
   outline: 2px solid var(--hp-focus, var(--mud-palette-primary));
   outline-offset: -2px;
 }
-/* Breadcrumb on a widget's settings page: Portal › Homepage › Plex */
+/* Breadcrumb above a sub-page's title (AdminPageShell): Portal › Homepage › Plex, Plugins › Chat */
 .hp-admin-breadcrumb ol {
   display: flex;
   flex-wrap: wrap;
@@ -136,6 +190,12 @@
 @media (max-width: 599.98px) {
   .hp-admin-menu-button.hp-icon-button {
     display: inline-flex;
+  }
+
+  /* The phone drawer scrolls anyway: bigger rows for a thumb. */
+  .hp-admin-nav .mud-nav-link {
+    min-height: 40px;
+    padding: 8px 12px;
   }
 
   .hp-admin .hp-brand-name {

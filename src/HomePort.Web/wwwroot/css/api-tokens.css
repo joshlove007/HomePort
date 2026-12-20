@@ -1,4 +1,4 @@
-/* Admin > Sign-in & SSO > API tokens. Colours are MudBlazor's palette and the shared --hp-* tokens. */
+/* Admin > Access > API tokens. Colours are MudBlazor's palette and the shared --hp-* tokens. */
 
 .hp-token-created {
   border-color: var(--mud-palette-primary) !important;

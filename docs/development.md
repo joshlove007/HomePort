@@ -173,8 +173,8 @@ An account has four identity attributes: the **display name** (`User.DisplayName
 `User.NameToShow` falls back to `Username`), the **short user name** (`User.Username`: what forward auth, the
 Organizr-compatible routes and cookies, the directory link and SSO into other apps match on), the **principal name**
 (`User.PrincipalName`, unique) and **email addresses** (`User.Email`, the primary one, plus `User.OtherEmails`, one
-per line, lower case). Code lives in `Users/Identity/`; the mapping is edited on *Admin > Sign-in & SSO > User
-attributes* (`Components/Admin/UserAttributesPage.razor`).
+per line, lower case). Code lives in `Users/Identity/`; the mapping is edited on *Admin > People > Profiles*, User
+attributes section (`Components/Admin/UserAttributesSection.razor`, Admins only).
 
 - **Where they come from.** The `attributes` property of the `ldap` section and of each `oidc.<provider>` section
   (`IdentityMapping`) names the LDAP attributes or claims per field; empty uses the source's default (AD:
@@ -344,16 +344,32 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 
   Links without a `Group` come first; groups sort by their lowest `Order`, links inside by `Order` then title. Pages
   whose route has parameters aren't listed, and links the caller's group can't open are hidden. Every entry has an
-  `Icon`. Today's groups, most used first: People (10s), Portal (20s), Sign-in & SSO (30s), Settings (40s), Plugins
-  (50s), System (60s); about 20 entries in all, so the drawer fits a laptop screen without scrolling. Put a page where
-  it's used, not where its technology lives: Email sits under Sign-in & SSO next to Recovery & sign-up (the only thing
-  it serves), Plex, Jellyfin and Seerr sign-on are one *App sign-on* page with a card each, and settings for homepage
-  features without a card (the YouTube key) are a card on *Portal > Homepage*. A page that moves keeps its old address
-  working: add the route to `Components/Admin/AdminMoved.razor` (a redirect while prerendering, a client-side move
-  once live). `Group = "Homepage"` (`AdminNav.HomepageGroup`) is special: a homepage widget's settings page
-  isn't in the menu but on *Portal > Homepage*, which lists every widget with its logo (and a Settings link once
-  added), and the page itself gets a "Portal › Homepage" breadcrumb and, under its title, the widget's switch,
-  who-sees-it and refresh.
+  `Icon`. Today's groups, most used first: People (10s: Users, Groups, Profiles), Portal (20s: Tabs, Homepage, Portal
+  settings, Announcements), Sign-in (30s: Sign-in, Single sign-on, App sign-on, Recovery & sign-up), Access (40s: Gate,
+  Forward auth, API tokens), System (60s: Audit log, Email, Security alerts, Backup & restore) and Plugins (70s: one
+  Plugins page). **At most `AdminNav.MaxMenuEntries` (20) entries**, so the drawer fits a 900px-tall window without
+  scrolling; `AdminShellTests` fails past it. A page earns an entry only when admins open it about monthly; anything
+  else is a section of a page or a sub-page. Put a page where it's used, not where its technology lives: Plex, Jellyfin
+  and Seerr sign-on are one *App sign-on* page with a card each, and settings for homepage features without a card
+  (the YouTube key) are a card on *Portal > Homepage*.
+  - **Sub-pages** say `Parent = "/admin/plugins"` (the menu entry's path) and their parent's `Group`: they aren't in the
+    menu, the parent's entry stays highlighted while one is open, `AdminPageShell` draws a "Plugins › Chat" breadcrumb
+    (group › parent › page; the group is left out when it's the parent's own name) and Ctrl K lists them under
+    "Admin · Plugins", once something is typed. Today: each plugin's settings (under *Plugins*, which lists them with
+    their switch and status from `Plugins/PluginList.cs`; a new plugin adds its line there), *Directory groups* (under
+    Sign-in, also linked from Groups) and *Import from Organizr* (under Backup & restore). A page whose route has values
+    (`/admin/oidc/{Provider}`, `/admin/users/{UserId}/sessions`) passes `<AdminPageShell Parent="/admin/oidc">` itself.
+  - **Sections**: a part of a page that used to be a page of its own keeps its name in Ctrl K with
+    `[AdminNavSection("Categories", "/admin/categories")]` (a second route of the page, or `"/admin/profiles#pictures"`);
+    `AdminsOnly = true` hides it from Co-Admins. Categories is a view of the Tabs page (`/admin/tabs` and
+    `/admin/categories`, a tab strip between them); *Profiles* holds Profile pictures and User attributes.
+  - **Old addresses keep working**: a page that moves adds its old route to `Components/Admin/AdminMoved.razor` (a
+    redirect while prerendering, a client-side move once live), or keeps it as a second route.
+  - **Folding**: every group but the open page's folds from its heading; the browser remembers which in the
+    `homeport_admin_nav` cookie (`js/admin-nav.js`, path `/admin`), which AdminLayout reads while prerendering.
+  `Group = "Homepage"` (`AdminNav.HomepageGroup`) is special: a homepage widget's settings page is a sub-page of
+  *Portal > Homepage*, which lists every widget with its logo (and a Settings link once added), and the page itself
+  gets a "Portal › Homepage › Plex" breadcrumb and, under its title, the widget's switch, who-sees-it and refresh.
   A page with its own refresh field says `EditsRefresh = true`, and the panel leaves refresh out (one field per
   setting). A page for several widgets that are one thing to an admin (Custom HTML's eight blocks) says
   `GroupsWidgets = true`: it shows each one's switch and who-sees-it itself, so there's no panel, and the Homepage
@@ -454,7 +470,7 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 - Tabs are reached through the sidebar or the app launcher (the 9-dot button, `Components/Portal/AppLauncher.razor`),
   never both; the quick switcher (Ctrl+K) works with either. The `portal` section's `navigationStyle` (`sidebar`,
   the default: the header's menu button hides and shows it; or `launcher`: no sidebar, content full width) is
-  the default, set on *Admin > Portal > Menu*; signed-in people can pick their own on `/account/preferences`, stored in their own
+  the default, set on *Admin > Portal > Portal settings*; signed-in people can pick their own on `/account/preferences`, stored in their own
   section `portal.user.<id>` (`UserPortalSettings`). `PortalNavigation.Resolve` decides; guests get the default.
   The launcher on wide screens is a 472px popover, four tiles to a row, `max-height: min(70vh, 640px)`; its tiles
   scroll in `.hp-launcher-body`, which shades an edge with more tiles beyond it (CSS only, `--hp-scroll-shadow`). On
@@ -609,8 +625,13 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Help** is the one pattern for a page's longer story (what a setting does, where to find a key): `Help` folds it
   under the description as a native `<details>` "Learn more" (keyboard and screen readers know it; no script). Keep
   the description the short version and don't repeat it in `Help`; no grey side panels.
+- **Breadcrumb** (`.hp-admin-breadcrumb`, above the title) on sub-pages only: group › parent (a link) › page, from
+  the page's `[AdminNav(Parent = ...)]` or the shell's `Parent` parameter (see [UI](#ui)). Menu pages have none.
 - **Widget strip.** On a homepage widget's settings page the shell puts the widget's switch, who-sees-it and refresh
-  (`WidgetPlacement`) right under the title; the breadcrumb stays above it (AdminLayout).
+  (`WidgetPlacement`) right under the title; the breadcrumb stays above it.
+- **Settings cards** on a page of several kinds of settings (Portal settings, Profiles): `MudPaper Outlined` with
+  `hp-settings-card`, an `h6` title (a `StatusBadge` may sit at its right in `.hp-settings-card-head`), one line of
+  `.hp-settings-card-help`, then the fields flush with the title.
 - **Content column** (`.hp-page-main`) at most 720px wide, so fields have the width of their values, not of the screen.
   Lists and tables pass `Wide="true"` (no cap); a form on a wide page (the gate's settings above its table) uses `.hp-form-column`.
 - **One save model:** the unsaved-changes bar ([Settings forms](#settings-forms)). Tests, uploads, generating a key
@@ -723,7 +744,7 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   remembered as `homeport.sidebar.<hash>` = `hidden`; `js/portal-start.js` (given the hash as `data-hp-store`) applies it
   before the first paint. On phones the sidebar slides over the content instead.
 - **Icons.** App icons are drawn bare by default; the `portal` section's `iconBackgrounds` (`none` or `subtle`, on
-  *Admin > Portal > Menu*) puts them on a theme-aware tile (`data-icon-tiles="subtle"` on `.hp-portal`, tokens
+  *Admin > Portal > Portal settings*) puts them on a theme-aware tile (`data-icon-tiles="subtle"` on `.hp-portal`, tokens
   `--hp-icon-tile*`). Font glyphs and letters use the text colour, so they read in both themes either way.
 - **Scrollbars.** The sidebar, launcher and quick switcher share thin overlay-style scrollbars (`app.css`): 8px with a
   kept gutter (`scrollbar-gutter: stable`, no shift when scrolling starts), a rounded thumb in the text colour at low
@@ -773,7 +794,7 @@ microphone and screen capture are off by default; a tab that needs them (a video
 - Each pane's `allow` then ends with `<feature> 'none'` for every one of those six features the tab isn't granted
   (`FramePolicy.AllowAttribute`). Leaving a feature out isn't enough: they default to `'self'` in a frame, so once one
   tab gets the camera (and the page's policy allows `self`), an app on HomePort's own origin could otherwise ask too.
-- **Which pages the portal may frame** (`portal.frameSources`, on *Admin > Portal > Menu*): `any` (the default,
+- **Which pages the portal may frame** (`portal.frameSources`, on *Admin > Portal > Portal settings*): `any` (the default,
   CSP `frame-src 'self' http: https:`) or `tabs`: only the origins of the caller's iframe tabs plus the origins in
   `portal.frameSourcesList` (one per line; only bare `https://host[:port]` origins are accepted). It applies to the tab
   shell; other pages keep the default. An app that sends its frame to another site, for example to sign in with an
@@ -825,7 +846,7 @@ exactly) so moving between the portal and admin feels like one app.
   signed-in users; `users.Image` reads `images/avatars/<file>?v=<version>`. A signed-in hook copies them from the
   directory, Microsoft Graph or the OIDC `picture` claim (HTTPS only, 5 MiB, sniffed, no loopback/link-local, private
   addresses only on the provider's own host). People upload their own on `/account/picture` (those files start with
-  `upload-`, which is how sync tells them apart); admins set the rules on `/admin/avatars`. While sync is on, an
+  `upload-`, which is how sync tells them apart); admins set the rules on `/admin/profiles` (Profile pictures). While sync is on, an
   account SSO creates starts without a picture rather than with the bare `picture` URL, so a later sign-in with a
   changed URL still retries; with sync off it keeps the URL.
 
@@ -1110,7 +1131,7 @@ Tables `Announcements` and `AnnouncementDismissals`.
 
 ### Installable app
 
-HomePort is a small progressive web app, on by default; the "Installable app" card on *Admin > Portal > Menu*
+HomePort is a small progressive web app, on by default; the "Installable app" card on *Admin > Portal > Portal settings*
 (shown to Admins only; settings section `pwa`, `enabled`) turns it off.
 
 - **On:** `App.razor` links the manifest and loads `js/pwa.js`, which registers `/sw.js` (scope `/`,

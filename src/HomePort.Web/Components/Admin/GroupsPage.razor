@@ -11,8 +11,15 @@
 
 <PageTitle>Groups · Admin · HomePort</PageTitle>
 
-<AdminPageShell Title="Groups" Wide="true"
-                Description="From most to least privileged. A tab for &quot;Users and above&quot; is seen by Users and by every group listed above them. The built-in groups can be renamed but not deleted; new groups go between User and Guest.">
+<AdminPageShell Title="Groups" Wide="true">
+<DescriptionContent>
+    From most to least privileged. A tab for "Users and above" is seen by Users and by every group listed above them. The
+    built-in groups can be renamed but not deleted; new groups go between User and Guest.
+    @if (Caller.GroupId == GroupLevels.Admin)
+    {
+        @(" Directory accounts can get their group from the directory: ")<MudLink Href="@DirectoryGroupsPage.Path">Directory groups</MudLink>@(".")
+    }
+</DescriptionContent>
 <Actions>
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add group</MudButton>
 </Actions>

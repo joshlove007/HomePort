@@ -1,0 +1,108 @@
+@page "/admin/profiles"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Profiles", Icon = Icons.Material.Filled.Badge, Group = "People", Order = 12)]
+@attribute [AdminNavSection("Profile pictures", PicturesHref, Icon = Icons.Material.Filled.AccountCircle)]
+@attribute [AdminNavSection("User attributes", AttributesHref, Icon = Icons.Material.Filled.Badge, AdminsOnly = true)]
+@inherits AdminPage
+
+@* What an account looks like: its picture and the names and addresses the directory and single sign-on fill in. Two
+   sections that were pages of their own (/admin/avatars and /admin/user-attributes still lead here, AdminMoved), one
+   unsaved-changes bar that saves whichever changed. *@
+<PageTitle>Profiles · Admin · HomePort</PageTitle>
+
+<AdminPageShell Title="Profiles" Description="What an account looks like: its picture, and the names and email addresses the directory and single sign-on fill in.">
+    <Help>
+        <p>
+            Pictures and attributes are read at every sign-in, and for the directory also in the scheduled refresh under
+            Profile pictures. For people linked to a source, the fields it fills are read-only in HomePort and a value the
+            source no longer has is cleared; switch a field off to keep it editable in HomePort.
+        </p>
+        <p>
+            Leave an attribute box empty for the default shown in grey. HomePort never renames an account, and never takes a
+            principal name or address another account already has (the audit log says so).
+        </p>
+    </Help>
+    <ChildContent>
+        <div class="hp-stack hp-profile-sections" style="--hp-stack-space: 40px">
+            <section id="@PicturesId" aria-labelledby="hp-profiles-pictures">
+                <MudText Typo="Typo.h6" HtmlTag="h2" id="hp-profiles-pictures">Profile pictures</MudText>
+                <MudText Class="hp-section-help">Where people's pictures come from, and when HomePort copies them again.</MudText>
+                <ProfilePicturesSection @ref="_pictures" DirtyChanged="StateHasChanged" />
+            </section>
+
+            <section id="@AttributesId" aria-labelledby="hp-profiles-attributes">
+                <MudText Typo="Typo.h6" HtmlTag="h2" id="hp-profiles-attributes">User attributes</MudText>
+                <MudText Class="hp-section-help">Which directory attributes and single sign-on claims fill in each person's names and email addresses.</MudText>
+                @if (_isAdmin)
+                {
+                    <UserAttributesSection @ref="_attributes" DirtyChanged="StateHasChanged" />
+                }
+                else
+                {
+                    <MudAlert Severity="Severity.Info">Only admins can see and change user attributes.</MudAlert>
+                }
+            </section>
+        </div>
+
+        <UnsavedChangesBar Dirty="Dirty" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
+
+@code {
+    public const string Path = "/admin/profiles";
+    private const string PicturesId = "pictures";
+    private const string AttributesId = "attributes";
+    internal const string PicturesHref = Path + "#" + PicturesId;
+    internal const string AttributesHref = Path + "#" + AttributesId;
+
+    private ProfilePicturesSection? _pictures;
+    private UserAttributesSection? _attributes;
+    private bool _isAdmin;
+    private bool _busy;
+
+    private bool Dirty => _pictures?.IsDirty == true || _attributes?.IsDirty == true;
+
+    private protected override Task LoadAsync()
+    {
+        _isAdmin = Caller.GroupId == GroupLevels.Admin;
+        return Task.CompletedTask;
+    }
+
+    // Each section saves itself (and says so); one that's refused stays changed, so the bar stays.
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            if (_pictures?.IsDirty == true)
+            {
+                await _pictures.SaveEditsAsync();
+            }
+
+            if (_attributes?.IsDirty == true)
+            {
+                await _attributes.SaveEditsAsync();
+            }
+        }
+        finally
+        {
+            _busy = false;
+            RenderSections();
+        }
+    }
+
+    private async Task DiscardAsync()
+    {
+        await (_pictures?.DiscardAsync() ?? Task.CompletedTask);
+        await (_attributes?.DiscardAsync() ?? Task.CompletedTask);
+        RenderSections();
+    }
+
+    // Calling a section's methods through @ref doesn't render it (see AppSignOnPage).
+    private void RenderSections()
+    {
+        _pictures?.Render();
+        _attributes?.Render();
+    }
+}

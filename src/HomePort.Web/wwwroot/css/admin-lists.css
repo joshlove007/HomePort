@@ -336,6 +336,40 @@
   --hp-list-grid: 20px 32px minmax(0, 1fr) 8.5rem 11rem 52px 40px;
 }
 
+/* Two views of one page (Tabs | Categories), each its own address: links drawn as a tab strip, the open one underlined. */
+.hp-view-switch {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 16px;
+  border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+.hp-view-switch a {
+  margin-bottom: -1px;
+  padding: 8px 12px;
+  border-bottom: 2px solid transparent;
+  border-radius: 8px 8px 0 0;
+  color: var(--mud-palette-text-secondary);
+  font-size: .875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.hp-view-switch a:hover {
+  background: var(--mud-palette-action-default-hover);
+  color: var(--mud-palette-text-primary);
+}
+
+.hp-view-switch a[aria-current="page"] {
+  border-bottom-color: var(--hp-selected-text, var(--mud-palette-primary));
+  color: var(--hp-selected-text, var(--mud-palette-primary));
+}
+
+.hp-view-switch a:focus-visible {
+  outline: 2px solid var(--hp-focus, var(--mud-palette-primary));
+  outline-offset: -2px;
+}
+
 /* "This window" with the flask: the experimental HomePort-button mode, easy to spot in the Opens column. */
 .hp-tab-opens-lab {
   display: inline-flex;
@@ -359,6 +393,19 @@
 
 .hp-group-list {
   --hp-list-grid: 32px minmax(0, 1fr) 7rem 7rem 40px;
+}
+
+/* Plugins: icon, name and what it does, status, switch, chevron to its settings. */
+.hp-plugin-list {
+  --hp-list-grid: 32px minmax(0, 1fr) 11rem 52px 24px;
+}
+
+.hp-plugin-list .hp-list-row {
+  min-height: 60px;
+}
+
+a.hp-list-title {
+  text-decoration: none;
 }
 
 /* Narrow lists (a small window, or the drawer taking room): no "who sees it" column. */
@@ -388,6 +435,10 @@
   .hp-group-list .hp-list-columns,
   .hp-group-list .hp-list-row {
     --hp-list-grid: 32px minmax(0, 1fr) 40px;
+  }
+
+  .hp-plugin-list .hp-list-row {
+    --hp-list-grid: 32px minmax(0, 1fr) 52px 24px;
   }
 
   .hp-list-columns,

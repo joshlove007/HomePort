@@ -1,0 +1,141 @@
+@inherits AdminPage
+@using HomePort.Web.Admin
+@using HomePort.Web.Users.Avatars
+@inject AvatarSync Sync
+
+@* Profiles › Profile pictures: where people's pictures come from, and when HomePort copies them again. Saved by the
+   Profiles page's unsaved-changes bar (IsDirty, SaveEditsAsync, DiscardAsync). *@
+@if (_settings is not null)
+{
+    <MudStack Spacing="4">
+        @if (!_isAdmin)
+        {
+            <MudAlert Severity="Severity.Info">Only admins can change these settings.</MudAlert>
+        }
+
+        <MudPaper Outlined="true" Class="pa-4 hp-settings-card">
+            <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="hp-settings-card-title">At sign-in</MudText>
+            <MudText Class="hp-settings-card-help">
+                After a directory sign-in HomePort copies the person's directory photo; after single sign-on, their Microsoft
+                photo (Entra ID) or the picture the provider names. People can also upload their own on their account page.
+            </MudText>
+            <MudSwitch T="bool" @bind-Value="_settings.Sync" Color="Color.Primary" Disabled="!_isAdmin" Label="Copy profile pictures when people sign in" />
+            <MudSwitch T="bool" @bind-Value="_settings.Overwrite" Color="Color.Primary" Disabled="!_isAdmin" Label="Replace pictures people picked themselves" />
+            <MudSwitch T="bool" @bind-Value="_settings.FromDirectory" Color="Color.Primary" Disabled="!_isAdmin" Label="Use the directory photo when single sign-on has none (needs LDAP)" />
+        </MudPaper>
+
+        <MudPaper Outlined="true" Class="pa-4 hp-settings-card">
+            <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="hp-settings-card-title">Scheduled directory refresh</MudText>
+            <MudText Class="hp-settings-card-help">Re-reads everyone's directory photo with the LDAP lookup account (set on the sign-in page).</MudText>
+            <MudSwitch T="bool" @bind-Value="_settings.CronEnabled" Color="Color.Primary" Disabled="!_isAdmin" Label="Refresh on a schedule" />
+            <MudTextField T="string" Label="Schedule (cron)" @bind-Value="_settings.CronSchedule" Disabled="!_isAdmin" Immediate="true"
+                          Error="@(!CronExpression.TryParse(_settings.CronSchedule, out _))" ErrorText="Five fields: minute hour day month weekday"
+                          HelperText="@ScheduleHelp" Class="mt-2" />
+            @if (_isAdmin)
+            {
+                <MudButton Variant="Variant.Outlined" OnClick="RefreshAsync" Disabled="_busy" Class="mt-3">Refresh directory photos now</MudButton>
+            }
+        </MudPaper>
+    </MudStack>
+}
+
+@code {
+    /// <summary>The section differs from what was saved; the Profiles page's one unsaved-changes bar asks.</summary>
+    public bool IsDirty => _settings is not null && _saved.IsDirty(Snapshot);
+
+    /// <summary>Renders the section again after the page saved or discarded it through its reference.</summary>
+    public void Render() => StateHasChanged();
+
+    /// <summary>Tells the page when <see cref="IsDirty"/> changed, so its bar follows.</summary>
+    [Parameter]
+    public EventCallback DirtyChanged { get; set; }
+
+    private bool _wasDirty;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await base.OnAfterRenderAsync(firstRender);
+        if (IsDirty != _wasDirty)
+        {
+            _wasDirty = IsDirty;
+            await DirtyChanged.InvokeAsync();
+        }
+    }
+
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _settings };
+
+    public Task DiscardAsync() => LoadAsync();
+
+    private AvatarSettings? _settings;
+    private bool _isAdmin;
+    private bool _busy;
+
+    private static readonly AdminError OnlyAdmins = new(StatusCodes.Status403Forbidden, "Only admins can change profile picture settings.");
+
+    private string ScheduleHelp =>
+        AvatarRefreshService.NextRun(_settings!, Time.GetUtcNow(), Time.LocalTimeZone) is { } next
+            ? $"Server time. Next run: {TimeZoneInfo.ConvertTime(next, Time.LocalTimeZone):yyyy-MM-dd HH:mm}"
+            : $"Server time, for example {AvatarSettings.DefaultSchedule} (03:30 every day).";
+
+    private protected override async Task LoadAsync()
+    {
+        _settings = await ReadAsync(db => new SettingsStore(db, Time).GetAsync<AvatarSettings>(AvatarSettings.Section));
+        _isAdmin = Caller.GroupId == GroupLevels.Admin;
+        _saved.Take(Snapshot);
+    }
+
+    public async Task SaveEditsAsync()
+    {
+        _busy = true;
+        try
+        {
+            var settings = _settings!;
+            await ChangeAsync(async (db, caller) =>
+            {
+                if (caller.GroupId != GroupLevels.Admin)
+                {
+                    _isAdmin = false;
+                    return OnlyAdmins;
+                }
+
+                if (!CronExpression.TryParse(settings.CronSchedule, out _))
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, "The schedule isn't a valid cron expression (minute hour day month weekday).");
+                }
+
+                settings.CronSchedule = string.Join(' ', settings.CronSchedule.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+                await new SettingsStore(db, Time).SaveAsync(AvatarSettings.Section, settings);
+                return null;
+            }, "Profile picture settings saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        _busy = true;
+        try
+        {
+            var now = Time.GetUtcNow().UtcDateTime;
+            if (await ReadAsync(db => ResolveCallerAsync(db, Caller, now, CancellationToken.None)) is not { GroupId: GroupLevels.Admin })
+            {
+                _isAdmin = false;
+                Snackbar.Add("Only admins can do that.", Severity.Error);
+                return;
+            }
+
+            var updated = await Sync.RefreshDirectoryPhotosAsync(CancellationToken.None);
+            Snackbar.Add($"Directory photos checked; {updated} picture(s) updated.", Severity.Success);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

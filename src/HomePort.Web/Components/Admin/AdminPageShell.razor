@@ -6,6 +6,19 @@
    settings page's switch, who-sees-it and refresh strip under it; then one content column at most 720px wide.
    Settings save through UnsavedChangesBar, not a Save button per card. *@
 <div class="@Css">
+    @if (Crumbs() is { } crumbs)
+    {
+        <nav class="hp-admin-breadcrumb" aria-label="Breadcrumb">
+            <ol>
+                @if (crumbs.Group is { } group)
+                {
+                    <li>@group</li>
+                }
+                <li><MudLink Href="@crumbs.Parent.Href">@crumbs.Parent.Title</MudLink></li>
+                <li aria-current="page">@crumbs.Current</li>
+            </ol>
+        </nav>
+    }
     <div class="hp-page-header">
         @if (Icon is not null)
         {
@@ -81,6 +94,14 @@
     [Parameter]
     public RenderFragment? Help { get; set; }
 
+    /// <summary>
+    /// The page this one sits under (<c>/admin/oidc</c>), for the "Sign-in › Single sign-on › Keycloak" breadcrumb above
+    /// the title. A sub-page registered with <c>[AdminNav(Parent = ...)]</c> (widget settings, plugins, Directory
+    /// groups) gets it without saying; a page with route values passes it.
+    /// </summary>
+    [Parameter]
+    public string? Parent { get; set; }
+
     /// <summary>Lists and tables: no 720px cap on the content column.</summary>
     [Parameter]
     public bool Wide { get; set; }
@@ -88,6 +109,21 @@
     private string Css => "hp-admin-page" + (Wide ? " hp-admin-page-wide" : string.Empty);
 
     private string CurrentPath => "/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0];
+
+    private sealed record Breadcrumb(string? Group, AdminNavItem Parent, string Current);
+
+    // Group › Parent › this page. The group is left out when it's the parent's own name (Plugins › Chat).
+    private Breadcrumb? Crumbs()
+    {
+        var here = AdminNav.At(CurrentPath);
+        if ((Parent ?? here?.Parent) is not { } parentPath || AdminNav.At(parentPath) is not { } parent)
+        {
+            return null;
+        }
+
+        var group = string.Equals(parent.Group, parent.Title, StringComparison.OrdinalIgnoreCase) ? null : parent.Group;
+        return new Breadcrumb(group, parent, here?.Title ?? Title);
+    }
 
     internal static string DocsUrl(string file) => $"{AdminOverview.RepositoryUrl}/blob/main/docs/{file}";
 }

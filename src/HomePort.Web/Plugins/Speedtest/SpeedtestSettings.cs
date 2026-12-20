@@ -1,3 +1,4 @@
+using System.Text.Json;
 using HomePort.Data;
 
 namespace HomePort.Web.Plugins.Speedtest;
@@ -14,4 +15,20 @@ internal sealed class SpeedtestSettings
 
     /// <summary>Least privileged group that may run the test (callers with group id &lt;= this).</summary>
     public int MenuGroupId { get; set; } = GroupLevels.CoAdmin;
+
+    /// <summary>
+    /// The saved settings. A section that can't be read counts as never saved, so the test stays off and the pages that
+    /// ask (every header, the portal menu, the Plugins page) still load.
+    /// </summary>
+    public static async Task<SpeedtestSettings> ReadAsync(SettingsStore settings, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await settings.GetAsync<SpeedtestSettings>(Section, cancellationToken);
+        }
+        catch (JsonException)
+        {
+            return new SpeedtestSettings();
+        }
+    }
 }

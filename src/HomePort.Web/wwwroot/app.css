@@ -1046,7 +1046,7 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   font-weight: 700;
 }
 
-/* The box an app logo sits in: 28px in the sidebar, 48px in the launcher. Bare by default; Admin › Portal › Menu can
+/* The box an app logo sits in: 28px in the sidebar, 48px in the launcher. Bare by default; Admin › Portal › Portal settings can
    put the logos on a subtle theme-aware tile (data-icon-tiles="subtle" on .hp-portal). Font glyphs and letters take
    the text colour, so they read in both themes either way. */
 .hp-icon-tile {

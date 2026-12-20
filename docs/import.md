@@ -11,7 +11,7 @@ The importer is `src/HomePort.Import`. It is written only from [docs/spec](spec)
 
 ## Running it
 
-**In the browser:** *Admin > System > Import from Organizr* (`/admin/import`, Admin group only). Upload the database
+**In the browser:** *Admin > System > Backup & restore > Import from Organizr* (`/admin/import`, Admin group only; also linked from the Overview and found with Ctrl K). Upload the database
 (up to 256 MB) and `config.php` (up to 1 MB), and optionally your own images, tab images and avatars in separate fields (see [Images](#images)). *Check what
 would be imported* runs a dry run and shows the report; tick the confirmation and *Import* to apply it. The uploads
 live in an owner-only folder `<data folder>/import/upload-*` only while the page is open and are deleted after the import (folders left by
@@ -216,7 +216,7 @@ numbers stored as strings (`'1'`, `'true'`, `'7'`) are normalised.
 chain to a trusted CA and name the server in `hosts`), and the import report warns about it, and about each server
 given as an IP address ([Before you switch](#before-you-switch)). An Active Directory whose certificate comes from its own
 (enterprise) CA therefore stops working over LDAPS or StartTLS after the import until an Admin uploads that CA:
-*Admin > Settings > Sign-in*, LDAP card, *Upload CA certificate* (PEM or DER, the root and any intermediates, at most
+*Admin > Sign-in > Sign-in*, LDAP card, *Upload CA certificate* (PEM or DER, the root and any intermediates, at most
 64 KB, no private key), or, before anyone can sign in, installs it with `admin set-ldap-ca` ([admin-cli.md](admin-cli.md#installing-the-directorys-ca)),
 which runs the same checks. It is stored as `<DataPath>/certs/ldap-ca.pem` (written to a temporary file and then moved
 into place) and, while it's there, the directory's certificate must chain to it and only to it; the host name is still

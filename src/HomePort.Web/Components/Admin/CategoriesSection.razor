@@ -1,25 +1,11 @@
-@page "/admin/categories"
-@rendermode InteractiveServer
-@attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Categories", Icon = Icons.Material.Filled.Folder, Group = "Portal", Order = 21)]
 @inherits AdminPage
 @using HomePort.Web.Admin
 @using HomePort.Web.Components.Portal
 @using HomePort.Web.Tabs
 @using Microsoft.EntityFrameworkCore
 
-<PageTitle>Categories · Admin · HomePort</PageTitle>
-
-<AdminPageShell Title="Categories" Wide="true">
-<DescriptionContent>
-    The headings that group tabs in the menu. Click one to edit it; drag it by its handle to move it. New tabs go into the
-    default category, and tabs without one show as @CategoryRules.UnsortedName.
-</DescriptionContent>
-<Actions>
-    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add category</MudButton>
-</Actions>
-<ChildContent>
-
+@* The Categories view of the Tabs page (/admin/categories): the headings that group tabs in the menu. Its "Add
+   category" is the page's header action (TabsPage calls AddAsync). *@
 @if (_categories is null)
 {
     <div class="hp-list" aria-busy="true" aria-label="Loading categories">
@@ -110,8 +96,6 @@ else
         </div>
     }
 }
-</ChildContent>
-</AdminPageShell>
 
 @code {
     private MudDropContainer<Category>? _container;
@@ -144,7 +128,8 @@ else
         var n => $"{n} tabs",
     };
 
-    private Task AddAsync() => OpenDialogAsync(null);
+    /// <summary>The "Add category" dialog, for the page's header action.</summary>
+    public Task AddAsync() => OpenDialogAsync(null);
 
     private Task EditAsync(Category category) => OpenDialogAsync(category);
 

@@ -5,12 +5,12 @@ if you want, create their own accounts. All of it is set up by an **Admin** (Co-
 
 | Page | What it holds |
 | --- | --- |
-| *Admin > Sign-in & SSO > Email* (`/admin/email`) | The mail server, the sender, the address links point at, and a test email. |
-| *Admin > Sign-in & SSO > Recovery & sign-up* (`/admin/recovery`) | Password reset by email, and self-registration. |
+| *Admin > System > Email* (`/admin/email`) | The mail server, the sender, the address links point at, and a test email. |
+| *Admin > Sign-in > Recovery & sign-up* (`/admin/recovery`) | Password reset by email, and self-registration. |
 
 ## Set up email
 
-1. Open *Admin > Sign-in & SSO > Email*.
+1. Open *Admin > System > Email*.
 2. **Server** and **Security**:
    - *STARTTLS* on port 587 (most providers: Microsoft 365, Gmail, Fastmail, your ISP),
    - *TLS* on port 465 (the connection is encrypted from the start),

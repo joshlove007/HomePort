@@ -1,6 +1,7 @@
 @page "/admin/signin/directory-groups"
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Directory groups", Icon = Icons.Material.Filled.AccountTree, Group = "Sign-in", Parent = "/admin/signin", Order = 30)]
 @inherits AdminPage
 @using HomePort.Web.Auth.DirectoryGroups
 @using HomePort.Web.Components.Admin.Oidc
@@ -12,17 +13,11 @@
 @* In the body: a page's HeadContent would replace the layout's (only one shows). *@
 <link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
-<nav class="hp-admin-breadcrumb" aria-label="Breadcrumb">
-    <ol>
-        <li><a href="/admin/signin">Sign-in</a></li>
-        <li aria-current="page">Directory groups</li>
-    </ol>
-</nav>
-<AdminPageShell Title="Directory groups" Description="Give directory accounts a HomePort group from the groups they're in, like the group mappings of single sign-on." Docs="import.md#directory-group-mapping-groups">
+<AdminPageShell Parent="/admin/signin" Title="Directory groups" Description="Give directory accounts a HomePort group from the groups they're in, like the group mappings of single sign-on." Docs="import.md#directory-group-mapping-groups">
     <Help>
         <p>
             The mapping is read at every directory sign-in (also when sign-in tries the directory first, then HomePort
-            accounts) and in the scheduled directory refresh on <MudLink Href="/admin/avatars">Profile pictures</MudLink>.
+            accounts) and in the scheduled directory refresh on <MudLink Href="@ProfilesPage.PicturesHref">Profiles</MudLink>.
             It only changes accounts the directory created or an import made directory accounts; local accounts that share
             a name with someone in the directory keep their group.
         </p>
@@ -86,7 +81,12 @@
                         </MudSelect>
                     </MudCardContent>
                     <MudCardActions>
-                        <MudButton Variant="Variant.Outlined" OnClick="RefreshAsync" Disabled="@(_busy || !_directoryReady)">Refresh linked accounts now</MudButton>
+                        <MudButton Variant="Variant.Outlined" OnClick="RefreshAsync" Disabled="@(_busy || !_directoryReady)"
+                                   aria-describedby="@(_directoryReady ? null : "hp-dirgroups-refresh-why")">Refresh linked accounts now</MudButton>
+                        @if (!_directoryReady)
+                        {
+                            <MudText id="hp-dirgroups-refresh-why" Typo="Typo.body2" Class="mud-text-secondary ml-3">@SetUpFirst</MudText>
+                        }
                     </MudCardActions>
                 </MudCard>
 
@@ -102,7 +102,12 @@
                             <div style="flex: 0 1 20rem; min-width: 12rem">
                                 <MudTextField T="string" Immediate="true" @bind-Value="_testName" Label="User name" OnKeyUp="TestOnEnterAsync" />
                             </div>
-                            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="@(_testing || string.IsNullOrWhiteSpace(_testName))">Test</MudButton>
+                            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="@(_testing || !_directoryReady || string.IsNullOrWhiteSpace(_testName))"
+                                       aria-describedby="@(_directoryReady ? null : "hp-dirgroups-test-why")">Test</MudButton>
+                            @if (!_directoryReady)
+                            {
+                                <MudText id="hp-dirgroups-test-why" Typo="Typo.body2" Class="mud-text-secondary">@SetUpFirst</MudText>
+                            }
                         </div>
                         @if (_testing)
                         {
@@ -174,6 +179,9 @@
     private DirectoryGroupSettings _stored = new();
     private readonly FormSnapshot _saved = new();
     private bool _directoryReady;
+
+    // Why Refresh and Test are off until the directory is set up on Sign-in.
+    private const string SetUpFirst = "Set up the directory first.";
     private bool _isActiveDirectory = true;
     private bool _busy;
 
@@ -279,7 +287,7 @@
 
     private async Task TestOnEnterAsync(KeyboardEventArgs args)
     {
-        if (args.Key == "Enter" && !_testing && !string.IsNullOrWhiteSpace(_testName))
+        if (args.Key == "Enter" && !_testing && _directoryReady && !string.IsNullOrWhiteSpace(_testName))
         {
             await TestAsync();
         }

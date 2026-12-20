@@ -222,18 +222,18 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task User_attributes_check_every_changed_source_first_and_save_them_together()
     {
-        static UserAttributesPage.SourceMapping Source(string key, string title, bool directory, string displayName) =>
+        static UserAttributesSection.SourceMapping Source(string key, string title, bool directory, string displayName) =>
             new(key, title, directory, CanUseGraph: false, new HomePort.Web.Users.Identity.IdentityMapping { DisplayName = displayName });
 
         // A later card with a problem stops the whole save before anything is written or reloaded.
-        var problem = UserAttributesPage.Problem([Source("keycloak", "Keycloak", false, "name"), Source("ldap", "Directory (LDAP)", true, "userPassword")]);
+        var problem = UserAttributesSection.Problem([Source("keycloak", "Keycloak", false, "name"), Source("ldap", "Directory (LDAP)", true, "userPassword")]);
         Assert.StartsWith("Directory (LDAP): 'userPassword' can't be used", problem, StringComparison.Ordinal);
 
-        List<UserAttributesPage.SourceMapping> changed = [Source("keycloak", "Keycloak", false, "nickname"), Source("authentik", "Authentik", false, "given_name")];
-        Assert.Null(UserAttributesPage.Problem(changed));
+        List<UserAttributesSection.SourceMapping> changed = [Source("keycloak", "Keycloak", false, "nickname"), Source("authentik", "Authentik", false, "given_name")];
+        Assert.Null(UserAttributesSection.Problem(changed));
         await using var scope = _factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-        var error = await HomePort.Web.Admin.AdminWrite.RunAsync(db, () => UserAttributesPage.SaveAsync(
+        var error = await HomePort.Web.Admin.AdminWrite.RunAsync(db, () => UserAttributesSection.SaveAsync(
             scope.ServiceProvider, new CurrentUser(null, "api", GroupLevels.Admin, null), TimeProvider.System, changed), Ct);
 
         Assert.Null(error);
@@ -311,6 +311,7 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
     [Theory]
     [InlineData("/admin/signin")]
     [InlineData("/admin/portal")]
+    [InlineData("/admin/profiles")]
     [InlineData("/admin/backups")]
     public async Task Settings_pages_open_without_unsaved_changes_and_with_outlined_inputs(string path)
     {

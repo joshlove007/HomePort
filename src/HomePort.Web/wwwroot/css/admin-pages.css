@@ -186,6 +186,32 @@
   margin-top: 16px;
 }
 
+/* One card style for settings (Portal settings, Profiles): a bold title (a status may sit at its right), one muted
+   line of help, then the fields, all flush with the title. */
+.hp-settings-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.hp-settings-card .hp-settings-card-title {
+  font-weight: 600;
+}
+
+.hp-settings-card .hp-settings-card-help,
+.hp-section-help.mud-typography {
+  margin: 2px 0 16px;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+  line-height: 1.45;
+}
+
+.hp-settings-card .mud-input-control-boolean-input {
+  margin-inline-start: -12px;
+}
+
 /* Overview: a main column (checklist, activity) and a side column (health, quick links). */
 .hp-overview {
   display: grid;

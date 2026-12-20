@@ -77,7 +77,7 @@ internal sealed class ShuckStopSettings
     };
 
     public List<string> EmailList() =>
-        Emails.Split([',', ';', ' ', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        (Emails ?? string.Empty).Split([',', ';', ' ', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     public static async Task<ShuckStopSettings> ReadAsync(SettingsStore settings, CancellationToken cancellationToken)
     {

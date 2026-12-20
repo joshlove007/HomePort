@@ -41,42 +41,43 @@
         @* Always there from tablet width up; on a phone it slides over the content from the menu button. *@
         <MudDrawer @bind-Open="_drawerOpen" ClipMode="DrawerClipMode.Always" Variant="DrawerVariant.Responsive" Breakpoint="Breakpoint.Sm"
                    Elevation="0" Class="hp-admin-drawer">
-            @* Built from [AdminNav] on the admin pages themselves; see AdminNav.cs. *@
+            @* Built from [AdminNav] on the admin pages themselves; see AdminNav.cs. The group of the open page is always
+               open; the others fold, and the browser remembers which (the homeport_admin_nav cookie, js/admin-nav.js). *@
             <MudNavMenu Class="hp-admin-nav" aria-label="Admin">
+                @{ var current = AdminNav.MenuEntryFor(CurrentPath, _visibleItems); }
                 @foreach (var (group, items) in AdminNav.Arrange(_visibleItems))
                 {
-                    if (group is not null)
+                    if (group is null)
                     {
-                        <div class="hp-admin-nav-heading" role="heading" aria-level="2">@group</div>
+                        @NavLinks(items, current)
+                        continue;
                     }
-                    @foreach (var item in items)
-                    {
-                        var match = item.Href == "/admin" ? NavLinkMatch.All : NavLinkMatch.Prefix;
-                        @if (item.LogoIcon is { } logo)
-                        {
-                            @* A page about one app shows that app's logo, so Plex and Jellyfin don't share a glyph. *@
-                            <MudNavLink Href="@item.Href" Match="match" Class="hp-admin-nav-has-logo"><span class="hp-admin-nav-logo" aria-hidden="true"><TabIconView Icon="logo" /></span>@item.Title</MudNavLink>
-                        }
-                        else
-                        {
-                            <MudNavLink Href="@item.Href" Icon="@item.Icon" Match="match">@item.Title</MudNavLink>
-                        }
-                    }
+
+                    var active = current?.Group == group;
+                    var open = active || !_folded.Contains(group);
+                    var id = $"hp-admin-nav-{GroupKey(group)}";
+                    <div class="@($"hp-admin-nav-group{(open ? null : " hp-admin-nav-folded")}")">
+                        <div class="hp-admin-nav-heading" role="heading" aria-level="2">
+                            @if (active)
+                            {
+                                <span class="hp-admin-nav-heading-text">@group</span>
+                            }
+                            else
+                            {
+                                <button type="button" class="hp-admin-nav-toggle" aria-expanded="@(open ? "true" : "false")" aria-controls="@id"
+                                        @onclick="() => ToggleGroupAsync(group)">
+                                    <span class="hp-admin-nav-heading-text">@group</span>
+                                    @HomePortHeader.Svg(Icons.Material.Filled.ExpandMore)
+                                </button>
+                            }
+                        </div>
+                        <div id="@id" hidden="@(!open)">@NavLinks(items, current)</div>
+                    </div>
                 }
             </MudNavMenu>
         </MudDrawer>
         <MudMainContent>
             <MudContainer MaxWidth="MaxWidth.Large" Class="py-8">
-                @if (AdminNav.HomepageSettingsAt(CurrentPath) is { } widgetPage)
-                {
-                    <nav class="hp-admin-breadcrumb" aria-label="Breadcrumb">
-                        <ol>
-                            <li>Portal</li>
-                            <li><MudLink Href="@HomepagePage.Path">Homepage</MudLink></li>
-                            <li aria-current="page">@widgetPage.Title</li>
-                        </ol>
-                    </nav>
-                }
                 @Body
             </MudContainer>
         </MudMainContent>
@@ -100,13 +101,21 @@
     [PersistentState]
     public HeaderModel? Header { get; set; }
 
+    /// <summary>The homeport_admin_nav cookie (folded menu groups), read while prerendering and carried over.</summary>
+    [PersistentState]
+    public string? NavFolded { get; set; }
+
+    internal const string NavCookie = "homeport_admin_nav";
+
     private MudThemeProvider? _themeProvider;
     private IJSObjectReference? _themeScript;
+    private IJSObjectReference? _navScript;
     private DotNetObjectReference<AdminLayout>? _self;
     private bool _isDarkMode;
     private bool _systemKnown;
     private bool _drawerOpen = true;
     private IReadOnlyList<AdminNavItem> _visibleItems = [];
+    private HashSet<string> _folded = [];
 
     private string Theme => Header?.Theme ?? HeaderTheme.System;
 
@@ -124,6 +133,7 @@
         var user = CurrentUser.From((await AuthenticationState).User);
         if (HttpContext is not null)
         {
+            NavFolded = HttpContext.Request.Cookies[NavCookie];
             var menu = await PortalMenu.GetAsync(HttpContext);
             var portal = await HeaderModel.ForPortalAsync(HttpContext, menu, failed: false);
             // The quick switcher itself is static markup App.razor renders outside the live page (AdminSwitcher).
@@ -138,6 +148,7 @@
         Header ??= new HeaderModel { SignedIn = user.IsSignedIn, DisplayName = user.Username ?? string.Empty, ShowAdmin = true, ShowAdminButton = false, Tag = "Admin" };
         _isDarkMode = Theme == HeaderTheme.Dark;
         _visibleItems = [.. AdminNav.Items.Where(item => user.Meets(item.MaxLevel))];
+        _folded = ParseFolded(NavFolded, AdminNav.Arrange(_visibleItems).Select(group => group.Group).OfType<string>());
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -170,6 +181,56 @@
 
     private void ToggleDrawer() => _drawerOpen = !_drawerOpen;
 
+    // One group's links. The entry the open page sits under stays highlighted on its sub-pages too (a plugin's
+    // settings, Directory groups), where the link's own address match doesn't reach.
+    private RenderFragment NavLinks(IReadOnlyList<AdminNavItem> items, AdminNavItem? current) => @<text>
+        @foreach (var item in items)
+        {
+            var match = item.Href == "/admin" ? NavLinkMatch.All : NavLinkMatch.Prefix;
+            var here = item == current ? "hp-admin-nav-current" : null;
+            @if (item.LogoIcon is { } logo)
+            {
+                @* A page about one app shows that app's logo, so Plex and Jellyfin don't share a glyph. *@
+                <MudNavLink Href="@item.Href" Match="match" Class="@($"hp-admin-nav-has-logo {here}".Trim())"><span class="hp-admin-nav-logo" aria-hidden="true"><TabIconView Icon="logo" /></span>@item.Title</MudNavLink>
+            }
+            else
+            {
+                <MudNavLink Href="@item.Href" Icon="@item.Icon" Match="match" Class="@here">@item.Title</MudNavLink>
+            }
+        }
+    </text>;
+
+    /// <summary>The folded groups as the cookie keeps them: names, comma-separated; unknown ones are dropped.</summary>
+    internal static HashSet<string> ParseFolded(string? cookie, IEnumerable<string> groups)
+    {
+        var known = groups.ToHashSet(StringComparer.Ordinal);
+        return (cookie ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(known.Contains)
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
+    private static string GroupKey(string group) =>
+        string.Concat(group.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-'));
+
+    private async Task ToggleGroupAsync(string group)
+    {
+        if (!_folded.Remove(group))
+        {
+            _folded.Add(group);
+        }
+
+        NavFolded = string.Join(',', _folded.Order(StringComparer.Ordinal));
+        try
+        {
+            _navScript ??= await JS.InvokeAsync<IJSObjectReference>("import", $"./{Assets["js/admin-nav.js"]}");
+            await _navScript.InvokeVoidAsync("remember", NavFolded);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // Folded for now; the browser just won't remember it.
+        }
+    }
+
     private async Task<string?> CallThemeScriptAsync(string function, params object?[] args)
     {
         try
@@ -200,5 +261,16 @@
         }
 
         _self?.Dispose();
+        if (_navScript is not null)
+        {
+            try
+            {
+                await _navScript.DisposeAsync();
+            }
+            catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+            {
+                // The circuit is gone, and the module with it.
+            }
+        }
     }
 }

@@ -11,14 +11,7 @@
 <link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
 <BrowserZone>
-<nav class="hp-admin-breadcrumb" aria-label="Breadcrumb">
-    <ol>
-        <li><a href="/admin/users">Users</a></li>
-        <li aria-current="page">@(_user?.Username ?? "Sessions")</li>
-    </ol>
-</nav>
-
-<AdminPageShell Title="@($"Sessions{(_user is null ? null : $" of {_user.Username}")}")" Wide="true"
+<AdminPageShell Parent="/admin/users" Title="@($"Sessions{(_user is null ? null : $" of {_user.Username}")}")" Wide="true"
                 Description="Where they're signed in now. Signing out a session makes that device sign in again.">
 <Actions>
     @if (_user is not null)

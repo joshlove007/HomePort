@@ -5,7 +5,7 @@ namespace HomePort.Tests.Avatars;
 
 public sealed class AvatarAdminPageTests : IClassFixture<AvatarFixture>
 {
-    private const string Path = "/admin/avatars";
+    private const string Path = "/admin/profiles";
 
     private readonly AvatarFixture _fixture;
 

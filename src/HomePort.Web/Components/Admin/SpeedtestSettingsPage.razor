@@ -1,7 +1,7 @@
 @page "/admin/plugins/speedtest"
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Speed test", Icon = Icons.Material.Filled.Speed, Group = "Plugins", Order = 51)]
+@attribute [AdminNav("Speed test", Icon = Icons.Material.Filled.Speed, Group = "Plugins", Parent = PluginsPage.Path, Order = 51)]
 @inherits AdminPage
 @using System.Globalization
 @using HomePort.Web.Admin

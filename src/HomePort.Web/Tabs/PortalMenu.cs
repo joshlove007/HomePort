@@ -174,7 +174,7 @@ internal sealed class PortalMenu
 
         // While the speed test is off its tab only shows to those who can turn it on (its empty state links them there).
         if (visible.Any(tab => tab.Kind == TabKind.Speedtest) && !caller.Meets(GroupLevels.CoAdmin) &&
-            !(await settingsStore.GetAsync<SpeedtestSettings>(SpeedtestSettings.Section, cancellationToken)).Enabled)
+            !(await SpeedtestSettings.ReadAsync(settingsStore, cancellationToken)).Enabled)
         {
             visible.RemoveAll(tab => tab.Kind == TabKind.Speedtest);
         }

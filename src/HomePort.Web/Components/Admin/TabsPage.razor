@@ -1,8 +1,12 @@
 @page "/admin/tabs"
+@page "/admin/categories"
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @attribute [AdminNav("Tabs", Icon = Icons.Material.Filled.Tab, Group = "Portal", Order = 20)]
+@attribute [AdminNavSection("Categories", CategoriesPath, Icon = Icons.Material.Filled.Folder)]
 @inherits AdminPage
+@implements IDisposable
+@inject NavigationManager Navigation
 @using HomePort.Web.Admin
 @using HomePort.Web.Components.Portal
 @using HomePort.Web.Tabs
@@ -10,11 +14,31 @@
 
 <PageTitle>Tabs · Admin · HomePort</PageTitle>
 
-<AdminPageShell Title="Tabs" Wide="true" Description="The apps in the portal's menu, grouped by category. Click a tab to edit it; drag it by its handle to move it.">
+@* Tabs and the categories that group them are edited together: two views of one page, each with its own address
+   (/admin/tabs, /admin/categories), so links and bookmarks to either still work. *@
+<AdminPageShell Title="Tabs" Wide="true" Description="@(_categoriesView ? CategoriesDescription : TabsDescription)">
 <Actions>
-    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add tab</MudButton>
+    @if (_categoriesView)
+    {
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddCategoryAsync">Add category</MudButton>
+    }
+    else
+    {
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add tab</MudButton>
+    }
 </Actions>
 <ChildContent>
+
+<nav class="hp-view-switch" aria-label="Tabs and categories">
+    <a href="/admin/tabs" aria-current="@(_categoriesView ? null : "page")">Tabs</a>
+    <a href="@CategoriesPath" aria-current="@(_categoriesView ? "page" : null)">Categories</a>
+</nav>
+
+@if (_categoriesView)
+{
+    <CategoriesSection @ref="_categoriesSection" />
+    return;
+}
 
 @if (_tabs is null)
 {
@@ -174,7 +198,48 @@ else
         ? $"{_tabs!.Count(Matches)} of {Count(_tabs!.Count, "tab")}"
         : Count(_tabs!.Count, "tab");
 
-    protected override void OnInitialized() => _pendingEdit = EditId;
+    internal const string CategoriesPath = "/admin/categories";
+
+    private const string TabsDescription = "The apps in the portal's menu, grouped by category. Click a tab to edit it; drag it by its handle to move it.";
+
+    private static readonly string CategoriesDescription =
+        $"The headings that group tabs in the menu. Click one to edit it; drag it by its handle to move it. New tabs go into the default category, and tabs without one show as {CategoryRules.UnsortedName}.";
+
+    private CategoriesSection? _categoriesSection;
+    private bool _categoriesView;
+
+    protected override void OnInitialized()
+    {
+        _pendingEdit = EditId;
+        _categoriesView = IsCategoriesView();
+        Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    private bool IsCategoriesView() =>
+        string.Equals("/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].TrimEnd('/'), CategoriesPath, StringComparison.OrdinalIgnoreCase);
+
+    // Both addresses are this page, so moving between them keeps it: switch the view, and read the tabs again on the
+    // way back, since a category may have been renamed, added or removed meanwhile.
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(async () =>
+    {
+        var categories = IsCategoriesView();
+        if (categories == _categoriesView)
+        {
+            return;
+        }
+
+        _categoriesView = categories;
+        if (!categories)
+        {
+            await LoadAsync();
+        }
+
+        StateHasChanged();
+    });
+
+    private Task AddCategoryAsync() => _categoriesSection?.AddAsync() ?? Task.CompletedTask;
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
 
     private protected override async Task LoadAsync()
     {

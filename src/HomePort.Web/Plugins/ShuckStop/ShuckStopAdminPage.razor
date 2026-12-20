@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("ShuckStop", Icon = Icons.Material.Filled.Storage, Group = "Plugins", Order = 55)]
+@attribute [AdminNav("ShuckStop", Icon = Icons.Material.Filled.Storage, Group = "Plugins", Parent = PluginsPage.Path, Order = 55)]
 @inherits AdminPage
 @using HomePort.Web.Mail
 @using HomePort.Web.Plugins.ShuckStop
@@ -10,17 +10,16 @@
 
 <PageTitle>ShuckStop · Admin · HomePort</PageTitle>
 
-<div class="hp-page-header">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">ShuckStop</MudText>
-        <MudText Class="mud-text-secondary">
-            Watches a list of deals on external hard drives that are worth taking apart ("shucking") for the drive inside, and
-            emails new ones on the models and sizes you pick.
-        </MudText>
-    </div>
+<AdminPageShell Title="ShuckStop" Wide="true" Docs="plugins.md#shuckstop">
+<DescriptionContent>
+    Watches a list of deals on external hard drives that are worth taking apart ("shucking") for the drive inside, and
+    emails new ones on the models and sizes you pick.
+</DescriptionContent>
+<Actions>
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow" OnClick="RunAsync"
                Disabled="@(_running || _savedEnabled != true)">Check now</MudButton>
-</div>
+</Actions>
+<ChildContent>
 
 @if (_settings is null)
 {
@@ -97,6 +96,8 @@
     </MudPaper>
 </MudStack>
 <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+</ChildContent>
+</AdminPageShell>
 
 @code {
     private readonly FormSnapshot _saved = new();

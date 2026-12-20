@@ -1,0 +1,212 @@
+@page "/admin/portal"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Portal settings", Icon = Icons.Material.Filled.Tune, Group = "Portal", Order = 30)]
+@attribute [AdminNavSection("Navigation", NavigationHref, Icon = Icons.Material.Filled.Menu)]
+@attribute [AdminNavSection("Showing apps inside HomePort", FramingHref, Icon = Icons.Material.Filled.WebAsset)]
+@attribute [AdminNavSection("Installable app", InstallableAppHref, Icon = Icons.Material.Filled.InstallDesktop, AdminsOnly = true)]
+@inherits AdminPage
+@using HomePort.Web.Admin
+@using HomePort.Web.Pwa
+@using HomePort.Web.Tabs
+
+@* How the portal behaves for everyone, in three cards of one style: navigation, what the portal may show inside
+   itself, and the installable app (Admins only). One unsaved-changes bar saves whichever changed. *@
+<PageTitle>Portal settings · Admin · HomePort</PageTitle>
+
+<AdminPageShell Title="Portal settings" Description="How the portal lists tabs, which pages it may show inside itself, and whether it installs as an app.">
+    <ChildContent>
+        @if (_settings is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <MudStack Spacing="4">
+                <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="@NavigationId">
+                    <div class="hp-settings-card-head">
+                        <MudText Typo="Typo.h6" HtmlTag="h2">Navigation</MudText>
+                    </div>
+                    <MudText Class="hp-settings-card-help">How the portal lists tabs. People can pick their own style on their account page.</MudText>
+                    <MudStack Spacing="3">
+                        <MudSelect T="string" @bind-Value="_settings.NavigationStyle" Disabled="_busy" Label="Navigation style"
+                                   HelperText="One or the other: the sidebar (hidden and shown with the menu button), or the app launcher (9-dot button) with tabs at full width. Ctrl+K search works with both.">
+                            <MudSelectItem T="string" Value="@PortalNavigation.Sidebar">Sidebar</MudSelectItem>
+                            <MudSelectItem T="string" Value="@PortalNavigation.Launcher">App launcher</MudSelectItem>
+                        </MudSelect>
+                        <MudSelect T="string" @bind-Value="_settings.UnsortedTabs" Disabled="_busy" Label="Tabs without a category" HelperText="Where the sidebar lists tabs that aren't in a category.">
+                            <MudSelectItem T="string" Value="@("top")">Above the categories</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("bottom")">Below the categories</MudSelectItem>
+                        </MudSelect>
+                        <MudSelect T="string" @bind-Value="_settings.IconBackgrounds" Disabled="_busy" Label="Icon backgrounds"
+                                   HelperText="Behind the app icons in the sidebar, the launcher and search. Subtle helps dark or one-colour logos stand out.">
+                            <MudSelectItem T="string" Value="@("none")">None</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("subtle")">Subtle</MudSelectItem>
+                        </MudSelect>
+                        <MudSwitch T="bool" @bind-Value="_settings.ExpandCategoriesByDefault" Disabled="_busy" Color="Color.Primary" Label="Open every sidebar category when the portal loads" />
+                        <MudSwitch T="bool" @bind-Value="_settings.AutoCollapseCategories" Disabled="_busy" Color="Color.Primary" Label="Opening a sidebar category closes the others" />
+                    </MudStack>
+                </MudPaper>
+
+                <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="@FramingId">
+                    <div class="hp-settings-card-head">
+                        <MudText Typo="Typo.h6" HtmlTag="h2">Showing apps inside HomePort</MudText>
+                    </div>
+                    <MudText Class="hp-settings-card-help">Which sites the portal may show in a tab. Each tab's own security is on the tab (Advanced).</MudText>
+                    <MudStack Spacing="3">
+                        <MudSelect T="string" @bind-Value="_settings.FrameSources" Disabled="_busy" Label="Pages the portal may show inside it"
+                                   HelperText="Limiting it keeps the portal from showing a page no tab of yours points at.">
+                            <MudSelectItem T="string" Value="@PortalSettings.AnyFrameSources">Any page (the default)</MudSelectItem>
+                            <MudSelectItem T="string" Value="@PortalSettings.TabFrameSources">Only my tabs' addresses, plus the list below</MudSelectItem>
+                        </MudSelect>
+                        @if (_settings.LimitsFrameSources)
+                        {
+                            <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="hp-warning-text">
+                                An app that sends you to another site inside its tab, for example to sign in with Microsoft, Google or your own
+                                sign-in provider, goes blank there unless that site is in the list below.
+                            </MudAlert>
+                            <MudTextField T="string" Immediate="true" @bind-Value="_settings.FrameSourcesList" Disabled="_busy" Label="Other sites the portal may show"
+                                          Lines="3" Placeholder="https://login.example.com" Error="_invalidSources.Count > 0"
+                                          ErrorText="@($"Not an address like https://login.example.com: {string.Join(", ", _invalidSources)}")"
+                                          HelperText="One per line: https://host or https://host:port, nothing after it." />
+                        }
+                    </MudStack>
+                </MudPaper>
+
+                @if (_pwa is not null)
+                {
+                    @* Admins only: the installable app (Pwa/) changes what every browser keeps. *@
+                    <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="@InstallableAppId">
+                        <div class="hp-settings-card-head">
+                            <MudText Typo="Typo.h6" HtmlTag="h2">Installable app</MudText>
+                            <StatusBadge Status="@(_pwaOffered ? AdminStatus.Ok : AdminStatus.Off)" Label="@(_pwaOffered ? "Offered" : "Not offered")" />
+                        </div>
+                        <MudText Class="hp-settings-card-help">
+                            People can add HomePort to their home screen or desktop. A small service worker keeps only HomePort's own versioned
+                            files and an offline page, never pages, sign-in or your apps. Turning it off removes it from each browser the next
+                            time it opens HomePort.
+                        </MudText>
+                        <MudSwitch T="bool" @bind-Value="_pwa.Enabled" Disabled="_busy" Color="Color.Primary" Label="Offer HomePort as an installable app" />
+                    </MudPaper>
+                }
+            </MudStack>
+            <UnsavedChangesBar Dirty="_saved.IsDirty(_settings) || _pwaSaved.IsDirty(_pwa)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+        }
+    </ChildContent>
+</AdminPageShell>
+
+@code {
+    // Each card is a section Ctrl K finds by name (AdminNavSection): the page with the card's id as its fragment.
+    public const string Path = "/admin/portal";
+    internal const string NavigationId = "navigation";
+    internal const string FramingId = "showing-apps";
+    internal const string InstallableAppId = "installable-app";
+    internal const string NavigationHref = Path + "#" + NavigationId;
+    internal const string FramingHref = Path + "#" + FramingId;
+    internal const string InstallableAppHref = Path + "#" + InstallableAppId;
+
+    private PortalSettings? _settings;
+    private List<string> _invalidSources = [];
+    private readonly FormSnapshot _saved = new();
+    private PwaSettings? _pwa;
+    private readonly FormSnapshot _pwaSaved = new();
+    private bool _pwaOffered;
+    private bool _busy;
+
+    private protected override async Task LoadAsync()
+    {
+        var settings = await ReadAsync(db => new SettingsStore(db, Time).GetAsync<PortalSettings>(PortalSettings.Section));
+        settings.NavigationStyle = PortalNavigation.Resolve(settings.NavigationStyle, null);
+        settings.UnsortedTabs = settings.UnsortedAtBottom ? "bottom" : "top";
+        settings.IconBackgrounds = settings.SubtleIconTiles ? "subtle" : "none";
+        settings.FrameSources = settings.LimitsFrameSources ? PortalSettings.TabFrameSources : PortalSettings.AnyFrameSources;
+        _settings = settings;
+        _saved.Take(settings);
+        if (Caller.GroupId == GroupLevels.Admin)
+        {
+            _pwa = await ReadAsync(db => PwaSettings.ReadAsync(new SettingsStore(db, Time), CancellationToken.None));
+            _pwaSaved.Take(_pwa);
+            _pwaOffered = _pwa.Enabled;
+        }
+    }
+
+    private void Discard()
+    {
+        _settings = _saved.Restore<PortalSettings>();
+        _pwa = _pwa is null ? null : _pwaSaved.Restore<PwaSettings>();
+    }
+
+    // The menu and the installable app are separate sections; each is saved only when it changed. The installable app's
+    // choice is read first, since saving the menu reloads the page.
+    private async Task SaveAsync()
+    {
+        bool? pwa = _pwa is not null && _pwaSaved.IsDirty(_pwa) ? _pwa.Enabled : null;
+        if (_saved.IsDirty(_settings) && !await SaveMenuAsync())
+        {
+            return;
+        }
+
+        if (pwa is { } enabled)
+        {
+            _busy = true;
+            try
+            {
+                await ChangeInScopeAsync((services, caller) => PwaSettings.SaveAsync(services, caller, Time, enabled), "Saved the installable app setting");
+            }
+            finally
+            {
+                _busy = false;
+            }
+        }
+    }
+
+    // Only these change; the rest of the section (sandbox, iframe permissions, Organizr's other keys) is kept. The
+    // controls are off while it saves: the reload after saving replaces the form, so nothing edited meanwhile is lost.
+    private async Task<bool> SaveMenuAsync()
+    {
+        var edited = FormSnapshot.Copy(_settings!);
+        _invalidSources = [];
+        var extra = edited.ExtraFrameSources(_invalidSources);
+        if (edited.LimitsFrameSources && _invalidSources.Count > 0)
+        {
+            return false;
+        }
+
+        _busy = true;
+        try
+        {
+            return await ChangeInScopeAsync(async (services, caller) =>
+            {
+                var store = services.GetRequiredService<SettingsStore>();
+                var stored = await store.GetAsync<Dictionary<string, System.Text.Json.Nodes.JsonNode?>>(PortalSettings.Section);
+                var before = await store.GetAsync<PortalSettings>(PortalSettings.Section);
+                stored["navigationStyle"] = PortalNavigation.Resolve(edited.NavigationStyle, null);
+                stored["unsortedTabs"] = edited.UnsortedAtBottom ? "bottom" : "top";
+                stored["expandCategoriesByDefault"] = edited.ExpandCategoriesByDefault;
+                stored["autoCollapseCategories"] = edited.AutoCollapseCategories;
+                stored["iconBackgrounds"] = edited.SubtleIconTiles ? "subtle" : "none";
+                var frameSources = edited.LimitsFrameSources ? PortalSettings.TabFrameSources : PortalSettings.AnyFrameSources;
+                stored["frameSources"] = frameSources;
+                stored["frameSourcesList"] = string.Join('\n', extra);
+                AdminAudit.Add(services.GetRequiredService<HomePortDb>(), caller, Time, "config.update",
+                    "Portal menu: navigationStyle, unsortedTabs, expandCategoriesByDefault, autoCollapseCategories, iconBackgrounds, " +
+                    FrameSourcesAudit(before, frameSources, extra));
+                await store.SaveAsync(PortalSettings.Section, stored);
+                return null;
+            }, "Portal settings saved") is null;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>The frame sources part of the audit entry: what the setting went from and to, and the list when it changed.</summary>
+    internal static string FrameSourcesAudit(PortalSettings before, string frameSources, IReadOnlyList<string> extra)
+    {
+        var old = before.LimitsFrameSources ? PortalSettings.TabFrameSources : PortalSettings.AnyFrameSources;
+        var listChanged = !before.ExtraFrameSources().SequenceEqual(extra, StringComparer.OrdinalIgnoreCase);
+        return (old == frameSources ? "frameSources" : $"frameSources ({old} -> {frameSources})") +
+            (listChanged ? $", frameSourcesList ({extra.Count} site(s))" : string.Empty);
+    }
+}
