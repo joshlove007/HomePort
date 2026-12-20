@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Invites", Icon = Icons.Material.Filled.PersonAdd, Group = "Plugins", Order = 52)]
+@attribute [AdminNav("Invites", Icon = Icons.Material.Filled.PersonAdd, Group = "Plugins", Parent = PluginsPage.Path, Order = 52)]
 @inherits AdminPage
 @using HomePort.Web.Mail
 @using Microsoft.JSInterop
@@ -11,17 +11,16 @@
 
 <PageTitle>Invites · Admin · HomePort</PageTitle>
 
-<div class="hp-page-header">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">Invites</MudText>
-        <MudText Class="mud-text-secondary">
-            Codes that let someone create their own HomePort account in a group you choose. They open
-            <code>@InviteRules.RedeemPath</code>, enter the code and pick a user name and password.
-        </MudText>
-    </div>
+<AdminPageShell Title="Invites" Wide="true" Docs="plugins.md#invites">
+<DescriptionContent>
+    Codes that let someone create their own HomePort account in a group you choose. They open
+    <code>@InviteRules.RedeemPath</code>, enter the code and pick a user name and password.
+</DescriptionContent>
+<Actions>
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="OpenForm"
                Disabled="@(_savedSettings is not { Enabled: true } || _showForm)">New invite</MudButton>
-</div>
+</Actions>
+<ChildContent>
 
 @if (_settings is null)
 {
@@ -177,8 +176,10 @@
     </MudPaper>
 </MudStack>
 </BrowserZone>
-<link rel="stylesheet" href="@Assets["css/plugins-admin.css"]" />
 <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+</ChildContent>
+</AdminPageShell>
+<link rel="stylesheet" href="@Assets["css/plugins-admin.css"]" />
 
 @code {
     private readonly FormSnapshot _saved = new();

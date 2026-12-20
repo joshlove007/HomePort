@@ -2,22 +2,18 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Chat", Icon = Icons.Material.Filled.Forum, Group = "Plugins", Order = 53)]
+@attribute [AdminNav("Chat", Icon = Icons.Material.Filled.Forum, Group = "Plugins", Parent = PluginsPage.Path, Order = 53)]
 @inherits AdminPage
 @using HomePort.Web.Plugins.Chat
 
 <PageTitle>Chat · Admin · HomePort</PageTitle>
 
-<div class="hp-page-header">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">Chat</MudText>
-        <MudText Class="mud-text-secondary">
-            A shared chat room for signed-in people in the chosen group and above, at <code>@ChatPage.Path</code> and in their
-            account menu. Messages are plain text and arrive as they're sent; nothing goes through an outside service.
-        </MudText>
-    </div>
-</div>
-
+<AdminPageShell Title="Chat" Wide="true" Docs="plugins.md#chat">
+<DescriptionContent>
+    A shared chat room for signed-in people in the chosen group and above, at <code>@ChatPage.Path</code> and in their
+    account menu. Messages are plain text and arrive as they're sent; nothing goes through an outside service.
+</DescriptionContent>
+<ChildContent>
 @if (_settings is null)
 {
     <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
@@ -26,7 +22,7 @@
 
 <BrowserZone>
 <MudStack Spacing="4">
-    <MudPaper Outlined="true" Class="pa-4">
+    <MudPaper Outlined="true" Class="pa-4 hp-form-column">
         <MudStack Spacing="3">
             <MudSwitch T="bool" @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Turn on the chat" />
             <MudSelect T="int" @bind-Value="_settings.GroupId" Label="Who can chat" Disabled="!_isAdmin"
@@ -72,8 +68,10 @@
     </div>
 </MudStack>
 </BrowserZone>
-<link rel="stylesheet" href="@Assets["css/plugins-admin.css"]" />
 <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+</ChildContent>
+</AdminPageShell>
+<link rel="stylesheet" href="@Assets["css/plugins-admin.css"]" />
 
 @code {
     private const int Shown = 100;

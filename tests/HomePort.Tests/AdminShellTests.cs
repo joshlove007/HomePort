@@ -20,30 +20,116 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public void The_menu_puts_the_most_used_groups_first_and_homepage_under_portal()
+    public void The_menu_has_six_groups_most_used_first()
     {
-        var groups = AdminNav.Arrange(AdminNav.Items).Select(g => g.Group).ToList();
+        var menu = AdminNav.Arrange(AdminNav.Items).ToDictionary(g => g.Group ?? "", g => g.Items.Select(i => i.Title).ToList());
 
-        Assert.Equal([null, "People", "Portal", "Sign-in & SSO", "Settings"], groups.Take(5));
-        Assert.DoesNotContain(AdminNav.HomepageGroup, groups);
-        var portal = AdminNav.Arrange(AdminNav.Items).Single(g => g.Group == "Portal").Items.Select(i => i.Href).ToList();
-        Assert.Equal(["/admin/tabs", "/admin/categories", HomepagePage.Path], portal.Take(3));
+        Assert.Equal(["", "People", "Portal", "Sign-in", "Access", "System", "Plugins"], menu.Keys);
+        Assert.Equal(["Overview"], menu[""]);
+        Assert.Equal(["Users", "Groups", "Profiles"], menu["People"]);
+        Assert.Equal(["Tabs", "Homepage", "Portal settings", "Announcements"], menu["Portal"]);
+        Assert.Equal(["Sign-in", "Single sign-on", "App sign-on", "Recovery & sign-up"], menu["Sign-in"]);
+        Assert.Equal(["Gate", "Forward auth", "API tokens"], menu["Access"]);
+        Assert.Equal(["Audit log", "Email", "Security alerts", "Backup & restore"], menu["System"]);
+        Assert.Equal(["Plugins"], menu["Plugins"]);
+        Assert.DoesNotContain(AdminNav.HomepageGroup, menu.Keys);
     }
 
     [Fact]
-    public void The_menu_puts_email_with_sign_in_and_the_app_sign_ons_in_one_entry()
+    public void The_menu_stays_short_enough_to_fit_a_laptop_screen()
     {
-        var menu = AdminNav.Arrange(AdminNav.Items).ToList();
+        var entries = AdminNav.Arrange(AdminNav.Items).Sum(g => g.Items.Count);
 
-        var signIn = menu.Single(g => g.Group == "Sign-in & SSO").Items.Select(i => i.Title);
-        Assert.Equal(["Sign-in", "Single sign-on", "App sign-on", "Recovery & sign-up", "Email", "User attributes", "API tokens"], signIn);
-        Assert.DoesNotContain(menu.SelectMany(g => g.Items), item => item.Title is "YouTube" or "Plex" or "Jellyfin" or "Seerr");
-        // Plugins grow with what's installed; the rest of the menu stays short enough to scan.
-        Assert.InRange(menu.Where(g => g.Group != "Plugins").Sum(g => g.Items.Count), 12, 22);
+        // A page opened less than monthly is a section or a sub-page (breadcrumb, Ctrl K), not another menu entry.
+        Assert.InRange(entries, 12, AdminNav.MaxMenuEntries);
+        Assert.Equal(20, AdminNav.MaxMenuEntries);
+        Assert.DoesNotContain(AdminNav.Arrange(AdminNav.Items).SelectMany(g => g.Items),
+            item => item.Title is "YouTube" or "Plex" or "Jellyfin" or "Seerr" or "Categories" or "Chat" or "Directory groups" or "Import from Organizr");
+    }
+
+    [Fact]
+    public void Sub_pages_and_sections_sit_under_a_menu_entry_of_their_group()
+    {
+        var menu = AdminNav.Arrange(AdminNav.Items).SelectMany(g => g.Items).ToList();
+        var deeper = AdminNav.Items.Where(item => !item.InMenu).ToList();
+
+        Assert.All(deeper, item =>
+        {
+            var entry = AdminNav.MenuEntryFor(item.Href, AdminNav.Items);
+            Assert.NotNull(entry);
+            Assert.Contains(entry, menu);
+            Assert.Equal(item.Group == AdminNav.HomepageGroup ? "Portal" : item.Group, entry.Group);
+        });
+        Assert.Equal("/admin/plugins", AdminNav.MenuEntryFor("/admin/plugins/chat", AdminNav.Items)?.Href);
+        Assert.Equal("/admin/signin", AdminNav.MenuEntryFor("/admin/signin/directory-groups", AdminNav.Items)?.Href);
+        Assert.Equal("/admin/tabs", AdminNav.MenuEntryFor("/admin/categories", AdminNav.Items)?.Href);
+        Assert.Equal("/admin/backups", AdminNav.MenuEntryFor("/admin/import", AdminNav.Items)?.Href);
+        Assert.Equal("/admin/oidc", AdminNav.MenuEntryFor("/admin/oidc/keycloak", AdminNav.Items)?.Href);
+        Assert.Equal("/admin/users", AdminNav.MenuEntryFor("/admin/users/3/sessions", AdminNav.Items)?.Href);
+        Assert.Equal("/admin", AdminNav.MenuEntryFor("/admin", AdminNav.Items)?.Href);
+    }
+
+    [Theory]
+    [InlineData("/admin/plugins/chat", "<li><a [^>]*href=\"/admin/plugins\"[^>]*>Plugins</a></li>\\s*<li aria-current=\"page\">Chat</li>")]
+    [InlineData("/admin/homepage/pihole", "<li>Portal</li>\\s*<li><a [^>]*href=\"/admin/homepage\"[^>]*>Homepage</a></li>\\s*<li aria-current=\"page\">Pi-hole</li>")]
+    [InlineData("/admin/signin/directory-groups", "<li><a [^>]*href=\"/admin/signin\"[^>]*>Sign-in</a></li>\\s*<li aria-current=\"page\">Directory groups</li>")]
+    [InlineData("/admin/oidc/keycloak", "<li>Sign-in</li>\\s*<li><a [^>]*href=\"/admin/oidc\"[^>]*>Single sign-on</a></li>\\s*<li aria-current=\"page\">Keycloak</li>")]
+    [InlineData("/admin/import", "<li>System</li>\\s*<li><a [^>]*href=\"/admin/backups\"[^>]*>Backup &amp; restore</a></li>")]
+    public async Task Sub_pages_have_the_shared_breadcrumb_above_their_title(string path, string crumbs)
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync($"shell-crumbs{path.Replace('/', '-')}", GroupLevels.Admin));
+
+        var html = await GetHtmlAsync(client, path);
+
+        var nav = Regex.Match(html, "(?s)<nav class=\"hp-admin-breadcrumb\" aria-label=\"Breadcrumb\">.*?</nav>").Value;
+        Assert.Matches(crumbs, nav);
+        Assert.Single(Regex.Matches(html, "hp-admin-breadcrumb"));
+        Assert.True(html.IndexOf("hp-admin-breadcrumb", StringComparison.Ordinal) < html.IndexOf("<h1", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Menu_pages_have_no_breadcrumb()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-no-crumbs", GroupLevels.Admin));
+
+        Assert.DoesNotContain("hp-admin-breadcrumb", await GetHtmlAsync(client, "/admin/plugins"), StringComparison.Ordinal);
+        Assert.DoesNotContain("hp-admin-breadcrumb", await GetHtmlAsync(client, "/admin/categories"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Folded_groups_are_remembered_and_the_open_pages_group_never_folds()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-folded", GroupLevels.Admin));
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/admin/audit", UriKind.Relative));
+        // As js/admin-nav.js writes it: encodeURIComponent of the comma-separated names.
+        request.Headers.Add("Cookie", "homeport_admin_nav=System%2CPlugins%2CNo%20such%20group");
+        using var response = await client.SendAsync(request, Ct);
+        var html = await response.Content.ReadAsStringAsync(Ct);
+        var drawer = Drawer(html);
+
+        // System holds the open page, so it stays open and has no toggle; Plugins folds; the rest are open toggles.
+        Assert.DoesNotContain("aria-controls=\"hp-admin-nav-system\"", drawer, StringComparison.Ordinal);
+        Assert.Matches("<div id=\"hp-admin-nav-system\">", drawer);
+        Assert.Matches("aria-expanded=\"false\" aria-controls=\"hp-admin-nav-plugins\"", drawer);
+        Assert.Matches("<div id=\"hp-admin-nav-plugins\" hidden", drawer);
+        Assert.Matches("aria-expanded=\"true\" aria-controls=\"hp-admin-nav-people\"", drawer);
+        Assert.Equal(["Plugins", "System"], AdminLayout.ParseFolded("System,Plugins,Nope", ["People", "System", "Plugins"]).Order());
+    }
+
+    [Fact]
+    public async Task A_sub_page_keeps_its_menu_entry_highlighted()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-highlight", GroupLevels.Admin));
+
+        var drawer = Drawer(await GetHtmlAsync(client, "/admin/import"));
+
+        Assert.Matches("<div class=\"mud-nav-item hp-admin-nav-current\"><a href=\"/admin/backups\"", drawer);
     }
 
     [Theory]
     [InlineData("/admin/sso/plex", "/admin/sso/apps#plex")]
+    [InlineData("/admin/avatars", "/admin/profiles#pictures")]
+    [InlineData("/admin/user-attributes", "/admin/profiles#attributes")]
     [InlineData("/admin/sso/jellyfin", "/admin/sso/apps#jellyfin")]
     [InlineData("/admin/sso/seerr", "/admin/sso/apps#seerr")]
     [InlineData("/admin/youtube", "/admin/homepage#integrations")]
@@ -179,7 +265,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         var coAdminDrawer = Drawer(await GetHtmlAsync(coAdmin, "/admin"));
         var adminDrawer = Drawer(await GetHtmlAsync(admin, "/admin"));
 
-        var adminOnly = AdminNav.Items.Where(item => item.MaxLevel == GroupLevels.Admin).ToList();
+        var adminOnly = AdminNav.Arrange(AdminNav.Items).SelectMany(g => g.Items).Where(item => item.MaxLevel == GroupLevels.Admin).ToList();
         Assert.NotEmpty(adminOnly);
         Assert.All(adminOnly, item =>
         {
@@ -313,8 +399,30 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         Assert.Matches("<a [^>]*href=\"/admin/users\" [^>]*data-hp-name=\"Users\"", palette);
         Assert.DoesNotMatch("<a [^>]*href=\"/admin/users\" [^>]*data-enhance-nav", palette);
         Assert.DoesNotContain("href=\"/admin/import\"", palette, StringComparison.Ordinal);
+        // Sub-pages and sections are in it too, but wait for a query (data-hp-deeper), and only those the caller may open.
+        Assert.Matches("<a [^>]*href=\"/admin/plugins/chat\" [^>]*data-hp-name=\"Chat\" data-hp-detail=\"Admin &#xB7; Plugins\"[^>]*data-hp-deeper", palette);
+        Assert.Matches("<a [^>]*href=\"/admin/categories\" [^>]*data-hp-detail=\"Admin &#xB7; Tabs\"[^>]*data-hp-deeper", palette);
+        Assert.Matches("<a [^>]*href=\"/admin/homepage/pihole\" [^>]*data-hp-detail=\"Admin &#xB7; Homepage\"", palette);
+        Assert.Contains("href=\"/admin/profiles#pictures\"", palette, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/admin/profiles#attributes\"", palette, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/admin/signin/directory-groups\"", palette, StringComparison.Ordinal);
+        Assert.DoesNotMatch("<a [^>]*href=\"/admin/users\" [^>]*data-hp-deeper", palette);
         Assert.Contains("js/palette", html, StringComparison.Ordinal);
         Assert.True(html.IndexOf("id=\"hp-palette\"", StringComparison.Ordinal) > html.IndexOf("class=\"hp-admin\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Ctrl_k_finds_every_admin_page_an_admin_may_open_including_sub_pages_and_sections()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-search-admin", GroupLevels.Admin));
+
+        var html = await GetHtmlAsync(client, "/admin");
+
+        var palette = Regex.Match(html, "<div id=\"hp-palette\".*?</ul>", RegexOptions.Singleline).Value;
+        Assert.All(AdminNav.Items, item => Assert.Contains($"href=\"{item.Href}\"", palette, StringComparison.Ordinal));
+        Assert.Matches("<a [^>]*href=\"/admin/signin/directory-groups\" [^>]*data-hp-name=\"Directory groups\" data-hp-detail=\"Admin &#xB7; Sign-in\"", palette);
+        Assert.Matches("<a [^>]*href=\"/admin/import\" [^>]*data-hp-detail=\"Admin &#xB7; Backup &amp; restore\"", palette);
+        Assert.Contains("href=\"/admin/profiles#attributes\"", palette, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -343,7 +451,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     {
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-help", GroupLevels.Admin));
 
-        var html = await GetHtmlAsync(client, "/admin/user-attributes");
+        var html = await GetHtmlAsync(client, "/admin/profiles");
 
         var header = Regex.Match(html, "(?s)<div class=\"hp-page-header\">.*?<div class=\"hp-page-body\">").Value;
         Assert.Matches("(?s)hp-page-description.*?<details class=\"hp-page-more\">\\s*<summary>Learn more</summary>", header);
@@ -360,9 +468,13 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     [InlineData("/admin/security-alerts")]
     [InlineData("/admin/forward-auth")]
     [InlineData("/admin/recovery")]
-    [InlineData("/admin/avatars")]
+    [InlineData("/admin/profiles")]
+    [InlineData("/admin/portal")]
+    [InlineData("/admin/plugins/chat")]
+    [InlineData("/admin/plugins/invites")]
+    [InlineData("/admin/plugins/healthchecks")]
+    [InlineData("/admin/plugins/shuckstop")]
     [InlineData("/admin/audit")]
-    [InlineData("/admin/user-attributes")]
     [InlineData("/admin/sso/apps")]
     [InlineData("/admin/plugins/bookmarks")]
     [InlineData("/admin/plugins/speedtest")]

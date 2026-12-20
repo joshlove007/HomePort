@@ -1,7 +1,7 @@
 @page "/admin/sso/apps"
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("App sign-on", Icon = Icons.Material.Filled.AppRegistration, Group = "Sign-in & SSO", Order = 32)]
+@attribute [AdminNav("App sign-on", Icon = Icons.Material.Filled.AppRegistration, Group = "Sign-in", Order = 32)]
 
 @* Plex, Jellyfin and Seerr: each app's own card, one unsaved-changes bar for all three (it saves the ones that changed).
    Their old pages, /admin/sso/plex and friends, send people here (AdminMoved). *@

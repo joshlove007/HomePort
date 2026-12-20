@@ -1,0 +1,92 @@
+@page "/admin/plugins"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Plugins", Icon = Icons.Material.Filled.Extension, Group = "Plugins", Order = 70)]
+@inherits AdminPage
+@using HomePort.Web.Plugins
+@inject NavigationManager Navigation
+
+@* One menu entry for every plugin: each row has its switch and how it's doing, and opens its settings page, which is a
+   sub-page with a "Plugins › Chat" breadcrumb ([AdminNav(Parent = PluginsPage.Path)]). *@
+<PageTitle>Plugins · Admin · HomePort</PageTitle>
+
+<AdminPageShell Title="Plugins" Docs="plugins.md"
+                Description="Extras you turn on when you want them. Each one's settings are a click away; turning one off keeps its settings and data.">
+    <ChildContent>
+        @if (_states is null)
+        {
+            <div class="hp-list" aria-busy="true" aria-label="Loading plugins">
+                @for (var i = 0; i < Plugins.Count; i++)
+                {
+                    <div class="hp-list-skeleton">
+                        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Width="32px" Height="32px" />
+                        <MudSkeleton Width="@($"{30 + i * 7}%")" />
+                    </div>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="hp-list hp-plugin-list">
+                @foreach (var (item, plugin) in Plugins)
+                {
+                    var state = _states.GetValueOrDefault(item.Href) ?? new PluginState(false, AdminStatus.Off, null, null);
+                    <div class="@($"hp-list-row{(state.Enabled ? null : " hp-list-row-off")}")" @key="item.Href" @onclick="() => Open(item)">
+                        <span class="hp-list-tile hp-list-tile-plain"><MudIcon Icon="@item.Icon" /></span>
+                        <div class="hp-list-main">
+                            <a class="hp-list-title" href="@item.Href" @onclick:stopPropagation="true"><span class="hp-list-title-text">@item.Title</span></a>
+                            <div class="hp-list-sub" title="@plugin.Description">@plugin.Description</div>
+                            <div class="hp-list-sub hp-list-sub-mobile"><StatusBadge Status="state.Status" Label="@state.Label" Detail="@state.Detail" /></div>
+                        </div>
+                        <span class="hp-list-col"><StatusBadge Status="state.Status" Label="@state.Label" Detail="@state.Detail" /></span>
+                        <span @onclick:stopPropagation="true">
+                            <MudSwitch T="bool" Value="state.Enabled" ValueChanged="on => SetEnabledAsync(item, plugin, on)" Disabled="_busy" Color="Color.Primary"
+                                       aria-label="@($"{item.Title} on")" />
+                        </span>
+                        <span class="hp-list-actions">
+                            <MudIcon Icon="@Icons.Material.Filled.ChevronRight" aria-hidden="true" Class="mud-text-secondary" />
+                        </span>
+                    </div>
+                }
+            </div>
+        }
+    </ChildContent>
+</AdminPageShell>
+
+@code {
+    public const string Path = "/admin/plugins";
+
+    private Dictionary<string, PluginState>? _states;
+    private bool _busy;
+
+    // The settings pages under this one the caller may open, in their menu order, with what the list says about them.
+    private IReadOnlyList<(AdminNavItem Page, PluginEntry Plugin)> Plugins => PluginsFor(Caller);
+
+    internal static IReadOnlyList<(AdminNavItem Page, PluginEntry Plugin)> PluginsFor(CurrentUser caller) =>
+    [
+        .. AdminNav.Items
+            .Where(item => item.Parent == Path && !item.IsSection && caller.Meets(item.MaxLevel))
+            .Select(item => (Page: item, Plugin: PluginList.Find(item.Href)))
+            .Where(pair => pair.Plugin is not null)
+            .Select(pair => (pair.Page, pair.Plugin!)),
+    ];
+
+    private protected override async Task LoadAsync() =>
+        _states = await ReadAsync(db => PluginList.ReadAsync(db, new SettingsStore(db, Time), Time.GetUtcNow().UtcDateTime, CancellationToken.None));
+
+    private void Open(AdminNavItem item) => Navigation.NavigateTo(item.Href);
+
+    private async Task SetEnabledAsync(AdminNavItem item, PluginEntry plugin, bool enabled)
+    {
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync((services, caller) => PluginList.SetEnabledAsync(services, caller, plugin, item.Title, enabled, CancellationToken.None),
+                $"{item.Title} turned {(enabled ? "on" : "off")}");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

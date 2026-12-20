@@ -236,15 +236,19 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
         using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("page-admin", null, GroupLevels.Admin));
         using var coAdmin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("page-coadmin", null, GroupLevels.CoAdmin));
 
-        using var allowed = await admin.GetAsync(new Uri("/admin/user-attributes", UriKind.Relative), Cancel);
-        using var denied = await coAdmin.GetAsync(new Uri("/admin/user-attributes", UriKind.Relative), Cancel);
+        using var allowed = await admin.GetAsync(new Uri("/admin/profiles", UriKind.Relative), Cancel);
+        using var coAdminPage = await coAdmin.GetAsync(new Uri("/admin/profiles", UriKind.Relative), Cancel);
 
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         var html = await allowed.Content.ReadAsStringAsync(Cancel);
         Assert.Contains("Active Directory (LDAP)", html, StringComparison.Ordinal);
         Assert.Contains("userPrincipalName", html, StringComparison.Ordinal);
-        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
-        Assert.Contains(HomePort.Web.Components.Admin.AdminNav.Items, i => i.Href == "/admin/user-attributes");
+        // Co-Admins see the page for the pictures, without the attributes.
+        var coAdminHtml = await coAdminPage.Content.ReadAsStringAsync(Cancel);
+        Assert.Equal(HttpStatusCode.OK, coAdminPage.StatusCode);
+        Assert.DoesNotContain("userPrincipalName", coAdminHtml, StringComparison.Ordinal);
+        Assert.Contains("Only admins can see and change user attributes.", coAdminHtml, StringComparison.Ordinal);
+        Assert.Contains(HomePort.Web.Components.Admin.AdminNav.Items, i => i.Href == "/admin/profiles#attributes" && i.MaxLevel == GroupLevels.Admin);
     }
 
     [Fact]

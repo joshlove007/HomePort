@@ -1,7 +1,7 @@
 @page "/admin/import"
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.Admin)]
-@attribute [AdminNav("Import from Organizr", Icon = Icons.Material.Filled.Upload, Group = "System", Order = 61)]
+@attribute [AdminNav("Import from Organizr", Icon = Icons.Material.Filled.Upload, Group = "System", Parent = "/admin/backups", Order = 61)]
 @implements IDisposable
 @using HomePort.Import
 @using HomePort.Web.Components.Shared

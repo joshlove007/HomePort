@@ -156,8 +156,8 @@ public sealed class FramePolicyTests
         var before = new PortalSettings { FrameSources = "any", FrameSourcesList = "https://a.test" };
 
         Assert.Equal("frameSources (any -> tabs), frameSourcesList (2 site(s))",
-            PortalMenuPage.FrameSourcesAudit(before, "tabs", ["https://a.test", "https://b.test"]));
-        Assert.Equal("frameSources", PortalMenuPage.FrameSourcesAudit(before, "any", ["https://a.test"]));
+            PortalSettingsPage.FrameSourcesAudit(before, "tabs", ["https://a.test", "https://b.test"]));
+        Assert.Equal("frameSources", PortalSettingsPage.FrameSourcesAudit(before, "any", ["https://a.test"]));
     }
 }
 
