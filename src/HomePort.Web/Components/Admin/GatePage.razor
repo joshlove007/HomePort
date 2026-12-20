@@ -3,7 +3,6 @@
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @attribute [AdminNav("Gate", Icon = Icons.Material.Filled.Shield, Group = "Settings", Order = 41)]
 @inherits AdminPage
-@using System.Net
 @using HomePort.Web.Admin
 @using HomePort.Web.Gate
 @using HomePort.Web.Gate.Proxy
@@ -44,8 +43,8 @@
                 <MudCard Outlined="true" Class="hp-form-column">
                     <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Gate</MudText></MudCardHeader>
                     <MudCardContent>
-                        <MudSwitch T="bool" @bind-Value="_proxyEnabled" Color="Color.Primary" Disabled="!_isAdmin" Label="Proxy the hosts below" />
-                        <MudTextField T="string" Immediate="true" Label="LAN networks" @bind-Value="_lan" Lines="2" Disabled="!_isAdmin"
+                        <MudSwitch T="bool" @bind-Value="_settings.ProxyEnabled" Color="Color.Primary" Disabled="!_isAdmin" Label="Proxy the hosts below" />
+                        <MudTextField T="string" Immediate="true" Label="LAN networks" @bind-Value="_settings.Lan" Lines="2" Disabled="!_isAdmin"
                         HelperText="CIDRs that LAN and LAN-only apps and paths let in without signing in, for example 192.168.0.0/24. An app can list its own instead." />
                     </MudCardContent>
                 </MudCard>
@@ -82,8 +81,8 @@
                     {
                         @* One note for the whole table instead of "Off" on every row: the apps are fine, the gate isn't running. *@
                         <MudAlert Severity="Severity.Warning" Dense="true" Class="hp-gate-warn hp-gate-off">
-                            <span>@(_savedProxyEnabled ? "The gate is off until HomePort__PublicUrl is set: these hosts aren't proxied yet." : "The gate is off: these hosts aren't proxied yet.")</span>
-                            @if (_isAdmin && !_savedProxyEnabled && !string.IsNullOrWhiteSpace(Options.PublicUrl))
+                            <span>@(_settings.SavedProxyEnabled ? "The gate is off until HomePort__PublicUrl is set: these hosts aren't proxied yet." : "The gate is off: these hosts aren't proxied yet.")</span>
+                            @if (_isAdmin && !_settings.SavedProxyEnabled && !string.IsNullOrWhiteSpace(Options.PublicUrl))
                             {
                                 <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" OnClick="TurnOnAsync" Disabled="_busy">Turn on</MudButton>
                             }
@@ -111,7 +110,7 @@
                                     <ChildContent>@GateSummary.ModeText(context)</ChildContent>
                                     <TooltipContent>
                                         <div class="hp-gate-tip">
-                                            @foreach (var line in GateSummary.For(context, _savedLan, Names).Lines)
+                                            @foreach (var line in GateSummary.For(context, _settings.SavedNetworks, Names).Lines)
                                             {
                                                 <div><strong>@line.Label</strong>: @line.Text</div>
                                             }
@@ -155,20 +154,18 @@
 
             @if (_form is not null)
             {
-                <GateAppEditor @key="_form" Form="_form" Groups="_groups" Users="_users" FramedTabs="_framedTabs" GateLan="_savedLan" Busy="_busy"
-                               OnSave="SaveAppAsync" OnClose="CloseEditor" />
+                <GateAppEditor @key="_form" Form="_form" Groups="_groups" Users="_users" FramedTabs="_framedTabs" GateLan="_settings.SavedNetworks" Busy="_busy"
+                               OnSave="SaveAppAsync" OnClose="CloseEditor" DirtyChanged="dirty => _editorDirty = dirty" />
             }
         }
 
-        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveSettingsAsync" OnDiscard="DiscardAsync" />
+        <UnsavedChangesBar Dirty="_settings.IsDirty" OtherUnsaved="_editorDirty" Busy="_busy" OnSave="SaveSettingsAsync" OnDiscard="DiscardAsync" />
     </ChildContent>
 </AdminPageShell>
 
 @code {
-    private readonly FormSnapshot _saved = new();
-
-    // What the unsaved-changes bar compares; Discard reads the saved settings again.
-    private object Snapshot => new { _proxyEnabled, _lan };
+    // The settings card; the unsaved-changes bar is for it. Discard reads the saved settings again.
+    private readonly GateSettingsEdit _settings = new();
 
     // Set while the settings themselves are saved or discarded: then the reload replaces what was typed.
     private bool _replaceSettings;
@@ -190,11 +187,8 @@
     private List<Tab> _framedTabs = [];
     private List<(int Id, string Name)> _groups = [];
     private Dictionary<int, string> _users = [];
-    private bool _proxyEnabled;
-    private bool _savedProxyEnabled;
-    private string? _lan;
-    private IReadOnlyList<IPNetwork> _savedLan = [];
-    private string _savedLanText = string.Empty;
+
+
     private GateAppForm? _form;
     private bool _busy;
     private bool _isAdmin;
@@ -205,6 +199,9 @@
     private MudButton? _addButton;
     private int? _editedId;
     private bool _returnFocus;
+
+    // The app panel holds edits that leaving the page would lose (the unsaved-changes bar asks then too).
+    private bool _editorDirty;
 
     private GateNames Names => new(_groups, _users);
 
@@ -264,9 +261,6 @@
 
     private protected override async Task LoadAsync()
     {
-        // Another change (an app saved, the gate turned on, Refresh) reloads the page; edits to the settings above stay.
-        var keep = _apps is not null && !_replaceSettings;
-        var (editedProxy, editedLan, savedProxy, savedLan) = (_proxyEnabled, _lan, _savedProxyEnabled, _savedLanText);
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
         (_apps, _groups, _users, _framedTabs, var gate) = await ReadAsync(async db =>
         {
@@ -278,17 +272,10 @@
             var framedTabs = await db.Tabs.AsNoTracking().Where(t => t.Type == TabType.Iframe).ToListAsync();
             return (apps, groups, users, framedTabs, await new SettingsStore(db, Time).GetAsync<GateSettings>(GateSettings.Section));
         });
-        _proxyEnabled = gate.ProxyEnabled;
-        _savedProxyEnabled = gate.ProxyEnabled;
-        _lan = string.Join(Environment.NewLine, gate.LanNetworks);
-        _savedLan = GateRules.ParseNetworks(gate.LanNetworks).Networks;
-        _savedLanText = _lan;
-        _saved.Take(Snapshot);
-        if (keep)
-        {
-            _proxyEnabled = FormSnapshot.KeepEdited(editedProxy, savedProxy, _proxyEnabled);
-            _lan = FormSnapshot.KeepEdited(editedLan, savedLan, _lan);
-        }
+
+        // Another change (an app saved, the gate turned on, Refresh) keeps what was typed in the settings card, read now,
+        // after the database read, so typing while it ran counts too. Saving or discarding the settings replaces it.
+        _settings.Load(gate, keepEdits: !_replaceSettings);
     }
 
     private static string GroupTip(int id) =>
@@ -345,6 +332,7 @@
     private void CloseEditor()
     {
         _form = null;
+        _editorDirty = false;
         _returnFocus = true;
     }
 
@@ -372,7 +360,7 @@
         try
         {
             await RunAsync(() => ChangeInScopeAsync((services, caller) =>
-                GateAdmin.SaveSettingsAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, _proxyEnabled, _lan), "Saved"));
+                GateAdmin.SaveSettingsAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, _settings.ProxyEnabled, _settings.Lan), "Saved"));
         }
         finally
         {
@@ -382,11 +370,11 @@
 
     /// <summary>
     /// The note over the table: turns the gate on with the saved LAN networks. LAN networks typed above and not saved yet
-    /// stay in the field, still unsaved (LoadAsync keeps them).
+    /// stay in the field, still unsaved (GateSettingsEdit.Load keeps them).
     /// </summary>
     private Task TurnOnAsync()
     {
-        var lan = _savedLanText;
+        var lan = _settings.SavedLan;
         return RunAsync(() => ChangeInScopeAsync((services, caller) =>
             GateAdmin.SaveSettingsAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, true, lan), "The gate is on"));
     }

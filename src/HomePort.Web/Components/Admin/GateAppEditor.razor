@@ -233,6 +233,12 @@
     [Parameter]
     public EventCallback OnClose { get; set; }
 
+    /// <summary>Raised when the app starts or stops differing from how it was when the panel opened.</summary>
+    [Parameter]
+    public EventCallback<bool> DirtyChanged { get; set; }
+
+    private bool _reportedDirty;
+
     private readonly FormSnapshot _opened = new();
     private ElementReference _heading;
     private ElementReference _panel;
@@ -263,6 +269,14 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        // The page guards leaving (UnsavedChangesBar) and needs to know when the edits here start or stop counting.
+        var dirty = _opened.IsDirty(Form);
+        if (dirty != _reportedDirty)
+        {
+            _reportedDirty = dirty;
+            await DirtyChanged.InvokeAsync(dirty);
+        }
+
         if (!firstRender)
         {
             return;

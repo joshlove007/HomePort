@@ -76,6 +76,13 @@ public sealed class GateSummaryFixture : IAsyncLifetime
                 {
                     Host = "guests.example.com", BackendUrl = Backend.Url, AllowLocalBackend = true, MinGroupId = GroupLevels.AnySignedIn,
                     AllowedGroupIds = [GroupLevels.Guest],
+                },
+                // Two paths that differ only in case and get different answers: paths mode protects /Admin in any case,
+                // while the public rule matches /admin exactly (and /Admin gets both answers at once, the stricter one).
+                new GatedApp
+                {
+                    Host = "cased.example.com", BackendUrl = Backend.Url, AllowLocalBackend = true, Mode = GateMode.Paths, MinGroupId = GroupLevels.User,
+                    PathPrefixes = ["/Admin"], PathRules = [new GatePathRule { Prefix = "/admin", Access = GatePathAccess.Public }],
                 });
             await db.SaveChangesAsync();
         });
@@ -112,6 +119,7 @@ public sealed class GateSummaryTests(GateSummaryFixture fixture) : IClassFixture
     [InlineData("strict.example.com")]
     [InlineData("anyone.example.com")]
     [InlineData("guests.example.com")]
+    [InlineData("cased.example.com")]
     public async Task Every_part_of_the_summary_matches_what_the_gate_decides(string host)
     {
         var (app, summary) = await SummaryAsync(host);
@@ -153,6 +161,7 @@ public sealed class GateSummaryTests(GateSummaryFixture fixture) : IClassFixture
     [InlineData("anyone.example.com",
         "Everywhere: any signed-in user except the Guest group · /lan: on your LAN anyone, no sign-in; elsewhere refused, even signed in · /open: anyone, no sign-in")]
     [InlineData("guests.example.com", "Everywhere: any signed-in user, the Guest group included")]
+    [InlineData("cased.example.com", "Everywhere: anyone, no sign-in · /Admin: Admin → User, signed in · /admin: anyone, no sign-in")]
     public async Task The_summary_reads_as_one_answer(string host, string text)
     {
         var (_, summary) = await SummaryAsync(host);

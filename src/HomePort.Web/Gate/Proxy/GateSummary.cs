@@ -62,9 +62,10 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
 
         var rest = Part([], "/");
         IEnumerable<string> prefixes = app.Mode == GateMode.Paths ? route.PathPrefixes : [];
+        // Case-sensitive: the gate matches rules exactly, so /Admin and /admin can get different answers.
         var paths = prefixes
             .Concat(app.PathRules.Select(rule => rule.Prefix).Where(prefix => GatePathRules.PrefixError(prefix) is null))
-            .Distinct(StringComparer.OrdinalIgnoreCase);
+            .Distinct(StringComparer.Ordinal);
         var parts = new List<GateSummaryPart> { rest };
         foreach (var part in paths.Select(path => Part([path], path)))
         {
