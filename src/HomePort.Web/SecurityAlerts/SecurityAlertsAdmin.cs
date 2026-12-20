@@ -70,7 +70,7 @@ internal static partial class SecurityAlertsAdmin
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
         var secrets = services.GetRequiredService<SecretStore>();
-        var saved = await SecurityAlertSettings.LoadAsync(store, secrets, CancellationToken.None);
+        var saved = await SecurityAlertSettings.LoadAsync(store, CancellationToken.None);
 
         var url = SecretStore.KeepsStored(typed.WebhookUrl) ? await secrets.GetAsync(SecurityAlertSettings.WebhookUrlName) ?? string.Empty : typed.WebhookUrl.Trim();
         if (url.Length > 0 && SecurityAlertNetwork.Problem(url, "webhook address", submitted.Webhook.AllowLan) is { } webhook)
@@ -121,8 +121,6 @@ internal static partial class SecurityAlertsAdmin
         }
 
         submitted.Webhook.Host = url.Length == 0 ? string.Empty : SecurityAlertNetwork.HostOf(url);
-        submitted.Webhook.Url = null;
-        submitted.Ntfy.Topic = null;
         await store.SaveAsync(SecurityAlertSettings.Section, submitted);
         await secrets.ApplyAsync(SecurityAlertSettings.WebhookUrlName, SecretStore.KeepsStored(typed.WebhookUrl) ? null : url);
         await secrets.ApplyAsync(SecurityAlertSettings.WebhookSecretName, typed.WebhookSecret);
@@ -206,7 +204,7 @@ internal static partial class SecurityAlertsAdmin
         foreach (var to in recipients)
         {
             var result = await services.GetRequiredService<SecurityAlertChannels>().SendAsync(channel, alert, config, to, cancellationToken);
-            await SecurityAlertSender.RecordAsync(scopes, time, channel, alert, result, attempts: 1, audit: false, cancellationToken);
+            await SecurityAlertSender.RecordAsync(scopes, time, channel, alert, result, attempts: 1, audit: false, target: null, cancellationToken);
             results.Add(result);
         }
 

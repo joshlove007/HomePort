@@ -28,4 +28,11 @@ public sealed class SecurityAlertDelivery
     /// <summary>What happened, in words: "Sent to 2 admins", "HTTP 500", "Address not allowed".</summary>
     [MaxLength(200)]
     public string Detail { get; set; } = string.Empty;
+
+    /// <summary>The alert's id, so an alert taken up again after a restart skips the channels already done with it.</summary>
+    public Guid? AlertId { get; set; }
+
+    /// <summary>Which of the alert's jobs this was: <c>webhook</c>, <c>ntfy</c>, <c>email</c> or <c>email:&lt;user id&gt;</c>.</summary>
+    [MaxLength(40)]
+    public string? Target { get; set; }
 }

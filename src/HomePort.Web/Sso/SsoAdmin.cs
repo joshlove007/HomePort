@@ -61,15 +61,20 @@ internal static class SsoAdmin
                 : "The plugin repository must be an https:// address: Jellyfin installs code from it.");
         return problem is not null
             ? Task.FromResult<string?>(problem)
-            : SaveAndReloadGateAsync(scopes, caller, "sso.jellyfin.update", async services =>
+            : SaveAndReloadGateAsync(scopes, caller, "sso.jellyfin.update", async (services, current) =>
             {
-                await services.GetRequiredService<SettingsStore>().SaveAsync(JellyfinSsoSettings.Section, submitted, cancellationToken);
+                var store = services.GetRequiredService<SettingsStore>();
+                // Weaker TLS is audited on its own (no values), for the security alerts.
+                SecurityAlerts.TlsChanges.AuditIfWeakened(services.GetRequiredService<HomePortDb>(), current, services.GetRequiredService<TimeProvider>(),
+                    JellyfinSsoSettings.Section, await store.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken), submitted);
+                await store.SaveAsync(JellyfinSsoSettings.Section, submitted, cancellationToken);
                 await services.GetRequiredService<SecretStore>().ApplyAsync(JellyfinSsoSettings.ApiKeySecret, apiKey, cancellationToken);
             }, cancellationToken);
     }
 
     // The gate knows Jellyfin's host (it hands the session to it, JellyfinHandoff), so it reads the settings again.
-    private static async Task<string?> SaveAndReloadGateAsync(IServiceScopeFactory scopes, CurrentUser caller, string action, Func<IServiceProvider, Task> save, CancellationToken cancellationToken)
+    private static async Task<string?> SaveAndReloadGateAsync(
+        IServiceScopeFactory scopes, CurrentUser caller, string action, Func<IServiceProvider, CurrentUser, Task> save, CancellationToken cancellationToken)
     {
         if (await SaveAsync(scopes, caller, action, save, cancellationToken) is { } refused)
         {
@@ -97,9 +102,12 @@ internal static class SsoAdmin
                 : "Choose how HomePort signs people in to Seerr.");
         return problem is not null
             ? Task.FromResult<string?>(problem)
-            : SaveAsync(scopes, caller, "sso.seerr.update", async services =>
+            : SaveAsync(scopes, caller, "sso.seerr.update", async (services, current) =>
             {
-                await services.GetRequiredService<SettingsStore>().SaveAsync(SeerrSsoSettings.Section, submitted, cancellationToken);
+                var store = services.GetRequiredService<SettingsStore>();
+                SecurityAlerts.TlsChanges.AuditIfWeakened(services.GetRequiredService<HomePortDb>(), current, services.GetRequiredService<TimeProvider>(),
+                    SeerrSsoSettings.Section, await store.GetAsync<SeerrSsoSettings>(SeerrSsoSettings.Section, cancellationToken), submitted);
+                await store.SaveAsync(SeerrSsoSettings.Section, submitted, cancellationToken);
                 var secrets = services.GetRequiredService<SecretStore>();
                 await secrets.ApplyAsync(SeerrSsoSettings.ApiKeySecret, apiKey, cancellationToken);
                 await secrets.ApplyAsync(SeerrSsoSettings.FallbackPasswordSecret, fallbackPassword, cancellationToken);
@@ -124,7 +132,8 @@ internal static class SsoAdmin
 
     // BEGIN IMMEDIATE (Serializable on SQLite) before the caller is read, as in AdminWrite: the check, the settings and
     // the secrets are written as one, against the caller as they are at that moment.
-    private static async Task<string?> SaveAsync(IServiceScopeFactory scopes, CurrentUser caller, string action, Func<IServiceProvider, Task> save, CancellationToken cancellationToken)
+    private static async Task<string?> SaveAsync(
+        IServiceScopeFactory scopes, CurrentUser caller, string action, Func<IServiceProvider, CurrentUser, Task> save, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -141,7 +150,7 @@ internal static class SsoAdmin
             return AdminOnly;
         }
 
-        await save(services);
+        await save(services, current);
         AdminAudit.Add(db, current, services.GetRequiredService<TimeProvider>(), action, "Settings saved");
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

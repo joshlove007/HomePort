@@ -1,5 +1,17 @@
 namespace HomePort.Web.Auth;
 
+/// <summary>Which throttle key a failed sign-in locked (<see cref="SignInThrottle.RecordFailure(string?, string, SigninSettings, out SignInLock)"/>).</summary>
+[Flags]
+internal enum SignInLock
+{
+    None = 0,
+    Account = 1,
+    Address = 2,
+
+    /// <summary>The failure couldn't be counted (the table is full of running lockouts), so the attempt is refused.</summary>
+    Untracked = 4,
+}
+
 /// <summary>
 /// Server-side sign-in rate limit (docs/spec/auth-and-sso.md §2.7, §9.4), kept in memory. Failures are counted per
 /// account and per client IP over a sliding window; at <see cref="SigninSettings.MaxLoginAttempts"/> failures for an
@@ -51,7 +63,14 @@ internal sealed class SignInThrottle(TimeProvider time, int maxTracked = 10_000)
     }
 
     /// <summary>Counts a failure. Returns true when the account or the IP is now locked out, or the failure couldn't be counted.</summary>
-    public bool RecordFailure(string? ip, string account, SigninSettings settings)
+    public bool RecordFailure(string? ip, string account, SigninSettings settings) => RecordFailure(ip, account, settings, out _);
+
+    /// <summary>
+    /// Counts a failure, as <see cref="RecordFailure(string?, string, SigninSettings)"/>, and says which key this failure
+    /// locked (<paramref name="locked"/>): the account, the address, both, or <see cref="SignInLock.Untracked"/> when it
+    /// couldn't be counted. A key that was already locked isn't reported again.
+    /// </summary>
+    public bool RecordFailure(string? ip, string account, SigninSettings settings, out SignInLock locked)
     {
         var now = time.GetUtcNow();
         lock (_lock)
@@ -61,9 +80,15 @@ internal sealed class SignInThrottle(TimeProvider time, int maxTracked = 10_000)
                 Prune(now);
             }
 
+            var ipKey = IpKey(ip);
+            var (accountBefore, ipBefore) = (IsLocked(account, now), IsLocked(ipKey, now));
             var counted = Add(account, settings.MaxAttempts, settings.LockoutLength, now) &
-                          Add(IpKey(ip), settings.MaxAttempts * IpMultiplier, settings.LockoutLength, now);
-            return !counted || IsLocked(account, now) || IsLocked(IpKey(ip), now);
+                          Add(ipKey, settings.MaxAttempts * IpMultiplier, settings.LockoutLength, now);
+            var (accountLocked, ipLocked) = (IsLocked(account, now), IsLocked(ipKey, now));
+            locked = (accountLocked && !accountBefore ? SignInLock.Account : SignInLock.None) |
+                     (ipLocked && !ipBefore ? SignInLock.Address : SignInLock.None) |
+                     (counted ? SignInLock.None : SignInLock.Untracked);
+            return !counted || accountLocked || ipLocked;
         }
     }
 
