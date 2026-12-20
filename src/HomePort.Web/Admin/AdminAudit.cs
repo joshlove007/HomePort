@@ -32,13 +32,15 @@ internal static class AdminAudit
     /// <summary>
     /// The <c>user.update</c> entry for a group a sign-in gave an account by a mapping (single sign-on, a directory):
     /// "User 5 'bob': group 4 to 0, from keycloak group mapping". Nobody made the change by hand, so it names no one;
-    /// <paramref name="source"/> says which mapping (no quotes in it). Add it with the change, so both are saved together.
+    /// <paramref name="source"/> says which mapping (no quotes in it). <paramref name="alsoChanged"/> names anything else the
+    /// same change did, between the two ("group 4 to 0, local password copy removed, from directory group mapping"); the
+    /// group change stays first, where the security alerts read it. Add it with the change, so both are saved together.
     /// </summary>
-    public static AuditEntry MappedGroup(User user, int from, int to, string source, DateTime time) => new()
+    public static AuditEntry MappedGroup(User user, int from, int to, string source, DateTime time, IEnumerable<string>? alsoChanged = null) => new()
     {
         Time = time,
         Action = "user.update",
-        Detail = Describe("User", user.Id, user.Username, [GroupChange(from, to), $"from {source}"]),
+        Detail = Describe("User", user.Id, user.Username, [GroupChange(from, to), .. alsoChanged ?? [], $"from {source}"]),
     };
 
     /// <summary>

@@ -27,6 +27,12 @@ internal sealed class FakeLdapGateway : LdapGateway
     /// <summary>Runs while a bind is "in flight", for example to change the settings meanwhile.</summary>
     public Func<Task>? DuringBind { get; set; }
 
+    /// <summary>
+    /// Groups people are in only through other groups, by login name: added to <see cref="LdapPerson.Groups"/> when a
+    /// lookup asks for nested groups (Active Directory's in-chain rule).
+    /// </summary>
+    public Dictionary<string, LdapGroup[]> NestedGroups { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public override async Task<LdapBindResult> BindAsync(LdapSettings settings, string name, string password, LdapLookup? lookup, CancellationToken cancellationToken)
     {
         lock (Binds)
@@ -57,10 +63,16 @@ internal sealed class FakeLdapGateway : LdapGateway
         }
 
         var person = lookup?.LoginName is { } login && People.TryGetValue(login, out var found)
-            ? found with { Photo = lookup.IncludePhoto ? found.Photo : null, PhotoRead = lookup.IncludePhoto }
+            ? found with { Photo = lookup.IncludePhoto ? found.Photo : null, PhotoRead = lookup.IncludePhoto, Groups = GroupsFor(login, found.Groups, lookup.Groups) }
             : null;
         return new LdapBindResult(LdapBindStatus.Ok, null, person);
     }
+
+    // Groups only when asked for, like the real lookup; a person stored without groups is one whose groups can't be read.
+    private LdapGroups? GroupsFor(string login, LdapGroups? direct, LdapGroupQuery? query) =>
+        query is null || direct is null ? null
+        : query.Nested && NestedGroups.TryGetValue(login, out var nested) ? direct with { Items = [.. direct.Items, .. nested] }
+        : direct;
 }
 
 /// <summary>A HomePort instance whose directory is <see cref="FakeLdapGateway"/>, shared by one test class.</summary>

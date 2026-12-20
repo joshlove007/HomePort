@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading.Channels;
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.DirectoryGroups;
 using HomePort.Web.Gate;
 using HomePort.Web.SecurityAlerts;
 using HomePort.Web.Sso;
@@ -92,6 +93,43 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     private DateTime Now => _fixture.Clock.GetUtcNow().UtcDateTime;
 
     private SecurityAlertWatcher Watcher => Factory.Services.GetRequiredService<SecurityAlertWatcher>();
+
+    [Fact]
+    public async Task A_promotion_by_the_directory_group_mapping_raises_the_new_admin_alert()
+    {
+        await UseSettingsAsync();
+        // Another active Admin, so the mapping may demote the account again.
+        await Factory.AddUserAsync("alerts-mapping-keeper", GroupLevels.Admin);
+        var user = await Factory.AddUserAsync("alerts-mapped", GroupLevels.User);
+        await Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == user.Id, Ct)).AuthSource = DirectoryIdentity.Provider;
+            db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = MappingIssuer, Subject = user.Username, UserId = user.Id, Linked = Now });
+            await db.SaveChangesAsync(Ct);
+        });
+        await ScanAsync();
+
+        // Promoted and demoted again before the watcher looks: only the audit entries the mapping wrote can tell.
+        var settings = new DirectoryGroupSettings { Enabled = true, Mappings = new() { ["HP Admins"] = GroupLevels.Admin }, DefaultGroupId = GroupLevels.User };
+        await MapGroupsAsync(user, settings, new LdapGroups([new LdapGroup("CN=HP Admins,OU=Groups,DC=corp,DC=test", ["HP Admins"])]));
+        await MapGroupsAsync(user, settings, new LdapGroups([]));
+
+        // The promotion also dropped the local password copy, which its entry names after the group change.
+        await Factory.UpdateAsync(async db => Assert.Contains(
+            await db.AuditLog.Where(a => a.Action == "user.update").Select(a => a.Detail).ToListAsync(Ct),
+            d => d == $"User {user.Id} 'alerts-mapped': group 4 to 0, {DirectoryGroupSync.PasswordCleared}, from {DirectoryGroupSync.AuditSource}"));
+        var alert = Assert.Single(await ScanAsync(), a => a.ThrottleKey == $"new-admin:{user.Id}");
+        Assert.Equal(SecurityEvent.NewAdmin, alert.Event);
+        Assert.Equal("alerts-mapped is now an Admin", alert.Title);
+        Assert.Contains("HomePort made the change", alert.Text, StringComparison.Ordinal);
+    }
+
+    private Task MapGroupsAsync(User user, DirectoryGroupSettings settings, LdapGroups groups) =>
+        Factory.UpdateAsync(async db => Assert.NotNull(await DirectoryGroupSync.ApplyAsync(
+            db, settings, user.Id, new HomePort.Web.Users.Identity.IdentityLink(DirectoryIdentity.Provider, MappingIssuer, user.Username), expectedStamp: null,
+            DirectoryGroupMapper.Decide(settings, groups), Now, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, Ct)));
+
+    private const string MappingIssuer = "ldaps://dc.corp.test:636/dc=corp,dc=test";
 
     [Fact]
     public async Task A_new_admin_raises_one_alert_naming_who_did_it_and_a_repeat_waits_for_the_summary()
@@ -522,6 +560,9 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     public async Task A_flood_of_failing_addresses_is_one_alert_and_a_new_admin_in_the_same_look_is_still_delivered()
     {
         await UseWebhookAsync(s => s.FailedSignInCount = 2);
+        await ScanAsync();
+        // A window of its own: failure alerts other tests raised on the shared clock must not have used up this one's cap.
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
         await ScanAsync();
 
         // 200 IPv4 addresses and 50 addresses of one IPv6 /64, each over the limit, and a new admin, in one batch.
