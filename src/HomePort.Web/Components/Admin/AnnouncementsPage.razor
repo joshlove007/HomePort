@@ -176,7 +176,7 @@
                     <div class="hp-list-actions">
                         <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-label="@($"Edit {announcement.Title}")" title="Edit"
                                        OnClick="@(() => OpenEdit(row.Announcement, row.Dismissed))" Disabled="_busy" />
-                        <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Class="hp-announcement-delete" aria-label="@($"Delete {announcement.Title}")" title="Delete"
+                        <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Class="hp-announcement-delete hp-danger-icon" aria-label="@($"Delete {announcement.Title}")" title="Delete"
                                        OnClick="@(() => DeleteAsync(row.Announcement))" Disabled="_busy" />
                     </div>
                 </div>
@@ -363,6 +363,7 @@
         _editingId = null;
         _editingDismissed = 0;
         _form = new Form();
+        Focus.Open(".hp-form-column");
     }
 
     private void OpenEdit(Announcement announcement, int dismissed)
@@ -389,12 +390,14 @@
             Public = announcement.Public,
             Dismissible = announcement.Dismissible,
         };
+        Focus.Open(".hp-form-column");
     }
 
     private void Close()
     {
         _form = null;
         _editingId = null;
+        Focus.Return();
     }
 
     private static void Toggle(Form form, int groupId, bool on)

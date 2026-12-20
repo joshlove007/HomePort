@@ -32,14 +32,10 @@
   white-space: nowrap;
 }
 
-/* One visible row action: grey until pointed at, red then (confirmed in a dialog). */
-.hp-token-revoke {
-  color: var(--mud-palette-text-secondary) !important;
-}
-
-.hp-token-revoke:hover,
-.hp-token-revoke:focus-visible {
-  color: var(--mud-palette-error) !important;
+.hp-token-prefix {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .8125rem;
+  white-space: nowrap;
 }
 
 .hp-token-section-head {

@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220003310_AddAnnouncements";
+    public override string LastMigrationId => "20261220050845_AddApiTokenPrefix";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -163,6 +163,10 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(60)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Prefix")
+                    .HasMaxLength(6)
                     .HasColumnType("TEXT");
 
                 b.Property<DateTime?>("Revoked")

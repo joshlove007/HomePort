@@ -13,11 +13,12 @@
     <link rel="stylesheet" href="@Assets["css/admin-pages.css"]" />
     <link rel="stylesheet" href="@Assets["css/admin-lists.css"]" />
     <script src="@Assets["js/header.js"]" defer></script>
+    <script src="@Assets["js/admin-focus.js"]" defer></script>
 </HeadContent>
 <MudThemeProvider @ref="_themeProvider" Theme="HomePortTheme.Theme" IsDarkMode="_isDarkMode" ObserveSystemDarkModeChange="false" />
 @((MarkupString)ThemeStyle)
 <MudPopoverProvider />
-<MudDialogProvider />
+<MudDialogProvider CloseOnEscapeKey="true" />
 <MudSnackbarProvider />
 
 <div class="hp-admin" data-theme="@(FollowsSystem ? null : Theme)">

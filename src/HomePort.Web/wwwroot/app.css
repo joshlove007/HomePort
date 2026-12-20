@@ -147,17 +147,33 @@
 }
 
 /* MudBlazor's dialogs sit outside .hp-admin (which carries the admin's choice), so the icon picker in the tab editor
-   gets the chosen tile colours this way. */
+   gets the chosen tile colours, and alerts in a dialog the chosen status colours, this way. */
 :root:has(.hp-admin[data-theme="light"]) {
   --hp-icon-tile: #f1f5f9;
   --hp-icon-tile-border: #e2e8f0;
   --hp-icon-tile-glyph: #0f172a;
+  --hp-ok: #15803d;
+  --hp-ok-bg: #f0fdf4;
+  --hp-warn: #b45309;
+  --hp-warn-bg: #fffbeb;
+  --hp-error: #b91c1c;
+  --hp-error-bg: #fef2f2;
+  --hp-info: #1d4ed8;
+  --hp-info-bg: #eff6ff;
 }
 
 :root:has(.hp-admin[data-theme="dark"]) {
   --hp-icon-tile: #1c2740;
   --hp-icon-tile-border: transparent;
   --hp-icon-tile-glyph: #e2e8f0;
+  --hp-ok: #4ade80;
+  --hp-ok-bg: #0f2a1f;
+  --hp-warn: #fbbf24;
+  --hp-warn-bg: #2e2410;
+  --hp-error: #fca5a5;
+  --hp-error-bg: #3b1a20;
+  --hp-info: #93c5fd;
+  --hp-info-bg: #13254a;
 }
 
 html, body {
@@ -517,6 +533,7 @@ details[open] > .hp-icon-button,
 }
 
 .hp-usermenu-panel > a,
+.hp-usermenu-panel > .hp-usermenu-install,
 .hp-usermenu-panel form button {
   display: block;
   box-sizing: border-box;
@@ -530,6 +547,23 @@ details[open] > .hp-icon-button,
   text-align: left;
   text-decoration: none;
   cursor: pointer;
+}
+
+/* "Install HomePort" and Safari's steps: only when js/pwa.js offers them (data-hp-installable on <html>). */
+.hp-usermenu-panel > .hp-usermenu-install,
+.hp-usermenu-hint {
+  display: none;
+}
+
+html[data-hp-installable] .hp-usermenu-panel > .hp-usermenu-install {
+  display: block;
+}
+
+html[data-hp-install-hint] .hp-usermenu-hint {
+  display: block;
+  margin: .25rem .75rem .5rem;
+  color: var(--hp-muted);
+  font-size: .85rem;
 }
 
 .hp-usermenu-panel form {
@@ -592,6 +626,7 @@ details[open] > .hp-icon-button,
 }
 
 .hp-usermenu-panel > a:hover,
+.hp-usermenu-panel > .hp-usermenu-install:hover,
 .hp-usermenu-panel form button:hover {
   background: var(--hp-hover);
 }
@@ -1708,7 +1743,8 @@ details[open] > .hp-icon-button,
 }
 
 /* Primary actions share the brand gradient: .hp-button in plain HTML, and in the admin only a page's one primary action
-   (its header action, the unsaved-changes bar's Save, a dialog's confirm button). Other filled MudBlazor buttons are flat
+   (its header action, the unsaved-changes bar's Save, a dialog's confirm button, or .hp-primary-action on the one thing
+   to do in a step, like a finished export's Download). Other filled MudBlazor buttons are flat
    --hp-blue (white on it is 5.2:1 in both themes). */
 .hp-button,
 .mud-button-filled.mud-button-filled-primary:not(:disabled) {
@@ -1719,6 +1755,7 @@ details[open] > .hp-icon-button,
 .hp-button,
 .hp-page-actions .mud-button-filled.mud-button-filled-primary:not(:disabled),
 .mud-button-filled.mud-button-filled-primary.hp-unsaved-save:not(:disabled),
+.mud-button-filled.mud-button-filled-primary.hp-primary-action:not(:disabled),
 .mud-dialog-actions .mud-button-filled.mud-button-filled-primary:not(:disabled) {
   background: var(--hp-action-gradient);
 }
@@ -1962,6 +1999,7 @@ details[open] > .hp-icon-button,
   .hp-icon-button,
   .hp-usermenu-button,
   .hp-usermenu-panel > a,
+  .hp-usermenu-panel > .hp-usermenu-install,
   .hp-usermenu-panel form button,
   .hp-segmented button,
   .hp-category > summary {

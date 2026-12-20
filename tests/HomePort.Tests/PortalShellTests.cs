@@ -309,7 +309,8 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         Assert.Contains($"data-tab=\"Reach Shell\" aria-label=\"Reach Shell\" data-tab-id=\"{tab.Id}\" data-state=\"pending\"", html, StringComparison.Ordinal);
         Assert.Contains("<h2 data-hp-reason=\"down\" hidden>Reach Shell isn't answering</h2>", html, StringComparison.Ordinal);
         Assert.Contains("<h2 data-hp-reason=\"timeout insecure blocked\">Reach Shell didn't load here</h2>", html, StringComparison.Ordinal);
-        Assert.Contains("data-hp-show-anyway data-hp-reason=\"timeout down\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-hp-show-anyway data-hp-reason=\"timeout down local\"", html, StringComparison.Ordinal);
+        Assert.Contains("<h2 data-hp-reason=\"local\" hidden>Is Reach Shell running on this computer?</h2>", html, StringComparison.Ordinal);
     }
 
     [Fact]

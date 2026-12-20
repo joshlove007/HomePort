@@ -402,12 +402,6 @@
   font-size: .8125rem;
 }
 
-/* The one red button: confirming something destructive (UserConfirmDialog). */
-.hp-access-danger.mud-button-filled {
-  background: var(--hp-error);
-  color: var(--mud-palette-surface);
-}
-
 @media (max-width: 599.98px) {
   /* Stacked table rows: the person (or device) leads the card without a "Person" label. */
   .hp-access-table .mud-table-cell[data-label="Person"],
