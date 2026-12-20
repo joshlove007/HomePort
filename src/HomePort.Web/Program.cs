@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Admin.Audit;
+using HomePort.Web.Announcements;
 using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
@@ -15,6 +16,7 @@ using HomePort.Web.Import;
 using HomePort.Web.Mail;
 using HomePort.Web.Plugins;
 using HomePort.Web.Plugins.Speedtest;
+using HomePort.Web.Pwa;
 using HomePort.Web.SecurityAlerts;
 using HomePort.Web.SelfService;
 using HomePort.Web.Sso;
@@ -97,6 +99,8 @@ app.MapSpeedtestEndpoints();
 app.MapPluginEndpoints();
 app.MapBackupEndpoints();
 app.MapHomepageEndpoints();
+app.MapAnnouncementEndpoints();
+app.MapPwaEndpoints();
 app.MapHomePortUi();
 
 await app.RunAsync();

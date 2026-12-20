@@ -24,12 +24,13 @@ sessions for a few seconds, hears about a command's changes on its next check.
 | `link-ldap <user>` | Makes the account a directory account linked to the configured LDAP directory under its own user name, exactly as the importer does. Sign-in only lets the directory into an Admin or Co-Admin account that has this link. Refused when another account already holds that name in the directory. |
 | `link-oidc <user> <provider> <subject> [--issuer <issuer>]` | Links a single sign-on identity to the account, as if its owner had linked it from their profile. `<provider>` is `entra`, `synology`, `authentik`, `keycloak`, `pocketid`, `zitadel`, `google` or `generic`. For an Admin or Co-Admin it warns when the provider updates groups at every sign-in: signing in with it can then move the account out of its group, so don't rely on it for a recovery account. |
 | `unlink <user> <provider> [--force]` | Removes the account's link for that provider, or its directory link with `ldap`. Refused when it's the account's last way to sign in, unless you add `--force`; the refusal suggests what to do instead (a password, the directory link while sign-in uses the directory, resetting two-factor sign-in that can't be completed, or checking the other sign-in method). Removing a single sign-on link also stops automatic linking by the account's name and email (see below). The importer's record of where the account came from (`organizr-import`) is never removed. |
+| `set-ldap-ca <file>` | Installs the directory's CA certificate for LDAPS and StartTLS, with the same checks and storage as *Upload CA certificate* on `/admin/signin`: PEM or DER, the root and any intermediates, at most 64 KB, no private key, stored as `<data folder>/certs/ldap-ca.pem` (replacing an earlier one). `-` reads PEM from standard input. Prints the certificates' subjects and end dates, and says when the directory isn't on LDAPS or StartTLS yet. See [Installing the directory's CA](#installing-the-directorys-ca). |
 
 `<user>` is the HomePort user name (letters compare without regard to case). Commands the output suggests quote it for a POSIX shell when it needs that, so they can be pasted as they are; for a name with control characters (possible in imported accounts) no command is printed: an Admin can reset its password or two-factor sign-in from the Users page instead. The exit code is 0 when the command did
 what it says, 1 when it was refused or failed (the reason is printed, nothing is changed), 2 for a usage error.
 
 Every command, refused ones too, leaves an entry in the audit log under the name `command line`: `user.password-reset`,
-`user.create`, `user.2fa.reset`, `user.directory-link`, `user.sso-link`, `user.links-removed`, `admin-cli.list-admins` or
+`user.create`, `user.2fa.reset`, `user.directory-link`, `user.sso-link`, `user.links-removed`, `ldap.ca`, `admin-cli.list-admins` or
 `admin-cli.refused`. Passwords never appear in the audit log, the output or any log.
 
 ### Typing the password
@@ -56,6 +57,22 @@ spelling included. When the document can't be fetched (no discovery URL, the pro
 the command refuses and asks for `--issuer`, which is stored exactly as you give it: the `iss` claim of the provider's
 tokens (for Entra ID `https://login.microsoftonline.com/<tenant id>/v2.0`, tenant id in lower case as Entra writes it).
 A provider that isn't switched on yet can be linked; the command says so.
+
+### Installing the directory's CA
+
+HomePort checks the directory's certificate over LDAPS and StartTLS. A directory with its own CA (usual for Active
+Directory) needs that CA before anyone can sign in through it, and in `external` mode the upload page is out of reach
+until someone can. Pipe the CA in from the host, so nothing has to be copied into the container:
+
+```bash
+docker exec -i homeport dotnet HomePort.Web.dll admin set-ldap-ca - < /path/to/directory-root-ca.pem
+```
+
+or name a file the container can read (`admin set-ldap-ca /config/directory-root-ca.pem`; DER works too). Run it as
+the container's own user (no `-u root`): HomePort builds `certs/ldap-ca.d/` next to the file and must be able to write
+there. The web app picks the CA up at its next directory connection, without a restart. The command never removes the trust folders of earlier CAs (a running web app may be binding with one); the web app clears them at its next start. Then press *Test LDAP* on
+`/admin/signin` or sign in with a directory account; `certificate verify failed` means the CA or the server name is
+wrong. Remove or replace it later on `/admin/signin`.
 
 ## The same on the Users page
 
@@ -122,7 +139,8 @@ check and fix that before switching people over:
 2. **Directory (LDAP) sign-in.** With Organizr's LDAP backend in `both` or `external` mode the importer already made
    every imported account a directory account linked to the imported directory, admins included. If an admin shows
    `links none` (the name was taken by another HomePort account, or you changed the directory settings since), run
-   `admin link-ldap <user>`, then sign in with the directory password.
+   `admin link-ldap <user>`, then sign in with the directory password. Over LDAPS or StartTLS with your own CA, install
+   it first: `admin set-ldap-ca` ([above](#installing-the-directorys-ca)).
 3. **Local password.** Imported Organizr password hashes keep working (they're replaced by a HomePort hash at the first
    sign-in). If you don't know the password, or the hash wasn't importable, run `admin set-password <user>`. In
    `external` mode HomePort never checks local passwords; the command reminds you.

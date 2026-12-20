@@ -60,6 +60,8 @@ internal sealed record PlexSource(PlexSettings Settings, PlexClient Client, stri
 
     public const int MaxPlaylistItems = 50;
 
+    public const int MaxSearchResults = 50;
+
     /// <summary>The saved settings, token and machine id, read as one snapshot (<see cref="SettingsSnapshot"/>) that has ended when this returns.</summary>
     public static Task<PlexSaved> ReadSavedAsync(IServiceProvider services, CancellationToken cancellationToken) =>
         SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
@@ -171,5 +173,19 @@ internal sealed record PlexSource(PlexSettings Settings, PlexClient Client, stri
         }
 
         return item.LibrarySectionId is { } section && PlexAccess.ExcludedSections(Settings).Contains(section) ? [] : [PlexItems.From(item, view)];
+    }
+
+    /// <summary>
+    /// Library items matching <paramref name="query"/>, at most <see cref="MaxSearchResults"/>, without items from libraries
+    /// excluded from now playing, recently added or search (<see cref="PlexSettings.SearchExclude"/>).
+    /// </summary>
+    public async Task<IReadOnlyList<PlexItem>> SearchAsync(string query, PlexView view, CancellationToken cancellationToken)
+    {
+        var excluded = PlexAccess.ExcludedSections(Settings).Union(PlexSettings.SectionIds(Settings.SearchExclude)).ToHashSet(StringComparer.Ordinal);
+        var items = await Client.SearchAsync(Token, query, MaxSearchResults, cancellationToken);
+        return [.. items
+            .Where(item => item.LibrarySectionId is not { } section || !excluded.Contains(section))
+            .Take(MaxSearchResults)
+            .Select(item => PlexItems.From(item, view))];
     }
 }

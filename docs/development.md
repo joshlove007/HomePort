@@ -30,6 +30,13 @@ Windows, OpenLDAP's check on Linux.
 HOMEPORT_LDAP_TLS=1 dotnet test --project tests/HomePort.Tests -c Release
 ```
 
+To try a directory CA against a local install without signing in, install it as a headless install would, with the
+admin command (`LdapCertificateAuthority.SaveAsync`, the same checks and file as the upload on `/admin/signin`):
+
+```bash
+dotnet run --project src/HomePort.Web -- admin set-ldap-ca path/to/ca.pem      # or "-" to read PEM from standard input
+```
+
 When the tests themselves run in a container (Docker socket mounted), the server's published ports aren't reachable
 on `localhost`; put both containers on one network and set `HOMEPORT_LDAP_TLS_NETWORK=<network>`, and the server is
 reached by its container name instead.
@@ -379,8 +386,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   (progress indicators keep moving).
 - **Installable**: `wwwroot/manifest.webmanifest` (linked from `App.razor`, `display: standalone`, `start_url` `/`)
   with icons in `wwwroot/pwa/` made from `homeport-logo.svg` (192 and 512, a 512 maskable one with the logo inside
-  the safe zone, and a 180px `apple-touch-icon`). There is deliberately no service worker: Chromium no longer needs
-  one to install, and HomePort's pages and sessions must never be cached for offline use.
+  the safe zone, and a 180px `apple-touch-icon`), and a service worker that only keeps versioned static files; see
+  [Installable app](#installable-app).
 - The sign-in pages (`/signin` with its two-factor step, `/signin/continue`, `/sso/plex/continue`) use
   `Components/Layout/SignInLayout.razor`: no header or menu, the brand above one card and a small "Light · Dark · Auto"
   row of text buttons under it (the same `homeport_theme` cookie; Auto deletes it), styles in `wwwroot/signin.css` and behavior in `wwwroot/signin.js`. The single sign-on
@@ -925,30 +932,43 @@ name, action prefix and result.
 waits for it. *Admin > System > Security alerts* (`/admin/security-alerts`, Admins only) switches each event and
 channel; settings section `securityAlerts`. The webhook address (Discord and Slack put a token in it), its signing
 secret, the ntfy topic (on ntfy.sh, a read credential) and token are write-only secrets (`securityAlerts.webhookUrl`,
-`.webhookSecret`, `.ntfyTopic`, `.ntfyToken`); the section only keeps the webhook's host and the ntfy server.
-`SecurityAlertSettings.LoadAsync` moves a plain address or topic an older version saved into the secret store. A
-topic or token only stays with the ntfy server it was saved for (scheme and host compared without case, the path (a
+`.webhookSecret`, `.ntfyTopic`, `.ntfyToken`); the section only keeps the webhook's host and the ntfy server, and
+nothing but the page's save writes it. A topic or token only stays with the ntfy server it was saved for (scheme and host compared without case, the path (a
 trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
 
 - **Watcher** (`SecurityAlertWatcher`, a hosted service): every 5 seconds it reads the audit entries after its cursor
   in order (`AuditAlerts` turns them into alerts, and follows `user.create`/`user.update`/`invite.redeem`/`user.delete`
-  group changes and `gate.proxy` switches, so a change undone before the next look still alerts). Then, as a fallback
-  for changes no entry describes, it compares the Admin and Co-Admin accounts (group mapping at sign-in, an import),
-  `gate.proxyEnabled` (the config API; audit retention can't hide it) and the stored `ldap`, `sso.jellyfin` and
-  `sso.seerr` sections (a save that `CredentialBindings.WeakensTls` calls weaker, https to plain http included, is
-  "protection turned off") with what it last saw. Its checkpoint, `<DataPath>/security-alerts.json` (not the database,
-  so its bookkeeping never reads as a changed setting), holds the cursor, those snapshots, and the alerts the sender
-  hasn't finished plus its held-back count, which are sent again after a restart. It's saved again on the next look
-  whenever that set changed (a delivery finished), and right after a restart takes it up, so only an alert finished in
-  the last few seconds before a crash can go out twice. So a restart (an import run, or a weaker TLS setting saved, while HomePort was stopped) neither
-  repeats nor skips events; entries more than a day old when it catches up don't alert. A look that fails part way
-  still queues what it raised and moves the cursor only past the entries it finished. Failed sign-ins are counted by
-  their own times, and old ones only dropped once the backlog is read.
+  group changes, `gate.proxy` switches and `config.tls-weakened`, so a change undone before the next look still
+  alerts). Whether an account is an Admin or Co-Admin, for a lockout or two-factor change, is its role as the entries
+  before it left it (the checkpoint keeps the admins' names too, so one deleted since is still named; a failing
+  account's alert stays an admin's when they're demoted later in the same look). Every path that changes an account's
+  group writes it as `user.update` "group A to B" (`AdminAudit.GroupChange`); a sign-in's group mapping writes
+  `AdminAudit.MappedGroup` ("..., from keycloak group mapping", no actor) and an account a sign-in creates
+  `AdminAudit.CreatedAtSignIn` ("...; in group N"). Then, as a fallback for changes no entry describes, it compares
+  the Admin and Co-Admin accounts (an import), `gate.proxyEnabled` (the config API; audit retention can't hide it) and the stored `ldap`, `sso.jellyfin`
+  and `sso.seerr` sections (a save that `CredentialBindings.WeakensTls` calls weaker, https to plain http included, is
+  "protection turned off") with what it last saw. The admin pages of those sections write `config.tls-weakened` (the
+  section only, no values: `TlsChanges`) when they save weaker TLS; the comparison covers the config API and an
+  import. Its checkpoint, `<DataPath>/security-alerts.json` (not the database, so its bookkeeping never reads as a
+  changed setting), holds the cursor, those snapshots, and the alerts the sender hasn't finished plus its held-back
+  count, which are taken up again after a restart (each skips the channels and recipients already recorded for it, see
+  Delivery). It's saved again on the next look whenever that set changed, and right after a restart takes it up. So a
+  restart (an import run, or a weaker TLS setting saved, while HomePort was stopped) neither repeats nor skips events;
+  entries more than a day old when it catches up don't alert, but the admins and the gate still follow them. While it
+  works through a backlog the fallbacks only alert and add (a new admin, the gate switched off); taking a role away or
+  the gate back on from the database waits until it's caught up, since a later batch may be judged by it. A look that fails part way still queues what it raised
+  and moves the cursor only past the entries it finished. Failed sign-ins are counted by their own times, and old ones
+  only dropped once the backlog is read; at a start, every one before the cursor still within the window is counted
+  again (read in pages), so failures either side of a restart add up. While it works through a backlog (batches of 500), the
+  throttle's windows end by the time of the entries read so far, and by the clock once caught up.
 - **Events**: a new Admin or Co-Admin; N failed sign-ins (`signin.failed`) for one account or from one address within
-  a window, and every lockout (`signin.blocked`, written by the sign-in when failures lock it); an Admin's sign-in
-  (`signin.ok`, `signin.oidc`) with a browser family and network (IPv4 /24, IPv6 /64) not in `KnownDevices` for them
-  (the first check seeds it from their earlier sessions, and an admin with nothing to go on learns the first one
-  quietly); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), the built-in gate switched
+  a window, and every lockout (`signin.blocked`, written by the sign-in for the key the failure locked: an account's
+  entry names it and says `locked=account`, an address's names no account and says `locked=address`, and is alerted
+  and throttled by the address); an Admin's sign-in (`signin.ok`, `signin.oidc`, whose entry names the session it
+  started in `AuditEntry.SessionId`) with that session's browser family and network (IPv4 /24, IPv6 /64) not in
+  `KnownDevices` for them (the first check seeds it from their sessions started before that one, and an admin with
+  nothing to go on learns the first one quietly; a sign-in whose session can't be read, from before entries named it
+  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), the built-in gate switched
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`). A feature whose change should alert writes an audit entry with one of these keys.
 - **Throttle**: one alert per event and account (or address, IPv6 by /64) per 10 minutes; what's held back follows as
@@ -956,7 +976,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   accounts or addresses raises one "N accounts or addresses" alert, and at most 5 such alerts go out per window; the
   first one over that goes out at once as a note naming it, and the window's summary names the rest. Those about an
   Admin or Co-Admin are never capped or merged (always their own alert, queued as urgent), and merged alerts list them
-  first, so decoys can't hide an attack on an admin. A summary only goes out while its event is still switched on.
+  first, so decoys can't hide an attack on an admin; a look where every one is about an admin raises no merged alert. A summary only goes out while its event is still switched on.
   In memory.
 - **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin,
   protection off, an admin's failed sign-ins or lockout) may take, read before everything else; what doesn't fit is
@@ -970,9 +990,67 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   Webhook and ntfy are https only and go through `SecurityAlertNetwork`: the frame check's connection rules, plus
   private LAN addresses only with the channel's "Allow LAN addresses". Each delivery is listed on the page
   (`SecurityAlertDeliveries`, 30 days); a failure is audited as `alerts.delivery-failed` with the channel and reason,
-  never the payload. "Send test" sends one right away with the saved settings (10 per admin per 10 minutes).
+  never the payload. Each channel's (each recipient's, for email) outcome is recorded with the alert's id and the job
+  (`SecurityAlertDelivery.AlertId`, `.Target`: `webhook`, `ntfy`, `email:<user id>`), once, and the alert is only
+  finished when every job's outcome is recorded; an alert taken up again after a restart, clean or not, only runs the
+  jobs not recorded yet, so a recorded delivery is never sent again. A failure to prepare a delivery (reading the
+  settings, secrets or recipients) or to record an outcome keeps the alert pending and tries again a minute later; a
+  delivery that went out is then only recorded. "Send test" sends one right away with the saved settings (10 per
+  admin per 10 minutes).
 - Alert text is built from account names (through `AuditRedaction`), addresses, counts and HomePort's own words; never
   an audit detail, password, token or key.
+
+### Announcements
+
+`Announcements/` puts banners at the top of the portal (*Admin > Portal > Announcements*, `/admin/announcements`,
+**Admins only**: an announcement speaks to everyone, the sign-in page included, so Co-Admins can't manage them).
+Tables `Announcements` and `AnnouncementDismissals`.
+
+- An announcement has a title, short text, a severity (`Info`, `Warning`, `Critical`: the `--hp-info`, `--hp-warn` and
+  `--hp-error` status colours), optional start and end (UTC; empty means at once and until deleted), its audience
+  (`GroupIds`, empty for everyone signed in, else the exact groups whose members see it), `Public` and `Dismissible`.
+  `AnnouncementRules` decides who sees what (`ForCallerAsync`, most severe first) and refuses a public announcement
+  that isn't for everyone.
+- `Components/Layout/AnnouncementBanner.razor` draws them (plain HTML, `css/announcements.css`): under the header in
+  `PortalLayout` for the caller (guests get the public ones), above the sign-in card on `/signin` (public only, never
+  closable) and as the admin editor's live preview. The text is markdown-lite (`AnnouncementText`: `**bold**`,
+  `*italic*`, `` `code` ``, `[label](https://…)` or `/path` links, `- ` lists, blank-line paragraphs); everything
+  typed is HTML-encoded, only those tags are ever written, and links are http(s), mailto or a local path.
+- Closing one is a form post to `/announcements/{id}/dismiss` (antiforgery token, signed in) stored per user, so it
+  stays closed on every device. `js/announcements.js` sends it in the background (`X-HomePort-Fetch: 1`, redirects not
+  followed) and only removes the banner on the endpoint's 204, then moves focus to the next banner's close button or
+  the content; anything else brings the close button back. A failed write only counts as closed when the dismissal row
+  is there afterwards (another tab got there first). Without script the post redirects back to the local page it came
+  from. An admin can show an edited announcement again to the people who closed it.
+- Group ids are reused (the next custom group gets the highest free one), so deleting a group calls
+  `AnnouncementRules.ForgetGroupAsync` in the same transaction (the Groups page and `DELETE /api/v2/groups/{id}`): the
+  group leaves every announcement's audience, and an announcement left without groups is deleted, never widened to
+  everyone.
+- Changes are audited as `announcement.create`, `announcement.update` (with the fields that changed) and
+  `announcement.delete`; closing one isn't audited.
+
+### Installable app
+
+HomePort is a small progressive web app, on by default; the "Installable app" card on *Admin > Portal > Menu*
+(shown to Admins only; settings section `pwa`, `enabled`) turns it off.
+
+- **On:** `App.razor` links the manifest and loads `js/pwa.js`, which registers `/sw.js` (scope `/`,
+  `updateViaCache: 'none'`) from the top window only, and only on the origin of `HomePort__PublicUrl` when that is set.
+  **Off:** no manifest link, `js/pwa.js` unregisters the worker and deletes its caches, and `/sw.js` serves
+  `Pwa/service-worker-off.js`, which does the same for a browser that only checks for an update.
+- **The worker** (`Pwa/service-worker.js`, embedded and served by `Pwa/PwaEndpoints.cs` with `Cache-Control: no-cache,
+  no-store`) keeps one cache, `homeport-static-<version>` (a hash of the build and the worker), and drops older ones
+  when it activates. It stores only same-origin `GET`s without a query or `Authorization` header for files whose name
+  carries `MapStaticAssets`' fingerprint (`app.<10 letters and digits>.css`), requested by the top-level portal window
+  (`clients.get(event.clientId)`, `frameType` `top-level`; a same-origin page in a tab's iframe, or a requester it
+  can't identify, goes to the network), fetched again without cookies (`credentials: 'omit'`), keyed by address, and
+  whose answer is a 200 marked `immutable` and not `private`, `no-store`, varying by cookie or setting one; plus the
+  offline page (`wwwroot/pwa/offline.html`, self-contained) at install. It never answers paths under `/api`, `/auth`,
+  `/.homeport`, `/gate`, `/_blazor`, `/_framework`, `/signin`, `/signout` or `/sso` (whole first segments of the
+  decoded, lower-case path, as the server routes them, so `/API/x`, `/%61pi/x` and `/api?x` count), never stores a
+  page, and only steps into top-level page loads (never a tab's iframe) to show the offline page when the network fails. Because it only ever serves files that
+  can't change, it takes over at once (`skipWaiting`, `clients.claim`) without mixing versions.
+- `PwaTests` checks these rules in the served worker; change them together.
 
 ### Integrations
 
@@ -1178,8 +1256,14 @@ How it fits together:
 - **Scrape.** `POST /api/v2/homepage/scrape` (fetch a URL the caller names, a Later route) is a stub: 501 "Scrape is
   disabled" to everyone, body unread, nothing fetched. Fetching arbitrary URLs is a request-forgery risk and the spec
   doesn't narrow it down enough to offer it safely.
-- **Coverage.** Every Organizr homepage route in docs/spec/api/index.md is mapped except `scrape` (above) and
-  `plex/search/{query}` (not built yet).
+- **Coverage.** Every Organizr homepage route in docs/spec/api/index.md is mapped except `scrape` (above).
+  `plex/search/{query}` searches the configured Plex server (`/search?query=`, at most 50 items, shaped like
+  `plex/metadata`'s list). Beyond the Plex item it needs Organizr's media search switch and group (`mediaSearch`,
+  `mediaSearchAuth`, read from the unmapped bag over Organizr's defaults, off and 1, exactly as `/api/v2/launch` reads
+  them for the search box): `409 mediaSearch module is not enabled` when off, `401` below the group (or when the group
+  isn't a number). Then the caller needs at least one Plex block, and nothing comes from libraries excluded from now
+  playing, recently added or search (`homepage.plex` `searchExclude`). A query is 1 to 100 characters without control
+  characters, sent to Plex escaped in the query string and never logged. There's no search box on the card yet.
   `HomepageCompatRouteTests` calls the media server, PVR, download client, request, indexer and Donate routes as a guest,
   a user, an admin and the API key and checks the gate's envelopes (409 off, 401 below the item's group, 422 not set up)
   before anything reaches the app; each widget's own tests cover its answers. Routing ignores a trailing slash, so

@@ -19,8 +19,12 @@ namespace HomePort.Web.Auth;
 /// named by their OpenSSL subject hash, which both of libldap's TLS backends read (GnuTLS loads every file in it,
 /// OpenSSL looks the issuer up by that hash).
 /// </para>
+/// <para>
+/// With <paramref name="removeEarlierFolders"/> off (the admin command, which runs beside a web app that may be binding
+/// with an earlier folder right now) this instance never removes other folders; the web app removes them at its next start.
+/// </para>
 /// </summary>
-internal sealed class LdapCertificateAuthority(string certsDirectory)
+internal sealed class LdapCertificateAuthority(string certsDirectory, bool removeEarlierFolders = true)
 {
     public const string FileName = "ldap-ca.pem";
 
@@ -32,6 +36,13 @@ internal sealed class LdapCertificateAuthority(string certsDirectory)
 
     /// <summary>Where the uploaded CA lives.</summary>
     public string FilePath => Path.Combine(certsDirectory, FileName);
+
+    /// <summary>
+    /// The CA of the install whose data folder is <paramref name="dataPath"/>, as the web app and the admin command use it.
+    /// The admin command passes <paramref name="removeEarlierFolders"/> false, see the class summary.
+    /// </summary>
+    public static LdapCertificateAuthority ForDataPath(string dataPath, bool removeEarlierFolders = true) =>
+        new(Path.Combine(dataPath, "certs"), removeEarlierFolders);
 
     /// <summary>Generated per CA content; never edit it, it's rebuilt from <see cref="FilePath"/>.</summary>
     private string TrustRoot => Path.Combine(certsDirectory, "ldap-ca.d");
@@ -333,7 +344,7 @@ internal sealed class LdapCertificateAuthority(string certsDirectory)
         // Folders of earlier uploads go, but only the first time this process prepares one: until then no connection of
         // this process can be using them, while later a bind may still be reading the previous folder when a new CA is
         // uploaded. The few left behind meanwhile are removed at the next start.
-        if (_cleanedUp)
+        if (_cleanedUp || !removeEarlierFolders)
         {
             return target;
         }

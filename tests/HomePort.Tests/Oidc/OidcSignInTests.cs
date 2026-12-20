@@ -58,6 +58,9 @@ public sealed class OidcSignInTests : IDisposable
         var link = await _test.WithDbAsync(db => db.ExternalLogins.SingleAsync(Ct));
         Assert.Equal(("keycloak", FakeIdp.Issuer, "sub-alice", user.Id), (link.Provider, link.Issuer, link.Subject, link.UserId));
         Assert.True(await _test.WithDbAsync(db => db.Sessions.AnyAsync(s => s.UserId == user.Id && !s.Revoked, Ct)));
+        // The sign-in's entry names the session it started (the security alerts read its browser and network).
+        var entry = await _test.WithDbAsync(db => db.AuditLog.SingleAsync(a => a.Action == "signin.oidc" && a.UserId == user.Id, Ct));
+        Assert.True(await _test.WithDbAsync(db => db.Sessions.AnyAsync(s => s.Id == entry.SessionId && s.UserId == user.Id, Ct)));
 
         var signIn = Assert.Single(_test.SignIns);
         Assert.Equal("oidc:keycloak", signIn.Method);
@@ -457,7 +460,15 @@ public sealed class OidcSignInTests : IDisposable
         // Mode "first" took the first claim; the next sign-in with a different group updates it.
         _test.Idp.Claims["groups"] = new[] { "power@corp" };
         using var second = await _test.SignInAsync(client);
-        Assert.Equal(GroupLevels.PowerUser, (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Username == "alice", Ct))).GroupId);
+        var alice = await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Username == "alice", Ct));
+        Assert.Equal(GroupLevels.PowerUser, alice.GroupId);
+
+        // Both are in the audit log the way an admin's change would be, so the security alerts follow them in order.
+        Assert.Equal($"User {alice.Id} 'alice' created at sign-in with keycloak; in group 5",
+            (await _test.WithDbAsync(db => db.AuditLog.SingleAsync(a => a.Action == "user.create", Ct))).Detail);
+        var moved = await _test.WithDbAsync(db => db.AuditLog.SingleAsync(a => a.Action == "user.update", Ct));
+        Assert.Equal($"User {alice.Id} 'alice': group 5 to {GroupLevels.PowerUser}, from keycloak group mapping", moved.Detail);
+        Assert.Null(moved.UserId);
     }
 
     [Fact]

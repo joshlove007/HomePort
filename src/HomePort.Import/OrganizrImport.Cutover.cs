@@ -24,23 +24,47 @@ public sealed partial class OrganizrImport
         ? Loose.Bool(value) == true
         : value is OrderedDictionary<string, object?> nested ? nested.Count > 0 : !string.IsNullOrWhiteSpace(Loose.Text(value));
 
+    /// <summary>Whether <c>verifyCertificate = false</c> really skips the directory's certificate check on this platform.</summary>
+    internal static bool CertificateCheckCanBeSkipped => OperatingSystem.IsWindows();
+
     /// <summary>
-    /// LDAPS and StartTLS: Organizr never checked the directory's certificate, HomePort does, so a private CA has to be
-    /// uploaded and an IP address as server name fails the name check.
+    /// The directory's TLS as it will run: <paramref name="ldap"/> is the section after the merge, with any TLS options or
+    /// servers the import kept for a stored bind password (<see cref="KeepCredentialAddresses"/>), not Organizr's alone.
+    /// A plain bind gets the "without TLS" warning. LDAPS and StartTLS: Organizr never checked the directory's
+    /// certificate, HomePort does (unless its own <c>verifyCertificate</c> is saved as off where that's possible), so a
+    /// private CA has to be uploaded and an IP address as server name fails the name check.
     /// </summary>
     private static void WarnAboutLdapTls(Run run, JsonObject ldap)
     {
+        if (SettingsMap.Scalar(ldap["enabled"]) is not true)
+        {
+            return;
+        }
+
         // As the directory client reads it: LDAPS from the flag or the first usable host's scheme only, or StartTLS.
-        var entries = ldap["hosts"]!.AsArray().Select(h => h!.GetValue<string>()).ToList();
-        var (hosts, _, useSsl) = DirectoryIdentity.Endpoints(entries, ldap["useSsl"]!.GetValue<bool>());
-        if (!ldap["enabled"]!.GetValue<bool>() || !(useSsl || ldap["useStartTls"]!.GetValue<bool>()))
+        var entries = ldap["hosts"] is JsonArray list ? list.Select(h => SettingsMap.Scalar(h) as string ?? string.Empty).ToList() : [];
+        var (hosts, _, useSsl) = DirectoryIdentity.Endpoints(entries, SettingsMap.Scalar(ldap["useSsl"]) is true);
+        if (!useSsl && SettingsMap.Scalar(ldap["useStartTls"]) is not true)
+        {
+            if (entries.Any(h => !h.StartsWith("ldaps://", StringComparison.OrdinalIgnoreCase)))
+            {
+                run.Report.Warn("ldap: passwords go to the directory without TLS. Use ldaps:// or StartTLS.");
+            }
+
+            return;
+        }
+
+        // Only Windows can turn the certificate check off (the directory client's CanSkipCertificateCheck); OpenLDAP on
+        // Linux, the container, checks it whatever verifyCertificate says. The dry run normally runs where HomePort will.
+        if (SettingsMap.Scalar(ldap["verifyCertificate"]) is false && CertificateCheckCanBeSkipped)
         {
             return;
         }
 
         run.Report.Warn("ldap: the directory is reached over LDAPS or StartTLS. HomePort checks its certificate (Organizr didn't): it must chain to a " +
             "trusted CA and name the server. If it comes from your own CA (usual for Active Directory), upload that CA under Admin > Sign-in " +
-            "(/admin/signin, LDAP card, Upload CA certificate) before you switch, or signing in through the directory stops working.");
+            "(/admin/signin, LDAP card, Upload CA certificate) or install it with the admin command (admin set-ldap-ca) before you switch, " +
+            "or signing in through the directory stops working.");
         foreach (var host in hosts.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (IPAddress.TryParse(host.Trim('[', ']'), out _))
@@ -69,14 +93,33 @@ public sealed partial class OrganizrImport
             var key = section == MailSection
                 ? MailerPrefix + "smtpHost"
                 : Array.Find(SettingsMap.Settings, rule => rule.Section == section && rule.Property == target.Property)?.Key ?? target.Property;
-            foreach (var host in target.Address.Split(',').Select(HostOf).OfType<string>().Where(IsLoopback))
+            WarnAboutLoopback(run, $"{section}: {key}", target.Address, warned,
+                "use the app's address on your network. If a key or password is stored for it, enter it again after changing the address " +
+                "(HomePort doesn't send a stored credential to a new address).");
+        }
+    }
+
+    /// <summary>
+    /// The loopback check for a secret that holds addresses (the iCal feeds), right after the import stored it. Only the
+    /// host is ever printed: the rest of such an address can carry a private key.
+    /// </summary>
+    private void WarnAboutLoopbackSecret(Run run, SecretRule rule, string value)
+    {
+        var warned = new HashSet<(string, string)>();
+        foreach (var address in secretAddresses(rule.Name, value))
+        {
+            WarnAboutLoopback(run, $"{rule.Name}: {rule.Key}", address, warned,
+                "use the feed's address on your network, on the calendar's settings page.");
+        }
+    }
+
+    private static void WarnAboutLoopback(Run run, string what, string address, HashSet<(string, string)> warned, string advice)
+    {
+        foreach (var host in address.Split(',').Select(HostOf).OfType<string>().Where(IsLoopback))
+        {
+            if (warned.Add((what, host.ToLowerInvariant())))
             {
-                if (warned.Add((key, host.ToLowerInvariant())))
-                {
-                    run.Report.Warn($"{section}: {key} points at {host}. Inside a container this points at HomePort itself, not the app; use the " +
-                        "app's address on your network. If a key or password is stored for it, enter it again after changing the address " +
-                        "(HomePort doesn't send a stored credential to a new address).");
-                }
+                run.Report.Warn($"{what} points at {host}. Inside a container this points at HomePort itself, not the app; {advice}");
             }
         }
     }

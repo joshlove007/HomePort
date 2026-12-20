@@ -160,6 +160,7 @@ internal static class GroupsCompatEndpoints
 
             db.Groups.Remove(group);
             AdminAudit.Add(db, CompatCaller.From(http), time, "group.delete", AdminAudit.Describe("Group", group.Id, group.Name));
+            await Announcements.AnnouncementRules.ForgetGroupAsync(db, CompatCaller.From(http), time, group.Id, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);

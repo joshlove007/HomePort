@@ -38,6 +38,15 @@ public sealed partial class PlexClient(HttpClient http)
     public Task<IReadOnlyList<PlexMetadata>> GetPlaylistsAsync(string token, CancellationToken cancellationToken) =>
         GetMetadataListAsync("playlists?playlistType=video", token, cancellationToken);
 
+    /// <summary>
+    /// The library items matching <paramref name="query"/> (<c>/search?query=</c>), at most <paramref name="limit"/>. The
+    /// query only ever travels escaped in the query string.
+    /// </summary>
+    public Task<IReadOnlyList<PlexMetadata>> SearchAsync(string token, string query, int limit, CancellationToken cancellationToken) =>
+        GetMetadataListAsync(
+            string.Create(CultureInfo.InvariantCulture, $"search?query={Uri.EscapeDataString(query)}&X-Plex-Container-Start=0&X-Plex-Container-Size={limit}"),
+            token, cancellationToken);
+
     /// <summary>A playlist's first items, by the <c>key</c> Plex gave the playlist (<c>/playlists/&lt;id&gt;/items</c>).</summary>
     public Task<IReadOnlyList<PlexMetadata>> GetPlaylistItemsAsync(string token, string playlistKey, int limit, CancellationToken cancellationToken)
     {

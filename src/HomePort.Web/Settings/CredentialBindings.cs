@@ -10,6 +10,8 @@ using HomePort.Integrations.JellyStat;
 using HomePort.Integrations.RTorrent;
 using HomePort.Integrations.Pihole;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Homepage.Widgets.Calendar;
+using HomePort.Web.Plugins.HealthChecks;
 using HomePort.Web.Sso;
 
 namespace HomePort.Web.Settings;
@@ -204,9 +206,10 @@ internal static class CredentialBindings
     /// The importer's loopback check (<see cref="ServerAddresses"/>): where HomePort's server sends for
     /// <paramref name="section"/> as <paramref name="settings"/> leave it. A section with a binding answers with the
     /// target <see cref="NeedsSecretsAgain"/> compares (JellyStat's internal URL, rTorrent's override, each directory
-    /// server, the OIDC discovery URL), and nothing for JellyStat shown as an iframe, which the server never calls.
-    /// Sections without a credential name their server-side property: the mail server's host, the HealthChecks ping
-    /// URL, else <c>url</c>.
+    /// server, the OIDC discovery URL), only the list entries its client uses (<see cref="UsedEntries"/>), and nothing
+    /// for JellyStat shown as an iframe, which the server never calls. Sections without a credential name their
+    /// server-side property: the mail server's host, the HealthChecks plugin's ping URL and its running items'
+    /// addresses, else <c>url</c>.
     /// </summary>
     public static IReadOnlyList<ServerAddress> ServerAddressesForImport(string section, JsonObject settings)
     {
@@ -224,8 +227,18 @@ internal static class CredentialBindings
 
         if (All.FirstOrDefault(b => b.Section == section) is not { } binding)
         {
-            var property = section switch { "mail" => "host", "healthchecks" => "pingUrl", _ => "url" };
-            return Text(Read(property)) is { Length: > 0 } address ? [new ServerAddress(property, address)] : [];
+            var property = section switch { "mail" => "host", HealthChecksPluginSettings.Section => "pingUrl", _ => "url" };
+            List<ServerAddress> found = Text(Read(property)) is { Length: > 0 } address ? [new ServerAddress(property, address)] : [];
+            if (section == HealthChecksPluginSettings.Section)
+            {
+                // The plugin requests each item's addresses itself, the internal one and the external one, for the items it runs.
+                found.AddRange(HealthCheckItem.Parse(Text(Read("items")))
+                    .Where(item => item.Enabled)
+                    .SelectMany(item => item.Urls())
+                    .Select(url => new ServerAddress("items", url)));
+            }
+
+            return found;
         }
 
         var read = new List<string>();
@@ -241,8 +254,30 @@ internal static class CredentialBindings
 
         // The property the target came from: the one holding exactly that text, else the first one set.
         var source = read.Find(property => Text(Read(property)) == raw) ?? read.Find(property => Text(Read(property)).Trim().Length > 0) ?? binding.Url;
-        return [new ServerAddress(source, raw)];
+        return [.. UsedEntries(section, raw).Where(entry => entry.Trim().Length > 0).Select(entry => new ServerAddress(source, entry))];
     }
+
+    /// <summary>
+    /// The entries of a URL list its client actually calls: Tautulli and SABnzbd only the first, HealthChecks at most
+    /// <see cref="HealthChecksSettings.MaxInstances"/>; every other list as typed.
+    /// </summary>
+    private static IEnumerable<string> UsedEntries(string section, string raw) => section switch
+    {
+        Integrations.Tautulli.TautulliSettings.Section => [Integrations.Tautulli.TautulliSettings.First(raw)],
+        SabnzbdSettings.Section => [SabnzbdSettings.FirstEntry(raw)],
+        HealthChecksSettings.Section => HealthChecksSettings.SplitList(raw).Take(HealthChecksSettings.MaxInstances),
+        _ => [raw],
+    };
+
+    /// <summary>
+    /// The importer's loopback check for secrets that hold addresses (<see cref="SecretAddresses"/>): the iCal feeds the
+    /// calendar reads (<see cref="CalendarSettings.Feeds"/>: the non-empty entries of its first places). Empty for any
+    /// other secret.
+    /// </summary>
+    public static IReadOnlyList<string> SecretAddressesForImport(string secretName, string value) =>
+        secretName == CalendarSettings.IcalSecret
+            ? [.. new CalendarSettings().Feeds(CalendarSettings.Addresses(value)).Select(feed => feed.Url)]
+            : [];
 
     private static void Restore(JsonObject saved, JsonObject merged, string property)
     {

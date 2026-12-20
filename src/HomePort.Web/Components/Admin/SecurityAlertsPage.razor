@@ -215,7 +215,7 @@
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();
         var secrets = services.GetRequiredService<SecretStore>();
-        _settings = await SecurityAlertSettings.LoadAsync(services.GetRequiredService<SettingsStore>(), secrets, CancellationToken.None);
+        _settings = await SecurityAlertSettings.LoadAsync(services.GetRequiredService<SettingsStore>(), CancellationToken.None);
         _stored = FormSnapshot.Copy(_settings);
         _hasWebhookSecret = await secrets.ExistsAsync(SecurityAlertSettings.WebhookSecretName);
         _webhookSecret = _hasWebhookSecret ? SecretStore.Masked : string.Empty;

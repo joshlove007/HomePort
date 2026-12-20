@@ -28,6 +28,9 @@ public sealed class CalendarWidgetTests : IDisposable
     private readonly ManualTimers _timers = new() { StoppedAt = DateTimeOffset.UtcNow };
     private readonly HomePortFactory _factory;
 
+    // HomePort's clock and time zone when a test sets them (before its first request); otherwise the real ones.
+    private ManualTimers? _clock;
+
     public CalendarWidgetTests()
     {
         _factory = new HomePortFactory
@@ -45,7 +48,12 @@ public sealed class CalendarWidgetTests : IDisposable
                 // A second feed behind SickRage's gate that always throws, for the "one failing feed" test.
                 services.AddSingleton(new CalendarFeed("sickrage", "Broken feed", _ => throw new InvalidOperationException("synthetic failure")));
 
-                services.AddSingleton(new IcalFeedCache(_timers));
+                services.AddSingleton(new IcalFeedCache(_clock ?? _timers));
+                if (_clock is not null)
+                {
+                    services.AddSingleton<TimeProvider>(_clock);
+                }
+
                 services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = TimeSpan.FromMinutes(2));
             },
         };
@@ -140,14 +148,30 @@ public sealed class CalendarWidgetTests : IDisposable
         (await CompatCalls.GetAsync(power, "/api/v2/homepage/ical/calendar")).AssertError(HttpStatusCode.UnprocessableEntity, "calendariCal was not supplied");
     }
 
-    [Fact]
-    public async Task The_apps_and_feeds_are_merged_and_sorted_by_start()
+    [Theory]
+    [InlineData("23:05", "UTC")]
+    [InlineData("00:05", "UTC")]
+    [InlineData("12:00", "UTC")]
+    [InlineData("23:05", "America/Los_Angeles")]
+    [InlineData("07:55", "America/Los_Angeles")]
+    [InlineData("11:05", "Pacific/Auckland")]
+    [InlineData("23:05", "Pacific/Auckland")]
+    public async Task The_apps_and_feeds_are_merged_and_sorted_by_start(string utcTime, string zone)
     {
-        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Now, TimeZoneInfo.Local).DateTime);
-        await SetUpAppAsync(ArrApp.Sonarr, "sonarr.test", [FakeArr.Episode(1, "Synthetic Show", 1, 2, "Second", Now.AddDays(2).AddHours(1))]);
+        // A stopped clock at a set time of day (today's UTC date: sign-in wants a clock near the real one), so the
+        // order can't depend on when the test runs.
+        var now = new DateTimeOffset(DateTime.UtcNow.Date + TimeOnly.Parse(utcTime, CultureInfo.InvariantCulture).ToTimeSpan(), TimeSpan.Zero);
+        var timeZone = TimeZoneInfo.FindSystemTimeZoneById(zone);
+        _clock = new ManualTimers { StoppedAt = now, Zone = timeZone };
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, timeZone).DateTime);
+
+        // The episode airs in the evening two days on, the album the day after: day by day, whatever the time now.
+        var evening = today.AddDays(2).ToDateTime(new TimeOnly(20, 0));
+        var airs = new DateTimeOffset(evening, timeZone.GetUtcOffset(evening));
+        await SetUpAppAsync(ArrApp.Sonarr, "sonarr.test", [FakeArr.Episode(1, "Synthetic Show", 1, 2, "Second", airs)]);
         await SetUpAppAsync(ArrApp.Radarr, "radarr.test", [FakeArr.Movie(7, "Synthetic Movie", 2026, physical: today.AddDays(4))]);
         await SetUpAppAsync(ArrApp.Lidarr, "lidarr.test", [FakeArr.Album(9, "Synthetic Band", "First Album", today.AddDays(3))]);
-        _servers.Feed("cal.test/family.ics", Ics(("dentist", Now.AddDays(1), "Dentist"), ("far", Now.AddDays(60), "Too far ahead"), ("past", Now.AddDays(-2), "Yesterday-ish")));
+        _servers.Feed("cal.test/family.ics", Ics(("dentist", now.AddDays(1), "Dentist"), ("far", now.AddDays(60), "Too far ahead"), ("past", now.AddDays(-2), "Yesterday-ish")));
         await SetUpAsync(FamilyFeed, [new IcalFeedSettings { Name = "Family", Color = CalendarColors.Pink }]);
         using var user = await UserAsync();
 

@@ -41,7 +41,7 @@ public sealed class PlexSettings
 
     public int PlaylistGroupId { get; set; } = 1;
 
-    /// <summary>Kept for media search (not built yet), so saving the page doesn't lose an imported value.</summary>
+    /// <summary>Library section ids, comma separated, whose items the search route (<c>/api/v2/homepage/plex/search/{query}</c>) leaves out.</summary>
     public string SearchExclude { get; set; } = string.Empty;
 
     /// <summary>Kept as imported; HomePort always uses the recently added hub.</summary>

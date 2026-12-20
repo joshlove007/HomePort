@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization;
 using HomePort.Data;
 
 namespace HomePort.Web.SecurityAlerts;
@@ -50,42 +49,9 @@ internal sealed class SecurityAlertSettings
         _ => true,
     };
 
-    /// <summary>
-    /// The saved settings. A webhook address or ntfy topic an older version kept here in plain text moves into the
-    /// secret store first (unless one is stored there already) and is cleared from the section.
-    /// </summary>
-    public static async Task<SecurityAlertSettings> LoadAsync(SettingsStore store, SecretStore secrets, CancellationToken cancellationToken)
-    {
-        var settings = await store.GetAsync<SecurityAlertSettings>(Section, cancellationToken);
-        if (string.IsNullOrEmpty(settings.Webhook.Url) && string.IsNullOrEmpty(settings.Ntfy.Topic))
-        {
-            return settings;
-        }
-
-        if (settings.Webhook.Url is { Length: > 0 } url)
-        {
-            if (!await secrets.ExistsAsync(WebhookUrlName, cancellationToken))
-            {
-                await secrets.SetAsync(WebhookUrlName, url.Trim(), cancellationToken);
-            }
-
-            settings.Webhook.Host = SecurityAlertNetwork.HostOf(url.Trim());
-            settings.Webhook.Url = null;
-        }
-
-        if (settings.Ntfy.Topic is { Length: > 0 } topic)
-        {
-            if (!await secrets.ExistsAsync(NtfyTopicName, cancellationToken))
-            {
-                await secrets.SetAsync(NtfyTopicName, topic.Trim(), cancellationToken);
-            }
-
-            settings.Ntfy.Topic = null;
-        }
-
-        await store.SaveAsync(Section, settings, cancellationToken);
-        return settings;
-    }
+    /// <summary>The saved settings (the channel secrets are read from <see cref="SecretStore"/> separately).</summary>
+    public static Task<SecurityAlertSettings> LoadAsync(SettingsStore store, CancellationToken cancellationToken) =>
+        store.GetAsync<SecurityAlertSettings>(Section, cancellationToken);
 
     internal sealed class EmailChannel
     {
@@ -102,10 +68,6 @@ internal sealed class SecurityAlertSettings
         /// <summary>Where the stored address points, for the page and the audit log. The address itself is a secret.</summary>
         public string Host { get; set; } = string.Empty;
 
-        /// <summary>Only read, to move an address an older version saved here into the secret store.</summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public string? Url { get; set; }
-
         /// <summary>Private (LAN) addresses are refused unless this is on; loopback, link-local and metadata never work.</summary>
         public bool AllowLan { get; set; }
     }
@@ -115,10 +77,6 @@ internal sealed class SecurityAlertSettings
         public bool Enabled { get; set; }
 
         public string Server { get; set; } = "https://ntfy.sh";
-
-        /// <summary>Only read, to move a topic an older version saved here into the secret store.</summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public string? Topic { get; set; }
 
         public bool AllowLan { get; set; }
     }

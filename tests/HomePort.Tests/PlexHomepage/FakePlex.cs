@@ -143,6 +143,7 @@ internal sealed class FakePlex : HttpMessageHandler
             "/library/metadata/43" => Json(new { MediaContainer = new { size = 0 } }),
             "/library/metadata/44" => Json(new { MediaContainer = new { Metadata = new object[] { new { ratingKey = "44", type = "movie", title = "Excluded Home Video", librarySectionID = 9 } } } }),
             "/library/metadata/45" => Json(new { MediaContainer = new { Metadata = new object[] { new { ratingKey = "45", type = "movie", title = "Excluded Recent", librarySectionID = "7" } } } }),
+            "/search" => Json(new { MediaContainer = new { Metadata = Search(query["query"]) } }),
             "/photo/:/transcode" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Jpeg) },
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         });
@@ -170,6 +171,18 @@ internal sealed class FakePlex : HttpMessageHandler
             ratingKey = "401", type = "clip", title = "Live channel",
             User = new { title = "carol-viewer" }, Player = new { address = "10.4.4.4", state = "playing" },
         },
+    ];
+
+    /// <summary>Everything whose title contains the query (ignoring case), one item per library, two of them in excluded ones.</summary>
+    private static object[] Search(string? query) =>
+    [
+        .. new[]
+        {
+            new { ratingKey = "801", type = "movie", title = "Synthetic Road", librarySectionID = "1", thumb = "/library/metadata/801/thumb/1" },
+            new { ratingKey = "802", type = "show", title = "Road Stories", librarySectionID = "2", thumb = "/library/metadata/802/thumb/1" },
+            new { ratingKey = "803", type = "movie", title = "Road Home Video", librarySectionID = "9", thumb = "/library/metadata/803/thumb/1" },
+            new { ratingKey = "804", type = "movie", title = "Road Unlisted", librarySectionID = "5", thumb = "/library/metadata/804/thumb/1" },
+        }.Where(item => query is { Length: > 0 } && item.title.Contains(query, StringComparison.OrdinalIgnoreCase)),
     ];
 
     private static object[] Recent(string? type, long now) => type switch
