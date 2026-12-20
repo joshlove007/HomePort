@@ -6,6 +6,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Plugins;
 using HomePort.Web.Plugins.Chat;
+using HomePort.Web.Plugins.ShuckStop;
 using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -99,6 +100,19 @@ public sealed class PluginsPageTests : IClassFixture<HomePortFactory>
 
         Assert.Equal(PluginList.All.Count, states.Count);
         Assert.Equal(new PluginState(false, AdminStatus.Off, null, null), states["/admin/plugins/speedtest"]);
+    }
+
+    [Fact]
+    public async Task A_shuckstop_section_without_an_email_list_does_not_fail_the_list()
+    {
+        await UseRawAsync(ShuckStopSettings.Section, """{"enabled":false,"emails":null}""");
+        await using var scope = _factory.Services.CreateAsyncScope();
+
+        var states = await PluginList.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(),
+            scope.ServiceProvider.GetRequiredService<SettingsStore>(), DateTime.UtcNow, Cancel);
+
+        Assert.Equal(PluginList.All.Count, states.Count);
+        Assert.False(states["/admin/plugins/shuckstop"].Enabled);
     }
 
     [Fact]
