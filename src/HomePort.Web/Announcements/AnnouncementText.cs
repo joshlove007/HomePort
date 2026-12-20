@@ -45,6 +45,21 @@ internal static partial class AnnouncementText
         return html.ToString();
     }
 
+    /// <summary>
+    /// The same text on one line without its markup (a link keeps its label), for the banner's one-line view. Plain
+    /// text: the caller encodes it like any other.
+    /// </summary>
+    public static string ToPlain(string? text) => string.Join(' ', (text ?? string.Empty).ReplaceLineEndings("\n").Split('\n')
+        .Select(raw => raw.Trim())
+        .Where(line => line.Length > 0)
+        .Select(line => line.StartsWith("- ", StringComparison.Ordinal) || line.StartsWith("* ", StringComparison.Ordinal) ? line[2..].TrimStart() : line)
+        .Select(line => Token().Replace(line, match =>
+            match.Groups["code"].Success ? match.Groups["code"].Value
+            : match.Groups["bold"].Success ? match.Groups["bold"].Value
+            : match.Groups["em"].Success ? match.Groups["em"].Value
+            : SafeHref(match.Groups["url"].Value) is not null ? match.Groups["label"].Value
+            : match.Value)));
+
     private static void FlushParagraph(StringBuilder html, List<string> lines)
     {
         if (lines.Count == 0)
