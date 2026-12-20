@@ -3,9 +3,12 @@
 @attribute [RequireGroup(GroupLevels.Admin)]
 @attribute [AdminNav("Announcements", Icon = Icons.Material.Filled.Campaign, Group = "Portal", Order = 31)]
 @inherits AdminPage
+@implements IAsyncDisposable
 @using System.Globalization
 @using Microsoft.EntityFrameworkCore
 @using HomePort.Web.Announcements
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
 
 <PageTitle>Announcements · Admin · HomePort</PageTitle>
 
@@ -16,7 +19,8 @@
 </Actions>
 <Help>
     <p>
-        People see the announcements meant for them right under the header, most severe first. One they close stays closed
+        People see the announcements meant for them at the top of the page, above the open app: the most severe (then the
+        newest) on one line, the others behind "more". One they close stays closed
         for them (on every device) until you edit it and choose to show it again. Announcements nobody may close stay until they end.
     </p>
     <p>
@@ -45,11 +49,17 @@
                     <MudSelectItem T="AnnouncementSeverity" Value="AnnouncementSeverity.Warning">Warning (amber)</MudSelectItem>
                     <MudSelectItem T="AnnouncementSeverity" Value="AnnouncementSeverity.Critical">Critical (red)</MudSelectItem>
                 </MudSelect>
+                @{ var times = Read(form); }
+                @* Bound as the input's own text and read exactly (AnnouncementTimes), so no culture or converter can drop a time. *@
                 <div class="hp-announcement-times">
-                    <MudTextField T="DateTime?" Immediate="true" @bind-Value="form.Starts" Label="Starts" InputType="InputType.DateTimeLocal"
-                                  Format="yyyy-MM-ddTHH:mm" Culture="CultureInfo.InvariantCulture" HelperText="@($"Empty: at once. In {_formZone.Label}.")" />
-                    <MudTextField T="DateTime?" Immediate="true" @bind-Value="form.Ends" Label="Ends" InputType="InputType.DateTimeLocal"
-                                  Format="yyyy-MM-ddTHH:mm" Culture="CultureInfo.InvariantCulture" HelperText="Empty: until you delete it." />
+                    <MudTextField T="string" Immediate="true" Value="form.StartsText" ValueChanged="text => SetStarts(form, text)" Label="Starts"
+                                  InputType="InputType.DateTimeLocal" InputId="@StartsId" OnBlur="CheckUnfinishedAsync"
+                                  Error="@(times.StartsError is not null)" ErrorText="@times.StartsError"
+                                  HelperText="@(times.Starts is { } starts ? $"From {Spell(starts)}." : $"Empty: at once. In {_formZone.Label}.")" />
+                    <MudTextField T="string" Immediate="true" Value="form.EndsText" ValueChanged="text => SetEnds(form, text)" Label="Ends"
+                                  InputType="InputType.DateTimeLocal" InputId="@EndsId" OnBlur="CheckUnfinishedAsync"
+                                  Error="@(times.EndsError is not null)" ErrorText="@times.EndsError"
+                                  HelperText="@(times.Ends is { } ends ? $"Until {Spell(ends)}." : "Empty: until you delete it.")" />
                 </div>
                 <MudRadioGroup T="bool" @bind-Value="form.Everyone" Class="hp-radio-stack">
                     <MudRadio T="bool" Value="true" Color="Color.Primary">
@@ -92,7 +102,7 @@
             </MudStack>
             </MudForm>
             <MudStack Row="true" Spacing="2" Class="mt-3">
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">@(_editingId is null ? "Add announcement" : "Save announcement")</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="@(_busy || !Read(form).Ok)">@(_editingId is null ? "Add announcement" : "Save announcement")</MudButton>
                 <MudButton Variant="Variant.Text" OnClick="Close" Disabled="_busy">Cancel</MudButton>
             </MudStack>
         </MudPaper>
@@ -102,80 +112,70 @@
     {
         <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="160px" aria-label="Loading announcements" />
     }
+    else if (_list.Count == 0)
+    {
+        <EmptyState Icon="@Icons.Material.Outlined.Campaign" Text="No announcements. Add one to tell people about maintenance, a new app or anything else." />
+    }
     else
     {
-        <MudTable T="(Announcement Announcement, int Dismissed)" Items="_list" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
-            <HeaderContent>
-                <MudTh>Announcement</MudTh>
-                <MudTh>For</MudTh>
-                <MudTh>When</MudTh>
-                <MudTh>Status</MudTh>
-                <MudTh>Closed by</MudTh>
-                <MudTh><span class="hp-visually-hidden">Actions</span></MudTh>
-            </HeaderContent>
-            <RowTemplate>
-                <MudTd DataLabel="Announcement">
-                    <div class="hp-announcement-row">
-                        <span class="hp-announcement-dot" data-severity="@AnnouncementBanner.Css(context.Announcement.Severity)" aria-hidden="true"></span>
-                        <span>
-                            <span class="hp-announcement-name">@context.Announcement.Title</span>
-                            <span class="mud-text-secondary"> · @AnnouncementBanner.Word(context.Announcement.Severity)</span>
-                        </span>
+        @* Columns on a wide screen; on a phone one item per announcement: the title, then who, its state and when, in one line. *@
+        <div class="hp-list hp-announcement-list" role="list" aria-label="Announcements">
+            <div class="hp-list-columns" aria-hidden="true">
+                <span>Announcement</span>
+                <span>For</span>
+                <span>When</span>
+                <span>Status</span>
+                <span class="hp-announcement-col-closed">Closed by</span>
+                <span></span>
+            </div>
+            @foreach (var row in _list)
+            {
+                var announcement = row.Announcement;
+                <div class="hp-list-row hp-announcement-item" role="listitem">
+                    <div class="hp-list-main">
+                        <div class="hp-announcement-row">
+                            <span class="hp-announcement-dot" data-severity="@AnnouncementBanner.Css(announcement.Severity)" aria-hidden="true"></span>
+                            <span class="hp-announcement-name">@announcement.Title</span>
+                            <span class="hp-announcement-word mud-text-secondary"> · @AnnouncementBanner.Word(announcement.Severity)</span>
+                        </div>
+                        <div class="hp-list-sub hp-list-sub-mobile">@Summary(announcement)</div>
                     </div>
-                </MudTd>
-                <MudTd DataLabel="For">@Audience(context.Announcement)</MudTd>
-                <MudTd DataLabel="When">
-                    <div>
-                        @if (context.Announcement.Starts is { } starts)
-                        {
-                            <LocalTime Value="starts" Prefix="@(starts > _now ? "starts " : "started ")" />
-                        }
-                        else
-                        {
-                            <span>started when added</span>
-                        }
+                    <div class="hp-list-col" title="@Audience(announcement)">@Audience(announcement)</div>
+                    <div class="hp-list-col hp-announcement-when">
+                        <div>
+                            @if (announcement.Starts is { } starts)
+                            {
+                                <LocalTime Value="starts" Prefix="@(starts > _now ? "starts " : "started ")" />
+                            }
+                            else
+                            {
+                                <span>started when added</span>
+                            }
+                        </div>
+                        <div>
+                            @if (announcement.Ends is { } ends)
+                            {
+                                <LocalTime Value="ends" Prefix="@(ends > _now ? "ends " : "ended ")" />
+                            }
+                            else
+                            {
+                                <span>no end</span>
+                            }
+                        </div>
                     </div>
-                    <div class="mud-text-secondary">
-                        @if (context.Announcement.Ends is { } ends)
-                        {
-                            <LocalTime Value="ends" Prefix="@(ends > _now ? "ends " : "ended ")" />
-                        }
-                        else
-                        {
-                            <span>no end</span>
-                        }
+                    <div class="hp-list-col">
+                        <StatusBadge Status="@(State(announcement) == "showing" ? AdminStatus.Ok : AdminStatus.Off)" Label="@StateWord(announcement)" />
                     </div>
-                </MudTd>
-                <MudTd DataLabel="Status">
-                    @switch (State(context.Announcement))
-                    {
-                        case "showing":
-                            <StatusBadge Status="AdminStatus.Ok" Label="Showing" />
-                            break;
-                        case "scheduled":
-                            <StatusBadge Status="AdminStatus.Off" Label="Scheduled" />
-                            break;
-                        default:
-                            <StatusBadge Status="AdminStatus.Off" Label="Ended" />
-                            break;
-                    }
-                </MudTd>
-                <MudTd DataLabel="Closed by">
-                    @(context.Announcement.Dismissible ? $"{context.Dismissed} {(context.Dismissed == 1 ? "person" : "people")}" : "Can't be closed")
-                </MudTd>
-                <MudTd>
-                    <div class="hp-announcement-actions">
-                    <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-label="@($"Edit {context.Announcement.Title}")" title="Edit"
-                                   OnClick="@(() => OpenEdit(context.Announcement, context.Dismissed))" Disabled="_busy" />
-                    <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Class="hp-announcement-delete" aria-label="@($"Delete {context.Announcement.Title}")" title="Delete"
-                                   OnClick="@(() => DeleteAsync(context.Announcement))" Disabled="_busy" />
+                    <div class="hp-list-col hp-announcement-col-closed">@Closed(row.Announcement, row.Dismissed)</div>
+                    <div class="hp-list-actions">
+                        <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-label="@($"Edit {announcement.Title}")" title="Edit"
+                                       OnClick="@(() => OpenEdit(row.Announcement, row.Dismissed))" Disabled="_busy" />
+                        <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Class="hp-announcement-delete" aria-label="@($"Delete {announcement.Title}")" title="Delete"
+                                       OnClick="@(() => DeleteAsync(row.Announcement))" Disabled="_busy" />
                     </div>
-                </MudTd>
-            </RowTemplate>
-            <NoRecordsContent>
-                <EmptyState Icon="@Icons.Material.Outlined.Campaign" Text="No announcements. Add one to tell people about maintenance, a new app or anything else." />
-            </NoRecordsContent>
-        </MudTable>
+                </div>
+            }
+        </div>
     }
 </MudStack>
 </BrowserZone>
@@ -194,8 +194,13 @@
     private int _editingDismissed;
     private bool _busy;
     private DateTime _now;
+    private IJSObjectReference? _module;
 
-    /// <summary>What the editor holds: the draft with its times in the viewer's zone, and everyone or chosen groups.</summary>
+    private const string StartsId = "hp-announcement-starts";
+    private const string EndsId = "hp-announcement-ends";
+    private const string Unfinished = "Finish the date and the time, or clear the field.";
+
+    /// <summary>What the editor holds: the draft with its times as the inputs hold them (the viewer's zone), and everyone or chosen groups.</summary>
     private sealed class Form
     {
         public string Title { get; set; } = string.Empty;
@@ -204,9 +209,15 @@
 
         public AnnouncementSeverity Severity { get; set; }
 
-        public DateTime? Starts { get; set; }
+        /// <summary>The Starts input's own text, <c>2026-12-31T22:00</c>, or empty.</summary>
+        public string StartsText { get; set; } = string.Empty;
 
-        public DateTime? Ends { get; set; }
+        public string EndsText { get; set; } = string.Empty;
+
+        /// <summary>The browser says the input is only partly filled in (it then reports an empty value).</summary>
+        public bool StartsUnfinished { get; set; }
+
+        public bool EndsUnfinished { get; set; }
 
         public bool Everyone { get; set; } = true;
 
@@ -218,6 +229,73 @@
 
         public bool ShowAgain { get; set; }
     }
+
+    /// <summary>The form's times in UTC, or why one can't be used.</summary>
+    private readonly record struct Times(DateTime? Starts, DateTime? Ends, string? StartsError, string? EndsError)
+    {
+        public bool Ok => StartsError is null && EndsError is null;
+    }
+
+    private Times Read(Form form)
+    {
+        var startsError = AnnouncementTimes.TryParse(form.StartsText, _formZone.Zone, out var starts);
+        var endsError = AnnouncementTimes.TryParse(form.EndsText, _formZone.Zone, out var ends);
+        if (form.StartsUnfinished)
+        {
+            startsError = Unfinished;
+        }
+
+        if (form.EndsUnfinished)
+        {
+            endsError = Unfinished;
+        }
+        else if (endsError is null && starts is { } from && ends is { } until && until <= from)
+        {
+            endsError = "Has to be after the start.";
+        }
+
+        return new(starts, ends, startsError, endsError);
+    }
+
+    private static void SetStarts(Form form, string? text)
+    {
+        form.StartsText = text ?? string.Empty;
+        form.StartsUnfinished = false;
+    }
+
+    private static void SetEnds(Form form, string? text)
+    {
+        form.EndsText = text ?? string.Empty;
+        form.EndsUnfinished = false;
+    }
+
+    /// <summary>Asks the browser whether a time field is only partly filled in; shown as that field's error until it changes.</summary>
+    private async Task CheckUnfinishedAsync()
+    {
+        if (_form is not { } form)
+        {
+            return;
+        }
+
+        try
+        {
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import",
+                new Uri(new Uri(Navigation.BaseUri), Assets["js/announcements-admin.js"]).ToString());
+            var unfinished = await _module.InvokeAsync<string[]>("unfinished", (object)new[] { StartsId, EndsId });
+            form.StartsUnfinished = unfinished.Contains(StartsId);
+            form.EndsUnfinished = unfinished.Contains(EndsId);
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (JSException)
+        {
+        }
+    }
+
+    // "Thu 31 Dec 2026, 22:00 (Europe/London)": what the field was read as, in the zone it was typed in.
+    private string Spell(DateTime utc) =>
+        $"{TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), _formZone.Zone).ToString("ddd d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)} ({_formZone.Label})";
 
     private protected override async Task LoadAsync()
     {
@@ -255,8 +333,8 @@
             Title = announcement.Title,
             Text = announcement.Text,
             Severity = announcement.Severity,
-            Starts = ToLocal(announcement.Starts),
-            Ends = ToLocal(announcement.Ends),
+            StartsText = AnnouncementTimes.Format(announcement.Starts, _formZone.Zone),
+            EndsText = AnnouncementTimes.Format(announcement.Ends, _formZone.Zone),
             Everyone = announcement.GroupIds.Count == 0,
             GroupIds = [.. announcement.GroupIds],
             Public = announcement.Public,
@@ -289,9 +367,11 @@
             return;
         }
 
-        if (!TryUtc(form.Starts, out var starts) || !TryUtc(form.Ends, out var ends))
+        // A save never goes out with a time the admin didn't mean: an unreadable or half-typed one, or an end before the start.
+        await CheckUnfinishedAsync();
+        var times = Read(form);
+        if (!times.Ok || !ReferenceEquals(_form, form))
         {
-            Snackbar.Add("That time doesn't exist in your time zone (the clocks change then). Choose another", Severity.Error);
             return;
         }
 
@@ -300,8 +380,8 @@
             Title = form.Title ?? string.Empty,
             Text = form.Text ?? string.Empty,
             Severity = form.Severity,
-            Starts = starts,
-            Ends = ends,
+            Starts = times.Starts,
+            Ends = times.Ends,
             GroupIds = form.Everyone ? [] : [.. form.GroupIds],
             Public = form.Everyone && form.Public,
             Dismissible = form.Dismissible,
@@ -364,31 +444,51 @@
         Dismissible = form.Dismissible,
     };
 
-    private DateTime? ToLocal(DateTime? utc) =>
-        utc is { } value ? TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(value, DateTimeKind.Utc), _formZone.Zone) : null;
-
-    private bool TryUtc(DateTime? local, out DateTime? utc)
-    {
-        utc = null;
-        if (local is not { } value)
-        {
-            return true;
-        }
-
-        var unspecified = DateTime.SpecifyKind(value, DateTimeKind.Unspecified);
-        if (_formZone.Zone.IsInvalidTime(unspecified))
-        {
-            return false;
-        }
-
-        utc = TimeZoneInfo.ConvertTimeToUtc(unspecified, _formZone.Zone);
-        return true;
-    }
-
     private string State(Announcement announcement) =>
         AnnouncementRules.IsActive(announcement, _now) ? "showing"
         : announcement.Starts > _now ? "scheduled"
         : "ended";
+
+    private string StateWord(Announcement announcement) => State(announcement) switch
+    {
+        "showing" => "Showing",
+        "scheduled" => "Scheduled",
+        _ => "Ended",
+    };
+
+    private static string Closed(Announcement announcement, int dismissed) =>
+        announcement.Dismissible ? $"{dismissed} {(dismissed == 1 ? "person" : "people")}" : "Can't be closed";
+
+    // The phone's second line: "Warning · Everyone signed in · Scheduled · starts tomorrow". Info, the usual kind, goes
+    // unsaid; the other two always name themselves, so the dot's colour is never the only sign.
+    private string Summary(Announcement announcement)
+    {
+        var zone = (_zoneHost?.Zone ?? BrowserTimeZone.Utc).Zone;
+        var now = Time.GetUtcNow().UtcDateTime;
+        string Words(DateTime utc) => RelativeTime.Describe(utc, now, zone);
+        var when = State(announcement) switch
+        {
+            "scheduled" => $"starts {Words(announcement.Starts!.Value)}",
+            "ended" => announcement.Ends is { } ended ? $"ended {Words(ended)}" : null,
+            _ => announcement.Ends is { } ends ? $"ends {Words(ends)}" : "no end",
+        };
+        var severity = announcement.Severity == AnnouncementSeverity.Info ? null : AnnouncementBanner.Word(announcement.Severity);
+        return string.Join(" · ", new[] { severity, Audience(announcement), StateWord(announcement), when }.OfType<string>());
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module is not null)
+        {
+            try
+            {
+                await _module.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+        }
+    }
 
     private string Audience(Announcement announcement) =>
         announcement.GroupIds.Count == 0

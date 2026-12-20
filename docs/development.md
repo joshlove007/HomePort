@@ -1043,11 +1043,20 @@ Tables `Announcements` and `AnnouncementDismissals`.
 - An announcement has a title, short text, a severity (`Info`, `Warning`, `Critical`: the `--hp-info`, `--hp-warn` and
   `--hp-error` status colours), optional start and end (UTC; empty means at once and until deleted), its audience
   (`GroupIds`, empty for everyone signed in, else the exact groups whose members see it), `Public` and `Dismissible`.
-  `AnnouncementRules` decides who sees what (`ForCallerAsync`, most severe first) and refuses a public announcement
-  that isn't for everyone.
-- `Components/Layout/AnnouncementBanner.razor` draws them (plain HTML, `css/announcements.css`): under the header in
-  `PortalLayout` for the caller (guests get the public ones), above the sign-in card on `/signin` (public only, never
-  closable) and as the admin editor's live preview. The text is markdown-lite (`AnnouncementText`: `**bold**`,
+  `AnnouncementRules` decides who sees what (`ForCallerAsync`, most severe first, then newest) and refuses a public
+  announcement that isn't for everyone.
+- The editor binds Starts and Ends as the `datetime-local` input's own text and reads it with `AnnouncementTimes`
+  (exactly `yyyy-MM-ddTHH:mm`, optional seconds, in the viewer's zone; a time the clocks skip is refused). A half-typed
+  input reports an empty value, so before saving (and on blur) `js/announcements-admin.js` asks the browser for
+  `validity.badInput`; Save stays disabled while either field has an error, including an end not after the start.
+- `Components/Layout/AnnouncementBanner.razor` draws them (plain HTML, `css/announcements.css`). In `PortalLayout` it
+  is the "bar" at the top of the content column (`.hp-column`, beside the sidebar, before `#hp-main`) for the caller
+  (guests get the public ones): with scripts (`html.hp-scripted`) only the first shows, on one line (title, then
+  `AnnouncementText.ToPlain` of the text; the title alone up to 600px), about 58px tall, and a chip, "2 more", opens
+  the whole stack in place (`data-expanded`, `aria-expanded`). `js/announcements.js` shows the chip only when the line
+  hides something and keeps its count as banners close. Without scripts every banner shows in full. Above the sign-in
+  card on `/signin` (public only, never closable) and as the admin editor's live preview they always show in full. The
+  text is markdown-lite (`AnnouncementText`: `**bold**`,
   `*italic*`, `` `code` ``, `[label](https://…)` or `/path` links, `- ` lists, blank-line paragraphs); everything
   typed is HTML-encoded, only those tags are ever written, and links are http(s), mailto or a local path.
 - Closing one is a form post to `/announcements/{id}/dismiss` (antiforgery token, signed in) stored per user, so it

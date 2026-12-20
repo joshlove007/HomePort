@@ -19,10 +19,20 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .hp-announcement-name {
+  overflow: hidden;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-announcement-word {
+  flex-shrink: 0;
+  margin-left: -4px;
+  font-size: .8125rem;
 }
 
 /* The severity as a dot beside the title; the word follows it, so colour is never the only sign. */
@@ -42,8 +52,80 @@
   background: var(--hp-error);
 }
 
-.hp-announcement-actions {
-  display: flex;
-  justify-content: flex-end;
+/* The list (admin-lists.css): title, who, when, state, closed by, actions; on a phone the title and one line under it. */
+.hp-announcement-list {
+  --hp-list-grid: minmax(0, 1fr) 11rem 10rem 7rem 7rem 80px;
+}
+
+.hp-announcement-item {
+  padding-block: 6px;
+  cursor: default;
+}
+
+.hp-announcement-when {
+  line-height: 1.4;
+}
+
+.hp-announcement-when > div + div {
+  color: var(--mud-palette-text-secondary);
+}
+
+.hp-announcement-list .hp-list-actions {
   gap: 4px;
+}
+
+@container hp-list (max-width: 899.98px) {
+  .hp-announcement-list .hp-list-columns,
+  .hp-announcement-list .hp-list-row {
+    --hp-list-grid: minmax(0, 1fr) 10rem 9rem 7rem 80px;
+  }
+
+  .hp-announcement-col-closed {
+    display: none;
+  }
+}
+
+@container hp-list (max-width: 599.98px) {
+  .hp-announcement-list .hp-list-columns,
+  .hp-announcement-list .hp-list-row {
+    --hp-list-grid: minmax(0, 1fr) 80px;
+  }
+
+  .hp-announcement-list .hp-list-columns,
+  .hp-announcement-list .hp-list-col {
+    display: none;
+  }
+
+  .hp-announcement-list .hp-list-sub-mobile {
+    display: block;
+  }
+
+  .hp-announcement-word {
+    display: none;
+  }
+
+  .hp-announcement-list .hp-announcement-row {
+    align-items: flex-start;
+  }
+
+  .hp-announcement-list .hp-announcement-dot {
+    margin-top: 6px;
+  }
+
+  /* A real list item: the title may take two lines, and who, state and when wrap under it rather than be cut. */
+  .hp-announcement-list .hp-announcement-name {
+    display: -webkit-box;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .hp-announcement-list .hp-list-sub-mobile {
+    white-space: normal;
+  }
+
+  .hp-announcement-item {
+    min-height: 56px;
+    padding-block: 8px;
+  }
 }
