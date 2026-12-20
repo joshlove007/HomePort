@@ -87,6 +87,55 @@ public sealed class PluginsPageTests : IClassFixture<HomePortFactory>
         await _factory.UpdateAsync(async db => Assert.Equal("[1, 2, 3]", (await db.Settings.SingleAsync(row => row.Name == "shuckstop", Cancel)).Json));
     }
 
+    [Fact]
+    public async Task A_speed_test_section_that_cannot_be_read_shows_as_off_instead_of_failing_the_list()
+    {
+        await UseRawAsync("speedtest", "[1, 2, 3]");
+        await using var scope = _factory.Services.CreateAsyncScope();
+
+        var states = await PluginList.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(),
+            scope.ServiceProvider.GetRequiredService<SettingsStore>(), DateTime.UtcNow, Cancel);
+
+        Assert.Equal(PluginList.All.Count, states.Count);
+        Assert.Equal(new PluginState(false, AdminStatus.Off, null, null), states["/admin/plugins/speedtest"]);
+    }
+
+    [Fact]
+    public async Task A_switch_the_plugin_could_not_read_is_neither_saved_nor_audited()
+    {
+        // The section reads as JSON, but not as ChatSettings: the chat would stay off whatever the switch says.
+        const string Json = "{\"enabled\":false,\"groupId\":\"invalid\"}";
+        await UseRawAsync(ChatSettings.Section, Json);
+        var before = await AuditCountAsync();
+
+        var error = await SetAsync(PluginList.Find("/admin/plugins/chat")!, "Chat", true);
+
+        Assert.Equal((int)HttpStatusCode.Conflict, error?.Status);
+        Assert.Equal("The saved Chat settings can't be read, so they weren't changed.", error?.Message);
+        await _factory.UpdateAsync(async db => Assert.Equal(Json, (await db.Settings.SingleAsync(row => row.Name == ChatSettings.Section, Cancel)).Json));
+        Assert.Equal(before, await AuditCountAsync());
+    }
+
+    [Fact]
+    public void Each_plugin_names_the_settings_class_its_section_is_read_into()
+    {
+        Assert.All(PluginList.All, plugin => Assert.Equal(plugin.Section,
+            plugin.SettingsType.GetField("Section", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)?.GetRawConstantValue()));
+    }
+
+    private Task UseRawAsync(string section, string json) => _factory.UpdateAsync(async db =>
+    {
+        await db.Settings.Where(row => row.Name == section).ExecuteDeleteAsync(Cancel);
+        db.Settings.Add(new SettingsSection { Name = section, Json = json, Updated = DateTime.UtcNow });
+        await db.SaveChangesAsync(Cancel);
+    });
+
+    private async Task<int> AuditCountAsync()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<HomePortDb>().AuditLog.CountAsync(Cancel);
+    }
+
     private async Task<AdminError?> SetAsync(PluginEntry plugin, string name, bool enabled)
     {
         await using var scope = _factory.Services.CreateAsyncScope();

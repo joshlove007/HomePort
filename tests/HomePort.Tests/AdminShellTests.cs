@@ -426,6 +426,28 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Ctrl_k_reaches_each_portal_settings_card_by_its_fragment()
+    {
+        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-portal-cards-admin", GroupLevels.Admin));
+        using var coAdmin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-portal-cards-co", GroupLevels.CoAdmin));
+
+        var page = await GetHtmlAsync(admin, "/admin/portal");
+        var coAdminPalette = Regex.Match(await GetHtmlAsync(coAdmin, "/admin/portal"), "<div id=\"hp-palette\".*?</ul>", RegexOptions.Singleline).Value;
+
+        var sections = AdminNav.Items.Where(item => item.IsSection && item.Parent == "/admin/portal").ToList();
+        Assert.Equal(["Installable app", "Navigation", "Showing apps inside HomePort"], sections.Select(s => s.Title).Order());
+        Assert.All(sections, section =>
+        {
+            Assert.StartsWith("/admin/portal#", section.Href, StringComparison.Ordinal);
+            Assert.Contains($"id=\"{section.Href.Split('#')[1]}\"", page, StringComparison.Ordinal);
+        });
+        Assert.Equal(GroupLevels.Admin, sections.Single(s => s.Title == "Installable app").MaxLevel);
+        Assert.Contains("href=\"/admin/portal#navigation\"", coAdminPalette, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/portal#showing-apps\"", coAdminPalette, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/admin/portal#installable-app\"", coAdminPalette, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_gate_shows_an_empty_state_without_column_headings_until_an_app_is_added()
     {
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-gate-empty", GroupLevels.Admin));

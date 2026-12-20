@@ -2,6 +2,9 @@
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @attribute [AdminNav("Portal settings", Icon = Icons.Material.Filled.Tune, Group = "Portal", Order = 30)]
+@attribute [AdminNavSection("Navigation", NavigationHref, Icon = Icons.Material.Filled.Menu)]
+@attribute [AdminNavSection("Showing apps inside HomePort", FramingHref, Icon = Icons.Material.Filled.WebAsset)]
+@attribute [AdminNavSection("Installable app", InstallableAppHref, Icon = Icons.Material.Filled.InstallDesktop, AdminsOnly = true)]
 @inherits AdminPage
 @using HomePort.Web.Admin
 @using HomePort.Web.Pwa
@@ -20,7 +23,7 @@
         else
         {
             <MudStack Spacing="4">
-                <MudPaper Outlined="true" Class="pa-4 hp-settings-card">
+                <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="@NavigationId">
                     <div class="hp-settings-card-head">
                         <MudText Typo="Typo.h6" HtmlTag="h2">Navigation</MudText>
                     </div>
@@ -45,7 +48,7 @@
                     </MudStack>
                 </MudPaper>
 
-                <MudPaper Outlined="true" Class="pa-4 hp-settings-card">
+                <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="@FramingId">
                     <div class="hp-settings-card-head">
                         <MudText Typo="Typo.h6" HtmlTag="h2">Showing apps inside HomePort</MudText>
                     </div>
@@ -73,7 +76,7 @@
                 @if (_pwa is not null)
                 {
                     @* Admins only: the installable app (Pwa/) changes what every browser keeps. *@
-                    <MudPaper Outlined="true" Class="pa-4 hp-settings-card">
+                    <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="@InstallableAppId">
                         <div class="hp-settings-card-head">
                             <MudText Typo="Typo.h6" HtmlTag="h2">Installable app</MudText>
                             <StatusBadge Status="@(_pwaOffered ? AdminStatus.Ok : AdminStatus.Off)" Label="@(_pwaOffered ? "Offered" : "Not offered")" />
@@ -93,6 +96,15 @@
 </AdminPageShell>
 
 @code {
+    // Each card is a section Ctrl K finds by name (AdminNavSection): the page with the card's id as its fragment.
+    public const string Path = "/admin/portal";
+    internal const string NavigationId = "navigation";
+    internal const string FramingId = "showing-apps";
+    internal const string InstallableAppId = "installable-app";
+    internal const string NavigationHref = Path + "#" + NavigationId;
+    internal const string FramingHref = Path + "#" + FramingId;
+    internal const string InstallableAppHref = Path + "#" + InstallableAppId;
+
     private PortalSettings? _settings;
     private List<string> _invalidSources = [];
     private readonly FormSnapshot _saved = new();
