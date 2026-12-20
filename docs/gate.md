@@ -24,13 +24,22 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 
 ## Apps
 
+**Add app**, or an app's pencil, opens it in a panel on the right, in five sections: **Where it runs** (host, backend,
+certificate, local backend), **Who gets in** (mode, group, allow lists, LAN networks), **Path rules**, **Inside HomePort**
+(framing, redirect fix, the HomePort button) and **Advanced** (host name, cookies, enabled, maintenance). Who gets in opens
+first, with a summary at its top that is worked out again as the fields change: who gets in on the LAN and elsewhere,
+and for every path rule (`On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere: Admin → User, plus bob, signed
+in · /admin: Admins only, signed in, even on your LAN`). It asks the gate's own rules what each path needs, so it says
+what the gate does. The table shows the same summary as the tooltip of an app's Mode. Escape, Cancel or a click beside
+the panel closes it, asking first if something changed; focus goes back to the button that opened it.
+
 | Field | Meaning |
 | --- | --- |
 | Host | The public host name people open, `sonarr.example.com`. One app per host. |
 | Backend URL | Where the app really runs, `http://192.168.1.10:8989`. Loopback, link-local and `localhost` backends need **Allow a local backend**. |
 | Accept any certificate | For an https backend with a self-signed certificate (a NAS). |
-| Mode | `gate`, `lan`, `lan-only` or `paths`, below. |
-| Highest group allowed | 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, custom groups, 998 anyone signed in. A new app starts at 0 (Admins only), the safest choice; the form says who the chosen group lets in where it applies (not LAN clients the mode lets through, open or public paths, or path rules with a group of their own), so pick the group the app is meant for. Imported apps take the group their file gives. |
+| Mode | **Sign-in everywhere**, **LAN skips sign-in**, **LAN only (no sign-in, refuse others)** or **Sign-in on some paths** (`gate`, `lan`, `lan-only` and `paths` in an [import file](#importing-gate-rules)), below. |
+| Highest group allowed | 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, custom groups, 998 anyone signed in (every group but Guest, 999, which only gets in through the allow lists). A new app starts at 0 (Admins only), the safest choice; the summary under **Who gets in** says who that lets in where (LAN clients the mode lets through, open or public paths and path rules with a group of their own don't use it), so pick the group the app is meant for. Imported apps take the group their file gives. |
 | Also allow users / groups | People or groups let in even though their group is above the threshold, picked from the existing users and groups (stored by id, so a rename changes nothing). |
 | LAN networks | For `lan` and `lan-only` modes and LAN-only path rules; empty uses the gate's own LAN list (Admin > Gate). |
 | Paths that need sign-in | For `paths` mode, such as `/admin`. |
@@ -47,20 +56,20 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 
 ### Modes
 
-- **gate**: every request needs someone signed in and allowed.
-- **lan**: clients on a LAN network pass without signing in; everyone else as in `gate`. The client address is the
+- **gate** (Sign-in everywhere): every request needs someone signed in and allowed.
+- **lan** (LAN skips sign-in): clients on a LAN network pass without signing in; everyone else as in `gate`. The client address is the
   connection's, or the `X-Forwarded-For` entry a trusted proxy added. A forwarded header from anyone else is ignored,
   and a trusted proxy's own address never counts as LAN: when a trusted proxy sends no usable `X-Forwarded-For`, the
   client is unknown and has to sign in. IPv4 networks and addresses may also be written in IPv6 form
   (`::ffff:192.168.0.0/120`); they match IPv4 clients either way. `0.0.0.0/0` (or `::ffff:0.0.0.0/96`) isn't
   accepted as a LAN.
-- **lan-only**: only clients on a LAN network reach the app, without signing in; everyone else gets a plain `403`
+- **lan-only** (LAN only): only clients on a LAN network reach the app, without signing in; everyone else gets a plain `403`
   "Only on the local network" page (a bare `403` for anything but a browser asking for a page), never a sign-in
   redirect, signed in or not. For tools that should never be reachable from the internet, like FlareSolverr. The
   client address is worked out exactly as for `lan`: a forwarded header from an untrusted address is ignored, and a
   trusted proxy that names no client is refused. Off the LAN nothing of the app answers, not even the gate's own
   `/.homeport/` paths or the maintenance page. The app or the gate needs at least one LAN network.
-- **paths**: only the listed path prefixes need sign-in, by whole segments and ignoring case (`/admin` covers
+- **paths** (Sign-in on some paths): only the listed path prefixes need sign-in, by whole segments and ignoring case (`/admin` covers
   `/admin/users` and `/ADMIN`, not `/administrator`). Anything a backend might read differently than HomePort (an
   encoded slash, a backslash, `//`, a `;` parameter, `.` or `..` segments, trailing dots or spaces) counts as
   protected.
@@ -354,17 +363,22 @@ Known limits:
 ## Health, maintenance and logs
 
 - Every enabled backend is checked once a minute (an HTTP GET with a 5 second limit, four at a time). Any HTTP answer is
-  "up"; a refused connection or a timeout is "down". The status shows on Admin > Gate.
+  "up"; a refused connection or a timeout is "down". The status shows on Admin > Gate while the gate is on; while
+  **Proxy the hosts below** is off, one note above the table says the hosts aren't proxied yet (with **Turn on**) and the
+  Status column stays empty.
 - When the app can't be reached, people see a HomePort "App unavailable" page (503) instead of an error; with
   Maintenance on, the maintenance page. These pages (and the 403 page) may be framed by HomePort's own origin from
   `PublicUrl`, so they show inside iframe tabs, and by no other site.
 - The health check also notes the app's framing headers for the admin page ([Showing inside HomePort](#showing-inside-homeport)),
   sending the same `Host` live requests do (the public host name when **Send the public host name** is on).
 - Decisions are logged at Debug; denied requests, dropped HomePort cookies and unreadable framing policies are counted
-  per app per hour on the admin page. Every admin change is in the audit log: `gate.app.update` names the changed
+  per app per hour on the admin page (the dropped cookies and policies in a "Response fixes this hour" column that only
+  shows once there was one). Every admin change is in the audit log: `gate.app.update` names the changed
   fields, with `Mode (Lan -> LanOnly)`, `PathRules`, `Framing (AppDecides -> OnlyHomePort)`, `ExtraFrameAncestors`, `FixHttpRedirects`,
   `ForwardCookies (All -> OnlyNamed)` and `CookieAllowList` among them (never the origins or cookie names themselves).
-  An import adds one `gate.app.create` or `gate.app.update` per changed app and a `gate.import` summary.
+  An import adds one `gate.app.create` or `gate.app.update` per changed app and a `gate.import` summary; the audit page
+  and the Overview read that as "imported gate rules: 3 apps added, LAN networks replaced", and the Overview folds the
+  import's per-app entries into that one line.
 
 ## Who can change it
 
@@ -426,9 +440,11 @@ Instead you (or a script you trust) write the few facts the gate needs in this f
   `upsteam`), a `null` list entry, unknown users or groups, a bad prefix or network, a host listed twice, a `group` on a rule that isn't
   `sign-in`: any problem and **nothing** is imported. The preview lists every problem at once.
 - **Preview** runs the real import in a transaction and throws it away, so it shows exactly what **Apply import** will
-  do: per host `Add` (with the mode, group, rules and upstream), `Update` (with the changed fields) or `No change`,
+  do: per host `Add` (with the mode, the upstream and who gets in, worked out like the summary on the app's panel),
+  `Update` (with the changed fields and their new values, and who gets in now when one of them changes access) or
+  `No change`,
   and whether the LAN networks change. Apply is only offered for the text you previewed.
-- Paste up to 64,000 characters; upload a bigger file (at most 1 MB) instead, which stays on the server. At most 200
+- Paste up to 64,000 characters; drop or browse for a bigger file (at most 1 MB) instead, which stays on the server. At most 200
   apps. Apply reloads the gate at once and only says it worked when the import was saved **and** the gate loaded it;
   otherwise it shows what went wrong.
 

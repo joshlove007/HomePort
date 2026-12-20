@@ -17,12 +17,22 @@
         </span>
     </div>
 }
-<NavigationLock ConfirmExternalNavigation="Dirty" OnBeforeInternalNavigation="ConfirmLeaveAsync" />
+<NavigationLock ConfirmExternalNavigation="Guarded" OnBeforeInternalNavigation="ConfirmLeaveAsync" />
 
 @code {
     /// <summary>Whether the form differs from what was saved (<see cref="FormSnapshot.IsDirty"/>).</summary>
     [Parameter]
     public bool Dirty { get; set; }
+
+    /// <summary>
+    /// Other unsaved edits on the page that this bar doesn't save (an open editor panel with its own Save): leaving still
+    /// asks first, but the bar stays hidden for them.
+    /// </summary>
+    [Parameter]
+    public bool OtherUnsaved { get; set; }
+
+    /// <summary>Whether leaving the page (a link, Back, reload, closing the tab) asks first.</summary>
+    internal bool Guarded => Dirty || OtherUnsaved;
 
     /// <summary>A save is running: both buttons wait.</summary>
     [Parameter]
@@ -37,7 +47,7 @@
 
     private async Task ConfirmLeaveAsync(LocationChangingContext context)
     {
-        if (!Dirty)
+        if (!Guarded)
         {
             return;
         }

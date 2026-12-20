@@ -47,6 +47,14 @@ internal sealed class FormSnapshot
 
     private static string Serialize(object form, JsonSerializerOptions options) => JsonSerializer.Serialize(form, form.GetType(), options);
 
+    /// <summary>
+    /// One field after its page read the saved settings again because of another change (an app saved, a switch turned
+    /// on): what the person typed when they had changed it from what was saved before, else the value just read. So
+    /// unsaved edits survive a reload they had nothing to do with.
+    /// </summary>
+    public static T KeepEdited<T>(T edited, T savedBefore, T reloaded) =>
+        EqualityComparer<T>.Default.Equals(edited, savedBefore) ? reloaded : edited;
+
     // System.Text.Json writes a property as its declared type; declared as object, it writes the runtime type.
     private static void ByRuntimeType(JsonTypeInfo type)
     {

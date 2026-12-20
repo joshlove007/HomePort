@@ -1,15 +1,19 @@
-/* Announcement banners (Components/Layout/AnnouncementBanner.razor): under the portal header, above the sign-in card
-   and in the admin editor's preview. A tonal status tint with a 4px bar in the status colour (app.css "Status colours"),
-   the words in the normal text colour, so every severity reads at more than 4.5:1 in both themes. */
+/* Announcement banners (Components/Layout/AnnouncementBanner.razor): at the top of the portal's content column, above
+   the sign-in card and in the admin editor's preview. A tonal status tint with a 4px bar in the status colour (app.css
+   "Status colours"), the words in the normal text colour, so every severity reads at more than 4.5:1 in both themes. */
 .hp-announcements {
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
   gap: 8px;
-  max-height: 40vh;
-  padding: 12px 24px;
-  overflow-y: auto;
   box-sizing: border-box;
+}
+
+/* The portal's bar: in the content column only (not over the sidebar). Open, it scrolls rather than push the app away. */
+.hp-announcements-bar {
+  max-height: 50vh;
+  padding: 8px 16px;
+  overflow-y: auto;
 }
 
 .hp-announcements-signin {
@@ -64,6 +68,13 @@
 .hp-announcement-title {
   margin: 0;
   font-weight: 600;
+  text-wrap: balance;
+}
+
+/* The text on one line, for the collapsed bar only. */
+.hp-announcement-snippet {
+  display: none;
+  margin: 0;
 }
 
 .hp-announcement-text p,
@@ -123,14 +134,136 @@
   outline-offset: 2px;
 }
 
-@media (max-width: 700px) {
-  .hp-announcements:not(.hp-announcements-signin) {
+/* "2 more" / "Show less": shown by js/announcements.js when there's more to see. */
+.hp-announcement-toggle {
+  display: none;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  margin: -2px 0;
+  padding: 0 6px 0 12px;
+  border: 1px solid color-mix(in srgb, var(--hp-announcement-color) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--hp-surface) 70%, transparent);
+  color: var(--hp-text);
+  font: inherit;
+  font-size: .8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.hp-scripted .hp-announcement-toggle:not([hidden]) {
+  display: inline-flex;
+}
+
+.hp-announcement-toggle svg {
+  width: 20px;
+  height: 20px;
+}
+
+.hp-announcements-bar[data-expanded] .hp-announcement-toggle svg {
+  transform: rotate(180deg);
+}
+
+.hp-announcement-toggle:hover {
+  background: var(--hp-surface);
+}
+
+.hp-announcement-toggle:focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 2px;
+}
+
+/* Collapsed (the default once scripts run, see portal-start.js): the first announcement on one line, title then text,
+   cut with an ellipsis; the others wait behind the chip. At most about 60px tall with its padding. */
+.hp-scripted .hp-announcements-bar:not([data-expanded]) .hp-announcement:not(:first-child) {
+  display: none;
+}
+
+.hp-scripted .hp-announcements-bar:not([data-expanded]) .hp-announcement {
+  align-items: center;
+  padding: 8px 8px 8px 12px;
+}
+
+.hp-scripted .hp-announcements-bar:not([data-expanded]) .hp-announcement-body {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-right: 0;
+  overflow: hidden;
+  overflow-wrap: normal;
+}
+
+.hp-scripted .hp-announcements-bar[data-can-expand]:not([data-expanded]) .hp-announcement-body {
+  cursor: pointer;
+}
+
+.hp-scripted .hp-announcements-bar:not([data-expanded]) :is(.hp-announcement-title, .hp-announcement-snippet) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-scripted .hp-announcements-bar:not([data-expanded]) .hp-announcement-title {
+  flex: 0 1 auto;
+}
+
+.hp-scripted .hp-announcements-bar:not([data-expanded]) .hp-announcement-title:not(:last-child) {
+  max-width: 70%;
+}
+
+.hp-scripted .hp-announcements-bar:not([data-expanded]) .hp-announcement-snippet {
+  display: block;
+  flex: 1 1 0%;
+}
+
+.hp-scripted .hp-announcements-bar:not([data-expanded]) .hp-announcement-text {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .hp-announcements-bar {
     padding: 8px 12px;
+  }
+
+  /* Phones: the title alone; the text is one tap away. */
+  .hp-scripted .hp-announcements-bar:not([data-expanded]) .hp-announcement-snippet {
+    display: none;
+  }
+
+  .hp-scripted .hp-announcements-bar:not([data-expanded]) .hp-announcement-title:not(:last-child) {
+    max-width: none;
+  }
+
+  /* Open, "Show less" drops under the first announcement's text instead of squeezing its title. */
+  .hp-announcements-bar[data-expanded] .hp-announcement:first-child {
+    flex-wrap: wrap;
+  }
+
+  .hp-announcements-bar[data-expanded] .hp-announcement:first-child .hp-announcement-body {
+    flex-basis: calc(100% - 92px);
+  }
+
+  .hp-announcements-bar[data-expanded] .hp-announcement:first-child .hp-announcement-close {
+    order: 1;
+  }
+
+  .hp-announcements-bar[data-expanded] .hp-announcement-toggle {
+    order: 2;
+    margin: 0 0 0 36px;
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .hp-announcement-close {
+  .hp-announcement-close,
+  .hp-announcement-toggle {
     transition: background-color var(--hp-motion-fast, 120ms) var(--hp-ease, ease);
+  }
+
+  .hp-announcement-toggle svg {
+    transition: transform var(--hp-motion-fast, 120ms) var(--hp-ease, ease);
   }
 }

@@ -74,6 +74,7 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
     [InlineData("homepage.request.deny", "Declined a media request")]
     [InlineData("tab.archive", "Tabs: archive")]
     [InlineData("widget.made-up", "Made up")]
+    [InlineData("gate.import", "Imported gate rules")]
     public void Action_keys_read_as_phrases(string action, string phrase) => Assert.Equal(phrase, AuditText.Describe(action));
 
     [Theory]
@@ -92,6 +93,9 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
     [InlineData("signin.ok", "method=oidc:entra ip=192.0.2.7", "Microsoft · from 192.0.2.7")]
     [InlineData("signin.failed", "ip=198.51.100.9", "from 198.51.100.9")]
     [InlineData("signin.oidc", "Signed in with entra", "Microsoft")]
+    [InlineData("gate.import", "Imported gate rules: 3 added, 0 updated, 0 unchanged, LAN networks replaced", "3 apps added, LAN networks replaced")]
+    [InlineData("gate.import", "Imported gate rules: 0 added, 1 updated, 2 unchanged", "1 app updated, 2 unchanged")]
+    [InlineData("gate.import", "Imported gate rules: 0 added, 0 updated, 0 unchanged", "nothing changed")]
     [InlineData("homepage.update", "Homepage widget 'x': enabled True, group ３", "Homepage widget 'x': turned on, group ３")]
     [InlineData("homepage.update", "Homepage widget 'x': enabled True, group 99999999999", "Homepage widget 'x': turned on, group 99999999999")]
     [InlineData("tab.update", "Tab 3 'True group 4': enabled False", "Tab 'True group 4': turned off")]

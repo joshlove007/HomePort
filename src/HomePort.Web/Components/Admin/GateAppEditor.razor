@@ -1,0 +1,420 @@
+@* Admin > Gate: adding or editing one app, in a panel on the right (docs/gate.md "Apps"). The page owns the form and
+   saves it; this draws it in five sections, says who gets in as the fields change (GateSummary), and asks before
+   throwing edits away. *@
+@implements IAsyncDisposable
+@using System.Net
+@using HomePort.Web.Gate.Proxy
+@inject GateConfig Config
+@inject GateHealth Health
+@inject GateAppCookies AppCookies
+@inject IDialogService Dialogs
+@inject IJSRuntime JS
+
+<div class="hp-gate-scrim" @onclick="RequestCloseAsync"></div>
+<MudFocusTrap DefaultFocus="DefaultFocus.None">
+    <section class="hp-gate-drawer" role="dialog" aria-modal="true" aria-labelledby="gate-editor-title" @ref="_panel">
+        <header class="hp-gate-drawer-head">
+            <h2 id="gate-editor-title" class="mud-typography mud-typography-h6" tabindex="-1" @ref="_heading">@(Form.Id is null ? "Add app" : $"Edit {_title}")</h2>
+            <MudIconButton Icon="@Icons.Material.Filled.Close" aria-label="Close" OnClick="RequestCloseAsync" />
+        </header>
+        <div class="hp-gate-drawer-body">
+            <MudExpansionPanels MultiExpansion="true" Elevation="0" Outlined="false" Class="hp-gate-sections">
+                <MudExpansionPanel Expanded="_whereOpen">
+                    <TitleContent>@SectionTitle("Where it runs", WhereHint)</TitleContent>
+                    <ChildContent>
+                        <MudTextField T="string" Immediate="true" Label="Host" @bind-Value="Form.Host" HelperText="The public name people open, for example sonarr.example.com." />
+                        <MudTextField T="string" Immediate="true" Label="Backend URL" @bind-Value="Form.BackendUrl" HelperText="Where the app really runs, for example http://192.168.1.10:8989." />
+                        <MudSwitch T="bool" @bind-Value="Form.AcceptAnyCertificate" Label="Accept any certificate from an https backend" />
+                        <MudSwitch T="bool" @bind-Value="Form.AllowLocalBackend" Label="Allow a local backend (loopback or link-local)" />
+                    </ChildContent>
+                </MudExpansionPanel>
+
+                <MudExpansionPanel Expanded="true">
+                    <TitleContent>@SectionTitle("Who gets in", GateSummary.ModeLabel(Form.Mode))</TitleContent>
+                    <ChildContent>
+                        <div class="hp-gate-who">
+                            <MudText Typo="Typo.subtitle2" HtmlTag="h3">With these settings</MudText>
+                            <ul>
+                                @foreach (var line in Summary.Lines)
+                                {
+                                    <li><strong>@line.Label</strong>: @line.Text</li>
+                                }
+                            </ul>
+                        </div>
+                        <MudSelect T="GateMode" Label="Mode" @bind-Value="Form.Mode">
+                            @foreach (var mode in Modes)
+                            {
+                                <MudSelectItem Value="mode">@GateSummary.ModeLabel(mode)</MudSelectItem>
+                            }
+                        </MudSelect>
+                        @if (Form.Mode == GateMode.LanOnly)
+                        {
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">
+                                For tools that should never be reachable from the internet (FlareSolverr, for example). Clients off the LAN get a plain
+                                "Only on the local network" page (403), even when signed in.
+                            </MudText>
+                        }
+                        @if (Form.Mode == GateMode.Paths)
+                        {
+                            <MudTextField T="string" Immediate="true" Label="Paths that need sign-in" @bind-Value="Form.PathPrefixes" HelperText="For example /admin, /settings. Every other path is open." />
+                        }
+                        @if (Form.Id is null)
+                        {
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="my-2">
+                                New apps start as Admins only. Choose the highest group that should get in: for an app that was behind an
+                                nginx gate, the number its auth check asked for (<code>/api/v2/auth/4</code> is 4, User).
+                            </MudAlert>
+                        }
+                        <MudSelect T="int" Label="Highest group allowed" @bind-Value="Form.MinGroupId" HelperText="This group and every group with a lower number, once signed in.">
+                            @foreach (var (id, name) in Groups.Where(g => g.Id < GroupLevels.AnySignedIn))
+                            {
+                                <MudSelectItem Value="id">@id · @name</MudSelectItem>
+                            }
+                            <MudSelectItem Value="GroupLevels.AnySignedIn">998 · Anyone signed in</MudSelectItem>
+                        </MudSelect>
+                        <MudSelect T="int" Label="Also allow these users" MultiSelection="true" @bind-SelectedValues="Form.AllowedUserIds"
+                                   ToStringFunc="@(id => Users.GetValueOrDefault(id, string.Empty))" HelperText="Let in even if their group is above the one allowed.">
+                            @foreach (var (id, name) in Users)
+                            {
+                                <MudSelectItem Value="id">@name</MudSelectItem>
+                            }
+                        </MudSelect>
+                        <MudSelect T="int" Label="Also allow these groups" MultiSelection="true" @bind-SelectedValues="Form.AllowedGroupIds"
+                                   ToStringFunc="@(id => GateSummary.GroupLabel(id, Names))">
+                            @foreach (var (id, name) in Groups)
+                            {
+                                <MudSelectItem Value="id">@id · @name</MudSelectItem>
+                            }
+                        </MudSelect>
+                        @if (Form.NeedsLanNetworks)
+                        {
+                            <MudTextField T="string" Immediate="true" Label="LAN networks for this app" @bind-Value="Form.LanCidrs" HelperText="Empty uses the gate's LAN networks." />
+                        }
+                    </ChildContent>
+                </MudExpansionPanel>
+
+                <MudExpansionPanel Expanded="_rulesOpen">
+                    <TitleContent>@SectionTitle("Path rules", RulesHint)</TitleContent>
+                    <ChildContent>
+                        <GatePathRulesEditor Rules="Form.PathRules" Groups="Groups" LanOnlyApp="@(Form.Mode == GateMode.LanOnly)" RulesChanged="StateHasChanged" />
+                    </ChildContent>
+                </MudExpansionPanel>
+
+                <MudExpansionPanel>
+                    <TitleContent>@SectionTitle("Inside HomePort", InsideHint)</TitleContent>
+                    <ChildContent>
+                        <MudText Typo="Typo.body2" Class="mb-1" id="gate-framing-label">Showing the app in a HomePort tab</MudText>
+                        <MudRadioGroup T="GateFraming" Value="Form.Framing" ValueChanged="SetFraming" aria-labelledby="gate-framing-label">
+                            <div class="d-flex flex-column">
+                                <MudRadio T="GateFraming" Value="GateFraming.AppDecides" Color="Color.Primary">Let the app decide (default)</MudRadio>
+                                <MudRadio T="GateFraming" Value="GateFraming.AllowHomePort" Color="Color.Primary">Allow HomePort to show it</MudRadio>
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary ml-10 mb-1">For apps that refuse to be shown in other sites, such as Grafana or Home Assistant.</MudText>
+                                <MudRadio T="GateFraming" Value="GateFraming.OnlyHomePort" Color="Color.Primary">Only HomePort may show it</MudRadio>
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary ml-10 mb-1">Also stops other sites, Home Assistant dashboards included, from embedding it, unless listed below.</MudText>
+                            </div>
+                        </MudRadioGroup>
+                        @if (Form.Framing != GateFraming.AppDecides)
+                        {
+                            <MudTextField T="string" Immediate="true" Label="Other sites allowed to embed it" @bind-Value="Form.ExtraFrameAncestors"
+                                          HelperText="@AncestorsHelp" />
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2 hp-gate-warn">
+                                Anyone who can run code on HomePort's own address could then show this app in a frame and trick clicks on it,
+                                including its sign-in and admin pages. Only allow apps you'd trust HomePort with.
+                            </MudAlert>
+                        }
+                        <MudCheckBox T="bool" @bind-Value="Form.FixHttpRedirects" Color="Color.Primary" Label="Fix http:// redirects to https" />
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary ml-10 mb-1">
+                            For apps that redirect to http:// behind your https proxy (Sonarr or Radarr without TrustedNetworks): a browser
+                            blocks those inside an https frame. Only redirects to this app's own host change.
+                        </MudText>
+                        @if (Form.Id is { } editedId)
+                        {
+                            <div class="mt-2">
+                                @if (Health.Status(editedId)?.Framing is { } seen)
+                                {
+                                    <MudText Typo="Typo.body2">Last health check: @GateFramingRewrite.Describe(seen)</MudText>
+                                    @if (Form.Framing != GateFraming.AppDecides && PreviewText(seen) is { SeparatePolicy: true } added)
+                                    {
+                                        <MudText Typo="Typo.body2">With these settings the gate keeps that policy and adds a second one, <code>@added.Directive</code> (browsers enforce both, so it can only narrow who may show the app).</MudText>
+                                    }
+                                    else if (Form.Framing != GateFraming.AppDecides && PreviewText(seen) is { } preview)
+                                    {
+                                        <MudText Typo="Typo.body2">With these settings the gate sends <code>@preview.Directive</code> (other directives and X-Frame-Options unchanged).</MudText>
+                                    }
+                                    else if (Form.Framing != GateFraming.AppDecides)
+                                    {
+                                        <MudText Typo="Typo.body2">With these settings the gate leaves its start page's framing headers as they are.</MudText>
+                                    }
+                                }
+                                else
+                                {
+                                    <MudText Typo="Typo.body2" Class="mud-text-secondary">What the app sends shows here after its next health check (once a minute, while it's up).</MudText>
+                                }
+                            </div>
+                        }
+                        <GateBarOption @bind-Value="Form.InjectBar" />
+                    </ChildContent>
+                </MudExpansionPanel>
+
+                <MudExpansionPanel>
+                    <TitleContent>@SectionTitle("Advanced", AdvancedHint)</TitleContent>
+                    <ChildContent>
+                        <MudSwitch T="bool" @bind-Value="Form.PreserveHost" Label="Send the public host name to the app" />
+                        <MudSwitch T="bool" @bind-Value="Form.HostOnlyCookie" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
+                        @foreach (var formWarning in new[] { GateAdmin.PortWarning(Form.Host, Form.HostOnlyCookie), GateAdmin.CrossSiteWarning(Form.Host, Form.HostOnlyCookie, Config.PortalHost, FramedTabs) }.OfType<string>())
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2 hp-gate-warn">@formWarning</MudAlert>
+                        }
+                        <MudSwitch T="bool" @bind-Value="Form.PassPortalCookies" Label="Pass the Organizr-compatible cookie (organizr_token_...) to the app (only for apps that read it)" />
+                        <MudSelect T="GateCookieForwarding" Label="Cookies the app gets" @bind-Value="Form.ForwardCookies" Class="mt-2">
+                            <MudSelectItem Value="GateCookieForwarding.All">All the browser sends (default)</MudSelectItem>
+                            <MudSelectItem Value="GateCookieForwarding.OnlyNamed">Only the cookies named below</MudSelectItem>
+                        </MudSelect>
+                        @if (Form.ForwardCookies == GateCookieForwarding.OnlyNamed)
+                        {
+                            <MudTextField T="string" Immediate="true" Label="Cookie names the app gets" @bind-Value="Form.CookieAllowList"
+                                          HelperText="Names like SonarrAuth or connect.sid, separated by commas; a name ending in * covers every cookie starting with it. List every cookie the app itself uses, or it signs people out." />
+                            @if (Form.Id is { } cookieAppId && AppCookies.Seen(cookieAppId) is { Count: > 0 } seenCookies)
+                            {
+                                <MudText Typo="Typo.body2" Class="mt-1">Cookies this app set since HomePort started: <code>@string.Join(", ", seenCookies)</code></MudText>
+                            }
+                        }
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1 mb-2">
+                            HomePort's own sign-in cookies never reach the app. With a shared cookie domain every other parent-domain cookie
+                            does, other apps' sessions (Seerr's connect.sid) included; naming the cookies keeps those out. Safest is no shared
+                            cookie domain, with a host-only cookie for each app (see docs/gate.md).
+                        </MudText>
+                        <MudSwitch T="bool" @bind-Value="Form.Enabled" Color="Color.Primary" Label="Enabled" />
+                        <MudSwitch T="bool" @bind-Value="Form.Maintenance" Color="Color.Warning" Label="Maintenance (show a maintenance page)" />
+                        @if (Form.Maintenance)
+                        {
+                            <MudTextField T="string" Immediate="true" Label="Maintenance message" @bind-Value="Form.MaintenanceMessage" MaxLength="500" />
+                        }
+                    </ChildContent>
+                </MudExpansionPanel>
+            </MudExpansionPanels>
+        </div>
+        <footer class="hp-gate-drawer-foot">
+            <MudStack Row="true" Spacing="2">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="OnSave" Disabled="Busy">Save app</MudButton>
+                <MudButton Variant="Variant.Text" OnClick="RequestCloseAsync" Disabled="Busy">Cancel</MudButton>
+            </MudStack>
+        </footer>
+    </section>
+</MudFocusTrap>
+
+@code {
+    private static readonly GateMode[] Modes = [GateMode.Gate, GateMode.Lan, GateMode.LanOnly, GateMode.Paths];
+
+    /// <summary>The app as edited; the page saves it.</summary>
+    [Parameter, EditorRequired]
+    public GateAppForm Form { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<(int Id, string Name)> Groups { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public IReadOnlyDictionary<int, string> Users { get; set; } = new Dictionary<int, string>();
+
+    [Parameter]
+    public IReadOnlyList<Tab> FramedTabs { get; set; } = [];
+
+    /// <summary>The gate's saved LAN networks, which an app without its own uses.</summary>
+    [Parameter]
+    public IReadOnlyList<IPNetwork> GateLan { get; set; } = [];
+
+    [Parameter]
+    public bool Busy { get; set; }
+
+    [Parameter]
+    public EventCallback OnSave { get; set; }
+
+    /// <summary>Closes the panel without saving (after asking, when something was changed).</summary>
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    /// <summary>Raised when the app starts or stops differing from how it was when the panel opened.</summary>
+    [Parameter]
+    public EventCallback<bool> DirtyChanged { get; set; }
+
+    private bool _reportedDirty;
+
+    private readonly FormSnapshot _opened = new();
+    private ElementReference _heading;
+    private ElementReference _panel;
+    private IJSObjectReference? _module;
+    private IJSObjectReference? _watch;
+    private DotNetObjectReference<GateAppEditor>? _self;
+    private string _title = string.Empty;
+    private bool _asking;
+    private bool _whereOpen;
+    private bool _rulesOpen;
+
+    private GateNames Names => new(Groups, Users);
+
+    private GateSummary Summary => GateSummary.ForForm(Form, GateLan, Names);
+
+    protected override void OnInitialized()
+    {
+        _opened.Take(Form);
+        _title = Form.Host;
+        // A new app needs its host and backend first; an app's rules show when it has some.
+        (_whereOpen, _rulesOpen) = (Form.Id is null, Form.PathRules.Count > 0);
+    }
+
+    private static RenderFragment SectionTitle(string name, string hint) =>
+        @<span class="hp-gate-section-title"><span class="hp-gate-section-name">@name</span><span class="hp-gate-section-hint">@hint</span></span>;
+
+    private string RulesHint => Form.PathRules.Count == 0 ? "None" : HomePort.Web.Admin.Overview.HumanText.Count(Form.PathRules.Count, "rule");
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // The page guards leaving (UnsavedChangesBar) and needs to know when the edits here start or stop counting.
+        var dirty = _opened.IsDirty(Form);
+        if (dirty != _reportedDirty)
+        {
+            _reportedDirty = dirty;
+            await DirtyChanged.InvokeAsync(dirty);
+        }
+
+        if (!firstRender)
+        {
+            return;
+        }
+
+        await _heading.FocusAsync();
+        try
+        {
+            _self = DotNetObjectReference.Create(this);
+            _module = await JS.InvokeAsync<IJSObjectReference>("import", $"./{Assets["js/gate-editor.js"]}");
+            _watch = await _module.InvokeAsync<IJSObjectReference>("watch", _panel, _self);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // Escape then does nothing; Cancel and the close button still work.
+        }
+    }
+
+    /// <summary>gate-editor.js: Escape was pressed in the panel while no menu was open.</summary>
+    [JSInvokable]
+    public Task EscapePressed() => InvokeAsync(RequestCloseAsync);
+
+    private async Task RequestCloseAsync()
+    {
+        if (Busy || _asking)
+        {
+            return;
+        }
+
+        if (_opened.IsDirty(Form))
+        {
+            _asking = true;
+            try
+            {
+                var discard = await Dialogs.ShowMessageBoxAsync("Discard changes", $"Close without saving your changes to {(Form.Id is null ? "the new app" : _title)}?",
+                    yesText: "Discard", cancelText: "Keep editing") == true;
+                if (!discard)
+                {
+                    await _heading.FocusAsync();
+                    return;
+                }
+            }
+            finally
+            {
+                _asking = false;
+            }
+        }
+
+        await OnClose.InvokeAsync();
+    }
+
+    private string WhereHint =>
+        string.IsNullOrWhiteSpace(Form.Host) ? "Host and backend"
+        : Uri.TryCreate(Form.BackendUrl?.Trim(), UriKind.Absolute, out var backend) ? $"{Form.Host.Trim()} → {backend.Authority}"
+        : Form.Host.Trim();
+
+    private string InsideHint =>
+        (Form.Framing switch
+        {
+            GateFraming.AllowHomePort => "HomePort may show it",
+            GateFraming.OnlyHomePort => "Only HomePort may show it",
+            _ => "The app decides",
+        }) + (Form.InjectBar ? " · HomePort button" : string.Empty);
+
+    private string AdvancedHint
+    {
+        get
+        {
+            var notes = new List<string>();
+            if (!Form.Enabled)
+            {
+                notes.Add("Turned off");
+            }
+
+            if (Form.Maintenance)
+            {
+                notes.Add("Maintenance");
+            }
+
+            if (Form.HostOnlyCookie)
+            {
+                notes.Add("Host-only cookie");
+            }
+
+            if (Form.ForwardCookies == GateCookieForwarding.OnlyNamed)
+            {
+                notes.Add("Named cookies only");
+            }
+
+            return notes.Count == 0 ? "Host name, cookies, maintenance" : string.Join(" · ", notes);
+        }
+    }
+
+    private string AncestorsHelp =>
+        "Origins like https://dash.example.com, separated by commas. HomePort's own address is always allowed" +
+        (Config.HomePortFrameAncestors.Count > 0
+            ? $", and so are the sites that may show HomePort itself (HomePort__FrameAncestors: {string.Join(", ", Config.HomePortFrameAncestors)}), since a frame inside HomePort needs both."
+            : ". Sites you add to HomePort__FrameAncestors (allowed to show HomePort itself) are added here too.");
+
+    /// <summary>When the framing choice changes from "Let the app decide", Fix http:// redirects starts ticked.</summary>
+    private void SetFraming(GateFraming value)
+    {
+        if (Form.Framing == GateFraming.AppDecides && value != GateFraming.AppDecides)
+        {
+            Form.FixHttpRedirects = true;
+        }
+
+        Form.Framing = value;
+    }
+
+    private FramingPreview? PreviewText(GateFramingHeaders seen)
+    {
+        var (extra, invalid) = GateAdmin.ParseFrameAncestors(Form.ExtraFrameAncestors);
+        return Config.PortalOrigin is { } portal && invalid is null
+            ? GateFramingRewrite.Preview(seen, Form.Framing, portal, [.. extra.Concat(Config.HomePortFrameAncestors).Distinct(StringComparer.OrdinalIgnoreCase)])
+            : null;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_watch is not null)
+            {
+                await _watch.InvokeVoidAsync("stop");
+                await _watch.DisposeAsync();
+            }
+
+            if (_module is not null)
+            {
+                await _module.DisposeAsync();
+            }
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The page is gone, and the listener with it.
+        }
+
+        _self?.Dispose();
+    }
+}

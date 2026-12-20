@@ -169,9 +169,24 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
             return fold;
         }
 
+        // A gate import's line already says how many apps it added or changed; its entry for each app joins it.
+        (string? User, int Left, DateTime Time)? import = null;
+
         foreach (var entry in newestFirst.Where(entry => !QuietActions.Contains(entry.Action)))
         {
             var user = entry.Username is null ? null : AuditRedaction.Redact(entry.Username);
+            if (import is { Left: > 0 } pending && entry.Action is "gate.app.create" or "gate.app.update" &&
+                pending.User == user?.ToUpperInvariant() && pending.Time - entry.Time <= ImportGap)
+            {
+                import = pending with { Left = pending.Left - 1 };
+                continue;
+            }
+
+            if (entry.Action == "gate.import" && AuditText.ImportCounts(entry.Detail) is { } counts)
+            {
+                import = (user?.ToUpperInvariant(), counts.Added + counts.Updated, entry.Time);
+            }
+
             var detail = AuditText.Detail(entry.Action, AuditRedaction.Redact(entry.Detail), groupNames, widgetTitles);
             if (SignInActions.Contains(entry.Action))
             {
@@ -221,6 +236,9 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
 
     /// <summary>The most time between two entries of one person's run of changes on the Overview.</summary>
     internal static readonly TimeSpan BurstGap = TimeSpan.FromMinutes(10);
+
+    // An import writes its apps' entries and its own in one transaction, so they're seconds apart at most.
+    private static readonly TimeSpan ImportGap = TimeSpan.FromMinutes(1);
 
     /// <summary>
     /// One Overview line while it's being gathered: its newest entry, how many more joined it and what they touched. Things

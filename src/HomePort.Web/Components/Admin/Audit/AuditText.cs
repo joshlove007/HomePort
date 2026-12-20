@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Admin.Audit;
+using HumanText = HomePort.Web.Admin.Overview.HumanText;
 
 namespace HomePort.Web.Components.Admin.Audit;
 
@@ -138,6 +139,7 @@ internal static partial class AuditText
         ["gate.app.create"] = "Added gated app",
         ["gate.app.update"] = "Changed gated app",
         ["gate.app.delete"] = "Deleted gated app",
+        ["gate.import"] = "Imported gate rules",
         ["config.update"] = "Changed settings",
         ["config.apikey"] = "Generated a new API key",
         ["config.tls-weakened"] = "Saved weaker TLS settings",
@@ -248,6 +250,11 @@ internal static partial class AuditText
             return string.Empty;
         }
 
+        if (action == "gate.import" && ImportCounts(detail) is { } import)
+        {
+            return ImportWords(import);
+        }
+
         var visibility = VisibilityAreas.Any(area => action.StartsWith(area, StringComparison.Ordinal));
 
         // Quoted parts are names ('True story', 'Bob's group 4'), which come from people, directories and identity
@@ -281,6 +288,33 @@ internal static partial class AuditText
 
     private static int? Level(string digits) =>
         int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var level) ? level : null;
+
+    /// <summary>What a <c>gate.import</c> entry counts (GateImport writes "Imported gate rules: 3 added, 0 updated, 1 unchanged, LAN networks replaced").</summary>
+    internal static (int Added, int Updated, int Unchanged, bool LanReplaced)? ImportCounts(string? detail) =>
+        detail is not null && GateImportDetail().Match(detail) is { Success: true } match &&
+        Level(match.Groups[1].Value) is { } added && Level(match.Groups[2].Value) is { } updated && Level(match.Groups[3].Value) is { } unchanged
+            ? (added, updated, unchanged, match.Groups[4].Success)
+            : null;
+
+    // "3 apps added, LAN networks replaced", "1 app updated, 2 unchanged", "nothing changed".
+    private static string ImportWords((int Added, int Updated, int Unchanged, bool LanReplaced) import)
+    {
+        var parts = new List<string>();
+        foreach (var (count, verb) in new[] { (import.Added, "added"), (import.Updated, "updated"), (import.Unchanged, "unchanged") })
+        {
+            if (count > 0)
+            {
+                parts.Add(parts.Count == 0 ? $"{HumanText.Count(count, "app")} {verb}" : $"{count.ToString(CultureInfo.InvariantCulture)} {verb}");
+            }
+        }
+
+        if (import.LanReplaced)
+        {
+            parts.Add("LAN networks replaced");
+        }
+
+        return parts.Count == 0 ? "nothing changed" : string.Join(", ", parts);
+    }
 
     private static string ShortGroupName(int id, IReadOnlyDictionary<int, string> groupNames) =>
         groupNames.TryGetValue(id, out var name) ? name : "a group that no longer exists";
@@ -361,4 +395,7 @@ internal static partial class AuditText
 
     [GeneratedRegex(@"\bmethod=(\S+) ip=(\S+)")]
     private static partial Regex MethodAndAddress();
+
+    [GeneratedRegex(@"^Imported gate rules: ([0-9]+) added, ([0-9]+) updated, ([0-9]+) unchanged(, LAN networks replaced)?$")]
+    private static partial Regex GateImportDetail();
 }

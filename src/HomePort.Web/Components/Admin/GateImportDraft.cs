@@ -18,8 +18,6 @@ internal sealed class GateImportDraft
 
     public string? FileName { get; private set; }
 
-    public string? FileSize { get; private set; }
-
     public GateImportPlan? Plan { get; private set; }
 
     public bool Busy { get; private set; }
@@ -41,7 +39,7 @@ internal sealed class GateImportDraft
 
     public void ClearFile()
     {
-        (FileText, FileName, FileSize) = (null, null, null);
+        (FileText, FileName) = (null, null);
         Invalidate();
     }
 
@@ -49,16 +47,25 @@ internal sealed class GateImportDraft
     public void StartUpload()
     {
         Busy = true;
-        (FileText, FileName, FileSize) = (null, null, null);
+        (FileText, FileName) = (null, null);
         Plan = null;
         _previewed = null;
         Applied = false;
     }
 
-    public void FinishUpload(string name, long size, string text)
+    /// <summary>
+    /// A file was picked and refused before it was read (too big): the file held before and its preview go as well, so
+    /// Apply can't send what the person no longer sees as chosen.
+    /// </summary>
+    public void Reject()
+    {
+        StartUpload();
+        Done();
+    }
+
+    public void FinishUpload(string name, string text)
     {
         (FileText, FileName) = (text, name);
-        FileSize = size < 1024 ? $"{size} bytes" : $"{size / 1024.0:0.#} KB";
         Invalidate();
     }
 

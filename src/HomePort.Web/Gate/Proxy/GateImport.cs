@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Admin.Overview;
 using HomePort.Web.Auth;
 using HomePort.Web.Hosting;
 using Microsoft.EntityFrameworkCore;
@@ -135,6 +136,9 @@ internal static class GateImport
 
         var users = await db.Users.AsNoTracking().Select(u => new { u.Id, u.Username }).ToListAsync();
         var groups = await db.Groups.AsNoTracking().Select(g => new { g.Id, g.Name }).ToListAsync();
+        var gateNames = new GateNames([.. groups.OrderBy(g => g.Id).Select(g => (g.Id, g.Name))], users.ToDictionary(u => u.Id, u => u.Username));
+        // The LAN networks the gate will use (the file's, when it gives them), for what the preview says about LAN clients.
+        var gateLan = GateRules.ParseNetworks((await settings.GetAsync<GateSettings>(GateSettings.Section)).LanNetworks?.OfType<string>() ?? []).Networks;
         var userIds = users.Select(u => u.Id).ToHashSet();
         var groupIds = groups.Select(g => g.Id).ToHashSet();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -282,8 +286,8 @@ internal static class GateImport
             await db.SaveChangesAsync();
             AdminAudit.Add(db, caller, time, changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
             changes.Add(changed is null
-                ? new GateImportChange(host, "Add", Summary(app))
-                : new GateImportChange(host, "Update", string.Join(", ", changed)));
+                ? new GateImportChange(host, "Add", Summary(app, gateNames, gateLan))
+                : new GateImportChange(host, "Update", Changes(changed, app, gateNames, gateLan)));
         }
 
         if (errors.Count > 0)
@@ -442,10 +446,51 @@ internal static class GateImport
         _ => null,
     };
 
-    private static string Summary(GatedApp app) => string.Create(CultureInfo.InvariantCulture,
-        $"{ModeName(app.Mode)}, group {app.MinGroupId}{(app.PathRules.Count > 0 ? $", {app.PathRules.Count} path rule(s)" : string.Empty)}, upstream {app.BackendUrl}");
+    /// <summary>
+    /// A new app in words: its mode, upstream and who gets in, as the gate will decide it (GateSummary): "LAN only (no
+    /// sign-in, refuse others) · http://192.168.0.20:8191/ · On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere:
+    /// refused, even signed in". The app's group only shows where the gate asks for it.
+    /// </summary>
+    private static string Summary(GatedApp app, GateNames names, IReadOnlyList<System.Net.IPNetwork> gateLan) =>
+        $"{GateSummary.ModeLabel(app.Mode)} · {app.BackendUrl} · {GateSummary.For(app, gateLan, names).Text}";
 
-    /// <summary>The mode as the admin page and the import file write it.</summary>
+    // The fields that change who gets in; an update that touches any of them says who gets in now.
+    private static readonly HashSet<string> AccessFields =
+    [
+        nameof(GatedApp.Mode), nameof(GatedApp.MinGroupId), nameof(GatedApp.AllowedUserIds), nameof(GatedApp.AllowedGroupIds),
+        nameof(GatedApp.LanCidrs), nameof(GatedApp.PathPrefixes), nameof(GatedApp.PathRules),
+    ];
+
+    /// <summary>
+    /// What an update changes, in words with the new values: "upstream: http://…, mode: LAN skips sign-in, who gets in now:
+    /// On your LAN (…): anyone, no sign-in · Elsewhere: Admin → User, signed in".
+    /// </summary>
+    private static string Changes(List<string> changed, GatedApp app, GateNames names, IReadOnlyList<System.Net.IPNetwork> gateLan)
+    {
+        var fields = changed.Select(field => field.Split(' ')[0]).ToList();
+        var words = fields.Select(field => field switch
+        {
+            nameof(GatedApp.Mode) => $"mode: {GateSummary.ModeLabel(app.Mode)}",
+            // The group and allow lists only matter where the gate asks for a sign-in: the summary below says where.
+            nameof(GatedApp.MinGroupId) or nameof(GatedApp.AllowedUserIds) or nameof(GatedApp.AllowedGroupIds) => null,
+            nameof(GatedApp.BackendUrl) => $"upstream: {app.BackendUrl}",
+            nameof(GatedApp.LanCidrs) => $"LAN networks: {(app.LanCidrs.Count == 0 ? "the gate's" : string.Join(", ", app.LanCidrs))}",
+            nameof(GatedApp.PathPrefixes) => $"sign-in paths: {(app.PathPrefixes.Count == 0 ? "none" : string.Join(", ", app.PathPrefixes))}",
+            nameof(GatedApp.PathRules) => app.PathRules.Count == 0 ? "no path rules" : HumanText.Count(app.PathRules.Count, "path rule"),
+            nameof(GatedApp.PreserveHost) => app.PreserveHost ? "sends the public host name" : "sends the backend's host name",
+            nameof(GatedApp.AcceptAnyCertificate) => app.AcceptAnyCertificate ? "accepts any certificate" : "checks the certificate",
+            nameof(GatedApp.AllowLocalBackend) => app.AllowLocalBackend ? "local backend allowed" : "no local backend",
+            nameof(GatedApp.Enabled) => app.Enabled ? "turned on" : "turned off",
+            var other => other,
+        }).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+        if (fields.Any(AccessFields.Contains))
+        {
+            words.Add($"who gets in now: {GateSummary.For(app, gateLan, names).Text}");
+        }
+
+        return string.Join(", ", words);
+    }
+    /// <summary>The mode as the import file writes it.</summary>
     public static string ModeName(GateMode mode) => mode == GateMode.LanOnly ? "lan-only" : mode.ToString().ToLowerInvariant();
 
     private static (GateImportPlan, AdminError?) Failed(List<GateImportChange> changes, string? lanChange, List<string> errors) =>

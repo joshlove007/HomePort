@@ -1,10 +1,9 @@
 @* Admin > Gate > app: path rules (Gate/Proxy/GateAccess.cs, docs/gate.md "Path rules"). Edits the form's list in place. *@
 @using HomePort.Web.Gate.Proxy
 
-<MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mt-4" id="gate-path-rules-label">Path rules</MudText>
 <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">
     Give part of the app its own rule, for example sign-in for /admin even on the LAN, or a public /api. The longest
-    matching path wins; anything else follows the mode above. Paths match exactly, by whole parts (/admin covers
+    matching path wins; anything else follows the mode. Paths match exactly, by whole parts (/admin covers
     /admin/users, not /administrator); a request that differs only in case, or that a backend could read another way,
     gets the stricter rule.
     @if (LanOnlyApp)
@@ -24,35 +23,35 @@
     <MudText Typo="Typo.body2" Class="mb-2">No path rules: the mode decides for every path.</MudText>
 }
 
-<div role="list" aria-labelledby="gate-path-rules-label">
+<div role="list" aria-label="Path rules">
     @foreach (var (rule, index) in Rules.Select((rule, index) => (rule, index)))
     {
         <div role="listitem" class="hp-gate-rule">
-            <MudTextField T="string" Immediate="true" Label="Path" @bind-Value="rule.Prefix" Placeholder="/admin"
+            <div class="hp-gate-rule-path"><MudTextField T="string" Immediate="true" Label="Path" Value="rule.Prefix" ValueChanged="prefix => SetPrefixAsync(rule, prefix)" Placeholder="/admin"
                           Error="@(GatePathRules.PrefixError(rule.Prefix) is not null && rule.Prefix.Length > 0)"
-                          ErrorText="@(GatePathRules.PrefixError(rule.Prefix) ?? string.Empty)" />
-            <MudSelect T="GatePathAccess" Label="Who may open it" Value="rule.Access" ValueChanged="access => SetAccessAsync(rule, access)">
+                          ErrorText="@(GatePathRules.PrefixError(rule.Prefix) ?? string.Empty)" /></div>
+            <div class="hp-gate-rule-access"><MudSelect T="GatePathAccess" Label="Who may open it" Value="rule.Access" ValueChanged="access => SetAccessAsync(rule, access)">
                 <MudSelectItem Value="GatePathAccess.SignIn">Sign-in, even on the LAN</MudSelectItem>
                 <MudSelectItem Value="GatePathAccess.Public">Public, no sign-in</MudSelectItem>
                 <MudSelectItem Value="GatePathAccess.LanOnly">LAN only</MudSelectItem>
                 <MudSelectItem Value="GatePathAccess.App">Same as the app</MudSelectItem>
-            </MudSelect>
+            </MudSelect></div>
             @if (rule.Access == GatePathAccess.SignIn)
             {
-                <MudSelect T="int?" Label="Highest group allowed" @bind-Value="rule.MinGroupId" ToStringFunc="GroupText">
+                <div class="hp-gate-rule-group"><MudSelect T="int?" Label="Highest group allowed" Value="rule.MinGroupId" ValueChanged="group => SetGroupAsync(rule, group)" ToStringFunc="GroupText">
                     <MudSelectItem T="int?" Value="null">The app's groups</MudSelectItem>
                     @foreach (var (id, name) in Groups.Where(g => g.Id < GroupLevels.AnySignedIn))
                     {
                         <MudSelectItem T="int?" Value="id">@id · @name</MudSelectItem>
                     }
                     <MudSelectItem T="int?" Value="GroupLevels.AnySignedIn">998 · Anyone signed in</MudSelectItem>
-                </MudSelect>
+                </MudSelect></div>
             }
             else
             {
-                <span></span>
+                <span class="hp-gate-rule-group"></span>
             }
-            <MudIconButton Icon="@Icons.Material.Outlined.Delete" Class="hp-danger-icon" aria-label="@($"Remove the rule for {(string.IsNullOrWhiteSpace(rule.Prefix) ? "this path" : rule.Prefix)}")"
+            <MudIconButton Class="hp-gate-rule-remove hp-danger-icon" Icon="@Icons.Material.Outlined.Delete" aria-label="@($"Remove the rule for {(string.IsNullOrWhiteSpace(rule.Prefix) ? "this path" : rule.Prefix)}")"
                            OnClick="() => RemoveAsync(index)" />
         </div>
     }
@@ -74,8 +73,8 @@
     public bool LanOnlyApp { get; set; }
 
     /// <summary>
-    /// Raised after a rule is added, removed or changes what it needs, so the form around it shows what that needs (the
-    /// app's LAN networks for a LAN-only rule).
+    /// Raised after any change to the rules, so the form around them shows what that means (who gets in, and the app's
+    /// LAN networks for a LAN-only rule).
     /// </summary>
     [Parameter]
     public EventCallback RulesChanged { get; set; }
@@ -92,9 +91,21 @@
         return RulesChanged.InvokeAsync();
     }
 
+    private Task SetPrefixAsync(GatePathRule rule, string? prefix)
+    {
+        rule.Prefix = prefix ?? string.Empty;
+        return RulesChanged.InvokeAsync();
+    }
+
     private Task SetAccessAsync(GatePathRule rule, GatePathAccess access)
     {
         rule.Access = access;
+        return RulesChanged.InvokeAsync();
+    }
+
+    private Task SetGroupAsync(GatePathRule rule, int? group)
+    {
+        rule.MinGroupId = group;
         return RulesChanged.InvokeAsync();
     }
 
