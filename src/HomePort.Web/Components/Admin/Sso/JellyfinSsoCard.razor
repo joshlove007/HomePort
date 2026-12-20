@@ -55,7 +55,7 @@
                     <MudSwitch @bind-Value="_settings.DisableCertCheck" Color="Color.Warning" Class="mt-2" Label="Accept any TLS certificate from the API URL" />
                     <MudSwitch @bind-Value="_settings.UseCustomCertificate" Color="Color.Primary" Class="mt-2" Label="Check the API URL's certificate against the CA uploaded in the homepage settings" />
                     <MudNumericField T="int" Immediate="true" @bind-Value="_settings.CookieMinutes" Label="Shared cookie lifetime (minutes)" Min="0" Max="JellyfinSsoSettings.MaxCookieMinutes" Class="mt-4"
-                                     HelperText="When Jellyfin isn't behind the gate, jellyfin_credentials sits on the parent domain where every app's scripts can read it. A lifetime here (0: as long as the HomePort session) shortens that; Jellyfin then signs out when it ends, until the next HomePort sign-in." />
+                                     HelperText="When Jellyfin isn't behind the gate, jellyfin_credentials sits on the parent domain where every app's scripts can read it. A lifetime here (0: as long as the HomePort session) limits how long it stays there. It isn't a Jellyfin session timeout: an open Jellyfin tab stays signed in, and the handed-over session is cleared at the next Jellyfin page load after the cookie expires." />
                     <MudTextField Immediate="true" @bind-Value="_settings.PluginRepository" Label="Plugin repository" Class="mt-4"
                                   HelperText="The manifest the plugin install adds to Jellyfin. Jellyfin runs code from it, so only use one you trust." />
                 </MudForm>

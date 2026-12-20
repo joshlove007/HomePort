@@ -226,13 +226,14 @@ In order of how much they help:
    trust less) never see the token. Moving apps under their own parent (`homepage.apps.example.com`,
    `jellyfin.apps.example.com`, cookie domain `.apps.example.com`) is the way to do that, at the cost of new host
    names, certificates and redirect URIs.
-3. **Shorten its life.** *Shared cookie lifetime* on *Admin > App sign-on* (`/admin/sso/apps`, Jellyfin; `cookieMinutes` in
+3. **Shorten its exposure.** *Shared cookie lifetime* on *Admin > App sign-on* (`/admin/sso/apps`, Jellyfin; `cookieMinutes` in
    `sso.jellyfin`, 0 to 43,200 minutes; 0 keeps it as long as the HomePort session). The cookie then expires after
-   that many minutes; the plugin drops the Jellyfin session it handed over when the cookie is gone, so people are
-   signed out of Jellyfin then and signed back in at their next HomePort sign-in. It shortens the time a token sits
-   where other apps' scripts can read it, not the token's own life: a token read meanwhile keeps working until
-   Jellyfin ends that session (sign the device `HomePort_...` out on Jellyfin's *Dashboard > Devices*). The gate's
-   host-only hand-off ignores this setting.
+   that many minutes, which limits how long the token sits on the parent domain where other apps' scripts can read
+   it. It is not a Jellyfin session timeout: the plugin only looks at the cookie when a Jellyfin page loads, so a
+   Jellyfin tab that stays open stays signed in, and the session it handed over is cleaned up from the browser at the
+   next Jellyfin page load after the cookie is gone (people get it back at their next HomePort sign-in). Nor does it
+   limit the token's own life: a token read meanwhile keeps working until Jellyfin ends that session (sign the device
+   `HomePort_...` out on Jellyfin's *Dashboard > Devices*). The gate's host-only hand-off ignores this setting.
 
 Seerr's `connect.sid` is HttpOnly, so scripts can't read it; any app server under the domain still receives it (see
 [which cookies an app sees](gate.md#headers-and-cookies)).

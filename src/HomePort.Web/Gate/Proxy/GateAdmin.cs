@@ -65,23 +65,31 @@ internal static class GateAdmin
 
     /// <summary>
     /// Who <paramref name="minGroupId"/> lets in, in words, for the form: the group and every group with a lower number
-    /// (<paramref name="groups"/> gives their names), or anyone signed in.
+    /// (<paramref name="groups"/> gives their names), or anyone signed in. Only where the app's group decides
+    /// (<see cref="GateAccess"/>): LAN clients the mode lets in, paths <c>paths</c> mode leaves open, public and LAN-only
+    /// path rules and rules with a group of their own don't use it, and a <c>lan-only</c> app never does.
     /// </summary>
     public static string WhoGetsIn(int minGroupId, IReadOnlyList<(int Id, string Name)> groups)
     {
+        string who;
         if (minGroupId == GroupLevels.AnySignedIn)
         {
-            return "Anyone signed in can open it, whatever their group.";
+            who = "anyone signed in can open it, whatever their group";
         }
-
-        if (minGroupId == GroupLevels.Admin)
+        else if (minGroupId == GroupLevels.Admin)
         {
-            return "Only Admins can open it, plus the users and groups allowed below. Choose a higher group to let more people in.";
+            who = "only Admins can open it, plus the users and groups allowed below";
+        }
+        else
+        {
+            var names = groups.Where(g => g.Id <= minGroupId).OrderBy(g => g.Id).Select(g => g.Name).ToList();
+            var groupNames = names.Count > 0 ? string.Join(", ", names) : $"groups 0 to {minGroupId}";
+            who = $"{groupNames} can open it (group {minGroupId} and every group with a lower number), plus the users and groups allowed below";
         }
 
-        var names = groups.Where(g => g.Id <= minGroupId).OrderBy(g => g.Id).Select(g => g.Name).ToList();
-        var who = names.Count > 0 ? string.Join(", ", names) : $"Groups 0 to {minGroupId}";
-        return $"{who} can open it (group {minGroupId} and every group with a lower number), plus the users and groups allowed below.";
+        return $"Where the app's group applies, {who}. It doesn't cover LAN clients the mode lets in without signing in, " +
+               "paths left open or marked public or LAN only, or path rules with a group of their own." +
+               (minGroupId == GroupLevels.Admin ? " Choose a higher group to let more people in." : string.Empty);
     }
 
     public static async Task<AdminError?> SaveSettingsAsync(HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, bool proxyEnabled, string? lanText)

@@ -44,8 +44,9 @@ internal sealed class JellyfinSsoSettings
     /// <summary>
     /// HomePort's own: how long the script-readable <c>jellyfin_credentials</c> cookie on the parent domain may live, in
     /// minutes; 0 means as long as the HomePort session. Every sibling app's scripts can read that cookie, so a short
-    /// lifetime shortens the time a Jellyfin token sits there. The plugin drops the session it handed over once the cookie
-    /// is gone, so it's also how long people stay signed in to Jellyfin that way. The gate's host-only hand-off ignores it.
+    /// lifetime limits how long a Jellyfin token is exposed there. It isn't a Jellyfin session timeout: the plugin only
+    /// checks the cookie when a Jellyfin page loads, so an open Jellyfin tab stays signed in, and the session it handed
+    /// over is cleaned up at the next page load after the cookie is gone. The gate's host-only hand-off ignores it.
     /// </summary>
     public int CookieMinutes { get; set; }
 

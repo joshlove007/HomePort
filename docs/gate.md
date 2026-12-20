@@ -30,7 +30,7 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 | Backend URL | Where the app really runs, `http://192.168.1.10:8989`. Loopback, link-local and `localhost` backends need **Allow a local backend**. |
 | Accept any certificate | For an https backend with a self-signed certificate (a NAS). |
 | Mode | `gate`, `lan`, `lan-only` or `paths`, below. |
-| Highest group allowed | 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, custom groups, 998 anyone signed in. A new app starts at 0 (Admins only), the safest choice; the form says who the chosen group lets in, so pick the group the app is meant for. Imported apps take the group their file gives. |
+| Highest group allowed | 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, custom groups, 998 anyone signed in. A new app starts at 0 (Admins only), the safest choice; the form says who the chosen group lets in where it applies (not LAN clients the mode lets through, open or public paths, or path rules with a group of their own), so pick the group the app is meant for. Imported apps take the group their file gives. |
 | Also allow users / groups | People or groups let in even though their group is above the threshold, picked from the existing users and groups (stored by id, so a rename changes nothing). |
 | LAN networks | For `lan` and `lan-only` modes and LAN-only path rules; empty uses the gate's own LAN list (Admin > Gate). |
 | Paths that need sign-in | For `paths` mode, such as `/admin`. |
