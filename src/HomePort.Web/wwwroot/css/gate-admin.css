@@ -1,0 +1,232 @@
+/* Admin > Gate (Components/Admin/GatePage.razor, GateAppEditor.razor, GateImportPanel.razor, GatePathRulesEditor.razor). */
+
+/* MudBlazor's warning text is too light on its tint in light mode; the shared status tokens pass AA in both themes. */
+.hp-gate-warn.mud-alert {
+  color: var(--hp-warn);
+  background-color: var(--hp-warn-bg);
+}
+
+.hp-gate-warn .mud-alert-icon {
+  color: var(--hp-warn);
+}
+
+.hp-gate-off .mud-alert-message {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+/* The text button's own padding would push it off the line the note's text starts on. */
+.hp-gate-off .mud-button-root {
+  margin-inline-start: -8px;
+}
+
+.hp-gate-empty {
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 12px;
+  background: var(--mud-palette-surface);
+}
+
+.hp-gate-nowrap {
+  white-space: nowrap;
+}
+
+.hp-gate-tip {
+  max-width: 360px;
+  text-align: left;
+}
+
+.hp-gate-tip > div + div {
+  margin-top: 2px;
+}
+
+.hp-gate-import-text .mud-input > textarea.mud-input-root {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.8125rem;
+}
+
+/* The app editor: a panel on the right, under the shared header, over a dimmed page. */
+.hp-gate-scrim {
+  position: fixed;
+  inset: var(--hp-header-height, 64px) 0 0 0;
+  z-index: calc(var(--mud-zindex-appbar, 1300) - 2);
+  background: rgb(15 23 42 / .45);
+}
+
+.hp-gate-drawer {
+  position: fixed;
+  top: var(--hp-header-height, 64px);
+  right: 0;
+  bottom: 0;
+  z-index: calc(var(--mud-zindex-appbar, 1300) - 1);
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100vw);
+  border-left: 1px solid var(--mud-palette-lines-default);
+  background: var(--mud-palette-surface);
+  box-shadow: -8px 0 24px rgb(15 23 42 / .18);
+  animation: hp-gate-drawer-in 200ms cubic-bezier(.2, 0, 0, 1);
+}
+
+.hp-gate-drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px 12px 24px;
+  border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+.hp-gate-drawer-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  border-radius: 4px;
+}
+
+/* Focus lands on the title when the panel opens, so screen readers start there; it isn't a control, so no ring. */
+.hp-gate-drawer-head h2:focus,
+.hp-gate-drawer-head h2:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.hp-gate-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 8px 16px;
+}
+
+.hp-gate-drawer-foot {
+  padding: 12px 24px;
+  border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+.hp-gate-sections .mud-expand-panel {
+  margin: 0;
+  border-bottom: 1px solid var(--mud-palette-lines-default);
+  border-radius: 0;
+  background: transparent;
+}
+
+.hp-gate-sections .mud-expand-panel:last-child {
+  border-bottom: 0;
+}
+
+.hp-gate-section-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+/* Fields in a section, one under the other, with room between them. */
+.hp-gate-drawer .mud-expand-panel-content > .mud-input-control,
+.hp-gate-drawer .mud-expand-panel-content > .mud-select,
+.hp-gate-drawer .mud-expand-panel-content > .mud-alert {
+  margin-top: 12px;
+}
+
+.hp-gate-section-name {
+  font-weight: 600;
+}
+
+.hp-gate-section-hint {
+  overflow: hidden;
+  color: var(--mud-palette-text-secondary);
+  font-size: 0.8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Who gets in, worked out from the settings as they are now. */
+.hp-gate-who {
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--hp-info) 25%, transparent);
+  border-radius: 12px;
+  background: var(--hp-info-bg);
+}
+
+.hp-gate-who h3 {
+  margin: 0 0 4px;
+}
+
+.hp-gate-who ul {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.hp-gate-who li + li {
+  margin-top: 2px;
+}
+
+/* A path rule: the path and who may open it side by side, a rule's own group under that, remove on the right. */
+.hp-gate-rule {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-areas: "path access remove" ". group .";
+  gap: 4px 12px;
+  align-items: start;
+  margin-bottom: 8px;
+}
+
+.hp-gate-rule-path {
+  grid-area: path;
+}
+
+.hp-gate-rule-access {
+  grid-area: access;
+}
+
+.hp-gate-rule-group {
+  grid-area: group;
+}
+
+.hp-gate-rule-group:empty {
+  display: none;
+}
+
+.hp-gate-rule-remove {
+  grid-area: remove;
+  margin-top: 4px;
+}
+
+@keyframes hp-gate-drawer-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hp-gate-drawer {
+    animation: none;
+  }
+}
+
+@media (max-width: 599.98px) {
+  .hp-gate-drawer {
+    border-left: 0;
+  }
+
+  .hp-gate-drawer-head {
+    padding-left: 16px;
+  }
+
+  .hp-gate-drawer-foot {
+    padding: 12px 16px;
+  }
+
+  .hp-gate-rule {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "path remove" "access access" "group group";
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--mud-palette-lines-default);
+  }
+}
