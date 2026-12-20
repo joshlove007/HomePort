@@ -1,0 +1,602 @@
+@page "/admin/backups"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Backup & restore", Icon = Icons.Material.Filled.Backup, Group = "System", Order = 63)]
+@inherits AdminPage
+@implements IDisposable
+@using System.Globalization
+@using HomePort.Web.Admin
+@using HomePort.Web.Backups
+@using HomePort.Web.Components.Shared
+@using HomePort.Web.Hosting
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Backup &amp; restore · Admin · HomePort</PageTitle>
+
+<link rel="stylesheet" href="@Assets["css/backups.css"]" />
+
+<BrowserZone>
+<AdminPageShell Title="Backup &amp; restore" Docs="backup.md"
+                Description="Copies of the database on this server, and encrypted exports you can restore here or on a new install. Only Admins see this page.">
+    <Actions>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Backup" OnClick="BackUpNowAsync" Disabled="_busy">Back up now</MudButton>
+    </Actions>
+    <Help>
+        <p>
+            A backup on this server is a copy of HomePort's database: users and password hashes, groups, tabs, settings and
+            the stored secrets (API keys, tokens). The secrets in it stay encrypted with this server's <strong>Data
+            Protection key ring</strong>, which lives in the data folder's <code>keys/</code>, outside the database. That's
+            what makes a stolen backup useless on its own, and it's also why a backup restored somewhere else can't read
+            its secrets without the key ring.
+        </p>
+        <p>
+            An encrypted export is one file with the database, the uploaded tab images, profile pictures, sign-in
+            background and certificates, encrypted with a passphrase you type (AES-256-GCM, with a key from PBKDF2-SHA256).
+            It can include the key ring too, inside the encryption. Restoring checks the archive, rehearses the restore on a
+            throwaway copy and only then swaps the files in, the next time HomePort starts.
+        </p>
+    </Help>
+    <ChildContent>
+        @if (_pending is { } pending)
+        {
+            <MudAlert Severity="Severity.Warning" Class="mb-4 hp-backup-pending" Icon="@Icons.Material.Filled.RestartAlt">
+                <div class="hp-backup-alert">
+                    <div>
+                        <strong>Restart HomePort to finish the restore.</strong>
+                        The archive made <LocalTime Value="pending.ArchiveCreated" /> is staged
+                        (by @(pending.StagedBy ?? "an admin"), <LocalTime Value="pending.Staged" />). At the next start HomePort keeps a copy of the
+                        current database in the list below, swaps in the archive's files and everyone signs in again. Until then nothing has changed.
+                    </div>
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="CancelStagedAsync" Disabled="_busy">Cancel restore</MudButton>
+                </div>
+            </MudAlert>
+        }
+
+        @if (Outcomes.Last is { Marker: { } restored } outcome)
+        {
+            <MudAlert Severity="@(outcome.Applied ? Severity.Success : Severity.Error)" Class="mb-4">
+                @if (outcome.Applied)
+                {
+                    <text>HomePort was restored at this start from the archive made <LocalTime Value="restored.ArchiveCreated" />.
+                        @(outcome.SafetyBackup is { } copy ? $"The database from before is {copy}." : null)</text>
+                    @foreach (var warning in outcome.Warnings)
+                    {
+                        <div>@warning</div>
+                    }
+                }
+                else
+                {
+                    @outcome.Problem
+                }
+            </MudAlert>
+        }
+
+        @if (_rows is null)
+        {
+            <MudStack Spacing="4" aria-busy="true">
+                <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="160px" Class="hp-overview-skeleton" />
+                <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="200px" Class="hp-overview-skeleton" />
+            </MudStack>
+        }
+        else
+        {
+            <MudStack Spacing="4">
+                <MudCard Outlined="true">
+                    <MudCardHeader>
+                        <CardHeaderContent>
+                            <MudText Typo="Typo.h6" HtmlTag="h2">Backups on this server</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary">Database copies in the data folder's <code>backups/</code>. They hold password hashes and encrypted secrets: keep downloads safe.</MudText>
+                        </CardHeaderContent>
+                    </MudCardHeader>
+                    <MudCardContent>
+                        @if (_rows.Count == 0)
+                        {
+                            <EmptyState Icon="@Icons.Material.Outlined.Backup" Text="No backups yet. Back up now, or turn on a schedule below." />
+                        }
+                        else
+                        {
+                            <div class="hp-list hp-backup-list" role="list" aria-label="Backups">
+                                @foreach (var row in _rows)
+                                {
+                                    <div class="hp-list-row hp-backup-row" role="listitem">
+                                        <span class="hp-list-tile hp-list-tile-plain" aria-hidden="true"><MudIcon Icon="@KindIcon(row.Note.Kind)" Size="Size.Small" /></span>
+                                        <div class="hp-list-main">
+                                            <div class="hp-backup-title"><LocalTime Value="row.Created" /></div>
+                                            <div class="hp-list-sub" title="@row.Name">@Describe(row)</div>
+                                        </div>
+                                        <div class="hp-list-actions">
+                                            <MudIconButton Icon="@Icons.Material.Filled.Download" Href="@($"/api/backups/files/{Uri.EscapeDataString(row.Name)}")"
+                                                           download="@row.Name" aria-label="@($"Download {row.Name}")" title="Download" Size="Size.Medium" />
+                                            <MudMenu Icon="@Icons.Material.Filled.MoreVert" AriaLabel="@($"More for {row.Name}")" Dense="true"
+                                                     AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
+                                                <MudMenuItem Icon="@Icons.Material.Outlined.Delete" Class="hp-menu-danger" OnClick="() => DeleteAsync(row)">Delete…</MudMenuItem>
+                                            </MudMenu>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </MudCardContent>
+                </MudCard>
+
+                <MudCard Outlined="true">
+                    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Schedule and keep</MudText></MudCardHeader>
+                    <MudCardContent>
+                        <div class="hp-backup-schedule">
+                            <MudSelect T="string" @bind-Value="_form.Settings.Schedule" Label="Back up automatically"
+                                       HelperText="Counted from the last scheduled backup, checked every 15 minutes.">
+                                <MudSelectItem T="string" Value="BackupSettings.Off">Off</MudSelectItem>
+                                <MudSelectItem T="string" Value="BackupSettings.Daily">Every day</MudSelectItem>
+                                <MudSelectItem T="string" Value="BackupSettings.Weekly">Every week</MudSelectItem>
+                            </MudSelect>
+                            <MudNumericField T="int" Immediate="true" @bind-Value="_form.Settings.KeepLast" Label="Keep the newest" Min="0" Max="BackupSettings.MaxKeepLast"
+                                             Adornment="Adornment.End" AdornmentText="backups"
+                                             HelperText="Older ones are deleted after each new backup. 0 keeps every one." />
+                        </div>
+                    </MudCardContent>
+                </MudCard>
+
+                <MudCard Outlined="true">
+                    <MudCardHeader>
+                        <CardHeaderContent>
+                            <MudText Typo="Typo.h6" HtmlTag="h2">Encrypted export</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                                One file to keep somewhere else or move to a new server: the database, uploaded images and certificates, encrypted with your passphrase.
+                            </MudText>
+                        </CardHeaderContent>
+                    </MudCardHeader>
+                    <MudCardContent>
+                        <MudStack Spacing="3">
+                            <MudTextField T="string" Immediate="true" @bind-Value="_exportPassphrase" Label="Passphrase" InputType="InputType.Password" autocomplete="new-password"
+                                          HelperText="@($"At least {BackupExport.MinPassphraseLength} characters. HomePort can't recover it: without it the file can't be opened.")" />
+                            <MudTextField T="string" Immediate="true" @bind-Value="_exportConfirmation" Label="Passphrase again" InputType="InputType.Password" autocomplete="new-password" />
+                            <div>
+                                <MudSwitch T="bool" @bind-Value="_includeKeyRing" Color="Color.Warning" Label="Include the key ring" />
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                                    The key ring is what decrypts the stored secrets (API keys, tokens). Without it, a restore on this server still reads them, but
+                                    on another server they have to be entered again.
+                                </MudText>
+                            </div>
+                            @if (_includeKeyRing)
+                            {
+                                <MudAlert Severity="Severity.Warning" Dense="true">
+                                    Anyone with this file and its passphrase can read every stored secret. Use a long, unique passphrase and keep the file somewhere only you can reach.
+                                </MudAlert>
+                            }
+
+                            @if (_exportProblem is not null)
+                            {
+                                <MudAlert Severity="Severity.Warning" Dense="true">@_exportProblem</MudAlert>
+                            }
+
+                            <div class="hp-backup-actions">
+                                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Lock" OnClick="ExportAsync" Disabled="_busy">Create export</MudButton>
+                                @if (_exporting)
+                                {
+                                    <MudProgressCircular Indeterminate="true" Size="Size.Small" aria-label="Creating the export" />
+                                    <MudText Typo="Typo.body2" Class="mud-text-secondary">Encrypting…</MudText>
+                                }
+                            </div>
+
+                            @if (_export is { } ready)
+                            {
+                                <div class="hp-backup-ready" role="status">
+                                    <MudIcon Icon="@Icons.Material.Outlined.Lock" aria-hidden="true" />
+                                    <div class="hp-list-main">
+                                        <div class="hp-backup-title">@ready.FileName</div>
+                                        <div class="hp-list-sub">@DropZone.FormatSize(ready.Size) · @(ready.IncludesKeyRing ? "with the key ring" : "without the key ring") · the link works once, for @((int)BackupExports.Lifetime.TotalMinutes) minutes</div>
+                                    </div>
+                                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download"
+                                               Href="@($"/api/backups/exports/{ready.Ticket}")" download="@ready.FileName" OnClick="ExportTaken">Download</MudButton>
+                                </div>
+                            }
+                        </MudStack>
+                    </MudCardContent>
+                </MudCard>
+
+                <MudCard Outlined="true">
+                    <MudCardHeader>
+                        <CardHeaderContent>
+                            <MudText Typo="Typo.h6" HtmlTag="h2">Restore from an export</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary">Check the archive, rehearse on a throwaway copy, then restore at the next start.</MudText>
+                        </CardHeaderContent>
+                    </MudCardHeader>
+                    <MudCardContent>
+                        <ol class="hp-backup-steps">
+                            <li>
+                                <h3 class="hp-backup-step">Open the archive</h3>
+                                <DropZone @key="_dropZoneKey" Id="restore-archive" What="an export (.hpbackup)" Accept="@BackupExport.Extension" Hint="A .hpbackup file"
+                                          MaxBytes="RestoreUpload.MaxArchiveBytes" Disabled="_busy" OnChange="UploadAsync" Selected="@_uploadName" />
+                                <div class="hp-backup-open">
+                                    <MudTextField T="string" Immediate="true" @bind-Value="_restorePassphrase" Label="Its passphrase" InputType="InputType.Password"
+                                                  autocomplete="off" Disabled="@(_uploadName is null)" />
+                                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="OpenAsync" Disabled="@(_busy || _uploadName is null)">Open archive</MudButton>
+                                </div>
+                                @if (_restoreProblem is not null)
+                                {
+                                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">@_restoreProblem</MudAlert>
+                                }
+
+                                @if (_upload?.Preview is { } preview)
+                                {
+                                    <dl class="hp-backup-facts">
+                                        <dt>Made</dt>
+                                        <dd><LocalTime Value="preview.Created" /> by HomePort @preview.HomePortVersion</dd>
+                                        <dt>Database</dt>
+                                        <dd class="@AgeClass(preview.Age)">@AgeText(preview)</dd>
+                                        <dt>Key ring</dt>
+                                        <dd>@(preview.IncludesKeyRing ? "Included: stored secrets can be read after the restore." : "Not included: stored secrets can only be read if this is the server that made it.")</dd>
+                                        <dt>Holds</dt>
+                                        <dd>
+                                            <ul class="hp-backup-counts">
+                                                @foreach (var count in Counts(preview))
+                                                {
+                                                    <li>@count</li>
+                                                }
+                                            </ul>
+                                        </dd>
+                                    </dl>
+                                }
+                            </li>
+                            <li>
+                                <h3 class="hp-backup-step">Rehearse</h3>
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                                    Restores the archive into a throwaway folder, brings it up to date, checks it and deletes it again. Nothing on this server changes.
+                                </MudText>
+                                <div class="hp-backup-actions">
+                                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.FactCheck" OnClick="RehearseAsync"
+                                               Disabled="@(_busy || _upload?.Preview is not { CanRestore: true })">Run rehearsal</MudButton>
+                                    @if (_rehearsing)
+                                    {
+                                        <MudProgressCircular Indeterminate="true" Size="Size.Small" aria-label="Rehearsing" />
+                                    }
+                                </div>
+                                @if (_upload?.Rehearsal is { } report)
+                                {
+                                    <MudAlert Severity="@(report.Passed ? Severity.Success : Severity.Warning)" Dense="true" Class="mt-3">
+                                        @if (report.Passed)
+                                        {
+                                            <div><strong>The rehearsal passed.</strong> @MigrationWords(report.MigrationsApplied) @SecretWords(report)</div>
+                                        }
+                                        else
+                                        {
+                                            <div><strong>The rehearsal found problems, so this archive can't be restored.</strong></div>
+                                            @foreach (var problem in report.Problems)
+                                            {
+                                                <div>@problem</div>
+                                            }
+                                        }
+                                    </MudAlert>
+                                    @if (report.Passed && report.Notes.Count > 0)
+                                    {
+                                        <ul class="hp-backup-notes">
+                                            @foreach (var note in report.Notes)
+                                            {
+                                                <li>@note</li>
+                                            }
+                                        </ul>
+                                    }
+                                }
+                            </li>
+                            <li>
+                                <h3 class="hp-backup-step">Restore at the next start</h3>
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                                    HomePort never swaps a database that's in use: the files are staged now and swapped in when HomePort next starts.
+                                </MudText>
+                                <div class="hp-backup-actions">
+                                    <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.SettingsBackupRestore" OnClick="StageAsync"
+                                               Disabled="@(_busy || _upload?.Rehearsal is not { Passed: true })">Restore…</MudButton>
+                                </div>
+                                @if (_pending is not null)
+                                {
+                                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">
+                                        A restore is staged. Restart HomePort to finish it, or cancel it at the top of this page.
+                                    </MudAlert>
+                                }
+                            </li>
+                        </ol>
+                    </MudCardContent>
+                </MudCard>
+            </MudStack>
+        }
+
+        <UnsavedChangesBar Dirty="_form.IsDirty" Busy="_busy" OnSave="SaveSettingsAsync" OnDiscard="Discard" />
+    </ChildContent>
+</AdminPageShell>
+</BrowserZone>
+
+@code {
+    [Inject]
+    private HomePortOptions Options { get; set; } = default!;
+
+    [Inject]
+    private RestoreOutcomes Outcomes { get; set; } = default!;
+
+    private readonly BackupSettingsForm _form = new();
+    private List<BackupRow>? _rows;
+    private PendingRestoreMarker? _pending;
+    private bool _busy;
+    private bool _exporting;
+    private bool _rehearsing;
+    private bool _includeKeyRing;
+    private string? _exportPassphrase;
+    private string? _exportConfirmation;
+    private string? _exportProblem;
+    private ExportReady? _export;
+    private RestoreUpload? _upload;
+    private string? _uploadName;
+    private string? _restorePassphrase;
+    private string? _restoreProblem;
+
+    // A new key gives a fresh drop zone, so it forgets the file once the restore was staged.
+    private int _dropZoneKey;
+
+    // Once, when the page opens: the form, then the list.
+    private protected override async Task LoadAsync()
+    {
+        await using (var scope = Scopes.CreateAsyncScope())
+        {
+            _form.Load(await BackupSettings.ReadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None));
+        }
+
+        await RefreshAsync();
+    }
+
+    // After every action: the list and the staged restore only, never the form (it may hold unsaved edits).
+    private async Task RefreshAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        _rows = BackupCatalog.List(scope.ServiceProvider.GetRequiredService<HomePortDb>());
+        // A restore applied at this start keeps its marker until it's in the audit log; that one isn't waiting.
+        _pending = PendingRestore.Read(Options.ResolvedDataPath) is { Step: RestoreStep.Staged } staged ? staged : null;
+    }
+
+    private void Discard() => _form.Discard();
+
+    private async Task<T> InScopeAsync<T>(Func<IServiceProvider, Task<T>> work)
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        return await work(scope.ServiceProvider);
+    }
+
+    private async Task RunAsync(Func<Task> work)
+    {
+        _busy = true;
+        try
+        {
+            await work();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task BackUpNowAsync() => RunAsync(async () =>
+    {
+        var (backup, error) = await InScopeAsync(services => BackupsAdmin.CreateBackupAsync(services, Caller, CancellationToken.None));
+        Report(error, backup is null ? null : "Backup made");
+        await RefreshAsync();
+    });
+
+    private Task DeleteAsync(BackupRow row) => RunAsync(async () =>
+    {
+        if (!await ConfirmAsync("Delete this backup?", $"{row.Name} is deleted from the server. This can't be undone."))
+        {
+            return;
+        }
+
+        var error = await InScopeAsync(services => BackupsAdmin.DeleteBackupAsync(services, Caller, row.Name, CancellationToken.None));
+        Report(error, "Backup deleted");
+        await RefreshAsync();
+    });
+
+    private Task SaveSettingsAsync() => RunAsync(async () =>
+    {
+        var submitted = _form.Submit();
+        var error = await InScopeAsync(services => BackupsAdmin.SaveSettingsAsync(services, Caller, submitted, CancellationToken.None));
+        Report(error, "Backup settings saved");
+        if (error is null)
+        {
+            _form.Saved(submitted);
+            Changes.Raise(this);
+            await RefreshAsync();
+        }
+    });
+
+    private Task ExportAsync() => RunAsync(async () =>
+    {
+        _exportProblem = null;
+        _export = null;
+        _exporting = true;
+        try
+        {
+            var (export, error) = await InScopeAsync(services =>
+                BackupsAdmin.ExportAsync(services, Caller, _exportPassphrase, _exportConfirmation, _includeKeyRing, CancellationToken.None));
+            if (error is not null)
+            {
+                _exportProblem = error.Message;
+                return;
+            }
+
+            _export = export;
+            _exportPassphrase = null;
+            _exportConfirmation = null;
+        }
+        finally
+        {
+            _exporting = false;
+        }
+    });
+
+    // The ticket works once, so the button goes once it's used (the browser has started the download by then).
+    private void ExportTaken() => _export = null;
+
+    private Task UploadAsync(InputFileChangeEventArgs e) => RunAsync(async () =>
+    {
+        _restoreProblem = null;
+        _uploadName = null;
+        if (await InScopeAsync(services => BackupsAdmin.AdminAsync(services, Caller, CancellationToken.None)) is null)
+        {
+            _restoreProblem = "Your session has ended or you're no longer an Admin, so nothing was uploaded. Sign in again.";
+            return;
+        }
+
+        RestoreUpload.DeleteAbandoned(Options.ResolvedDataPath, Time.GetUtcNow().UtcDateTime);
+        _upload ??= new RestoreUpload(Options.ResolvedDataPath);
+        try
+        {
+            await using var stream = e.File.OpenReadStream(RestoreUpload.MaxArchiveBytes);
+            await _upload.SaveAsync(stream, CancellationToken.None);
+            _uploadName = e.File.Name;
+        }
+        catch (Exception exception) when (exception is IOException or BackupArchiveException)
+        {
+            _restoreProblem = $"The upload of {e.File.Name} didn't finish. Try again.";
+        }
+    });
+
+    private Task OpenAsync() => RunAsync(async () =>
+    {
+        _restoreProblem = null;
+        var (_, error) = await InScopeAsync(services => BackupsAdmin.OpenAsync(services, Caller, _upload!, _restorePassphrase, CancellationToken.None));
+        _restoreProblem = error?.Message;
+        if (error is null)
+        {
+            _restorePassphrase = null;
+        }
+    });
+
+    private Task RehearseAsync() => RunAsync(async () =>
+    {
+        _restoreProblem = null;
+        _rehearsing = true;
+        try
+        {
+            var (_, error) = await InScopeAsync(services => BackupsAdmin.RehearseAsync(services, Caller, _upload!, CancellationToken.None));
+            _restoreProblem = error?.Message;
+        }
+        finally
+        {
+            _rehearsing = false;
+        }
+    });
+
+    private Task StageAsync() => RunAsync(async () =>
+    {
+        if (!await ConfirmAsync("Restore this archive?",
+            "At the next start HomePort replaces its database, uploaded images and certificates with the archive's. A copy of the current database is kept first, and everyone has to sign in again.",
+            "Restore at next start"))
+        {
+            return;
+        }
+
+        var (_, error) = await InScopeAsync(services => BackupsAdmin.StageAsync(services, Caller, _upload!, CancellationToken.None));
+        Report(error, "Restore staged: restart HomePort to finish");
+        if (error is null)
+        {
+            _upload?.Dispose();
+            _upload = null;
+            _uploadName = null;
+            _dropZoneKey++;
+        }
+
+        await RefreshAsync();
+    });
+
+    private Task CancelStagedAsync() => RunAsync(async () =>
+    {
+        var error = await InScopeAsync(services => BackupsAdmin.CancelStagedAsync(services, Caller, CancellationToken.None));
+        Report(error, "Staged restore cancelled");
+        await RefreshAsync();
+    });
+
+    private void Report(AdminError? error, string? success)
+    {
+        if (error is not null)
+        {
+            Snackbar.Add(error.Message, Severity.Warning);
+        }
+        else if (success is not null)
+        {
+            Snackbar.Add(success, Severity.Success);
+        }
+    }
+
+    private static string Describe(BackupRow row)
+    {
+        var parts = new List<string> { KindText(row.Note.Kind), DropZone.FormatSize(row.Size) };
+        if (row.Note.Version is { Length: > 0 } version)
+        {
+            parts.Add($"HomePort {version}");
+        }
+
+        if (row.Note.Migration is { Length: > 0 } migration)
+        {
+            parts.Add($"schema {SchemaName(migration)}");
+        }
+
+        return string.Join(" · ", parts);
+    }
+
+    private static string KindText(string kind) => kind switch
+    {
+        BackupNote.Manual => "Made by hand",
+        BackupNote.Scheduled => "Scheduled",
+        BackupNote.BeforeRestore => "Before a restore",
+        _ => "Before an update",
+    };
+
+    private static string KindIcon(string kind) => kind switch
+    {
+        BackupNote.Scheduled => Icons.Material.Outlined.Schedule,
+        BackupNote.BeforeRestore => Icons.Material.Outlined.SettingsBackupRestore,
+        BackupNote.Manual => Icons.Material.Outlined.Backup,
+        _ => Icons.Material.Outlined.Update,
+    };
+
+    // 20261219202424_AddSecurityAlerts -> AddSecurityAlerts
+    private static string SchemaName(string migration) => migration.IndexOf('_', StringComparison.Ordinal) is var i and > 0 ? migration[(i + 1)..] : migration;
+
+    private static string AgeText(RestorePreview preview) => preview.Age switch
+    {
+        SchemaAge.Same => $"Same version as this install ({SchemaName(preview.Migration ?? "")}).",
+        SchemaAge.Older => $"Older than this install: {MigrationCount(preview.PendingMigrations)} applied when it's restored.",
+        SchemaAge.Newer => $"Newer than this install ({SchemaName(preview.Migration ?? "")}), so it can't be restored here. Update HomePort to {preview.HomePortVersion} or later first.",
+        _ => "No HomePort database inside, so it can't be restored.",
+    };
+
+    private static string AgeClass(SchemaAge age) => age is SchemaAge.Same or SchemaAge.Older ? "hp-backup-ok" : "hp-backup-refused";
+
+    private static string MigrationCount(int count) => count == 1 ? "1 update is" : $"{count.ToString(CultureInfo.InvariantCulture)} updates are";
+
+    private static string MigrationWords(int count) => count == 0 ? "No updates were needed." : $"{(count == 1 ? "1 update" : $"{count} updates")} applied cleanly.";
+
+    private static string SecretWords(RehearsalReport report) => report.SecretsTotal == 0
+        ? "No stored secrets."
+        : $"{report.SecretsReadable} of {report.SecretsTotal} stored secrets can be read.";
+
+    // Singular and plural for each of DatabaseFacts.CountedTables, in order, then the files.
+    private static readonly (string One, string Many)[] CountWords =
+    [
+        ("user", "users"), ("group", "groups"), ("tab", "tabs"), ("category", "categories"), ("homepage item", "homepage items"),
+        ("bookmark", "bookmarks"), ("settings section", "settings sections"), ("stored secret", "stored secrets"), ("API token", "API tokens"),
+        ("audit entry", "audit entries"),
+    ];
+
+    private static IEnumerable<string> Counts(RestorePreview preview)
+    {
+        for (var i = 0; i < DatabaseFacts.CountedTables.Length; i++)
+        {
+            yield return Count(preview.Counts.GetValueOrDefault(DatabaseFacts.CountedTables[i]), CountWords[i]);
+        }
+
+        yield return Count(preview.Images, ("image", "images"));
+        yield return Count(preview.Certificates, ("certificate", "certificates"));
+    }
+
+    private static string Count(long count, (string One, string Many) words) =>
+        $"{count.ToString("N0", CultureInfo.CurrentCulture)} {(count == 1 ? words.One : words.Many)}";
+
+    public void Dispose() => _upload?.Dispose();
+}

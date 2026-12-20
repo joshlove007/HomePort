@@ -6,6 +6,7 @@ using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.DirectoryGroups;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Backups;
 using HomePort.Web.Compat;
 using HomePort.Web.Components;
 using HomePort.Web.Gate;
@@ -66,9 +67,12 @@ builder.AddHomepage(options);
 builder.AddHomePortPlugins();
 builder.AddHomePortSecurityAlerts();
 builder.AddHomePortApiTokens();
+builder.AddHomePortBackups();
 
 var app = builder.Build();
 
+// Before anything opens the database: a restore staged on the admin page swaps it in here.
+await app.ApplyPendingRestoreAsync();
 await app.MigrateHomePortDataAsync();
 
 app.UseHomePortHosting(options);
@@ -95,6 +99,7 @@ app.MapForwardAuthEndpoints();
 app.MapGateEndpoints();
 app.MapSpeedtestEndpoints();
 app.MapPluginEndpoints();
+app.MapBackupEndpoints();
 app.MapHomepageEndpoints();
 app.MapAnnouncementEndpoints();
 app.MapPwaEndpoints();

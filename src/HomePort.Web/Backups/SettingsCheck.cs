@@ -1,0 +1,177 @@
+using System.Collections;
+using System.Reflection;
+using System.Text.Json;
+using HomePort.Data;
+using Microsoft.Data.Sqlite;
+
+namespace HomePort.Web.Backups;
+
+/// <summary>
+/// Checks a restored database's settings with the types HomePort reads them as, so a section that is valid JSON but
+/// doesn't fit its class (<c>gate</c> with <c>"proxyEnabled": "bad"</c>) is refused before the restore rather than
+/// stopping HomePort when something reads it at startup. The known sections are the settings classes' own
+/// <c>Section</c> constants (every <c>…Settings</c> class with one); sections with names made at run time
+/// (<c>portal.user.&lt;id&gt;</c>, <c>oidc.&lt;provider&gt;</c>) are left to the code that reads them.
+/// </summary>
+internal static class SettingsCheck
+{
+    private static readonly Lazy<ILookup<string, Type>> Known = new(FindKnown);
+
+    /// <summary>Each known section with the classes it's read as.</summary>
+    internal static ILookup<string, Type> KnownSections => Known.Value;
+
+    /// <summary>One line per section that doesn't fit its type, naming the section and the type, never the values.</summary>
+    public static List<string> Problems(string databasePath)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString());
+        connection.Open();
+        using (var exists = connection.CreateCommand())
+        {
+            exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Settings' COLLATE NOCASE";
+            if (Convert.ToInt64(exists.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 0)
+            {
+                return [];
+            }
+        }
+
+        var problems = new List<string>();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT Name, Json FROM \"Settings\" ORDER BY Name";
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var (name, json) = (reader.GetString(0), reader.IsDBNull(1) ? "{}" : reader.GetString(1));
+            try
+            {
+                using var _ = JsonDocument.Parse(json);
+            }
+            catch (JsonException)
+            {
+                problems.Add($"The settings section '{name}' isn't valid JSON; correct it in the source install, export again and restore that.");
+                continue;
+            }
+
+            foreach (var type in Known.Value[name])
+            {
+                string? missing;
+                try
+                {
+                    missing = SettingsStore.Deserialize(json, type) is { } value ? MissingValue(value, type.Name, 0) : type.Name;
+                }
+                catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
+                {
+                    problems.Add($"The settings section '{name}' can't be read by this HomePort ({type.Name}); correct it in the source install, export again and restore that.");
+                    break;
+                }
+
+                if (missing is not null)
+                {
+                    problems.Add($"The settings section '{name}' has no value where HomePort needs one ({missing}); correct it in the source install, export again and restore that.");
+                    break;
+                }
+            }
+        }
+
+        return problems;
+    }
+
+    // A null where the class says there's always a value (a list, a list entry, a nested settings object): JSON's null
+    // gets past the deserializer, and the code reading the section would throw later. Returns the path to it, or null.
+    private static string? MissingValue(object value, string path, int depth)
+    {
+        if (depth > 8)
+        {
+            return null;
+        }
+
+        var nullability = new NullabilityInfoContext();
+        foreach (var property in value.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.CanRead && p.GetIndexParameters().Length == 0))
+        {
+            var info = nullability.Create(property);
+            var at = $"{path}.{property.Name}";
+            object? item;
+            try
+            {
+                item = property.GetValue(value);
+            }
+            catch (TargetInvocationException)
+            {
+                continue;
+            }
+
+            // Declared never null (strings included) and given a value by the class itself: a null from the JSON would
+            // break the code that reads it. A property the class leaves null by default isn't one it relies on.
+            if (item is null)
+            {
+                if (info.ReadState == NullabilityState.NotNull && DefaultOf(value.GetType(), property) is not null)
+                {
+                    return at;
+                }
+
+                continue;
+            }
+
+            if (item is IDictionary dictionary)
+            {
+                var valueInfo = info.GenericTypeArguments is [_, var second] ? second : null;
+                foreach (DictionaryEntry entry in dictionary)
+                {
+                    if (Check(entry.Value, valueInfo, $"{at}[{entry.Key}]") is { } found)
+                    {
+                        return found;
+                    }
+                }
+            }
+            else if (item is IEnumerable sequence and not string)
+            {
+                var elementInfo = info.ElementType ?? (info.GenericTypeArguments is [var only] ? only : null);
+                var index = 0;
+                foreach (var element in sequence)
+                {
+                    if (Check(element, elementInfo, $"{at}[{index++}]") is { } found)
+                    {
+                        return found;
+                    }
+                }
+            }
+            else if (IsSettingsObject(item.GetType()) && MissingValue(item, at, depth + 1) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+
+        string? Check(object? element, NullabilityInfo? elementInfo, string elementPath) =>
+            element is null ? (elementInfo?.ReadState == NullabilityState.NotNull ? elementPath : null)
+            : IsSettingsObject(element.GetType()) ? MissingValue(element, elementPath, depth + 1)
+            : null;
+    }
+
+    private static object? DefaultOf(Type type, PropertyInfo property)
+    {
+        try
+        {
+            return Activator.CreateInstance(type) is { } fresh ? property.GetValue(fresh) : null;
+        }
+        catch (Exception exception) when (exception is MissingMethodException or TargetInvocationException or MemberAccessException)
+        {
+            return null;
+        }
+    }
+
+    // HomePort's own classes; strings, numbers, JSON elements and the like hold no settings of their own.
+    private static bool IsSettingsObject(Type type) =>
+        type.IsClass && type != typeof(string) && type.Namespace?.StartsWith("HomePort", StringComparison.Ordinal) == true;
+
+    private static ILookup<string, Type> FindKnown() =>
+        new[] { typeof(SettingsCheck).Assembly, typeof(SettingsStore).Assembly, typeof(Integrations.Pihole.PiholeSettings).Assembly }
+            .Distinct()
+            .SelectMany(assembly => assembly.GetTypes())
+            .Where(type => type is { IsClass: true, IsAbstract: false, IsGenericTypeDefinition: false } &&
+                type.Name.EndsWith("Settings", StringComparison.Ordinal) && type.GetConstructor(Type.EmptyTypes) is not null)
+            .Select(type => (Type: type, Field: type.GetField("Section", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)))
+            .Where(pair => pair.Field is { IsLiteral: true } && pair.Field.FieldType == typeof(string))
+            .ToLookup(pair => (string)pair.Field!.GetRawConstantValue()!, pair => pair.Type, StringComparer.Ordinal);
+}

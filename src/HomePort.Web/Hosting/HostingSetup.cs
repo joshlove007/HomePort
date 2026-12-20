@@ -7,6 +7,9 @@ namespace HomePort.Web.Hosting;
 /// <summary>Bootstrap options, reverse-proxy trust, Data Protection keys and security headers.</summary>
 internal static class HostingSetup
 {
+    /// <summary>Data Protection's application name: payloads only open under the same name (a restore relies on it).</summary>
+    public const string DataProtectionApplicationName = "HomePort";
+
     /// <summary>Reads <see cref="HomePortOptions"/>, registers it as a singleton and returns it for the other setup calls.</summary>
     public static HomePortOptions AddHomePortHosting(this WebApplicationBuilder builder)
     {
@@ -28,7 +31,7 @@ internal static class HostingSetup
         });
 
         builder.Services.AddDataProtection()
-            .SetApplicationName("HomePort")
+            .SetApplicationName(DataProtectionApplicationName)
             .PersistKeysToFileSystem(PrivateDirectory.Ensure(Path.Combine(options.ResolvedDataPath, "keys")));
 
         builder.Services.AddHealthChecks();

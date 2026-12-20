@@ -22,6 +22,12 @@ public sealed class SettingsStore(HomePortDb db, TimeProvider time)
         return json is null ? new T() : JsonSerializer.Deserialize<T>(json, Json) ?? new T();
     }
 
+    /// <summary>
+    /// Reads a section's JSON as <paramref name="type"/> exactly as <see cref="GetAsync{T}"/> does (the restore checks an
+    /// archive's settings with it). Throws <see cref="JsonException"/> when the JSON doesn't fit the type.
+    /// </summary>
+    public static object? Deserialize(string json, Type type) => JsonSerializer.Deserialize(json, type, Json);
+
     public async Task SaveAsync<T>(string section, T value, CancellationToken cancellationToken = default)
         where T : class
     {

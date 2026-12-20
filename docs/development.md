@@ -1458,6 +1458,18 @@ dotnet ef migrations add <Name> --project src/HomePort.Data --startup-project sr
 At startup, `DatabaseSetup` copies an existing database to `<DataPath>/backups/homeport-<yyyyMMddHHmmss>.db` before
 it applies pending migrations.
 
+### Backup and restore
+
+`Backups/` ([backup.md](backup.md)): the *Backup & restore* admin page (`Components/Admin/BackupsPage.razor`, Admins
+only) calls `BackupsAdmin`, which checks the caller is still an Admin and audits each step (`database.*`). Copies of
+the database go through `Compat/DatabaseBackups.cs` (with a `BackupNote` beside each); encrypted exports are
+`BackupExport` + `BackupArchive` (a gzip tar inside `BackupCrypto`'s chunked AES-256-GCM). A restore is opened and
+previewed (`RestoreChecks.OpenAsync`), rehearsed on a throwaway copy (`RestoreChecks.RehearseAsync`) and staged
+(`PendingRestore.Stage`); `app.ApplyPendingRestoreAsync()` in Program.cs swaps it in before the migrations, so a live
+database is never replaced. A new table that holds sign-ins or one-time links (anything that must not come back from
+an old copy) goes in `PendingRestore.ClearedTables`; a new folder of uploads under the data folder goes in
+`BackupArchive.FileFolders`, or exports leave it out.
+
 ## Secrets
 
 - Never commit secrets, tokens, real user data or anything from a real Organizr install, not even in tests.
@@ -1476,7 +1488,8 @@ it applies pending migrations.
   `CredentialBindings.NeedsSecretsAgain(section, stored, form)` and says why before the save is refused.
 - Never log a secret value, never put one in an exception message, an audit entry, an export or a diagnostics page.
 - The Data Protection keys in `<DataPath>/keys` are what make the stored secrets readable. Back them up with the
-  database; without them every stored secret has to be entered again.
+  database; without them every stored secret has to be entered again. Encrypted exports can carry them inside the
+  encryption ([backup.md](backup.md)).
 
 ## Clean room
 

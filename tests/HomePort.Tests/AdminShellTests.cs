@@ -39,7 +39,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         Assert.Equal(["Sign-in", "Single sign-on", "App sign-on", "Recovery & sign-up", "Email", "User attributes", "API tokens"], signIn);
         Assert.DoesNotContain(menu.SelectMany(g => g.Items), item => item.Title is "YouTube" or "Plex" or "Jellyfin" or "Seerr");
         // Plugins grow with what's installed; the rest of the menu stays short enough to scan.
-        Assert.InRange(menu.Where(g => g.Group != "Plugins").Sum(g => g.Items.Count), 12, 21);
+        Assert.InRange(menu.Where(g => g.Group != "Plugins").Sum(g => g.Items.Count), 12, 22);
     }
 
     [Theory]
@@ -386,6 +386,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     [InlineData("/admin/homepage/weather")]
     [InlineData("/admin/homepage/couchpotato")]
     [InlineData("/admin/homepage/sickrage")]
+    [InlineData("/admin/backups")]
     public async Task Settings_pages_use_the_page_template_and_save_only_through_the_unsaved_changes_bar(string path)
     {
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync($"shell-save-{path.Replace('/', '-')}", GroupLevels.Admin));

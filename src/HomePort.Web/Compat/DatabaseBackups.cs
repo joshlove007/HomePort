@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using HomePort.Data;
+using HomePort.Web.Backups;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -18,7 +19,6 @@ internal sealed record BackupFile(string Name, long Size, DateTime Created);
 /// </summary>
 internal static partial class DatabaseBackups
 {
-    private static readonly SemaphoreSlim Naming = new(1, 1);
     public static string DatabasePath(HomePortDb db) =>
         Path.GetFullPath(new SqliteConnectionStringBuilder(db.Database.GetConnectionString()).DataSource);
 
@@ -49,69 +49,47 @@ internal static partial class DatabaseBackups
 
     /// <summary>
     /// Backs the database up now; owner-only on Linux. The copy is written under a temporary name the backup routes never
-    /// match, then moved to its final name without overwriting anything (the next free one when backups start in the
-    /// same second), so a backup that is unfinished or failed is never listed or served. Returns the new file.
+    /// match, then given its name by <see cref="DatabaseSetup.KeepBackupAsync"/>, which never overwrites a backup (the
+    /// next free name when backups land in the same second, the pre-migration copy included), so a backup that is
+    /// unfinished or failed is never listed or served. Returns the new file.
     /// </summary>
-    /// <remarks>
-    /// <see cref="File.Move(string, string, bool)"/> without overwrite is only atomic on Windows: on Linux .NET checks
-    /// that the target is free and then renames, which replaces a file another backup moved there in between. Two
-    /// backups finishing together would both report the same name and one copy would be gone. So the name is picked and
-    /// the file moved by one backup at a time (<see cref="Naming"/>); only this process makes backups through here, and
-    /// the pre-migration copy is taken before it serves anything.
-    /// </remarks>
-    public static async Task<BackupFile> CreateAsync(HomePortDb db, TimeProvider time, CancellationToken cancellationToken)
+    public static Task<BackupFile> CreateAsync(HomePortDb db, TimeProvider time, CancellationToken cancellationToken) =>
+        CreateAsync(DatabasePath(db), time, BackupNote.Manual, cancellationToken);
+
+    /// <summary>Backs up the database at <paramref name="source"/> into the backups folder beside it; <paramref name="kind"/> is noted.</summary>
+    public static async Task<BackupFile> CreateAsync(string source, TimeProvider time, string kind, CancellationToken cancellationToken)
     {
-        var folder = Directory.CreateDirectory(Folder(db)).FullName;
-        var stamp = time.GetUtcNow().ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
-        var source = DatabasePath(db);
-        var temporary = Path.Combine(folder, $".incomplete-{Guid.NewGuid():N}.tmp");
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(source))!, DatabaseSetup.BackupFolderName)).FullName;
+        var temporary = DatabaseSetup.CreateTemporaryBackup(folder);
         try
         {
-            // Created empty and owner-only first, so the copy is never readable by others, even for a moment.
-            var create = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
-            if (!OperatingSystem.IsWindows())
-            {
-                create.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            }
-
-            await new FileStream(temporary, create).DisposeAsync();
-            await Task.Run(() => DatabaseSetup.BackUp(source, temporary), cancellationToken);
-            await Naming.WaitAsync(cancellationToken);
-            try
-            {
-                for (var n = 1; n <= 99; n++)
-                {
-                    var name = n == 1 ? $"homeport-{stamp}.db" : $"homeport-{stamp}-{n.ToString(CultureInfo.InvariantCulture)}.db";
-                    var path = Path.Combine(folder, name);
-                    if (File.Exists(path))
-                    {
-                        continue;
-                    }
-
-                    try
-                    {
-                        File.Move(temporary, path, overwrite: false);
-                    }
-                    catch (IOException) when (File.Exists(path))
-                    {
-                        continue;
-                    }
-
-                    var file = new FileInfo(path);
-                    return new BackupFile(file.Name, file.Length, file.LastWriteTimeUtc);
-                }
-            }
-            finally
-            {
-                Naming.Release();
-            }
-
-            throw new IOException("Too many backups in one second.");
+            await BackUpAsync(source, temporary, time, cancellationToken);
+            var note = new BackupNote(kind, Settings.HomePortVersion.Text, DatabaseFacts.LatestMigration(temporary));
+            var path = await DatabaseSetup.KeepBackupAsync(temporary, folder, time.GetUtcNow(), cancellationToken, note.Write);
+            var file = new FileInfo(path);
+            return new BackupFile(file.Name, file.Length, file.LastWriteTimeUtc);
         }
         finally
         {
-            File.Delete(temporary);
-            File.Delete(temporary + "-journal");
+            DatabaseSetup.DeleteTemporaryBackup(temporary);
+        }
+    }
+
+    // An online backup gives up at once while another connection holds a lock (a write in DELETE journal mode, WAL
+    // recovery). Backups from the admin page and the schedule run beside live traffic, so they try a few more times.
+    internal static async Task BackUpAsync(string source, string target, TimeProvider time, CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await Task.Run(() => DatabaseSetup.BackUp(source, target), cancellationToken);
+                return;
+            }
+            catch (SqliteException exception) when (DatabaseJournal.IsBusy(exception) && attempt < 5)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100 * attempt), time, cancellationToken);
+            }
         }
     }
 
@@ -126,6 +104,19 @@ internal static partial class DatabaseBackups
         var folder = Path.GetFullPath(Folder(db));
         var path = Path.GetFullPath(Path.Combine(folder, name!));
         return path.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.Ordinal) && File.Exists(path) ? path : null;
+    }
+
+    /// <summary>Deletes a backup and its note. False when <paramref name="name"/> isn't a backup that exists.</summary>
+    public static bool Delete(HomePortDb db, string? name)
+    {
+        if (Find(db, name) is not { } path)
+        {
+            return false;
+        }
+
+        File.Delete(path);
+        File.Delete(BackupNote.PathFor(path));
+        return true;
     }
 
     [GeneratedRegex(@"^homeport-[0-9]{14}(-[0-9]{1,2})?\.db\z", RegexOptions.CultureInvariant)]

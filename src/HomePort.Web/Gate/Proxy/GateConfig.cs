@@ -124,14 +124,20 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         {
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-            var gate = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
+            var gate = await ReadAsync<GateSettings>(scope.ServiceProvider, GateSettings.Section, cancellationToken);
+            if (gate.LanNetworks is null || gate.LanNetworks.Any(network => network is null))
+            {
+                // JSON's null fits the class but not the network parser: off, like a section that can't be read at all.
+                LogUnreadable(logger, GateSettings.Section);
+                gate = new GateSettings();
+            }
             var enabled = gate.ProxyEnabled && PortalHost is not null;
             var apps = enabled
                 ? await db.GatedApps.AsNoTracking().Where(a => a.Enabled).OrderBy(a => a.Id).ToListAsync(cancellationToken)
                 : [];
 
             var globalLan = GateRules.ParseNetworks(gate.LanNetworks).Networks;
-            var (jellyfinHost, jellyfinEnabled) = enabled ? await Sso.Jellyfin.JellyfinHandoff.HostAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), cancellationToken) : (null, false);
+            var (jellyfinHost, jellyfinEnabled) = enabled ? await JellyfinHostAsync(scope.ServiceProvider, cancellationToken) : (null, false);
             var revision = ++_revision;
             var byHost = new Dictionary<string, GateRoute>(StringComparer.Ordinal);
             foreach (var app in apps)
@@ -154,6 +160,35 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         finally
         {
             _reloading.Release();
+        }
+    }
+
+    // A section that doesn't fit its class (an old or hand-edited database) reads as its defaults, so the gate stays off
+    // rather than stopping HomePort; it's logged, and saving the gate page writes it again.
+    private async Task<T> ReadAsync<T>(IServiceProvider services, string section, CancellationToken cancellationToken)
+        where T : class, new()
+    {
+        try
+        {
+            return await services.GetRequiredService<SettingsStore>().GetAsync<T>(section, cancellationToken);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            LogUnreadable(logger, section);
+            return new T();
+        }
+    }
+
+    private async Task<(string? Host, bool Enabled)> JellyfinHostAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await Sso.Jellyfin.JellyfinHandoff.HostAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            LogUnreadable(logger, Sso.Jellyfin.JellyfinSsoSettings.Section);
+            return (null, false);
         }
     }
 
@@ -271,6 +306,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 
     [LoggerMessage(EventId = 900, Level = LogLevel.Information, Message = "Built-in gate {State}: {Count} gated host(s)")]
     private static partial void LogReloaded(ILogger logger, string state, int count);
+
+    [LoggerMessage(EventId = 902, Level = LogLevel.Error, Message = "The settings section {Section} can't be read; the built-in gate treats it as its defaults (off) until it's saved again")]
+    private static partial void LogUnreadable(ILogger logger, string section);
 
     [LoggerMessage(EventId = 901, Level = LogLevel.Warning, Message = "Gated app {Id} was skipped: its backend URL or host isn't usable")]
     private static partial void LogSkipped(ILogger logger, int id);

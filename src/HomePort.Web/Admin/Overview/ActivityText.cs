@@ -133,7 +133,7 @@ internal static partial class ActivityText
     private static readonly HashSet<string> CreationActions = new(StringComparer.OrdinalIgnoreCase) { "user.create", "invite.redeem" };
 
     private static readonly string[] StandaloneAreas =
-        ["group.", "oidc.", "sso.", "gate.", "ldap.", "config.", "mail.", "audit.", "admin-cli.", "import.", "session.", "selfservice."];
+        ["group.", "oidc.", "sso.", "gate.", "ldap.", "config.", "mail.", "audit.", "admin-cli.", "import.", "session.", "selfservice.", "database.export", "database.restore"];
 
     // A secret's name as a word ("password", "API key", "KEY") or as part of a field name: camelCase ("apiKey",
     // "clientSecret", "bindPassword", "piholeToken") or snake_case ("api_key"). Not inside a word: "Keycloak", "monkey".

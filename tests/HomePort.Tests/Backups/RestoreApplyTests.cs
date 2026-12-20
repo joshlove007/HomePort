@@ -1,0 +1,630 @@
+using System.Buffers.Text;
+using System.Xml.Linq;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Backups;
+using HomePort.Web.SecurityAlerts;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace HomePort.Tests.Backups;
+
+/// <summary>Applying a restore: keys from an archive only decrypt, and a start after a crash finishes the job.</summary>
+public sealed class RestoreApplyTests
+{
+    private const string Passphrase = "synthetic passphrase for tests";
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Archive_keys_never_join_the_live_ring_and_their_secrets_are_protected_again_with_the_install_keys()
+    {
+        using var data = new TempDirectory();
+        using var foreign = new TempDirectory();
+        Guid planted;
+        HashSet<string> ownKeys;
+        using (var before = Factory(data))
+        {
+            var admin = await AdminAsync(before, "keys-admin");
+
+            // Another server's key ring, made by Data Protection itself: a key its author planted to expire in ten years,
+            // activated after this install's own key and dated freely, which would win any default-key choice.
+            var (keys, protectedValue) = await ForeignRingAsync(foreign.Path, "synthetic-foreign-value", now => (now.AddDays(-3), now.AddYears(10)));
+            planted = keys[0];
+            await AddSecretAsync(before, "foreign.token", protectedValue);
+            ownKeys = KeyFilesIn(Path.Combine(data.Path, "keys"));
+
+            var archive = await ArchiveAsync(data, foreign.Path, keys, DateTime.UtcNow);
+            var report = await StageAsync(before, admin, archive);
+            Assert.Equal(report.SecretsTotal, report.SecretsReadable);
+        }
+
+        SqliteConnection.ClearAllPools();
+        using var after = Factory(data);
+        _ = after.Services;
+
+        // The live key folder holds only the install's own keys, and the archive's temporary ring is gone.
+        Assert.Equal(ownKeys, KeyFilesIn(Path.Combine(data.Path, "keys")));
+        Assert.DoesNotContain(after.Services.GetRequiredService<IKeyManager>().GetAllKeys(), k => k.KeyId == planted);
+        Assert.Empty(Directory.EnumerateDirectories(Path.Combine(data.Path, BackupFolders.WorkFolderName), "keyring-*"));
+
+        // The archive's secret reads through the live ring, protected again with an install key; so is anything new.
+        await using (var scope = after.Services.CreateAsyncScope())
+        {
+            Assert.Equal("synthetic-foreign-value", await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync("foreign.token", Ct));
+        }
+
+        var stored = await after.QueryAsync(db => db.Secrets.Where(x => x.Name == "foreign.token").Select(x => x.ProtectedValue).SingleAsync(Ct));
+        Assert.Contains(KeyFile(KeyIdOf(stored)), ownKeys);
+        var fresh = after.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector(SecretStore.Purpose).Protect("new value");
+        Assert.Contains(KeyFile(KeyIdOf(fresh)), ownKeys);
+    }
+
+    [Fact]
+    public async Task Secrets_the_archive_keys_cannot_read_are_named_and_left_for_re_entry()
+    {
+        using var data = new TempDirectory();
+        using var foreign = new TempDirectory();
+        using (var before = Factory(data))
+        {
+            var admin = await AdminAsync(before, "missing-keys-admin");
+
+            // The secret is protected with the first key, but the archive only carries the second.
+            var (keys, protectedValue) = await ForeignRingAsync(foreign.Path, "synthetic-lost-value", now => (now.AddDays(-3), now.AddYears(1)), extraKey: true);
+            await AddSecretAsync(before, "lost.token", protectedValue);
+
+            var archive = await ArchiveAsync(data, foreign.Path, [keys[1]], DateTime.UtcNow);
+            var report = await StageAsync(before, admin, archive);
+            Assert.Contains(report.Notes, note => note.Contains("lost.token", StringComparison.Ordinal));
+            Assert.Equal(report.SecretsTotal - 1, report.SecretsReadable);
+        }
+
+        SqliteConnection.ClearAllPools();
+
+        // A start that stops right after re-protecting: the names it couldn't read are in the marker, not only in memory.
+        var services = new ServiceCollection();
+        services.AddDataProtection().SetApplicationName("HomePort").PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(data.Path, "keys")));
+        await using (var provider = services.BuildServiceProvider())
+        {
+            Assert.Null(await PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance,
+                provider.GetRequiredService<IDataProtectionProvider>(), stopAfter: RestoreStep.SecretsReprotected));
+        }
+
+        var marker = PendingRestore.Read(data.Path)!;
+        Assert.Equal(RestoreStep.SecretsReprotected, marker.Step);
+        Assert.Contains(marker.Warnings!, warning => warning.Contains("lost.token", StringComparison.Ordinal));
+        SqliteConnection.ClearAllPools();
+
+        using var after = Factory(data);
+        _ = after.Services;
+
+        var outcome = after.Services.GetRequiredService<RestoreOutcomes>().Last!;
+        Assert.True(outcome.Applied);
+        Assert.Contains(outcome.Warnings, warning => warning.Contains("lost.token", StringComparison.Ordinal));
+        Assert.DoesNotContain(outcome.Warnings, warning => warning.Contains("synthetic-lost-value", StringComparison.Ordinal));
+        Assert.Contains("lost.token", Assert.Single(await after.AuditAsync("database.restore")).Detail, StringComparison.Ordinal);
+        await using var scope = after.Services.CreateAsyncScope();
+        Assert.Null(await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync("lost.token", Ct));
+        Assert.True(await scope.ServiceProvider.GetRequiredService<SecretStore>().ExistsAsync("lost.token", Ct));
+    }
+
+    [Fact]
+    public async Task A_trigger_in_the_archive_cannot_keep_old_sign_ins_alive()
+    {
+        using var data = new TempDirectory();
+        using (var before = Factory(data))
+        {
+            var admin = await AdminAsync(before, "trigger-admin");
+
+            // A planted database whose triggers silently skip the deletes that end sessions and reset links.
+            ExecuteSql(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName), """"
+                CREATE TRIGGER keep_sessions BEFORE DELETE ON Sessions BEGIN SELECT RAISE(IGNORE); END;
+                CREATE TRIGGER "keep ""tokens""" BEFORE DELETE ON AccountTokens BEGIN SELECT RAISE(IGNORE); END;
+                """");
+            Assert.NotEqual(0, await before.QueryAsync(db => db.Sessions.CountAsync(Ct)));
+
+            var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+            var report = await StageAsync(before, admin, archive);
+            Assert.True(report.Passed);
+        }
+
+        SqliteConnection.ClearAllPools();
+        using var after = Factory(data);
+        _ = after.Services;
+
+        Assert.Equal(0, await after.QueryAsync(db => db.Sessions.CountAsync(Ct)));
+        Assert.Equal(0, await after.QueryAsync(db => db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM sqlite_master WHERE type = 'trigger'").SingleAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task Recovery_codes_used_since_the_export_do_not_come_back_and_two_factor_stays_on()
+    {
+        using var data = new TempDirectory();
+        int userId;
+        using (var before = Factory(data))
+        {
+            var admin = await AdminAsync(before, "codes-admin");
+            var user = await before.AddUserAsync("codes-user", GroupLevels.User);
+            userId = user.Id;
+            await before.UpdateAsync(async db =>
+            {
+                (await db.Users.SingleAsync(u => u.Id == user.Id, Ct)).TotpRecoveryCodes = "synthetichash1 synthetichash2";
+                await db.SaveChangesAsync(Ct);
+            });
+            await using (var scope = before.Services.CreateAsyncScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(user.Id), "JBSWY3DPEHPK3PXP", Ct);
+            }
+
+            var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+            var report = await StageAsync(before, admin, archive);
+            Assert.Contains(report.Notes, note => note.Contains("recovery codes", StringComparison.Ordinal));
+        }
+
+        SqliteConnection.ClearAllPools();
+        using var after = Factory(data);
+        _ = after.Services;
+
+        Assert.Null(await after.QueryAsync(db => db.Users.Where(u => u.Id == userId).Select(u => u.TotpRecoveryCodes).SingleAsync(Ct)));
+        await using (var scope = after.Services.CreateAsyncScope())
+        {
+            Assert.True(await scope.ServiceProvider.GetRequiredService<SecretStore>().ExistsAsync(PasswordSignIn.TotpSecretName(userId), Ct));
+        }
+
+        var outcome = after.Services.GetRequiredService<RestoreOutcomes>().Last!;
+        Assert.Contains(outcome.Warnings, warning => warning.Contains("make new recovery codes", StringComparison.Ordinal));
+        Assert.Contains("recovery codes", Assert.Single(await after.AuditAsync("database.restore")).Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_archive_missing_a_table_HomePort_reads_fails_the_rehearsal()
+    {
+        using var data = new TempDirectory();
+        using var before = Factory(data);
+        var admin = await AdminAsync(before, "tables-admin");
+        ExecuteSql(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName), "DROP TABLE GateHandshakeCodes;");
+        var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+        await using var scope = before.Services.CreateAsyncScope();
+        using var upload = new RestoreUpload(data.Path);
+        await upload.SaveAsync(new MemoryStream(archive), Ct);
+        Assert.Null((await BackupsAdmin.OpenAsync(scope.ServiceProvider, admin, upload, Passphrase, Ct)).Error);
+
+        var (report, _) = await BackupsAdmin.RehearseAsync(scope.ServiceProvider, admin, upload, Ct);
+
+        Assert.False(report!.Passed);
+        Assert.Contains(report.Problems, problem => problem.Contains("no GateHandshakeCodes table", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_sessions_view_in_the_archive_fails_the_rehearsal()
+    {
+        using var data = new TempDirectory();
+        using var before = Factory(data);
+        var admin = await AdminAsync(before, "view-admin");
+
+        // The sessions HomePort reads would come from a view over a table the clearing doesn't know.
+        ExecuteSql(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName),
+            "ALTER TABLE Sessions RENAME TO Kept; CREATE VIEW sessions AS SELECT * FROM Kept;");
+        var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+        await using var scope = before.Services.CreateAsyncScope();
+        using var upload = new RestoreUpload(data.Path);
+        await upload.SaveAsync(new MemoryStream(archive), Ct);
+        Assert.Null((await BackupsAdmin.OpenAsync(scope.ServiceProvider, admin, upload, Passphrase, Ct)).Error);
+
+        var (report, _) = await BackupsAdmin.RehearseAsync(scope.ServiceProvider, admin, upload, Ct);
+
+        Assert.False(report!.Passed);
+        Assert.Contains(report.Problems, problem => problem.Contains("views", StringComparison.Ordinal));
+        Assert.NotNull((await BackupsAdmin.StageAsync(scope.ServiceProvider, admin, upload, Ct)).Error);
+    }
+
+    [Fact]
+    public async Task Settings_that_do_not_fit_their_class_are_refused_and_do_not_stop_a_running_install()
+    {
+        using var data = new TempDirectory();
+        using var before = Factory(data);
+        var admin = await AdminAsync(before, "settings-admin");
+        await before.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = "gate", Json = "{\"proxyEnabled\":\"bad\"}", Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        // Valid JSON that doesn't fit GateSettings: the gate and the alerts watcher log it and carry on.
+        await before.Services.GetRequiredService<HomePort.Web.Gate.Proxy.GateConfig>().ReloadAsync(Ct);
+        await before.Services.GetRequiredService<SecurityAlertWatcher>().ScanAsync(Ct);
+        Assert.Contains(before.Logs.Entries, entry => entry.Message.Contains("settings section gate can't be read", StringComparison.Ordinal));
+
+        var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+        await using var scope = before.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        using var upload = new RestoreUpload(data.Path);
+        await upload.SaveAsync(new MemoryStream(archive), Ct);
+        Assert.Null((await BackupsAdmin.OpenAsync(services, admin, upload, Passphrase, Ct)).Error);
+
+        var (report, _) = await BackupsAdmin.RehearseAsync(services, admin, upload, Ct);
+        Assert.False(report!.Passed);
+        Assert.Contains(report.Problems, problem => problem.Contains("'gate'", StringComparison.Ordinal) && problem.Contains("GateSettings", StringComparison.Ordinal));
+
+        // Checked again on the staged files themselves, even after a rehearsal that passed.
+        upload.Rehearsal = new RehearsalReport([], [], 0, 0, 0);
+        var (marker, error) = await BackupsAdmin.StageAsync(services, admin, upload, Ct);
+        Assert.Null(marker);
+        Assert.Contains("'gate'", error!.Message, StringComparison.Ordinal);
+        Assert.Null(PendingRestore.Read(data.Path));
+    }
+
+    private static void ExecuteSql(string databasePath, string sql)
+    {
+        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    [Fact]
+    public async Task An_archive_dated_in_the_future_is_refused()
+    {
+        using var data = new TempDirectory();
+        using var before = Factory(data);
+        var admin = await AdminAsync(before, "future-admin");
+        var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow.AddHours(1));
+        await using var scope = before.Services.CreateAsyncScope();
+        using var upload = new RestoreUpload(data.Path);
+        await upload.SaveAsync(new MemoryStream(archive), Ct);
+
+        var (preview, error) = await BackupsAdmin.OpenAsync(scope.ServiceProvider, admin, upload, Passphrase, Ct);
+
+        Assert.Null(preview);
+        Assert.Contains("future", error!.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(upload.ExtractedPath));
+    }
+
+    [Fact]
+    public async Task Scratch_left_by_a_crash_is_swept_at_startup_and_by_the_scheduler_but_not_while_in_use()
+    {
+        using var data = new TempDirectory();
+        var work = Directory.CreateDirectory(Path.Combine(data.Path, BackupFolders.WorkFolderName)).FullName;
+        var leftovers = Leftovers(work, "first");
+        var export = Path.Combine(work, "export-keep" + BackupExport.Extension);
+        await File.WriteAllTextAsync(export, "encrypted", Ct);
+
+        using var factory = Factory(data);
+        _ = factory.Services;
+
+        Assert.All(leftovers, path => Assert.False(Path.Exists(path), path));
+        Assert.True(File.Exists(export));
+
+        // One in use right now (a rehearsal or restore running) stays; a new leftover goes at the next round.
+        var claimed = BackupFolders.Claim(data.Path, "keyring-");
+        Directory.CreateDirectory(claimed);
+        await File.WriteAllTextAsync(Path.Combine(claimed, "key-in-use.xml"), "<key />", Ct);
+        leftovers = Leftovers(work, "second");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await BackupScheduler.RunDueAsync(scope.ServiceProvider, Ct);
+        }
+
+        Assert.All(leftovers, path => Assert.False(Path.Exists(path), path));
+        Assert.True(File.Exists(Path.Combine(claimed, "key-in-use.xml")));
+        BackupFolders.Release(claimed);
+        Assert.False(Directory.Exists(claimed));
+    }
+
+    // What a crash part way through a restore check or an export leaves: a throwaway key ring with a plaintext key, a
+    // rehearsal copy of a database and an export snapshot with its WAL.
+    private static string[] Leftovers(string work, string tag)
+    {
+        var keyring = Directory.CreateDirectory(Path.Combine(work, $"keyring-{tag}")).FullName;
+        File.WriteAllText(Path.Combine(keyring, $"key-{Guid.NewGuid():D}.xml"), "<key />");
+        var rehearsal = Directory.CreateDirectory(Path.Combine(work, $"rehearsal-{tag}")).FullName;
+        File.WriteAllText(Path.Combine(rehearsal, "homeport.db"), "synthetic");
+        var snapshot = Path.Combine(work, $"snapshot-{tag}.db");
+        File.WriteAllText(snapshot, "synthetic");
+        File.WriteAllText(snapshot + "-wal", "synthetic");
+        return [keyring, rehearsal, snapshot, snapshot + "-wal"];
+    }
+
+    [Theory]
+    [InlineData("id")]
+    [InlineData("element")]
+    [InlineData("deserializer")]
+    [InlineData("encrypted")]
+    [InlineData("algorithm")]
+    public void Key_files_that_are_not_plain_standard_keys_are_refused(string breakage)
+    {
+        using var folder = new TempDirectory();
+        var now = DateTimeOffset.UtcNow;
+        var services = new ServiceCollection();
+        services.AddDataProtection().SetApplicationName("HomePort").PersistKeysToFileSystem(new DirectoryInfo(folder.Path));
+        Guid id;
+        using (var provider = services.BuildServiceProvider())
+        {
+            id = provider.GetRequiredService<IKeyManager>().CreateNewKey(now.AddDays(-1), now.AddYears(10)).KeyId;
+        }
+
+        var path = Path.Combine(folder.Path, KeyFile(id));
+        var sound = ArchiveKeyRing.Sanitize(path);
+        Assert.NotNull(sound);
+        Assert.Equal(id, sound.Value.Id);
+
+        var key = XElement.Load(path);
+        var masterKey = key.Descendants("masterKey").Single();
+        switch (breakage)
+        {
+            case "id":
+                key.SetAttributeValue("id", Guid.NewGuid().ToString("D"));
+                break;
+            case "element":
+                key.Add(new XElement("revocationDate", now));
+                break;
+            case "deserializer":
+                key.Element("descriptor")!.SetAttributeValue("deserializerType", "Evil.Deserializer, Evil");
+                break;
+            case "encrypted":
+                masterKey.ReplaceNodes(new XElement("encryptedSecret", new XAttribute("decryptorType", "Evil.Decryptor, Evil")));
+                break;
+            default:
+                key.Descendants("encryption").Single().SetAttributeValue("algorithm", "DES");
+                break;
+        }
+
+        key.Save(path);
+        Assert.Null(ArchiveKeyRing.Sanitize(path));
+    }
+
+    [Fact]
+    public async Task A_start_after_a_crash_past_the_swap_finishes_the_restore()
+    {
+        using var data = new TempDirectory();
+        var tabs = Directory.CreateDirectory(Path.Combine(data.Path, "images", "tabs")).FullName;
+        using (var before = Factory(data))
+        {
+            var admin = await AdminAsync(before, "crash-admin");
+            await File.WriteAllTextAsync(Path.Combine(tabs, "upload-kept.png"), "synthetic image", Ct);
+            var live = Path.Combine(data.Path, DatabaseSetup.DatabaseFileName);
+            var (path, _) = await BackupExport.CreateAsync(live, data.Path, Passphrase, includeKeyRing: false, TimeProvider.System, Ct, BackupCrypto.MinIterations);
+            var archive = await File.ReadAllBytesAsync(path, Ct);
+            File.Delete(path);
+
+            File.Delete(Path.Combine(tabs, "upload-kept.png"));
+            await File.WriteAllTextAsync(Path.Combine(tabs, "upload-later.png"), "later", Ct);
+            await StageAsync(before, admin, archive);
+            await before.Services.GetRequiredService<SecurityAlertWatcher>().ScanAsync(Ct);
+        }
+
+        SqliteConnection.ClearAllPools();
+
+        // The first start swaps the database and stops there, as a crash would.
+        Assert.Null(await PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance, protection: null, stopAfter: RestoreStep.Swapped));
+        var marker = PendingRestore.Read(data.Path)!;
+        Assert.Equal(RestoreStep.Swapped, marker.Step);
+        Assert.True(File.Exists(Path.Combine(tabs, "upload-later.png")));
+        Assert.True(File.Exists(Path.Combine(data.Path, SecurityAlertState.FileName)));
+        SqliteConnection.ClearAllPools();
+
+        // ...and the next one crashed between moving the current tab images aside and moving the restored ones in.
+        var aside = Path.Combine(data.Path, BackupFolders.PreviousFolderName, marker.Previous!, "images", "tabs");
+        Directory.CreateDirectory(Path.GetDirectoryName(aside)!);
+        Directory.Move(tabs, aside);
+
+        using var after = Factory(data);
+        _ = after.Services;
+
+        var outcome = after.Services.GetRequiredService<RestoreOutcomes>().Last;
+        Assert.True(outcome is { Applied: true, Problem: null });
+        Assert.Single(await after.AuditAsync("database.restore"));
+        Assert.Empty(await after.AuditAsync("database.restore.failed"));
+        Assert.True(File.Exists(Path.Combine(tabs, "upload-kept.png")));
+        Assert.False(File.Exists(Path.Combine(tabs, "upload-later.png")));
+        Assert.Single(Directory.EnumerateFiles(Path.Combine(data.Path, BackupFolders.PreviousFolderName), SecurityAlertState.FileName, SearchOption.AllDirectories));
+        Assert.False(Directory.Exists(PendingRestore.Folder(data.Path)));
+
+        Assert.True(File.Exists(Path.Combine(aside, "upload-later.png")));
+
+        // Carrying on didn't take a second "safety" copy, which would have been of the restored database.
+        var safety = Assert.Single(await after.QueryAsync(db => Task.FromResult(BackupCatalog.List(db))), b => b.Note.Kind == BackupNote.BeforeRestore);
+        Assert.Equal(outcome!.SafetyBackup, safety.Name);
+
+        // The entry names the restore, so writing it again (a crash before the clean-up) adds nothing.
+        Assert.StartsWith($"Restore {marker.RestoreId}: ", Assert.Single(await after.AuditAsync("database.restore")).Detail, StringComparison.Ordinal);
+        await using (var scope = after.Services.CreateAsyncScope())
+        {
+            await BackupsAdmin.AuditOutcomeAsync(scope.ServiceProvider, Ct);
+        }
+
+        Assert.Single(await after.AuditAsync("database.restore"));
+    }
+
+    [Fact]
+    public async Task Restored_files_that_cannot_be_moved_into_place_stop_startup_and_the_next_start_finishes()
+    {
+        using var data = new TempDirectory();
+        var tabs = Directory.CreateDirectory(Path.Combine(data.Path, "images", "tabs")).FullName;
+        await StageExportAsync(data, "blocked-files-admin", async () =>
+        {
+            await File.WriteAllTextAsync(Path.Combine(tabs, "upload-kept.png"), "synthetic image", Ct);
+        });
+
+        Assert.Null(await PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance, protection: null, stopAfter: RestoreStep.Swapped));
+        var marker = PendingRestore.Read(data.Path)!;
+        SqliteConnection.ClearAllPools();
+
+        // Something already sits where the current images would be set aside.
+        var blocker = Directory.CreateDirectory(Path.Combine(data.Path, BackupFolders.PreviousFolderName, marker.Previous!, "images", "tabs")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(blocker, "in-the-way.png"), "x", Ct);
+        AssertStartupStops(data, "moving the restored images");
+        Assert.Equal(RestoreStep.Swapped, PendingRestore.Read(data.Path)!.Step);
+        Assert.True(File.Exists(Path.Combine(PendingRestore.Folder(data.Path), "files", "images", "tabs", "upload-kept.png")));
+
+        Directory.Delete(blocker, recursive: true);
+        SqliteConnection.ClearAllPools();
+        using var after = Factory(data);
+        _ = after.Services;
+
+        Assert.True(after.Services.GetRequiredService<RestoreOutcomes>().Last is { Applied: true });
+        Assert.True(File.Exists(Path.Combine(tabs, "upload-kept.png")));
+        Assert.False(Directory.Exists(PendingRestore.Folder(data.Path)));
+    }
+
+    [Fact]
+    public async Task Secrets_that_cannot_be_written_back_stop_startup_and_keep_the_archive_keys_for_the_next_start()
+    {
+        using var data = new TempDirectory();
+        using var foreign = new TempDirectory();
+        using (var before = Factory(data))
+        {
+            var admin = await AdminAsync(before, "blocked-secrets-admin");
+            var (keys, protectedValue) = await ForeignRingAsync(foreign.Path, "synthetic-foreign-value", now => (now.AddDays(-3), now.AddYears(1)));
+            await AddSecretAsync(before, "foreign.token", protectedValue);
+
+            // The other server's Entra certificate, protected with its key.
+            var services = new ServiceCollection();
+            services.AddDataProtection().SetApplicationName("HomePort").PersistKeysToFileSystem(new DirectoryInfo(foreign.Path));
+            await using (var provider = services.BuildServiceProvider())
+            {
+                var certificate = provider.GetRequiredService<IDataProtectionProvider>().CreateProtector(EntraCertificate.Purpose).Protect("synthetic pfx"u8.ToArray());
+                await File.WriteAllBytesAsync(Path.Combine(foreign.Path, EntraCertificate.FileName), certificate, Ct);
+            }
+
+            var archive = await ArchiveAsync(data, foreign.Path, keys, DateTime.UtcNow, ["keys/" + EntraCertificate.FileName]);
+            await StageAsync(before, admin, archive);
+        }
+
+        SqliteConnection.ClearAllPools();
+
+        // A folder where the certificate has to go: writing it fails.
+        var blocker = Directory.CreateDirectory(Path.Combine(data.Path, "keys", EntraCertificate.FileName)).FullName;
+        AssertStartupStops(data, "protecting the restored secrets");
+        Assert.Equal(RestoreStep.FilesMoved, PendingRestore.Read(data.Path)!.Step);
+        Assert.True(Directory.Exists(Path.Combine(PendingRestore.Folder(data.Path), "files", "keys")));
+        Assert.Empty(Directory.EnumerateDirectories(Path.Combine(data.Path, BackupFolders.WorkFolderName), "keyring-*"));
+
+        Directory.Delete(blocker);
+        SqliteConnection.ClearAllPools();
+        using var after = Factory(data);
+        _ = after.Services;
+
+        var outcome = after.Services.GetRequiredService<RestoreOutcomes>().Last!;
+        Assert.True(outcome.Applied);
+        Assert.Empty(outcome.Warnings);
+        Assert.True(File.Exists(Path.Combine(data.Path, "keys", EntraCertificate.FileName)));
+        await using var scope = after.Services.CreateAsyncScope();
+        Assert.Equal("synthetic-foreign-value", await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync("foreign.token", Ct));
+    }
+
+    // Starting HomePort fails with the restore's own message, which names the step.
+    private static void AssertStartupStops(TempDirectory data, string step)
+    {
+        var failing = Factory(data);
+        try
+        {
+            var thrown = Record.Exception(() => failing.Services);
+            Assert.NotNull(thrown);
+            Assert.Contains($"A restore stopped part way, while {step}", thrown.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            try
+            {
+                failing.Dispose();
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or AggregateException)
+            {
+            }
+        }
+    }
+
+    // A restore of an export of this data folder, staged by a fresh admin; change runs before the export.
+    private static async Task StageExportAsync(TempDirectory data, string adminName, Func<Task> change)
+    {
+        using var before = Factory(data);
+        var admin = await AdminAsync(before, adminName);
+        await change();
+        var live = Path.Combine(data.Path, DatabaseSetup.DatabaseFileName);
+        var (path, _) = await BackupExport.CreateAsync(live, data.Path, Passphrase, includeKeyRing: false, TimeProvider.System, Ct, BackupCrypto.MinIterations);
+        var archive = await File.ReadAllBytesAsync(path, Ct);
+        File.Delete(path);
+        await StageAsync(before, admin, archive);
+    }
+
+    private static async Task<(Guid[] Keys, string ProtectedValue)> ForeignRingAsync(
+        string folder, string value, Func<DateTimeOffset, (DateTimeOffset Activation, DateTimeOffset Expiration)> dates, bool extraKey = false)
+    {
+        var services = new ServiceCollection();
+        services.AddDataProtection().SetApplicationName("HomePort").PersistKeysToFileSystem(new DirectoryInfo(folder));
+        await using var provider = services.BuildServiceProvider();
+        var manager = provider.GetRequiredService<IKeyManager>();
+        var (activation, expiration) = dates(DateTimeOffset.UtcNow);
+        var first = manager.CreateNewKey(activation, expiration).KeyId;
+        var protectedValue = provider.GetRequiredService<IDataProtectionProvider>().CreateProtector(SecretStore.Purpose).Protect(value);
+        Assert.Equal(first, KeyIdOf(protectedValue));
+        Guid[] keys = extraKey ? [first, manager.CreateNewKey(activation, expiration).KeyId] : [first];
+        return (keys, protectedValue);
+    }
+
+    private static Task AddSecretAsync(HomePortFactory on, string name, string protectedValue) =>
+        on.UpdateAsync(async db =>
+        {
+            db.Secrets.Add(new HomePort.Data.Secret { Name = name, ProtectedValue = protectedValue, Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+        });
+
+    // An archive of the live database with the given keys from the foreign ring's folder.
+    private static async Task<byte[]> ArchiveAsync(TempDirectory data, string keyFolder, Guid[] keys, DateTime created, string[]? extraKeyFiles = null)
+    {
+        var copy = Path.Combine(data.Path, $"archive-{Guid.NewGuid():N}.db");
+        DatabaseSetup.BackUp(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName), copy);
+        using var archive = new MemoryStream();
+        await BackupArchive.WriteAsync(archive, Passphrase, copy,
+            [.. keys.Select(id => (KeyEntry(id), Path.Combine(keyFolder, KeyFile(id)))), .. (extraKeyFiles ?? []).Select(entry => (entry, Path.Combine(keyFolder, Path.GetFileName(entry))))],
+            new BackupManifest { Created = created, HomePortVersion = "test" }, Ct, BackupCrypto.MinIterations);
+        File.Delete(copy);
+        return archive.ToArray();
+    }
+
+    private static HashSet<string> KeyFilesIn(string folder) =>
+        [.. Directory.EnumerateFiles(folder, "key-*.xml").Select(Path.GetFileName).OfType<string>()];
+
+    private static HomePortFactory Factory(TempDirectory data) => new()
+    {
+        Settings = [("HomePort:DataPath", data.Path)],
+
+        // Timers only fire when a test says so: the alerts watcher and the scheduler stay out of the way.
+        TestServices = services => services.AddSingleton<TimeProvider>(new ManualTimers()),
+    };
+
+    private static async Task<RehearsalReport> StageAsync(HomePortFactory on, CurrentUser admin, byte[] archive)
+    {
+        await using var scope = on.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        using var upload = new RestoreUpload(services.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>().ResolvedDataPath);
+        await upload.SaveAsync(new MemoryStream(archive), Ct);
+        Assert.Null((await BackupsAdmin.OpenAsync(services, admin, upload, Passphrase, Ct)).Error);
+        var (report, error) = await BackupsAdmin.RehearseAsync(services, admin, upload, Ct);
+        Assert.Null(error);
+        Assert.True(report!.Passed, string.Join(" ", report.Problems));
+        Assert.Null((await BackupsAdmin.StageAsync(services, admin, upload, Ct)).Error);
+        return report;
+    }
+
+    private static async Task<CurrentUser> AdminAsync(HomePortFactory on, string name)
+    {
+        var user = await on.AddUserAsync(name, GroupLevels.Admin);
+        using var client = await on.SignedInClientAsync(user);
+        var session = await on.QueryAsync(db => db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).SingleAsync(Ct));
+        return new CurrentUser(user.Id, user.Username, GroupLevels.Admin, session);
+    }
+
+    private static string KeyFile(Guid id) => $"key-{id:D}.xml";
+
+    private static string KeyEntry(Guid id) => "keys/" + KeyFile(id);
+
+    // A Data Protection payload starts with a 4-byte magic header, then the id of the key that protected it.
+    private static Guid KeyIdOf(string payload) => new(Base64Url.DecodeFromChars(payload).AsSpan(4, 16));
+}
