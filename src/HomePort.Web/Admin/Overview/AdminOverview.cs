@@ -7,6 +7,7 @@ using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Components.Admin.Audit;
 using HomePort.Web.Gate;
 using HomePort.Web.Homepage;
+using HomePort.Web.SecurityAlerts;
 using HomePort.Web.Settings;
 using HomePort.Web.Users;
 using Microsoft.Data.Sqlite;
@@ -67,6 +68,8 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         var gate = await settings.GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
         var gatedApps = await db.GatedApps.CountAsync(app => app.Enabled, cancellationToken);
         var sso = oidc.UsableProviders().Select(provider => provider.Preset.NameFor(provider.Settings)).ToList();
+        // Admins only, like the Security alerts page.
+        var alerts = isAdmin ? await SecurityAlertStatus.LoadAsync(services, cancellationToken) : null;
 
         var setup = new List<SetupStep>
         {
@@ -84,6 +87,10 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
             setup.Add(new("Protect admins with two-factor sign-in",
                 adminsWithTwoFactor > 0 ? $"{HumanText.Count(adminsWithTwoFactor, "admin")} with two-factor sign-in." : "Turn it on for your own account under Account › Security.",
                 "/account/security", adminsWithTwoFactor > 0));
+
+            setup.Add(new("Send security alerts somewhere",
+                alerts!.Delivering ? $"{alerts.Summary}." : alerts.EventsOn == 0 ? "No alerts are switched on." : "Alerts are on but go nowhere: turn on email, a webhook or ntfy.",
+                "/admin/security-alerts", alerts.Delivering || alerts.EventsOn == 0));
 
             var imported = await db.AuditLog.AnyAsync(entry => entry.Action == "import.organizr", cancellationToken);
             setup.Add(new("Bring in Organizr, or keep a backup",
@@ -112,6 +119,11 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         if (SsoRow(oidc, services.GetRequiredService<EntraCertificate>(), now) is { } ssoRow)
         {
             health.Add(ssoRow);
+        }
+
+        if (alerts is not null)
+        {
+            health.Add(AlertsRow(alerts));
         }
 
         health.Add(new("Built-in gate", gate.ProxyEnabled ? $"On, {HumanText.Count(gatedApps, "app")}" : "Off", HealthLevel.Neutral, Href: "/admin/gate", LinkText: "Gate"));
@@ -345,6 +357,14 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
                 ? new("Homepage widgets", $"{enabled.Count} on", HealthLevel.Neutral, "Not loaded since HomePort started")
                 : new("Homepage widgets", $"{enabled.Count} on, loading fine", HealthLevel.Ok, lastGoodText + failuresText);
     }
+
+    // The same line as the Security alerts page's status strip.
+    private static HealthRow AlertsRow(SecurityAlertStatus alerts) => alerts.Status switch
+    {
+        Components.Admin.AdminStatus.Ok => new("Security alerts", alerts.Summary, HealthLevel.Ok, alerts.EventsText),
+        Components.Admin.AdminStatus.Off => new("Security alerts", alerts.Summary, HealthLevel.Neutral, Href: "/admin/security-alerts", LinkText: "Security alerts"),
+        _ => new("Security alerts", alerts.Summary, HealthLevel.Warn, alerts.EventsText, "/admin/security-alerts", alerts.Delivering ? "Check" : "Set up"),
+    };
 
     private static HealthRow? SsoRow(OidcConfig oidc, EntraCertificate entra, DateTime now)
     {
