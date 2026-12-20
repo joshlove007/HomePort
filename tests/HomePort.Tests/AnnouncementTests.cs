@@ -1,0 +1,370 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using HomePort.Data;
+using HomePort.Web.Announcements;
+using HomePort.Web.Auth;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests;
+
+public sealed partial class AnnouncementTests(HomePortFactory factory) : IClassFixture<HomePortFactory>
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private static readonly DateTime Now = DateTime.UtcNow;
+
+    [Fact]
+    public async Task Signed_in_people_see_active_announcements_for_everyone_and_for_their_own_group()
+    {
+        await AddAsync("Everyone now");
+        await AddAsync("Users only", groups: [GroupLevels.User]);
+        await AddAsync("Power users only", groups: [GroupLevels.PowerUser]);
+        await AddAsync("Starts tomorrow", starts: Now.AddDays(1));
+        await AddAsync("Ended yesterday", starts: Now.AddDays(-3), ends: Now.AddDays(-1));
+        await AddAsync("Showing until tomorrow", starts: Now.AddDays(-1), ends: Now.AddDays(1));
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync("target-user", GroupLevels.User));
+
+        var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        Assert.Contains("Everyone now", html, StringComparison.Ordinal);
+        Assert.Contains("Users only", html, StringComparison.Ordinal);
+        Assert.Contains("Showing until tomorrow", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Power users only", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Starts tomorrow", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Ended yesterday", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Critical_announcements_come_first()
+    {
+        await AddAsync("Order info");
+        await AddAsync("Order critical", severity: AnnouncementSeverity.Critical);
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync("order-user", GroupLevels.User));
+
+        var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        Assert.True(html.IndexOf("Order critical", StringComparison.Ordinal) < html.IndexOf("Order info", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_closed_announcement_stays_closed_for_that_person_only()
+    {
+        var id = await AddAsync("Close me");
+        using var closer = await factory.SignedInClientAsync(await factory.AddUserAsync("closer", GroupLevels.User));
+        using var other = await factory.SignedInClientAsync(await factory.AddUserAsync("not-closer", GroupLevels.User));
+        var page = await closer.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        using var response = await PostDismissAsync(closer, id, page, fetch: true);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.DoesNotContain("Close me", await closer.GetStringAsync(new Uri("/", UriKind.Relative), Cancel), StringComparison.Ordinal);
+        Assert.Contains("Close me", await other.GetStringAsync(new Uri("/", UriKind.Relative), Cancel), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Closing_without_script_goes_back_to_the_page_and_never_to_another_site()
+    {
+        var first = await AddAsync("Close without script");
+        var second = await AddAsync("Close with a bad return");
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync("noscript-closer", GroupLevels.User));
+        var page = await client.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        using var back = await PostDismissAsync(client, first, page, fetch: false, returnTo: "/tab/plex?x=1");
+        using var offsite = await PostDismissAsync(client, second, page, fetch: false, returnTo: "//evil.example/");
+
+        Assert.Equal("/tab/plex?x=1", back.Headers.Location?.OriginalString);
+        Assert.Equal("/", offsite.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task Announcements_nobody_may_close_cant_be_closed_and_closing_needs_the_antiforgery_token()
+    {
+        var fixedId = await AddAsync("Cannot close", dismissible: false);
+        var closable = await AddAsync("Needs a token");
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync("token-closer", GroupLevels.User));
+        var page = await client.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        using var refused = await PostDismissAsync(client, fixedId, page, fetch: true);
+        using var noToken = await client.PostAsync(new Uri(AnnouncementEndpoints.DismissPath(closable), UriKind.Relative),
+            new FormUrlEncodedContent([]), Cancel);
+        var after = await client.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, noToken.StatusCode);
+        Assert.Contains("Cannot close", after, StringComparison.Ordinal);
+        Assert.Contains("Needs a token", after, StringComparison.Ordinal);
+        Assert.DoesNotContain(AnnouncementEndpoints.DismissPath(fixedId), after, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Only_public_announcements_for_everyone_show_on_the_sign_in_page()
+    {
+        await AddAsync("Public notice", isPublic: true);
+        await AddAsync("Members notice");
+        // Only reachable by writing the row directly; the rules refuse it.
+        await AddAsync("Public but for one group", groups: [GroupLevels.User], isPublic: true);
+        using var client = factory.AnonymousClient();
+
+        var html = await client.GetStringAsync(new Uri("/signin", UriKind.Relative), Cancel);
+
+        Assert.Contains("Public notice", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Members notice", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Public but for one group", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-hp-dismiss", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Markup_in_an_announcement_shows_as_text()
+    {
+        await AddAsync("<script>alert('title')</script>",
+            text: "<img src=x onerror=alert(1)> **bold** [click](javascript:alert(2)) [ok](https://example.com/a?b=1&c=\"2\")");
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync("xss-reader", GroupLevels.User));
+
+        var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        Assert.DoesNotContain("<script>alert", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<img src=x", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"javascript", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("&lt;script&gt;", html, StringComparison.Ordinal);
+        Assert.Contains("&lt;img src=x onerror=alert(1)&gt;", html, StringComparison.Ordinal);
+        Assert.Contains("<strong>bold</strong>", html, StringComparison.Ordinal);
+        Assert.Contains("<a href=\"https://example.com/a?b=1&amp;c=%222%22\" target=\"_blank\" rel=\"noopener noreferrer\">ok</a>", html, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("**a** and *b* and _c_", "<p><strong>a</strong> and <em>b</em> and <em>c</em></p>")]
+    [InlineData("`<b>`", "<p><code>&lt;b&gt;</code></p>")]
+    [InlineData("one\ntwo\n\n- x\n- [home](/tab/a)", "<p>one<br>two</p><ul><li>x</li><li><a href=\"/tab/a\">home</a></li></ul>")]
+    [InlineData("[x](//evil.example) [y](data:text/html,hi)", "<p>[x](//evil.example) [y](data:text/html,hi)</p>")]
+    [InlineData("snake_case_name stays", "<p>snake_case_name stays</p>")]
+    public void Markdown_lite_renders_only_its_own_tags(string text, string html) => Assert.Equal(html, AnnouncementText.ToHtml(text));
+
+    [Fact]
+    public async Task Only_admins_manage_announcements_and_every_change_is_audited()
+    {
+        var admin = await factory.AddUserAsync("announce-admin", GroupLevels.Admin);
+        var coAdmin = await factory.AddUserAsync("announce-coadmin", GroupLevels.CoAdmin);
+        var adminCaller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
+        var coAdminCaller = new CurrentUser(coAdmin.Id, coAdmin.Username, GroupLevels.CoAdmin, null);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var time = TimeProvider.System;
+
+        var (_, refused) = await AnnouncementRules.SaveAsync(db, coAdminCaller, time, null, new AnnouncementDraft { Title = "Co-admin's" }, Cancel);
+        var (id, created) = await AnnouncementRules.SaveAsync(db, adminCaller, time, null,
+            new AnnouncementDraft { Title = "Audited", Severity = AnnouncementSeverity.Warning, GroupIds = [GroupLevels.User] }, Cancel);
+        var (_, changed) = await AnnouncementRules.SaveAsync(db, adminCaller, time, id,
+            new AnnouncementDraft { Title = "Audited again", Severity = AnnouncementSeverity.Warning, GroupIds = [GroupLevels.User] }, Cancel);
+        var deleteRefused = await AnnouncementRules.DeleteAsync(db, coAdminCaller, time, id, Cancel);
+        var deleted = await AnnouncementRules.DeleteAsync(db, adminCaller, time, id, Cancel);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, refused?.Status);
+        Assert.Null(created);
+        Assert.Null(changed);
+        Assert.Equal(StatusCodes.Status403Forbidden, deleteRefused?.Status);
+        Assert.Null(deleted);
+        Assert.False(await db.Announcements.AnyAsync(a => a.Title == "Co-admin's", Cancel));
+        var audit = await db.AuditLog.AsNoTracking().Where(a => a.UserId == admin.Id).OrderBy(a => a.Id).Select(a => new { a.Action, a.Detail }).ToListAsync(Cancel);
+        Assert.Equal(["announcement.create", "announcement.update", "announcement.delete"], audit.Select(a => a.Action));
+        Assert.Contains("for group 4", audit[0].Detail, StringComparison.Ordinal);
+        Assert.StartsWith($"Announcement {id} 'Audited again': title;", audit[1].Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_admin_page_is_for_admins_only()
+    {
+        using var coAdmin = await factory.SignedInClientAsync(await factory.AddUserAsync("page-coadmin", GroupLevels.CoAdmin));
+        using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync("page-admin", GroupLevels.Admin));
+
+        using var denied = await coAdmin.GetAsync(new Uri("/admin/announcements", UriKind.Relative), Cancel);
+        using var allowed = await admin.GetAsync(new Uri("/admin/announcements", UriKind.Relative), Cancel);
+
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("", false, null, "Give the announcement a title.")]
+    [InlineData("Fine", true, GroupLevels.User, "Only an announcement for everyone can show on the sign-in page.")]
+    [InlineData("Fine", false, 42, "One of the chosen groups doesn't exist any more. Choose again.")]
+    public async Task Drafts_that_make_no_sense_are_refused(string title, bool isPublic, int? group, string message)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var draft = new AnnouncementDraft { Title = title, Public = isPublic, GroupIds = group is { } g ? [g] : [] };
+
+        Assert.Equal(message, (await AnnouncementRules.CheckAsync(db, draft, Cancel))?.Message);
+        Assert.Equal("The end has to be after the start.",
+            (await AnnouncementRules.CheckAsync(db, new AnnouncementDraft { Title = "x", Starts = Now, Ends = Now.AddHours(-1) }, Cancel))?.Message);
+    }
+
+    [Fact]
+    public async Task Deleting_a_group_takes_it_out_of_announcements_and_never_hands_them_to_the_next_group_with_its_id()
+    {
+        using var own = new HomePortFactory();
+        await own.UpdateAsync(async db =>
+        {
+            db.Groups.AddRange(new HomePort.Data.Group { Id = 5, Name = "Family" }, new HomePort.Data.Group { Id = 6, Name = "Friends" });
+            await db.SaveChangesAsync(Cancel);
+        });
+        var onlyFriends = await AddAsync(own, "For friends only", [6]);
+        var both = await AddAsync(own, "For family and friends", [5, 6]);
+        var family = await AddAsync(own, "For family", [5]);
+        using var coAdmin = await own.SignedInClientAsync(await own.AddUserAsync("group-deleter", GroupLevels.CoAdmin));
+
+        using var deleted = await coAdmin.DeleteAsync(new Uri("/api/v2/groups/6", UriKind.Relative), Cancel);
+        // The next custom group gets the free id 6 again.
+        await own.UpdateAsync(async db =>
+        {
+            db.Groups.Add(new HomePort.Data.Group { Id = 6, Name = "Newcomers" });
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var newcomer = await own.SignedInClientAsync(await own.AddUserAsync("newcomer", 6));
+        var html = await newcomer.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.DoesNotContain("For friends only", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("For family and friends", html, StringComparison.Ordinal);
+        await own.UpdateAsync(async db =>
+        {
+            var left = await db.Announcements.AsNoTracking().ToDictionaryAsync(a => a.Id, a => a.GroupIds, Cancel);
+            Assert.False(left.ContainsKey(onlyFriends));
+            Assert.Equal(5, Assert.Single(left[both]));
+            Assert.Equal(5, Assert.Single(left[family]));
+            var audit = await db.AuditLog.AsNoTracking().Where(a => a.Action.StartsWith("announcement.")).Select(a => a.Action + " " + a.Detail).ToListAsync(Cancel);
+            Assert.Contains($"announcement.delete Announcement {onlyFriends} 'For friends only'; its only group, 6, was deleted", audit);
+            Assert.Contains($"announcement.update Announcement {both} 'For family and friends': groups; group 6 was deleted", audit);
+        });
+    }
+
+    [Fact]
+    public async Task A_failed_close_only_counts_when_the_close_was_stored_meanwhile()
+    {
+        var gone = await AddAsync("Deleted while closing");
+        var twice = await AddAsync("Closed in two tabs");
+        var user = await factory.AddUserAsync("racing-closer", GroupLevels.User);
+        var caller = new CurrentUser(user.Id, user.Username, GroupLevels.User, null);
+
+        // The announcement disappears just before the dismissal is written: that failure must reach the browser.
+        await using (var db = DatabaseWith(new BeforeSaving($"DELETE FROM Announcements WHERE Id = {gone}")))
+        {
+            await Assert.ThrowsAsync<DbUpdateException>(() => AnnouncementRules.DismissAsync(db, caller, gone, DateTime.UtcNow, Cancel));
+        }
+
+        // Another tab stores the same dismissal first: closed either way.
+        await using (var db = DatabaseWith(new BeforeSaving(
+            $"INSERT INTO AnnouncementDismissals (AnnouncementId, UserId, Time) VALUES ({twice}, {user.Id}, '2026-12-19 12:00:00')")))
+        {
+            Assert.True(await AnnouncementRules.DismissAsync(db, caller, twice, DateTime.UtcNow, Cancel));
+        }
+    }
+
+    [Fact]
+    public void The_editor_waits_while_a_save_runs_and_only_closes_the_draft_it_saved()
+    {
+        var page = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "HomePort.Web", "Components", "Admin", "AnnouncementsPage.razor"));
+
+        Assert.Contains("<MudForm Disabled=\"_busy\">", page, StringComparison.Ordinal);
+        Assert.Contains("OnClick=\"@(() => OpenEdit(context.Announcement, context.Dismissed))\" Disabled=\"_busy\"", page, StringComparison.Ordinal);
+        Assert.Contains("OnClick=\"OpenNew\" Disabled=\"@(_form is not null || _busy)\"", page, StringComparison.Ordinal);
+        Assert.Contains("if (error is null && ReferenceEquals(_form, form))", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_banner_script_only_removes_a_banner_on_the_endpoints_own_204()
+    {
+        var script = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "HomePort.Web", "wwwroot", "js", "announcements.js"));
+
+        Assert.Contains("redirect: 'manual'", script, StringComparison.Ordinal);
+        Assert.Contains("if (response.status === 204) {", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("response.ok", script, StringComparison.Ordinal);
+    }
+
+    private HomePortDb DatabaseWith(BeforeSaving interceptor) =>
+        new(new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={factory.DatabasePath};Pooling=False").AddInterceptors(interceptor).Options);
+
+    /// <summary>Runs one statement on a connection of its own right before the context saves, as another request would.</summary>
+    private sealed class BeforeSaving(string sql) : SaveChangesInterceptor
+    {
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            var path = ((SqliteConnection)eventData.Context!.Database.GetDbConnection()).DataSource;
+            await using var other = new SqliteConnection($"Data Source={path};Pooling=False");
+            await other.OpenAsync(cancellationToken);
+            await using var command = other.CreateCommand();
+            command.CommandText = sql;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            return result;
+        }
+    }
+
+    private static string RepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "HomePort.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory?.FullName ?? throw new InvalidOperationException("Run the tests from the repository.");
+    }
+
+    private static async Task<int> AddAsync(HomePortFactory target, string title, List<int> groups)
+    {
+        var announcement = new Announcement { Title = title, GroupIds = groups, Created = Now, Updated = Now };
+        await target.UpdateAsync(async db =>
+        {
+            db.Announcements.Add(announcement);
+            await db.SaveChangesAsync(Cancel);
+        });
+        return announcement.Id;
+    }
+
+    private async Task<int> AddAsync(
+        string title, string text = "", AnnouncementSeverity severity = AnnouncementSeverity.Info, DateTime? starts = null, DateTime? ends = null,
+        List<int>? groups = null, bool isPublic = false, bool dismissible = true)
+    {
+        var announcement = new Announcement
+        {
+            Title = title,
+            Text = text,
+            Severity = severity,
+            Starts = starts,
+            Ends = ends,
+            GroupIds = groups ?? [],
+            Public = isPublic,
+            Dismissible = dismissible,
+            Created = Now,
+            Updated = Now,
+        };
+        await factory.UpdateAsync(async db =>
+        {
+            db.Announcements.Add(announcement);
+            await db.SaveChangesAsync(Cancel);
+        });
+        return announcement.Id;
+    }
+
+    private static async Task<HttpResponseMessage> PostDismissAsync(HttpClient client, int id, string page, bool fetch, string returnTo = "/")
+    {
+        var token = WebUtility.HtmlDecode(AntiforgeryToken().Match(page).Groups[1].Value);
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(AnnouncementEndpoints.DismissPath(id), UriKind.Relative))
+        {
+            Content = new FormUrlEncodedContent([new("__RequestVerificationToken", token), new(AnnouncementEndpoints.ReturnField, returnTo)]),
+        };
+        if (fetch)
+        {
+            request.Headers.Add(AnnouncementEndpoints.FetchHeader, "1");
+        }
+
+        return await client.SendAsync(request, Cancel);
+    }
+
+    [GeneratedRegex("name=\"__RequestVerificationToken\" value=\"([^\"]+)\"")]
+    private static partial Regex AntiforgeryToken();
+}
