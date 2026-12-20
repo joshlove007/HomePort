@@ -59,9 +59,12 @@ internal sealed record SecurityAlertStatus(int EventsOn, IReadOnlyList<AlertChan
         }
     }
 
-    /// <param name="lastDelivered">Whether a channel's latest delivery arrived, or null if nothing went through it yet.</param>
-    public static SecurityAlertStatus From(SecurityAlertSettings settings, bool mailConfigured, bool hasWebhookUrl, bool hasWebhookSecret, bool hasNtfyTopic,
-        Func<AlertChannel, bool?> lastDelivered)
+    /// <param name="emailRecipients">How many of the chosen admins an alert would reach now (<see cref="SecurityAlertChannels.RecipientsAsync"/>).</param>
+    /// <param name="lastDelivered">
+    /// Whether a channel's latest alert arrived (for email, at every admin it went to), or null if nothing went through it yet.
+    /// </param>
+    public static SecurityAlertStatus From(SecurityAlertSettings settings, bool mailConfigured, int emailRecipients, bool hasWebhookUrl, bool hasWebhookSecret,
+        bool hasNtfyTopic, Func<AlertChannel, bool?> lastDelivered)
     {
         AlertChannelState State(AlertChannel channel, bool enabled, bool ready)
         {
@@ -76,35 +79,53 @@ internal sealed record SecurityAlertStatus(int EventsOn, IReadOnlyList<AlertChan
         return new(
             Enum.GetValues<SecurityEvent>().Count(kind => kind != SecurityEvent.Test && settings.IsOn(kind)),
             [
-                State(AlertChannel.Email, settings.Email.Enabled, mailConfigured && settings.Email.UserIds.Count > 0),
+                State(AlertChannel.Email, settings.Email.Enabled, mailConfigured && emailRecipients > 0),
                 State(AlertChannel.Webhook, settings.Webhook.Enabled, hasWebhookUrl && hasWebhookSecret),
                 State(AlertChannel.Ntfy, settings.Ntfy.Enabled, hasNtfyTopic),
             ]);
     }
 
-    /// <summary>The saved settings, which secrets are stored, whether email is set up and each channel's latest delivery.</summary>
+    /// <summary>
+    /// The saved settings, which secrets are stored, whether email is set up and reaches anyone, and how each channel's
+    /// latest alert went.
+    /// </summary>
     public static async Task<SecurityAlertStatus> LoadAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
         var secrets = services.GetRequiredService<SecretStore>();
         var settings = await SecurityAlertSettings.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
         var mailConfigured = (await services.GetRequiredService<Mailer>().GetSettingsAsync(cancellationToken)).IsConfigured;
+        var recipients = await SecurityAlertChannels.RecipientsAsync(db, settings.Email.UserIds, cancellationToken);
         var last = new Dictionary<AlertChannel, bool?>();
         foreach (var channel in Enum.GetValues<AlertChannel>())
         {
-            var name = SecurityAlertChannels.Name(channel);
-            last[channel] = await db.SecurityAlertDeliveries.AsNoTracking()
-                .Where(delivery => delivery.Channel == name)
-                .OrderByDescending(delivery => delivery.Time).ThenByDescending(delivery => delivery.Id)
-                .Select(delivery => (bool?)delivery.Delivered)
-                .FirstOrDefaultAsync(cancellationToken);
+            last[channel] = await LastDeliveredAsync(db, SecurityAlertChannels.Name(channel), cancellationToken);
         }
 
-        return From(settings, mailConfigured,
+        return From(settings, mailConfigured, recipients.Count,
             await secrets.ExistsAsync(SecurityAlertSettings.WebhookUrlName, cancellationToken),
             await secrets.ExistsAsync(SecurityAlertSettings.WebhookSecretName, cancellationToken),
             await secrets.ExistsAsync(SecurityAlertSettings.NtfyTopicName, cancellationToken),
             channel => last[channel]);
+    }
+
+    /// <summary>
+    /// Whether the channel's latest alert arrived everywhere it went. Email records a row per admin, so every row of that
+    /// alert counts (by its id; rows from before alerts had one, by their time).
+    /// </summary>
+    internal static async Task<bool?> LastDeliveredAsync(HomePortDb db, string channel, CancellationToken cancellationToken)
+    {
+        var rows = db.SecurityAlertDeliveries.AsNoTracking().Where(delivery => delivery.Channel == channel);
+        var newest = await rows.OrderByDescending(delivery => delivery.Time).ThenByDescending(delivery => delivery.Id)
+            .Select(delivery => new { delivery.AlertId, delivery.Time })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (newest is null)
+        {
+            return null;
+        }
+
+        var alert = newest.AlertId is { } id ? rows.Where(delivery => delivery.AlertId == id) : rows.Where(delivery => delivery.Time == newest.Time);
+        return !await alert.AnyAsync(delivery => !delivery.Delivered, cancellationToken);
     }
 
     // "email", "email and ntfy", "email, webhook and ntfy".

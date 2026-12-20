@@ -444,11 +444,11 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     [Fact]
     public void The_status_says_whether_the_saved_alerts_reach_anyone()
     {
-        static SecurityAlertStatus Status(Action<SecurityAlertSettings> change, bool secret = true, bool? webhookLast = null, bool? ntfyLast = null)
+        static SecurityAlertStatus Status(Action<SecurityAlertSettings> change, bool secret = true, int recipients = 1, bool? webhookLast = null, bool? ntfyLast = null)
         {
             var settings = new SecurityAlertSettings();
             change(settings);
-            return SecurityAlertStatus.From(settings, mailConfigured: true, hasWebhookUrl: true, hasWebhookSecret: secret, hasNtfyTopic: true,
+            return SecurityAlertStatus.From(settings, mailConfigured: true, emailRecipients: recipients, hasWebhookUrl: true, hasWebhookSecret: secret, hasNtfyTopic: true,
                 channel => channel == AlertChannel.Webhook ? webhookLast : channel == AlertChannel.Ntfy ? ntfyLast : null);
         }
 
@@ -457,6 +457,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal((AdminStatus.NeedsSetup, false, "5 of 5 alerts on"), (fresh.Status, fresh.Delivering, fresh.EventsText));
 
         Assert.Equal("Not delivering: webhook needs setup", Status(s => s.Webhook.Enabled = true, secret: false).Summary);
+        // Chosen admins who can't get it (demoted, disabled, locked, no address) don't count.
+        Assert.Equal("Not delivering: email needs setup", Status(s => (s.Email.Enabled, s.Email.UserIds) = (true, [1, 2]), recipients: 0).Summary);
 
         var mixed = Status(s => (s.Webhook.Enabled, s.Ntfy.Enabled) = (true, true), webhookLast: false, ntfyLast: true);
         Assert.Equal("Delivering to ntfy · webhook has a problem", mixed.Summary);
@@ -472,6 +474,62 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.Ntfy.Enabled) = (false, false, false, false, false, true));
         Assert.Equal((AdminStatus.Off, false, "Off: no alerts are switched on"), (quiet.Status, quiet.Delivering, quiet.Summary));
+    }
+
+    [Fact]
+    public async Task A_channels_latest_alert_failed_if_it_failed_for_any_recipient()
+    {
+        // Channels of their own, so the other tests' deliveries don't count.
+        const string email = "email-status-test";
+        const string legacy = "email-status-old";
+        var alert = Guid.NewGuid();
+        await Factory.UpdateAsync(db =>
+        {
+            SecurityAlertDelivery Row(string channel, Guid? id, int minute, bool delivered, string target) => new()
+            {
+                Time = Now.AddMinutes(minute), Event = "test", Title = "Test alert", Channel = channel, Delivered = delivered, AlertId = id, Target = target,
+            };
+
+            db.SecurityAlertDeliveries.AddRange(
+                Row(email, Guid.NewGuid(), 0, false, "email:1"),
+                Row(email, alert, 1, false, "email:1"),
+                Row(email, alert, 2, true, "email:2"),
+                Row(legacy, null, 3, false, "email:1"),
+                Row(legacy, null, 3, true, "email:2"));
+            return db.SaveChangesAsync(Ct);
+        });
+
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        Assert.False(await SecurityAlertStatus.LastDeliveredAsync(db, email, Ct));
+        Assert.False(await SecurityAlertStatus.LastDeliveredAsync(db, legacy, Ct));
+        Assert.Null(await SecurityAlertStatus.LastDeliveredAsync(db, "email-status-none", Ct));
+
+        await Factory.UpdateAsync(db =>
+        {
+            db.SecurityAlertDeliveries.Add(new() { Time = Now.AddMinutes(4), Event = "test", Title = "Test alert", Channel = email, Delivered = true, AlertId = Guid.NewGuid() });
+            return db.SaveChangesAsync(Ct);
+        });
+        Assert.True(await SecurityAlertStatus.LastDeliveredAsync(db, email, Ct));
+    }
+
+    [Fact]
+    public async Task A_channel_that_is_off_keeps_its_saved_secrets_and_server_whatever_was_typed()
+    {
+        await UseSettingsAsync();
+        var admin = await SignedInAdminAsync("alerts-off-admin", GroupLevels.Admin);
+        Assert.Null(await SaveAsync(admin, s => (s.Webhook.Enabled, s.Ntfy.Enabled) = (true, true), new(WebhookUrl, WebhookSecret, "synthetic_topic_kept_0123", string.Empty)));
+
+        // Both switched off with typed edits that wouldn't pass (a short secret) or would quietly replace what's stored.
+        Assert.Null(await SaveAsync(admin, s => s.Ntfy.Server = "https://ntfy.other.example.test", new(string.Empty, "short", "synthetic_topic_new_0123", NtfyToken)));
+        Assert.Null(await SaveAsync(admin, _ => { }, new(SecretStore.Masked, "synthetic-replacement-secret-0123456789", SecretStore.Masked, SecretStore.Masked)));
+
+        var saved = await ReadSettingsAsync();
+        Assert.Equal(("https://ntfy.sh", "hooks.example.test"), (saved.Ntfy.Server, saved.Webhook.Host));
+        Assert.Equal(WebhookUrl, await GetSecretAsync(SecurityAlertSettings.WebhookUrlName));
+        Assert.Equal(WebhookSecret, await GetSecretAsync(SecurityAlertSettings.WebhookSecretName));
+        Assert.Equal("synthetic_topic_kept_0123", await GetSecretAsync(SecurityAlertSettings.NtfyTopicName));
+        Assert.Null(await GetSecretAsync(SecurityAlertSettings.NtfyTokenName));
     }
 
     [Fact]
@@ -826,10 +884,11 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal("https://ntfy.example.test/?tenant=a", SecurityAlertNetwork.PublishUri("https://ntfy.example.test?tenant=a").AbsoluteUri);
         await UseSettingsAsync(s => s.Ntfy = new() { Server = "https://ntfy.example.test/team" });
         await SetSecretAsync(SecurityAlertSettings.NtfyTokenName, NtfyToken);
+        await SetSecretAsync(SecurityAlertSettings.NtfyTopicName, "synthetic_topic_case_0123");
         await ClearSecretAsync(SecurityAlertSettings.WebhookUrlName);
         var admin = await SignedInAdminAsync("alerts-server-case", GroupLevels.Admin);
-        Assert.Equal(SecurityAlertsAdmin.ReenterNtfy, (await SaveAsync(admin, s => s.Ntfy = new() { Server = "https://ntfy.example.test/TEAM" }, Kept))!.Message);
-        Assert.Null(await SaveAsync(admin, s => s.Ntfy = new() { Server = "https://NTFY.example.test/team" }, Kept));
+        Assert.Equal(SecurityAlertsAdmin.ReenterNtfy, (await SaveAsync(admin, s => s.Ntfy = new() { Enabled = true, Server = "https://ntfy.example.test/TEAM" }, Kept))!.Message);
+        Assert.Null(await SaveAsync(admin, s => s.Ntfy = new() { Enabled = true, Server = "https://NTFY.example.test/team" }, Kept));
     }
 
     [Theory]

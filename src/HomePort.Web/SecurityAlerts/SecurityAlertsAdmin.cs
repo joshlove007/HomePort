@@ -53,7 +53,9 @@ internal static partial class SecurityAlertsAdmin
     /// <summary>
     /// Saves the settings and the channel secrets as an Admin; run inside the page's change scope. Each secret follows
     /// <see cref="SecretStore.ApplyAsync"/> (masked = unchanged, empty = removed). The webhook address and the ntfy topic
-    /// are checked as typed or, when kept, as stored, so a kept address still has to pass "Allow LAN addresses".
+    /// are checked as typed or, when kept, as stored, so a kept address still has to pass "Allow LAN addresses". A webhook
+    /// or ntfy channel that's off keeps what was saved for it, secrets included: the page folds its fields away, so
+    /// nothing typed there is checked or saved (<see cref="KeepChannelsThatAreOff"/>).
     /// </summary>
     public static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser caller, SecurityAlertSettings submitted, SecurityAlertSecrets typed)
     {
@@ -62,18 +64,18 @@ internal static partial class SecurityAlertsAdmin
             return new AdminError(StatusCodes.Status403Forbidden, AdminOnly);
         }
 
+        var db = services.GetRequiredService<HomePortDb>();
+        var store = services.GetRequiredService<SettingsStore>();
+        var secrets = services.GetRequiredService<SecretStore>();
+        var saved = await SecurityAlertSettings.LoadAsync(store, CancellationToken.None);
+        typed = KeepChannelsThatAreOff(submitted, saved, typed);
         if (Problem(submitted) is { } problem)
         {
             return Invalid(problem);
         }
 
-        var db = services.GetRequiredService<HomePortDb>();
-        var store = services.GetRequiredService<SettingsStore>();
-        var secrets = services.GetRequiredService<SecretStore>();
-        var saved = await SecurityAlertSettings.LoadAsync(store, CancellationToken.None);
-
         var url = SecretStore.KeepsStored(typed.WebhookUrl) ? await secrets.GetAsync(SecurityAlertSettings.WebhookUrlName) ?? string.Empty : typed.WebhookUrl.Trim();
-        if (url.Length > 0 && SecurityAlertNetwork.Problem(url, "webhook address", submitted.Webhook.AllowLan) is { } webhook)
+        if (submitted.Webhook.Enabled && url.Length > 0 && SecurityAlertNetwork.Problem(url, "webhook address", submitted.Webhook.AllowLan) is { } webhook)
         {
             return Invalid(webhook);
         }
@@ -107,7 +109,7 @@ internal static partial class SecurityAlertsAdmin
         }
 
         var topic = SecretStore.KeepsStored(typed.NtfyTopic) ? await secrets.GetAsync(SecurityAlertSettings.NtfyTopicName) ?? string.Empty : typed.NtfyTopic.Trim();
-        if ((submitted.Ntfy.Enabled || topic.Length > 0) && !IsTopic(topic))
+        if (submitted.Ntfy.Enabled && !IsTopic(topic))
         {
             return Invalid("The ntfy topic is 1 to 64 letters, digits, - and _.");
         }
@@ -129,6 +131,27 @@ internal static partial class SecurityAlertsAdmin
         AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "alerts.settings", Describe(submitted, typed));
         await db.SaveChangesAsync();
         return null;
+    }
+
+    /// <summary>
+    /// Puts back the saved webhook or ntfy channel, but for being off, when it's off, and keeps its secrets as stored.
+    /// Its server stays too, so a kept ntfy topic never moves to another server unchecked.
+    /// </summary>
+    private static SecurityAlertSecrets KeepChannelsThatAreOff(SecurityAlertSettings submitted, SecurityAlertSettings saved, SecurityAlertSecrets typed)
+    {
+        if (!submitted.Webhook.Enabled)
+        {
+            submitted.Webhook = new() { Host = saved.Webhook.Host, AllowLan = saved.Webhook.AllowLan };
+            typed = typed with { WebhookUrl = null, WebhookSecret = null };
+        }
+
+        if (!submitted.Ntfy.Enabled)
+        {
+            submitted.Ntfy = new() { Server = saved.Ntfy.Server, AllowLan = saved.Ntfy.AllowLan };
+            typed = typed with { NtfyTopic = null, NtfyToken = null };
+        }
+
+        return typed;
     }
 
     private static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message);

@@ -86,10 +86,12 @@
                         <CardHeaderContent>@CardTitle("Webhook", AlertChannel.Webhook)</CardHeaderContent>
                     </MudCardHeader>
                     <MudCardContent>
-                        <MudSwitch T="bool" @bind-Value="_settings.Webhook.Enabled" Color="Color.Primary" Label="Call a webhook" />
+                        <MudSwitch T="bool" Value="_settings.Webhook.Enabled" ValueChanged="SetWebhook" Color="Color.Primary" Label="Call a webhook" />
                         @if (!_settings.Webhook.Enabled)
                         {
-                            <MudText Typo="Typo.body2" Class="mud-text-secondary">Off. Turn it on to set the address and the signing secret.</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                                Off. Turn it on to set the address and the signing secret.@(_putBack.Contains(AlertChannel.Webhook) ? " What you typed there was put back to the saved values." : null)
+                            </MudText>
                         }
                         <MudCollapse Expanded="_settings.Webhook.Enabled">
                             <MudTextField T="string" Immediate="true" @bind-Value="_webhookUrl" Label="Webhook address" Placeholder="https://hooks.example.com/homeport"
@@ -114,10 +116,12 @@
                         <CardHeaderContent>@CardTitle("ntfy", AlertChannel.Ntfy)</CardHeaderContent>
                     </MudCardHeader>
                     <MudCardContent>
-                        <MudSwitch T="bool" @bind-Value="_settings.Ntfy.Enabled" Color="Color.Primary" Label="Publish to ntfy" />
+                        <MudSwitch T="bool" Value="_settings.Ntfy.Enabled" ValueChanged="SetNtfy" Color="Color.Primary" Label="Publish to ntfy" />
                         @if (!_settings.Ntfy.Enabled)
                         {
-                            <MudText Typo="Typo.body2" Class="mud-text-secondary">Off. Turn it on to set the server, the topic and an optional token.</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                                Off. Turn it on to set the server, the topic and an optional token.@(_putBack.Contains(AlertChannel.Ntfy) ? " What you typed there was put back to the saved values." : null)
+                            </MudText>
                         }
                         <MudCollapse Expanded="_settings.Ntfy.Enabled">
                             <MudTextField T="string" Immediate="true" @bind-Value="_settings.Ntfy.Server" Label="Server" Placeholder="https://ntfy.sh" Class="mt-2"
@@ -226,6 +230,11 @@
     private bool _busy;
     private bool _mailConfigured;
     private bool _hasWebhookUrl;
+    private bool _hasWebhookSecret;
+    private bool _hasNtfyTopic;
+    private bool _hasNtfyToken;
+    // Channels switched off with typed changes that were put back, to say so under the switch.
+    private readonly HashSet<AlertChannel> _putBack = [];
     private SecurityAlertStatus? _status;
     private List<(int Id, string Label)> _admins = [];
     private List<SecurityAlertDelivery> _deliveries = [];
@@ -247,12 +256,16 @@
         var secrets = services.GetRequiredService<SecretStore>();
         _settings = await SecurityAlertSettings.LoadAsync(services.GetRequiredService<SettingsStore>(), CancellationToken.None);
         _stored = FormSnapshot.Copy(_settings);
-        _webhookSecret = await secrets.ExistsAsync(SecurityAlertSettings.WebhookSecretName) ? SecretStore.Masked : string.Empty;
-        _ntfyToken = await secrets.ExistsAsync(SecurityAlertSettings.NtfyTokenName) ? SecretStore.Masked : string.Empty;
+        _hasWebhookSecret = await secrets.ExistsAsync(SecurityAlertSettings.WebhookSecretName);
+        _webhookSecret = _hasWebhookSecret ? SecretStore.Masked : string.Empty;
+        _hasNtfyToken = await secrets.ExistsAsync(SecurityAlertSettings.NtfyTokenName);
+        _ntfyToken = _hasNtfyToken ? SecretStore.Masked : string.Empty;
         _hasWebhookUrl = await secrets.ExistsAsync(SecurityAlertSettings.WebhookUrlName);
         _webhookUrl = _hasWebhookUrl ? SecretStore.Masked : string.Empty;
-        _ntfyTopic = await secrets.ExistsAsync(SecurityAlertSettings.NtfyTopicName) ? SecretStore.Masked : string.Empty;
+        _hasNtfyTopic = await secrets.ExistsAsync(SecurityAlertSettings.NtfyTopicName);
+        _ntfyTopic = _hasNtfyTopic ? SecretStore.Masked : string.Empty;
         _showSecret = false;
+        _putBack.Clear();
         _mailConfigured = (await services.GetRequiredService<Mailer>().GetSettingsAsync(CancellationToken.None)).IsConfigured;
         var admins = await db.Users.AsNoTracking()
             .Where(u => u.GroupId == GroupLevels.Admin && !u.Disabled)
@@ -279,6 +292,46 @@
         {
             _busy = false;
         }
+    }
+
+    // Switched off, a channel's folded fields go back to what's saved, so nothing hidden is checked or saved (the server
+    // keeps a channel that's off as saved anyway, SecurityAlertsAdmin.SaveAsync).
+    private void SetWebhook(bool on)
+    {
+        _settings!.Webhook.Enabled = on;
+        if (on)
+        {
+            _putBack.Remove(AlertChannel.Webhook);
+            return;
+        }
+
+        var url = _hasWebhookUrl ? SecretStore.Masked : string.Empty;
+        var secret = _hasWebhookSecret ? SecretStore.Masked : string.Empty;
+        if (_webhookUrl != url || _webhookSecret != secret || _settings.Webhook.AllowLan != _stored!.Webhook.AllowLan)
+        {
+            _putBack.Add(AlertChannel.Webhook);
+        }
+
+        (_webhookUrl, _webhookSecret, _showSecret, _settings.Webhook.AllowLan) = (url, secret, false, _stored!.Webhook.AllowLan);
+    }
+
+    private void SetNtfy(bool on)
+    {
+        _settings!.Ntfy.Enabled = on;
+        if (on)
+        {
+            _putBack.Remove(AlertChannel.Ntfy);
+            return;
+        }
+
+        var topic = _hasNtfyTopic ? SecretStore.Masked : string.Empty;
+        var token = _hasNtfyToken ? SecretStore.Masked : string.Empty;
+        if (_ntfyTopic != topic || _ntfyToken != token || _settings.Ntfy.Server != _stored!.Ntfy.Server || _settings.Ntfy.AllowLan != _stored.Ntfy.AllowLan)
+        {
+            _putBack.Add(AlertChannel.Ntfy);
+        }
+
+        (_ntfyTopic, _ntfyToken, _settings.Ntfy.Server, _settings.Ntfy.AllowLan) = (topic, token, _stored!.Ntfy.Server, _stored.Ntfy.AllowLan);
     }
 
     private void GenerateSecret()

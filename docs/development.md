@@ -1036,12 +1036,16 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   delivery that went out is then only recorded. "Send test" sends one right away with the saved settings (10 per
   admin per 10 minutes); it stays disabled ("Turn it on and save first") until the channel is on and saved.
 - **Status** (`SecurityAlertStatus`): whether the saved settings reach anyone, in words, from the settings, which
-  secrets are stored, whether email is set up and each channel's latest delivery. A channel is Off, Needs setup (on but
-  missing something), Problem (its latest delivery failed) or OK ("Ready" until something went through it). The page
-  shows it as a strip under its title ("Not delivering: turn on email, a webhook or ntfy" in amber, "Delivering to
-  ntfy · webhook has a problem"), its channels first with their status beside the title and their fields folded while
-  off, then what to alert on. The Overview shows the same line under Health and a "Send security alerts somewhere"
-  step (done once something delivers, or no alert is on), both for Admins only.
+  secrets are stored, whether email is set up and reaches a chosen admin now (`SecurityAlertChannels.RecipientsAsync`)
+  and each channel's latest alert. A channel is Off, Needs setup (on but missing something), Problem (its latest alert
+  failed; for email, for any admin it went to: its rows grouped by `AlertId`, or by time for rows without one) or OK
+  ("Ready" until something went through it). The page shows it as a strip under its title ("Not delivering: turn on
+  email, a webhook or ntfy" in amber, "Delivering to ntfy · webhook has a problem"), its channels first with their
+  status beside the title and their fields folded while off, then what to alert on. Switching the webhook or ntfy off
+  puts its typed fields back to the saved values (and says so), and the save keeps a channel that's off as it was
+  saved, secrets and ntfy server included, so nothing folded away is checked or saved. The Overview shows the same line
+  under Health and a "Send security alerts somewhere" step (done once something delivers, or no alert is on), both for
+  Admins only.
 - Alert text is built from account names (through `AuditRedaction`), addresses, counts and HomePort's own words; never
   an audit detail, password, token or key.
 
