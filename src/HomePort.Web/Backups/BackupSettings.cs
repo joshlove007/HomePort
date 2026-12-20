@@ -46,6 +46,57 @@ internal sealed class BackupSettings
     }
 }
 
+/// <summary>
+/// Settings section <c>backups.schedule</c>: when the last scheduled backup was made (UTC). Its own section, so saving
+/// the page's settings never writes an older value back.
+/// </summary>
+internal sealed class BackupScheduleState
+{
+    public const string Section = "backups.schedule";
+
+    public DateTime? LastRun { get; set; }
+
+    public static async Task<BackupScheduleState> ReadAsync(SettingsStore settings, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await settings.GetAsync<BackupScheduleState>(Section, cancellationToken);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return new BackupScheduleState();
+        }
+    }
+}
+
+/// <summary>
+/// The admin page's schedule-and-keep form: what's being edited and what was last saved. Refreshing the backup list
+/// after an action never touches it, so unsaved edits survive a backup, a delete or a staged restore.
+/// </summary>
+internal sealed class BackupSettingsForm
+{
+    private readonly Components.Admin.FormSnapshot _saved = new();
+
+    public BackupSettings Settings { get; private set; } = new();
+
+    public bool IsDirty => _saved.IsDirty(Settings);
+
+    /// <summary>The settings as stored, when the page opens.</summary>
+    public void Load(BackupSettings stored)
+    {
+        Settings = stored;
+        _saved.Take(stored);
+    }
+
+    /// <summary>A copy to save, so edits made while it's being saved can't slip into it.</summary>
+    public BackupSettings Submit() => Components.Admin.FormSnapshot.Copy(Settings);
+
+    /// <summary>After a successful save: the submitted copy is what's stored now; later edits stay unsaved.</summary>
+    public void Saved(BackupSettings submitted) => _saved.Take(submitted);
+
+    public void Discard() => Settings = _saved.Restore<BackupSettings>();
+}
+
 /// <summary>A backup as the admin page lists it: the file plus its note.</summary>
 internal sealed record BackupRow(string Name, long Size, DateTime Created, BackupNote Note);
 

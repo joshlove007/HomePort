@@ -206,8 +206,16 @@ internal static partial class BackupArchive
             throw new BackupArchiveException("The archive has no database.");
         }
 
-        var listed = manifest.Files.ToDictionary(f => f.Path, f => f.Size, StringComparer.OrdinalIgnoreCase);
-        if (listed.Count != manifest.Files.Count || listed.Count != extracted.Count ||
+        var listed = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in manifest.Files)
+        {
+            if (!listed.TryAdd(file.Path, file.Size))
+            {
+                throw new BackupArchiveException("The archive's manifest lists the same file twice; refused.");
+            }
+        }
+
+        if (listed.Count != extracted.Count ||
             extracted.Any(file => !listed.TryGetValue(file.Key, out var size) || size != file.Value) ||
             manifest.IncludesKeyRing != extracted.Keys.Any(path => path.StartsWith("keys/", StringComparison.Ordinal)))
         {

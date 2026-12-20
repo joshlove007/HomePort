@@ -263,11 +263,74 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
         var rows = await factory.QueryAsync(db => Task.FromResult(BackupCatalog.List(db)));
         Assert.Equal(2, rows.Count);
         Assert.All(rows, row => Assert.Equal(BackupNote.Manual, row.Note.Kind));
+
+        // The retention deleted the scheduled backup, but the run is remembered, so the next one isn't due yet.
+        Assert.Null(await InScopeAsync(factory, services => BackupScheduler.RunDueAsync(services, Ct)));
+        var state = await InScopeAsync(factory, services => BackupScheduleState.ReadAsync(services.GetRequiredService<SettingsStore>(), Ct));
+        Assert.NotNull(state.LastRun);
         Assert.NotEmpty(await factory.AuditAsync("database.backup.prune"));
         Assert.Contains(await factory.AuditAsync("database.backup.settings"), a => a.Detail == "Schedule daily, keep 2");
 
         await InScopeAsync(factory, services => BackupsAdmin.SaveSettingsAsync(services, admin, new BackupSettings(), Ct));
     }
+
+    [Fact]
+    public async Task An_export_this_install_could_not_restore_is_refused_with_what_to_do()
+    {
+        _ = factory.Services;
+        var limits = new (string Expected, Func<Task> Export)[]
+        {
+            ("accepts at most", () => ExportWithAsync(maxEntries: 1)),
+            ("unpacks at most", () => ExportWithAsync(maxBytes: 1024)),
+            ("uploads of at most", () => ExportWithAsync(maxArchiveBytes: 100)),
+        };
+
+        foreach (var (expected, export) in limits)
+        {
+            var refused = await Assert.ThrowsAsync<BackupArchiveException>(export);
+            Assert.Contains(expected, refused.Message, StringComparison.Ordinal);
+            Assert.Contains("try again", refused.Message, StringComparison.Ordinal);
+        }
+
+        Assert.Empty(Directory.EnumerateFiles(Path.Combine(factory.DataPath, BackupFolders.WorkFolderName), "export-*"));
+        Assert.Empty(Directory.EnumerateFiles(Path.Combine(factory.DataPath, BackupFolders.WorkFolderName), "snapshot-*"));
+    }
+
+    [Fact]
+    public async Task An_export_needs_the_passphrase_typed_twice()
+    {
+        var admin = await AdminCallerAsync("export-confirm");
+
+        var (export, error) = await InScopeAsync(factory, services => BackupsAdmin.ExportAsync(services, admin, Passphrase, null, false, Ct));
+
+        Assert.Null(export);
+        Assert.Equal("The two passphrases aren't the same.", error!.Message);
+        Assert.Equal("The two passphrases aren't the same.", BackupExport.CheckPassphrase(Passphrase, null));
+        Assert.Null(BackupExport.CheckPassphrase(Passphrase, Passphrase));
+    }
+
+    [Fact]
+    public void The_settings_form_keeps_edits_made_while_saving_and_takes_the_submitted_copy_as_saved()
+    {
+        var form = new BackupSettingsForm();
+        form.Load(new BackupSettings { Schedule = BackupSettings.Off, KeepLast = 14 });
+        Assert.False(form.IsDirty);
+
+        form.Settings.KeepLast = 5;
+        var submitted = form.Submit();
+        form.Settings.Schedule = BackupSettings.Daily;
+        form.Saved(submitted);
+
+        Assert.True(form.IsDirty);
+        Assert.Equal(BackupSettings.Daily, form.Settings.Schedule);
+        form.Discard();
+        Assert.Equal((BackupSettings.Off, 5), (form.Settings.Schedule, form.Settings.KeepLast));
+        Assert.False(form.IsDirty);
+    }
+
+    private Task<(string Path, BackupManifest Manifest)> ExportWithAsync(int maxEntries = BackupArchive.MaxEntries, long maxBytes = BackupArchive.MaxExtractedBytes, long maxArchiveBytes = RestoreUpload.MaxArchiveBytes) =>
+        BackupExport.CreateAsync(factory.DatabasePath, factory.DataPath, Passphrase, includeKeyRing: false, TimeProvider.System, Ct, BackupCrypto.MinIterations,
+            maxEntries, maxBytes, maxArchiveBytes);
 
     private async Task<byte[]> ExportBytesAsync()
     {

@@ -12,6 +12,9 @@ public static partial class DatabaseSetup
     public const string DatabaseFileName = "homeport.db";
     public const string BackupFolderName = "backups";
 
+    private static readonly SemaphoreSlim BackupNaming = new(1, 1);
+    private static readonly string[] TemporaryFiles = ["", "-journal", "-wal", "-shm"];
+
     /// <summary>Adds <see cref="HomePortDb"/> (SQLite in <paramref name="dataPath"/>), <see cref="SecretStore"/> and <see cref="SettingsStore"/>.</summary>
     public static void AddHomePortData(this IHostApplicationBuilder builder, string dataPath)
     {
@@ -58,15 +61,99 @@ public static partial class DatabaseSetup
         string? backup = null;
         if (existed)
         {
-            var folder = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(databasePath)!, BackupFolderName));
-            backup = Path.Combine(folder.FullName, $"homeport-{time.GetUtcNow():yyyyMMddHHmmss}.db");
-            BackUp(databasePath, backup);
+            var folder = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(databasePath)!, BackupFolderName)).FullName;
+            var temporary = CreateTemporaryBackup(folder);
+            try
+            {
+                BackUp(databasePath, temporary);
+                backup = await KeepBackupAsync(temporary, folder, time.GetUtcNow(), cancellationToken);
+            }
+            finally
+            {
+                DeleteTemporaryBackup(temporary);
+            }
+
             LogBackedUp(logger, backup, pending.Count);
         }
 
         await db.Database.MigrateAsync(cancellationToken);
         LogMigrated(logger, pending[^1]);
         return backup;
+    }
+
+    /// <summary>
+    /// A new, empty, owner-only file in <paramref name="folder"/> for a backup in the making, under a name no backup route
+    /// lists (<c>.incomplete-&lt;id&gt;.tmp</c>), so an unfinished copy is never served. Readable by no one else, even
+    /// for a moment.
+    /// </summary>
+    public static string CreateTemporaryBackup(string folder)
+    {
+        var temporary = Path.Combine(folder, $".incomplete-{Guid.NewGuid():N}.tmp");
+        var create = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows())
+        {
+            create.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+
+        new FileStream(temporary, create).Dispose();
+        return temporary;
+    }
+
+    /// <summary>Deletes a temporary backup and what SQLite may have left beside it.</summary>
+    public static void DeleteTemporaryBackup(string temporary)
+    {
+        foreach (var suffix in TemporaryFiles)
+        {
+            File.Delete(temporary + suffix);
+        }
+    }
+
+    /// <summary>
+    /// Gives a finished copy its backup name, <c>homeport-&lt;yyyyMMddHHmmss&gt;.db</c> (UTC), or the next free one with
+    /// <c>-2</c> to <c>-99</c> when backups land in the same second, and never replaces one: every backup HomePort makes
+    /// (before migrations, before a restore, by hand, scheduled) comes through here. Returns the full path.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="File.Move(string, string, bool)"/> without overwrite is only atomic on Windows: on Linux .NET checks
+    /// that the target is free and then renames, which replaces a file another backup moved there in between. So names
+    /// are picked and files moved by one backup at a time; only this process makes backups.
+    /// </remarks>
+    /// <param name="kept">Called with the final path before another backup can be named (to write a note beside it).</param>
+    public static async Task<string> KeepBackupAsync(
+        string temporary, string folder, DateTimeOffset time, CancellationToken cancellationToken, Action<string>? kept = null)
+    {
+        var stamp = time.UtcDateTime.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
+        await BackupNaming.WaitAsync(cancellationToken);
+        try
+        {
+            for (var n = 1; n <= 99; n++)
+            {
+                var name = n == 1 ? $"homeport-{stamp}.db" : $"homeport-{stamp}-{n.ToString(System.Globalization.CultureInfo.InvariantCulture)}.db";
+                var path = Path.Combine(folder, name);
+                if (File.Exists(path))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    File.Move(temporary, path, overwrite: false);
+                }
+                catch (IOException) when (File.Exists(path))
+                {
+                    continue;
+                }
+
+                kept?.Invoke(path);
+                return path;
+            }
+        }
+        finally
+        {
+            BackupNaming.Release();
+        }
+
+        throw new IOException("Too many backups in one second.");
     }
 
     /// <summary>

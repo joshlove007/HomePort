@@ -161,6 +161,10 @@ internal static class BackupsAdmin
             // Key derivation and compression take a moment; keep them off the page's thread.
             (path, manifest) = await Task.Run(() => BackupExport.CreateAsync(DatabaseBackups.DatabasePath(db), dataPath, passphrase!, includeKeyRing, time, cancellationToken), cancellationToken);
         }
+        catch (BackupArchiveException exception)
+        {
+            return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, exception.Message));
+        }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException)
         {
             return (null, new AdminError(StatusCodes.Status500InternalServerError, "The export failed; nothing was kept. Try again."));
@@ -331,7 +335,10 @@ internal static class BackupsAdmin
         return null;
     }
 
-    /// <summary>Writes this start's restore outcome to the (now restored) audit log, once, after the swap.</summary>
+    /// <summary>
+    /// Writes this start's restore outcome to the (now restored) audit log after the swap, once: the entry starts with
+    /// the restore's id from its marker, and a start after a crash between the entry and the clean-up finds it.
+    /// </summary>
     internal static async Task AuditOutcomeAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         var outcomes = services.GetRequiredService<RestoreOutcomes>();
@@ -341,9 +348,16 @@ internal static class BackupsAdmin
         }
 
         var db = services.GetRequiredService<HomePortDb>();
-        var detail = outcome.Applied
-            ? $"Archive made {Stamp(marker.ArchiveCreated)}, staged by {marker.StagedBy ?? "an admin"}; the database before it is {outcome.SafetyBackup ?? "not kept (there was none)"}"
-            : $"Archive made {Stamp(marker.ArchiveCreated)}, staged by {marker.StagedBy ?? "an admin"}: {outcome.Problem}";
+        var prefix = $"Restore {marker.RestoreId ?? "unknown"}: ";
+        if (marker.RestoreId is not null &&
+            await db.AuditLog.AnyAsync(entry => entry.Action.StartsWith("database.restore") && entry.Detail != null && entry.Detail.StartsWith(prefix), cancellationToken))
+        {
+            return;
+        }
+
+        var detail = prefix + (outcome.Applied
+            ? $"archive made {Stamp(marker.ArchiveCreated)}, staged by {marker.StagedBy ?? "an admin"}; the database before it is {outcome.SafetyBackup ?? "not kept (there was none)"}"
+            : $"archive made {Stamp(marker.ArchiveCreated)}, staged by {marker.StagedBy ?? "an admin"}: {outcome.Problem}");
         if (outcome.Warnings.Count > 0)
         {
             detail += " " + string.Join(" ", outcome.Warnings);

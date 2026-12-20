@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
@@ -28,11 +29,14 @@ internal enum RestoreStep
 
 /// <summary>
 /// The note a staged restore leaves in <c>restore-pending/restore.json</c>, and how far applying it got. No secrets.
-/// <see cref="Previous"/> is the folder under <c>restore-previous/</c> that this restore moves the replaced files to.
+/// <see cref="Previous"/> is the folder under <c>restore-previous/</c> that this restore moves the replaced files to;
+/// <see cref="RestoreId"/> names this restore in its audit entry, so a start after a crash doesn't write it twice;
+/// <see cref="Warnings"/> are what the steps so far reported (names of unreadable secrets, never values).
 /// </summary>
 internal sealed record PendingRestoreMarker(
     DateTime Staged, int? StagedById, string? StagedBy, DateTime ArchiveCreated, string? Migration, string? HomePortVersion, bool IncludesKeyRing,
-    RestoreStep Step = RestoreStep.Staged, string? SafetyBackup = null, string? Previous = null);
+    RestoreStep Step = RestoreStep.Staged, string? SafetyBackup = null, string? Previous = null, string? RestoreId = null,
+    IReadOnlyList<string>? Warnings = null);
 
 /// <summary>What the last start did with a staged restore.</summary>
 internal sealed record RestoreOutcome(PendingRestoreMarker? Marker, bool Applied, string? SafetyBackup, string? Problem, IReadOnlyList<string> Warnings);
@@ -101,7 +105,7 @@ internal static partial class PendingRestore
         }
 
         var marker = new PendingRestoreMarker(time.GetUtcNow().UtcDateTime, userId, username, preview.Created, preview.Migration, preview.HomePortVersion,
-            preview.IncludesKeyRing);
+            preview.IncludesKeyRing, RestoreId: Guid.NewGuid().ToString("N"));
         Write(folder, marker);
         return marker;
     }
@@ -150,6 +154,11 @@ internal static partial class PendingRestore
         }
 
         var marker = Read(dataPath);
+        if (marker is { RestoreId: null })
+        {
+            marker = marker with { RestoreId = Guid.NewGuid().ToString("N") };
+        }
+
         if (marker is { Step: RestoreStep.Audited })
         {
             // Finished; only the clean-up didn't happen.
@@ -213,32 +222,57 @@ internal static partial class PendingRestore
             marker = Record(folder, marker, RestoreStep.Swapped, logger);
         }
 
-        if (stopAfter == RestoreStep.Swapped)
+        if (stopAfter == marker.Step)
         {
             return null;
         }
 
-        var warnings = new List<string>();
+        // From here on the database is the restored one: a step that fails stops startup, with its step not recorded
+        // and the staged files kept, so the next start tries it again. Warnings travel in the marker.
+        var warnings = new List<string>(marker.Warnings ?? []);
         if (marker.Step < RestoreStep.FilesMoved)
         {
-            foreach (var relative in BackupArchive.FileFolders)
+            try
             {
-                ReplaceFolder(dataPath, files, previous, relative, warnings);
+                foreach (var relative in BackupArchive.FileFolders)
+                {
+                    ReplaceFolder(dataPath, files, previous, relative);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                throw Stopped(logger, folder, "moving the restored images and certificates into place", exception);
             }
 
-            marker = Record(folder, marker, RestoreStep.FilesMoved, logger);
+            marker = Record(folder, marker with { Warnings = [.. warnings] }, RestoreStep.FilesMoved, logger);
+            if (stopAfter == marker.Step)
+            {
+                return null;
+            }
         }
 
         if (marker.Step < RestoreStep.SecretsReprotected && protection is not null)
         {
-            Reprotect(dataPath, files, previous, protection, warnings);
-            marker = Record(folder, marker, RestoreStep.SecretsReprotected, logger);
+            try
+            {
+                Reprotect(dataPath, files, previous, protection, warnings);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException or CryptographicException)
+            {
+                throw Stopped(logger, folder, "protecting the restored secrets with this server's keys", exception);
+            }
+
+            marker = Record(folder, marker with { Warnings = [.. warnings] }, RestoreStep.SecretsReprotected, logger);
+            if (stopAfter == marker.Step)
+            {
+                return null;
+            }
         }
 
         if (marker.Step < RestoreStep.AlertsReset)
         {
             SetAlertStateAside(dataPath, previous, warnings);
-            marker = Record(folder, marker, RestoreStep.AlertsReset, logger);
+            marker = Record(folder, marker with { Warnings = [.. warnings] }, RestoreStep.AlertsReset, logger);
         }
 
         // Nothing in it is needed any more, and it may hold plaintext keys.
@@ -365,7 +399,8 @@ internal static partial class PendingRestore
         }
     }
 
-    private static void ReplaceFolder(string dataPath, string files, string previous, string relative, List<string> warnings)
+    // Throws when it can't finish; the restored folder stays staged until it's in place, so a later start finishes it.
+    private static void ReplaceFolder(string dataPath, string files, string previous, string relative)
     {
         var native = relative.Replace('/', Path.DirectorySeparatorChar);
         var current = Path.Combine(dataPath, native);
@@ -376,22 +411,15 @@ internal static partial class PendingRestore
             return;
         }
 
-        try
+        if (Directory.Exists(current))
         {
-            if (Directory.Exists(current))
-            {
-                var aside = Path.Combine(previous, native);
-                Directory.CreateDirectory(Path.GetDirectoryName(aside)!);
-                Directory.Move(current, aside);
-            }
+            var aside = Path.Combine(previous, native);
+            Directory.CreateDirectory(Path.GetDirectoryName(aside)!);
+            Directory.Move(current, aside);
+        }
 
-            Directory.CreateDirectory(Path.GetDirectoryName(current)!);
-            Directory.Move(restored, current);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            warnings.Add($"The files in {relative} couldn't be restored; the ones from before the restore are in {BackupFolders.PreviousFolderName}.");
-        }
+        Directory.CreateDirectory(Path.GetDirectoryName(current)!);
+        Directory.Move(restored, current);
     }
 
     // The security alerts watcher's checkpoint belongs to the database that was replaced: its audit cursor can be past
@@ -417,29 +445,34 @@ internal static partial class PendingRestore
 
     // The restored database is in place but not open yet: re-protect its secrets and the Entra certificate with the live
     // key ring, reading them with the archive's keys (in a throwaway ring) where the live ring can't. The archive's keys
-    // never go into keys/.
+    // never go into keys/. Only a value that can't be read is a warning; anything else throws.
     private static void Reprotect(string dataPath, string files, string previous, IDataProtectionProvider live, List<string> warnings)
     {
         var archiveKeys = Path.Combine(files, "keys");
-        try
+        var found = new List<string>();
+        using var ring = ArchiveKeyRing.Open(archiveKeys, dataPath, found);
+        var secrets = ArchiveSecrets.Secrets(Path.Combine(dataPath, DatabaseSetup.DatabaseFileName), ring?.Provider, live, rewrite: true);
+        if (secrets.Unreadable.Count > 0)
         {
-            using var ring = ArchiveKeyRing.Open(archiveKeys, dataPath, warnings);
-            var secrets = ArchiveSecrets.Secrets(Path.Combine(dataPath, DatabaseSetup.DatabaseFileName), ring?.Provider, live, rewrite: true);
-            if (secrets.Unreadable.Count > 0)
-            {
-                warnings.Add($"These stored secrets couldn't be read and have to be entered again: {ArchiveSecrets.Names(secrets.Unreadable)}.");
-            }
+            found.Add($"These stored secrets couldn't be read and have to be entered again: {ArchiveSecrets.Names(secrets.Unreadable)}.");
+        }
 
-            var liveCertificate = Path.Combine(PrivateDirectory.Ensure(Path.Combine(dataPath, "keys")).FullName, EntraCertificate.FileName);
-            if (ArchiveSecrets.Certificate(Path.Combine(archiveKeys, EntraCertificate.FileName), liveCertificate, previous, ring?.Provider, live, install: true) == false)
-            {
-                warnings.Add("The Entra sign-in certificate in the archive couldn't be read; make a new one on the single sign-on page.");
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException)
+        var liveCertificate = Path.Combine(PrivateDirectory.Ensure(Path.Combine(dataPath, "keys")).FullName, EntraCertificate.FileName);
+        if (ArchiveSecrets.Certificate(Path.Combine(archiveKeys, EntraCertificate.FileName), liveCertificate, previous, ring?.Provider, live, install: true) == false)
         {
-            warnings.Add($"The stored secrets couldn't all be re-protected ({exception.GetType().Name}); some may have to be entered again.");
+            found.Add("The Entra sign-in certificate in the archive couldn't be read; make a new one on the single sign-on page.");
         }
+
+        // Only once the step finished, so a retry doesn't report them twice.
+        warnings.AddRange(found);
+    }
+
+    private static InvalidOperationException Stopped(ILogger logger, string folder, string step, Exception exception)
+    {
+        LogStopped(logger, step, exception);
+        return new InvalidOperationException(
+            $"A restore stopped part way, while {step}. HomePort didn't start, so it can finish the restore at the next start; " +
+            $"the staged files are kept in {folder}. Fix the cause (the inner error says what failed) and start HomePort again.", exception);
     }
 
     private static void PrunePrevious(string dataPath)
@@ -475,6 +508,9 @@ internal static partial class PendingRestore
 
     [LoggerMessage(EventId = 1901, Level = LogLevel.Error, Message = "The staged restore couldn't be applied; HomePort starts with the database it had")]
     private static partial void LogFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 1903, Level = LogLevel.Critical, Message = "The restore stopped while {Step}; HomePort doesn't start until it can finish")]
+    private static partial void LogStopped(ILogger logger, string step, Exception exception);
 
     [LoggerMessage(EventId = 1902, Level = LogLevel.Warning, Message = "Restore: {Warning}")]
     private static partial void LogWarning(ILogger logger, string warning);

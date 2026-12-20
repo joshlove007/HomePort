@@ -88,7 +88,12 @@ internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeP
         }
 
         var db = services.GetRequiredService<HomePortDb>();
-        var latest = BackupCatalog.List(db).Where(b => b.Note.Kind == BackupNote.Scheduled).Select(b => BackupCatalog.Stamp(b.Name)).Max();
+        var store = services.GetRequiredService<SettingsStore>();
+        var state = await BackupScheduleState.ReadAsync(store, cancellationToken);
+
+        // Kept in settings, so deleting backups (by hand or by the retention) doesn't make the next one due early. Before
+        // the first recorded run, the newest scheduled backup on disk stands in.
+        var latest = state.LastRun ?? BackupCatalog.List(db).Where(b => b.Note.Kind == BackupNote.Scheduled).Select(b => BackupCatalog.Stamp(b.Name)).Max();
         if (latest is { } last && now - last < interval - Slack)
         {
             return null;
@@ -97,6 +102,7 @@ internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeP
         var backup = await DatabaseBackups.CreateAsync(DatabaseBackups.DatabasePath(db), time, BackupNote.Scheduled, cancellationToken);
         db.AuditLog.Add(new AuditEntry { Time = now, Action = "database.backup", Detail = $"Backup {backup.Name} (scheduled)" });
         await BackupsAdmin.PruneAsync(services, null, cancellationToken);
+        await store.SaveAsync(BackupScheduleState.Section, new BackupScheduleState { LastRun = now }, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return backup.Name;
     }

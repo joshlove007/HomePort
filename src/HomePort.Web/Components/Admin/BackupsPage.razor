@@ -123,13 +123,13 @@
                     <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Schedule and keep</MudText></MudCardHeader>
                     <MudCardContent>
                         <div class="hp-backup-schedule">
-                            <MudSelect T="string" @bind-Value="_settings.Schedule" Label="Back up automatically"
+                            <MudSelect T="string" @bind-Value="_form.Settings.Schedule" Label="Back up automatically"
                                        HelperText="Counted from the last scheduled backup, checked every 15 minutes.">
                                 <MudSelectItem T="string" Value="BackupSettings.Off">Off</MudSelectItem>
                                 <MudSelectItem T="string" Value="BackupSettings.Daily">Every day</MudSelectItem>
                                 <MudSelectItem T="string" Value="BackupSettings.Weekly">Every week</MudSelectItem>
                             </MudSelect>
-                            <MudNumericField T="int" Immediate="true" @bind-Value="_settings.KeepLast" Label="Keep the newest" Min="0" Max="BackupSettings.MaxKeepLast"
+                            <MudNumericField T="int" Immediate="true" @bind-Value="_form.Settings.KeepLast" Label="Keep the newest" Min="0" Max="BackupSettings.MaxKeepLast"
                                              Adornment="Adornment.End" AdornmentText="backups"
                                              HelperText="Older ones are deleted after each new backup. 0 keeps every one." />
                         </div>
@@ -300,7 +300,7 @@
             </MudStack>
         }
 
-        <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveSettingsAsync" OnDiscard="Discard" />
+        <UnsavedChangesBar Dirty="_form.IsDirty" Busy="_busy" OnSave="SaveSettingsAsync" OnDiscard="Discard" />
     </ChildContent>
 </AdminPageShell>
 </BrowserZone>
@@ -312,8 +312,7 @@
     [Inject]
     private RestoreOutcomes Outcomes { get; set; } = default!;
 
-    private readonly FormSnapshot _saved = new();
-    private BackupSettings _settings = new();
+    private readonly BackupSettingsForm _form = new();
     private List<BackupRow>? _rows;
     private PendingRestoreMarker? _pending;
     private bool _busy;
@@ -332,18 +331,27 @@
     // A new key gives a fresh drop zone, so it forgets the file once the restore was staged.
     private int _dropZoneKey;
 
+    // Once, when the page opens: the form, then the list.
     private protected override async Task LoadAsync()
     {
-        await using var scope = Scopes.CreateAsyncScope();
-        var services = scope.ServiceProvider;
-        _settings = await BackupSettings.ReadAsync(services.GetRequiredService<SettingsStore>(), CancellationToken.None);
-        _rows = BackupCatalog.List(services.GetRequiredService<HomePortDb>());
-        // A restore applied at this start keeps its marker until it's in the audit log; that one isn't waiting.
-        _pending = PendingRestore.Read(Options.ResolvedDataPath) is { Step: RestoreStep.Staged } staged ? staged : null;
-        _saved.Take(_settings);
+        await using (var scope = Scopes.CreateAsyncScope())
+        {
+            _form.Load(await BackupSettings.ReadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None));
+        }
+
+        await RefreshAsync();
     }
 
-    private void Discard() => _settings = _saved.Restore<BackupSettings>();
+    // After every action: the list and the staged restore only, never the form (it may hold unsaved edits).
+    private async Task RefreshAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        _rows = BackupCatalog.List(scope.ServiceProvider.GetRequiredService<HomePortDb>());
+        // A restore applied at this start keeps its marker until it's in the audit log; that one isn't waiting.
+        _pending = PendingRestore.Read(Options.ResolvedDataPath) is { Step: RestoreStep.Staged } staged ? staged : null;
+    }
+
+    private void Discard() => _form.Discard();
 
     private async Task<T> InScopeAsync<T>(Func<IServiceProvider, Task<T>> work)
     {
@@ -368,7 +376,7 @@
     {
         var (backup, error) = await InScopeAsync(services => BackupsAdmin.CreateBackupAsync(services, Caller, CancellationToken.None));
         Report(error, backup is null ? null : "Backup made");
-        await LoadAsync();
+        await RefreshAsync();
     });
 
     private Task DeleteAsync(BackupRow row) => RunAsync(async () =>
@@ -380,18 +388,19 @@
 
         var error = await InScopeAsync(services => BackupsAdmin.DeleteBackupAsync(services, Caller, row.Name, CancellationToken.None));
         Report(error, "Backup deleted");
-        await LoadAsync();
+        await RefreshAsync();
     });
 
     private Task SaveSettingsAsync() => RunAsync(async () =>
     {
-        var settings = FormSnapshot.Copy(_settings);
-        var error = await InScopeAsync(services => BackupsAdmin.SaveSettingsAsync(services, Caller, settings, CancellationToken.None));
+        var submitted = _form.Submit();
+        var error = await InScopeAsync(services => BackupsAdmin.SaveSettingsAsync(services, Caller, submitted, CancellationToken.None));
         Report(error, "Backup settings saved");
         if (error is null)
         {
+            _form.Saved(submitted);
             Changes.Raise(this);
-            await LoadAsync();
+            await RefreshAsync();
         }
     });
 
@@ -492,14 +501,14 @@
             _dropZoneKey++;
         }
 
-        await LoadAsync();
+        await RefreshAsync();
     });
 
     private Task CancelStagedAsync() => RunAsync(async () =>
     {
         var error = await InScopeAsync(services => BackupsAdmin.CancelStagedAsync(services, Caller, CancellationToken.None));
         Report(error, "Staged restore cancelled");
-        await LoadAsync();
+        await RefreshAsync();
     });
 
     private void Report(AdminError? error, string? success)

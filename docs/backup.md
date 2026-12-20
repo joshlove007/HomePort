@@ -34,10 +34,13 @@ reach it, and delete exports you no longer need. HomePort can't recover a forgot
 - **Back up now** makes a copy of the live database with SQLite's online backup (consistent, nothing stops). The page
   lists every copy, newest first, with its size, why it was made (by hand, scheduled, before an update, before a
   restore), the HomePort version and the database schema (newest migration). Download or delete each one.
-- **Schedule and keep**: back up every day or every week (counted from the last scheduled backup; checked every 15
+- **Schedule and keep**: back up every day or every week (counted from the last scheduled run, which is kept in the
+  `backups.schedule` settings section, so deleting backups doesn't bring the next one forward; checked every 15
   minutes), and keep only the newest *N* backups of any kind (0 keeps all). The retention runs after each new backup.
 - The copy HomePort takes before applying migrations at startup, and the one it takes before a restore, are listed
-  here too and count towards the retention.
+  here too and count towards the retention. Every backup gets its own name: one made in the same second as another
+  gets `-2`, `-3`, ... and never replaces it (a restore's safety copy and the copy before the restored database's
+  migrations, say).
 - The same copies are behind the Organizr-compatible routes (`/api/v2/backup`), see [deploy.md](deploy.md#10-backups).
 
 A backup on the server is a plain SQLite file: its secrets are encrypted, but password hashes and user data are not.
@@ -49,7 +52,8 @@ Type a passphrase (at least 12 characters) twice, decide about the key ring and 
 copies the database (online backup, into an owner-only work folder that is deleted right after), packs it with the
 files and encrypts the lot. The download link works **once**, only for you, for 15 minutes; the encrypted file is
 deleted after the download or when the link expires. Nothing unencrypted is ever written into the archive: the only
-plaintext part is the header below.
+plaintext part is the header below. An export a restore here couldn't take (more files, more unpacked data or a
+bigger upload than the limits below) is refused with what to clean up, rather than offered for download.
 
 ## Restore
 
@@ -93,13 +97,17 @@ At the next start, before anything opens the database:
   (its audit cursor can be past the restored log's end, which would skip new entries), so the watcher takes a fresh
   baseline from the restored database;
 - then the migrations run as on every start, the watcher takes that baseline, and the restored audit log gets a
-  `database.restore` entry (*Restored from a backup archive*) naming who staged it and the safety copy, the first
-  entry the watcher reads afterwards.
+  `database.restore` entry (*Restored from a backup archive*) starting with the restore's id and naming who staged it,
+  the safety copy and any warnings, the first entry the watcher reads afterwards.
 
 Each of these steps is recorded in `restore.json` (written to a temporary file and moved over it) as soon as it's
-done, and the marker only goes once the restore is in the audit log. A start after a crash carries on from the last
-recorded step (no second safety copy, which would be of the restored database), and only a restore whose database
-swap never happened is reported as failed.
+done, together with the warnings so far (names of secrets that couldn't be read, never values), and the marker only
+goes once the restore is in the audit log. A start after a crash carries on from the last recorded step (no second
+safety copy, which would be of the restored database; no second audit entry, found by the restore's id), and only a
+restore whose database swap never happened is reported as failed. If a step after the swap fails (moving the images
+into place, protecting the secrets again), HomePort **stops instead of starting**: the step isn't recorded and the
+staged files stay, so fixing the cause (the log says what failed) and starting again finishes the restore. Only a
+value that can't be read is a warning rather than a stop.
 
 If the swap fails, the old database is put back, the marker is renamed `restore.failed.json` and HomePort starts as it
 was, with the reason in its log and on the page. If even putting it back fails, HomePort stops instead of starting

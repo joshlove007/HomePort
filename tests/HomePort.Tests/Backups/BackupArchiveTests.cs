@@ -98,8 +98,10 @@ public sealed class BackupArchiveTests
         var afterManifest = Craft([("database/homeport.db", "db"u8.ToArray())], tar => Add(tar, "images/tabs/late.png", "late"u8.ToArray()));
         var unlisted = Craft([("database/homeport.db", "db"u8.ToArray()), ("images/tabs/a.png", "1"u8.ToArray())], listed: ["database/homeport.db"]);
         var noDatabase = Craft([("images/tabs/a.png", "1"u8.ToArray())]);
+        var listedTwice = Craft([("database/homeport.db", "db"u8.ToArray())],
+            manifestFiles: [new BackupManifestFile("database/homeport.db", 2), new BackupManifestFile("Database/Homeport.db", 2)]);
 
-        foreach (var archive in new[] { link, duplicate, afterManifest, unlisted, noDatabase })
+        foreach (var archive in new[] { link, duplicate, afterManifest, unlisted, noDatabase, listedTwice })
         {
             await Assert.ThrowsAsync<BackupArchiveException>(() => BackupArchive.ExtractAsync(new MemoryStream(archive), Passphrase, Fresh(temp), Ct));
         }
@@ -144,7 +146,7 @@ public sealed class BackupArchiveTests
     }
 
     /// <summary>An archive written by hand, so it can break the rules; the manifest lists <paramref name="listed"/> (default: every file).</summary>
-    private static byte[] Craft((string Name, byte[] Content)[] files, Action<TarWriter>? after = null, string[]? listed = null)
+    private static byte[] Craft((string Name, byte[] Content)[] files, Action<TarWriter>? after = null, string[]? listed = null, BackupManifestFile[]? manifestFiles = null)
     {
         using var output = new MemoryStream();
         using (var encrypted = BackupCrypto.Encrypt(output, Passphrase, BackupCrypto.MinIterations))
@@ -159,7 +161,9 @@ public sealed class BackupArchiveTests
             var manifest = new BackupManifest
             {
                 Created = DateTime.UtcNow,
-                Files = [.. files.Where(f => listed is null || listed.Contains(f.Name)).Select(f => new BackupManifestFile(f.Name, f.Content.Length))],
+                Files = manifestFiles is not null
+                    ? [.. manifestFiles]
+                    : [.. files.Where(f => listed is null || listed.Contains(f.Name)).Select(f => new BackupManifestFile(f.Name, f.Content.Length))],
             };
             Add(tar, BackupArchive.ManifestPath, JsonSerializer.SerializeToUtf8Bytes(manifest, Json));
             after?.Invoke(tar);
