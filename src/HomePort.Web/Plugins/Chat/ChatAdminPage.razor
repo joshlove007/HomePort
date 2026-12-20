@@ -57,7 +57,7 @@
                 <MudTd DataLabel="From">@context.Username</MudTd>
                 <MudTd DataLabel="Message"><span class="hp-plugin-message">@context.Text</span></MudTd>
                 <MudTd>
-                    <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Class="hp-row-delete"
+                    <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Class="hp-danger-icon"
                                    aria-label="@($"Delete message from {context.Username}")" title="Delete message" OnClick="@(() => DeleteAsync(context.Id))" />
                 </MudTd>
             </RowTemplate>

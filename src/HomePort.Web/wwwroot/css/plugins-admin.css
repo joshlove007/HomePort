@@ -46,16 +46,6 @@
   user-select: all;
 }
 
-/* One visible row action: grey until pointed at, red then (confirmed in a dialog). */
-.hp-row-delete {
-  color: var(--mud-palette-text-secondary) !important;
-}
-
-.hp-row-delete:hover,
-.hp-row-delete:focus-visible {
-  color: var(--mud-palette-error) !important;
-}
-
 .hp-plugin-message {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

@@ -19,10 +19,13 @@ internal static class ApiTokenRules
     /// <summary>A token just made: <see cref="Token"/> is the only copy there will ever be.</summary>
     internal sealed record NewApiToken(int Id, string Name, string Token, DateTime Expires);
 
-    /// <summary>What the admin page lists; never the token or its hash.</summary>
-    internal sealed record Row(int Id, string Name, IReadOnlyList<string> Scopes, string Owner, DateTime Created, DateTime Expires, DateTime? LastUsed, DateTime? Revoked)
+    /// <summary>What the admin page lists; never the token or its hash, only its first few characters (<see cref="ApiToken.Prefix"/>).</summary>
+    internal sealed record Row(int Id, string Name, string? Prefix, IReadOnlyList<string> Scopes, string Owner, DateTime Created, DateTime Expires, DateTime? LastUsed, DateTime? Revoked)
     {
         public bool IsActive(DateTime now) => Revoked is null && Expires > now;
+
+        /// <summary><c>hp_WfR…</c>, or null for a token made before the prefix was kept.</summary>
+        public string? Shown => Prefix is null ? null : Prefix + "…";
     }
 
     /// <summary>
@@ -50,10 +53,17 @@ internal static class ApiTokenRules
     private static async Task<List<Row>> ReadAsync(IQueryable<ApiToken> query, CancellationToken cancellationToken)
     {
         var rows = await query
-            .Select(t => new { t.Id, t.Name, t.Scopes, Owner = t.User!.Username, t.Created, t.Expires, t.LastUsed, t.Revoked })
+            .Select(t => new { t.Id, t.Name, t.Prefix, t.Scopes, Owner = t.User!.Username, t.Created, t.Expires, t.LastUsed, t.Revoked })
             .ToListAsync(cancellationToken);
-        return [.. rows.Select(t => new Row(t.Id, t.Name, ApiTokenScopes.Parse(t.Scopes), t.Owner, t.Created, t.Expires, t.LastUsed, t.Revoked))];
+        return [.. rows.Select(t => new Row(t.Id, t.Name, t.Prefix, ApiTokenScopes.Parse(t.Scopes), t.Owner, t.Created, t.Expires, t.LastUsed, t.Revoked))];
     }
+
+    /// <summary>
+    /// True when a token still in use already has this name (ignoring case and the spaces around it). Allowed, but the
+    /// page warns, since two rows of the same name are hard to tell apart.
+    /// </summary>
+    public static bool NameInUse(IEnumerable<Row> active, string? name) =>
+        name?.Trim() is { Length: > 0 } trimmed && active.Any(row => string.Equals(row.Name, trimmed, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Deletes every revoked or expired token (they can't be used again anyway). Returns how many.</summary>
     public static async Task<(int Cleared, AdminError? Error)> ClearEndedAsync(HomePortDb db, CurrentUser caller, TimeProvider time, CancellationToken cancellationToken)
@@ -111,6 +121,7 @@ internal static class ApiTokenRules
         {
             Name = name,
             TokenHash = ApiToken.HashOf(token),
+            Prefix = token[..ApiToken.PrefixLength],
             Scopes = ApiTokenScopes.Format(chosen),
             UserId = ownerId,
             Created = now,

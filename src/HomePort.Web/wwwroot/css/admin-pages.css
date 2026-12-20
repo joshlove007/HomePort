@@ -646,6 +646,29 @@
   color: color-mix(in srgb, var(--mud-palette-error) 50%, var(--mud-palette-text-primary));
 }
 
+/* Their tint is the matching status token's -bg (MudBlazor's dark one is a neutral grey, #1f232b), and a link in them
+   is --hp-info, the text-safe blue: 6:1 or more on every tint in light, 7:1 or more in dark. MudLink's colour class is
+   !important, hence this one. */
+.mud-alert.mud-alert-text-info {
+  background-color: var(--hp-info-bg);
+}
+
+.mud-alert.mud-alert-text-success {
+  background-color: var(--hp-ok-bg);
+}
+
+.mud-alert.mud-alert-text-warning {
+  background-color: var(--hp-warn-bg);
+}
+
+.mud-alert.mud-alert-text-error {
+  background-color: var(--hp-error-bg);
+}
+
+.mud-alert-message a:not(.mud-button-root) {
+  color: var(--hp-info) !important;
+}
+
 /* A form inside a Wide page (the gate's settings above its table of apps). */
 .hp-form-column {
   max-width: 720px;

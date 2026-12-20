@@ -109,7 +109,7 @@
                 <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-2">
                     <MudSwitch T="bool" @bind-Value="item.Enabled" Color="Color.Primary" Label="Check it" Disabled="!_isAdmin" />
                     <MudSpacer />
-                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.Delete" Class="hp-row-delete" OnClick="@(() => _form.Items.Remove(item))" Disabled="!_isAdmin"
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.Delete" Class="hp-danger-icon" OnClick="@(() => _form.Items.Remove(item))" Disabled="!_isAdmin"
                                aria-label="@($"Remove {(string.IsNullOrWhiteSpace(item.Name) ? "this service" : item.Name)}")">Remove</MudButton>
                 </MudStack>
             </MudPaper>

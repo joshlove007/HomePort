@@ -14,9 +14,10 @@ Admin > Access > **API tokens** (Admins only), **New token**:
 - **Scopes**: one or more of the table below.
 
 HomePort shows the token **once**, right after it's made (`hp_` and 43 more characters). Copy it then: HomePort keeps
-only a SHA-256 fingerprint of it and can't show it again. **In use** lists every token that still works (never cut
-off), with its name, scopes, who made it, when it was made and last used, and when it ends; **Revoke** stops it at
-once. **Ended and revoked** lists the rest, newest first, 50 at a time; **Clear these** deletes them all. Making,
+only a SHA-256 fingerprint of it and its first 6 characters (`hp_` and three of the random ones, far too few to
+matter), and can't show it again. **In use** lists every token that still works (never cut off), with its name, those
+first characters (`hp_WfR…`, to tell tokens apart), scopes, who made it, when it was made and last used, and when it
+ends; **Revoke** stops it at once. The form warns when a token in use already has the name you type. **Ended and revoked** lists the rest, newest first, 50 at a time; **Clear these** deletes them all. Making,
 revoking and clearing are in the audit log (`apitoken.create`, `apitoken.revoke`, `apitoken.clear`), without the token.
 
 ## Scopes
@@ -134,4 +135,4 @@ log: a script to update, or a token someone else has. Unknown tokens are only lo
 
 - Sign anyone in. It sets no cookie, starts no session and grants nothing on HomePort's own pages or the native
   forward-auth check (`/auth/check`), nor on the built-in gate.
-- Get stored, logged or audited. Only its fingerprint is in the database.
+- Get stored, logged or audited. Only its fingerprint and its first 6 characters are in the database.

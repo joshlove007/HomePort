@@ -31,6 +31,16 @@ internal sealed record DatabaseFacts(IReadOnlyList<string> Migrations, IReadOnly
 
     public string? Latest => Migrations.Count > 0 ? Migrations[^1] : null;
 
+    /// <summary>
+    /// A migration as admins read it: the time its id starts with (<c>20261219202424_AddSecurityAlerts</c> is
+    /// "2026-12-19 20:24"), never the class name. Null for an id that doesn't start with one.
+    /// </summary>
+    public static string? VersionName(string? migration) =>
+        migration is { Length: >= 14 } &&
+        DateTime.TryParseExact(migration[..14], "yyyyMMddHHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var stamp)
+            ? stamp.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+            : null;
+
     public long Count(string table) => Counts.GetValueOrDefault(table);
 
     public static DatabaseFacts Read(string path)

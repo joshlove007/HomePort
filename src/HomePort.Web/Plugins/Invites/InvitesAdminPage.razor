@@ -39,20 +39,20 @@
             </MudText>
             <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
                 <span class="hp-invite-code" aria-label="Invite code">@created.Code</span>
-                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.ContentCopy" OnClick="@(() => CopyAsync(created.Code, "Code copied"))">Copy code</MudButton>
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.ContentCopy" OnClick="@(() => CopyAsync(created.Code, "Code copied"))" id="hp-invite-copy">Copy code</MudButton>
                 @if (created.Link is { } link)
                 {
                     <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Link" OnClick="@(() => CopyAsync(link, "Link copied"))">Copy link</MudButton>
                 }
                 <MudSpacer />
-                <MudButton Variant="Variant.Text" OnClick="@(() => _created = null)">Done</MudButton>
+                <MudButton Variant="Variant.Text" OnClick="@(() => { _created = null; Focus.Return(); })">Done</MudButton>
             </MudStack>
         </MudPaper>
     }
 
     @if (_showForm)
     {
-        <MudPaper Outlined="true" Class="pa-4">
+        <MudPaper Outlined="true" Class="pa-4" id="hp-invite-form">
             <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">New invite</MudText>
             <MudGrid Spacing="2">
                 <MudItem xs="12" sm="6">
@@ -83,7 +83,7 @@
             </MudGrid>
             <MudStack Row="true" Spacing="2" Class="mt-3">
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CreateAsync" Disabled="_busy">Create invite</MudButton>
-                <MudButton Variant="Variant.Text" OnClick="@(() => _showForm = false)" Disabled="_busy">Cancel</MudButton>
+                <MudButton Variant="Variant.Text" OnClick="@(() => { _showForm = false; Focus.Return(); })" Disabled="_busy">Cancel</MudButton>
             </MudStack>
         </MudPaper>
     }
@@ -135,7 +135,7 @@
                 </MudTd>
                 <MudTd DataLabel="Made by">@(context.CreatedByName ?? "Imported")</MudTd>
                 <MudTd>
-                    <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Class="hp-row-delete"
+                    <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Class="hp-danger-icon"
                                    aria-label="@($"Delete invite {context.Id}")" title="Delete invite" OnClick="@(() => DeleteAsync(context))" />
                 </MudTd>
             </RowTemplate>
@@ -226,6 +226,7 @@
     {
         _created = null;
         _showForm = true;
+        Focus.Open("#hp-invite-form");
     }
 
     private async Task SaveAsync()
@@ -265,6 +266,7 @@
                 var link = linkBase is null ? null : Mailer.Link(linkBase, $"{InviteRules.RedeemPath.TrimStart('/')}?code={Uri.EscapeDataString(created.Code)}");
                 _created = (created.Code, link, created.Mail is not null);
                 _showForm = false;
+                Focus.Move("#hp-invite-copy");
                 _form = new InviteForm { GroupId = form.GroupId, Days = form.Days };
             }
         }
