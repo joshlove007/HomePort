@@ -662,7 +662,11 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   that is down, fire `load` like any other), so the detectable reasons are: `timeout`
   (no `load` in 8 seconds), `down` (the server says the app isn't answering, below), `insecure` (http:// app in an https:// portal, except loopback hosts browsers trust:
   `localhost`, `*.localhost`, 127.0.0.0/8 and `[::1]`), `blocked` (a same-origin
-  frame left at `about:blank`, or the server hint below). Elements in the panel carry `data-hp-reason` with the
+  frame left at `about:blank`, or the server hint below), and `local`: an app on the viewer's own computer (a loopback
+  host, see below) that the server can't check, where Chromium would otherwise paint its white error page into the
+  frame. Its card asks "Is <app> running on this computer?" in the portal's colours, with Open in a new window, Try
+  again and Show the page anyway; showing it is remembered for that tab in `sessionStorage`
+  (`homeport.local.<tab id>`), so an app that does run there loads straight away for the rest of the session. Elements in the panel carry `data-hp-reason` with the
   space-separated reasons they belong to; `portal.js` hides the rest. For the rest, the header shows Reload and Open in a new
   window while an iframe tab is open (`HeaderModel.ShowTabActions`/`FrameUrl`, `hp:tabshown` carries `url`). The
   iframe has the page colour behind it and the portal's `color-scheme` (light or dark, from the theme), so a page that
