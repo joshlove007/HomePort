@@ -448,6 +448,18 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Ctrl_k_reaches_each_app_sign_on_card_by_its_fragment()
+    {
+        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-app-signon-cards", GroupLevels.Admin));
+
+        var page = await GetHtmlAsync(admin, "/admin/sso/apps");
+
+        var sections = AdminNav.Items.Where(item => item.IsSection && item.Parent == "/admin/sso/apps").ToList();
+        Assert.Equal(["Jellyfin sign-on", "Plex sign-on", "Seerr sign-on"], sections.Select(s => s.Title).Order());
+        Assert.All(sections, section => Assert.Contains($"id=\"{section.Href.Split('#')[1]}\"", page, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task The_gate_shows_an_empty_state_without_column_headings_until_an_app_is_added()
     {
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-gate-empty", GroupLevels.Admin));

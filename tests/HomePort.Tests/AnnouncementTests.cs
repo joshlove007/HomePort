@@ -297,7 +297,8 @@ public sealed partial class AnnouncementTests(HomePortFactory factory) : IClassF
 
         Assert.Contains("Audiobookshelf next week", adminPage, StringComparison.Ordinal);
         Assert.Contains("Scheduled", adminPage, StringComparison.Ordinal);
-        Assert.DoesNotContain("Showing", adminPage, StringComparison.Ordinal);
+        // The status badge, not the Ctrl K entry "Showing apps inside HomePort".
+        Assert.DoesNotMatch(@">\s*Showing\s*<", adminPage);
         Assert.DoesNotContain("Audiobookshelf next week", portal, StringComparison.Ordinal);
     }
 
