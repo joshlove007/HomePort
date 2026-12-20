@@ -170,7 +170,21 @@
     // What the unsaved-changes bar compares; Discard reads the saved settings again.
     private object Snapshot => new { _proxyEnabled, _lan };
 
-    private Task DiscardAsync() => LoadAsync();
+    // Set while the settings themselves are saved or discarded: then the reload replaces what was typed.
+    private bool _replaceSettings;
+
+    private async Task DiscardAsync()
+    {
+        _replaceSettings = true;
+        try
+        {
+            await LoadAsync();
+        }
+        finally
+        {
+            _replaceSettings = false;
+        }
+    }
 
     private List<GatedApp>? _apps;
     private List<Tab> _framedTabs = [];
@@ -250,6 +264,9 @@
 
     private protected override async Task LoadAsync()
     {
+        // Another change (an app saved, the gate turned on, Refresh) reloads the page; edits to the settings above stay.
+        var keep = _apps is not null && !_replaceSettings;
+        var (editedProxy, editedLan, savedProxy, savedLan) = (_proxyEnabled, _lan, _savedProxyEnabled, _savedLanText);
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
         (_apps, _groups, _users, _framedTabs, var gate) = await ReadAsync(async db =>
         {
@@ -267,6 +284,11 @@
         _savedLan = GateRules.ParseNetworks(gate.LanNetworks).Networks;
         _savedLanText = _lan;
         _saved.Take(Snapshot);
+        if (keep)
+        {
+            _proxyEnabled = FormSnapshot.KeepEdited(editedProxy, savedProxy, _proxyEnabled);
+            _lan = FormSnapshot.KeepEdited(editedLan, savedLan, _lan);
+        }
     }
 
     private static string GroupTip(int id) =>
@@ -344,11 +366,24 @@
         }
     }
 
-    private Task SaveSettingsAsync() =>
-        RunAsync(() => ChangeInScopeAsync((services, caller) =>
-            GateAdmin.SaveSettingsAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, _proxyEnabled, _lan), "Saved"));
+    private async Task SaveSettingsAsync()
+    {
+        _replaceSettings = true;
+        try
+        {
+            await RunAsync(() => ChangeInScopeAsync((services, caller) =>
+                GateAdmin.SaveSettingsAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, _proxyEnabled, _lan), "Saved"));
+        }
+        finally
+        {
+            _replaceSettings = false;
+        }
+    }
 
-    /// <summary>The note over the table: turns the gate on with the saved LAN networks, whatever is being edited above.</summary>
+    /// <summary>
+    /// The note over the table: turns the gate on with the saved LAN networks. LAN networks typed above and not saved yet
+    /// stay in the field, still unsaved (LoadAsync keeps them).
+    /// </summary>
     private Task TurnOnAsync()
     {
         var lan = _savedLanText;

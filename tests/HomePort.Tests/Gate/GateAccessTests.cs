@@ -5,6 +5,8 @@ using HomePort.Web.Auth;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -572,6 +574,69 @@ public sealed class GateImportTests
         draft.FinishPreview(draft.StartPreview(), plan);
         draft.Done();
         Assert.Equal("file B", draft.StartApply());
+    }
+
+    [Fact]
+    public async Task A_file_too_big_for_the_drop_zone_drops_the_previewed_file_so_it_cant_be_applied()
+    {
+        var plan = new GateImportPlan([new GateImportChange("a.example.com", "Add", string.Empty)], null, []);
+        var draft = new HomePort.Web.Components.Admin.GateImportDraft();
+        draft.StartUpload();
+        draft.FinishUpload("a.json", "file A");
+        draft.Done();
+        draft.FinishPreview(draft.StartPreview(), plan);
+        draft.Done();
+        Assert.True(draft.CanApply);
+
+        // What GateImportPanel wires up: the drop zone refuses file B (over MaxBytes) and says so instead of handing it on.
+        var changed = new List<string>();
+        string? rejected = null;
+        var receiver = new object();
+#pragma warning disable BL0005 // Set like the renderer would, to call the change handler directly.
+        var zone = new HomePort.Web.Components.Shared.DropZone
+        {
+            Id = "gate-import-file",
+            What = "a gate rules file",
+            MaxBytes = 10,
+            OnChange = EventCallback.Factory.Create<InputFileChangeEventArgs>(receiver, e => changed.Add(e.File.Name)),
+            OnRejected = EventCallback.Factory.Create<string>(receiver, problem =>
+            {
+                rejected = problem;
+                draft.Reject();
+            }),
+        };
+#pragma warning restore BL0005
+
+        await zone.ChangedAsync(new InputFileChangeEventArgs([new FakeFile("b.json", 11)]));
+
+        Assert.Empty(changed);
+        Assert.StartsWith("b.json is 11 bytes", rejected, StringComparison.Ordinal);
+        Assert.False(draft.Busy);
+        Assert.Null(draft.FileName);
+        Assert.Null(draft.Plan);
+        Assert.False(draft.CanApply);
+        Assert.Null(draft.StartApply());
+
+        // A file within the limit still goes to OnChange, and a page without OnRejected keeps working.
+        await zone.ChangedAsync(new InputFileChangeEventArgs([new FakeFile("c.json", 10)]));
+#pragma warning disable BL0005
+        zone.OnRejected = default;
+#pragma warning restore BL0005
+        await zone.ChangedAsync(new InputFileChangeEventArgs([new FakeFile("d.json", 99)]));
+        Assert.Equal(["c.json"], changed);
+    }
+
+    private sealed class FakeFile(string name, long size) : IBrowserFile
+    {
+        public string Name => name;
+
+        public DateTimeOffset LastModified => DateTimeOffset.UnixEpoch;
+
+        public long Size => size;
+
+        public string ContentType => "application/json";
+
+        public Stream OpenReadStream(long maxAllowedSize = 512000, CancellationToken cancellationToken = default) => new MemoryStream(new byte[size]);
     }
 
     [Fact]

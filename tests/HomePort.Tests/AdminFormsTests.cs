@@ -142,6 +142,20 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public void A_reload_for_another_change_keeps_settings_typed_but_not_saved()
+    {
+        // Admin > Gate: LAN networks typed, then "Turn on" saves the gate on (with the saved networks) and the page reloads.
+        var savedLan = "192.168.0.0/24";
+        var typedLan = "192.168.0.0/24\n10.0.0.0/8";
+
+        Assert.Equal(typedLan, FormSnapshot.KeepEdited(typedLan, savedLan, savedLan));
+        // The switch wasn't touched, so it shows what was just saved: on.
+        Assert.True(FormSnapshot.KeepEdited(false, false, true));
+        // A field left alone takes whatever the reload read, edited elsewhere or not.
+        Assert.Equal("172.16.0.0/12", FormSnapshot.KeepEdited(savedLan, savedLan, "172.16.0.0/12"));
+    }
+
+    [Fact]
     public void A_setting_only_a_subclass_has_still_makes_the_form_dirty()
     {
         // DownloaderSettingsForm's snapshot: the settings field is declared as the base class but holds a torrent client.

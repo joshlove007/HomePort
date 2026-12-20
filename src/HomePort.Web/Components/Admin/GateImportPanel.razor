@@ -24,7 +24,7 @@
                           Class="hp-gate-import-text mb-3" Disabled="_draft.Busy" spellcheck="false" />
         }
         <DropZone @key="_dropZoneKey" Id="gate-import-file" What="@(_draft.FileName is null ? "a gate rules file" : "another file")" Accept=".json,application/json"
-                  Hint="A .json file" MaxBytes="GateImport.MaxLength" Disabled="_draft.Busy" OnChange="UploadAsync" Selected="@_draft.FileName" />
+                  Hint="A .json file" MaxBytes="GateImport.MaxLength" Disabled="_draft.Busy" OnChange="UploadAsync" OnRejected="Rejected" Selected="@_draft.FileName" />
         @if (_draft.FileName is not null)
         {
             <MudButton Variant="Variant.Text" OnClick="PasteInstead" Disabled="_draft.Busy" Class="mt-1">Paste text instead</MudButton>
@@ -111,6 +111,13 @@
     {
         _draft.ClearFile();
         _dropZoneKey++;
+    }
+
+    // The drop zone says why (too big); the file held before goes, so its preview can't be applied.
+    private void Rejected()
+    {
+        _uploadError = null;
+        _draft.Reject();
     }
 
     private async Task UploadAsync(InputFileChangeEventArgs e)

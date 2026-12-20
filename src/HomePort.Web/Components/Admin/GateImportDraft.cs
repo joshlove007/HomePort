@@ -53,6 +53,16 @@ internal sealed class GateImportDraft
         Applied = false;
     }
 
+    /// <summary>
+    /// A file was picked and refused before it was read (too big): the file held before and its preview go as well, so
+    /// Apply can't send what the person no longer sees as chosen.
+    /// </summary>
+    public void Reject()
+    {
+        StartUpload();
+        Done();
+    }
+
     public void FinishUpload(string name, string text)
     {
         (FileText, FileName) = (text, name);

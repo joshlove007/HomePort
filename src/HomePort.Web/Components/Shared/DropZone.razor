@@ -77,6 +77,13 @@
     [Parameter]
     public EventCallback<InputFileChangeEventArgs> OnChange { get; set; }
 
+    /// <summary>
+    /// Interactive mode: called instead of <see cref="OnChange"/> when the chosen file is over <see cref="MaxBytes"/>, with
+    /// the problem in words, so the page can drop the file it held before.
+    /// </summary>
+    [Parameter]
+    public EventCallback<string> OnRejected { get; set; }
+
     /// <summary>Interactive mode: the file the page holds now (after its upload), shown under the zone.</summary>
     [Parameter]
     public string? Selected { get; set; }
@@ -105,13 +112,14 @@
 
     private void SetDragging(bool dragging) => _dragging = dragging && !Disabled;
 
-    private async Task ChangedAsync(InputFileChangeEventArgs e)
+    internal async Task ChangedAsync(InputFileChangeEventArgs e)
     {
         _dragging = false;
         _chosen = (e.File.Name, e.File.Size);
         _problem = Problem(e.File.Name, e.File.ContentType, e.File.Size);
         if (MaxBytes > 0 && e.File.Size > MaxBytes)
         {
+            await OnRejected.InvokeAsync(_problem);
             return;
         }
 
