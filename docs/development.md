@@ -814,7 +814,7 @@ exactly) so moving between the portal and admin feels like one app.
 | Order | `[menu (hamburger), sidebar navigation only] [apps 9-dot, launcher navigation only; never in the admin] [logo 32px + "HomePort" (+ open tab name on narrow screens; open tab logo and name after a divider on wide screens, in both navigation styles)] [spacer] [reload + open in new window, while an iframe tab is open; reload on wide screens only] [Search pill on wide screens, a 40px round Search button at 900px and below, when the page has a quick switcher (portal and admin)] [admin gear, Co-Admin and up, portal only (`ShowAdminButton`): in the admin the drawer leads to the Overview] [avatar menu]`. The admin puts its drawer button (phones) and "← Portal" first (`Leading`). Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. Portal pages put a "Skip to content" link before the header. |
 | Brand | `a.hp-brand` to `/`: `homeport-logo.svg` at 32x32, then `span.hp-brand-name` "HomePort" (Inter 700, 1.25rem), optional `span.hp-brand-tag` (e.g. "Admin"). |
 | Icon buttons | `.hp-icon-button`: 40px circle, Material icon at 24px (`currentColor`), hover and open state `--hp-hover`, focus ring 2px `--hp-focus`, `aria-label` and `title` on each. |
-| Account menu | `details.hp-usermenu[data-hp-popup]`, avatar 32px; panel `.hp-usermenu-panel` (240px, radius 12px, `--hp-shadow`): name, Account, Admin, speed test, chat, Theme, Sign out. |
+| Account menu | `details.hp-usermenu[data-hp-popup]`, avatar 32px; panel `.hp-usermenu-panel` (240px, radius 12px, `--hp-shadow`): name, Account, Admin, speed test, chat, Install HomePort (only when `js/pwa.js` offers it, see [Installable app](#installable-app)), Theme, Sign out. |
 | Theme | Three states in the menus: System / Light / Dark (`button[data-hp-theme-choice]`, `aria-pressed`). Cookie `homeport_theme` = `light` or `dark`, `Path=/`, `SameSite=Lax`, one year, `Secure` on https; absent means System. The server renders `data-theme` on `.hp-portal`; `<meta name="theme-color">` comes from `Components/Layout/ThemeColor.razor` in `App.razor`; `js/header.js` and `signin.js` swap it when the choice changes (one tag, or a light and a dark one for System). |
 | Script | `wwwroot/js/header.js` (load once per page). Event delegation on `document`, so it survives interactive re-renders. It also swaps any `img[data-fallback]` that fails to load (tab icons, app logos, portal and admin alike) for the generic icon. Emits `hp:launcheropen`, `hp:tabreload` and `hp:themechange` (`detail: { choice, dark }`, for MudBlazor's dark mode); listens for `hp:tabshown` (`detail: { name, url }`). `window.HomePortHeader.applyTheme('system'|'light'|'dark')`. The launcher closes when focus leaves both it and the Apps button; a new-window tile puts focus back on the Apps button. |
 | Links | Plain `href`s (`/`, `/admin`, `/account`, `/tab/<name>`); inside an interactive layout wrap the header in `data-enhance-nav="false"` so portal links do a full page load. |
@@ -1087,6 +1087,14 @@ HomePort is a small progressive web app, on by default; the "Installable app" ca
   `updateViaCache: 'none'`) from the top window only, and only on the origin of `HomePort__PublicUrl` when that is set.
   **Off:** no manifest link, `js/pwa.js` unregisters the worker and deletes its caches, and `/sw.js` serves
   `Pwa/service-worker-off.js`, which does the same for a browser that only checks for an update.
+- **Install HomePort.** While it's on, `js/pwa.js` sets `data-hp-installable` on `<html>`, which shows "Install HomePort"
+  in the account menu: `prompt` when the browser fires `beforeinstallprompt` (the item calls its `prompt()`, then
+  hides; `appinstalled` hides it too), `ios` once on iPhone and iPad outside an installed app, where the item shows
+  Safari's steps ("tap Share, then Add to Home Screen") and is never offered again (`localStorage`
+  `homeport.installHint`).
+- **Manifest.** `background_color` is the dark page colour `#0b1220` (a manifest can't vary by scheme, and a dark
+  splash is less jarring in light mode than a white one in dark); the pages' media-scoped `theme-color` metas colour
+  the title bar.
 - **The worker** (`Pwa/service-worker.js`, embedded and served by `Pwa/PwaEndpoints.cs` with `Cache-Control: no-cache,
   no-store`) keeps one cache, `homeport-static-<version>` (a hash of the build and the worker), and drops older ones
   when it activates. It stores only same-origin `GET`s without a query or `Authorization` header for files whose name
@@ -1094,7 +1102,10 @@ HomePort is a small progressive web app, on by default; the "Installable app" ca
   (`clients.get(event.clientId)`, `frameType` `top-level`; a same-origin page in a tab's iframe, or a requester it
   can't identify, goes to the network), fetched again without cookies (`credentials: 'omit'`), keyed by address, and
   whose answer is a 200 marked `immutable` and not `private`, `no-store`, varying by cookie or setting one; plus the
-  offline page (`wwwroot/pwa/offline.html`, self-contained) at install. It never answers paths under `/api`, `/auth`,
+  offline page (`wwwroot/pwa/offline.html`) and its one script at install. The script, `wwwroot/pwa/offline-theme.js`
+  (a file, since CSP is `script-src 'self'`; the worker answers it from its cache), reads the `homeport_theme` cookie
+  and sets `data-theme` and the matching `theme-color`, so the offline page is light or dark like the rest of HomePort
+  (without the cookie it follows the system); its button has the brand gradient. It never answers paths under `/api`, `/auth`,
   `/.homeport`, `/gate`, `/_blazor`, `/_framework`, `/signin`, `/signout` or `/sso` (whole first segments of the
   decoded, lower-case path, as the server routes them, so `/API/x`, `/%61pi/x` and `/api?x` count), never stores a
   page, and only steps into top-level page loads (never a tab's iframe) to show the offline page when the network fails. Because it only ever serves files that
