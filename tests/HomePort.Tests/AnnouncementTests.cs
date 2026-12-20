@@ -264,12 +264,106 @@ public sealed partial class AnnouncementTests(HomePortFactory factory) : IClassF
     }
 
     [Fact]
+    public async Task A_start_typed_in_the_editor_is_kept_shows_as_scheduled_and_waits_for_its_start()
+    {
+        using var own = new HomePortFactory();
+        var admin = await own.AddUserAsync("schedule-admin", GroupLevels.Admin);
+        var zone = HomePort.Web.Components.Admin.BrowserTimeZone.From(null, -360).Zone;
+        var start = DateTime.UtcNow.AddDays(3);
+        start = new DateTime(start.Year, start.Month, start.Day, start.Hour, start.Minute, 0, DateTimeKind.Utc);
+        // What the browser's datetime-local input holds for that moment in UTC-06:00.
+        var typed = start.AddHours(-6).ToString("yyyy-MM-dd'T'HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+
+        Assert.Null(AnnouncementTimes.TryParse(typed, zone, out var starts));
+        Assert.Equal(start, starts);
+        Assert.Equal(typed, AnnouncementTimes.Format(starts, zone));
+        await own.UpdateAsync(async db =>
+        {
+            var (_, error) = await AnnouncementRules.SaveAsync(db, new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null), TimeProvider.System, null,
+                new AnnouncementDraft { Title = "Audiobookshelf next week", Starts = starts }, Cancel);
+            Assert.Null(error);
+            var saved = await db.Announcements.AsNoTracking().SingleAsync(a => a.Title == "Audiobookshelf next week", Cancel);
+            Assert.Equal(start, saved.Starts);
+
+            var reader = new CurrentUser(admin.Id, admin.Username, GroupLevels.User, null);
+            Assert.Empty(await AnnouncementRules.ForCallerAsync(db, reader, start.AddMinutes(-1), Cancel));
+            Assert.Single(await AnnouncementRules.ForCallerAsync(db, reader, start.AddMinutes(1), Cancel));
+        });
+        using var adminClient = await own.SignedInClientAsync(admin);
+        using var userClient = await own.SignedInClientAsync(await own.AddUserAsync("schedule-reader", GroupLevels.User));
+
+        var adminPage = await adminClient.GetStringAsync(new Uri("/admin/announcements", UriKind.Relative), Cancel);
+        var portal = await userClient.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        Assert.Contains("Audiobookshelf next week", adminPage, StringComparison.Ordinal);
+        Assert.Contains("Scheduled", adminPage, StringComparison.Ordinal);
+        Assert.DoesNotContain("Showing", adminPage, StringComparison.Ordinal);
+        Assert.DoesNotContain("Audiobookshelf next week", portal, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("2026-12-31T22:00", "2027-01-01T04:00:00")]
+    [InlineData("2026-12-31T22:00:30", "2027-01-01T04:00:30")]
+    [InlineData(" ", null)]
+    public void The_editor_reads_the_inputs_own_format_exactly(string typed, string? utc)
+    {
+        var zone = HomePort.Web.Components.Admin.BrowserTimeZone.From(null, -360).Zone;
+
+        Assert.Null(AnnouncementTimes.TryParse(typed, zone, out var parsed));
+        Assert.Equal(utc, parsed?.ToString("s", System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Theory]
+    [InlineData("31/12/2026 22:00")]
+    [InlineData("12/31/2026 10:00 PM")]
+    [InlineData("2026-12-31")]
+    [InlineData("2026-12-31T25:00")]
+    public void Anything_else_is_an_error_not_an_empty_time(string typed)
+    {
+        Assert.NotNull(AnnouncementTimes.TryParse(typed, TimeZoneInfo.Utc, out var parsed));
+        Assert.Null(parsed);
+    }
+
+    [Fact]
+    public void A_time_the_clocks_skip_is_refused()
+    {
+        var london = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
+
+        Assert.Contains("clocks change", AnnouncementTimes.TryParse("2027-03-28T01:30", london, out _), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_portal_bar_sits_in_the_content_column_with_a_chip_for_the_others()
+    {
+        using var own = new HomePortFactory();
+        await AddAsync(own, "Bar first", []);
+        await AddAsync(own, "Bar second", []);
+        await AddAsync(own, "Bar third", []);
+        using var client = await own.SignedInClientAsync(await own.AddUserAsync("bar-reader", GroupLevels.User));
+
+        var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        var column = html.IndexOf("class=\"hp-column\"", StringComparison.Ordinal);
+        var bar = html.IndexOf("hp-announcements-bar", StringComparison.Ordinal);
+        var main = html.IndexOf("id=\"hp-main\"", StringComparison.Ordinal);
+        Assert.True(column >= 0 && column < bar && bar < main);
+        Assert.Contains("aria-label=\"2 more announcements\"", html, StringComparison.Ordinal);
+        Assert.Single(ToggleChip().Matches(html));
+    }
+
+    [Theory]
+    [InlineData("Plain words.", "Plain words.")]
+    [InlineData("Expect **buffering** until the [status page](https://example.com) says `green`.", "Expect buffering until the status page says green.")]
+    [InlineData("one\ntwo\n\n- x\n- [bad](javascript:alert(1))", "one two x [bad](javascript:alert(1))")]
+    public void The_one_line_view_drops_the_markup(string text, string plain) => Assert.Equal(plain, AnnouncementText.ToPlain(text));
+
+    [Fact]
     public void The_editor_waits_while_a_save_runs_and_only_closes_the_draft_it_saved()
     {
         var page = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "HomePort.Web", "Components", "Admin", "AnnouncementsPage.razor"));
 
         Assert.Contains("<MudForm Disabled=\"_busy\">", page, StringComparison.Ordinal);
-        Assert.Contains("OnClick=\"@(() => OpenEdit(context.Announcement, context.Dismissed))\" Disabled=\"_busy\"", page, StringComparison.Ordinal);
+        Assert.Contains("OnClick=\"@(() => OpenEdit(row.Announcement, row.Dismissed))\" Disabled=\"_busy\"", page, StringComparison.Ordinal);
         Assert.Contains("OnClick=\"OpenNew\" Disabled=\"@(_form is not null || _busy)\"", page, StringComparison.Ordinal);
         Assert.Contains("if (error is null && ReferenceEquals(_form, form))", page, StringComparison.Ordinal);
     }
@@ -367,4 +461,7 @@ public sealed partial class AnnouncementTests(HomePortFactory factory) : IClassF
 
     [GeneratedRegex("name=\"__RequestVerificationToken\" value=\"([^\"]+)\"")]
     private static partial Regex AntiforgeryToken();
+
+    [GeneratedRegex("data-hp-announcements-toggle(?![-\\w])")]
+    private static partial Regex ToggleChip();
 }
