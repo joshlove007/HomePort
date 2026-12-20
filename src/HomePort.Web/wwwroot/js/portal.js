@@ -397,8 +397,14 @@
         }
       }, loadingDelay),
       setTimeout(() => {
-        // A loopback app waits for the answer: it may be the browser's error page.
-        if (stillAsking() && !coverLocal(pane, frame)) {
+        // A loopback app waits for the answer (it may be the browser's error page), but not for ever: once the grace
+        // period is over it gets the local card, whose Try again and Show the page anyway still work.
+        if (!stillAsking()) {
+          return;
+        }
+        if (coverLocal(pane, frame)) {
+          fail(pane, 'local');
+        } else {
           pane.dataset.state = 'loaded';
         }
       }, askGrace),
