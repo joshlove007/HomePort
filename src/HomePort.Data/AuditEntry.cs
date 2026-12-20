@@ -22,4 +22,11 @@ public sealed class AuditEntry
 
     [MaxLength(2000)]
     public string? Detail { get; set; }
+
+    /// <summary>
+    /// For a sign-in (<c>signin.ok</c>, <c>signin.oidc</c>), the <see cref="Session"/> it started, so the security
+    /// alerts read that session's browser and network. Never shown or exported.
+    /// </summary>
+    [MaxLength(64)]
+    public string? SessionId { get; set; }
 }

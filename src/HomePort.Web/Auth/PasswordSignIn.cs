@@ -337,7 +337,8 @@ internal sealed partial class PasswordSignIn(
         }
 
         user.LastLogin = time.GetUtcNow().UtcDateTime;
-        Audit(user, "signin.ok", $"method={method} ip={ClientIp(http)}");
+        // The session's id goes with the entry, so the security alerts check this sign-in's own browser and network.
+        Audit(user, "signin.ok", $"method={method} ip={ClientIp(http)}", session.Id);
         await db.SaveChangesAsync(cancellationToken);
         throttle.RecordSuccess(SignInThrottle.AccountKey(user.Id), SignInThrottle.AccountKey(user.Username));
         await hooks.RunSignedInAsync(new SignInEvent(http, user, method, password, new Dictionary<string, string>()), cancellationToken);
@@ -668,9 +669,9 @@ internal sealed partial class PasswordSignIn(
         db.Users.Add(user);
         db.ExternalLogins.Add(NewLink(user, issuer, subject));
         await db.SaveChangesAsync(cancellationToken);
-        // Names the account and ends in its group (AdminAudit.InGroup), so the overview and the security alerts can tell
-        // an account a group mapping made an Admin from an ordinary one.
-        Audit(user, "user.create", AdminAudit.Describe("User", user.Id, user.Username, ["from the LDAP directory at sign-in"]) + AdminAudit.InGroup(user.GroupId));
+        // Names the account and the group it starts in (a group mapping may make it an Admin), so the security alerts
+        // and the overview follow it like any new account.
+        db.AuditLog.Add(AdminAudit.CreatedAtSignIn(user, "from the LDAP directory", time.GetUtcNow().UtcDateTime));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         LogCreatedFromDirectory(logger, user.Id);
@@ -685,12 +686,19 @@ internal sealed partial class PasswordSignIn(
 
     private async Task<PasswordCheck> FailAsync(string? ip, string account, User? user, SigninSettings settings, CancellationToken cancellationToken)
     {
-        var lockedNow = throttle.RecordFailure(ip, account, settings);
+        var lockedNow = throttle.RecordFailure(ip, account, settings, out var locked);
         // Only name real accounts: a mistyped "user name" is sometimes a password.
         Audit(user, "signin.failed", $"ip={ip}");
-        if (lockedNow)
+        // Each lockout as what it locked: an address locked out (or a failure that couldn't be counted) isn't pinned on
+        // whichever account was tried last.
+        if (locked.HasFlag(SignInLock.Account))
         {
-            Audit(user, SecurityAlerts.AuditAlerts.LockoutAction, $"ip={ip}");
+            Audit(user, SecurityAlerts.AuditAlerts.LockoutAction, $"ip={ip} {SecurityAlerts.AuditAlerts.LockedAccount}");
+        }
+
+        if (locked.HasFlag(SignInLock.Address) || locked.HasFlag(SignInLock.Untracked))
+        {
+            Audit(null, SecurityAlerts.AuditAlerts.LockoutAction, $"ip={ip} {SecurityAlerts.AuditAlerts.LockedAddress}");
         }
 
         await db.SaveChangesAsync(cancellationToken);
@@ -698,7 +706,7 @@ internal sealed partial class PasswordSignIn(
         return lockedNow ? PasswordCheck.LockedOut : PasswordCheck.Failed;
     }
 
-    private void Audit(User? user, string action, string? detail) =>
+    private void Audit(User? user, string action, string? detail, string? sessionId = null) =>
         db.AuditLog.Add(new AuditEntry
         {
             Time = time.GetUtcNow().UtcDateTime,
@@ -706,6 +714,7 @@ internal sealed partial class PasswordSignIn(
             Username = user?.Username,
             Action = action,
             Detail = detail,
+            SessionId = sessionId,
         });
 
     internal static string? ClientIp(HttpContext http) => http.Connection.RemoteIpAddress?.ToString();

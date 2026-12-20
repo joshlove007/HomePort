@@ -23,6 +23,39 @@ internal static class AdminAudit
     /// </summary>
     public static string InGroup(int groupId) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"; in group {groupId}");
 
+    /// <summary>
+    /// "group 4 to 0", in a <c>user.update</c> entry's list of changes. The security alerts follow accounts into and out
+    /// of the Admin and Co-Admin groups by it (<c>AuditAlerts</c>), so every path that moves an account writes it.
+    /// </summary>
+    public static string GroupChange(int from, int to) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"group {from} to {to}");
+
+    /// <summary>
+    /// The <c>user.update</c> entry for a group a sign-in gave an account by a mapping (single sign-on, a directory):
+    /// "User 5 'bob': group 4 to 0, from keycloak group mapping". Nobody made the change by hand, so it names no one;
+    /// <paramref name="source"/> says which mapping (no quotes in it). <paramref name="alsoChanged"/> names anything else the
+    /// same change did, between the two ("group 4 to 0, local password copy removed, from directory group mapping"); the
+    /// group change stays first, where the security alerts read it. Add it with the change, so both are saved together.
+    /// </summary>
+    public static AuditEntry MappedGroup(User user, int from, int to, string source, DateTime time, IEnumerable<string>? alsoChanged = null) => new()
+    {
+        Time = time,
+        Action = "user.update",
+        Detail = Describe("User", user.Id, user.Username, [GroupChange(from, to), .. alsoChanged ?? [], $"from {source}"]),
+    };
+
+    /// <summary>
+    /// The <c>user.create</c> entry for an account a sign-in created: "User 5 'bob' created at sign-in with keycloak; in
+    /// group 4", in the account's own name. The group at the end is what the security alerts and the Overview read.
+    /// </summary>
+    public static AuditEntry CreatedAtSignIn(User user, string source, DateTime time) => new()
+    {
+        Time = time,
+        UserId = user.Id,
+        Username = user.Username,
+        Action = "user.create",
+        Detail = $"{Describe("User", user.Id, user.Username)} created at sign-in {source}{InGroup(user.GroupId)}",
+    };
+
     /// <summary>For example <c>Tab 5 'Plex': name, url</c>.</summary>
     public static string Describe(string kind, int id, string name, IEnumerable<string>? changed = null)
     {

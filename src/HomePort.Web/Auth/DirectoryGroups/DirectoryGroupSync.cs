@@ -8,13 +8,13 @@ namespace HomePort.Web.Auth.DirectoryGroups;
 /// <summary>
 /// Applies a <see cref="DirectoryGroupDecision"/> to an account, for the directory sign-in and the scheduled directory
 /// refresh. Only directory accounts change (<see cref="Manages"/>), never local ones; a group that can't be read changes
-/// nothing; the last active Admin is never demoted. Changes are audited as <c>user.update</c> with the same
-/// <c>group 4 to 0</c> wording as every other group change, so the audit page and the security alerts read them alike.
+/// nothing; the last active Admin is never demoted. Changes are audited through <see cref="AdminAudit.MappedGroup"/>, the
+/// one wording every mapped group change uses, so the audit page and the security alerts read them alike.
 /// </summary>
 internal static partial class DirectoryGroupSync
 {
-    /// <summary>Follows the field list of a mapping's <c>user.update</c> entry.</summary>
-    public const string AuditReason = "by the directory group mapping";
+    /// <summary>Which mapping a <c>user.update</c> entry names (<see cref="AdminAudit.MappedGroup"/>: "from directory group mapping").</summary>
+    public const string AuditSource = "directory group mapping";
 
     /// <summary>
     /// A directory account linked under its own user name (<paramref name="subject"/>, its directory link's): one the
@@ -108,7 +108,7 @@ internal static partial class DirectoryGroupSync
         }
 
         user.GroupId = target;
-        List<string> changed = [string.Create(System.Globalization.CultureInfo.InvariantCulture, $"group {from} to {target}")];
+        List<string> changed = [];
 
         // Admin and Co-Admin passwords are never copied from the directory (auth-and-sso.md §9 item 11), so a copy saved
         // while they were below that must go, or an old directory password would keep working as an Admin with "both".
@@ -120,13 +120,7 @@ internal static partial class DirectoryGroupSync
             changed.Add(PasswordCleared);
         }
 
-        changed.Add(AuditReason);
-        db.AuditLog.Add(new AuditEntry
-        {
-            Time = now,
-            Action = "user.update",
-            Detail = AdminAudit.Describe("User", user.Id, user.Username, changed),
-        });
+        db.AuditLog.Add(AdminAudit.MappedGroup(user, from, target, AuditSource, now, changed));
         await db.SaveChangesAsync(cancellationToken);
         if (cleared)
         {

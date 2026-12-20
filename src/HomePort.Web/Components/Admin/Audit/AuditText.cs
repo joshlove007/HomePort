@@ -124,6 +124,7 @@ internal static partial class AuditText
         ["gate.app.delete"] = "Deleted gated app",
         ["config.update"] = "Changed settings",
         ["config.apikey"] = "Generated a new API key",
+        ["config.tls-weakened"] = "Saved weaker TLS settings",
         ["alerts.settings"] = "Changed security alerts",
         ["alerts.test"] = "Sent a test security alert",
         ["alerts.test.failed"] = "Test security alert failed",

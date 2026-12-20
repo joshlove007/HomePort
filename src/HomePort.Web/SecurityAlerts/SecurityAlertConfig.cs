@@ -24,8 +24,6 @@ internal sealed class SecurityAlertConfig(SecurityAlertSettings settings, string
     {
         var store = services.GetRequiredService<SettingsStore>();
         var secrets = services.GetRequiredService<SecretStore>();
-        // Moves a plain address or topic an older version saved first; that one writes, so it runs before the snapshot.
-        await SecurityAlertSettings.LoadAsync(store, secrets, cancellationToken);
         return await SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () => new SecurityAlertConfig(
             await store.GetAsync<SecurityAlertSettings>(SecurityAlertSettings.Section, cancellationToken),
             await secrets.GetAsync(SecurityAlertSettings.WebhookUrlName, cancellationToken),

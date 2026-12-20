@@ -84,7 +84,7 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         Assert.Equal(HttpStatusCode.OK, await SignInAsync("gia"));
         Assert.Equal(GroupLevels.Admin, (await UserAsync("gia")).GroupId);
         var change = Assert.Single(await AuditAsync("user.update"), a => a.Detail!.StartsWith($"User {gia.Id} 'gia'", StringComparison.Ordinal));
-        Assert.Equal($"User {gia.Id} 'gia': group 3 to 0, {DirectoryGroupSync.PasswordCleared}, {DirectoryGroupSync.AuditReason}", change.Detail);
+        Assert.Equal($"User {gia.Id} 'gia': group 3 to 0, {DirectoryGroupSync.PasswordCleared}, from {DirectoryGroupSync.AuditSource}", change.Detail);
         Assert.Null(change.UserId);
     }
 
@@ -195,7 +195,7 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         var sessions = await SessionsAsync(pam.Id);
         Assert.True(sessions.Single(s => s.Id == pamSession).Revoked);
         Assert.Single(sessions, s => !s.Revoked);
-        Assert.Contains(await AuditAsync("user.update"), a => a.Detail == $"User {pam.Id} 'pam': group 3 to 0, {DirectoryGroupSync.PasswordCleared}, {DirectoryGroupSync.AuditReason}");
+        Assert.Contains(await AuditAsync("user.update"), a => a.Detail == $"User {pam.Id} 'pam': group 3 to 0, {DirectoryGroupSync.PasswordCleared}, from {DirectoryGroupSync.AuditSource}");
 
         // The old password no longer works as an Admin, even while the directory can't be reached.
         fixture.Ldap.Outage = LdapBindStatus.Unreachable;

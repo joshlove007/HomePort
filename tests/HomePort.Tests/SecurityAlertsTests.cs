@@ -8,6 +8,8 @@ using HomePort.Web.Auth;
 using HomePort.Web.Auth.DirectoryGroups;
 using HomePort.Web.Gate;
 using HomePort.Web.SecurityAlerts;
+using HomePort.Web.Sso;
+using HomePort.Web.Sso.Jellyfin;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -43,6 +45,9 @@ public sealed class SecurityAlertsFixture : IDisposable
     /// <summary>While set, requests wait for it before they're answered (a receiver that's slow to answer).</summary>
     public Task? Hold { get; set; }
 
+    /// <summary>The bodies of the requests that waited for <see cref="Hold"/>, as they started waiting.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<string> Held { get; } = new();
+
     public void Dispose() => Factory.Dispose();
 
     public sealed record Captured(Uri Uri, IReadOnlyDictionary<string, string> Headers, byte[] Body)
@@ -58,6 +63,7 @@ public sealed class SecurityAlertsFixture : IDisposable
             var headers = request.Headers.ToDictionary(h => h.Key, h => string.Join(",", h.Value), StringComparer.OrdinalIgnoreCase);
             if (owner.Hold is { } hold)
             {
+                owner.Held.Enqueue(Encoding.UTF8.GetString(body));
                 await hold.WaitAsync(cancellationToken);
             }
 
@@ -108,6 +114,10 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         await MapGroupsAsync(user, settings, new LdapGroups([new LdapGroup("CN=HP Admins,OU=Groups,DC=corp,DC=test", ["HP Admins"])]));
         await MapGroupsAsync(user, settings, new LdapGroups([]));
 
+        // The promotion also dropped the local password copy, which its entry names after the group change.
+        await Factory.UpdateAsync(async db => Assert.Contains(
+            await db.AuditLog.Where(a => a.Action == "user.update").Select(a => a.Detail).ToListAsync(Ct),
+            d => d == $"User {user.Id} 'alerts-mapped': group 4 to 0, {DirectoryGroupSync.PasswordCleared}, from {DirectoryGroupSync.AuditSource}"));
         var alert = Assert.Single(await ScanAsync(), a => a.ThrottleKey == $"new-admin:{user.Id}");
         Assert.Equal(SecurityEvent.NewAdmin, alert.Event);
         Assert.Equal("alerts-mapped is now an Admin", alert.Title);
@@ -214,6 +224,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         var admin = await Factory.AddUserAsync("alerts-2fa-admin", GroupLevels.Admin);
         var member = await Factory.AddUserAsync("alerts-2fa-user", GroupLevels.User);
         await StoreAsync(LdapSettings.Section, new LdapSettings { Hosts = ["ldaps://dc.example.test"], VerifyCertificate = true });
+        // A window of its own: other tests weaken the directory's TLS too.
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
         await ScanAsync();
 
         await AuditAsync("user.2fa.off", null, admin);
@@ -328,12 +340,16 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     public async Task A_failing_webhook_is_retried_then_audited_without_the_payload()
     {
         await UseWebhookAsync();
-        var sender = Factory.Services.GetRequiredService<SecurityAlertSender>();
         var alert = new SecurityAlert(SecurityEvent.ImportRun, "Retry check alert", "Synthetic text for the retry check", Now, "retry-check");
-        _fixture.Respond = _ => HttpStatusCode.ServiceUnavailable;
+        const string audited = "Webhook, import alert: HTTP 503 after 3 attempt(s)";
+        var auditedBefore = (await EntriesAsync(SecurityAlertSender.FailedAction)).Count(e => e.Detail == audited);
+        // Only this alert fails: anything else still on its way is answered as usual.
+        _fixture.Respond = request => request.Content!.ReadAsStringAsync().GetAwaiter().GetResult().Contains(alert.Id.ToString(), StringComparison.Ordinal)
+            ? HttpStatusCode.ServiceUnavailable
+            : HttpStatusCode.OK;
         try
         {
-            await sender.DeliverAsync(alert, Ct);
+            await DeliverWithOwnSenderAsync(alert);
         }
         finally
         {
@@ -345,12 +361,12 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
             await NextRequestAsync(r => r.Text.Contains(alert.Id.ToString(), StringComparison.Ordinal));
         }
 
-        var delivery = await ReadDbAsync(db => db.SecurityAlertDeliveries.SingleAsync(d => d.Title == alert.Title, Ct));
+        var delivery = await ReadDbAsync(db => db.SecurityAlertDeliveries.SingleAsync(d => d.AlertId == alert.Id, Ct));
         Assert.False(delivery.Delivered);
         Assert.Equal(3, delivery.Attempts);
-        var failure = Assert.Single(await EntriesAsync(SecurityAlertSender.FailedAction), e => e.Detail!.StartsWith("Webhook, import alert", StringComparison.Ordinal));
-        Assert.Equal("Webhook, import alert: HTTP 503 after 3 attempt(s)", failure.Detail);
-        Assert.DoesNotContain("Synthetic text", failure.Detail, StringComparison.Ordinal);
+        var failures = await EntriesAsync(SecurityAlertSender.FailedAction);
+        Assert.Equal(auditedBefore + 1, failures.Count(e => e.Detail == audited));
+        Assert.DoesNotContain(failures, e => e.Detail!.Contains("Synthetic text", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -458,30 +474,95 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
-    public async Task A_plain_address_and_topic_from_an_older_version_move_into_the_secret_store()
+    public async Task A_look_never_rewrites_the_settings_or_moves_anything_into_the_secret_store()
     {
-        await StoreAsync(SecurityAlertSettings.Section, new SecurityAlertSettings
+        await UseWebhookAsync();
+        // An address in the section itself (no released version wrote one) stays where it is: nothing moves it, so no
+        // look or delivery writes the section an admin may be saving at that moment.
+        await Factory.UpdateAsync(async db =>
         {
-            Webhook = new() { Url = "https://legacy.example.test/hooks/Synthetic0Legacy0Token" },
-            Ntfy = new() { Topic = "legacy-topic-synthetic" },
+            var section = await db.Settings.SingleAsync(s => s.Name == SecurityAlertSettings.Section, Ct);
+            section.Json = section.Json.Replace("\"host\":", "\"url\":\"https://plain.example.test/hook\",\"host\":", StringComparison.Ordinal);
+            await db.SaveChangesAsync(Ct);
         });
-        await ClearSecretAsync(SecurityAlertSettings.WebhookUrlName);
-        await ClearSecretAsync(SecurityAlertSettings.NtfyTopicName);
+        var before = await ReadDbAsync(db => db.Settings.AsNoTracking().SingleAsync(s => s.Name == SecurityAlertSettings.Section, Ct));
 
         await ScanAsync();
+        await Factory.Services.GetRequiredService<SecurityAlertSender>()
+            .DeliverAsync(new SecurityAlert(SecurityEvent.ImportRun, "No rewrite check", "Synthetic", Now, "no-rewrite-check"), Ct);
 
-        var row = await ReadDbAsync(db => db.Settings.SingleAsync(s => s.Name == SecurityAlertSettings.Section, Ct));
-        Assert.DoesNotContain("Synthetic0Legacy0Token", row.Json, StringComparison.Ordinal);
-        Assert.DoesNotContain("legacy-topic-synthetic", row.Json, StringComparison.Ordinal);
-        Assert.Equal("legacy.example.test", (await ReadSettingsAsync()).Webhook.Host);
-        Assert.Equal("https://legacy.example.test/hooks/Synthetic0Legacy0Token", await GetSecretAsync(SecurityAlertSettings.WebhookUrlName));
-        Assert.Equal("legacy-topic-synthetic", await GetSecretAsync(SecurityAlertSettings.NtfyTopicName));
+        var after = await ReadDbAsync(db => db.Settings.AsNoTracking().SingleAsync(s => s.Name == SecurityAlertSettings.Section, Ct));
+        Assert.Equal((before.Json, before.Updated), (after.Json, after.Updated));
+        Assert.Equal(WebhookUrl, await GetSecretAsync(SecurityAlertSettings.WebhookUrlName));
     }
 
+    [Fact]
+    public async Task An_address_lockout_is_reported_and_throttled_by_the_address_not_the_last_account_tried()
+    {
+        await UseSettingsAsync();
+        var user = await Factory.AddUserAsync("alerts-last-tried", GroupLevels.User);
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+
+        // The same address locked twice; once as an older writer would have put it, on the last account tried.
+        await AuditAsync(AuditAlerts.LockoutAction, $"ip=203.0.113.70 {AuditAlerts.LockedAddress}", null);
+        await AuditAsync(AuditAlerts.LockoutAction, $"ip=203.0.113.70 {AuditAlerts.LockedAddress}", user);
+
+        var alert = Assert.Single(await ScanAsync());
+        Assert.Equal("Sign-in locked for 203.0.113.70", alert.Title);
+        Assert.Equal("lockout:203.0.113.70", alert.ThrottleKey);
+        Assert.Null(alert.Account);
+        Assert.DoesNotContain(user.Username, alert.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Admins_alone_failing_in_one_look_are_not_merged_into_one_more_alert()
+    {
+        await UseSettingsAsync();
+        var admins = new List<User>();
+        for (var i = 0; i < AuditAlerts.AggregateFrom; i++)
+        {
+            admins.Add(await Factory.AddUserAsync($"alerts-all-admins-{i}", GroupLevels.Admin));
+        }
+
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+        foreach (var admin in admins)
+        {
+            await AuditAsync(AuditAlerts.LockoutAction, $"ip=198.51.100.90 {AuditAlerts.LockedAccount}", admin);
+        }
+
+        var raised = await ScanAsync();
+
+        Assert.Equal(AuditAlerts.AggregateFrom, raised.Count(a => a.Title.StartsWith("Sign-in locked for admin alerts-all-admins-", StringComparison.Ordinal)));
+        Assert.DoesNotContain(raised, a => a.ThrottleKey == SecurityAlertThrottle.ManyFailuresKey);
+    }
+
+    [Fact]
+    public async Task The_new_device_check_reads_the_sign_ins_own_session_and_what_came_before_it()
+    {
+        await UseSettingsAsync();
+        var admin = await Factory.AddUserAsync("alerts-exact-session", GroupLevels.Admin);
+        // A minute before: an earlier device, even though it's close to the sign-in.
+        await AddSessionAsync(admin, FirefoxOnWindows, "203.0.113.5", Now.AddMinutes(-1));
+        await ScanAsync();
+
+        // Two sessions at the same moment from one address; the entry names the second.
+        await AddSessionAsync(admin, FirefoxOnWindows, "203.0.113.6", Now);
+        var chrome = await AddSessionAsync(admin, ChromeOnMac, "203.0.113.6", Now);
+        await AuditAsync("signin.ok", "method=local ip=203.0.113.6", admin, chrome);
+
+        var alert = Assert.Single(await ScanAsync());
+        Assert.Equal(SecurityEvent.NewDevice, alert.Event);
+        Assert.Contains("Chrome on macOS · 203.0.113.0/24", alert.Text, StringComparison.Ordinal);
+    }
     [Fact]
     public async Task A_flood_of_failing_addresses_is_one_alert_and_a_new_admin_in_the_same_look_is_still_delivered()
     {
         await UseWebhookAsync(s => s.FailedSignInCount = 2);
+        await ScanAsync();
+        // A window of its own: failure alerts other tests raised on the shared clock must not have used up this one's cap.
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
         await ScanAsync();
 
         // 200 IPv4 addresses and 50 addresses of one IPv6 /64, each over the limit, and a new admin, in one batch.
@@ -514,7 +595,9 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     public async Task A_full_queue_keeps_room_for_urgent_alerts_and_counts_the_rest_into_one_summary()
     {
         await UseWebhookAsync();
-        var sender = Factory.Services.GetRequiredService<SecurityAlertSender>();
+        // Its own sender: only its own flood is counted into its summaries.
+        var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        await sender.StartAsync(Ct);
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _fixture.Hold = hold.Task;
         bool urgent;
@@ -550,6 +633,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
             }
         }
 
+        await sender.StopAsync(Ct);
+        sender.Dispose();
         Assert.Equal(refused, summarised);
     }
 
@@ -728,23 +813,29 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         });
         await UseSettingsAsync(s => s.Email = new() { Enabled = true, UserIds = [good.Id, refused.Id] });
 
-        var alert = new SecurityAlert(SecurityEvent.ImportRun, "Per recipient check", "Synthetic", Now, "per-recipient-check");
-        await Factory.Services.GetRequiredService<SecurityAlertSender>().DeliverAsync(alert, Ct);
+        // A title of its own: any other alert still on its way while these settings are on goes to the same admins.
+        var alert = new SecurityAlert(SecurityEvent.ImportRun, $"Per recipient check {Guid.NewGuid():N}", "Synthetic", Now, "per-recipient-check");
+        await DeliverWithOwnSenderAsync(alert);
 
-        Assert.Single(smtp.Messages, m => m.To == "good-admin@example.test");
-        var rows = await ReadDbAsync(db => db.SecurityAlertDeliveries.Where(d => d.Title == alert.Title).ToListAsync(Ct));
-        Assert.Contains(rows, d => d.Delivered && d.Attempts == 1 && d.Detail == "Sent to g***@example.test");
-        Assert.Contains(rows, d => !d.Delivered && d.Attempts == 3 && d.Detail.StartsWith("r***@example.test", StringComparison.Ordinal));
-        var failure = Assert.Single(await EntriesAsync(SecurityAlertSender.FailedAction), e => e.Detail!.Contains("@example.test", StringComparison.Ordinal));
-        Assert.StartsWith("Email, import alert: r***@example.test", failure.Detail, StringComparison.Ordinal);
+        Assert.Single(smtp.Messages, m => m.To == "good-admin@example.test" && m.Subject == SecurityAlertPayload.EmailSubject(alert));
+        var rows = await ReadDbAsync(db => db.SecurityAlertDeliveries.Where(d => d.AlertId == alert.Id).ToListAsync(Ct));
+        Assert.Equal(2, rows.Count);
+        Assert.Contains(rows, d => d.Target == $"email:{good.Id}" && d.Delivered && d.Attempts == 1 && d.Detail == "Sent to g***@example.test");
+        Assert.Contains(rows, d => d.Target == $"email:{refused.Id}" && !d.Delivered && d.Attempts == 3 && d.Detail.StartsWith("r***@example.test", StringComparison.Ordinal));
+        var failures = await EntriesAsync(SecurityAlertSender.FailedAction);
+        Assert.Contains(failures, e => e.Detail!.StartsWith("Email, import alert: r***@example.test", StringComparison.Ordinal));
+        Assert.DoesNotContain(failures, e => e.Detail!.Contains("g***@example.test", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task Urgent_alerts_go_before_the_backlog()
     {
         await UseWebhookAsync();
-        var sender = Factory.Services.GetRequiredService<SecurityAlertSender>();
+        // Its own sender, so no other test's deliveries share its workers.
+        var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        await sender.StartAsync(Ct);
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fixture.Held.Clear();
         _fixture.Hold = hold.Task;
         try
         {
@@ -753,6 +844,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
                 Assert.True(sender.TryQueue(new SecurityAlert(SecurityEvent.NewDevice, $"Backlog check {i}", "Synthetic", Now, $"backlog-check:{i}")));
             }
 
+            // Every worker is busy with the backlog, held by the receiver, when the urgent alert comes in.
+            await WaitUntilAsync(() => Task.FromResult(_fixture.Held.Count(body => body.Contains("Backlog check", StringComparison.Ordinal)) >= SecurityAlertSender.Parallel));
             Assert.True(sender.TryQueue(new SecurityAlert(SecurityEvent.ProtectionOff, "Urgent backlog check", "Synthetic", Now, "urgent-backlog-check")));
         }
         finally
@@ -761,14 +854,17 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
             hold.SetResult();
         }
 
-        // Only what the workers had already taken goes before it.
+        // The held ones finish first; the first worker free takes the urgent alert, the others may each start one more of
+        // the backlog meanwhile. The rest of the backlog waits.
         var before = 0;
         while (!(await NextRequestAsync(r => r.Text.Contains("acklog check", StringComparison.Ordinal))).Text.Contains("Urgent backlog check", StringComparison.Ordinal))
         {
             before++;
         }
 
-        Assert.InRange(before, 0, 6);
+        await sender.StopAsync(Ct);
+        sender.Dispose();
+        Assert.InRange(before, 0, (2 * SecurityAlertSender.Parallel) - 1);
     }
 
     [Fact]
@@ -1060,11 +1156,12 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         await UseSettingsAsync(s => s.Email = new() { Enabled = true, UserIds = [demoted.Id] });
 
         var alert = new SecurityAlert(SecurityEvent.ImportRun, "Recipient recheck", "Synthetic", Now, "recipient-recheck");
-        await Factory.Services.GetRequiredService<SecurityAlertSender>().DeliverAsync(alert, Ct);
+        await DeliverWithOwnSenderAsync(alert);
 
-        Assert.Equal(1, refusals);
-        var row = await ReadDbAsync(db => db.SecurityAlertDeliveries.SingleAsync(d => d.Title == alert.Title, Ct));
+        // Counted by this alert's own delivery: another alert still on its way could take the refusal that demotes.
+        var row = await ReadDbAsync(db => db.SecurityAlertDeliveries.SingleAsync(d => d.AlertId == alert.Id, Ct));
         Assert.False(row.Delivered);
+        Assert.InRange(row.Attempts, 0, 1);
         Assert.Equal("Not sent: r***@example.test is no longer an Admin to email", row.Detail);
     }
 
@@ -1072,6 +1169,13 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     public async Task Email_cannot_be_saved_on_when_none_of_the_chosen_accounts_is_an_admin()
     {
         await UseSettingsAsync();
+        // Kept secrets are checked again before the email rule: another test may have left a LAN webhook address or an
+        // ntfy topic stored. Only the email rule is under test here.
+        foreach (var name in new[] { SecurityAlertSettings.WebhookUrlName, SecurityAlertSettings.NtfyTopicName, SecurityAlertSettings.NtfyTokenName })
+        {
+            await ClearSecretAsync(name);
+        }
+
         var admin = await SignedInAdminAsync("alerts-email-choice", GroupLevels.Admin);
         var member = await Factory.AddUserAsync("alerts-email-member", GroupLevels.User);
 
@@ -1081,9 +1185,443 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.False((await ReadSettingsAsync()).Email.Enabled);
     }
 
+    [Fact]
+    public async Task Weaker_tls_saved_and_put_back_between_two_looks_still_alerts()
+    {
+        await UseSettingsAsync();
+        var admin = await SignedInAdminAsync("alerts-tls-admin", GroupLevels.Admin);
+        Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { Url = "https://jf-tls.example.test" }, string.Empty, Ct));
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+
+        Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { Url = "http://jf-tls.example.test" }, string.Empty, Ct));
+        Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { Url = "https://jf-tls.example.test" }, string.Empty, Ct));
+
+        var alert = Assert.Single(await ScanAsync());
+        Assert.Equal("Jellyfin sign-on: TLS check weakened", alert.Title);
+        Assert.StartsWith("alerts-tls-admin saved the Jellyfin sign-on settings", alert.Text, StringComparison.Ordinal);
+        // The entry names the section only, never a value.
+        var entry = Assert.Single(await EntriesAsync(TlsChanges.Action), e => e.UserId == admin.Id);
+        Assert.Equal("sso.jellyfin: TLS or its certificate check weakened", entry.Detail);
+    }
+
+    [Fact]
+    public async Task Lockouts_and_two_factor_changes_are_judged_by_the_role_at_the_time()
+    {
+        await UseSettingsAsync();
+        var brief = await Factory.AddUserAsync("alerts-brief-admin", GroupLevels.User);
+        var gone = await Factory.AddUserAsync("alerts-gone-admin", GroupLevels.Admin);
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+
+        // Between two looks: an account made an Admin, locked out and made a user again; an admin's two-factor sign-in
+        // reset, then the admin deleted.
+        await SetGroupAsync(brief, GroupLevels.Admin, "alerts-actor");
+        await AuditAsync(AuditAlerts.LockoutAction, $"ip=192.0.2.80 {AuditAlerts.LockedAccount}", brief);
+        await SetGroupAsync(brief, GroupLevels.User, "alerts-actor");
+        await AuditAsync("user.2fa.reset", $"two-factor sign-in turned off for user {gone.Id}", null);
+        await Factory.UpdateAsync(async db =>
+        {
+            db.Users.Remove(await db.Users.SingleAsync(u => u.Id == gone.Id, Ct));
+            db.AuditLog.Add(new AuditEntry { Time = Now, Username = "alerts-actor", Action = "user.delete", Detail = $"User {gone.Id} 'alerts-gone-admin'" });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        var raised = await ScanAsync();
+
+        var lockout = Assert.Single(raised, a => a.Event == SecurityEvent.FailedSignIns);
+        Assert.Equal("Sign-in locked for admin alerts-brief-admin", lockout.Title);
+        Assert.True(SecurityAlertSender.IsUrgent(lockout));
+        Assert.Single(raised, a => a.Title == "Two-factor sign-in turned off for admin alerts-gone-admin");
+    }
+
+    [Fact]
+    public async Task After_a_restart_only_the_channels_not_done_yet_are_sent()
+    {
+        const string ntfyHost = "ntfy-resume.example.test";
+        await UseWebhookAsync(s => s.Ntfy = new() { Enabled = true, Server = $"https://{ntfyHost}" });
+        await SetSecretAsync(SecurityAlertSettings.NtfyTopicName, "resume-topic-synthetic");
+        var alert = new SecurityAlert(SecurityEvent.ImportRun, "Resume check", "Synthetic", Now, "resume-check");
+        var webhookSends = 0;
+        var ntfyDown = true;
+        _fixture.Respond = request =>
+        {
+            if (!request.Content!.ReadAsStringAsync().GetAwaiter().GetResult().Contains("Resume check", StringComparison.Ordinal))
+            {
+                return HttpStatusCode.OK;
+            }
+
+            if (request.RequestUri!.Host == ntfyHost)
+            {
+                return Volatile.Read(ref ntfyDown) ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK;
+            }
+
+            Interlocked.Increment(ref webhookSends);
+            return HttpStatusCode.OK;
+        };
+        try
+        {
+            // The first run: the webhook takes it, ntfy fails and waits for a retry that doesn't come before the stop.
+            var first = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services, new SecurityAlertRetry([TimeSpan.FromHours(1)]));
+            await first.StartAsync(Ct);
+            Assert.True(first.TryQueue(alert));
+            await WaitUntilAsync(() => ReadDbAsync(db => db.SecurityAlertDeliveries.AnyAsync(d => d.AlertId == alert.Id && d.Target == "webhook" && d.Delivered, Ct)));
+            await NextRequestAsync(r => r.Uri.Host == ntfyHost && r.Text.Contains("Resume check", StringComparison.Ordinal));
+            Assert.Contains(first.Pending(), a => a.Id == alert.Id);
+            await first.StopAsync(Ct);
+            first.Dispose();
+
+            // The next run takes the alert up from the checkpoint and only sends what wasn't done.
+            Volatile.Write(ref ntfyDown, false);
+            var second = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+            await second.StartAsync(Ct);
+            second.Restore([alert], new Dictionary<SecurityEvent, int>());
+            await second.FinishedAsync(alert.Id).WaitAsync(TimeSpan.FromMinutes(2), Ct);
+            await second.StopAsync(Ct);
+            second.Dispose();
+        }
+        finally
+        {
+            _fixture.Respond = _ => HttpStatusCode.OK;
+        }
+
+        Assert.Equal(1, webhookSends);
+        var rows = await ReadDbAsync(db => db.SecurityAlertDeliveries.Where(d => d.AlertId == alert.Id).ToListAsync(Ct));
+        Assert.Equal(["ntfy", "webhook"], rows.Select(d => d.Target).Order());
+        Assert.All(rows, row => Assert.True(row.Delivered));
+    }
+
+    [Fact]
+    public async Task A_delivery_whose_settings_cannot_be_read_stays_pending_and_is_prepared_again()
+    {
+        await UseWebhookAsync();
+        var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(
+            Factory.Services, TimeProvider.System, new SecurityAlertRetry([TimeSpan.Zero]) { Recover = TimeSpan.FromMilliseconds(50) });
+        await sender.StartAsync(Ct);
+        var alert = new SecurityAlert(SecurityEvent.ImportRun, "Prepare again check", "Synthetic", Now, "prepare-again-check");
+        try
+        {
+            await Factory.UpdateAsync(async db =>
+            {
+                (await db.Settings.SingleAsync(s => s.Name == SecurityAlertSettings.Section, Ct)).Json = "{damaged";
+                await db.SaveChangesAsync(Ct);
+            });
+            Assert.True(sender.TryQueue(alert));
+            await Task.Delay(300, Ct);
+            Assert.Contains(sender.Pending(), a => a.Id == alert.Id);
+
+            await UseWebhookAsync();
+            await NextRequestAsync(r => r.Text.Contains("Prepare again check", StringComparison.Ordinal));
+            await sender.FinishedAsync(alert.Id).WaitAsync(TimeSpan.FromMinutes(2), Ct);
+        }
+        finally
+        {
+            await UseWebhookAsync();
+            await sender.StopAsync(Ct);
+            sender.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task A_delivery_whose_outcome_cannot_be_recorded_is_recorded_later_and_never_sent_again()
+    {
+        await UseWebhookAsync();
+        var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(
+            Factory.Services, TimeProvider.System, new SecurityAlertRetry([TimeSpan.Zero]) { Recover = TimeSpan.FromMilliseconds(50) });
+        await sender.StartAsync(Ct);
+        var alert = new SecurityAlert(SecurityEvent.ImportRun, "Record later check", "Synthetic", Now, "record-later-check");
+        var sends = 0;
+        // The deliveries table goes away while the webhook answers, so the outcome can't be written for a while.
+        _fixture.Respond = request =>
+        {
+            if (request.Content!.ReadAsStringAsync().GetAwaiter().GetResult().Contains("Record later check", StringComparison.Ordinal) &&
+                Interlocked.Increment(ref sends) == 1)
+            {
+                Factory.UpdateAsync(db => db.Database.ExecuteSqlRawAsync("ALTER TABLE \"SecurityAlertDeliveries\" RENAME TO \"SecurityAlertDeliveriesAside\"", Ct)).GetAwaiter().GetResult();
+            }
+
+            return HttpStatusCode.OK;
+        };
+        try
+        {
+            Assert.True(sender.TryQueue(alert));
+            await NextRequestAsync(r => r.Text.Contains("Record later check", StringComparison.Ordinal));
+            await Task.Delay(300, Ct);
+            Assert.Contains(sender.Pending(), a => a.Id == alert.Id);
+        }
+        finally
+        {
+            _fixture.Respond = _ => HttpStatusCode.OK;
+            await Factory.UpdateAsync(db => db.Database.ExecuteSqlRawAsync("ALTER TABLE \"SecurityAlertDeliveriesAside\" RENAME TO \"SecurityAlertDeliveries\"", Ct));
+        }
+
+        await sender.FinishedAsync(alert.Id).WaitAsync(TimeSpan.FromMinutes(2), Ct);
+        await sender.StopAsync(Ct);
+        sender.Dispose();
+        Assert.Equal(1, sends);
+        var row = await ReadDbAsync(db => db.SecurityAlertDeliveries.SingleAsync(d => d.AlertId == alert.Id, Ct));
+        Assert.True(row.Delivered);
+        Assert.Equal(1, row.Attempts);
+    }
+
+    [Fact]
+    public async Task While_catching_up_the_throttle_windows_end_by_the_entries_own_times()
+    {
+        await UseSettingsAsync();
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+
+        // Two imports five minutes apart, half an hour ago, a full batch of other entries between them.
+        var then = Now.AddMinutes(-30);
+        await Factory.UpdateAsync(async db =>
+        {
+            db.AuditLog.Add(new AuditEntry { Time = then, Action = "import.organizr", Detail = "1 users" });
+            for (var i = 0; i < SecurityAlertWatcher.BatchSize; i++)
+            {
+                db.AuditLog.Add(new AuditEntry { Time = then, Action = "tab.update", Detail = "Tab 1 'Filler'" });
+            }
+
+            db.AuditLog.Add(new AuditEntry { Time = then.AddMinutes(5), Action = "import.organizr", Detail = "1 users" });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        var raised = (await ScanAsync()).Concat(await ScanAsync()).ToList();
+
+        Assert.Single(raised, a => a.Title == "Organizr import run");
+    }
+
+    [Fact]
+    public async Task Failed_sign_ins_either_side_of_a_restart_still_add_up()
+    {
+        await UseSettingsAsync(s => s.FailedSignInCount = 3);
+        var user = await Factory.AddUserAsync("alerts-restart-failures", GroupLevels.User);
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+        await AuditAsync("signin.failed", "ip=203.0.113.88", user);
+        await AuditAsync("signin.failed", "ip=203.0.113.88", user);
+        Assert.DoesNotContain(await ScanAsync(), a => a.Account == user.Username);
+
+        await Watcher.StopAsync(Ct);
+        await AuditAsync("signin.failed", "ip=203.0.113.88", user);
+        using var restarted = ActivatorUtilities.CreateInstance<SecurityAlertWatcher>(Factory.Services, new SecurityAlertThrottle());
+
+        var alert = Assert.Single(await restarted.ScanAsync(Ct), a => a.Account == user.Username);
+        Assert.Equal("3 failed sign-ins for alerts-restart-failures", alert.Title);
+    }
+    [Fact]
+    public async Task A_role_given_more_than_a_day_before_a_long_stop_still_counts_for_what_follows()
+    {
+        await UseSettingsAsync();
+        var user = await Factory.AddUserAsync("alerts-old-promotion", GroupLevels.User);
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+
+        // Made an Admin two days ago (too old to alert on), locked out just now.
+        await Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == user.Id, Ct)).GroupId = GroupLevels.Admin;
+            db.AuditLog.Add(new AuditEntry
+            {
+                Time = Now.AddDays(-2), Username = "alerts-actor", Action = "user.update",
+                Detail = $"User {user.Id} '{user.Username}': group {GroupLevels.User} to {GroupLevels.Admin}",
+            });
+            await db.SaveChangesAsync(Ct);
+        });
+        await AuditAsync(AuditAlerts.LockoutAction, $"ip=192.0.2.81 {AuditAlerts.LockedAccount}", user);
+
+        var raised = await ScanAsync();
+
+        Assert.Equal("Sign-in locked for admin alerts-old-promotion", Assert.Single(raised).Title);
+    }
+
+    [Fact]
+    public async Task Failures_while_an_admin_stay_an_admins_alert_after_a_demotion_in_the_same_look()
+    {
+        await UseSettingsAsync(s => s.FailedSignInCount = 2);
+        var admin = await Factory.AddUserAsync("alerts-demoted-mid-look", GroupLevels.Admin);
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+
+        await AuditAsync("signin.failed", "ip=192.0.2.82", admin);
+        await AuditAsync("signin.failed", "ip=192.0.2.82", admin);
+        await SetGroupAsync(admin, GroupLevels.User, "alerts-actor");
+        await AuditAsync("signin.failed", "ip=192.0.2.82", admin);
+
+        var alert = Assert.Single(await ScanAsync(), a => a.Event == SecurityEvent.FailedSignIns);
+
+        Assert.True(alert.Privileged);
+        Assert.Equal("2 failed sign-ins for admin alerts-demoted-mid-look", alert.Title);
+    }
+
+    [Fact]
+    public async Task A_group_a_sign_in_mapping_gave_alerts_from_its_entry()
+    {
+        await UseSettingsAsync();
+        var user = await Factory.AddUserAsync("alerts-mapped-admin", GroupLevels.User);
+        await ScanAsync();
+
+        // Made an Admin by a single sign-on group mapping, and back, before the next look.
+        await Factory.UpdateAsync(async db =>
+        {
+            db.AuditLog.Add(HomePort.Web.Admin.AdminAudit.MappedGroup(user, GroupLevels.User, GroupLevels.Admin, "keycloak group mapping", Now));
+            db.AuditLog.Add(HomePort.Web.Admin.AdminAudit.MappedGroup(user, GroupLevels.Admin, GroupLevels.User, "keycloak group mapping", Now));
+            await db.SaveChangesAsync(Ct);
+        });
+
+        var alert = Assert.Single(await ScanAsync());
+
+        Assert.Equal("alerts-mapped-admin is now an Admin", alert.Title);
+        Assert.Contains("HomePort made the change", alert.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_sign_in_whose_session_cannot_be_read_is_skipped_not_called_a_new_device()
+    {
+        await UseSettingsAsync();
+        var admin = await Factory.AddUserAsync("alerts-no-session", GroupLevels.Admin);
+        await AddSessionAsync(admin, FirefoxOnWindows, "203.0.113.5", Now.AddDays(-3));
+        await ScanAsync();
+        await SignInAsync(admin, FirefoxOnWindows, "203.0.113.6");
+        Assert.Empty(await ScanAsync());
+
+        // From before entries named their session, and one whose session was deleted since.
+        await AuditAsync("signin.ok", "method=local ip=198.51.100.9", admin);
+        await AuditAsync("signin.ok", "method=local ip=198.51.100.9", admin, "no-such-session");
+
+        Assert.Empty(await ScanAsync());
+        Assert.Equal(1, await ReadDbAsync(db => db.KnownDevices.CountAsync(d => d.UserId == admin.Id, Ct)));
+    }
+
+    [Fact]
+    public async Task While_catching_up_the_roles_follow_the_entries_not_the_database_as_it_is_now()
+    {
+        await UseSettingsAsync();
+        var user = await Factory.AddUserAsync("alerts-batch-role", GroupLevels.User);
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+
+        // A promotion, a full batch later a lockout, then a demotion: the database already says "user".
+        await Factory.UpdateAsync(async db =>
+        {
+            db.AuditLog.Add(new AuditEntry
+            {
+                Time = Now, Username = "alerts-actor", Action = "user.update",
+                Detail = $"User {user.Id} '{user.Username}': group {GroupLevels.User} to {GroupLevels.Admin}",
+            });
+            for (var i = 0; i < SecurityAlertWatcher.BatchSize; i++)
+            {
+                db.AuditLog.Add(new AuditEntry { Time = Now, Action = "tab.update", Detail = "Tab 1 'Filler'" });
+            }
+
+            db.AuditLog.Add(new AuditEntry { Time = Now, UserId = user.Id, Username = user.Username, Action = AuditAlerts.LockoutAction, Detail = $"ip=192.0.2.83 {AuditAlerts.LockedAccount}" });
+            db.AuditLog.Add(new AuditEntry
+            {
+                Time = Now, Username = "alerts-actor", Action = "user.update",
+                Detail = $"User {user.Id} '{user.Username}': group {GroupLevels.Admin} to {GroupLevels.User}",
+            });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        var raised = (await ScanAsync()).Concat(await ScanAsync()).ToList();
+
+        Assert.Equal("Sign-in locked for admin alerts-batch-role", Assert.Single(raised, a => a.Event == SecurityEvent.FailedSignIns).Title);
+    }
+
+    [Fact]
+    public async Task Failures_before_a_restart_all_count_however_many_others_came_after_them()
+    {
+        await UseSettingsAsync(s => s.FailedSignInCount = 3);
+        var user = await Factory.AddUserAsync("alerts-recount-all", GroupLevels.User);
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+
+        // Two of the account's failures, then more than ten thousand from a few addresses, all inside the window.
+        await AuditAsync("signin.failed", "ip=203.0.113.90", user);
+        await AuditAsync("signin.failed", "ip=203.0.113.90", user);
+        await Factory.UpdateAsync(async db =>
+        {
+            for (var i = 0; i < 10_050; i++)
+            {
+                db.AuditLog.Add(new AuditEntry { Time = Now, Action = "signin.failed", Detail = $"ip=198.18.9.{i % 10}" });
+            }
+
+            await db.SaveChangesAsync(Ct);
+        });
+        for (var i = 0; i < 25; i++)
+        {
+            await ScanAsync();
+        }
+
+        await Watcher.StopAsync(Ct);
+        await AuditAsync("signin.failed", "ip=203.0.113.90", user);
+        using var restarted = ActivatorUtilities.CreateInstance<SecurityAlertWatcher>(Factory.Services, new SecurityAlertThrottle());
+
+        var alert = Assert.Single(await restarted.ScanAsync(Ct), a => a.Account == user.Username);
+        Assert.Equal("3 failed sign-ins for alerts-recount-all", alert.Title);
+    }
+    [Fact]
+    public async Task A_start_that_fails_while_recounting_never_counts_a_failure_twice()
+    {
+        await UseSettingsAsync(s => s.FailedSignInCount = 4);
+        var user = await Factory.AddUserAsync("alerts-recount-once", GroupLevels.User);
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+
+        // The account's two failures in the first page, more than a page of others after them, then an entry whose time
+        // can't be read, in a later page.
+        await AuditAsync("signin.failed", "ip=203.0.113.91", user);
+        await AuditAsync("signin.failed", "ip=203.0.113.91", user);
+        await Factory.UpdateAsync(async db =>
+        {
+            for (var i = 0; i < 1_100; i++)
+            {
+                db.AuditLog.Add(new AuditEntry { Time = Now, Action = "signin.failed", Detail = $"ip=198.18.11.{i % 10}" });
+            }
+
+            await db.SaveChangesAsync(Ct);
+        });
+        for (var i = 0; i < 5; i++)
+        {
+            await ScanAsync();
+        }
+
+        await Watcher.StopAsync(Ct);
+        var statePath = Path.Combine(Factory.Services.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>().ResolvedDataPath, SecurityAlertState.FileName);
+        await Factory.UpdateAsync(db => db.Database.ExecuteSqlRawAsync(
+            "INSERT INTO \"AuditLog\" (\"Time\", \"Action\", \"Detail\") VALUES ('not a time', 'signin.failed', 'ip=198.18.12.1')", Ct));
+        await AuditAsync("tab.update", "Tab 1 'Filler'", null);
+        // The last run got past both (as if it read them before the damage).
+        var state = SecurityAlertState.Load(statePath)!;
+        state.AuditCursor = await ReadDbAsync(db => db.AuditLog.MaxAsync(a => a.Id, Ct));
+        state.Save(statePath);
+        try
+        {
+            using var restarted = ActivatorUtilities.CreateInstance<SecurityAlertWatcher>(Factory.Services, new SecurityAlertThrottle());
+            await Assert.ThrowsAnyAsync<Exception>(() => restarted.ScanAsync(Ct));
+            await Factory.UpdateAsync(db => db.AuditLog.Where(a => a.Detail == "ip=198.18.12.1").ExecuteDeleteAsync(Ct));
+
+            // Counted once on the start that works: two before, one more is three, the fourth alerts.
+            await AuditAsync("signin.failed", "ip=203.0.113.91", user);
+            Assert.DoesNotContain(await restarted.ScanAsync(Ct), a => a.Account == user.Username);
+            await AuditAsync("signin.failed", "ip=203.0.113.91", user);
+            Assert.Equal("4 failed sign-ins for alerts-recount-once", Assert.Single(await restarted.ScanAsync(Ct), a => a.Account == user.Username).Title);
+        }
+        finally
+        {
+            await Factory.UpdateAsync(db => db.AuditLog.Where(a => a.Detail == "ip=198.18.12.1").ExecuteDeleteAsync(Ct));
+        }
+    }
     private IServiceScopeFactory Scopes => Factory.Services.GetRequiredService<IServiceScopeFactory>();
 
     private Task<IReadOnlyList<SecurityAlert>> ScanAsync() => Watcher.ScanAsync(Ct);
+
+    // Delivers one alert with a sender of its own, so no other test's deliveries share its workers, and waits until every
+    // channel is done with it.
+    private async Task DeliverWithOwnSenderAsync(SecurityAlert alert)
+    {
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        await sender.DeliverAsync(alert, Ct);
+    }
 
     private async Task UseSettingsAsync(Action<SecurityAlertSettings>? change = null)
     {
@@ -1123,10 +1661,10 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         await scope.ServiceProvider.GetRequiredService<SecretStore>().RemoveAsync(name, Ct);
     }
 
-    private Task AuditAsync(string action, string? detail, User? user) =>
+    private Task AuditAsync(string action, string? detail, User? user, string? sessionId = null) =>
         Factory.UpdateAsync(async db =>
         {
-            db.AuditLog.Add(new AuditEntry { Time = Now, UserId = user?.Id, Username = user?.Username, Action = action, Detail = detail });
+            db.AuditLog.Add(new AuditEntry { Time = Now, UserId = user?.Id, Username = user?.Username, Action = action, Detail = detail, SessionId = sessionId });
             await db.SaveChangesAsync(Ct);
         });
 
@@ -1146,12 +1684,14 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
             await db.SaveChangesAsync(Ct);
         });
 
-    private Task AddSessionAsync(User user, string userAgent, string ip, DateTime created) =>
-        Factory.UpdateAsync(async db =>
+    private async Task<string> AddSessionAsync(User user, string userAgent, string ip, DateTime created)
+    {
+        var id = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        await Factory.UpdateAsync(async db =>
         {
             db.Sessions.Add(new Session
             {
-                Id = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)),
+                Id = id,
                 UserId = user.Id,
                 Created = created,
                 LastSeen = created,
@@ -1162,12 +1702,21 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
             });
             await db.SaveChangesAsync(Ct);
         });
+        return id;
+    }
 
-    // What a password sign-in leaves behind: its session and a signin.ok entry.
-    private async Task SignInAsync(User user, string userAgent, string ip)
+    // What a password sign-in leaves behind: its session and a signin.ok entry naming it.
+    private async Task SignInAsync(User user, string userAgent, string ip) =>
+        await AuditAsync("signin.ok", $"method=local ip={ip}", user, await AddSessionAsync(user, userAgent, ip, Now));
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> done)
     {
-        await AddSessionAsync(user, userAgent, ip, Now);
-        await AuditAsync("signin.ok", $"method=local ip={ip}", user);
+        using var guard = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        guard.CancelAfter(TimeSpan.FromMinutes(2));
+        while (!await done())
+        {
+            await Task.Delay(20, guard.Token);
+        }
     }
 
     private async Task<List<AuditEntry>> EntriesAsync(string action)

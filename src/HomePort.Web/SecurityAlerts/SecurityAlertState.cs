@@ -18,6 +18,12 @@ internal sealed class SecurityAlertState
     /// <summary>Accounts in the Admin or Co-Admin group at the last look, with their group.</summary>
     public Dictionary<int, int> Admins { get; set; } = [];
 
+    /// <summary>
+    /// The names of <see cref="Admins"/>, so an alert about one deleted since (two-factor sign-in reset just before)
+    /// still names them. Missing from files written before it; the database fills it in on the next look.
+    /// </summary>
+    public Dictionary<int, string> AdminNames { get; set; } = [];
+
     /// <summary>Whether the built-in gate was on at the last look (<c>gate.proxyEnabled</c>).</summary>
     public bool? GateOn { get; set; }
 

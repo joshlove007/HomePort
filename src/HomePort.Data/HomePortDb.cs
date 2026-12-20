@@ -173,6 +173,7 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         modelBuilder.Entity<HealthCheckResult>().HasIndex(r => new { r.Uuid, r.Time });
 
         modelBuilder.Entity<SecurityAlertDelivery>().HasIndex(d => d.Time);
+        modelBuilder.Entity<SecurityAlertDelivery>().HasIndex(d => d.AlertId);
 
         modelBuilder.Entity<KnownDevice>(device =>
         {

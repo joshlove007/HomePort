@@ -20,6 +20,11 @@ internal sealed class ManualTimers : TimeProvider
         init => _stoppedTicks = value?.UtcTicks ?? 0;
     }
 
+    /// <summary>When set, HomePort's time zone (the container's <c>TZ</c>) instead of the machine's.</summary>
+    public TimeZoneInfo? Zone { get; init; }
+
+    public override TimeZoneInfo LocalTimeZone => Zone ?? base.LocalTimeZone;
+
     public override DateTimeOffset GetUtcNow() => StoppedAt ?? base.GetUtcNow();
 
     /// <summary>Moves a stopped clock on. Fires nothing: timers only fire when the test says so.</summary>

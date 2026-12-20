@@ -280,11 +280,11 @@ sign-on group mappings.
   it's on, directory accounts only fall back to their local copy in `both` mode when the directory can't be reached (an
   old password the directory now refuses, or a bind failing for any other reason, gets nobody in). A new account whose
   groups can't be read is refused too.
-- **Audit and alerts.** A change is a `user.update` entry with the wording every group change uses,
-  `User 5 'bob': group 4 to 0, by the directory group mapping` (no acting user: HomePort made it; a promotion to
-  Co-Admin or Admin adds `local password copy removed` before `by`), and a new directory
-  account's `user.create` ends in its group (`User 7 'carol': from the LDAP directory at sign-in; in group 0`), so the
-  security alerts raise "is now an Admin" for both. A refused sign-in is `signin.directory-denied`; a saved mapping
+- **Audit and alerts.** A change is a `user.update` entry in the wording every mapped group change uses (single sign-on
+  too, `AdminAudit.MappedGroup`): `User 5 'bob': group 4 to 0, from directory group mapping`, with no acting user
+  (HomePort made it); a promotion to Co-Admin or Admin adds `local password copy removed` after the group change. A new
+  directory account's `user.create` ends in its group (`User 7 'carol' created at sign-in from the LDAP directory; in
+  group 0`, `AdminAudit.CreatedAtSignIn`), so the security alerts raise "is now an Admin" for both. A refused sign-in is `signin.directory-denied`; a saved mapping
   `ldap.groups`; each "Test as user" lookup `ldap.groups-preview`.
 - **Test as user.** Type a user name and HomePort looks the person up with the lookup account (no password), lists their
   directory groups (the first 50 by name) with the mapping that counts for each one (the most privileged one that matches,
