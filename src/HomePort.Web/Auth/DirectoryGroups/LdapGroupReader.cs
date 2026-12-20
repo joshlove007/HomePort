@@ -24,7 +24,8 @@ internal sealed record LdapSearchResult(IReadOnlyList<LdapEntry> Entries, bool S
 /// connection; tests pass a stand-in). Anything that could leave the list incomplete makes it unreadable (null) or
 /// <see cref="LdapGroups.Truncated"/>, and group mapping then changes nobody's group: no search base, a failed search, a
 /// search answered with references, a group whose names can't be read (missing, or hidden from the lookup account),
-/// an Active Directory user without a readable primary group, or more groups than the limits.
+/// an Active Directory user without a readable primary group, a membership in another domain while nested groups are on,
+/// or more groups than the limits.
 /// </summary>
 internal static class LdapGroupReader
 {
@@ -75,6 +76,13 @@ internal static class LdapGroupReader
         {
             truncated |= result.SizeLimitHit;
             return result.Entries.All(entry => Add(entry.Dn, NameAttributes.SelectMany(entry.Texts)));
+        }
+
+        // Nested groups are only followed inside the person's domain; a group in another domain could have parents there
+        // that no search here finds, so with nested groups on such a membership leaves the list incomplete.
+        if (activeDirectory && query.Nested && person.Texts("memberOf").Any(dn => !SameDomain(dn, person.Dn)))
+        {
+            return null;
         }
 
         foreach (var dn in person.Texts("memberOf"))
@@ -148,6 +156,10 @@ internal static class LdapGroupReader
     }
 
     private static bool HasText(string value) => !string.IsNullOrWhiteSpace(value);
+
+    private static bool SameDomain(string dn, string personDn) =>
+        LdapNames.DomainRoot(dn) is { } domain && LdapNames.DomainRoot(personDn) is { } own &&
+        string.Equals(LdapNames.NormalizeDn(domain), LdapNames.NormalizeDn(own), StringComparison.Ordinal);
 
     /// <summary>
     /// The SID of the person's primary group: their own SID (revision, count, authority, sub-authorities) with the last

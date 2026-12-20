@@ -236,8 +236,9 @@ their editor (`GroupMappingEditor`, with its own labels and "everyone else" text
   and no acting user, which `AuditAlerts` reads like any other group change. A move up to Co-Admin or Admin also clears
   the local password copy, rotates the security stamp and ends earlier sessions (`DirectoryGroupChange.PasswordCleared`;
   sign-in syncs the new stamp so its own session starts), Co-Admin to Admin too when a password is there; a promotion
-  by hand of a directory account does the same through `DirectoryGroupSync.ForgetPasswordCopyOnPromotion` (`UserForm`,
-  the users API). Accounts are compared with their link in its truncated form (`PasswordSignIn.IsOwnDirectoryName`).
+  by hand of a directory account does the same, sessions included, through
+  `DirectoryGroupSync.ForgetPasswordCopyOnPromotionAsync` (`UserForm`, the users API; inside their write transaction).
+  `DirectoryAttributeRefresh.LookupName` looks own-name links up by the whole user name, never the truncated subject. Accounts are compared with their link in its truncated form (`PasswordSignIn.IsOwnDirectoryName`).
   Password sign-in applies it after the account checks, without
   saving a local copy when the mapping gives Co-Admin or higher, and refuses before them when the mapping says so
   (`DirectoryGroupSync.RefuseAsync`: local copy and sessions go only when the link and the pre-bind stamp and hash check

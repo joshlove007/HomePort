@@ -41,14 +41,14 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
         var links = await db.ExternalLogins.AsNoTracking()
             .Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && !l.User!.Disabled)
             .OrderBy(l => l.UserId)
-            .Select(l => new { l.UserId, l.Subject })
+            .Select(l => new { l.UserId, l.Subject, l.User!.Username })
             .ToListAsync(cancellationToken);
         var directory = services.GetRequiredService<LdapDirectory>();
 
         var updated = 0;
         foreach (var link in links)
         {
-            var result = await directory.LookUpAsync(ldap, link.Subject, includePhoto: false, cancellationToken, groupQuery);
+            var result = await directory.LookUpAsync(ldap, LookupName(link.Username, link.Subject), includePhoto: false, cancellationToken, groupQuery);
             if (result.Status != LdapBindStatus.Ok)
             {
                 LogStopped(logger, result.Status);
@@ -98,6 +98,14 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
         LogRefreshed(logger, links.Count, updated);
         return updated;
     }
+
+    /// <summary>
+    /// The name to look an account up by. A link holds the name cut to 200 characters, which for a longer name could be
+    /// another entry's whole name; an account whose link is its own user name is looked up by that full name instead. The
+    /// stored subject only ever confirms the link.
+    /// </summary>
+    internal static string LookupName(string username, string subject) =>
+        PasswordSignIn.IsOwnDirectoryName(username, subject) ? PasswordSignIn.NormalizeUsername(username) : subject;
 
     [LoggerMessage(EventId = 765, Level = LogLevel.Warning, Message = "Directory attribute refresh stopped: the lookup account's bind failed ({Status}). Check the lookup account on the sign-in settings page")]
     private static partial void LogStopped(ILogger logger, LdapBindStatus status);

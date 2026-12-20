@@ -265,7 +265,8 @@ sign-on group mappings.
   first sign-in is refused rather than creating an account): no search base (no base DN, and for Active Directory no `DC=` part),
   a search that fails or that the directory answers with references (referrals aren't followed), a group read without
   any name (missing, or hidden from the lookup account), an Active Directory user whose `primaryGroupID`, `objectSid` or
-  primary group can't be read, or more groups than the limits.
+  primary group can't be read, with nested groups on a `memberOf` group in another domain (its parents there aren't
+  searched), or more groups than the limits.
 - **Matching.** A key with `=` is a DN and matches a group's DN (case, spaces around separators, the order inside a
   multi-valued RDN and how a character is escaped don't count; an escaped `+`, `,` or `;` is text, never a separator). Any
   other key is a name and matches the group's common name or its `sAMAccountName`, without case, after a `DOMAIN\`
@@ -275,7 +276,9 @@ sign-on group mappings.
   same name never changes group and is never refused. A new directory account starts in its mapped group (an Admin
   mapping makes it an Admin right away, without a local password copy, as for every directory Admin).
 - **When.** Every directory sign-in (the `external` mode and the directory half of `both`) and the scheduled directory
-  refresh on *Profile pictures* (or *Refresh linked accounts now*). The refresh never refuses anyone.
+  refresh on *Profile pictures* (or *Refresh linked accounts now*). The refresh never refuses anyone, and looks each
+  account up by its whole user name (a directory link keeps only the first 200 characters, which could be another
+  entry's name).
 - **Guard rails.** When the directory can't be reached (in `both` mode people then sign in with the local copy of their
   password), a search fails, or someone is in more than 1000 groups, nobody's group changes. The last active Admin is
   never demoted, refused or kept from its local password (audited as `ldap.lastAdminKept`); make another account Admin
@@ -292,8 +295,8 @@ sign-on group mappings.
   security stamp changes and its earlier sessions end; the sign-in that promoted it keeps working. That includes a
   Co-Admin moving up to Admin who still has a password (one made a Co-Admin by hand before this rule, or a password set
   with `admin set-password`: set it again afterwards). A directory account promoted to Co-Admin or Admin by hand (the
-  Users page or the users API) loses the copy too, and its entry says `local password copy removed` after the group
-  change. A sign-in whose mapping gives Co-Admin or Admin doesn't save the copy in the first place. So an old directory
+  Users page or the users API) loses the copy too, its security stamp changes and its open sessions end, and its entry
+  says `local password copy removed` after the group change. A sign-in whose mapping gives Co-Admin or Admin doesn't save the copy in the first place. So an old directory
   password never works as an Admin with `both`, also while the directory is down.
 - **Refusing sign-in.** "Refuse sign-in" is final for that attempt: `both` doesn't fall back to the local password. A
   refused directory account also loses its local password copy, its security stamp changes and its sessions end, but only

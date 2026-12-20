@@ -8,6 +8,8 @@ using HomePort.Web.Users.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
+using static HomePort.Tests.CompatCalls;
+
 namespace HomePort.Tests;
 
 /// <summary>
@@ -255,7 +257,8 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         var cora = await UserAsync("cora");
         Assert.NotNull(cora.PasswordHash);
 
-        // An admin makes her a Co-Admin by hand: the copy the directory sign-ins saved goes.
+        // An admin makes her a Co-Admin by hand: the copy the directory sign-ins saved goes, and so do her open sessions.
+        var session = await OpenSessionAsync(cora);
         var admin = await fixture.AddUserAsync("promoting-admin", null, GroupLevels.Admin);
         var form = HomePort.Web.Users.UserForm.From(cora);
         form.GroupId = GroupLevels.CoAdmin;
@@ -270,6 +273,7 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         Assert.Null(coAdmin.PasswordHash);
         Assert.NotEqual(cora.SecurityStamp, coAdmin.SecurityStamp);
         Assert.Contains(await AuditAsync("user.update"), a => a.Detail == $"User {cora.Id} 'cora': group 3 to 1, {DirectoryGroupSync.PasswordCleared}");
+        Assert.True((await SessionsAsync(cora.Id)).Single(s => s.Id == session).Revoked);
 
         // A Co-Admin still holding a copy from before (an earlier version kept it): the mapping's promotion to Admin removes it.
         await fixture.Factory.UpdateAsync(async db =>
@@ -294,6 +298,44 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         {
             fixture.Ldap.Outage = null;
         }
+    }
+
+    [Fact]
+    public async Task A_promotion_through_the_users_API_drops_the_copy_and_ends_the_sessions_too()
+    {
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser });
+        AddPerson("abe", "HP Power");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("abe"));
+        var abe = await UserAsync("abe");
+        var session = await OpenSessionAsync(abe);
+        using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("api-promoting-admin", null, GroupLevels.Admin));
+
+        (await PutAsync(admin, $"/api/v2/users/{abe.Id}", new { group_id = GroupLevels.Admin })).AssertSuccess("User info updated");
+
+        var promoted = await UserAsync("abe");
+        Assert.Equal(GroupLevels.Admin, promoted.GroupId);
+        Assert.Null(promoted.PasswordHash);
+        Assert.NotEqual(abe.SecurityStamp, promoted.SecurityStamp);
+        Assert.True((await SessionsAsync(abe.Id)).Single(s => s.Id == session).Revoked);
+    }
+
+    [Fact]
+    public async Task The_refresh_looks_a_long_name_up_by_the_whole_name_not_the_link_s_cut()
+    {
+        var name = "pre." + new string('p', 226);
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser, ["HP Super"] = GroupLevels.SuperUser, ["HP Admins"] = GroupLevels.Admin });
+        await UseLookupAccountAsync();
+        AddPerson(name, "HP Power");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync(name));
+
+        // Someone else's entry is exactly the first 200 characters of the name, the part the link keeps.
+        AddPerson(name[..200], "HP Admins");
+        AddPerson(name, "HP Super");
+        await Refresh().RefreshAsync(Cancel);
+
+        Assert.Equal(GroupLevels.SuperUser, (await UserAsync(name)).GroupId);
+        Assert.Contains(fixture.Ldap.Binds, b => b.Name == LookupAccount && b.Lookup?.LoginName == name);
+        Assert.DoesNotContain(fixture.Ldap.Binds, b => b.Name == LookupAccount && b.Lookup?.LoginName == name[..200]);
     }
 
     [Fact]

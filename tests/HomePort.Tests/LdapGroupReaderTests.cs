@@ -93,6 +93,28 @@ public sealed class LdapGroupReaderTests
     }
 
     [Fact]
+    public void With_nested_groups_a_membership_in_another_domain_is_unreadable()
+    {
+        const string Other = "CN=Partners,OU=Groups,DC=other,DC=test";
+        var directory = new Directory();
+        directory.Entries[Other] = Group(Other, "Partners");
+        var person = Person(PersonDn, memberOf: [Other, "CN=Staff,OU=Groups,DC=corp,DC=test"]);
+
+        // Its parents live in the other domain, where no search here looks.
+        Assert.Null(LdapGroupReader.Read(person, Base, new LdapGroupQuery(Nested: true), "activeDirectory", directory.Search));
+        Assert.NotNull(LdapGroupReader.Read(Person(PersonDn, memberOf: ["CN=Staff,OU=Groups,DC=corp,DC=test"]), Base, new LdapGroupQuery(Nested: true), "activeDirectory", WithStaff(directory).Search));
+
+        // Direct membership only: the group itself is all that counts, and it's read for its names.
+        Assert.Contains(LdapGroupReader.Read(person, Base, new LdapGroupQuery(Nested: false), "activeDirectory", WithStaff(directory).Search)!.Items, g => g.Dn == Other);
+    }
+
+    private static Directory WithStaff(Directory directory)
+    {
+        directory.Entries["CN=Staff,OU=Groups,DC=corp,DC=test"] = Group("CN=Staff,OU=Groups,DC=corp,DC=test", "Staff");
+        return directory;
+    }
+
+    [Fact]
     public void A_memberOf_group_read_without_any_names_is_unreadable()
     {
         const string Secret = "CN=Secret Team,OU=Elsewhere,DC=other,DC=test";
