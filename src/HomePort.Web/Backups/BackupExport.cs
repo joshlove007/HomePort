@@ -19,9 +19,8 @@ internal static class BackupExport
         string databasePath, string dataPath, string passphrase, bool includeKeyRing, TimeProvider time, CancellationToken cancellationToken,
         int iterations = BackupCrypto.DefaultIterations)
     {
-        var work = BackupFolders.Work(dataPath);
-        var snapshot = Path.Combine(work, $"snapshot-{Guid.NewGuid():N}.db");
-        var archive = Path.Combine(work, $"export-{Guid.NewGuid():N}{Extension}");
+        var snapshot = BackupFolders.Claim(dataPath, "snapshot-", ".db");
+        var archive = Path.Combine(BackupFolders.Work(dataPath), $"export-{Guid.NewGuid():N}{Extension}");
         try
         {
             await BackupFolders.CreatePrivate(snapshot).DisposeAsync();
@@ -48,10 +47,7 @@ internal static class BackupExport
         }
         finally
         {
-            foreach (var suffix in new[] { "", "-journal", "-wal", "-shm" })
-            {
-                BackupFolders.TryDelete(snapshot + suffix);
-            }
+            BackupFolders.Release(snapshot, "-journal", "-wal", "-shm");
         }
     }
 

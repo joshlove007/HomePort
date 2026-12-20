@@ -108,7 +108,8 @@ internal static class RestoreChecks
 
         var problems = new List<string>();
         var notes = new List<string>();
-        var folder = PrivateDirectory.Ensure(Path.Combine(BackupFolders.Work(dataPath), $"rehearsal-{Guid.NewGuid():N}")).FullName;
+        var folder = BackupFolders.Claim(dataPath, "rehearsal-");
+        PrivateDirectory.Ensure(folder);
         var (readable, total) = (0, 0);
         try
         {
@@ -136,7 +137,7 @@ internal static class RestoreChecks
         }
         finally
         {
-            BackupFolders.TryDelete(folder);
+            BackupFolders.Release(folder);
         }
 
         var report = new RehearsalReport(problems, notes, problems.Count == 0 ? preview.PendingMigrations : 0, readable, total);

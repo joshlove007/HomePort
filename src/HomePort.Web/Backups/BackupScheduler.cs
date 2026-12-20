@@ -8,9 +8,10 @@ namespace HomePort.Web.Backups;
 
 /// <summary>
 /// Scheduled backups (settings section <c>backups</c>): every <see cref="Tick"/> it checks whether the newest scheduled
-/// backup is a day (or a week) old and makes one, then applies the retention. It also clears expired exports and
-/// abandoned uploads, and on start writes the audit entry for a restore applied at this start (after the security
-/// alerts watcher took its fresh baseline from the restored database).
+/// backup is a day (or a week) old and makes one, then applies the retention. It also clears expired exports,
+/// abandoned uploads and scratch folders a crash left (<see cref="BackupFolders.DeleteAbandoned"/>), and on start
+/// writes the audit entry for a restore applied at this start (after the security alerts watcher took its fresh
+/// baseline from the restored database).
 /// </summary>
 internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeProvider time, ILogger<BackupScheduler> logger) : BackgroundService
 {
@@ -76,7 +77,9 @@ internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeP
         var time = services.GetRequiredService<TimeProvider>();
         var now = time.GetUtcNow().UtcDateTime;
         services.GetRequiredService<BackupExports>().DeleteExpired();
-        RestoreUpload.DeleteAbandoned(services.GetRequiredService<HomePortOptions>().ResolvedDataPath, now);
+        var dataPath = services.GetRequiredService<HomePortOptions>().ResolvedDataPath;
+        RestoreUpload.DeleteAbandoned(dataPath, now);
+        BackupFolders.DeleteAbandoned(dataPath);
 
         var settings = await BackupSettings.ReadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
         if (settings.Interval is not { } interval)

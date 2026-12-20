@@ -13,7 +13,8 @@ namespace HomePort.Web.Backups;
 /// made the archive knows them, and Data Protection picks keys to protect new data by their (attacker-written) dates.
 /// Each key file is checked strictly before Data Protection reads it (no DTD, size cap, only the standard AES
 /// descriptor with an unencrypted master key, id matching the file name) and written again from its parts into an
-/// owner-only folder in <c>backup-work/</c>, which is deleted when this is disposed.
+/// owner-only folder in <c>backup-work/</c>, which is deleted when this is disposed (or, after a crash, by
+/// <see cref="BackupFolders.DeleteAbandoned"/>).
 /// </summary>
 internal sealed partial class ArchiveKeyRing : IDisposable
 {
@@ -49,7 +50,8 @@ internal sealed partial class ArchiveKeyRing : IDisposable
             return null;
         }
 
-        var folder = PrivateDirectory.Ensure(Path.Combine(BackupFolders.Work(dataPath), $"keyring-{Guid.NewGuid():N}")).FullName;
+        var folder = BackupFolders.Claim(dataPath, "keyring-");
+        PrivateDirectory.Ensure(folder);
         try
         {
             var count = 0;
@@ -71,7 +73,7 @@ internal sealed partial class ArchiveKeyRing : IDisposable
 
             if (count == 0)
             {
-                BackupFolders.TryDelete(folder);
+                BackupFolders.Release(folder);
                 return null;
             }
 
@@ -85,7 +87,7 @@ internal sealed partial class ArchiveKeyRing : IDisposable
         }
         catch
         {
-            BackupFolders.TryDelete(folder);
+            BackupFolders.Release(folder);
             throw;
         }
     }
@@ -93,7 +95,7 @@ internal sealed partial class ArchiveKeyRing : IDisposable
     public void Dispose()
     {
         _services.Dispose();
-        BackupFolders.TryDelete(Folder);
+        BackupFolders.Release(Folder);
     }
 
     /// <summary>The key in <paramref name="path"/> rebuilt from its parts, or null when it breaks any rule.</summary>

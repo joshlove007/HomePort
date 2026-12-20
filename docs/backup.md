@@ -128,6 +128,11 @@ restored log) and `database.restore.failed`. Exports and restores always get the
   not starting with a dot or ending with one, and no device names. Anything else (links, folders, `..`, absolute
   paths, backslashes, a file the manifest doesn't list or lists with another size) refuses the whole archive.
 - Nothing from an archive is used before the whole file was decrypted and authenticated.
+- Scratch copies in `<data>/backup-work/` (owner-only) live only as long as the step that made them: the throwaway
+  key ring (`keyring-*`, plaintext archive keys), the rehearsal copy (`rehearsal-*`) and the export snapshot
+  (`snapshot-*`, a plaintext database copy). Ones a crash or a stop part way leaves behind are deleted at the next
+  start and by the backup scheduler's round every 15 minutes, unless an operation is using them right then; uploads
+  nobody holds go after an hour and exports waiting to be downloaded after 15 minutes.
 
 ## File format
 

@@ -114,6 +114,51 @@ public sealed class RestoreApplyTests
         Assert.False(Directory.Exists(upload.ExtractedPath));
     }
 
+    [Fact]
+    public async Task Scratch_left_by_a_crash_is_swept_at_startup_and_by_the_scheduler_but_not_while_in_use()
+    {
+        using var data = new TempDirectory();
+        var work = Directory.CreateDirectory(Path.Combine(data.Path, BackupFolders.WorkFolderName)).FullName;
+        var leftovers = Leftovers(work, "first");
+        var export = Path.Combine(work, "export-keep" + BackupExport.Extension);
+        await File.WriteAllTextAsync(export, "encrypted", Ct);
+
+        using var factory = Factory(data);
+        _ = factory.Services;
+
+        Assert.All(leftovers, path => Assert.False(Path.Exists(path), path));
+        Assert.True(File.Exists(export));
+
+        // One in use right now (a rehearsal or restore running) stays; a new leftover goes at the next round.
+        var claimed = BackupFolders.Claim(data.Path, "keyring-");
+        Directory.CreateDirectory(claimed);
+        await File.WriteAllTextAsync(Path.Combine(claimed, "key-in-use.xml"), "<key />", Ct);
+        leftovers = Leftovers(work, "second");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await BackupScheduler.RunDueAsync(scope.ServiceProvider, Ct);
+        }
+
+        Assert.All(leftovers, path => Assert.False(Path.Exists(path), path));
+        Assert.True(File.Exists(Path.Combine(claimed, "key-in-use.xml")));
+        BackupFolders.Release(claimed);
+        Assert.False(Directory.Exists(claimed));
+    }
+
+    // What a crash part way through a restore check or an export leaves: a throwaway key ring with a plaintext key, a
+    // rehearsal copy of a database and an export snapshot with its WAL.
+    private static string[] Leftovers(string work, string tag)
+    {
+        var keyring = Directory.CreateDirectory(Path.Combine(work, $"keyring-{tag}")).FullName;
+        File.WriteAllText(Path.Combine(keyring, $"key-{Guid.NewGuid():D}.xml"), "<key />");
+        var rehearsal = Directory.CreateDirectory(Path.Combine(work, $"rehearsal-{tag}")).FullName;
+        File.WriteAllText(Path.Combine(rehearsal, "homeport.db"), "synthetic");
+        var snapshot = Path.Combine(work, $"snapshot-{tag}.db");
+        File.WriteAllText(snapshot, "synthetic");
+        File.WriteAllText(snapshot + "-wal", "synthetic");
+        return [keyring, rehearsal, snapshot, snapshot + "-wal"];
+    }
+
     [Theory]
     [InlineData("id")]
     [InlineData("element")]
