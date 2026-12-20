@@ -23,8 +23,7 @@ internal static class SpeedtestAccess
 
     public static async Task<SpeedtestAccessResult> CheckAsync(HttpContext http)
     {
-        var settings = await http.RequestServices.GetRequiredService<SettingsStore>()
-            .GetAsync<SpeedtestSettings>(SpeedtestSettings.Section, http.RequestAborted);
+        var settings = await SpeedtestSettings.ReadAsync(http.RequestServices.GetRequiredService<SettingsStore>(), http.RequestAborted);
         return Check(settings, CurrentUser.From(http));
     }
 

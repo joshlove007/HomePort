@@ -32,7 +32,7 @@ internal static class PluginsCompatEndpoints
     {
         var cancellationToken = http.RequestAborted;
         var bookmarks = await settings.GetAsync<BookmarkPluginFlag>(BookmarkPluginFlag.Section, cancellationToken);
-        var speedtest = await settings.GetAsync<SpeedtestSettings>(SpeedtestSettings.Section, cancellationToken);
+        var speedtest = await SpeedtestSettings.ReadAsync(settings, cancellationToken);
         var chat = await ChatSettings.ReadAsync(settings, cancellationToken);
         var healthChecks = await HealthChecksPluginSettings.ReadAsync(settings, cancellationToken);
         var invites = await InviteRules.ReadSettingsAsync(settings, cancellationToken);

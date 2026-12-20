@@ -6,6 +6,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Plugins;
 using HomePort.Web.Plugins.Chat;
+using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -98,6 +99,31 @@ public sealed class PluginsPageTests : IClassFixture<HomePortFactory>
 
         Assert.Equal(PluginList.All.Count, states.Count);
         Assert.Equal(new PluginState(false, AdminStatus.Off, null, null), states["/admin/plugins/speedtest"]);
+    }
+
+    [Fact]
+    public async Task Unreadable_speed_test_settings_do_not_break_portal_or_admin_pages()
+    {
+        await UseRawAsync("speedtest", "[1, 2, 3]");
+        await _factory.UpdateAsync(async db =>
+        {
+            if (!await db.Tabs.AnyAsync(tab => tab.Name == "Broken Speed Test", Cancel))
+            {
+                db.Tabs.Add(new Tab { Name = "Broken Speed Test", Url = "api/v2/page/speedtest", Type = TabType.Internal, Enabled = true, GroupId = GroupLevels.User, Order = 1 });
+                await db.SaveChangesAsync(Cancel);
+            }
+        });
+        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync("plugins-bad-speedtest-user", GroupLevels.User));
+        using var coAdmin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("plugins-bad-speedtest-co", GroupLevels.CoAdmin));
+
+        using var portal = await user.GetAsync(new Uri("/", UriKind.Relative), Cancel);
+        using var admin = await coAdmin.GetAsync(new Uri(PluginsPage.Path, UriKind.Relative), Cancel);
+
+        // The test reads as off: its tab is hidden from people who can't turn it on, and nobody gets the menu entry.
+        Assert.Equal(HttpStatusCode.OK, portal.StatusCode);
+        Assert.DoesNotContain("Broken Speed Test", await portal.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, admin.StatusCode);
+        Assert.Contains("aria-label=\"Speed test on\"", await admin.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
     }
 
     [Fact]

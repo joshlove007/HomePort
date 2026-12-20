@@ -54,7 +54,7 @@ internal static class PluginList
     public static async Task<Dictionary<string, PluginState>> ReadAsync(HomePortDb db, SettingsStore store, DateTime now, CancellationToken cancellationToken)
     {
         var bookmarks = await BookmarksSettings.ReadAsync(store, cancellationToken);
-        var speedtest = await ReadSpeedtestAsync(store, cancellationToken);
+        var speedtest = await SpeedtestSettings.ReadAsync(store, cancellationToken);
         var invites = await InviteRules.ReadSettingsAsync(store, cancellationToken);
         var chat = await ChatSettings.ReadAsync(store, cancellationToken);
         var healthChecks = await HealthChecksPluginSettings.ReadAsync(store, cancellationToken);
@@ -122,20 +122,6 @@ internal static class PluginList
 
     private static AdminError Unreadable(string name) =>
         new(StatusCodes.Status409Conflict, $"The saved {name} settings can't be read, so they weren't changed.");
-
-    // Speed test has no reader of its own that forgives a section it can't read; one bad section mustn't take the
-    // whole Plugins page down, so it reads as never saved (off), as the other plugins' do.
-    private static async Task<SpeedtestSettings> ReadSpeedtestAsync(SettingsStore store, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await store.GetAsync<SpeedtestSettings>(SpeedtestSettings.Section, cancellationToken);
-        }
-        catch (JsonException)
-        {
-            return new SpeedtestSettings();
-        }
-    }
 
     private static PluginState On(bool enabled, string detail) =>
         enabled ? new PluginState(true, AdminStatus.Ok, "On", detail) : new PluginState(false, AdminStatus.Off, null, null);
