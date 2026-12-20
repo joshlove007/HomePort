@@ -61,6 +61,10 @@ public sealed class AdminOverviewTests : IDisposable
         Assert.Contains("href=\"/admin/import\"", html, StringComparison.Ordinal);
         Assert.Contains("bob added a tab", html, StringComparison.Ordinal);
         Assert.Contains("Failed sign-in (unknown account)", html, StringComparison.Ordinal);
+        // Alerts are on out of the box, but no channel is.
+        Assert.Contains("Send security alerts somewhere", html, StringComparison.Ordinal);
+        Assert.Contains("<dt>Security alerts</dt>", html, StringComparison.Ordinal);
+        Assert.Contains("Not delivering: turn on email, a webhook or ntfy", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -79,6 +83,8 @@ public sealed class AdminOverviewTests : IDisposable
         Assert.DoesNotContain("two-factor sign-in", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Bring in Organizr", html, StringComparison.Ordinal);
         Assert.DoesNotContain("href=\"/admin/import\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Send security alerts somewhere", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<dt>Security alerts</dt>", html, StringComparison.Ordinal);
     }
 
     [Fact]
