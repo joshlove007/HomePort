@@ -448,7 +448,12 @@ public sealed class GateImportTests
         var preview = await QueryAsync(factory, db => GateImport.PreviewAsync(db, caller, TimeProvider.System, options, Example));
         Assert.Empty(preview.Errors);
         Assert.Equal(["Update", "Add", "Add"], preview.Changes.Select(c => c.Action));
-        Assert.Contains("BackendUrl", preview.Changes[0].Details, StringComparison.Ordinal);
+        Assert.Contains("upstream: http://192.168.0.20:8989/", preview.Changes[0].Details, StringComparison.Ordinal);
+        Assert.Contains("mode: LAN skips sign-in", preview.Changes[0].Details, StringComparison.Ordinal);
+        Assert.DoesNotContain("BackendUrl", preview.Changes[0].Details, StringComparison.Ordinal);
+        Assert.Equal("LAN only (no sign-in, refuse others) · Admins only · http://192.168.0.20:8191/", preview.Changes[1].Details);
+        // The allow lists are named; Power User needs no mention, since User and every lower number get in anyway.
+        Assert.Equal("LAN skips sign-in · Admin → User, also import-friend · 2 path rules · http://192.168.0.21/", preview.Changes[2].Details);
         Assert.NotNull(preview.LanChange);
         Assert.Equal(1, await QueryAsync(factory, db => db.GatedApps.CountAsync(Cancel)));
         Assert.Empty((await QueryAsync(factory, db => new SettingsStore(db, TimeProvider.System).GetAsync<GateSettings>(GateSettings.Section, Cancel))).LanNetworks);
@@ -544,7 +549,7 @@ public sealed class GateImportTests
         var plan = new GateImportPlan([new GateImportChange("a.example.com", "Add", string.Empty)], null, []);
         var draft = new HomePort.Web.Components.Admin.GateImportDraft();
         draft.StartUpload();
-        draft.FinishUpload("a.json", 10, "file A");
+        draft.FinishUpload("a.json", "file A");
         draft.Done();
         draft.FinishPreview(draft.StartPreview(), plan);
         draft.Done();
@@ -558,7 +563,7 @@ public sealed class GateImportTests
         Assert.Null(draft.Plan);
         Assert.Null(draft.StartApply());
 
-        draft.FinishUpload("b.json", 10, "file B");
+        draft.FinishUpload("b.json", "file B");
         draft.Done();
         Assert.Equal("file B", draft.Source);
         Assert.False(draft.CanApply);

@@ -1,8 +1,9 @@
 @* Admin > Gate: import gate rules from a JSON file (Gate/Proxy/GateImport.cs, docs/gate.md "Importing gate rules"). *@
 @using HomePort.Web.Gate.Proxy
+@using HomePort.Web.Components.Shared
 @using Microsoft.AspNetCore.Components.Forms
 
-<MudCard Outlined="true">
+<MudCard Outlined="true" Class="hp-form-column">
     <MudCardHeader>
         <CardHeaderContent>
             <MudText Typo="Typo.h6" HtmlTag="h2">Import gate rules</MudText>
@@ -20,19 +21,14 @@
             <MudTextField T="string" Label="Gate rules (JSON)" Lines="12" Immediate="true" Value="_draft.Text" ValueChanged="_draft.SetText"
                           MaxLength="GateImport.MaxPasteLength" Counter="GateImport.MaxPasteLength"
                           HelperText="@($"Paste up to {GateImport.MaxPasteLength:N0} characters; upload a bigger file below.")"
-                          Class="hp-gate-import-text" Disabled="_draft.Busy" spellcheck="false" />
+                          Class="hp-gate-import-text mb-3" Disabled="_draft.Busy" spellcheck="false" />
         }
-        else
+        <DropZone @key="_dropZoneKey" Id="gate-import-file" What="@(_draft.FileName is null ? "a gate rules file" : "another file")" Accept=".json,application/json"
+                  Hint="A .json file" MaxBytes="GateImport.MaxLength" Disabled="_draft.Busy" OnChange="UploadAsync" Selected="@_draft.FileName" />
+        @if (_draft.FileName is not null)
         {
-            <MudStack Row="true" AlignItems="AlignItems.Center" Class="hp-gate-import-file">
-                <MudText Typo="Typo.body2">Using the uploaded file <strong>@_draft.FileName</strong> (@_draft.FileSize).</MudText>
-                <MudButton Variant="Variant.Text" OnClick="_draft.ClearFile" Disabled="_draft.Busy">Paste text instead</MudButton>
-            </MudStack>
+            <MudButton Variant="Variant.Text" OnClick="PasteInstead" Disabled="_draft.Busy" Class="mt-1">Paste text instead</MudButton>
         }
-        <div class="mt-2">
-            <label class="mud-typography-body2" for="gate-import-file">@(_draft.FileName is null ? "Or upload a file" : "Upload another file") (.json, at most 1 MB):</label>
-            <InputFile id="gate-import-file" accept=".json,application/json" OnChange="UploadAsync" disabled="@_draft.Busy" />
-        </div>
 
         @if (_uploadError is not null)
         {
@@ -86,9 +82,11 @@
         }
     </MudCardContent>
     <MudCardActions>
-        <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="PreviewAsync" Disabled="!_draft.CanPreview">Preview</MudButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ApplyAsync" Disabled="!_draft.CanApply">Apply import</MudButton>
-        <MudButton Variant="Variant.Text" OnClick="Close">Close</MudButton>
+        <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap">
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="PreviewAsync" Disabled="!_draft.CanPreview">Preview</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ApplyAsync" Disabled="!_draft.CanApply">Apply import</MudButton>
+            <MudButton Variant="Variant.Text" OnClick="Close">Close</MudButton>
+        </MudStack>
     </MudCardActions>
 </MudCard>
 
@@ -106,6 +104,15 @@
     private readonly GateImportDraft _draft = new();
     private string? _uploadError;
 
+    // A new key draws a fresh drop zone, which forgets the file it showed.
+    private int _dropZoneKey;
+
+    private void PasteInstead()
+    {
+        _draft.ClearFile();
+        _dropZoneKey++;
+    }
+
     private async Task UploadAsync(InputFileChangeEventArgs e)
     {
         _uploadError = null;
@@ -114,11 +121,12 @@
         {
             await using var stream = e.File.OpenReadStream(GateImport.MaxLength);
             using var reader = new StreamReader(stream);
-            _draft.FinishUpload(e.File.Name, e.File.Size, await reader.ReadToEndAsync());
+            _draft.FinishUpload(e.File.Name, await reader.ReadToEndAsync());
         }
         catch (IOException)
         {
             _uploadError = "That file is larger than 1 MB or couldn't be read.";
+            _dropZoneKey++;
         }
         finally
         {
