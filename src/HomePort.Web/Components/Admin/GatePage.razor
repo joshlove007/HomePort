@@ -149,7 +149,14 @@
                                     "Only on the local network" page (403), even when signed in.
                                 </MudText>
                             }
-                            <MudSelect T="int" Label="Highest group allowed" @bind-Value="_form.MinGroupId">
+                            @if (_form.Id is null)
+                            {
+                                <MudAlert Severity="Severity.Info" Dense="true" Class="my-2">
+                                    New apps start as Admins only. Choose the highest group that should get in: for an app that was behind an
+                                    nginx gate, the number its auth check asked for (<code>/api/v2/auth/4</code> is 4, User).
+                                </MudAlert>
+                            }
+                            <MudSelect T="int" Label="Highest group allowed" @bind-Value="_form.MinGroupId" HelperText="@GateAdmin.WhoGetsIn(_form.MinGroupId, _groups)">
                                 @foreach (var (id, name) in _groups.Where(g => g.Id < GroupLevels.AnySignedIn))
                                 {
                                     <MudSelectItem Value="id">@id · @name</MudSelectItem>

@@ -30,6 +30,13 @@ Windows, OpenLDAP's check on Linux.
 HOMEPORT_LDAP_TLS=1 dotnet test --project tests/HomePort.Tests -c Release
 ```
 
+To try a directory CA against a local install without signing in, install it as a headless install would, with the
+admin command (`LdapCertificateAuthority.SaveAsync`, the same checks and file as the upload on `/admin/signin`):
+
+```bash
+dotnet run --project src/HomePort.Web -- admin set-ldap-ca path/to/ca.pem      # or "-" to read PEM from standard input
+```
+
 When the tests themselves run in a container (Docker socket mounted), the server's published ports aren't reachable
 on `localhost`; put both containers on one network and set `HOMEPORT_LDAP_TLS_NETWORK=<network>`, and the server is
 reached by its container name instead.
@@ -412,8 +419,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   (progress indicators keep moving).
 - **Installable**: `wwwroot/manifest.webmanifest` (linked from `App.razor`, `display: standalone`, `start_url` `/`)
   with icons in `wwwroot/pwa/` made from `homeport-logo.svg` (192 and 512, a 512 maskable one with the logo inside
-  the safe zone, and a 180px `apple-touch-icon`). There is deliberately no service worker: Chromium no longer needs
-  one to install, and HomePort's pages and sessions must never be cached for offline use.
+  the safe zone, and a 180px `apple-touch-icon`), and a service worker that only keeps versioned static files; see
+  [Installable app](#installable-app).
 - The sign-in pages (`/signin` with its two-factor step, `/signin/continue`, `/sso/plex/continue`) use
   `Components/Layout/SignInLayout.razor`: no header or menu, the brand above one card and a small "Light · Dark · Auto"
   row of text buttons under it (the same `homeport_theme` cookie; Auto deletes it), styles in `wwwroot/signin.css` and behavior in `wwwroot/signin.js`. The single sign-on
@@ -1026,6 +1033,58 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
 - Alert text is built from account names (through `AuditRedaction`), addresses, counts and HomePort's own words; never
   an audit detail, password, token or key.
 
+### Announcements
+
+`Announcements/` puts banners at the top of the portal (*Admin > Portal > Announcements*, `/admin/announcements`,
+**Admins only**: an announcement speaks to everyone, the sign-in page included, so Co-Admins can't manage them).
+Tables `Announcements` and `AnnouncementDismissals`.
+
+- An announcement has a title, short text, a severity (`Info`, `Warning`, `Critical`: the `--hp-info`, `--hp-warn` and
+  `--hp-error` status colours), optional start and end (UTC; empty means at once and until deleted), its audience
+  (`GroupIds`, empty for everyone signed in, else the exact groups whose members see it), `Public` and `Dismissible`.
+  `AnnouncementRules` decides who sees what (`ForCallerAsync`, most severe first) and refuses a public announcement
+  that isn't for everyone.
+- `Components/Layout/AnnouncementBanner.razor` draws them (plain HTML, `css/announcements.css`): under the header in
+  `PortalLayout` for the caller (guests get the public ones), above the sign-in card on `/signin` (public only, never
+  closable) and as the admin editor's live preview. The text is markdown-lite (`AnnouncementText`: `**bold**`,
+  `*italic*`, `` `code` ``, `[label](https://…)` or `/path` links, `- ` lists, blank-line paragraphs); everything
+  typed is HTML-encoded, only those tags are ever written, and links are http(s), mailto or a local path.
+- Closing one is a form post to `/announcements/{id}/dismiss` (antiforgery token, signed in) stored per user, so it
+  stays closed on every device. `js/announcements.js` sends it in the background (`X-HomePort-Fetch: 1`, redirects not
+  followed) and only removes the banner on the endpoint's 204, then moves focus to the next banner's close button or
+  the content; anything else brings the close button back. A failed write only counts as closed when the dismissal row
+  is there afterwards (another tab got there first). Without script the post redirects back to the local page it came
+  from. An admin can show an edited announcement again to the people who closed it.
+- Group ids are reused (the next custom group gets the highest free one), so deleting a group calls
+  `AnnouncementRules.ForgetGroupAsync` in the same transaction (the Groups page and `DELETE /api/v2/groups/{id}`): the
+  group leaves every announcement's audience, and an announcement left without groups is deleted, never widened to
+  everyone.
+- Changes are audited as `announcement.create`, `announcement.update` (with the fields that changed) and
+  `announcement.delete`; closing one isn't audited.
+
+### Installable app
+
+HomePort is a small progressive web app, on by default; the "Installable app" card on *Admin > Portal > Menu*
+(shown to Admins only; settings section `pwa`, `enabled`) turns it off.
+
+- **On:** `App.razor` links the manifest and loads `js/pwa.js`, which registers `/sw.js` (scope `/`,
+  `updateViaCache: 'none'`) from the top window only, and only on the origin of `HomePort__PublicUrl` when that is set.
+  **Off:** no manifest link, `js/pwa.js` unregisters the worker and deletes its caches, and `/sw.js` serves
+  `Pwa/service-worker-off.js`, which does the same for a browser that only checks for an update.
+- **The worker** (`Pwa/service-worker.js`, embedded and served by `Pwa/PwaEndpoints.cs` with `Cache-Control: no-cache,
+  no-store`) keeps one cache, `homeport-static-<version>` (a hash of the build and the worker), and drops older ones
+  when it activates. It stores only same-origin `GET`s without a query or `Authorization` header for files whose name
+  carries `MapStaticAssets`' fingerprint (`app.<10 letters and digits>.css`), requested by the top-level portal window
+  (`clients.get(event.clientId)`, `frameType` `top-level`; a same-origin page in a tab's iframe, or a requester it
+  can't identify, goes to the network), fetched again without cookies (`credentials: 'omit'`), keyed by address, and
+  whose answer is a 200 marked `immutable` and not `private`, `no-store`, varying by cookie or setting one; plus the
+  offline page (`wwwroot/pwa/offline.html`, self-contained) at install. It never answers paths under `/api`, `/auth`,
+  `/.homeport`, `/gate`, `/_blazor`, `/_framework`, `/signin`, `/signout` or `/sso` (whole first segments of the
+  decoded, lower-case path, as the server routes them, so `/API/x`, `/%61pi/x` and `/api?x` count), never stores a
+  page, and only steps into top-level page loads (never a tab's iframe) to show the offline page when the network fails. Because it only ever serves files that
+  can't change, it takes over at once (`skipWaiting`, `clients.claim`) without mixing versions.
+- `PwaTests` checks these rules in the served worker; change them together.
+
 ### Integrations
 
 One folder per app in `HomePort.Integrations`, written from that app's public API docs. Register the client from the
@@ -1230,8 +1289,14 @@ How it fits together:
 - **Scrape.** `POST /api/v2/homepage/scrape` (fetch a URL the caller names, a Later route) is a stub: 501 "Scrape is
   disabled" to everyone, body unread, nothing fetched. Fetching arbitrary URLs is a request-forgery risk and the spec
   doesn't narrow it down enough to offer it safely.
-- **Coverage.** Every Organizr homepage route in docs/spec/api/index.md is mapped except `scrape` (above) and
-  `plex/search/{query}` (not built yet).
+- **Coverage.** Every Organizr homepage route in docs/spec/api/index.md is mapped except `scrape` (above).
+  `plex/search/{query}` searches the configured Plex server (`/search?query=`, at most 50 items, shaped like
+  `plex/metadata`'s list). Beyond the Plex item it needs Organizr's media search switch and group (`mediaSearch`,
+  `mediaSearchAuth`, read from the unmapped bag over Organizr's defaults, off and 1, exactly as `/api/v2/launch` reads
+  them for the search box): `409 mediaSearch module is not enabled` when off, `401` below the group (or when the group
+  isn't a number). Then the caller needs at least one Plex block, and nothing comes from libraries excluded from now
+  playing, recently added or search (`homepage.plex` `searchExclude`). A query is 1 to 100 characters without control
+  characters, sent to Plex escaped in the query string and never logged. There's no search box on the card yet.
   `HomepageCompatRouteTests` calls the media server, PVR, download client, request, indexer and Donate routes as a guest,
   a user, an admin and the API key and checks the gate's envelopes (409 off, 401 below the item's group, 422 not set up)
   before anything reaches the app; each widget's own tests cover its answers. Routing ignores a trailing slash, so

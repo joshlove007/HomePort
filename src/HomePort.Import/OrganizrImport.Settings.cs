@@ -161,16 +161,6 @@ public sealed partial class OrganizrImport
             }
         }
 
-        var ldap = sections["ldap"];
-        var hosts = ldap["hosts"]!.AsArray().Select(h => h!.GetValue<string>()).ToList();
-        if (ldap["enabled"]!.GetValue<bool>() && !ldap["useSsl"]!.GetValue<bool>() && !ldap["useStartTls"]!.GetValue<bool>() &&
-            hosts.Any(h => !h.StartsWith("ldaps://", StringComparison.OrdinalIgnoreCase)))
-        {
-            run.Report.Warn("ldap: passwords go to the directory without TLS. Use ldaps:// or StartTLS.");
-        }
-
-        WarnAboutLdapTls(run, ldap);
-
         var signin = sections["signin"];
         if (signin["rememberMeDays"]!.GetValue<int>() > 30)
         {
@@ -220,6 +210,11 @@ public sealed partial class OrganizrImport
         }
 
         WarnAboutLoopbackAddresses(run, name, values, merged);
+        if (name == SettingsMap.LdapSection)
+        {
+            // What the directory will really be reached with, kept TLS options and servers included.
+            WarnAboutLdapTls(run, merged);
+        }
 
         // Only kept servers or base DN make it another directory than Organizr's; kept TLS options don't.
         if (proposed is not null && DirectoryKey(ParseDirectory(proposed)) != DirectoryKey(ParseDirectory(merged)))
@@ -269,7 +264,12 @@ public sealed partial class OrganizrImport
             else if (!string.IsNullOrEmpty(value))
             {
                 run.Report.Mappings.Add(new(rule.Key, $"secret {rule.Name}"));
-                await StoreSecretAsync(run, rule.Name, Reveal(run, rule.Key, value), cancellationToken);
+                var revealed = Reveal(run, rule.Key, value);
+                await StoreSecretAsync(run, rule.Name, revealed, cancellationToken);
+                if (!run.Options.SkipSecrets)
+                {
+                    WarnAboutLoopbackSecret(run, rule, revealed);
+                }
             }
             else
             {

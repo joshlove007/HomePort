@@ -47,6 +47,7 @@ public sealed class GateAccessFixture : IAsyncLifetime
                     BackendUrl = Backend.Url,
                     AllowLocalBackend = true,
                     Mode = GateMode.Lan,
+                    MinGroupId = GroupLevels.User,
                     PathRules =
                     [
                         new GatePathRule { Prefix = "/admin", Access = GatePathAccess.SignIn, MinGroupId = GroupLevels.Admin },

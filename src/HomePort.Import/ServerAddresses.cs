@@ -12,3 +12,10 @@ public delegate IReadOnlyList<ServerAddress> ServerAddresses(string section, Jso
 
 /// <summary>One address as typed (a list entry on its own) and the settings property it's in.</summary>
 public sealed record ServerAddress(string Property, string Address);
+
+/// <summary>
+/// The addresses HomePort's server calls that a secret holds (the iCal feeds in <c>homepage.calendar.ical</c>), as
+/// <paramref name="value"/> (the imported secret) leaves them: only the entries the client uses. Empty for a secret
+/// that holds no address. The import only reads their hosts and never prints anything else of them.
+/// </summary>
+public delegate IReadOnlyList<string> SecretAddresses(string secretName, string value);

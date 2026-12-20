@@ -1,0 +1,49 @@
+/* Admin > Portal > Announcements (Components/Admin/AnnouncementsPage.razor). The banners themselves are announcements.css. */
+.hp-announcement-times {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.hp-announcement-hint {
+  margin-top: -12px;
+  padding-left: 60px;
+}
+
+.hp-announcement-preview .hp-announcements {
+  max-height: none;
+  padding: 0;
+}
+
+.hp-announcement-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hp-announcement-name {
+  font-weight: 600;
+}
+
+/* The severity as a dot beside the title; the word follows it, so colour is never the only sign. */
+.hp-announcement-dot {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--hp-info);
+}
+
+.hp-announcement-dot[data-severity="warning"] {
+  background: var(--hp-warn);
+}
+
+.hp-announcement-dot[data-severity="critical"] {
+  background: var(--hp-error);
+}
+
+.hp-announcement-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}

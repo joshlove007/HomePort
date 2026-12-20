@@ -53,6 +53,10 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<ApiToken> ApiTokens => Set<ApiToken>();
 
+    public DbSet<Announcement> Announcements => Set<Announcement>();
+
+    public DbSet<AnnouncementDismissal> AnnouncementDismissals => Set<AnnouncementDismissal>();
+
     /// <summary>
     /// Call after changing users or sessions with <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> in a way that can end or
     /// narrow access (revoking sessions, for example), so caches of access decisions drop what they read. Tracked changes
@@ -185,6 +189,20 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         {
             token.HasIndex(t => t.TokenHash).IsUnique();
             token.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Announcement>(announcement =>
+        {
+            announcement.Property(a => a.Severity).HasConversion<string>().HasMaxLength(10);
+            announcement.HasIndex(a => a.Ends);
+        });
+
+        modelBuilder.Entity<AnnouncementDismissal>(dismissal =>
+        {
+            dismissal.HasKey(d => new { d.AnnouncementId, d.UserId });
+            dismissal.HasIndex(d => d.UserId);
+            dismissal.HasOne<Announcement>().WithMany().HasForeignKey(d => d.AnnouncementId).OnDelete(DeleteBehavior.Cascade);
+            dismissal.HasOne<User>().WithMany().HasForeignKey(d => d.UserId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 

@@ -35,8 +35,21 @@ internal static class SsoCookies
         return now + FallbackLifetime;
     }
 
-    public static async Task SetAsync(HttpContext http, string name, string value, bool scriptReadable, CancellationToken cancellationToken) =>
-        CompatCookies.Append(http, name, value, await ExpiresAsync(http, cancellationToken), scriptReadable);
+    public static Task SetAsync(HttpContext http, string name, string value, bool scriptReadable, CancellationToken cancellationToken) =>
+        SetAsync(http, name, value, scriptReadable, null, cancellationToken);
+
+    /// <summary>As <see cref="SetAsync(HttpContext, string, string, bool, CancellationToken)"/>, but never longer than <paramref name="maxLifetime"/> from now.</summary>
+    public static async Task SetAsync(HttpContext http, string name, string value, bool scriptReadable, TimeSpan? maxLifetime, CancellationToken cancellationToken)
+    {
+        var expires = await ExpiresAsync(http, cancellationToken);
+        if (maxLifetime is { } limit)
+        {
+            var cap = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow() + limit;
+            expires = cap < expires ? cap : expires;
+        }
+
+        CompatCookies.Append(http, name, value, expires, scriptReadable);
+    }
 
     public static void Delete(HttpContext http, string name) => CompatCookies.Delete(http, name);
 

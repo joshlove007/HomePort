@@ -1,0 +1,109 @@
+@using HomePort.Web.Announcements
+@inject TimeProvider Time
+
+@* Announcements (Admin > Portal > Announcements) as banners under the portal header, above the sign-in card (public
+   ones only), and as the admin editor's preview. Plain HTML: the close button is a form post, which
+   js/announcements.js sends in the background. The text comes from AnnouncementText, which encodes everything typed. *@
+@if (_items.Count > 0)
+{
+    <link rel="stylesheet" href="@Assets["css/announcements.css"]" />
+    <section class="@($"hp-announcements{(SignInPage ? " hp-announcements-signin" : null)}")" aria-label="Announcements">
+        @foreach (var item in _items)
+        {
+            <div class="hp-announcement" data-severity="@Css(item.Severity)" data-hp-announcement>
+                <span class="hp-announcement-icon" aria-hidden="true">@HomePortHeader.Svg(Icon(item.Severity))</span>
+                <div class="hp-announcement-body">
+                    <p class="hp-announcement-title"><span class="hp-visually-hidden">@Word(item.Severity): </span>@item.Title</p>
+                    @if (!string.IsNullOrWhiteSpace(item.Text))
+                    {
+                        <div class="hp-announcement-text">@((MarkupString)AnnouncementText.ToHtml(item.Text))</div>
+                    }
+                </div>
+                @if (Preview && item.Dismissible)
+                {
+                    <button type="button" class="hp-announcement-close" aria-label="@($"Dismiss {item.Title}")" title="Dismiss" disabled>
+                        @HomePortHeader.Svg(Icons.Material.Filled.Close)
+                    </button>
+                }
+                else if (_canDismiss && item.Dismissible)
+                {
+                    <form method="post" action="@AnnouncementEndpoints.DismissPath(item.Id)" class="hp-announcement-dismiss" data-hp-dismiss>
+                        <AntiforgeryToken />
+                        <input type="hidden" name="@AnnouncementEndpoints.ReturnField" value="@_return" />
+                        <button type="submit" class="hp-announcement-close" aria-label="@($"Dismiss {item.Title}")" title="Dismiss">
+                            @HomePortHeader.Svg(Icons.Material.Filled.Close)
+                        </button>
+                    </form>
+                }
+            </div>
+        }
+    </section>
+    @if (!Preview && _canDismiss)
+    {
+        <script src="@Assets["js/announcements.js"]" defer></script>
+    }
+}
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    /// <summary>Shows these instead of reading the caller's (the admin editor's preview); nothing can be closed.</summary>
+    [Parameter]
+    public IReadOnlyList<Announcement>? Items { get; set; }
+
+    /// <summary>Only public announcements, above the sign-in card.</summary>
+    [Parameter]
+    public bool SignInPage { get; set; }
+
+    private bool Preview => Items is not null;
+
+    private IReadOnlyList<Announcement> _items = [];
+    private bool _canDismiss;
+    private string _return = "/";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Items is not null)
+        {
+            _items = Items;
+            return;
+        }
+
+        // While showing an error page, don't touch the database again: it may be what failed.
+        if (HttpContext is null || HttpContext.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is not null)
+        {
+            return;
+        }
+
+        var db = HttpContext.RequestServices.GetRequiredService<HomePortDb>();
+        var now = Time.GetUtcNow().UtcDateTime;
+        var caller = CurrentUser.From(HttpContext);
+        _items = SignInPage
+            ? await AnnouncementRules.PublicAsync(db, now, HttpContext.RequestAborted)
+            : await AnnouncementRules.ForCallerAsync(db, caller, now, HttpContext.RequestAborted);
+        _canDismiss = !SignInPage && caller.IsSignedIn;
+        _return = HttpContext.Request.Path + HttpContext.Request.QueryString;
+    }
+
+    internal static string Css(AnnouncementSeverity severity) => severity switch
+    {
+        AnnouncementSeverity.Critical => "critical",
+        AnnouncementSeverity.Warning => "warning",
+        _ => "info",
+    };
+
+    internal static string Word(AnnouncementSeverity severity) => severity switch
+    {
+        AnnouncementSeverity.Critical => "Critical",
+        AnnouncementSeverity.Warning => "Warning",
+        _ => "Info",
+    };
+
+    private static string Icon(AnnouncementSeverity severity) => severity switch
+    {
+        AnnouncementSeverity.Critical => Icons.Material.Outlined.Report,
+        AnnouncementSeverity.Warning => Icons.Material.Outlined.WarningAmber,
+        _ => Icons.Material.Outlined.Info,
+    };
+}

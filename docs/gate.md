@@ -30,7 +30,7 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 | Backend URL | Where the app really runs, `http://192.168.1.10:8989`. Loopback, link-local and `localhost` backends need **Allow a local backend**. |
 | Accept any certificate | For an https backend with a self-signed certificate (a NAS). |
 | Mode | `gate`, `lan`, `lan-only` or `paths`, below. |
-| Highest group allowed | 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, custom groups, 998 anyone signed in. |
+| Highest group allowed | 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, custom groups, 998 anyone signed in. A new app starts at 0 (Admins only), the safest choice; the form says who the chosen group lets in where it applies (not LAN clients the mode lets through, open or public paths, or path rules with a group of their own), so pick the group the app is meant for. Imported apps take the group their file gives. |
 | Also allow users / groups | People or groups let in even though their group is above the threshold, picked from the existing users and groups (stored by id, so a rename changes nothing). |
 | LAN networks | For `lan` and `lan-only` modes and LAN-only path rules; empty uses the gate's own LAN list (Admin > Gate). |
 | Paths that need sign-in | For `paths` mode, such as `/admin`. |
@@ -160,7 +160,9 @@ sign-out or revocation) deletes it too. Saving the Jellyfin settings, on the adm
 `jellyfin_credentials` to its app and deletes a host-only copy the browser sends (one an earlier hand-off left before
 Jellyfin's address moved, possibly another person's); a parent-domain copy, for a Jellyfin the gate doesn't serve,
 stays. Scripts on Jellyfin's own host can still read the token, as they can read
-the one Jellyfin keeps in its own storage. A Jellyfin the gate doesn't serve gets the parent-domain cookie as before.
+the one Jellyfin keeps in its own storage. A Jellyfin the gate doesn't serve gets the parent-domain cookie as before
+(for at most the *Shared cookie lifetime* set on its card, see
+[forward-auth.md](forward-auth.md#jellyfins-cookie-without-the-built-in-gate)).
 
 On the way back, HomePort drops every `Set-Cookie` the app sends for one of HomePort's own credentials: the session
 cookie and its `C1`, `C2`, ... chunks, the gate's handshake and host cookies, Jellyfin's hand-off, the antiforgery cookie and

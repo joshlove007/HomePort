@@ -30,7 +30,7 @@ public sealed class GateStandaloneTests
         factory.UseKestrel(0);
         factory.StartServer();
         var user = await factory.AddUserAsync("ws-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
-        await GateOnAsync(factory, new GatedApp { Host = "ws.example.com", BackendUrl = backend.Url, AllowLocalBackend = true });
+        await GateOnAsync(factory, new GatedApp { Host = "ws.example.com", BackendUrl = backend.Url, AllowLocalBackend = true, MinGroupId = GroupLevels.User });
         var address = new Uri(factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
         using var http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { BaseAddress = address };
         using var signIn = await http.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
@@ -65,7 +65,7 @@ public sealed class GateStandaloneTests
         factory.UseKestrel(0);
         factory.StartServer();
         var user = await factory.AddUserAsync("up-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
-        await GateOnAsync(factory, new GatedApp { Host = "upload.example.com", BackendUrl = backend.Url, AllowLocalBackend = true });
+        await GateOnAsync(factory, new GatedApp { Host = "upload.example.com", BackendUrl = backend.Url, AllowLocalBackend = true, MinGroupId = GroupLevels.User });
         var address = new Uri(factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
         using var http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { BaseAddress = address, Timeout = TimeSpan.FromMinutes(2) };
         using var signIn = await http.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
@@ -122,6 +122,48 @@ public sealed class GateStandaloneTests
         Assert.Equal("Healthy", await noUrl.Content.ReadAsStringAsync(Cancel));
         Assert.False(withUrl.Services.GetRequiredService<GateConfig>().Enabled);
         Assert.False(withoutUrl.Services.GetRequiredService<GateConfig>().Enabled);
+    }
+
+    [Fact]
+    public async Task A_new_app_lets_only_admins_in_until_someone_chooses_a_group()
+    {
+        await using var backend = await GateBackend.StartAsync();
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        var admin = await factory.AddUserAsync("new-app-admin", GroupLevels.Admin);
+        var user = await factory.AddUserAsync("new-app-user", GroupLevels.User);
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
+        var options = factory.Services.GetRequiredService<HomePortOptions>();
+        var form = new GateAppForm { Host = "new.example.com", BackendUrl = backend.Url, AllowLocalBackend = true };
+
+        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form)));
+        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, true, null)));
+        await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
+
+        Assert.Equal(GroupLevels.Admin, (await QueryAsync(factory, db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Host == "new.example.com", Cancel))).MinGroupId);
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(user));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(admin));
+
+        async Task<HttpStatusCode> StatusAsync(User who)
+        {
+            using var client = await factory.SignedInClientAsync(who);
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/", UriKind.Relative));
+            request.Headers.Host = "new.example.com";
+            using var response = await client.SendAsync(request, Cancel);
+            return response.StatusCode;
+        }
+    }
+
+    [Theory]
+    [InlineData(GroupLevels.Admin, "Where the app's group applies, only Admins can open it")]
+    [InlineData(GroupLevels.User, "Where the app's group applies, Admin, Co-Admin, Super User, Power User, User can open it (group 4")]
+    [InlineData(GroupLevels.AnySignedIn, "Where the app's group applies, anyone signed in can open it")]
+    public void The_form_says_who_the_chosen_group_lets_in_and_where_it_applies(int group, string start)
+    {
+        (int, string)[] groups = [(0, "Admin"), (1, "Co-Admin"), (2, "Super User"), (3, "Power User"), (4, "User"), (5, "Family"), (999, "Guest")];
+        var text = GateAdmin.WhoGetsIn(group, groups);
+        Assert.StartsWith(start, text, StringComparison.Ordinal);
+        // The LAN bypass and open or public paths let people in without the group, so the text never claims otherwise.
+        Assert.Contains("doesn't cover LAN clients the mode lets in without signing in, paths left open or marked public or LAN only", text, StringComparison.Ordinal);
     }
 
     [Fact]
