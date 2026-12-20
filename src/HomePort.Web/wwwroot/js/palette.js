@@ -33,6 +33,7 @@
     index,
     name: fold(option.dataset.hpName || ''),
     detail: fold(option.dataset.hpDetail || ''),
+    deeper: option.hasAttribute('data-hp-deeper'),
   }));
 
   // Lower is better; -1 is no match. The start of the name, the start of a word in it, anywhere in it, the category or
@@ -85,7 +86,8 @@
     const query = fold(input.value.trim());
     const matches = entries
       .map(entry => ({ entry, rank: score(entry, query) }))
-      .filter(match => match.rank >= 0)
+      // Admin sub-pages (a plugin's settings, a widget's) wait for a query, so the empty list is the menu.
+      .filter(match => match.rank >= 0 && (query || !match.entry.deeper))
       .sort((a, b) => a.rank - b.rank || a.entry.index - b.entry.index);
     const list = options[0]?.closest('[role="listbox"]');
     entries.forEach(entry => {
