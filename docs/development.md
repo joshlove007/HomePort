@@ -216,6 +216,40 @@ attributes* (`Components/Admin/UserAttributesPage.razor`).
   invariant lower case), in code rather than in SQLite, whose NOCASE only folds ASCII. An account single sign-on creates only gets an email the provider vouches for
   (`OidcIdentity.TrustedEmail`) and no other account has; otherwise it starts without one.
 
+### Directory groups
+
+Directory accounts can get their HomePort group from their directory groups (`Auth/DirectoryGroups/`, the `groups`
+property of the `ldap` section, page `Components/Admin/DirectoryGroupsPage.razor`; reference in
+[import.md](import.md#directory-group-mapping-groups)). It's built like the single sign-on group mappings and reuses
+their editor (`GroupMappingEditor`, with its own labels and "everyone else" text).
+
+- `LdapGateway` reads the groups when the lookup asks (`LdapLookup.Groups`) through `LdapGroupReader`, which only sees
+  searches through a delegate (`LdapSearch` in, `LdapSearchResult` out), so `LdapGroupReaderTests` drive it without a
+  directory: `memberOf`, the groups listing the person (Active Directory's in-chain rule when nested groups are on), the
+  AD primary group, names for `memberOf` groups the search missed. `LdapPerson.Groups` is null whenever the list could
+  be incomplete. Sign-in tests set `LdapPerson.Groups` on `FakeLdapGateway.People` (null: unreadable) and
+  `FakeLdapGateway.NestedGroups` for groups only the in-chain rule finds.
+- `DirectoryGroupMapper.Decide` is pure (match, most privileged wins, earlier on a tie; an incomplete list is
+  `Unreadable`). `DirectoryGroupSync.ApplyAsync` changes an account in one serialized write: only directory accounts
+  (`Manages`) that still have exactly the directory link (`IdentityLink`) the lookup was for and, at sign-in, the security
+  stamp the password was checked under; never the last active Admin; audited through `AdminAudit.MappedGroup` (`group 4 to 0, from directory group mapping`)
+  and no acting user, which `AuditAlerts` reads like any other group change. A move up to Co-Admin or Admin also clears
+  the local password copy, rotates the security stamp and ends earlier sessions (`DirectoryGroupChange.PasswordCleared`;
+  sign-in syncs the new stamp so its own session starts), Co-Admin to Admin too when a password is there; a promotion
+  by hand of a directory account does the same, sessions included, through
+  `DirectoryGroupSync.ForgetPasswordCopyOnPromotionAsync` (`UserForm`, the users API; inside their write transaction).
+  `DirectoryAttributeRefresh.LookupName` looks own-name links up by the whole user name, never the truncated subject. Accounts are compared with their link in its truncated form (`PasswordSignIn.IsOwnDirectoryName`).
+  Password sign-in applies it after the account checks, without
+  saving a local copy when the mapping gives Co-Admin or higher, and refuses before them when the mapping says so
+  (`DirectoryGroupSync.RefuseAsync`: local copy and sessions go only when the link and the pre-bind stamp and hash check
+  out, `DirectoryRefusal`). While "refuse when nothing matches" is on, directory
+  accounts only use the local fallback when the bind was `Unreachable` (`LdapDirectory.SignInAsync` returns the bind
+  status). `DirectoryAttributeRefresh` applies the mapping too.
+- "Test as user" is `DirectoryGroupPreview.RunAsync`, shared by the page and `POST /api/directory-groups/preview`; it
+  applies the same exemptions as sign-in before it says anything.
+- Saving asks for a confirmation whenever who becomes a Co-Admin or Admin may change (`DirectoryGroupsAdmin.NeedsConfirmation`,
+  checked again on the server; the dialog names everyone through `PrivilegedPopulations`).
+
 ### Sign-in hooks
 
 Sign-in methods and the things that happen around a sign-in (OIDC buttons, SSO cookies for Jellyfin/Seerr/Plex,

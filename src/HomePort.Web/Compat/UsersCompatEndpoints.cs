@@ -194,6 +194,11 @@ internal static class UsersCompatEndpoints
             if (groupId != user.GroupId)
             {
                 changed.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"group {user.GroupId} to {groupId}"));
+                if (await Auth.DirectoryGroups.DirectoryGroupSync.ForgetPasswordCopyOnPromotionAsync(db, user, user.GroupId, groupId, cancellationToken))
+                {
+                    changed.Add(Auth.DirectoryGroups.DirectoryGroupSync.PasswordCleared);
+                }
+
                 user.GroupId = groupId;
             }
         }

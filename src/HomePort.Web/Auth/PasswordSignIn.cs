@@ -1,4 +1,6 @@
 using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth.DirectoryGroups;
 using HomePort.Web.Users.Identity;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
@@ -115,11 +117,13 @@ internal sealed partial class PasswordSignIn(
         // One snapshot of the directory settings for the whole sign-in: the bind, the issuer of any link and the account
         // checks all refer to the same directory, even if an admin changes the settings meanwhile.
         var directory = await settingsStore.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
-        if (directory.UsedForSignIn && await ldap.SignInAsync(directory, loginName, password, cancellationToken) is { } person)
+        var directorySignIn = directory.UsedForSignIn ? await ldap.SignInAsync(directory, loginName, password, cancellationToken) : null;
+        if (directorySignIn?.Person is { } person)
         {
             DirectoryPhoto.Remember(http, person);
             var issuer = DirectoryIssuer(directory);
             var subject = DirectorySubject(loginName);
+            var groups = directory.Groups.InUse ? DirectoryGroupMapper.Decide(directory.Groups, person.Groups) : null;
             // Two first sign-ins can race to create the account or the link; the loser reloads and checks the winner's.
             for (var attempt = 0; attempt < 2; attempt++)
             {
@@ -136,8 +140,16 @@ internal sealed partial class PasswordSignIn(
                 {
                     if (local is null && linkedTo is null)
                     {
+                        // A new account needs a group the mapping vouches for when "no match" means "no sign-in".
+                        if (groups is { Outcome: DirectoryGroupOutcome.Deny } || (groups is { Outcome: DirectoryGroupOutcome.Unreadable } && directory.Groups.DenyWhenNoMatch))
+                        {
+                            return await DenyByGroupsAsync(null, groups.Outcome, cleared: false, cancellationToken);
+                        }
+
+                        var group = groups is null ? null : await DirectoryGroupSync.TargetAsync(db, directory.Groups, groups, cancellationToken);
                         var values = IdentityValues.FromDirectory(person, directory.Attributes, directory.AttributeDefaults);
-                        var (created, outcome) = await CreateDirectoryUserAsync(name, password, issuer, subject, values?.Email is { } mapped ? mapped.Value : person.Email, cancellationToken);
+                        var (created, outcome) = await CreateDirectoryUserAsync(
+                            name, password, issuer, subject, values?.Email is { } mapped ? mapped.Value : person.Email, group, cancellationToken);
                         if (created is not null)
                         {
                             await SyncDirectoryAttributesAsync(created, issuer, subject, values, cancellationToken);
@@ -164,13 +176,31 @@ internal sealed partial class PasswordSignIn(
 
                     // Compared against what was read before the bind, unless this account only appeared since (a race).
                     var readBeforeBind = local.Id == loadedId;
+                    var managed = groups is not null && DirectoryGroupSync.Manages(local, subject);
+                    if (managed && groups!.Outcome == DirectoryGroupOutcome.Deny &&
+                        await DirectoryGroupSync.RefuseAsync(
+                            db, local.Id, new IdentityLink(LdapMethod, issuer, subject), readBeforeBind ? loadedStamp : null, readBeforeBind ? loadedHash : null,
+                            time.GetUtcNow().UtcDateTime, logger, cancellationToken) is var refusal && refusal != DirectoryRefusal.LastAdminKept)
+                    {
+                        return await DenyByGroupsAsync(local, groups.Outcome, cleared: refusal == DirectoryRefusal.Refused, cancellationToken);
+                    }
+
+                    // No local copy of the password for someone the mapping makes an Admin or Co-Admin (§9 item 11).
+                    var mappedGroup = managed ? await DirectoryGroupSync.TargetAsync(db, directory.Groups, groups!, cancellationToken) : null;
                     var result = await UseExistingAccountAsync(
-                        local, password, issuer, subject, readBeforeBind ? loadedHash : null, readBeforeBind ? loadedStamp : null, cancellationToken);
+                        local, password, issuer, subject, readBeforeBind ? loadedHash : null, readBeforeBind ? loadedStamp : null,
+                        keepLocalCopy: mappedGroup is not { } mappedTo || mappedTo > GroupLevels.CoAdmin, cancellationToken);
                     switch (result)
                     {
                         case DirectoryOutcome.Accepted:
                             await SyncDirectoryAttributesAsync(
                                 local, issuer, subject, IdentityValues.FromDirectory(person, directory.Attributes, directory.AttributeDefaults), cancellationToken);
+                            if (groups is not null)
+                            {
+                                // Under the stamp this sign-in checked the password with: a reset committed meanwhile wins.
+                                await SyncDirectoryGroupsAsync(local, new IdentityLink(LdapMethod, issuer, subject), local.SecurityStamp, directory.Groups, groups, cancellationToken);
+                            }
+
                             return await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LdapMethod), cancellationToken);
                         case DirectoryOutcome.Blocked:
                             return await FailAsync(ip, account, local, settings, cancellationToken);
@@ -205,6 +235,15 @@ internal sealed partial class PasswordSignIn(
         {
             LocalPasswords.SpendTimeAsIfVerifying(password);
             return await FailAsync(ip, account, null, settings, cancellationToken);
+        }
+
+        // While "no match means no sign-in" is on, the directory decides for its accounts: the local copy of their password
+        // only stands in when the directory couldn't be reached (an old password the directory now refuses must not work).
+        if (directorySignIn is { Status: not LdapBindStatus.Unreachable } && directory.Groups is { InUse: true, DenyWhenNoMatch: true } &&
+            local.AuthSource == LdapMethod && !await DirectoryGroupSync.IsLastActiveAdminAsync(db, local, cancellationToken))
+        {
+            LocalPasswords.SpendTimeAsIfVerifying(password);
+            return await FailAsync(ip, account, local, settings, cancellationToken);
         }
 
         if (!LocalPasswords.Verify(local, password, out var needsRehash) || local.Disabled || local.Locked)
@@ -379,6 +418,51 @@ internal sealed partial class PasswordSignIn(
     }
 
     /// <summary>
+    /// Gives a directory account the group the directory group mapping says (<see cref="DirectoryGroupSync"/>), in a scope
+    /// of its own like the attribute sync, so a failed write never touches this sign-in's changes. A failure is logged and
+    /// the account keeps its group.
+    /// </summary>
+    private async Task SyncDirectoryGroupsAsync(
+        User user, IdentityLink link, string expectedStamp, DirectoryGroupSettings settings, DirectoryGroupDecision decision, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var own = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            if (await DirectoryGroupSync.ApplyAsync(own, settings, user.Id, link, expectedStamp, decision, time.GetUtcNow().UtcDateTime, logger, cancellationToken) is { } change)
+            {
+                SyncTracked(user, nameof(User.GroupId), change.To);
+                if (change.PasswordCleared)
+                {
+                    // Every earlier session ended; this sign-in's starts under the new stamp.
+                    SyncTracked<string?>(user, nameof(User.PasswordHash), null);
+                    SyncTracked(user, nameof(User.SecurityStamp), change.Stamp);
+                }
+            }
+        }
+        catch (Exception exception) when (exception is DbUpdateException or System.Data.Common.DbException)
+        {
+            LogGroupSyncFailed(logger, exception, user.Id);
+        }
+    }
+
+    /// <summary>
+    /// Refuses a directory sign-in the group mapping doesn't allow. The password was right, so it doesn't count towards the
+    /// lockout, and it's final: with "both", the local copy of the directory password mustn't get them in instead (an
+    /// existing account's copy and sessions are already gone, <see cref="DirectoryGroupSync.RefuseAsync"/>).
+    /// </summary>
+    private async Task<PasswordCheck> DenyByGroupsAsync(User? user, DirectoryGroupOutcome outcome, bool cleared, CancellationToken cancellationToken)
+    {
+        LogDeniedByGroups(logger, user?.Id);
+        Audit(user, "signin.directory-denied", outcome == DirectoryGroupOutcome.Unreadable
+            ? "the directory groups of a new account couldn't be read, and sign-in needs a group mapping to match"
+            : !cleared ? "no directory group mapping matches, and sign-in needs one to"
+            : "no directory group mapping matches, and sign-in needs one to; local password copy removed and sessions ended");
+        await db.SaveChangesAsync(cancellationToken);
+        return PasswordCheck.Failed;
+    }
+
+    /// <summary>
     /// Identifies the configured directory (its servers and base DN), so a directory link only counts for the directory
     /// that made it. Pointing the settings at another server gives a different issuer.
     /// </summary>
@@ -394,6 +478,14 @@ internal sealed partial class PasswordSignIn(
     /// </summary>
     private static bool IsPrimaryDirectoryLink(User user, bool byUsername, int? linkedTo) =>
         user.AuthSource == LdapMethod && byUsername && linkedTo == user.Id;
+
+    /// <summary>
+    /// Whether <paramref name="subject"/> (a directory link's) is the account's own user name: compared in the link's form,
+    /// normalized and cut to the column's length (<see cref="DirectorySubject"/>), so a name longer than a link holds
+    /// still matches its own link.
+    /// </summary>
+    internal static bool IsOwnDirectoryName(string username, string subject) =>
+        SameUsername(DirectorySubject(NormalizeUsername(username)), subject);
 
     /// <summary>User names compare like the database does (SQLite NOCASE): case-insensitive for ASCII letters only.</summary>
     internal static bool SameUsername(string username, string name)
@@ -431,7 +523,7 @@ internal sealed partial class PasswordSignIn(
     /// (<paramref name="loadedHash"/>/<paramref name="loadedStamp"/>, when it was).
     /// </summary>
     private async Task<DirectoryOutcome> UseExistingAccountAsync(
-        User local, string password, string issuer, string subject, string? loadedHash, string? loadedStamp, CancellationToken cancellationToken)
+        User local, string password, string issuer, string subject, string? loadedHash, string? loadedStamp, bool keepLocalCopy, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         await db.Entry(local).ReloadAsync(cancellationToken);
@@ -444,7 +536,7 @@ internal sealed partial class PasswordSignIn(
         // it (as a user name or email); admin accounts additionally need it as their primary link. A self-registered
         // account is only reached through a link an admin made: anyone could have registered a directory name or email first.
         var linkedTo = await LinkedUserAsync(issuer, subject, cancellationToken);
-        var byUsername = SameUsername(local.Username, subject);
+        var byUsername = IsOwnDirectoryName(local.Username, subject);
         if ((linkedTo is not null && linkedTo != local.Id) ||
             (local.GroupId <= GroupLevels.CoAdmin && !IsPrimaryDirectoryLink(local, byUsername, linkedTo)) ||
             (local.AuthSource == SelfService.Registration.AuthSource && linkedTo != local.Id))
@@ -482,7 +574,7 @@ internal sealed partial class PasswordSignIn(
         // Likewise only the account's own name refreshes its local password: someone else's directory password must not
         // become a way into this account once the directory is bypassed. Admin and Co-Admin hashes are never written
         // from a directory sign-in (docs/spec/auth-and-sso.md §9 item 11).
-        if (byUsername && local.GroupId > GroupLevels.CoAdmin)
+        if (keepLocalCopy && byUsername && local.GroupId > GroupLevels.CoAdmin)
         {
             var same = LocalPasswords.Verify(local, password, out var needsRehash);
             if ((!same || needsRehash) && !await WriteHashAsync(local, LocalPasswords.Hash(local, password), rotateStamp: !same, cancellationToken))
@@ -549,7 +641,8 @@ internal sealed partial class PasswordSignIn(
     /// <see cref="CreateOutcome.Collision"/> when the name or the directory's email already belongs to another account
     /// as its user name or email, which is refused rather than creating a look-alike.
     /// </summary>
-    private async Task<(User? User, CreateOutcome Outcome)> CreateDirectoryUserAsync(string name, string password, string issuer, string subject, string? directoryEmail, CancellationToken cancellationToken)
+    private async Task<(User? User, CreateOutcome Outcome)> CreateDirectoryUserAsync(
+        string name, string password, string issuer, string subject, string? directoryEmail, int? mappedGroup, CancellationToken cancellationToken)
     {
         var email = string.IsNullOrWhiteSpace(directoryEmail) || User.IsReservedEmail(directoryEmail) ? null : directoryEmail.Trim();
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
@@ -569,7 +662,7 @@ internal sealed partial class PasswordSignIn(
             return (null, CreateOutcome.Collision);
         }
 
-        var defaultGroup = await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
+        var defaultGroup = mappedGroup ?? await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
         var user = new User
         {
             Username = name,
@@ -584,8 +677,9 @@ internal sealed partial class PasswordSignIn(
         db.Users.Add(user);
         db.ExternalLogins.Add(NewLink(user, issuer, subject));
         await db.SaveChangesAsync(cancellationToken);
-        // Names the account and its group, so the security alerts follow it like any new account.
-        db.AuditLog.Add(Admin.AdminAudit.CreatedAtSignIn(user, "from the LDAP directory", time.GetUtcNow().UtcDateTime));
+        // Names the account and the group it starts in (a group mapping may make it an Admin), so the security alerts
+        // and the overview follow it like any new account.
+        db.AuditLog.Add(AdminAudit.CreatedAtSignIn(user, "from the LDAP directory", time.GetUtcNow().UtcDateTime));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         LogCreatedFromDirectory(logger, user.Id);
@@ -659,4 +753,10 @@ internal sealed partial class PasswordSignIn(
 
     [LoggerMessage(EventId = 406, Level = LogLevel.Warning, Message = "User {UserId}'s security stamp changed during sign-in (password reset, sign out everywhere, block or 2FA change); the new session was revoked")]
     private static partial void LogStampChangedDuringSignIn(ILogger logger, int userId);
+
+    [LoggerMessage(EventId = 773, Level = LogLevel.Warning, Message = "Couldn't apply the directory group mapping to user {UserId}; they keep their group")]
+    private static partial void LogGroupSyncFailed(ILogger logger, Exception exception, int userId);
+
+    [LoggerMessage(EventId = 774, Level = LogLevel.Information, Message = "Directory sign-in refused for user {UserId}: no directory group mapping matches")]
+    private static partial void LogDeniedByGroups(ILogger logger, int? userId);
 }

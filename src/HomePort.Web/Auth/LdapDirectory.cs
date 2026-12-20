@@ -10,33 +10,36 @@ namespace HomePort.Web.Auth;
 internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore secrets, ILogger<LdapDirectory> logger)
 {
     /// <summary>
-    /// The person's directory details (photo included, read as the person themselves) when the directory described by <paramref name="ldap"/> accepts the password,
-    /// otherwise null. The caller passes the settings it read, so the bind and whatever the caller does with the result
-    /// (links, account checks) refer to the same directory even if the settings change meanwhile.
+    /// The person's directory details (photo included, read as the person themselves) when the directory described by
+    /// <paramref name="ldap"/> accepts the password, otherwise no person, with how the directory answered
+    /// (<see cref="LdapBindStatus.Failed"/> when it wasn't asked). The caller passes the settings it read, so the bind and
+    /// whatever the caller does with the result (links, account checks) refer to the same directory even if the settings
+    /// change meanwhile.
     /// </summary>
-    public async Task<LdapPerson?> SignInAsync(LdapSettings ldap, string username, string password, CancellationToken cancellationToken)
+    public async Task<LdapSignIn> SignInAsync(LdapSettings ldap, string username, string password, CancellationToken cancellationToken)
     {
         // An empty password is an "unauthenticated bind", which many servers answer with success.
         if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password) || !ldap.IsConfigured)
         {
-            return null;
+            return new LdapSignIn(null, LdapBindStatus.Failed);
         }
 
         var bindName = ldap.UserPrefix + username + ldap.UserSuffix;
         var lookup = string.IsNullOrWhiteSpace(ldap.BaseDn) && !bindName.Contains('=', StringComparison.Ordinal)
             ? null
-            : new LdapLookup(bindName.Contains('=', StringComparison.Ordinal) ? bindName : null, username, ldap.BaseDn, IncludePhoto: true, ldap.AttributeNames());
+            : new LdapLookup(
+                bindName.Contains('=', StringComparison.Ordinal) ? bindName : null, username, ldap.BaseDn, IncludePhoto: true, ldap.AttributeNames(), ldap.Groups.Query(ldap));
 
         var result = await gateway.BindAsync(ldap, bindName, password, lookup, cancellationToken);
         switch (result.Status)
         {
             case LdapBindStatus.Ok:
-                return result.Person ?? new LdapPerson(null, null, null);
+                return new LdapSignIn(result.Person ?? new LdapPerson(null, null, null), result.Status);
             case LdapBindStatus.InvalidCredentials:
-                return null;
+                return new LdapSignIn(null, result.Status);
             default:
                 LogDirectoryError(logger, result.Status, result.Error);
-                return null;
+                return new LdapSignIn(null, result.Status);
         }
     }
 
@@ -53,9 +56,10 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore sec
 
     /// <summary>
     /// One person's entry read with the bind account, like <see cref="GetPhotoAsync"/>, with the attributes the identity
-    /// mapping names (<see cref="LdapSettings.AttributeNames"/>) and the photo only when <paramref name="includePhoto"/>.
+    /// mapping names (<see cref="LdapSettings.AttributeNames"/>), the photo only when <paramref name="includePhoto"/> and
+    /// their groups only when <paramref name="groups"/> says so.
     /// </summary>
-    public async Task<LdapBindResult> LookUpAsync(LdapSettings ldap, string username, bool includePhoto, CancellationToken cancellationToken)
+    public async Task<LdapBindResult> LookUpAsync(LdapSettings ldap, string username, bool includePhoto, CancellationToken cancellationToken, LdapGroupQuery? groups = null)
     {
         if (!ldap.Enabled || !ldap.IsConfigured || string.IsNullOrWhiteSpace(ldap.BaseDn) || string.IsNullOrWhiteSpace(username))
         {
@@ -63,7 +67,7 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore sec
         }
 
         var bindPassword = await secrets.GetAsync(LdapSettings.BindPasswordSecret, cancellationToken) ?? string.Empty;
-        var lookup = new LdapLookup(null, username, ldap.BaseDn, includePhoto, ldap.AttributeNames());
+        var lookup = new LdapLookup(null, username, ldap.BaseDn, includePhoto, ldap.AttributeNames(), groups);
         var result = await gateway.BindAsync(ldap, ldap.BindUsername.Trim(), bindPassword, lookup, cancellationToken);
         if (result.Status != LdapBindStatus.Ok)
         {
@@ -94,3 +98,6 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore sec
     [LoggerMessage(EventId = 410, Level = LogLevel.Warning, Message = "LDAP backend didn't answer normally ({Status}): {Error}")]
     private static partial void LogDirectoryError(ILogger logger, LdapBindStatus status, string? error);
 }
+
+/// <summary>A directory sign-in: the person when the directory accepted the password, and how it answered.</summary>
+internal sealed record LdapSignIn(LdapPerson? Person, LdapBindStatus Status);

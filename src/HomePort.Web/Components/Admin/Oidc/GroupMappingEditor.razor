@@ -12,7 +12,7 @@
         var problem = GroupMappingRows.Problem(row, Rows);
         var groupProblem = problem is not null && row.GroupId is null && !string.IsNullOrWhiteSpace(row.Source);
         <div class="hp-access-mapping-row">
-            <MudTextField T="string" Value="row.Source" ValueChanged="source => SetSourceAsync(row, source)" Label="Identity provider group" Placeholder="Name or id, for example Family"
+            <MudTextField T="string" Value="row.Source" ValueChanged="source => SetSourceAsync(row, source)" Label="@SourceLabel" Placeholder="@SourcePlaceholder"
                           Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" ReadOnly="ReadOnly" MaxLength="GroupMappingRows.SourceLimit"
                           Error="@(problem is not null && !groupProblem)" ErrorText="@problem" />
             <MudIcon Icon="@Icons.Material.Filled.ArrowForward" Class="hp-access-mapping-arrow" aria-hidden="true" />
@@ -74,11 +74,14 @@
             }
             <li>Everyone else: @Fallback</li>
         </ul>
-        <MudTextField T="string" @bind-Value="_sample" Label="Try someone's groups" Placeholder="Comma-separated, for example Family, Staff"
-                      Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Clearable="true" Class="hp-access-try" />
-        @if (!string.IsNullOrWhiteSpace(_sample))
+        @if (ShowTry)
         {
-            <MudText Typo="Typo.body2" Class="mt-1">@SampleResult</MudText>
+            <MudTextField T="string" @bind-Value="_sample" Label="Try someone's groups" Placeholder="Comma-separated, for example Family, Staff"
+                          Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Clearable="true" Class="hp-access-try" />
+            @if (!string.IsNullOrWhiteSpace(_sample))
+            {
+                <MudText Typo="Typo.body2" Class="mt-1">@SampleResult</MudText>
+            }
         }
     </div>
 </div>
@@ -116,6 +119,21 @@
     [Parameter]
     public string EmptyText { get; set; } = "No mappings yet.";
 
+    /// <summary>The first column's label and placeholder: what kind of group people type.</summary>
+    [Parameter]
+    public string SourceLabel { get; set; } = "Identity provider group";
+
+    [Parameter]
+    public string SourcePlaceholder { get; set; } = "Name or id, for example Family";
+
+    /// <summary>Overrides "Everyone else: ..." when the page's rule for people no mapping matches differs from single sign-on's.</summary>
+    [Parameter]
+    public string? FallbackText { get; set; }
+
+    /// <summary>Show the "Try someone's groups" box (a page with a real lookup instead turns it off).</summary>
+    [Parameter]
+    public bool ShowTry { get; set; } = true;
+
     [Parameter]
     public bool ReadOnly { get; set; }
 
@@ -151,7 +169,7 @@
         }
     }
 
-    private string Fallback => GroupMappingRows.Fallback(DefaultGroupId, Groups);
+    private string Fallback => FallbackText ?? GroupMappingRows.Fallback(DefaultGroupId, Groups);
 
     internal Task AddAsync()
     {
