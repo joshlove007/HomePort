@@ -270,7 +270,7 @@
     }
 
     private static string GroupTip(int id) =>
-        id == GroupLevels.AnySignedIn ? "Group 998: anyone signed in" : $"Group {id.ToString(System.Globalization.CultureInfo.InvariantCulture)} and every group with a lower number";
+        id == GroupLevels.AnySignedIn ? "Group 998: any signed-in user except the Guest group" : $"Group {id.ToString(System.Globalization.CultureInfo.InvariantCulture)} and every group with a lower number";
 
     // The admin status words; null until the first health check (once a minute) has run. Only asked while the gate runs.
     private (AdminStatus Status, string? Detail)? GateStatus(GatedApp app)

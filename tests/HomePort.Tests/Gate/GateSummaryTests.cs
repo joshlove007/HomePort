@@ -71,6 +71,11 @@ public sealed class GateSummaryFixture : IAsyncLifetime
                 {
                     Host = "anyone.example.com", BackendUrl = Backend.Url, AllowLocalBackend = true, MinGroupId = GroupLevels.AnySignedIn,
                     PathRules = [new GatePathRule { Prefix = "/lan", Access = GatePathAccess.LanOnly }, new GatePathRule { Prefix = "/open", Access = GatePathAccess.Public }],
+                },
+                new GatedApp
+                {
+                    Host = "guests.example.com", BackendUrl = Backend.Url, AllowLocalBackend = true, MinGroupId = GroupLevels.AnySignedIn,
+                    AllowedGroupIds = [GroupLevels.Guest],
                 });
             await db.SaveChangesAsync();
         });
@@ -106,6 +111,7 @@ public sealed class GateSummaryTests(GateSummaryFixture fixture) : IClassFixture
     [InlineData("wiki.example.com")]
     [InlineData("strict.example.com")]
     [InlineData("anyone.example.com")]
+    [InlineData("guests.example.com")]
     public async Task Every_part_of_the_summary_matches_what_the_gate_decides(string host)
     {
         var (app, summary) = await SummaryAsync(host);
@@ -145,12 +151,31 @@ public sealed class GateSummaryTests(GateSummaryFixture fixture) : IClassFixture
         "Everywhere: anyone, no sign-in · /edit, /Settings: Admin → Power User, plus the User group, signed in · /settings/help: anyone, no sign-in")]
     [InlineData("strict.example.com", "Everywhere: Admins, plus summary-friend and the User group, signed in")]
     [InlineData("anyone.example.com",
-        "Everywhere: anyone signed in · /lan: on your LAN anyone, no sign-in; elsewhere refused, even signed in · /open: anyone, no sign-in")]
+        "Everywhere: any signed-in user except the Guest group · /lan: on your LAN anyone, no sign-in; elsewhere refused, even signed in · /open: anyone, no sign-in")]
+    [InlineData("guests.example.com", "Everywhere: any signed-in user, the Guest group included")]
     public async Task The_summary_reads_as_one_answer(string host, string text)
     {
         var (_, summary) = await SummaryAsync(host);
 
         Assert.Equal(text, summary.Text);
+    }
+
+    [Theory]
+    [InlineData("anyone.example.com", "except the Guest group", HttpStatusCode.Forbidden)]
+    [InlineData("guests.example.com", "the Guest group included", HttpStatusCode.OK)]
+    public async Task Anyone_signed_in_says_whether_guests_get_in_as_the_gate_decides(string host, string words, HttpStatusCode guest)
+    {
+        var (_, summary) = await SummaryAsync(host);
+        var friend = fixture.Callers.Single(c => c.Name == "friend");
+        var user = fixture.Callers.Single(c => c.Name == "user");
+
+        using var asGuest = await SendAsync(host, "/", friend.Cookie, Outside);
+        using var asUser = await SendAsync(host, "/", user.Cookie, Outside);
+
+        Assert.Equal(GroupLevels.Guest, friend.GroupId);
+        Assert.Contains(words, summary.Lines[0].Text, StringComparison.Ordinal);
+        Assert.Equal(guest, asGuest.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, asUser.StatusCode);
     }
 
     [Fact]

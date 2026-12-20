@@ -444,7 +444,7 @@ internal static class GateImport
         _ => null,
     };
 
-    /// <summary>A new app in words: "LAN skips sign-in · Admin → User, also bob · 2 path rules · http://192.168.0.21/".</summary>
+    /// <summary>A new app in words: "LAN skips sign-in · Admin → User, plus bob · 2 path rules · http://192.168.0.21/".</summary>
     private static string Summary(GatedApp app, GateNames names) =>
         $"{GateSummary.ModeLabel(app.Mode)} · {Who(app, names)}" +
         (app.PathRules.Count > 0 ? " · " + HumanText.Count(app.PathRules.Count, "path rule") : string.Empty) +
@@ -467,9 +467,7 @@ internal static class GateImport
         var other => other,
     }).Distinct(StringComparer.Ordinal));
 
-    private static string Who(GatedApp app, GateNames names) =>
-        GateSummary.Groups(app.MinGroupId, names) +
-        (GateSummary.Also(app.MinGroupId, app.AllowedUserIds, app.AllowedGroupIds, names) is { } also ? $", also {also}" : string.Empty);
+    private static string Who(GatedApp app, GateNames names) => GateSummary.Threshold(app.MinGroupId, app.AllowedUserIds, app.AllowedGroupIds, names);
 
     /// <summary>The mode as the import file writes it.</summary>
     public static string ModeName(GateMode mode) => mode == GateMode.LanOnly ? "lan-only" : mode.ToString().ToLowerInvariant();

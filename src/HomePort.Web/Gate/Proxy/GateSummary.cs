@@ -148,29 +148,44 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
         : names.Groups.FirstOrDefault(group => group.Id == id).Name is { } name ? name
         : string.Create(CultureInfo.InvariantCulture, $"Group {id}");
 
-    /// <summary>"Admins only", "Admin → User", "anyone signed in": who a group threshold lets in.</summary>
+    /// <summary>"Admins only", "Admin → User", "any signed-in user except the Guest group": who a group threshold lets in.</summary>
     public static string Groups(int minGroupId, GateNames names) => minGroupId switch
     {
-        GroupLevels.AnySignedIn => "anyone signed in",
+        GroupLevels.AnySignedIn => $"any signed-in user except the {GroupLabel(GroupLevels.Guest, names)} group",
         GroupLevels.Admin => "Admins only",
         _ => $"{GroupLabel(GroupLevels.Admin, names)} → {GroupLabel(minGroupId, names)}",
     };
 
     /// <summary>
-    /// Who a sign-in lets in: "Admins only, signed in", "Admin → User, plus bob and the Family group, signed in", "anyone
-    /// signed in". Allow-listed groups the threshold already covers aren't named.
+    /// Who a threshold and the allow lists let in: "Admins only", "Admin → User, plus bob and the Family group", "any
+    /// signed-in user except the Guest group" (998 is every group but Guest, 999: GroupLevels.Allows). Allow-listed groups
+    /// the threshold already covers aren't named.
     /// </summary>
-    public static string SignedIn(int minGroupId, IEnumerable<int> users, IEnumerable<int> groups, GateNames names)
+    public static string Threshold(int minGroupId, IEnumerable<int> users, IEnumerable<int> groups, GateNames names)
     {
         if (minGroupId == GroupLevels.AnySignedIn)
         {
-            return "anyone signed in";
+            var groupList = groups.ToList();
+            if (groupList.Contains(GroupLevels.Guest))
+            {
+                return $"any signed-in user, the {GroupLabel(GroupLevels.Guest, names)} group included";
+            }
+
+            var people = Also(minGroupId, users, groupList, names);
+            return people is null ? Groups(minGroupId, names) : $"{Groups(minGroupId, names)}, plus {people}";
         }
 
         var also = Also(minGroupId, users, groups, names);
         var who = minGroupId == GroupLevels.Admin && also is not null ? "Admins" : Groups(minGroupId, names);
-        return also is null ? $"{who}, signed in" : $"{who}, plus {also}, signed in";
+        return also is null ? who : $"{who}, plus {also}";
     }
+
+    /// <summary>
+    /// Who a sign-in lets in: "Admins only, signed in", "Admin → User, plus bob and the Family group, signed in", "any
+    /// signed-in user except the Guest group".
+    /// </summary>
+    public static string SignedIn(int minGroupId, IEnumerable<int> users, IEnumerable<int> groups, GateNames names) =>
+        Threshold(minGroupId, users, groups, names) + (minGroupId == GroupLevels.AnySignedIn ? string.Empty : ", signed in");
 
     /// <summary>"bob, carol and the Family group": the allow lists in words, or null when they add nobody.</summary>
     public static string? Also(int minGroupId, IEnumerable<int> users, IEnumerable<int> groups, GateNames names)

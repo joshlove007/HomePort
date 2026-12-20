@@ -453,7 +453,7 @@ public sealed class GateImportTests
         Assert.DoesNotContain("BackendUrl", preview.Changes[0].Details, StringComparison.Ordinal);
         Assert.Equal("LAN only (no sign-in, refuse others) · Admins only · http://192.168.0.20:8191/", preview.Changes[1].Details);
         // The allow lists are named; Power User needs no mention, since User and every lower number get in anyway.
-        Assert.Equal("LAN skips sign-in · Admin → User, also import-friend · 2 path rules · http://192.168.0.21/", preview.Changes[2].Details);
+        Assert.Equal("LAN skips sign-in · Admin → User, plus import-friend · 2 path rules · http://192.168.0.21/", preview.Changes[2].Details);
         Assert.NotNull(preview.LanChange);
         Assert.Equal(1, await QueryAsync(factory, db => db.GatedApps.CountAsync(Cancel)));
         Assert.Empty((await QueryAsync(factory, db => new SettingsStore(db, TimeProvider.System).GetAsync<GateSettings>(GateSettings.Section, Cancel))).LanNetworks);
