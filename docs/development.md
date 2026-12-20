@@ -638,7 +638,10 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   is under 3:1, so colour can't be the only difference (WCAG 1.4.1). Buttons rendered as links keep their look.
 - **Alerts** (`MudAlert`, text and outlined) write their text and icon half in their status colour and half in the text
   colour (`color-mix`), at least 5:1 on their tint in both themes; MudBlazor's own colours are 2.7:1 to 3.6:1. This
-  uses MudBlazor's palette variables, which follow light/dark in dialogs too.
+  uses MudBlazor's palette variables, which follow light/dark in dialogs too. Text alerts are tinted with the status
+  tokens' `-bg` (MudBlazor's dark tint is a neutral grey) and links in any alert are `--hp-info` (6:1 or more in light,
+  7:1 or more in dark). The status tokens follow the admin's choice into dialogs through `app.css`'s
+  `:root:has(.hp-admin[data-theme=...])` blocks.
 
 ### Tab shell
 
@@ -829,7 +832,8 @@ own `-bg` in its theme, so status *text* can use them directly; a test (`Homepag
   in `--hp-surface`.
 - Red is for blocking errors and destructive actions only; something that will probably fix itself is amber.
 - Change a value in all four theme blocks of `app.css` (`:root`, the dark media query, `[data-theme="light"]`,
-  `[data-theme="dark"]`) and keep the ratios.
+  `[data-theme="dark"]`), and in the two `:root:has(.hp-admin[data-theme=...])` blocks that carry them into admin
+  dialogs, and keep the ratios.
 ### Icon fonts
 
 Organizr data names icons as `<set>::<name>` (docs/spec/api/tabs.md "Icon references"). HomePort bundles these fonts
@@ -1030,7 +1034,19 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   jobs not recorded yet, so a recorded delivery is never sent again. A failure to prepare a delivery (reading the
   settings, secrets or recipients) or to record an outcome keeps the alert pending and tries again a minute later; a
   delivery that went out is then only recorded. "Send test" sends one right away with the saved settings (10 per
-  admin per 10 minutes).
+  admin per 10 minutes); it stays disabled ("Turn it on and save first") until the channel is on and saved.
+- **Status** (`SecurityAlertStatus`): whether the saved settings reach anyone, in words, from the settings and
+  secrets as the sender reads them (`SecurityAlertConfig`: one that can't be decrypted counts as missing), whether email is set up and reaches a chosen admin now (`SecurityAlertChannels.RecipientsAsync`)
+  and each channel's latest alert. A channel is Off, Needs setup (on but missing something), Problem (its latest alert
+  failed; for email, for any admin it went to: its rows grouped by `AlertId`, or by time for rows without one; an email alert
+  the sender still has pending and that hasn't failed for anyone yet leaves the one before it to decide) or OK
+  ("Ready" until something went through it). The page shows it as a strip under its title ("Not delivering: turn on
+  email, a webhook or ntfy" in amber, "Delivering to ntfy · webhook has a problem"), its channels first with their
+  status beside the title and their fields folded while off, then what to alert on. Switching a channel off puts its
+  fields back to the saved values (and says so), and the save keeps a channel that's off as it was saved (secrets, the
+  ntfy server and email's chosen admins included, unfiltered), so nothing folded away is checked or saved. The Overview shows the same line
+  under Health and a "Send security alerts somewhere" step (done once something delivers, or no alert is on), both for
+  Admins only.
 - Alert text is built from account names (through `AuditRedaction`), addresses, counts and HomePort's own words; never
   an audit detail, password, token or key.
 
