@@ -1,12 +1,18 @@
 using System.Net;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
+using HomePort.Web.Gate;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.RenderTree;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using MudBlazor;
 using MudBlazor.Services;
 
 namespace HomePort.Tests;
@@ -139,6 +145,60 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
         Assert.Equal("Submitted", submitted.Signin.Title);
         Assert.True(snapshot.IsDirty(live));
         Assert.Equal("Submitted", snapshot.Restore<SigninForm>().Signin.Title);
+    }
+
+    [Fact]
+    public void A_gate_reload_for_another_change_keeps_settings_typed_but_not_saved()
+    {
+        var card = new GateSettingsEdit();
+        card.Load(new GateSettings { LanNetworks = ["192.168.0.0/24"] }, keepEdits: true);
+        Assert.False(card.IsDirty);
+
+        // LAN networks typed (also while the database is read: Load reads the card when it runs), then "Turn on" saves
+        // the gate on with the saved networks and the page reloads.
+        card.Lan = "192.168.0.0/24\n10.0.0.0/8";
+        card.Load(new GateSettings { ProxyEnabled = true, LanNetworks = ["192.168.0.0/24"] }, keepEdits: true);
+
+        Assert.Equal("192.168.0.0/24\n10.0.0.0/8", card.Lan);
+        // The switch wasn't touched, so it shows what was just saved: on.
+        Assert.True(card.ProxyEnabled);
+        Assert.True(card.SavedProxyEnabled);
+        Assert.True(card.IsDirty);
+
+        // Discard (or Save) replaces what was typed with what is saved.
+        card.Load(new GateSettings { ProxyEnabled = true, LanNetworks = ["172.16.0.0/12"] }, keepEdits: false);
+        Assert.Equal("172.16.0.0/12", card.Lan);
+        Assert.False(card.IsDirty);
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public async Task Leaving_asks_first_while_the_bar_or_another_part_of_the_page_has_unsaved_edits(bool dirty, bool otherUnsaved, bool asks)
+    {
+        var scripts = new RecordingScripts();
+        var dialogs = DispatchProxy.Create<IDialogService, KeepEditingDialogs>();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddMudServices();
+        services.AddSingleton(dialogs);
+        services.AddSingleton<NavigationManager, TestNavigation>();
+        services.AddSingleton<Microsoft.JSInterop.IJSRuntime>(scripts);
+        await using var provider = services.BuildServiceProvider();
+        var navigation = (TestNavigation)provider.GetRequiredService<NavigationManager>();
+        using var renderer = new LiveRenderer(provider);
+
+        await renderer.RenderAsync<UnsavedChangesBar>(new Dictionary<string, object?>
+        {
+            [nameof(UnsavedChangesBar.Dirty)] = dirty,
+            [nameof(UnsavedChangesBar.OtherUnsaved)] = otherUnsaved,
+        });
+        var leaves = await renderer.Dispatcher.InvokeAsync(() => navigation.TryLeaveAsync("http://localhost/admin/users").AsTask());
+
+        // Reload, Back out of the site and closing the tab: the browser's own prompt. Links inside admin: the dialog.
+        Assert.Equal(asks, scripts.Calls.Any(call => call.Contains("enableNavigationPrompt", StringComparison.Ordinal)));
+        Assert.Equal(!asks, leaves);
     }
 
     [Fact]
@@ -300,7 +360,55 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
     private sealed class TestNavigation : NavigationManager
     {
         public TestNavigation() => Initialize("http://localhost/", "http://localhost/admin/portal");
+
+        /// <summary>A link inside the app was followed: true when every navigation lock lets it go ahead.</summary>
+        public ValueTask<bool> TryLeaveAsync(string uri) => NotifyLocationChangingAsync(uri, null, isNavigationIntercepted: true);
+
+        // In a browser this tells the page script to ask before following links; here the handlers are asked directly.
+        protected override void SetNavigationLockState(bool value)
+        {
+        }
     }
+
+#pragma warning disable BL0016 // The fake browser itself, not a call into one.
+    // The browser side of the navigation lock: records what it was asked to do.
+    private sealed class RecordingScripts : Microsoft.JSInterop.IJSRuntime
+    {
+        public List<string> Calls { get; } = [];
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => Record<TValue>(identifier);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => Record<TValue>(identifier);
+
+        private ValueTask<TValue> Record<TValue>(string identifier)
+        {
+            Calls.Add(identifier);
+            return ValueTask.FromResult(default(TValue)!);
+        }
+    }
+#pragma warning restore BL0016
+
+    /// <summary>Dialogs where the person always picks "Keep editing" (the message box's cancel).</summary>
+    public class KeepEditingDialogs : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
+            targetMethod?.Name == nameof(IDialogService.ShowMessageBoxAsync) ? Task.FromResult<bool?>(null) : null;
+    }
+
+#pragma warning disable BL0006 // A renderer of its own, so after-render work (the navigation lock) runs as in a browser.
+    private sealed class LiveRenderer(IServiceProvider services) : Renderer(services, NullLoggerFactory.Instance)
+    {
+        public override Dispatcher Dispatcher { get; } = Dispatcher.CreateDefault();
+
+        public Task RenderAsync<TComponent>(Dictionary<string, object?> parameters)
+            where TComponent : IComponent =>
+            Dispatcher.InvokeAsync(() => RenderRootComponentAsync(AssignRootComponentId(InstantiateComponent(typeof(TComponent))), ParameterView.FromDictionary(parameters)));
+
+        protected override void HandleException(Exception exception) => ExceptionDispatchInfo.Capture(exception).Throw();
+
+        protected override Task UpdateDisplayAsync(in RenderBatch renderBatch) => Task.CompletedTask;
+    }
+#pragma warning restore BL0006
 
     // Rendering to HTML runs no scripts; the navigation lock only asks the browser once it's interactive.
     private sealed class NoScripts : Microsoft.JSInterop.IJSRuntime

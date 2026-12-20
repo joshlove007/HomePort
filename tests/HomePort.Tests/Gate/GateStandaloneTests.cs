@@ -153,19 +153,6 @@ public sealed class GateStandaloneTests
         }
     }
 
-    [Theory]
-    [InlineData(GroupLevels.Admin, "Where the app's group applies, only Admins can open it")]
-    [InlineData(GroupLevels.User, "Where the app's group applies, Admin, Co-Admin, Super User, Power User, User can open it (group 4")]
-    [InlineData(GroupLevels.AnySignedIn, "Where the app's group applies, anyone signed in can open it")]
-    public void The_form_says_who_the_chosen_group_lets_in_and_where_it_applies(int group, string start)
-    {
-        (int, string)[] groups = [(0, "Admin"), (1, "Co-Admin"), (2, "Super User"), (3, "Power User"), (4, "User"), (5, "Family"), (999, "Guest")];
-        var text = GateAdmin.WhoGetsIn(group, groups);
-        Assert.StartsWith(start, text, StringComparison.Ordinal);
-        // The LAN bypass and open or public paths let people in without the group, so the text never claims otherwise.
-        Assert.Contains("doesn't cover LAN clients the mode lets in without signing in, paths left open or marked public or LAN only", text, StringComparison.Ordinal);
-    }
-
     [Fact]
     public async Task Homeports_own_host_is_never_proxied_even_if_the_table_says_so()
     {

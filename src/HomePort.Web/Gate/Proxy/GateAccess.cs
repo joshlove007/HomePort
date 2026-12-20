@@ -20,6 +20,12 @@ internal readonly record struct GateAccess(GateNeed Need, bool LanOnly, int MinG
     /// <summary>Open to everyone, LAN or not: the only answers a shared cache may keep.</summary>
     public bool IsPublic => Need == GateNeed.Open && !LanOnly;
 
+    /// <summary>A client on the LAN (<paramref name="lan"/>) or off it is refused outright: signing in wouldn't help.</summary>
+    public bool Refuses(bool lan) => LanOnly && !lan;
+
+    /// <summary>The client has to be signed in and allowed (<see cref="GateRules.IsAllowed"/>) to pass.</summary>
+    public bool NeedsSignIn(bool lan) => Need == GateNeed.SignIn || (Need == GateNeed.SignInUnlessLan && !lan);
+
     /// <summary>Both at once: the stricter need, LAN-only if either is, the more privileged group.</summary>
     public GateAccess And(GateAccess other)
     {

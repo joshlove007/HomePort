@@ -130,7 +130,7 @@ internal static partial class GateMiddleware
         var lan = (access.LanOnly || access.Need == GateNeed.SignInUnlessLan) && GateRules.IsLan(route, http, trusted);
 
         // LAN-only comes first: someone off the LAN learns nothing, not even that the app is in maintenance.
-        if (access.LanOnly && !lan)
+        if (access.Refuses(lan))
         {
             await RefuseOffLanAsync(http, route);
             return;
@@ -148,7 +148,7 @@ internal static partial class GateMiddleware
             ? await GateHandshake.ReadHostCookieAsync(http, route, http.RequestAborted)
             : await ForwardAuthCaller.ResolveAsync(http, allowApiKey: false, allowCompatCookie: !crossSite, http.RequestAborted);
         var allowed = GateRules.IsAllowed(route, caller, access);
-        var needsSignIn = access.Need == GateNeed.SignIn || (access.Need == GateNeed.SignInUnlessLan && !lan);
+        var needsSignIn = access.NeedsSignIn(lan);
         if (needsSignIn && !allowed)
         {
             LogDenied(logger, route.Host, caller.Username);

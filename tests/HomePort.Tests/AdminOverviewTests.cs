@@ -231,6 +231,26 @@ public sealed class AdminOverviewTests : IDisposable
         Assert.Equal(["bob, mallory", "User 'alice': group: User → Admin"], lines.Select(line => line.Detail));
     }
 
+    [Fact]
+    public void A_gate_import_is_one_line_in_words_with_its_apps_folded_in()
+    {
+        var now = new DateTime(2026, 12, 18, 18, 0, 0, DateTimeKind.Utc);
+        AuditEntry[] entries =
+        [
+            new() { Id = 6, Time = now.AddSeconds(-1), Action = "gate.import", Username = "critic", Detail = "Imported gate rules: 3 added, 0 updated, 0 unchanged, LAN networks replaced" },
+            new() { Id = 5, Time = now.AddSeconds(-1), Action = "gate.app.create", Username = "critic", Detail = "Gated app 3 'c.example.com'" },
+            new() { Id = 4, Time = now.AddSeconds(-1), Action = "gate.app.create", Username = "critic", Detail = "Gated app 2 'b.example.com'" },
+            new() { Id = 3, Time = now.AddSeconds(-2), Action = "gate.app.create", Username = "critic", Detail = "Gated app 1 'a.example.com'" },
+            // Added by hand before the import: not part of it.
+            new() { Id = 2, Time = now.AddMinutes(-5), Action = "gate.app.create", Username = "critic", Detail = "Gated app 9 'z.example.com'" },
+        ];
+
+        var lines = AdminOverview.ActivityLines(entries, new Dictionary<int, string>(), now);
+
+        Assert.Equal(["critic imported gate rules", "critic added a gated app"], lines.Select(line => line.Text));
+        Assert.Equal(["3 apps added, LAN networks replaced", "Gated app 'z.example.com'"], lines.Select(line => line.Detail));
+    }
+
     [Theory]
     [InlineData("user.update", "User 2 'alice': group 4 to 0", true)]
     [InlineData("user.update", "User 2 'alice': locked", true)]
