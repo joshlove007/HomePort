@@ -332,6 +332,42 @@ public sealed partial class AnnouncementTests(HomePortFactory factory) : IClassF
         Assert.Contains("clocks change", AnnouncementTimes.TryParse("2027-03-28T01:30", london, out _), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("2026-10-25T00:30:00")]
+    [InlineData("2026-10-25T01:30:00")]
+    public void A_time_in_the_repeated_hour_stays_put_when_its_text_is_unchanged(string stored)
+    {
+        var london = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
+        var original = DateTime.SpecifyKind(DateTime.Parse(stored, System.Globalization.CultureInfo.InvariantCulture), DateTimeKind.Utc);
+        var text = AnnouncementTimes.Format(original, london);
+
+        var read = AnnouncementTimes.Read(text, london, null, original);
+
+        Assert.Equal("2026-10-25T01:30", text);
+        Assert.Null(read.Error);
+        Assert.Equal(original, read.Utc);
+    }
+
+    [Fact]
+    public void An_edited_time_in_the_repeated_hour_asks_which_unless_the_original_was_in_that_hour()
+    {
+        var london = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
+        var secondOneThirty = new DateTime(2026, 10, 25, 1, 30, 0, DateTimeKind.Utc);
+
+        var unasked = AnnouncementTimes.Read("2026-10-25T01:15", london, null, new DateTime(2026, 10, 24, 12, 0, 0, DateTimeKind.Utc));
+        var first = AnnouncementTimes.Read("2026-10-25T01:15", london, TimeSpan.FromHours(1));
+        var second = AnnouncementTimes.Read("2026-10-25T01:15", london, TimeSpan.Zero);
+        var likeOriginal = AnnouncementTimes.Read("2026-10-25T01:45", london, null, secondOneThirty);
+
+        Assert.Equal(AnnouncementTimes.Twice, unasked.Error);
+        Assert.Null(unasked.Utc);
+        Assert.Equal([TimeSpan.FromHours(1), TimeSpan.Zero], unasked.Choices);
+        Assert.Equal(new DateTime(2026, 10, 25, 0, 15, 0, DateTimeKind.Utc), first.Utc);
+        Assert.Equal(new DateTime(2026, 10, 25, 1, 15, 0, DateTimeKind.Utc), second.Utc);
+        Assert.Equal(new DateTime(2026, 10, 25, 1, 45, 0, DateTimeKind.Utc), likeOriginal.Utc);
+        Assert.Equal(TimeSpan.Zero, likeOriginal.Offset);
+    }
+
     [Fact]
     public async Task The_portal_bar_sits_in_the_content_column_with_a_chip_for_the_others()
     {
@@ -366,6 +402,12 @@ public sealed partial class AnnouncementTests(HomePortFactory factory) : IClassF
         Assert.Contains("OnClick=\"@(() => OpenEdit(row.Announcement, row.Dismissed))\" Disabled=\"_busy\"", page, StringComparison.Ordinal);
         Assert.Contains("OnClick=\"OpenNew\" Disabled=\"@(_form is not null || _busy)\"", page, StringComparison.Ordinal);
         Assert.Contains("if (error is null && ReferenceEquals(_form, form))", page, StringComparison.Ordinal);
+        // A double click can't save twice: busy is set before the first await (asking the browser about the times).
+        var save = page[page.IndexOf("private async Task SaveAsync()", StringComparison.Ordinal)..page.IndexOf("private async Task DeleteAsync(", StringComparison.Ordinal)];
+        Assert.Contains("if (_busy || _form is not { } form)", save, StringComparison.Ordinal);
+        Assert.True(save.IndexOf("_busy = true;", StringComparison.Ordinal) < save.IndexOf("await CheckUnfinishedAsync();", StringComparison.Ordinal));
+        Assert.Equal(1, save.Split("_busy = false;").Length - 1);
+        Assert.True(save.IndexOf("finally", StringComparison.Ordinal) < save.IndexOf("_busy = false;", StringComparison.Ordinal));
     }
 
     [Fact]

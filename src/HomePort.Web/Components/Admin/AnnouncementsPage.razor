@@ -52,14 +52,20 @@
                 @{ var times = Read(form); }
                 @* Bound as the input's own text and read exactly (AnnouncementTimes), so no culture or converter can drop a time. *@
                 <div class="hp-announcement-times">
-                    <MudTextField T="string" Immediate="true" Value="form.StartsText" ValueChanged="text => SetStarts(form, text)" Label="Starts"
-                                  InputType="InputType.DateTimeLocal" InputId="@StartsId" OnBlur="CheckUnfinishedAsync"
-                                  Error="@(times.StartsError is not null)" ErrorText="@times.StartsError"
-                                  HelperText="@(times.Starts is { } starts ? $"From {Spell(starts)}." : $"Empty: at once. In {_formZone.Label}.")" />
-                    <MudTextField T="string" Immediate="true" Value="form.EndsText" ValueChanged="text => SetEnds(form, text)" Label="Ends"
-                                  InputType="InputType.DateTimeLocal" InputId="@EndsId" OnBlur="CheckUnfinishedAsync"
-                                  Error="@(times.EndsError is not null)" ErrorText="@times.EndsError"
-                                  HelperText="@(times.Ends is { } ends ? $"Until {Spell(ends)}." : "Empty: until you delete it.")" />
+                    <div>
+                        <MudTextField T="string" Immediate="true" Value="form.StartsText" ValueChanged="text => SetStarts(form, text)" Label="Starts"
+                                      InputType="InputType.DateTimeLocal" InputId="@StartsId" OnBlur="CheckUnfinishedAsync"
+                                      Error="@(times.StartsError is not null)" ErrorText="@times.StartsError"
+                                      HelperText="@(times.Starts is not null ? $"From {Spell(times.Start)}." : $"Empty: at once. In {_formZone.Label}.")" />
+                        @Twice(times.Start, offset => form.StartsOffset = offset, "start")
+                    </div>
+                    <div>
+                        <MudTextField T="string" Immediate="true" Value="form.EndsText" ValueChanged="text => SetEnds(form, text)" Label="Ends"
+                                      InputType="InputType.DateTimeLocal" InputId="@EndsId" OnBlur="CheckUnfinishedAsync"
+                                      Error="@(times.EndsError is not null)" ErrorText="@times.EndsError"
+                                      HelperText="@(times.Ends is not null ? $"Until {Spell(times.End)}." : "Empty: until you delete it.")" />
+                        @Twice(times.End, offset => form.EndsOffset = offset, "end")
+                    </div>
                 </div>
                 <MudRadioGroup T="bool" @bind-Value="form.Everyone" Class="hp-radio-stack">
                     <MudRadio T="bool" Value="true" Color="Color.Primary">
@@ -219,6 +225,16 @@
 
         public bool EndsUnfinished { get; set; }
 
+        /// <summary>The stored times the editor opened with: kept exactly while their text is unchanged.</summary>
+        public DateTime? OriginalStarts { get; init; }
+
+        public DateTime? OriginalEnds { get; init; }
+
+        /// <summary>The admin's pick for a time that happens twice (the hour the clocks go back).</summary>
+        public TimeSpan? StartsOffset { get; set; }
+
+        public TimeSpan? EndsOffset { get; set; }
+
         public bool Everyone { get; set; } = true;
 
         public HashSet<int> GroupIds { get; set; } = [];
@@ -231,15 +247,20 @@
     }
 
     /// <summary>The form's times in UTC, or why one can't be used.</summary>
-    private readonly record struct Times(DateTime? Starts, DateTime? Ends, string? StartsError, string? EndsError)
+    private readonly record struct Times(AnnouncementTime Start, AnnouncementTime End, string? StartsError, string? EndsError)
     {
         public bool Ok => StartsError is null && EndsError is null;
+
+        public DateTime? Starts => Start.Utc;
+
+        public DateTime? Ends => End.Utc;
     }
 
     private Times Read(Form form)
     {
-        var startsError = AnnouncementTimes.TryParse(form.StartsText, _formZone.Zone, out var starts);
-        var endsError = AnnouncementTimes.TryParse(form.EndsText, _formZone.Zone, out var ends);
+        var start = AnnouncementTimes.Read(form.StartsText, _formZone.Zone, form.StartsOffset, form.OriginalStarts);
+        var end = AnnouncementTimes.Read(form.EndsText, _formZone.Zone, form.EndsOffset, form.OriginalEnds);
+        var (starts, ends, startsError, endsError) = (start.Utc, end.Utc, start.Error, end.Error);
         if (form.StartsUnfinished)
         {
             startsError = Unfinished;
@@ -254,7 +275,7 @@
             endsError = "Has to be after the start.";
         }
 
-        return new(starts, ends, startsError, endsError);
+        return new(start, end, startsError, endsError);
     }
 
     private static void SetStarts(Form form, string? text)
@@ -293,9 +314,27 @@
         }
     }
 
-    // "Thu 31 Dec 2026, 22:00 (Europe/London)": what the field was read as, in the zone it was typed in.
-    private string Spell(DateTime utc) =>
-        $"{TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), _formZone.Zone).ToString("ddd d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)} ({_formZone.Label})";
+    // "Thu 31 Dec 2026, 22:00 (Europe/London)": what the field was read as, in the zone it was typed in. In the hour
+    // the clocks go back it also says which of the two: "(Europe/London, UTC+01:00, the first)".
+    private string Spell(AnnouncementTime time)
+    {
+        var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(time.Utc!.Value, DateTimeKind.Utc), _formZone.Zone);
+        var which = time is { Choices.Count: > 1, Offset: { } offset }
+            ? $", {Offset(offset)}, the {(offset == time.Choices[0] ? "first" : "second")}"
+            : string.Empty;
+        return $"{local.ToString("ddd d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)} ({_formZone.Label}{which})";
+    }
+
+    private static string Offset(TimeSpan offset) => $"UTC{(offset < TimeSpan.Zero ? "-" : "+")}{offset.Duration():hh\\:mm}";
+
+    // Under a field whose time happens twice: which of the two it means.
+    private RenderFragment Twice(AnnouncementTime time, Action<TimeSpan> choose, string name) => time.Choices.Count < 2
+        ? _ => { }
+        : @<MudRadioGroup T="TimeSpan?" Value="time.Offset" ValueChanged="picked => { if (picked is { } offset) { choose(offset); } }"
+                          Class="hp-radio-stack mt-1" aria-label="@($"Which {name} time")">
+            <MudRadio T="TimeSpan?" Value="time.Choices[0]" Color="Color.Primary" Dense="true">The first, @Offset(time.Choices[0]), before the clocks go back</MudRadio>
+            <MudRadio T="TimeSpan?" Value="time.Choices[1]" Color="Color.Primary" Dense="true">The second, @Offset(time.Choices[1]), after</MudRadio>
+        </MudRadioGroup>;
 
     private protected override async Task LoadAsync()
     {
@@ -335,6 +374,8 @@
             Severity = announcement.Severity,
             StartsText = AnnouncementTimes.Format(announcement.Starts, _formZone.Zone),
             EndsText = AnnouncementTimes.Format(announcement.Ends, _formZone.Zone),
+            OriginalStarts = announcement.Starts,
+            OriginalEnds = announcement.Ends,
             Everyone = announcement.GroupIds.Count == 0,
             GroupIds = [.. announcement.GroupIds],
             Public = announcement.Public,
@@ -362,41 +403,43 @@
 
     private async Task SaveAsync()
     {
-        if (_form is not { } form)
+        // Busy from the first await on, so a second click while the browser is asked about the times can't save twice.
+        if (_busy || _form is not { } form)
         {
             return;
         }
 
-        // A save never goes out with a time the admin didn't mean: an unreadable or half-typed one, or an end before the start.
-        await CheckUnfinishedAsync();
-        var times = Read(form);
-        if (!times.Ok || !ReferenceEquals(_form, form))
-        {
-            return;
-        }
-
-        var draft = new AnnouncementDraft
-        {
-            Title = form.Title ?? string.Empty,
-            Text = form.Text ?? string.Empty,
-            Severity = form.Severity,
-            Starts = times.Starts,
-            Ends = times.Ends,
-            GroupIds = form.Everyone ? [] : [.. form.GroupIds],
-            Public = form.Everyone && form.Public,
-            Dismissible = form.Dismissible,
-            ShowAgain = form.ShowAgain,
-        };
-        if (!form.Everyone && draft.GroupIds.Count == 0)
-        {
-            Snackbar.Add("Tick at least one group, or choose everyone", Severity.Error);
-            return;
-        }
-
-        var id = _editingId;
         _busy = true;
         try
         {
+            // A save never goes out with a time the admin didn't mean: an unreadable, half-typed or two-way one, or an
+            // end before the start.
+            await CheckUnfinishedAsync();
+            var times = Read(form);
+            if (!times.Ok || !ReferenceEquals(_form, form))
+            {
+                return;
+            }
+
+            var draft = new AnnouncementDraft
+            {
+                Title = form.Title ?? string.Empty,
+                Text = form.Text ?? string.Empty,
+                Severity = form.Severity,
+                Starts = times.Starts,
+                Ends = times.Ends,
+                GroupIds = form.Everyone ? [] : [.. form.GroupIds],
+                Public = form.Everyone && form.Public,
+                Dismissible = form.Dismissible,
+                ShowAgain = form.ShowAgain,
+            };
+            if (!form.Everyone && draft.GroupIds.Count == 0)
+            {
+                Snackbar.Add("Tick at least one group, or choose everyone", Severity.Error);
+                return;
+            }
+
+            var id = _editingId;
             var error = await ChangeAsync(async (db, caller) =>
             {
                 var (_, failure) = await AnnouncementRules.SaveAsync(db, caller, Time, id, draft, CancellationToken.None);
@@ -413,7 +456,6 @@
             _busy = false;
         }
     }
-
     private async Task DeleteAsync(Announcement announcement)
     {
         if (!await ConfirmAsync("Delete announcement", $"\"{announcement.Title}\" disappears for everyone at once.", "Delete"))

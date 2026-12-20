@@ -1046,7 +1046,10 @@ Tables `Announcements` and `AnnouncementDismissals`.
   `AnnouncementRules` decides who sees what (`ForCallerAsync`, most severe first, then newest) and refuses a public
   announcement that isn't for everyone.
 - The editor binds Starts and Ends as the `datetime-local` input's own text and reads it with `AnnouncementTimes`
-  (exactly `yyyy-MM-ddTHH:mm`, optional seconds, in the viewer's zone; a time the clocks skip is refused). A half-typed
+  (exactly `yyyy-MM-ddTHH:mm`, optional seconds, in the viewer's zone; a time the clocks skip is refused). The text has
+  no offset, so a field whose text is unchanged since the editor opened keeps the stored UTC time exactly, and an
+  edited time in the hour the clocks go back uses the original's offset if that was in the same repeated hour, else
+  asks which of the two (radios under the field; the helper names the one used). A half-typed
   input reports an empty value, so before saving (and on blur) `js/announcements-admin.js` asks the browser for
   `validity.badInput`; Save stays disabled while either field has an error, including an end not after the start.
 - `Components/Layout/AnnouncementBanner.razor` draws them (plain HTML, `css/announcements.css`). In `PortalLayout` it
