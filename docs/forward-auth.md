@@ -24,7 +24,7 @@ host names an admin allowed in allow and deny lists). To have HomePort proxy the
 - **Set the public address.** Sign-in links are built from `HomePort__PublicUrl` (`https://homepage.example.com`).
   Without it HomePort uses the `Host` the proxy called it by (never a forwarded or `X-Original-Host` header), which is
   often an internal one.
-- **List the protected hosts** in Admin > Settings > Forward auth (`sonarr.example.com`, or `*.example.com`). After
+- **List the protected hosts** in Admin > Access > Forward auth (`sonarr.example.com`, or `*.example.com`). After
   signing in, people are only sent back to those hosts and to HomePort itself; any other return URL is dropped.
 
 ## Groups
@@ -175,7 +175,7 @@ The Organizr forward-auth endpoint as docs/spec/api/auth.md describes it, so an 
 - Allow and deny lists: `{type}` is `whitelist`/`white`/`w`/`wl`/`allow` or `blacklist`/`black`/`b`/`bl`/`deny`,
   `{ips}` a comma list; `?whitelist=` and `?blacklist=` work on every form. Every entry counts (none are dropped from a
   long list) and is matched exactly against the client address. A host name in a list is only looked up (A records) when an admin listed it under *Host names the lists
-  may look up in DNS* (Admin > Settings > Forward auth, setting `gate.resolvableHostNames`, empty by default, at most
+  may look up in DNS* (Admin > Access > Forward auth, setting `gate.resolvableHostNames`, empty by default, at most
   50). Any other host name is never looked up and matches nobody, on allow and deny lists alike. A listed name's answer
   is kept for 5 minutes (10 seconds when DNS says it doesn't exist; timeouts and errors aren't kept); after that the old
   answer is still used while one lookup refreshes it in the background, until it is 10 minutes old. Requests asking
@@ -183,7 +183,7 @@ The Organizr forward-auth endpoint as docs/spec/api/auth.md describes it, so an 
   up together, within 3 seconds in all. When a listed name has no usable answer (the lookup timed out or failed, or the
   3 seconds ran out), a deny list treats it as listed and an allow list as not listed, so a failing
   lookup denies rather than lets anyone through.
-- "Traefik mode" (Admin > Settings > Forward auth, imported from Organizr's `traefikAuthEnable`, or a request header
+- "Traefik mode" (Admin > Access > Forward auth, imported from Organizr's `traefikAuthEnable`, or a request header
   `X-Forwarded-Server: traefik` from a trusted proxy): a denial is an empty `401` with a `Location`. With a portal URL
   set there it is `<portal URL>?return=<original URL>` as in Organizr (added before any `#fragment`); without one it is
   HomePort's sign-in page, `<HomePort>/signin?rd=<original URL>`, which brings people back after signing in. The original

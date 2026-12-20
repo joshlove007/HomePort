@@ -1,7 +1,8 @@
 # Invites, Chat, Health checks and ShuckStop
 
 Four of Organizr's plugins, rebuilt for HomePort ([spec/plugins.md](spec/plugins.md)). Each is off until an admin turns
-it on, has a page under *Admin > Plugins* (Co-Admins and Admins), keeps Organizr's config keys (so the importer and
+it on (the switches on *Admin > Plugins*, `/admin/plugins`, which lists every plugin with its status), has a settings
+page under it (Co-Admins and Admins), keeps Organizr's config keys (so the importer and
 `/api/v2/config` carry them, see [import.md](import.md#chat)) and answers Organizr's routes under `/api/v2/plugins/...`.
 While a plugin is off, its Organizr routes do nothing and answer the default envelope (200, `data` null), as the
 Bookmarks routes do. Bookmarks and Speed test are documented with the rest of the portal; PHP Mailer is HomePort's

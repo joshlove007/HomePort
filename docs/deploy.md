@@ -172,7 +172,7 @@ Check from a browser: `https://homeport-test.josh-nas.com/healthz` says `Healthy
   `file:/run/secrets/<name>` instead of a client secret; HomePort then reads the file each time and stores nothing.
   To use it, uncomment the `secrets:` blocks in the compose file, put the secret in
   `/volume1/docker/homeport/secrets/<name>`, `sudo chown 1654:1654` and `sudo chmod 400` it. The email page's SMTP
-  password (*Admin > Sign-in & SSO > Email*, see [email-and-self-service.md](email-and-self-service.md)) takes one too. Other
+  password (*Admin > System > Email*, see [email-and-self-service.md](email-and-self-service.md)) takes one too. Other
   settings don't take file references yet.
 - **Entra without a client secret.** The Entra provider page can make a certificate instead (kept in `/config/keys`,
   valid two years); upload the public `.cer` to the app registration under *Certificates & secrets*. Then there's no
@@ -247,7 +247,7 @@ Admin with the admin command instead ([A fresh install](#a-fresh-install-without
 
 The import can be repeated: it updates what it imported before instead of duplicating it. Run it once to test, and
 once more right before the switch to pick up changes made in Organizr meanwhile. Later imports can also be done in
-the browser (*Admin > System > Import from Organizr*).
+the browser (*Admin > System > Backup & restore*, then *Import from Organizr*).
 
 ### First admin sign-in
 

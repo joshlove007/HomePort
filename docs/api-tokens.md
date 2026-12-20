@@ -2,12 +2,12 @@
 
 Scoped tokens for scripts that call HomePort's Organizr-compatible API (`/api/v2/...`). They're a HomePort extra:
 Organizr only has one install-wide API key, which can do everything an admin can. That key still works exactly as
-before (Admin > Sign-in & SSO > Sign-in, "Organizr compatibility"), but **for scripts, use a token**: each one does only
+before (Admin > Sign-in > Sign-in, "Organizr compatibility"), but **for scripts, use a token**: each one does only
 what its scopes allow, ends on a date you choose, names itself in the audit log and can be revoked on its own.
 
 ## Making a token
 
-Admin > Sign-in & SSO > **API tokens** (Admins only), **New token**:
+Admin > Access > **API tokens** (Admins only), **New token**:
 
 - **Name**: what uses it ("NAS secret rotation"). The audit log names the caller `API token: <name>`.
 - **Works for**: 1 to 365 days, 90 by default. Every token ends; make a new one before it does.

@@ -5,7 +5,7 @@ using HomePort.Web.Auth;
 namespace HomePort.Web.Pwa;
 
 /// <summary>
-/// Settings section <c>pwa</c> (the "Installable app" card on Admin > Portal > Menu, Admins only): whether pages link the web app manifest and run the
+/// Settings section <c>pwa</c> (the "Installable app" card on Admin > Portal > Portal settings, Admins only): whether pages link the web app manifest and run the
 /// service worker. On by default; off unregisters the worker in every browser that has it.
 /// </summary>
 internal sealed class PwaSettings

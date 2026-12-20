@@ -7,7 +7,7 @@ namespace HomePort.Web.Users.Identity;
 
 /// <summary>
 /// Re-reads the mapped attributes of every enabled account linked to the configured directory, with the lookup account,
-/// as part of the scheduled directory refresh (the one that refreshes directory photos, <c>/admin/avatars</c>) or when
+/// as part of the scheduled directory refresh (the one that refreshes directory photos, <c>/admin/profiles</c>) or when
 /// an admin asks, and applies the directory group mapping (<see cref="DirectoryGroupSync"/>) when it's on. Like the
 /// photo refresh it uses the settings read at its start and stops when they then name another
 /// directory, and it stops at the first lookup the directory doesn't answer with success, so a stale lookup password

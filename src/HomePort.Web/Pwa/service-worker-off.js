@@ -1,4 +1,4 @@
-// Served at /sw.js while an admin has the installable app turned off (Admin > Portal > Menu): a browser
+// Served at /sw.js while an admin has the installable app turned off (Admin > Portal > Portal settings): a browser
 // that still has HomePort's worker picks this one up on its next update check, and it deletes HomePort's caches and
 // unregisters itself. It answers no requests.
 'use strict';

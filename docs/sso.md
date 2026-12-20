@@ -5,7 +5,7 @@ Connect) is in [spec/auth-and-sso.md](spec/auth-and-sso.md) §2 and §6.
 
 ## Plex
 
-Admin page: **Admin → Sign-in & SSO → App sign-on**, the Plex card (`/admin/sso/apps#plex`; the old `/admin/sso/plex` redirects there). Settings section `sso.plex` (`enabled`, imported
+Admin page: **Admin → Sign-in → App sign-on**, the Plex card (`/admin/sso/apps#plex`; the old `/admin/sso/plex` redirects there). Settings section `sso.plex` (`enabled`, imported
 from Organizr's `ssoPlex`). Only Admins can switch it; Co-Admins see it.
 
 ### Linking a Plex account

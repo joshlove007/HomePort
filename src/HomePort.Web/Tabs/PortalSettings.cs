@@ -38,13 +38,13 @@ internal sealed class PortalSettings
 
     /// <summary>
     /// <c>none</c> (the default: app icons drawn bare) or <c>subtle</c> (on a theme-aware tile). HomePort's own, set on
-    /// Admin › Portal › Menu.
+    /// Admin › Portal › Portal settings.
     /// </summary>
     public string IconBackgrounds { get; set; } = "none";
 
     /// <summary>
     /// <c>any</c> (the default: the portal may frame any http(s) page) or <c>tabs</c> (only the origins of the caller's
-    /// iframe tabs plus <see cref="FrameSourcesList"/>, CSP <c>frame-src</c>). HomePort's own, set on Admin › Portal › Menu.
+    /// iframe tabs plus <see cref="FrameSourcesList"/>, CSP <c>frame-src</c>). HomePort's own, set on Admin › Portal › Portal settings.
     /// </summary>
     public string FrameSources { get; set; } = AnyFrameSources;
 
