@@ -25,7 +25,7 @@ internal sealed record LdapSearchResult(IReadOnlyList<LdapEntry> Entries, bool S
 /// <see cref="LdapGroups.Truncated"/>, and group mapping then changes nobody's group: no search base, a failed search, a
 /// search answered with references, a group whose names can't be read (missing, or hidden from the lookup account),
 /// an Active Directory user without a readable primary group, a membership in another domain while nested groups are on,
-/// or more groups than the limits.
+/// a value list sent in ranges (<c>memberOf;range=0-1499</c>), or more groups than the limits.
 /// </summary>
 internal static class LdapGroupReader
 {
@@ -74,8 +74,15 @@ internal static class LdapGroupReader
 
         bool AddAll(LdapSearchResult result)
         {
+
             truncated |= result.SizeLimitHit;
             return result.Entries.All(entry => Add(entry.Dn, NameAttributes.SelectMany(entry.Texts)));
+        }
+
+        // A list sent in ranges ("memberOf;range=0-1499") isn't all there under its plain name.
+        if (HasRanged(person))
+        {
+            return null;
         }
 
         // Nested groups are only followed inside the person's domain; a group in another domain could have parents there
@@ -94,7 +101,7 @@ internal static class LdapGroupReader
         }
 
         var listing = search(new LdapSearch(searchBase, false, LdapFilter.ForGroupsOf(person.Dn, directoryType, query.Nested), NameAttributes, query.Limit));
-        if (listing is null || listing.HasReferences)
+        if (Incomplete(listing))
         {
             return null;
         }
@@ -110,7 +117,7 @@ internal static class LdapGroupReader
             }
 
             var primary = search(new LdapSearch(searchBase, false, $"(objectSid={EscapeBinary(sid)})", NameAttributes, 2));
-            if (primary is null || primary.HasReferences || primary.Entries.Count != 1 || !NameAttributes.SelectMany(primary.Entries[0].Texts).Any(HasText))
+            if (Incomplete(primary) || primary.Entries.Count != 1 || !NameAttributes.SelectMany(primary.Entries[0].Texts).Any(HasText))
             {
                 return null;
             }
@@ -121,7 +128,7 @@ internal static class LdapGroupReader
             {
                 var ancestors = search(new LdapSearch(
                     searchBase, false, $"(&(objectClass=group)(member:{LdapFilter.InChainRule}:={LdapFilter.Escape(primaryGroup.Dn)}))", NameAttributes, query.Limit));
-                if (ancestors is null || ancestors.HasReferences)
+                if (Incomplete(ancestors))
                 {
                     return null;
                 }
@@ -142,7 +149,7 @@ internal static class LdapGroupReader
             {
                 // A group whose names the lookup account may not read (hidden by its permissions) can't be matched by name.
                 var read = search(new LdapSearch(group.Dn, true, "(objectClass=*)", NameAttributes, 1));
-                var names = read is { HasReferences: false, Entries: [var entry] } ? NameAttributes.SelectMany(entry.Texts).Where(HasText).ToList() : [];
+                var names = !Incomplete(read) && read.Entries is [var entry] ? NameAttributes.SelectMany(entry.Texts).Where(HasText).ToList() : [];
                 if (names.Count == 0)
                 {
                     return null;
@@ -156,6 +163,17 @@ internal static class LdapGroupReader
     }
 
     private static bool HasText(string value) => !string.IsNullOrWhiteSpace(value);
+
+    /// <summary>
+    /// An attribute name with a range option (<c>memberOf;range=0-1499</c>): Active Directory sends a long multi-valued
+    /// attribute in parts, and the plain name then holds none of it.
+    /// </summary>
+    public static bool IsRanged(string attribute) => attribute.Contains(";range=", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasRanged(LdapEntry entry) => entry.Values.Keys.Any(IsRanged);
+
+    // Not the whole answer: failed, partly elsewhere (references), or a value list sent in ranges.
+    private static bool Incomplete([System.Diagnostics.CodeAnalysis.NotNullWhen(false)] LdapSearchResult? result) => result is null || result.HasReferences || result.Entries.Any(HasRanged);
 
     private static bool SameDomain(string dn, string personDn) =>
         LdapNames.DomainRoot(dn) is { } domain && LdapNames.DomainRoot(personDn) is { } own &&

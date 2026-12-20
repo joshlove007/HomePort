@@ -262,7 +262,7 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
             LdapGroups? groups = null;
             if (lookup.Groups is { } query)
             {
-                var person = new LdapEntry(entry.DistinguishedName, values,
+                var person = new LdapEntry(entry.DistinguishedName, WithRanged(entry, values),
                     Bytes(entry, "objectSid") is { } sid ? new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase) { ["objectSid"] = sid } : null);
                 groups = LdapGroupReader.Read(person, lookup.BaseDn, query, directoryType, search => Search(connection, search, activeDirectory));
             }
@@ -307,10 +307,25 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
         }
 
         var entries = response.Entries.Cast<SearchResultEntry>()
-            .Select(entry => new LdapEntry(entry.DistinguishedName, search.Attributes.ToDictionary(name => name, name => Texts(entry, name), StringComparer.OrdinalIgnoreCase)))
+            .Select(entry => new LdapEntry(entry.DistinguishedName, WithRanged(entry, search.Attributes.ToDictionary(name => name, name => Texts(entry, name), StringComparer.OrdinalIgnoreCase))))
             .ToList();
         return new LdapSearchResult(entries, sizeLimitHit, response.References.Count > 0);
     }
+    /// <summary>
+    /// <paramref name="values"/> plus any attribute the server sent in ranges (Active Directory's <c>memberOf;range=0-1499</c>
+    /// for a long list), under the name it came with, so <see cref="LdapGroupReader"/> sees that the plain name holds
+    /// only part of the values (or none) and doesn't take it as the whole list.
+    /// </summary>
+    private static Dictionary<string, string[]> WithRanged(SearchResultEntry entry, Dictionary<string, string[]> values)
+    {
+        foreach (var name in entry.Attributes.AttributeNames.OfType<string>().Where(LdapGroupReader.IsRanged))
+        {
+            values[name] = Texts(entry, name);
+        }
+
+        return values;
+    }
+
     private static string? Text(SearchResultEntry entry, string attribute) =>
         entry.Attributes.Contains(attribute) && entry.Attributes[attribute].GetValues(typeof(string)) is [string value, ..] ? value : null;
 

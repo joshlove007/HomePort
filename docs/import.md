@@ -266,7 +266,8 @@ sign-on group mappings.
   a search that fails or that the directory answers with references (referrals aren't followed), a group read without
   any name (missing, or hidden from the lookup account), an Active Directory user whose `primaryGroupID`, `objectSid` or
   primary group can't be read, with nested groups on a `memberOf` group in another domain (its parents there aren't
-  searched), or more groups than the limits.
+  searched), a value list Active Directory sends in ranges (`memberOf;range=0-1499`, for very long lists), or more
+  groups than the limits.
 - **Matching.** A key with `=` is a DN and matches a group's DN (case, spaces around separators, the order inside a
   multi-valued RDN and how a character is escaped don't count; an escaped `+`, `,` or `;` is text, never a separator). Any
   other key is a name and matches the group's common name or its `sAMAccountName`, without case, after a `DOMAIN\`

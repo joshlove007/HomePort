@@ -115,6 +115,30 @@ public sealed class LdapGroupReaderTests
     }
 
     [Fact]
+    public void A_memberOf_list_sent_in_ranges_is_unreadable()
+    {
+        // Active Directory sends a long memberOf as "memberOf;range=0-1499", leaving plain memberOf empty.
+        var person = new LdapEntry(PersonDn, new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["memberOf"] = [],
+            ["memberOf;range=0-1499"] = ["CN=Staff,OU=Groups,DC=corp,DC=test"],
+            ["primaryGroupID"] = ["513"],
+        }, new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase) { ["objectSid"] = PersonSid });
+
+        Assert.Null(LdapGroupReader.Read(person, Base, new LdapGroupQuery(false), "activeDirectory", new Directory().Search));
+
+        // A group entry a search returns with a ranged attribute isn't whole either.
+        var ranged = new LdapEntry("CN=Big,OU=Groups,DC=corp,DC=test", new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["cn"] = ["Big"],
+            ["member;range=0-1499"] = [PersonDn],
+        });
+        Assert.Null(LdapGroupReader.Read(Person(PersonDn), Base, new LdapGroupQuery(false), "activeDirectory", new Directory { Listing = new LdapSearchResult([ranged]) }.Search));
+        Assert.True(LdapGroupReader.IsRanged("MEMBEROF;Range=1500-*"));
+        Assert.False(LdapGroupReader.IsRanged("memberOf"));
+    }
+
+    [Fact]
     public void A_memberOf_group_read_without_any_names_is_unreadable()
     {
         const string Secret = "CN=Secret Team,OU=Elsewhere,DC=other,DC=test";
