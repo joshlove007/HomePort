@@ -369,6 +369,49 @@ public sealed partial class AnnouncementTests(HomePortFactory factory) : IClassF
     }
 
     [Fact]
+    public void Choosing_the_other_occurrence_of_an_unchanged_repeated_time_moves_it()
+    {
+        var london = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
+        var first = new DateTime(2026, 10, 25, 0, 30, 0, DateTimeKind.Utc);
+
+        var other = AnnouncementTimes.Read("2026-10-25T01:30", london, TimeSpan.Zero, first);
+        var same = AnnouncementTimes.Read("2026-10-25T01:30", london, TimeSpan.FromHours(1), first);
+
+        Assert.Equal(new DateTime(2026, 10, 25, 1, 30, 0, DateTimeKind.Utc), other.Utc);
+        Assert.Equal(TimeSpan.Zero, other.Offset);
+        Assert.Equal(first, same.Utc);
+    }
+
+    [Fact]
+    public void The_original_offset_only_settles_a_time_in_its_own_repeated_hour()
+    {
+        var london = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
+        var lastYear = new DateTime(2026, 10, 25, 0, 30, 0, DateTimeKind.Utc);
+
+        var nextYear = AnnouncementTimes.Read("2027-10-31T01:30", london, null, lastYear);
+
+        Assert.Equal(AnnouncementTimes.Twice, nextYear.Error);
+        Assert.Null(nextYear.Utc);
+    }
+
+    [Fact]
+    public void The_phone_line_follows_the_clock()
+    {
+        var now = new DateTime(2026, 12, 20, 12, 0, 0, DateTimeKind.Utc);
+        var announcement = new Announcement { Title = "Later", Starts = now.AddHours(2), Created = now, Updated = now };
+
+        var before = HomePort.Web.Components.Admin.AnnouncementsPage.Summary(announcement, "Everyone signed in", now, TimeZoneInfo.Utc);
+        var after = HomePort.Web.Components.Admin.AnnouncementsPage.Summary(announcement, "Everyone signed in", now.AddHours(3), TimeZoneInfo.Utc);
+        var page = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "HomePort.Web", "Components", "Admin", "AnnouncementsPage.razor"));
+
+        Assert.Equal("Everyone signed in · Scheduled · starts in 2 hours", before);
+        Assert.Equal("Everyone signed in · Showing · no end", after);
+        // The page's clock moves on with BrowserZone's minute tick, and lets go of it when the page closes.
+        Assert.Contains("_ticking.Ticked += Tick;", page, StringComparison.Ordinal);
+        Assert.Contains("_ticking.Ticked -= Tick;", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_portal_bar_sits_in_the_content_column_with_a_chip_for_the_others()
     {
         using var own = new HomePortFactory();
@@ -405,9 +448,15 @@ public sealed partial class AnnouncementTests(HomePortFactory factory) : IClassF
         // A double click can't save twice: busy is set before the first await (asking the browser about the times).
         var save = page[page.IndexOf("private async Task SaveAsync()", StringComparison.Ordinal)..page.IndexOf("private async Task DeleteAsync(", StringComparison.Ordinal)];
         Assert.Contains("if (_busy || _form is not { } form)", save, StringComparison.Ordinal);
-        Assert.True(save.IndexOf("_busy = true;", StringComparison.Ordinal) < save.IndexOf("await CheckUnfinishedAsync();", StringComparison.Ordinal));
+        Assert.True(save.IndexOf("_busy = true;", StringComparison.Ordinal) < save.IndexOf("await CheckUnfinishedAsync()", StringComparison.Ordinal));
         Assert.Equal(1, save.Split("_busy = false;").Length - 1);
         Assert.True(save.IndexOf("finally", StringComparison.Ordinal) < save.IndexOf("_busy = false;", StringComparison.Ordinal));
+        // Without the browser's answer about half-typed times, nothing is saved.
+        var check = save.IndexOf("if (!await CheckUnfinishedAsync())", StringComparison.Ordinal);
+        var read = save.IndexOf("var times = Read(form);", StringComparison.Ordinal);
+        Assert.True(check >= 0 && check < read);
+        Assert.Contains("nothing was saved", save[check..read], StringComparison.Ordinal);
+        Assert.Contains("return;", save[check..read], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -418,6 +467,8 @@ public sealed partial class AnnouncementTests(HomePortFactory factory) : IClassF
         Assert.Contains("redirect: 'manual'", script, StringComparison.Ordinal);
         Assert.Contains("if (response.status === 204) {", script, StringComparison.Ordinal);
         Assert.DoesNotContain("response.ok", script, StringComparison.Ordinal);
+        // The sidebar narrows the bar without a window resize, so the bar's own size is watched too.
+        Assert.Contains("new ResizeObserver(refresh).observe(section);", script, StringComparison.Ordinal);
     }
 
     private HomePortDb DatabaseWith(BeforeSaving interceptor) =>

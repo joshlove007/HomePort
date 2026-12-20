@@ -1047,11 +1047,13 @@ Tables `Announcements` and `AnnouncementDismissals`.
   announcement that isn't for everyone.
 - The editor binds Starts and Ends as the `datetime-local` input's own text and reads it with `AnnouncementTimes`
   (exactly `yyyy-MM-ddTHH:mm`, optional seconds, in the viewer's zone; a time the clocks skip is refused). The text has
-  no offset, so a field whose text is unchanged since the editor opened keeps the stored UTC time exactly, and an
+  no offset, so a field whose text is unchanged since the editor opened keeps the stored UTC time exactly (unless the
+  admin picks the other occurrence of a repeated time), and an
   edited time in the hour the clocks go back uses the original's offset if that was in the same repeated hour, else
   asks which of the two (radios under the field; the helper names the one used). A half-typed
   input reports an empty value, so before saving (and on blur) `js/announcements-admin.js` asks the browser for
-  `validity.badInput`; Save stays disabled while either field has an error, including an end not after the start.
+  `validity.badInput`; if the browser can't be asked, nothing is saved. Save stays disabled while either field has an
+  error, including an end not after the start.
 - `Components/Layout/AnnouncementBanner.razor` draws them (plain HTML, `css/announcements.css`). In `PortalLayout` it
   is the "bar" at the top of the content column (`.hp-column`, beside the sidebar, before `#hp-main`) for the caller
   (guests get the public ones): with scripts (`html.hp-scripted`) only the first shows, on one line (title, then

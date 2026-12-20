@@ -54,14 +54,14 @@
                 <div class="hp-announcement-times">
                     <div>
                         <MudTextField T="string" Immediate="true" Value="form.StartsText" ValueChanged="text => SetStarts(form, text)" Label="Starts"
-                                      InputType="InputType.DateTimeLocal" InputId="@StartsId" OnBlur="CheckUnfinishedAsync"
+                                      InputType="InputType.DateTimeLocal" InputId="@StartsId" OnBlur="CheckUnfinishedOnBlurAsync"
                                       Error="@(times.StartsError is not null)" ErrorText="@times.StartsError"
                                       HelperText="@(times.Starts is not null ? $"From {Spell(times.Start)}." : $"Empty: at once. In {_formZone.Label}.")" />
                         @Twice(times.Start, offset => form.StartsOffset = offset, "start")
                     </div>
                     <div>
                         <MudTextField T="string" Immediate="true" Value="form.EndsText" ValueChanged="text => SetEnds(form, text)" Label="Ends"
-                                      InputType="InputType.DateTimeLocal" InputId="@EndsId" OnBlur="CheckUnfinishedAsync"
+                                      InputType="InputType.DateTimeLocal" InputId="@EndsId" OnBlur="CheckUnfinishedOnBlurAsync"
                                       Error="@(times.EndsError is not null)" ErrorText="@times.EndsError"
                                       HelperText="@(times.Ends is not null ? $"Until {Spell(times.End)}." : "Empty: until you delete it.")" />
                         @Twice(times.End, offset => form.EndsOffset = offset, "end")
@@ -201,6 +201,7 @@
     private bool _busy;
     private DateTime _now;
     private IJSObjectReference? _module;
+    private BrowserZone? _ticking;
 
     private const string StartsId = "hp-announcement-starts";
     private const string EndsId = "hp-announcement-ends";
@@ -278,24 +279,32 @@
         return new(start, end, startsError, endsError);
     }
 
+    // A choice between the two occurrences of a repeated time belongs to the text it was made for.
     private static void SetStarts(Form form, string? text)
     {
         form.StartsText = text ?? string.Empty;
         form.StartsUnfinished = false;
+        form.StartsOffset = null;
     }
 
     private static void SetEnds(Form form, string? text)
     {
         form.EndsText = text ?? string.Empty;
         form.EndsUnfinished = false;
+        form.EndsOffset = null;
     }
 
-    /// <summary>Asks the browser whether a time field is only partly filled in; shown as that field's error until it changes.</summary>
-    private async Task CheckUnfinishedAsync()
+    private Task CheckUnfinishedOnBlurAsync() => CheckUnfinishedAsync();
+
+    /// <summary>
+    /// Asks the browser whether a time field is only partly filled in; shown as that field's error until it changes.
+    /// False when the browser couldn't be asked, so nothing is known about the fields.
+    /// </summary>
+    private async Task<bool> CheckUnfinishedAsync()
     {
         if (_form is not { } form)
         {
-            return;
+            return false;
         }
 
         try
@@ -305,12 +314,11 @@
             var unfinished = await _module.InvokeAsync<string[]>("unfinished", (object)new[] { StartsId, EndsId });
             form.StartsUnfinished = unfinished.Contains(StartsId);
             form.EndsUnfinished = unfinished.Contains(EndsId);
+            return true;
         }
-        catch (JSDisconnectedException)
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or TaskCanceledException or InvalidOperationException)
         {
-        }
-        catch (JSException)
-        {
+            return false;
         }
     }
 
@@ -414,7 +422,13 @@
         {
             // A save never goes out with a time the admin didn't mean: an unreadable, half-typed or two-way one, or an
             // end before the start.
-            await CheckUnfinishedAsync();
+            // A half-typed field reads as empty ("at once", "no end"), so without the browser's answer nothing is saved.
+            if (!await CheckUnfinishedAsync())
+            {
+                Snackbar.Add("Couldn't check the start and end times in your browser, so nothing was saved. Reload the page and try again", Severity.Error);
+                return;
+            }
+
             var times = Read(form);
             if (!times.Ok || !ReferenceEquals(_form, form))
             {
@@ -486,12 +500,16 @@
         Dismissible = form.Dismissible,
     };
 
-    private string State(Announcement announcement) =>
-        AnnouncementRules.IsActive(announcement, _now) ? "showing"
-        : announcement.Starts > _now ? "scheduled"
+    private string State(Announcement announcement) => StateOf(announcement, _now);
+
+    private string StateWord(Announcement announcement) => Word(StateOf(announcement, _now));
+
+    private static string StateOf(Announcement announcement, DateTime now) =>
+        AnnouncementRules.IsActive(announcement, now) ? "showing"
+        : announcement.Starts > now ? "scheduled"
         : "ended";
 
-    private string StateWord(Announcement announcement) => State(announcement) switch
+    private static string Word(string state) => state switch
     {
         "showing" => "Showing",
         "scheduled" => "Scheduled",
@@ -503,23 +521,46 @@
 
     // The phone's second line: "Warning · Everyone signed in · Scheduled · starts tomorrow". Info, the usual kind, goes
     // unsaid; the other two always name themselves, so the dot's colour is never the only sign.
-    private string Summary(Announcement announcement)
+    // The page's clock (_now) moves on with BrowserZone's once-a-minute tick, so this line and the status do too.
+    private string Summary(Announcement announcement) =>
+        Summary(announcement, Audience(announcement), _now, (_zoneHost?.Zone ?? BrowserTimeZone.Utc).Zone);
+
+    internal static string Summary(Announcement announcement, string audience, DateTime now, TimeZoneInfo zone)
     {
-        var zone = (_zoneHost?.Zone ?? BrowserTimeZone.Utc).Zone;
-        var now = Time.GetUtcNow().UtcDateTime;
         string Words(DateTime utc) => RelativeTime.Describe(utc, now, zone);
-        var when = State(announcement) switch
+        var state = StateOf(announcement, now);
+        var when = state switch
         {
             "scheduled" => $"starts {Words(announcement.Starts!.Value)}",
             "ended" => announcement.Ends is { } ended ? $"ended {Words(ended)}" : null,
             _ => announcement.Ends is { } ends ? $"ends {Words(ends)}" : "no end",
         };
         var severity = announcement.Severity == AnnouncementSeverity.Info ? null : AnnouncementBanner.Word(announcement.Severity);
-        return string.Join(" · ", new[] { severity, Audience(announcement), StateWord(announcement), when }.OfType<string>());
+        return string.Join(" · ", new[] { severity, audience, Word(state), when }.OfType<string>());
     }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && _zoneHost is not null)
+        {
+            _ticking = _zoneHost;
+            _ticking.Ticked += Tick;
+        }
+    }
+
+    private void Tick() => _ = InvokeAsync(() =>
+    {
+        _now = Time.GetUtcNow().UtcDateTime;
+        StateHasChanged();
+    });
 
     public async ValueTask DisposeAsync()
     {
+        if (_ticking is not null)
+        {
+            _ticking.Ticked -= Tick;
+        }
+
         if (_module is not null)
         {
             try

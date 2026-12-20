@@ -75,6 +75,10 @@
   if (section) {
     refresh();
     window.addEventListener('resize', refresh);
+    // The column also narrows without the window changing (the sidebar opening or closing), so watch the bar itself.
+    if ('ResizeObserver' in window) {
+      new ResizeObserver(refresh).observe(section);
+    }
     if (phone.addEventListener) {
       phone.addEventListener('change', refresh);
     }

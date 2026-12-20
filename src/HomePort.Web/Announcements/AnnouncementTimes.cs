@@ -28,38 +28,49 @@ internal static class AnnouncementTimes
 
     /// <summary>
     /// Reads a field. Text unchanged from <paramref name="original"/> (the stored time the editor opened with) keeps
-    /// that exact time, so saving only the title never moves it. A time that happens twice uses
-    /// <paramref name="offset"/> (the admin's choice), else the original's offset when the original was in that same
-    /// repeated hour, else it's an error until the admin chooses.
+    /// that exact time, so saving only the title never moves it, unless the admin explicitly chose the other occurrence
+    /// of a time that happens twice. A time that happens twice uses <paramref name="offset"/> (the admin's choice), else
+    /// the original's offset when the original was in that same repeated hour, else it's an error until the admin chooses.
     /// </summary>
     public static AnnouncementTime Read(string? text, TimeZoneInfo zone, TimeSpan? offset = null, DateTime? original = null)
     {
+        var error = TryParse(text, zone, out var parsed, out var choices);
         if (original is { } kept && string.Equals(text?.Trim(), Format(kept, zone), StringComparison.Ordinal))
         {
-            var local = Local(kept, zone);
-            return zone.IsAmbiguousTime(local)
-                ? new(kept, null, Choices(zone, local), zone.GetUtcOffset(DateTime.SpecifyKind(kept, DateTimeKind.Utc)))
-                : new(kept, null, [], null);
+            var keptOffset = zone.GetUtcOffset(DateTime.SpecifyKind(kept, DateTimeKind.Utc));
+            if (choices.Count == 0)
+            {
+                return new(kept, null, [], null);
+            }
+
+            return offset is { } other && other != keptOffset && choices.Contains(other)
+                ? new(DateTime.SpecifyKind(parsed!.Value - other, DateTimeKind.Utc), null, choices, other)
+                : new(kept, null, choices, keptOffset);
         }
 
-        var error = TryParse(text, zone, out var parsed, out var choices);
         if (error is not null || choices.Count == 0)
         {
             return new(parsed, error, choices, null);
         }
 
         var wall = parsed!.Value;
-        TimeSpan? originalOffset = original is { } before && zone.IsAmbiguousTime(Local(before, zone))
-            ? zone.GetUtcOffset(DateTime.SpecifyKind(before, DateTimeKind.Utc))
-            : null;
         var chosen = offset is { } picked && choices.Contains(picked) ? picked
-            : originalOffset is { } same && choices.Contains(same) ? same
+            : original is { } before && SameRepeatedHour(zone, wall, choices, before) ? zone.GetUtcOffset(DateTime.SpecifyKind(before, DateTimeKind.Utc))
             : (TimeSpan?)null;
         return chosen is { } use
             ? new(DateTime.SpecifyKind(wall - use, DateTimeKind.Utc), null, choices, use)
             : new(null, Twice, choices, null);
     }
 
+    // Whether the stored time falls in the same repeated hour as the wall time just typed (not merely one with the same
+    // offsets, a year later): both repeat, with the same two offsets, and they're closer together than that hour is long.
+    private static bool SameRepeatedHour(TimeZoneInfo zone, DateTime wall, IReadOnlyList<TimeSpan> choices, DateTime originalUtc)
+    {
+        var local = Local(originalUtc, zone);
+        return zone.IsAmbiguousTime(local) &&
+               Choices(zone, local).SequenceEqual(choices) &&
+               (wall - local).Duration() < (choices[0] - choices[1]).Duration();
+    }
     /// <summary>
     /// Reads what the input holds: null (empty, so "at once" or "no end") or the time in UTC. Returns why it can't be
     /// read, or null when it can. A time that happens twice can't be read this way: use <see cref="Read"/>.
