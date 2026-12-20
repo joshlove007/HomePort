@@ -638,7 +638,10 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   is under 3:1, so colour can't be the only difference (WCAG 1.4.1). Buttons rendered as links keep their look.
 - **Alerts** (`MudAlert`, text and outlined) write their text and icon half in their status colour and half in the text
   colour (`color-mix`), at least 5:1 on their tint in both themes; MudBlazor's own colours are 2.7:1 to 3.6:1. This
-  uses MudBlazor's palette variables, which follow light/dark in dialogs too.
+  uses MudBlazor's palette variables, which follow light/dark in dialogs too. Text alerts are tinted with the status
+  tokens' `-bg` (MudBlazor's dark tint is a neutral grey) and links in any alert are `--hp-info` (6:1 or more in light,
+  7:1 or more in dark). The status tokens follow the admin's choice into dialogs through `app.css`'s
+  `:root:has(.hp-admin[data-theme=...])` blocks.
 
 ### Tab shell
 
@@ -829,7 +832,8 @@ own `-bg` in its theme, so status *text* can use them directly; a test (`Homepag
   in `--hp-surface`.
 - Red is for blocking errors and destructive actions only; something that will probably fix itself is amber.
 - Change a value in all four theme blocks of `app.css` (`:root`, the dark media query, `[data-theme="light"]`,
-  `[data-theme="dark"]`) and keep the ratios.
+  `[data-theme="dark"]`), and in the two `:root:has(.hp-admin[data-theme=...])` blocks that carry them into admin
+  dialogs, and keep the ratios.
 ### Icon fonts
 
 Organizr data names icons as `<set>::<name>` (docs/spec/api/tabs.md "Icon references"). HomePort bundles these fonts
