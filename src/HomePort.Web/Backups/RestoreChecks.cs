@@ -119,7 +119,10 @@ internal static class RestoreChecks
             // What the restore does first, before the swap: drop foreign triggers and empty the sign-in tables.
             try
             {
-                PendingRestore.ClearSignIns(path);
+                if (PendingRestore.ClearSignIns(path) is > 0 and var codesCleared)
+                {
+                    notes.Add(PendingRestore.RecoveryCodesCleared(codesCleared));
+                }
             }
             catch (Exception exception) when (exception is InvalidDataException or SqliteException)
             {
@@ -132,6 +135,7 @@ internal static class RestoreChecks
                 if (await MigrateAsync(db, problems, cancellationToken))
                 {
                     await CheckIntegrityAsync(db, problems, cancellationToken);
+                    await CheckTablesAsync(db, problems, cancellationToken);
                     await CheckReadableAsync(db, problems, cancellationToken);
                     problems.AddRange(SettingsCheck.Problems(path));
                     if (problems.Count == 0 && !await db.Users.AnyAsync(u => u.GroupId == GroupLevels.Admin && !u.Disabled, cancellationToken))
@@ -200,6 +204,24 @@ internal static class RestoreChecks
         if (orphans.Count > 0)
         {
             problems.Add($"{orphans.Count} rows point at rows that don't exist ({string.Join(", ", orphans.Distinct(StringComparer.Ordinal))}).");
+        }
+    }
+
+    // Every table HomePort's model reads must be there once the migrations ran: an archive without Sessions, say, would
+    // restore fine and then let nobody sign in.
+    private static async Task CheckTablesAsync(HomePortDb db, List<string> problems, CancellationToken cancellationToken)
+    {
+        var present = await db.Database.SqlQueryRaw<string>("SELECT name AS Value FROM sqlite_master WHERE type = 'table'").ToListAsync(cancellationToken);
+        var missing = db.Model.GetEntityTypes()
+            .Select(entity => entity.GetTableName())
+            .OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(table => !present.Contains(table, StringComparer.OrdinalIgnoreCase))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        if (missing.Count > 0)
+        {
+            problems.Add($"The archive's database has no {string.Join(", ", missing)} table{(missing.Count == 1 ? string.Empty : "s")}, so HomePort couldn't use it.");
         }
     }
 

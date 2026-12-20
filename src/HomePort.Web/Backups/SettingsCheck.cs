@@ -100,10 +100,11 @@ internal static class SettingsCheck
                 continue;
             }
 
-            // A missing string reads as empty in practice; a missing list or nested object throws where it's used.
+            // Declared never null (strings included) and given a value by the class itself: a null from the JSON would
+            // break the code that reads it. A property the class leaves null by default isn't one it relies on.
             if (item is null)
             {
-                if (info.ReadState == NullabilityState.NotNull && property.PropertyType != typeof(string))
+                if (info.ReadState == NullabilityState.NotNull && DefaultOf(value.GetType(), property) is not null)
                 {
                     return at;
                 }
@@ -146,6 +147,18 @@ internal static class SettingsCheck
             element is null ? (elementInfo?.ReadState == NullabilityState.NotNull ? elementPath : null)
             : IsSettingsObject(element.GetType()) ? MissingValue(element, elementPath, depth + 1)
             : null;
+    }
+
+    private static object? DefaultOf(Type type, PropertyInfo property)
+    {
+        try
+        {
+            return Activator.CreateInstance(type) is { } fresh ? property.GetValue(fresh) : null;
+        }
+        catch (Exception exception) when (exception is MissingMethodException or TargetInvocationException or MemberAccessException)
+        {
+            return null;
+        }
     }
 
     // HomePort's own classes; strings, numbers, JSON elements and the like hold no settings of their own.

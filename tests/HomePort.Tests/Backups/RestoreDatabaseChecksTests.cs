@@ -30,6 +30,21 @@ public sealed class RestoreDatabaseChecksTests
         }
     }
 
+    [Fact]
+    public void Two_factor_recovery_codes_are_cleared_and_counted()
+    {
+        using var temp = new TempDirectory();
+        var path = Database(temp, """
+            CREATE TABLE users (Id INTEGER, Username TEXT, totprecoverycodes TEXT);
+            INSERT INTO users VALUES (1, 'a', 'hash1 hash2'), (2, 'b', NULL), (3, 'c', 'hash3');
+            """);
+
+        Assert.Equal(2, PendingRestore.ClearSignIns(path));
+
+        Assert.Equal(0L, Scalar(path, "SELECT COUNT(*) FROM users WHERE totprecoverycodes IS NOT NULL"));
+        Assert.Equal(3L, Scalar(path, "SELECT COUNT(*) FROM users WHERE Username IS NOT NULL"));
+    }
+
     [Theory]
     [InlineData("Sessions")]
     [InlineData("sessions")]
@@ -51,6 +66,7 @@ public sealed class RestoreDatabaseChecksTests
     [InlineData("gate", """{"lanNetworks":[null]}""", "LanNetworks[0]")]
     [InlineData("gate", """{"hosts":["portal.example.test",null]}""", "Hosts[1]")]
     [InlineData("securityAlerts", """{"email":null}""", "Email")]
+    [InlineData("mail", """{"host":null}""", "Host")]
     public void Settings_with_nulls_where_a_value_is_needed_are_refused_naming_where(string section, string json, string where)
     {
         using var temp = new TempDirectory();

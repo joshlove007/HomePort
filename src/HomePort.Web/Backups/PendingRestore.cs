@@ -193,11 +193,17 @@ internal static partial class PendingRestore
                 {
                     if (marker.Step < RestoreStep.Copied)
                     {
-                        ClearSignIns(staged);
+                        var codesCleared = ClearSignIns(staged);
                         var safetyCopy = liveExisted && new FileInfo(live).Length > 0
                             ? (await DatabaseBackups.CreateAsync(live, time, BackupNote.BeforeRestore, CancellationToken.None)).Name
                             : null;
-                        marker = marker with { Step = RestoreStep.Copied, SafetyBackup = safetyCopy, Previous = Path.GetFileName(previous) };
+                        marker = marker with
+                        {
+                            Step = RestoreStep.Copied,
+                            SafetyBackup = safetyCopy,
+                            Previous = Path.GetFileName(previous),
+                            Warnings = codesCleared > 0 ? [RecoveryCodesCleared(codesCleared)] : marker.Warnings,
+                        };
                         Write(folder, marker);
                     }
 
@@ -352,9 +358,10 @@ internal static partial class PendingRestore
     /// bring old sessions and reset links back), and any view refuses the archive (a <c>Sessions</c> view would be read
     /// in place of the table). Names are compared the way SQLite resolves them, without case, and the delete and the
     /// check use each table's own name. Throws <see cref="InvalidDataException"/> when a trigger stays, a view is there
-    /// or a row survives, so the restore is refused before the swap.
+    /// or a row survives, so the restore is refused before the swap. It also clears two-factor recovery codes (codes
+    /// used since the export would work again), leaving two-factor sign-in on, and returns how many accounts had them.
     /// </summary>
-    internal static void ClearSignIns(string databasePath)
+    internal static int ClearSignIns(string databasePath)
     {
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString());
         connection.Open();
@@ -398,6 +405,40 @@ internal static partial class PendingRestore
                 }
             }
         }
+
+        return ClearRecoveryCodes(connection, objects);
+    }
+
+    /// <summary>What to tell admins after <paramref name="accounts"/> accounts lost their recovery codes in a restore.</summary>
+    public static string RecoveryCodesCleared(int accounts) =>
+        $"Two-factor recovery codes of {accounts} account(s) were cleared, since codes used after the export would work again; " +
+        "two-factor sign-in stays on. Everyone who uses it should make new recovery codes under Account › Security.";
+
+    private static int ClearRecoveryCodes(SqliteConnection connection, List<(string Type, string Name)> objects)
+    {
+        if (objects.FirstOrDefault(o => o.Type == "table" && string.Equals(o.Name, "Users", StringComparison.OrdinalIgnoreCase)) is not { Name: { } users })
+        {
+            return 0;
+        }
+
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT name FROM pragma_table_info($table) WHERE name = 'TotpRecoveryCodes' COLLATE NOCASE";
+        command.Parameters.AddWithValue("$table", users);
+        if (command.ExecuteScalar() is not string column)
+        {
+            return 0;
+        }
+
+        command.Parameters.Clear();
+        command.CommandText = $"UPDATE {Quote(users)} SET {Quote(column)} = NULL WHERE {Quote(column)} IS NOT NULL";
+        var cleared = command.ExecuteNonQuery();
+        command.CommandText = $"SELECT COUNT(*) FROM {Quote(users)} WHERE {Quote(column)} IS NOT NULL";
+        if (Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture) != 0)
+        {
+            throw new InvalidDataException("The archive's database still has two-factor recovery codes after clearing them; refused.");
+        }
+
+        return cleared;
     }
 
     private static List<(string Type, string Name)> SchemaObjects(SqliteConnection connection)

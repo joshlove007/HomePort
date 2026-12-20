@@ -66,14 +66,17 @@ Restoring takes three steps on the page and a restart:
    users, groups, tabs, categories, homepage items, bookmarks, settings sections, stored secrets, API tokens, audit
    entries, images and certificates. A wrong passphrase and a damaged or altered file are told apart.
 2. **Rehearse.** HomePort restores the archive's database into a throwaway folder, applies this version's migrations
-   there, runs SQLite's integrity and foreign key checks, reads the main tables through its own model, checks that the
+   there, runs SQLite's integrity and foreign key checks, checks that every table HomePort's model reads is there (an
+   archive without `Sessions`, say, would let nobody sign in), reads the main tables through its own model, checks that the
    settings sections are valid JSON and that every known section fits the class HomePort reads it as (the settings
-   classes' `Section` constants; one that doesn't, like `gate` with `"proxyEnabled": "bad"`, or that has `null` for a
-   list, a list entry or a nested object, like `"lanNetworks": [null]`, would stop HomePort at startup, so the
-   rehearsal names it and where, and staging checks it again), clears the sign-in tables the way the restore
-   will (triggers dropped first), and checks that every stored secret (and the Entra certificate) can be read, with this
+   classes' `Section` constants; one that doesn't, like `gate` with `"proxyEnabled": "bad"`, or that has `null` where
+   the class always has a value (a string, a list, a list entry or a nested object, like `"lanNetworks": [null]` or
+   `mail` with `"host": null`), would stop HomePort or a feature after the restore, so the
+   rehearsal names it and where, and staging checks it again), clears the sign-in tables and recovery codes the way
+   the restore will (triggers dropped first), and checks that every stored secret (and the Entra certificate) can be read, with this
    install's key ring or the archive's own, the same way the restore will. Then it deletes the folder. Problems stop
-   the restore; notes (the names of secrets that will need entering again, no enabled Admin account) are shown.
+   the restore; notes (the names of secrets that will need entering again, no enabled Admin account, how many
+   accounts' recovery codes will be cleared) are shown.
    An archive whose manifest says it was made more than 5 minutes in the future is refused when it's opened.
 3. **Restore at the next start.** Only after a rehearsal passed. The checked files are moved to `<data>/restore-pending/`
    and a marker is written last. Nothing changes yet; the page says "Restart HomePort to finish the restore" and can
@@ -90,6 +93,11 @@ At the next start, before anything opens the database:
   deletes) and any view refuses the archive (a `Sessions` view would be read in place of the table). Table names are
   matched without case, as SQLite resolves them, and the three tables are checked to be empty; if a trigger stays, a
   view is there or a row survives, the restore is refused before the swap;
+- two-factor **recovery codes are cleared** too: a code used after the export would otherwise work again. Two-factor
+  sign-in stays on (the authenticator app keeps working), and the restore's outcome, the page and the audit entry say
+  how many accounts lost their codes. **Everyone who uses two-factor sign-in should make new recovery codes** under
+  *Account › Security*; someone whose authenticator can't be read either (an archive without the key ring) needs an
+  admin to reset their two-factor sign-in;
 - the stored secrets and the Entra certificate are **protected again with this server's key ring**. The archive's
   keys never go into `keys/`: key files are stored unencrypted, so whoever made the archive knows them, and Data
   Protection chooses the key that protects new data by dates in those files, so a planted key could end up protecting

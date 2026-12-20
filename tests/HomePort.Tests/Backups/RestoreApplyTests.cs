@@ -141,6 +141,65 @@ public sealed class RestoreApplyTests
     }
 
     [Fact]
+    public async Task Recovery_codes_used_since_the_export_do_not_come_back_and_two_factor_stays_on()
+    {
+        using var data = new TempDirectory();
+        int userId;
+        using (var before = Factory(data))
+        {
+            var admin = await AdminAsync(before, "codes-admin");
+            var user = await before.AddUserAsync("codes-user", GroupLevels.User);
+            userId = user.Id;
+            await before.UpdateAsync(async db =>
+            {
+                (await db.Users.SingleAsync(u => u.Id == user.Id, Ct)).TotpRecoveryCodes = "synthetichash1 synthetichash2";
+                await db.SaveChangesAsync(Ct);
+            });
+            await using (var scope = before.Services.CreateAsyncScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(user.Id), "JBSWY3DPEHPK3PXP", Ct);
+            }
+
+            var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+            var report = await StageAsync(before, admin, archive);
+            Assert.Contains(report.Notes, note => note.Contains("recovery codes", StringComparison.Ordinal));
+        }
+
+        SqliteConnection.ClearAllPools();
+        using var after = Factory(data);
+        _ = after.Services;
+
+        Assert.Null(await after.QueryAsync(db => db.Users.Where(u => u.Id == userId).Select(u => u.TotpRecoveryCodes).SingleAsync(Ct)));
+        await using (var scope = after.Services.CreateAsyncScope())
+        {
+            Assert.True(await scope.ServiceProvider.GetRequiredService<SecretStore>().ExistsAsync(PasswordSignIn.TotpSecretName(userId), Ct));
+        }
+
+        var outcome = after.Services.GetRequiredService<RestoreOutcomes>().Last!;
+        Assert.Contains(outcome.Warnings, warning => warning.Contains("make new recovery codes", StringComparison.Ordinal));
+        Assert.Contains("recovery codes", Assert.Single(await after.AuditAsync("database.restore")).Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_archive_missing_a_table_HomePort_reads_fails_the_rehearsal()
+    {
+        using var data = new TempDirectory();
+        using var before = Factory(data);
+        var admin = await AdminAsync(before, "tables-admin");
+        ExecuteSql(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName), "DROP TABLE GateHandshakeCodes;");
+        var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+        await using var scope = before.Services.CreateAsyncScope();
+        using var upload = new RestoreUpload(data.Path);
+        await upload.SaveAsync(new MemoryStream(archive), Ct);
+        Assert.Null((await BackupsAdmin.OpenAsync(scope.ServiceProvider, admin, upload, Passphrase, Ct)).Error);
+
+        var (report, _) = await BackupsAdmin.RehearseAsync(scope.ServiceProvider, admin, upload, Ct);
+
+        Assert.False(report!.Passed);
+        Assert.Contains(report.Problems, problem => problem.Contains("no GateHandshakeCodes table", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_sessions_view_in_the_archive_fails_the_rehearsal()
     {
         using var data = new TempDirectory();
