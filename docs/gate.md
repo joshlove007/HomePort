@@ -440,8 +440,9 @@ Instead you (or a script you trust) write the few facts the gate needs in this f
   `upsteam`), a `null` list entry, unknown users or groups, a bad prefix or network, a host listed twice, a `group` on a rule that isn't
   `sign-in`: any problem and **nothing** is imported. The preview lists every problem at once.
 - **Preview** runs the real import in a transaction and throws it away, so it shows exactly what **Apply import** will
-  do: per host `Add` (with the mode, the groups and allow-listed people, the rules and the upstream, in words),
-  `Update` (with the changed fields and their new values) or `No change`,
+  do: per host `Add` (with the mode, the upstream and who gets in, worked out like the summary on the app's panel),
+  `Update` (with the changed fields and their new values, and who gets in now when one of them changes access) or
+  `No change`,
   and whether the LAN networks change. Apply is only offered for the text you previewed.
 - Paste up to 64,000 characters; drop or browse for a bigger file (at most 1 MB) instead, which stays on the server. At most 200
   apps. Apply reloads the gate at once and only says it worked when the import was saved **and** the gate loaded it;

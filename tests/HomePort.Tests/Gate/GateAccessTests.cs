@@ -453,9 +453,16 @@ public sealed class GateImportTests
         Assert.Contains("upstream: http://192.168.0.20:8989/", preview.Changes[0].Details, StringComparison.Ordinal);
         Assert.Contains("mode: LAN skips sign-in", preview.Changes[0].Details, StringComparison.Ordinal);
         Assert.DoesNotContain("BackendUrl", preview.Changes[0].Details, StringComparison.Ordinal);
-        Assert.Equal("LAN only (no sign-in, refuse others) · Admins only · http://192.168.0.20:8191/", preview.Changes[1].Details);
+        Assert.EndsWith("who gets in now: On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere: Admin → User, signed in", preview.Changes[0].Details, StringComparison.Ordinal);
+        // Said as the gate decides it, with the file's LAN networks: any LAN client gets in without signing in, so no group.
+        Assert.Equal(
+            "LAN only (no sign-in, refuse others) · http://192.168.0.20:8191/ · On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere: refused, even signed in",
+            preview.Changes[1].Details);
         // The allow lists are named; Power User needs no mention, since User and every lower number get in anyway.
-        Assert.Equal("LAN skips sign-in · Admin → User, plus import-friend · 2 path rules · http://192.168.0.21/", preview.Changes[2].Details);
+        Assert.Equal(
+            "LAN skips sign-in · http://192.168.0.21/ · On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere: Admin → User, plus import-friend, signed in · " +
+            "/admin: Admins only, signed in, even on your LAN · /api: anyone, no sign-in",
+            preview.Changes[2].Details);
         Assert.NotNull(preview.LanChange);
         Assert.Equal(1, await QueryAsync(factory, db => db.GatedApps.CountAsync(Cancel)));
         Assert.Empty((await QueryAsync(factory, db => new SettingsStore(db, TimeProvider.System).GetAsync<GateSettings>(GateSettings.Section, Cancel))).LanNetworks);
