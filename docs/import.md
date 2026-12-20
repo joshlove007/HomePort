@@ -241,12 +241,20 @@ sign-on group mappings.
 | `groups.defaultGroupId` | int or null | `null` | The group for directory accounts no mapping matches; `null` keeps their group (new accounts get the group marked default). |
 | `groups.denyWhenNoMatch` | bool | `false` | Refuse a directory sign-in when no mapping matches (wins over `defaultGroupId`). |
 
-- **Which groups.** At sign-in HomePort reads the person's `memberOf` and searches the base DN for groups that list
-  them as a member (Active Directory `(&(objectClass=group)(member=<dn>))`; OpenLDAP and FreeIPA `member` or
-  `uniqueMember`), at most 1000. With nested groups on, Active Directory's search uses the in-chain matching rule
-  (`member:1.2.840.113556.1.4.1941:=<dn>`, LDAP_MATCHING_RULE_IN_CHAIN), which also finds the groups those groups are in.
-  The sign-in reads them as the person signing in; the refresh and "Test as user" with the lookup account. A base DN is
-  needed.
+- **Which groups.** At sign-in HomePort reads the person's `memberOf` and searches for groups that list them as a
+  member (Active Directory `(&(objectClass=group)(member=<dn>))`; OpenLDAP and FreeIPA `member` or `uniqueMember`), at
+  most 1000. Active Directory is searched across the person's domain (the `DC=` part of their DN, with the domain scope
+  control so no references to other partitions come back); other directories under the base DN. With nested groups on,
+  Active Directory's search uses the in-chain matching rule (`member:1.2.840.113556.1.4.1941:=<dn>`,
+  LDAP_MATCHING_RULE_IN_CHAIN), which also finds the groups those groups are in. On Active Directory the primary group
+  (`primaryGroupID`, usually Domain Users, which neither `memberOf` nor `member` lists) counts too: its SID is the
+  person's `objectSid` with their RID replaced by it, and with nested groups on so do the groups it's in. A `memberOf`
+  group the search didn't return (outside the base DN, say) is read by its DN for its names, at most 200 of them. The
+  sign-in reads them as the person signing in; the refresh and "Test as user" with the lookup account.
+- **Complete or nothing.** The list only counts when it's complete; otherwise nobody's group changes (and with refusal on, a
+  first sign-in is refused rather than creating an account): no search base (no base DN, and for Active Directory no `DC=` part),
+  a search that fails or that the directory answers with references (referrals aren't followed), a group or primary
+  group that can't be read, or more groups than the limits.
 - **Matching.** A key with `=` is a DN and matches a group's DN (case, spaces around separators, the order inside a
   multi-valued RDN and how a character is escaped don't count; an escaped `+`, `,` or `;` is text, never a separator). Any
   other key is a name and matches the group's common name or its `sAMAccountName`, without case, after a `DOMAIN\`

@@ -87,7 +87,7 @@ internal static class DirectoryGroupPreview
 
         if (person.Groups is not { } groups)
         {
-            return (Empty("unreadable", "Found them, but their groups couldn't be read (the lookup account may not be allowed to search groups). At sign-in they'd keep their group."), null);
+            return (Empty("unreadable", "Found them, but not all their groups could be read (no base DN, the lookup account may not search or read every group, or the directory pointed elsewhere for part of the answer). At sign-in they'd keep their group."), null);
         }
 
         var homeGroups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(cancellationToken);

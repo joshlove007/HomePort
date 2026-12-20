@@ -219,6 +219,25 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
     }
 
     [Fact]
+    public async Task A_user_name_longer_than_a_directory_link_holds_still_follows_the_mapping()
+    {
+        // The link keeps the first 200 characters of the name; the account keeps all of them.
+        var name = "long." + new string('n', 225);
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser, ["HP Super"] = GroupLevels.SuperUser });
+        AddPerson(name, "HP Power");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync(name));
+        Assert.Equal(GroupLevels.PowerUser, (await UserAsync(name)).GroupId);
+
+        AddPerson(name, "HP Super");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync(name));
+        Assert.Equal(GroupLevels.SuperUser, (await UserAsync(name)).GroupId);
+
+        await UseLdapAsync(g => (g.Mappings, g.DenyWhenNoMatch) = (new() { ["HP Power"] = GroupLevels.PowerUser }, true));
+        Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync(name));
+        Assert.Null((await UserAsync(name)).PasswordHash);
+    }
+
+    [Fact]
     public async Task Local_accounts_never_change_or_get_refused()
     {
         await UseLdapAsync(g => (g.Mappings, g.DenyWhenNoMatch) = (new() { ["HP Admins"] = GroupLevels.Admin }, true));

@@ -22,9 +22,9 @@ internal enum LdapBindStatus
 internal sealed record LdapLookup(string? Dn, string? LoginName, string BaseDn, bool IncludePhoto, IReadOnlyList<string>? Attributes = null, LdapGroupQuery? Groups = null);
 
 /// <summary>
-/// Read the person's groups: <c>memberOf</c> plus one search under the base DN for groups listing them as a member, at
-/// most <see cref="Limit"/> of them. <see cref="Nested"/> (Active Directory only) makes that search follow nested groups
-/// with the LDAP_MATCHING_RULE_IN_CHAIN rule (OID 1.2.840.113556.1.4.1941).
+/// Read the person's groups (<see cref="DirectoryGroups.LdapGroupReader"/>), at most <see cref="Limit"/> of them.
+/// <see cref="Nested"/> (Active Directory only) follows nested groups with the LDAP_MATCHING_RULE_IN_CHAIN rule
+/// (OID 1.2.840.113556.1.4.1941).
 /// </summary>
 internal sealed record LdapGroupQuery(bool Nested, int Limit = LdapGroupQuery.DefaultLimit)
 {
@@ -240,8 +240,11 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
 
     private static LdapPerson? Find(LdapConnection connection, LdapLookup lookup, string directoryType)
     {
-        string[] text = [.. StandardAttributes.Concat(lookup.Attributes ?? []).Concat(lookup.Groups is null ? [] : ["memberOf"]).Distinct(StringComparer.OrdinalIgnoreCase)];
-        string[] attributes = lookup.IncludePhoto ? [.. text, "thumbnailPhoto", "jpegPhoto"] : text;
+        var activeDirectory = directoryType is not ("openLdap" or "freeIpa");
+        string[] groupAttributes = lookup.Groups is null ? [] : activeDirectory ? ["memberOf", "primaryGroupID"] : ["memberOf"];
+        string[] text = [.. StandardAttributes.Concat(lookup.Attributes ?? []).Concat(groupAttributes).Distinct(StringComparer.OrdinalIgnoreCase)];
+        string[] binary = [.. lookup.IncludePhoto ? new[] { "thumbnailPhoto", "jpegPhoto" } : [], .. lookup.Groups is not null && activeDirectory ? new[] { "objectSid" } : []];
+        string[] attributes = [.. text, .. binary];
         var request = lookup.Dn is { Length: > 0 } dn
             ? new SearchRequest(dn, "(objectClass=*)", SearchScope.Base, attributes)
             : new SearchRequest(lookup.BaseDn, LdapFilter.ForLoginName(lookup.LoginName ?? string.Empty), SearchScope.Subtree, attributes) { SizeLimit = 1 };
@@ -256,9 +259,16 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
 
             var entry = response.Entries[0];
             var values = text.ToDictionary(name => name, name => Texts(entry, name), StringComparer.OrdinalIgnoreCase);
+            LdapGroups? groups = null;
+            if (lookup.Groups is { } query)
+            {
+                var person = new LdapEntry(entry.DistinguishedName, values,
+                    Bytes(entry, "objectSid") is { } sid ? new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase) { ["objectSid"] = sid } : null);
+                groups = LdapGroupReader.Read(person, lookup.BaseDn, query, directoryType, search => Search(connection, search, activeDirectory));
+            }
+
             return new LdapPerson(
-                Text(entry, "mail"), Text(entry, "displayName"), lookup.IncludePhoto ? Bytes(entry, "thumbnailPhoto") ?? Bytes(entry, "jpegPhoto") : null, lookup.IncludePhoto, values,
-                lookup.Groups is { } query ? FindGroups(connection, lookup.BaseDn, entry, query, directoryType) : null);
+                Text(entry, "mail"), Text(entry, "displayName"), lookup.IncludePhoto ? Bytes(entry, "thumbnailPhoto") ?? Bytes(entry, "jpegPhoto") : null, lookup.IncludePhoto, values, groups);
         }
         catch (DirectoryException)
         {
@@ -268,65 +278,39 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
     }
 
     /// <summary>
-    /// The person's groups: <c>memberOf</c> and a search for groups naming them as a member, merged by DN. Null when the
-    /// search fails, so a partial answer never counts as the whole list (group mapping keeps the current group then).
+    /// One group search for <see cref="LdapGroupReader"/>; null when it fails (a DN that can't be read, an error). Active
+    /// Directory gets the domain scope control, so a search at the top of the domain isn't answered with references to its
+    /// DNS application partitions; any reference that still comes back is reported, never followed.
     /// </summary>
-    private static LdapGroups? FindGroups(LdapConnection connection, string baseDn, SearchResultEntry person, LdapGroupQuery query, string directoryType)
+    private static LdapSearchResult? Search(LdapConnection connection, LdapSearch search, bool activeDirectory)
     {
-        var groups = new Dictionary<string, (string Dn, List<string> Names)>(StringComparer.Ordinal);
-        var truncated = false;
-        foreach (var dn in Texts(person, "memberOf"))
+        var request = new SearchRequest(search.Base, search.Filter, search.BaseOnly ? SearchScope.Base : SearchScope.Subtree, search.Attributes) { SizeLimit = search.SizeLimit };
+        if (activeDirectory)
         {
-            if (groups.Count >= query.Limit)
-            {
-                truncated = true;
-                break;
-            }
-
-            groups.TryAdd(LdapNames.NormalizeDn(dn), (dn, []));
+            request.Controls.Add(new DomainScopeControl { IsCritical = false });
         }
 
-        if (!string.IsNullOrWhiteSpace(baseDn) && !truncated)
+        SearchResponse response;
+        var sizeLimitHit = false;
+        try
         {
-            var filter = LdapFilter.ForGroupsOf(person.DistinguishedName, directoryType, query.Nested);
-            var request = new SearchRequest(baseDn, filter, SearchScope.Subtree, "cn", "sAMAccountName") { SizeLimit = query.Limit };
-            SearchResponse response;
-            try
-            {
-                response = (SearchResponse)connection.SendRequest(request);
-            }
-            catch (DirectoryOperationException exception) when (exception.Response is SearchResponse { ResultCode: ResultCode.SizeLimitExceeded } partial)
-            {
-                response = partial;
-                truncated = true;
-            }
-            catch (DirectoryException)
-            {
-                return null;
-            }
-
-            foreach (SearchResultEntry group in response.Entries)
-            {
-                var key = LdapNames.NormalizeDn(group.DistinguishedName);
-                if (!groups.TryGetValue(key, out var found))
-                {
-                    if (groups.Count >= query.Limit)
-                    {
-                        truncated = true;
-                        break;
-                    }
-
-                    found = (group.DistinguishedName, []);
-                    groups[key] = found;
-                }
-
-                found.Names.AddRange(Texts(group, "cn").Concat(Texts(group, "sAMAccountName")));
-            }
+            response = (SearchResponse)connection.SendRequest(request);
+        }
+        catch (DirectoryOperationException exception) when (exception.Response is SearchResponse { ResultCode: ResultCode.SizeLimitExceeded } partial)
+        {
+            response = partial;
+            sizeLimitHit = true;
+        }
+        catch (DirectoryException)
+        {
+            return null;
         }
 
-        return new LdapGroups([.. groups.Values.Select(g => new LdapGroup(g.Dn, [.. g.Names.Distinct(StringComparer.OrdinalIgnoreCase)]))], truncated);
+        var entries = response.Entries.Cast<SearchResultEntry>()
+            .Select(entry => new LdapEntry(entry.DistinguishedName, search.Attributes.ToDictionary(name => name, name => Texts(entry, name), StringComparer.OrdinalIgnoreCase)))
+            .ToList();
+        return new LdapSearchResult(entries, sizeLimitHit, response.References.Count > 0);
     }
-
     private static string? Text(SearchResultEntry entry, string attribute) =>
         entry.Attributes.Contains(attribute) && entry.Attributes[attribute].GetValues(typeof(string)) is [string value, ..] ? value : null;
 

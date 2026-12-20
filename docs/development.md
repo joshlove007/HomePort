@@ -216,9 +216,11 @@ property of the `ldap` section, page `Components/Admin/DirectoryGroupsPage.razor
 [import.md](import.md#directory-group-mapping-groups)). It's built like the single sign-on group mappings and reuses
 their editor (`GroupMappingEditor`, with its own labels and "everyone else" text).
 
-- `LdapGateway` reads the groups when the lookup asks (`LdapLookup.Groups`): `memberOf` plus one search for groups
-  listing the person (Active Directory's in-chain rule when nested groups are on), at most 1000; `LdapPerson.Groups` is
-  null when the search failed. Tests set `LdapPerson.Groups` on `FakeLdapGateway.People` (null: unreadable) and
+- `LdapGateway` reads the groups when the lookup asks (`LdapLookup.Groups`) through `LdapGroupReader`, which only sees
+  searches through a delegate (`LdapSearch` in, `LdapSearchResult` out), so `LdapGroupReaderTests` drive it without a
+  directory: `memberOf`, the groups listing the person (Active Directory's in-chain rule when nested groups are on), the
+  AD primary group, names for `memberOf` groups the search missed. `LdapPerson.Groups` is null whenever the list could
+  be incomplete. Sign-in tests set `LdapPerson.Groups` on `FakeLdapGateway.People` (null: unreadable) and
   `FakeLdapGateway.NestedGroups` for groups only the in-chain rule finds.
 - `DirectoryGroupMapper.Decide` is pure (match, most privileged wins, earlier on a tie; an incomplete list is
   `Unreadable`). `DirectoryGroupSync.ApplyAsync` changes an account in one serialized write: only directory accounts

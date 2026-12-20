@@ -21,8 +21,13 @@ internal static partial class DirectoryGroupSync
     /// directory created or an import made a directory account. Accounts that merely share a name or address with a
     /// directory entry are local accounts and keep their group.
     /// </summary>
+    /// <remarks>
+    /// The link's subject is the normalized user name cut to the column's length (<see cref="DirectoryIdentity.Subject"/>),
+    /// so the account's user name is compared in that same form: a long name would otherwise never match.
+    /// </remarks>
     public static bool Manages(User user, string subject) =>
-        user.AuthSource == DirectoryIdentity.Provider && PasswordSignIn.SameUsername(user.Username, subject);
+        user.AuthSource == DirectoryIdentity.Provider &&
+        PasswordSignIn.SameUsername(PasswordSignIn.DirectorySubject(PasswordSignIn.NormalizeUsername(user.Username)), subject);
 
     /// <summary>
     /// The existing HomePort group <paramref name="decision"/> gives, or null for "keep the group": a mapped group that

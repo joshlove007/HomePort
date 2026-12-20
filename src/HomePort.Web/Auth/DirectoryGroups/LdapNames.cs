@@ -39,6 +39,40 @@ internal static class LdapNames
     /// <summary>Whether <paramref name="text"/> looks like a DN (<c>attribute=value</c>) rather than a plain group name.</summary>
     public static bool IsDn(string text) => text.Contains('=', StringComparison.Ordinal);
 
+    /// <summary>
+    /// The domain a DN is in: its trailing <c>DC=</c> RDNs (<c>DC=corp,DC=example</c> for
+    /// <c>CN=pia,OU=People,DC=corp,DC=example</c>), or null when it has none.
+    /// </summary>
+    public static string? DomainRoot(string dn)
+    {
+        var rdns = Rdns(dn);
+        var start = rdns.Count;
+        while (start > 0 && rdns[start - 1] is [var only] && only.Attribute.Equals("dc", StringComparison.OrdinalIgnoreCase) && only.Value.Length > 0)
+        {
+            start--;
+        }
+
+        return start == rdns.Count ? null : string.Join(',', rdns.Skip(start).Select(rdn => "DC=" + Rfc4514Value(rdn[0].Value)));
+    }
+
+    // A value written back into a DN, with the characters RFC 4514 reserves escaped.
+    private static string Rfc4514Value(string value)
+    {
+        var builder = new StringBuilder(value.Length);
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (c is ',' or '+' or '"' or '\\' or '<' or '>' or ';' or '=' || (i == 0 && c is '#' or ' ') || (i == value.Length - 1 && c == ' '))
+            {
+                builder.Append('\\');
+            }
+
+            builder.Append(c);
+        }
+
+        return builder.ToString();
+    }
+
     // Every character RFC 4514 gives a meaning, plus '=', written with a backslash; nothing else is.
     private static string Escape(string text)
     {
