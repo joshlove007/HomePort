@@ -115,12 +115,25 @@ internal static class RestoreChecks
         {
             var path = Path.Combine(folder, DatabaseSetup.DatabaseFileName);
             File.Copy(DatabaseIn(upload), path);
-            await using (var db = Open(path))
+
+            // What the restore does first, before the swap: drop foreign triggers and empty the sign-in tables.
+            try
             {
+                PendingRestore.ClearSignIns(path);
+            }
+            catch (Exception exception) when (exception is InvalidDataException or SqliteException)
+            {
+                problems.Add(exception is InvalidDataException ? exception.Message : "The archive's sign-in tables couldn't be cleared.");
+            }
+
+            if (problems.Count == 0)
+            {
+                await using var db = Open(path);
                 if (await MigrateAsync(db, problems, cancellationToken))
                 {
                     await CheckIntegrityAsync(db, problems, cancellationToken);
                     await CheckReadableAsync(db, problems, cancellationToken);
+                    problems.AddRange(SettingsCheck.Problems(path));
                     if (problems.Count == 0 && !await db.Users.AnyAsync(u => u.GroupId == GroupLevels.Admin && !u.Disabled, cancellationToken))
                     {
                         notes.Add("The archive has no enabled Admin account. Use the admin command to make one after the restore.");
@@ -202,17 +215,7 @@ internal static class RestoreChecks
             await db.HomepageItems.AsNoTracking().ToListAsync(cancellationToken);
             await db.GatedApps.AsNoTracking().ToListAsync(cancellationToken);
             await db.ApiTokens.AsNoTracking().ToListAsync(cancellationToken);
-            foreach (var section in await db.Settings.AsNoTracking().ToListAsync(cancellationToken))
-            {
-                try
-                {
-                    using var _ = JsonDocument.Parse(section.Json);
-                }
-                catch (JsonException)
-                {
-                    problems.Add($"The settings section '{section.Name}' isn't valid JSON.");
-                }
-            }
+            await db.Settings.AsNoTracking().ToListAsync(cancellationToken);
         }
         catch (Exception exception) when (exception is InvalidOperationException or InvalidCastException or FormatException or SqliteException)
         {

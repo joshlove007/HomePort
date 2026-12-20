@@ -278,6 +278,22 @@ internal static class BackupsAdmin
             return (null, new AdminError(StatusCodes.Status409Conflict, "Run a rehearsal that passes first."));
         }
 
+        // Again, on the very files that are staged: a section HomePort can't read would stop it at startup.
+        List<string> unreadable;
+        try
+        {
+            unreadable = SettingsCheck.Problems(RestoreChecks.DatabaseIn(upload));
+        }
+        catch (SqliteException)
+        {
+            unreadable = ["The archive's settings can't be read."];
+        }
+
+        if (unreadable.Count > 0)
+        {
+            return (null, new AdminError(StatusCodes.Status409Conflict, string.Join(" ", unreadable)));
+        }
+
         var db = services.GetRequiredService<HomePortDb>();
         var time = services.GetRequiredService<TimeProvider>();
         var dataPath = services.GetRequiredService<HomePortOptions>().ResolvedDataPath;

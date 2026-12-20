@@ -126,7 +126,7 @@ internal sealed partial class SecurityAlertWatcher(
                 }
 
                 scan.StateChanged |= await CheckAdminsAsync(db, state, entries, now, Raise, cancellationToken);
-                scan.StateChanged |= await CheckGateAsync(store, state, entries, now, Raise, cancellationToken);
+                scan.StateChanged |= await CheckGateAsync(store, state, entries, now, Raise, logger, cancellationToken);
                 scan.StateChanged |= await CheckTlsAsync(db, state, now, Raise, cancellationToken);
                 // Only once caught up: while working through a backlog, failures are counted by their own times, and the
                 // wall clock would drop the ones the next batch still needs.
@@ -177,7 +177,7 @@ internal sealed partial class SecurityAlertWatcher(
     {
         var tls = await ReadTlsAsync(db, cancellationToken);
         var last = await db.AuditLog.MaxAsync(a => (long?)a.Id, cancellationToken) ?? 0;
-        var gateOn = (await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken)).ProxyEnabled;
+        var gateOn = await GateOnAsync(store, logger, cancellationToken);
         if (SecurityAlertState.Load(StatePath) is { } saved)
         {
             // A database restored from an older backup: start from its end rather than wait for ids to catch up.
@@ -212,9 +212,10 @@ internal sealed partial class SecurityAlertWatcher(
     /// API, an import): the stored setting against the state the entries left. Returns whether that state changed.
     /// </summary>
     private static async Task<bool> CheckGateAsync(
-        SettingsStore store, SecurityAlertState state, List<AuditEntry> entries, DateTime now, Action<SecurityAlert> raise, CancellationToken cancellationToken)
+        SettingsStore store, SecurityAlertState state, List<AuditEntry> entries, DateTime now, Action<SecurityAlert> raise, ILogger logger,
+        CancellationToken cancellationToken)
     {
-        var on = (await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken)).ProxyEnabled;
+        var on = await GateOnAsync(store, logger, cancellationToken);
         if (state.GateOn == on)
         {
             return false;
@@ -350,6 +351,24 @@ internal sealed partial class SecurityAlertWatcher(
     }
 
     private static string DefaultsJson(object defaults) => JsonSerializer.Serialize(defaults, defaults.GetType(), StoredJson);
+
+    // The gate section as the gate itself reads it: one that doesn't fit its class is off (GateConfig does the same),
+    // logged rather than stopping every look.
+    private static async Task<bool> GateOnAsync(SettingsStore store, ILogger logger, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken)).ProxyEnabled;
+        }
+        catch (JsonException)
+        {
+            LogGateUnreadable(logger);
+            return false;
+        }
+    }
+
+    [LoggerMessage(EventId = 2103, Level = LogLevel.Error, Message = "The gate settings can't be read; security alerts treat the built-in gate as off")]
+    private static partial void LogGateUnreadable(ILogger logger);
 
     [LoggerMessage(EventId = 2101, Level = LogLevel.Warning, Message = "Looking for security events failed ({Exception}); trying again shortly")]
     private static partial void LogScanFailed(ILogger logger, string exception);

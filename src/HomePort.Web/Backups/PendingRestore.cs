@@ -345,21 +345,32 @@ internal static partial class PendingRestore
         return PrivateDirectory.Ensure(path).FullName;
     }
 
-    private static void ClearSignIns(string databasePath)
+    /// <summary>
+    /// Empties the sign-in tables of a database about to be restored (<paramref name="databasePath"/>, not open
+    /// anywhere else). HomePort's own schema has no triggers, so every trigger in it came with the archive and goes first:
+    /// a <c>BEFORE DELETE</c> trigger with <c>RAISE(IGNORE)</c> would otherwise turn the deletes into no-ops and bring
+    /// old sessions and reset links back. Throws <see cref="InvalidDataException"/> when a trigger stays or a row
+    /// survives, so the restore is refused before the swap.
+    /// </summary>
+    internal static void ClearSignIns(string databasePath)
     {
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString());
         connection.Open();
-        var tables = new HashSet<string>(StringComparer.Ordinal);
-        using (var command = connection.CreateCommand())
+        foreach (var trigger in SchemaNames(connection, "trigger"))
         {
-            command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table'";
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-            {
-                tables.Add(reader.GetString(0));
-            }
+            using var drop = connection.CreateCommand();
+
+            // A name from the archive, quoted as an identifier ("" escapes a quote inside it).
+            drop.CommandText = $"DROP TRIGGER \"{trigger.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+            drop.ExecuteNonQuery();
         }
 
+        if (SchemaNames(connection, "trigger").Count > 0)
+        {
+            throw new InvalidDataException("The archive's database has triggers that couldn't be removed; refused.");
+        }
+
+        var tables = SchemaNames(connection, "table");
         foreach (var table in ClearedTables.Where(tables.Contains))
         {
             using var command = connection.CreateCommand();
@@ -367,7 +378,27 @@ internal static partial class PendingRestore
             // The name is one of ClearedTables, never input.
             command.CommandText = $"DELETE FROM \"{table}\"";
             command.ExecuteNonQuery();
+            command.CommandText = $"SELECT COUNT(*) FROM \"{table}\"";
+            if (Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture) != 0)
+            {
+                throw new InvalidDataException($"The archive's database still has rows in {table} after clearing it; refused.");
+            }
         }
+    }
+
+    private static HashSet<string> SchemaNames(SqliteConnection connection, string type)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT name FROM sqlite_master WHERE type = $type";
+        command.Parameters.AddWithValue("$type", type);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            names.Add(reader.GetString(0));
+        }
+
+        return names;
     }
 
     // The old database and its WAL/journal move together (a stale WAL beside the new file would corrupt it).

@@ -28,8 +28,16 @@ internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeP
             if (scope.ServiceProvider.GetRequiredService<RestoreOutcomes>().Last is { Applied: true })
             {
                 // The restore set the watcher's old checkpoint aside: its first look now takes the baseline at the end
-                // of the restored log, so the restore's own entry below is the first thing it reads afterwards.
-                await scope.ServiceProvider.GetRequiredService<SecurityAlertWatcher>().ScanAsync(cancellationToken);
+                // of the restored log, so the restore's own entry below is the first thing it reads afterwards. A look
+                // that fails (a setting it can't read) is logged; the watcher tries again on its own and startup goes on.
+                try
+                {
+                    await scope.ServiceProvider.GetRequiredService<SecurityAlertWatcher>().ScanAsync(cancellationToken);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
+                {
+                    LogFailed(logger, exception);
+                }
             }
 
             await BackupsAdmin.AuditOutcomeAsync(scope.ServiceProvider, cancellationToken);

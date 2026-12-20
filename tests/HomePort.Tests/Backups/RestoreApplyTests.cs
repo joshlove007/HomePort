@@ -113,6 +113,79 @@ public sealed class RestoreApplyTests
     }
 
     [Fact]
+    public async Task A_trigger_in_the_archive_cannot_keep_old_sign_ins_alive()
+    {
+        using var data = new TempDirectory();
+        using (var before = Factory(data))
+        {
+            var admin = await AdminAsync(before, "trigger-admin");
+
+            // A planted database whose triggers silently skip the deletes that end sessions and reset links.
+            ExecuteSql(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName), """"
+                CREATE TRIGGER keep_sessions BEFORE DELETE ON Sessions BEGIN SELECT RAISE(IGNORE); END;
+                CREATE TRIGGER "keep ""tokens""" BEFORE DELETE ON AccountTokens BEGIN SELECT RAISE(IGNORE); END;
+                """");
+            Assert.NotEqual(0, await before.QueryAsync(db => db.Sessions.CountAsync(Ct)));
+
+            var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+            var report = await StageAsync(before, admin, archive);
+            Assert.True(report.Passed);
+        }
+
+        SqliteConnection.ClearAllPools();
+        using var after = Factory(data);
+        _ = after.Services;
+
+        Assert.Equal(0, await after.QueryAsync(db => db.Sessions.CountAsync(Ct)));
+        Assert.Equal(0, await after.QueryAsync(db => db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM sqlite_master WHERE type = 'trigger'").SingleAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task Settings_that_do_not_fit_their_class_are_refused_and_do_not_stop_a_running_install()
+    {
+        using var data = new TempDirectory();
+        using var before = Factory(data);
+        var admin = await AdminAsync(before, "settings-admin");
+        await before.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = "gate", Json = "{\"proxyEnabled\":\"bad\"}", Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        // Valid JSON that doesn't fit GateSettings: the gate and the alerts watcher log it and carry on.
+        await before.Services.GetRequiredService<HomePort.Web.Gate.Proxy.GateConfig>().ReloadAsync(Ct);
+        await before.Services.GetRequiredService<SecurityAlertWatcher>().ScanAsync(Ct);
+        Assert.Contains(before.Logs.Entries, entry => entry.Message.Contains("settings section gate can't be read", StringComparison.Ordinal));
+
+        var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+        await using var scope = before.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        using var upload = new RestoreUpload(data.Path);
+        await upload.SaveAsync(new MemoryStream(archive), Ct);
+        Assert.Null((await BackupsAdmin.OpenAsync(services, admin, upload, Passphrase, Ct)).Error);
+
+        var (report, _) = await BackupsAdmin.RehearseAsync(services, admin, upload, Ct);
+        Assert.False(report!.Passed);
+        Assert.Contains(report.Problems, problem => problem.Contains("'gate'", StringComparison.Ordinal) && problem.Contains("GateSettings", StringComparison.Ordinal));
+
+        // Checked again on the staged files themselves, even after a rehearsal that passed.
+        upload.Rehearsal = new RehearsalReport([], [], 0, 0, 0);
+        var (marker, error) = await BackupsAdmin.StageAsync(services, admin, upload, Ct);
+        Assert.Null(marker);
+        Assert.Contains("'gate'", error!.Message, StringComparison.Ordinal);
+        Assert.Null(PendingRestore.Read(data.Path));
+    }
+
+    private static void ExecuteSql(string databasePath, string sql)
+    {
+        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    [Fact]
     public async Task An_archive_dated_in_the_future_is_refused()
     {
         using var data = new TempDirectory();
