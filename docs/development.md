@@ -392,7 +392,17 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 - Times on admin pages: wrap the page in `<BrowserZone>` and show each time with `<LocalTime Value="..." />` ("3 hours
   ago", the full date and time in the viewer's own time zone on hover and focus; UTC until the browser has answered).
   "Yesterday" and "3 days ago" count calendar days in that zone, and the words move on once a minute while the page is
-  live (one timer per `BrowserZone`).
+  live (one timer per `BrowserZone`). `Focusable="false"` keeps a time out of the Tab order (screen readers still get
+  the full time): Backups does that, so its rows aren't a string of stops that do nothing.
+- **Keyboard.** Escape closes every admin dialog (`MudDialogProvider CloseOnEscapeKey` in AdminLayout; closing counts
+  as Cancel). A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
+  `wwwroot/js/admin-focus.js`): `Focus.Open("#form-id")` when it opens (the first field gets focus, the button that
+  opened it is remembered, even if it disables itself), `Focus.Move("#button-id")` for the next step of the same flow
+  (a new token's Copy button), and `Focus.Return()` on Cancel, Done or Save (back to that button). The moves run after
+  the next render (`AdminPage.OnAfterRenderAsync`; a page overriding it calls the base).
+- **Destructive actions** look the same everywhere: a grey outline icon (`Class="hp-danger-icon"` on a
+  `MudIconButton`, or `hp-menu-danger` on a kebab menu's Delete) that turns red only when pointed at or focused, and
+  a confirm dialog whose button is the one red thing (`AdminPage.ConfirmAsync`, `UserConfirmDialog`, `hp-danger-button`).
 - **Add a section to the account area the same way**: `@attribute [AccountLink("Sessions", "Where you're signed in",
   Order = 20, Icon = Icons.Material.Outlined.Devices)]` on a `Components/Portal/` page, and wrap the page in
   `<AccountShell Section="/account/sessions" Title="Sessions">`. The shell draws the section menu (left on wide screens,
@@ -606,7 +616,8 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **One save model:** the unsaved-changes bar ([Settings forms](#settings-forms)). Tests, uploads, generating a key
   and other immediate actions are outlined buttons where they belong.
 - **Buttons.** The brand gradient is for the one primary action of a page: the header's filled primary action, the
-  bar's Save and a dialog's confirm button (`app.css`). Any other filled primary MudBlazor button is flat `--hp-blue`
+  bar's Save, a dialog's confirm button and `Class="hp-primary-action"` on the one thing to do in a step (a finished
+  export's Download) (`app.css`). Any other filled primary MudBlazor button is flat `--hp-blue`
   (white on it is 5.2:1 in both themes); secondary actions are outlined or text buttons.
 - **Status words** (`<StatusBadge Status="AdminStatus.Ok" Detail="200" />`): exactly four, one colour each from the
   shared status tokens and a dot, so it never rests on colour alone: **Off** (not in use, muted), **Needs setup** (on
@@ -654,7 +665,11 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   that is down, fire `load` like any other), so the detectable reasons are: `timeout`
   (no `load` in 8 seconds), `down` (the server says the app isn't answering, below), `insecure` (http:// app in an https:// portal, except loopback hosts browsers trust:
   `localhost`, `*.localhost`, 127.0.0.0/8 and `[::1]`), `blocked` (a same-origin
-  frame left at `about:blank`, or the server hint below). Elements in the panel carry `data-hp-reason` with the
+  frame left at `about:blank`, or the server hint below), and `local`: an app on the viewer's own computer (a loopback
+  host, see below) that the server can't check, where Chromium would otherwise paint its white error page into the
+  frame. Its card asks "Is <app> running on this computer?" in the portal's colours, with Open in a new window, Try
+  again and Show the page anyway; showing it is remembered for that tab in `sessionStorage`
+  (`homeport.local.<tab id>`), so an app that does run there loads straight away for the rest of the session. Elements in the panel carry `data-hp-reason` with the
   space-separated reasons they belong to; `portal.js` hides the rest. For the rest, the header shows Reload and Open in a new
   window while an iframe tab is open (`HeaderModel.ShowTabActions`/`FrameUrl`, `hp:tabshown` carries `url`). The
   iframe has the page colour behind it and the portal's `color-scheme` (light or dark, from the theme), so a page that
@@ -802,7 +817,7 @@ exactly) so moving between the portal and admin feels like one app.
 | Order | `[menu (hamburger), sidebar navigation only] [apps 9-dot, launcher navigation only; never in the admin] [logo 32px + "HomePort" (+ open tab name on narrow screens; open tab logo and name after a divider on wide screens, in both navigation styles)] [spacer] [reload + open in new window, while an iframe tab is open; reload on wide screens only] [Search pill on wide screens, a 40px round Search button at 900px and below, when the page has a quick switcher (portal and admin)] [admin gear, Co-Admin and up, portal only (`ShowAdminButton`): in the admin the drawer leads to the Overview] [avatar menu]`. The admin puts its drawer button (phones) and "← Portal" first (`Leading`). Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. Portal pages put a "Skip to content" link before the header. |
 | Brand | `a.hp-brand` to `/`: `homeport-logo.svg` at 32x32, then `span.hp-brand-name` "HomePort" (Inter 700, 1.25rem), optional `span.hp-brand-tag` (e.g. "Admin"). |
 | Icon buttons | `.hp-icon-button`: 40px circle, Material icon at 24px (`currentColor`), hover and open state `--hp-hover`, focus ring 2px `--hp-focus`, `aria-label` and `title` on each. |
-| Account menu | `details.hp-usermenu[data-hp-popup]`, avatar 32px; panel `.hp-usermenu-panel` (240px, radius 12px, `--hp-shadow`): name, Account, Admin, speed test, chat, Theme, Sign out. |
+| Account menu | `details.hp-usermenu[data-hp-popup]`, avatar 32px; panel `.hp-usermenu-panel` (240px, radius 12px, `--hp-shadow`): name, Account, Admin, speed test, chat, Install HomePort (only when `js/pwa.js` offers it, see [Installable app](#installable-app)), Theme, Sign out. |
 | Theme | Three states in the menus: System / Light / Dark (`button[data-hp-theme-choice]`, `aria-pressed`). Cookie `homeport_theme` = `light` or `dark`, `Path=/`, `SameSite=Lax`, one year, `Secure` on https; absent means System. The server renders `data-theme` on `.hp-portal`; `<meta name="theme-color">` comes from `Components/Layout/ThemeColor.razor` in `App.razor`; `js/header.js` and `signin.js` swap it when the choice changes (one tag, or a light and a dark one for System). |
 | Script | `wwwroot/js/header.js` (load once per page). Event delegation on `document`, so it survives interactive re-renders. It also swaps any `img[data-fallback]` that fails to load (tab icons, app logos, portal and admin alike) for the generic icon. Emits `hp:launcheropen`, `hp:tabreload` and `hp:themechange` (`detail: { choice, dark }`, for MudBlazor's dark mode); listens for `hp:tabshown` (`detail: { name, url }`). `window.HomePortHeader.applyTheme('system'|'light'|'dark')`. The launcher closes when focus leaves both it and the Apps button; a new-window tile puts focus back on the Apps button. |
 | Links | Plain `href`s (`/`, `/admin`, `/account`, `/tab/<name>`); inside an interactive layout wrap the header in `data-enhance-nav="false"` so portal links do a full page load. |
@@ -1088,6 +1103,14 @@ HomePort is a small progressive web app, on by default; the "Installable app" ca
   `updateViaCache: 'none'`) from the top window only, and only on the origin of `HomePort__PublicUrl` when that is set.
   **Off:** no manifest link, `js/pwa.js` unregisters the worker and deletes its caches, and `/sw.js` serves
   `Pwa/service-worker-off.js`, which does the same for a browser that only checks for an update.
+- **Install HomePort.** While it's on, `js/pwa.js` sets `data-hp-installable` on `<html>`, which shows "Install HomePort"
+  in the account menu: `prompt` when the browser fires `beforeinstallprompt` (the item calls its `prompt()`, then
+  hides; `appinstalled` hides it too), `ios` once on iPhone and iPad outside an installed app, where the item shows
+  Safari's steps ("tap Share, then Add to Home Screen") and is never offered again (`localStorage`
+  `homeport.installHint`).
+- **Manifest.** `background_color` is the dark page colour `#0b1220` (a manifest can't vary by scheme, and a dark
+  splash is less jarring in light mode than a white one in dark); the pages' media-scoped `theme-color` metas colour
+  the title bar.
 - **The worker** (`Pwa/service-worker.js`, embedded and served by `Pwa/PwaEndpoints.cs` with `Cache-Control: no-cache,
   no-store`) keeps one cache, `homeport-static-<version>` (a hash of the build and the worker), and drops older ones
   when it activates. It stores only same-origin `GET`s without a query or `Authorization` header for files whose name
@@ -1095,7 +1118,10 @@ HomePort is a small progressive web app, on by default; the "Installable app" ca
   (`clients.get(event.clientId)`, `frameType` `top-level`; a same-origin page in a tab's iframe, or a requester it
   can't identify, goes to the network), fetched again without cookies (`credentials: 'omit'`), keyed by address, and
   whose answer is a 200 marked `immutable` and not `private`, `no-store`, varying by cookie or setting one; plus the
-  offline page (`wwwroot/pwa/offline.html`, self-contained) at install. It never answers paths under `/api`, `/auth`,
+  offline page (`wwwroot/pwa/offline.html`) and its one script at install. The script, `wwwroot/pwa/offline-theme.js`
+  (a file, since CSP is `script-src 'self'`; the worker answers it from its cache), reads the `homeport_theme` cookie
+  and sets `data-theme` and the matching `theme-color`, so the offline page is light or dark like the rest of HomePort
+  (without the cookie it follows the system); its button has the brand gradient. It never answers paths under `/api`, `/auth`,
   `/.homeport`, `/gate`, `/_blazor`, `/_framework`, `/signin`, `/signout` or `/sso` (whole first segments of the
   decoded, lower-case path, as the server routes them, so `/API/x`, `/%61pi/x` and `/api?x` count), never stores a
   page, and only steps into top-level page loads (never a tab's iframe) to show the offline page when the network fails. Because it only ever serves files that

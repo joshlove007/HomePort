@@ -43,8 +43,8 @@
                 <div class="hp-backup-alert">
                     <div>
                         <strong>Restart HomePort to finish the restore.</strong>
-                        The archive made <LocalTime Value="pending.ArchiveCreated" /> is staged
-                        (by @(pending.StagedBy ?? "an admin"), <LocalTime Value="pending.Staged" />). At the next start HomePort keeps a copy of the
+                        The archive made <LocalTime Focusable="false" Value="pending.ArchiveCreated" /> is staged
+                        (by @(pending.StagedBy ?? "an admin"), <LocalTime Focusable="false" Value="pending.Staged" />). At the next start HomePort keeps a copy of the
                         current database in the list below, swaps in the archive's files and everyone signs in again. Until then nothing has changed.
                     </div>
                     <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="CancelStagedAsync" Disabled="_busy">Cancel restore</MudButton>
@@ -57,7 +57,7 @@
             <MudAlert Severity="@(outcome.Applied ? Severity.Success : Severity.Error)" Class="mb-4">
                 @if (outcome.Applied)
                 {
-                    <text>HomePort was restored at this start from the archive made <LocalTime Value="restored.ArchiveCreated" />.
+                    <text>HomePort was restored at this start from the archive made <LocalTime Focusable="false" Value="restored.ArchiveCreated" />.
                         @(outcome.SafetyBackup is { } copy ? $"The database from before is {copy}." : null)</text>
                     @foreach (var warning in outcome.Warnings)
                     {
@@ -101,7 +101,7 @@
                                     <div class="hp-list-row hp-backup-row" role="listitem">
                                         <span class="hp-list-tile hp-list-tile-plain" aria-hidden="true"><MudIcon Icon="@KindIcon(row.Note.Kind)" Size="Size.Small" /></span>
                                         <div class="hp-list-main">
-                                            <div class="hp-backup-title"><LocalTime Value="row.Created" /></div>
+                                            <div class="hp-backup-title"><LocalTime Focusable="false" Value="row.Created" /></div>
                                             <div class="hp-list-sub" title="@row.Name">@Describe(row)</div>
                                         </div>
                                         <div class="hp-list-actions">
@@ -186,7 +186,7 @@
                                         <div class="hp-backup-title">@ready.FileName</div>
                                         <div class="hp-list-sub">@DropZone.FormatSize(ready.Size) · @(ready.IncludesKeyRing ? "with the key ring" : "without the key ring") · the link works once, for @((int)BackupExports.Lifetime.TotalMinutes) minutes</div>
                                     </div>
-                                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download"
+                                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download" Class="hp-primary-action"
                                                Href="@($"/api/backups/exports/{ready.Ticket}")" download="@ready.FileName" OnClick="ExportTaken">Download</MudButton>
                                 </div>
                             }
@@ -221,7 +221,7 @@
                                 {
                                     <dl class="hp-backup-facts">
                                         <dt>Made</dt>
-                                        <dd><LocalTime Value="preview.Created" /> by HomePort @preview.HomePortVersion</dd>
+                                        <dd><LocalTime Focusable="false" Value="preview.Created" /> by HomePort @preview.HomePortVersion</dd>
                                         <dt>Database</dt>
                                         <dd class="@AgeClass(preview.Age)">@AgeText(preview)</dd>
                                         <dt>Key ring</dt>
@@ -328,6 +328,9 @@
     private string? _restorePassphrase;
     private string? _restoreProblem;
 
+    // This install's newest migration: a backup's database version is only named when it differs.
+    private string? _installMigration;
+
     // A new key gives a fresh drop zone, so it forgets the file once the restore was staged.
     private int _dropZoneKey;
 
@@ -346,7 +349,9 @@
     private async Task RefreshAsync()
     {
         await using var scope = Scopes.CreateAsyncScope();
-        _rows = BackupCatalog.List(scope.ServiceProvider.GetRequiredService<HomePortDb>());
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        _installMigration ??= db.Database.GetMigrations().LastOrDefault();
+        _rows = BackupCatalog.List(db);
         // A restore applied at this start keeps its marker until it's in the audit log; that one isn't waiting.
         _pending = PendingRestore.Read(Options.ResolvedDataPath) is { Step: RestoreStep.Staged } staged ? staged : null;
     }
@@ -523,7 +528,7 @@
         }
     }
 
-    private static string Describe(BackupRow row)
+    private string Describe(BackupRow row)
     {
         var parts = new List<string> { KindText(row.Note.Kind), DropZone.FormatSize(row.Size) };
         if (row.Note.Version is { Length: > 0 } version)
@@ -531,9 +536,9 @@
             parts.Add($"HomePort {version}");
         }
 
-        if (row.Note.Migration is { Length: > 0 } migration)
+        if (row.Note.Migration is { Length: > 0 } migration && migration != _installMigration && DatabaseFacts.VersionName(migration) is { } databaseVersion)
         {
-            parts.Add($"schema {SchemaName(migration)}");
+            parts.Add($"database version {databaseVersion}");
         }
 
         return string.Join(" · ", parts);
@@ -555,14 +560,11 @@
         _ => Icons.Material.Outlined.Update,
     };
 
-    // 20261219202424_AddSecurityAlerts -> AddSecurityAlerts
-    private static string SchemaName(string migration) => migration.IndexOf('_', StringComparison.Ordinal) is var i and > 0 ? migration[(i + 1)..] : migration;
-
     private static string AgeText(RestorePreview preview) => preview.Age switch
     {
-        SchemaAge.Same => $"Same version as this install ({SchemaName(preview.Migration ?? "")}).",
+        SchemaAge.Same => "Same version as this install.",
         SchemaAge.Older => $"Older than this install: {MigrationCount(preview.PendingMigrations)} applied when it's restored.",
-        SchemaAge.Newer => $"Newer than this install ({SchemaName(preview.Migration ?? "")}), so it can't be restored here. Update HomePort to {preview.HomePortVersion} or later first.",
+        SchemaAge.Newer => $"Newer than this install{(DatabaseFacts.VersionName(preview.Migration) is { } version ? $" (database version {version})" : null)}, so it can't be restored here. Update HomePort to {preview.HomePortVersion} or later first.",
         _ => "No HomePort database inside, so it can't be restored.",
     };
 

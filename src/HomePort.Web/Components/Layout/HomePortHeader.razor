@@ -87,6 +87,9 @@
                 {
                     <a href="@HomePort.Web.Plugins.Chat.ChatPage.Path">Chat</a>
                 }
+                @* Hidden until js/pwa.js offers it: when the browser can install HomePort, or once on iOS with Safari's steps. *@
+                <button type="button" class="hp-usermenu-install" data-hp-install>Install HomePort</button>
+                <p class="hp-usermenu-hint" data-hp-install-hint tabindex="-1">To install HomePort, tap Share in Safari, then Add to Home Screen.</p>
                 @ThemeChoice
                 <form method="post" action="@SignOutEndpoints.SignOutPath">
                     <AntiforgeryToken />

@@ -52,7 +52,7 @@
             {
                 <span></span>
             }
-            <MudIconButton Icon="@Icons.Material.Filled.Delete" aria-label="@($"Remove the rule for {(string.IsNullOrWhiteSpace(rule.Prefix) ? "this path" : rule.Prefix)}")"
+            <MudIconButton Icon="@Icons.Material.Outlined.Delete" Class="hp-danger-icon" aria-label="@($"Remove the rule for {(string.IsNullOrWhiteSpace(rule.Prefix) ? "this path" : rule.Prefix)}")"
                            OnClick="() => RemoveAsync(index)" />
         </div>
     }

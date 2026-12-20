@@ -1,5 +1,5 @@
-@* Asks before a user action that ends sessions, weakens sign-in or can't be undone (UserMenu). The confirming button is
-   the only red thing: the menu item itself stays neutral. *@
+@* Asks before something that ends sessions, weakens sign-in or can't be undone (UserMenu, AdminPage.ConfirmAsync). The
+   confirming button is the only red thing: the row's icon or menu item stays grey until pointed at (hp-danger-icon). *@
 
 <MudDialog>
     <DialogContent>
@@ -7,7 +7,7 @@
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Error" Class="hp-access-danger" OnClick="() => Dialog.Close(DialogResult.Ok(true))">@Yes</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Error" Class="hp-danger-button" OnClick="() => Dialog.Close(DialogResult.Ok(true))">@Yes</MudButton>
     </DialogActions>
 </MudDialog>
 

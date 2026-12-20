@@ -187,6 +187,7 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        await base.OnAfterRenderAsync(firstRender);
         if (_pendingEdit is not { } id || _tabs is null)
         {
             return;

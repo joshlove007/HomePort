@@ -41,20 +41,28 @@
             </MudText>
             <code class="hp-token-value mb-3" aria-label="New API token">@created.Token</code>
             <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
-                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.ContentCopy" OnClick="CopyAsync">Copy token</MudButton>
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.ContentCopy" OnClick="CopyAsync" id="hp-token-copy">Copy token</MudButton>
                 <MudSpacer />
-                <MudButton Variant="Variant.Text" OnClick="@(() => _created = null)">Done</MudButton>
+                <MudButton Variant="Variant.Text" OnClick="Done">Done</MudButton>
             </MudStack>
         </MudPaper>
     }
 
     @if (_showForm)
     {
-        <MudPaper Outlined="true" Class="pa-4 hp-form-column">
+        <MudPaper Outlined="true" Class="pa-4 hp-form-column" id="hp-token-form">
             <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">New token</MudText>
             <MudStack Spacing="3">
-                <MudTextField T="string" Immediate="true" @bind-Value="_name" Label="Name" MaxLength="ApiTokenRules.NameLimit"
-                              HelperText="What uses it, for example &quot;NAS secret rotation&quot;." />
+                <div>
+                    <MudTextField T="string" Immediate="true" @bind-Value="_name" Label="Name" MaxLength="ApiTokenRules.NameLimit"
+                                  HelperText="What uses it, for example &quot;NAS secret rotation&quot;." />
+                    @if (_list is not null && ApiTokenRules.NameInUse(_list.Active, _name))
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
+                            A token in use already has this name. Give this one its own, so you can tell them apart when one has to be revoked.
+                        </MudAlert>
+                    }
+                </div>
                 <MudNumericField T="int" Immediate="true" @bind-Value="_days" Label="Works for" Min="1" Max="ApiTokenRules.MaxDays"
                                  Adornment="Adornment.End" AdornmentText="days"
                                  HelperText="@ExpiryHint" />
@@ -71,7 +79,7 @@
             </MudStack>
             <MudStack Row="true" Spacing="2" Class="mt-3">
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CreateAsync" Disabled="_busy">Create token</MudButton>
-                <MudButton Variant="Variant.Text" OnClick="@(() => _showForm = false)" Disabled="_busy">Cancel</MudButton>
+                <MudButton Variant="Variant.Text" OnClick="CloseForm" Disabled="_busy">Cancel</MudButton>
             </MudStack>
         </MudPaper>
     }
@@ -159,6 +167,19 @@
         _days = ApiTokenRules.DefaultDays;
         _scopes = [];
         _showForm = true;
+        Focus.Open("#hp-token-form");
+    }
+
+    private void CloseForm()
+    {
+        _showForm = false;
+        Focus.Return();
+    }
+
+    private void Done()
+    {
+        _created = null;
+        Focus.Return();
     }
 
     private void Toggle(string scope, bool on)
@@ -189,6 +210,7 @@
             {
                 _created = created;
                 _showForm = false;
+                Focus.Move("#hp-token-copy");
             }
         }
         finally
@@ -199,7 +221,8 @@
 
     private async Task RevokeAsync(ApiTokenRules.Row token)
     {
-        if (!await ConfirmAsync("Revoke token", $"{token.Name} stops working at once. Scripts using it get no access until you give them a new token.", "Revoke"))
+        var which = token.Shown is { } shown ? $"{token.Name} ({shown})" : token.Name;
+        if (!await ConfirmAsync("Revoke token", $"{which} stops working at once. Scripts using it get no access until you give them a new token.", "Revoke"))
         {
             return;
         }
@@ -231,6 +254,7 @@
     @<MudTable T="ApiTokenRules.Row" Items="rows" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
         <HeaderContent>
             <MudTh>Name</MudTh>
+            <MudTh>Token</MudTh>
             <MudTh>Scopes</MudTh>
             <MudTh>Made by</MudTh>
             <MudTh>Created</MudTh>
@@ -240,6 +264,16 @@
         </HeaderContent>
         <RowTemplate>
             <MudTd DataLabel="Name">@context.Name</MudTd>
+            <MudTd DataLabel="Token">
+                @if (context.Shown is { } shown)
+                {
+                    <code class="hp-token-prefix" title="The token's first characters, to tell it apart">@shown</code>
+                }
+                else
+                {
+                    <span class="mud-text-secondary">-</span>
+                }
+            </MudTd>
             <MudTd DataLabel="Scopes">
                 <span class="hp-token-scopes">
                     @foreach (var scope in context.Scopes)
@@ -283,8 +317,8 @@
             <MudTd>
                 @if (revocable && context.IsActive(_now))
                 {
-                    <MudIconButton Icon="@Icons.Material.Outlined.Block" Size="Size.Small" Class="hp-token-revoke"
-                                   aria-label="@($"Revoke {context.Name}")" title="Revoke token" OnClick="@(() => RevokeAsync(context))" />
+                    <MudIconButton Icon="@Icons.Material.Outlined.Block" Size="Size.Small" Class="hp-danger-icon"
+                                   aria-label="@($"Revoke {context.Name}{(context.Shown is { } prefix ? $" ({prefix})" : null)}")" title="Revoke token" OnClick="@(() => RevokeAsync(context))" />
                 }
             </MudTd>
         </RowTemplate>

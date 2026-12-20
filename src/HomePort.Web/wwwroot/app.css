@@ -523,6 +523,7 @@ details[open] > .hp-icon-button,
 }
 
 .hp-usermenu-panel > a,
+.hp-usermenu-panel > .hp-usermenu-install,
 .hp-usermenu-panel form button {
   display: block;
   box-sizing: border-box;
@@ -536,6 +537,23 @@ details[open] > .hp-icon-button,
   text-align: left;
   text-decoration: none;
   cursor: pointer;
+}
+
+/* "Install HomePort" and Safari's steps: only when js/pwa.js offers them (data-hp-installable on <html>). */
+.hp-usermenu-panel > .hp-usermenu-install,
+.hp-usermenu-hint {
+  display: none;
+}
+
+html[data-hp-installable] .hp-usermenu-panel > .hp-usermenu-install {
+  display: block;
+}
+
+html[data-hp-install-hint] .hp-usermenu-hint {
+  display: block;
+  margin: .25rem .75rem .5rem;
+  color: var(--hp-muted);
+  font-size: .85rem;
 }
 
 .hp-usermenu-panel form {
@@ -598,6 +616,7 @@ details[open] > .hp-icon-button,
 }
 
 .hp-usermenu-panel > a:hover,
+.hp-usermenu-panel > .hp-usermenu-install:hover,
 .hp-usermenu-panel form button:hover {
   background: var(--hp-hover);
 }
@@ -1714,7 +1733,8 @@ details[open] > .hp-icon-button,
 }
 
 /* Primary actions share the brand gradient: .hp-button in plain HTML, and in the admin only a page's one primary action
-   (its header action, the unsaved-changes bar's Save, a dialog's confirm button). Other filled MudBlazor buttons are flat
+   (its header action, the unsaved-changes bar's Save, a dialog's confirm button, or .hp-primary-action on the one thing
+   to do in a step, like a finished export's Download). Other filled MudBlazor buttons are flat
    --hp-blue (white on it is 5.2:1 in both themes). */
 .hp-button,
 .mud-button-filled.mud-button-filled-primary:not(:disabled) {
@@ -1725,6 +1745,7 @@ details[open] > .hp-icon-button,
 .hp-button,
 .hp-page-actions .mud-button-filled.mud-button-filled-primary:not(:disabled),
 .mud-button-filled.mud-button-filled-primary.hp-unsaved-save:not(:disabled),
+.mud-button-filled.mud-button-filled-primary.hp-primary-action:not(:disabled),
 .mud-dialog-actions .mud-button-filled.mud-button-filled-primary:not(:disabled) {
   background: var(--hp-action-gradient);
 }
@@ -1968,6 +1989,7 @@ details[open] > .hp-icon-button,
   .hp-icon-button,
   .hp-usermenu-button,
   .hp-usermenu-panel > a,
+  .hp-usermenu-panel > .hp-usermenu-install,
   .hp-usermenu-panel form button,
   .hp-segmented button,
   .hp-category > summary {

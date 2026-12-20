@@ -417,6 +417,21 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task The_list_shows_each_tokens_first_six_characters_and_notices_a_name_already_in_use()
+    {
+        var (token, id, _) = await CreateAsync(ApiTokenScopes.ConfigRead);
+
+        var list = await _factory.QueryAsync(db => ApiTokenRules.ListAsync(db, DateTime.UtcNow, ApiTokenRules.EndedPageSize, Cancel));
+
+        var row = Assert.Single(list.Active, r => r.Id == id);
+        Assert.Equal(token[..6], row.Prefix);
+        Assert.Equal(token[..6] + "…", row.Shown);
+        Assert.True(ApiTokenRules.NameInUse(list.Active, $"  {row.Name.ToUpperInvariant()} "));
+        Assert.False(ApiTokenRules.NameInUse(list.Active, "a name no token has"));
+        Assert.False(ApiTokenRules.NameInUse(list.Active, "   "));
+    }
+
+    [Fact]
     public async Task Using_a_token_records_when_it_was_last_used()
     {
         var (token, id, _) = await CreateAsync(ApiTokenScopes.ConfigRead);
