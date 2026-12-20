@@ -33,7 +33,8 @@ reach it, and delete exports you no longer need. HomePort can't recover a forgot
 
 - **Back up now** makes a copy of the live database with SQLite's online backup (consistent, nothing stops). The page
   lists every copy, newest first, with its size, why it was made (by hand, scheduled, before an update, before a
-  restore), the HomePort version and the database schema (newest migration). Download or delete each one.
+  restore) and the HomePort version, plus the database version (the date of its newest migration, like
+  `database version 2026-12-19 17:22`) when it isn't this install's. Download or delete each one.
 - **Schedule and keep**: back up every day or every week (counted from the last scheduled run, which is kept in the
   `backups.schedule` settings section, so deleting backups doesn't bring the next one forward; checked every 15
   minutes), and keep only the newest *N* backups of any kind (0 keeps all). The retention runs after each new backup.

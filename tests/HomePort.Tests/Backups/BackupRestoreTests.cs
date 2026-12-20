@@ -2,6 +2,7 @@ using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Backups;
+using HomePort.Web.Compat;
 using HomePort.Web.SecurityAlerts;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
@@ -242,6 +243,37 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
         using var file = await adminClient.GetAsync(new Uri($"/api/backups/files/{backup.Name}", UriKind.Relative), Ct);
         Assert.Equal(HttpStatusCode.OK, file.StatusCode);
         Assert.Contains(await factory.AuditAsync("database.backup.download"), a => a.UserId == admin.Id);
+    }
+
+    [Fact]
+    public async Task The_backup_list_names_an_older_database_by_its_date_and_its_times_are_not_tab_stops()
+    {
+        var (admin, adminClient) = await AdminAsync(factory, "backup-list-words");
+        using var disposeClient = adminClient;
+        Assert.Null((await InScopeAsync(factory, services => BackupsAdmin.CreateBackupAsync(services, admin, Ct))).Error);
+        var (folder, current) = await factory.QueryAsync(db => Task.FromResult((DatabaseBackups.Folder(db), db.Database.GetMigrations().Last())));
+        // The copy taken before an update, a while ago: its database is older than this install's.
+        var older = Path.Combine(folder, "homeport-20200101000000.db");
+        await File.WriteAllTextAsync(older, "an older copy", Ct);
+        new BackupNote(BackupNote.Automatic, "0.9.0", "20261219172220_AddApiTokens").Write(older);
+
+        string html;
+        try
+        {
+            html = await adminClient.GetStringAsync(new Uri("/admin/backups", UriKind.Relative), Ct);
+        }
+        finally
+        {
+            File.Delete(older);
+            File.Delete(BackupNote.PathFor(older));
+        }
+
+        Assert.Contains("database version 2026-12-19 17:22", html, StringComparison.Ordinal);
+        Assert.DoesNotContain($"database version {DatabaseFacts.VersionName(current)}", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("AddApiTokens", html, StringComparison.Ordinal);
+        Assert.DoesNotContain(current[(current.IndexOf('_', StringComparison.Ordinal) + 1)..], html, StringComparison.Ordinal);
+        Assert.Contains("class=\"hp-access-time\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("tabindex=\"0\" class=\"hp-access-time\"", html, StringComparison.Ordinal);
     }
 
     [Fact]
