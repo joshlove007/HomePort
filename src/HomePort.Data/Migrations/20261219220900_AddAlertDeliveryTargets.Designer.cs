@@ -12,8 +12,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261219223407_AddAnnouncements")]
-partial class _20261219223407_AddAnnouncements
+[Migration("20261219220900_AddAlertDeliveryTargets")]
+partial class _20261219220900_AddAlertDeliveryTargets
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -75,74 +75,6 @@ partial class _20261219223407_AddAnnouncements
                 b.ToTable("AccountTokens");
             });
 
-        modelBuilder.Entity("HomePort.Data.Announcement", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("INTEGER");
-
-                b.Property<DateTime>("Created")
-                    .HasColumnType("TEXT");
-
-                b.Property<bool>("Dismissible")
-                    .HasColumnType("INTEGER");
-
-                b.Property<DateTime?>("Ends")
-                    .HasColumnType("TEXT");
-
-                b.PrimitiveCollection<string>("GroupIds")
-                    .IsRequired()
-                    .HasColumnType("TEXT");
-
-                b.Property<bool>("Public")
-                    .HasColumnType("INTEGER");
-
-                b.Property<string>("Severity")
-                    .IsRequired()
-                    .HasMaxLength(10)
-                    .HasColumnType("TEXT");
-
-                b.Property<DateTime?>("Starts")
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("Text")
-                    .IsRequired()
-                    .HasMaxLength(2000)
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("Title")
-                    .IsRequired()
-                    .HasMaxLength(120)
-                    .HasColumnType("TEXT");
-
-                b.Property<DateTime>("Updated")
-                    .HasColumnType("TEXT");
-
-                b.HasKey("Id");
-
-                b.HasIndex("Ends");
-
-                b.ToTable("Announcements");
-            });
-
-        modelBuilder.Entity("HomePort.Data.AnnouncementDismissal", b =>
-            {
-                b.Property<int>("AnnouncementId")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("UserId")
-                    .HasColumnType("INTEGER");
-
-                b.Property<DateTime>("Time")
-                    .HasColumnType("TEXT");
-
-                b.HasKey("AnnouncementId", "UserId");
-
-                b.HasIndex("UserId");
-
-                b.ToTable("AnnouncementDismissals");
-            });
-
         modelBuilder.Entity("HomePort.Data.ApiToken", b =>
             {
                 b.Property<int>("Id")
@@ -202,6 +134,10 @@ partial class _20261219223407_AddAnnouncements
 
                 b.Property<string>("Detail")
                     .HasMaxLength(2000)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SessionId")
+                    .HasMaxLength(64)
                     .HasColumnType("TEXT");
 
                 b.Property<DateTime>("Time")
@@ -798,6 +734,9 @@ partial class _20261219223407_AddAnnouncements
                     .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER");
 
+                b.Property<Guid?>("AlertId")
+                    .HasColumnType("TEXT");
+
                 b.Property<int>("Attempts")
                     .HasColumnType("INTEGER");
 
@@ -819,6 +758,10 @@ partial class _20261219223407_AddAnnouncements
                     .HasMaxLength(30)
                     .HasColumnType("TEXT");
 
+                b.Property<string>("Target")
+                    .HasMaxLength(40)
+                    .HasColumnType("TEXT");
+
                 b.Property<DateTime>("Time")
                     .HasColumnType("TEXT");
 
@@ -828,6 +771,8 @@ partial class _20261219223407_AddAnnouncements
                     .HasColumnType("TEXT");
 
                 b.HasKey("Id");
+
+                b.HasIndex("AlertId");
 
                 b.HasIndex("Time");
 
@@ -1125,21 +1070,6 @@ partial class _20261219223407_AddAnnouncements
                     .OnDelete(DeleteBehavior.Cascade);
 
                 b.Navigation("User");
-            });
-
-        modelBuilder.Entity("HomePort.Data.AnnouncementDismissal", b =>
-            {
-                b.HasOne("HomePort.Data.Announcement", null)
-                    .WithMany()
-                    .HasForeignKey("AnnouncementId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-
-                b.HasOne("HomePort.Data.User", null)
-                    .WithMany()
-                    .HasForeignKey("UserId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
             });
 
         modelBuilder.Entity("HomePort.Data.ApiToken", b =>

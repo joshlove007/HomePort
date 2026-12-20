@@ -30,6 +30,7 @@ internal static partial class ActivityText
         ["oidc.link"] = "linked a single sign-on account",
         ["config.update"] = "changed settings",
         ["config.apikey"] = "generated a new API key",
+        ["config.tls-weakened"] = "saved weaker TLS settings",
         ["homepage.update"] = "changed the homepage",
         ["homepage.reorder"] = "reordered the homepage",
         ["homepage.customca"] = "changed the homepage's custom CA",

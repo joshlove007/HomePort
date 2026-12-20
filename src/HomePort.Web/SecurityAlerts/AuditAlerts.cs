@@ -19,18 +19,26 @@ internal sealed record ScanContext(HomePortDb Db, SecurityAlertSettings Settings
 
     public List<SecurityAlert> FailureAlerts { get; } = [];
 
-    /// <summary>Whether an account is an Admin or Co-Admin, read once per look.</summary>
-    public Dictionary<int, bool> Privileged { get; } = [];
+    /// <summary>Sections whose weaker TLS an entry already alerted on, so the watcher's comparison doesn't again.</summary>
+    public HashSet<string> TlsAlerted { get; } = new(StringComparer.Ordinal);
 }
 
 /// <summary>
 /// Turns audit entries into alerts. It reads only the action, who did it, the time and HomePort's own parts of the detail
 /// (an id, <c>ip=</c>, "on"/"off"); the detail itself never goes into an alert, since it can hold names people typed.
+/// Whether an account is an Admin or Co-Admin is read from <see cref="SecurityAlertState.Admins"/> as the entries
+/// before it left it, so a lockout or two-factor change is judged by the account's role at that moment.
 /// </summary>
 internal static partial class AuditAlerts
 {
     /// <summary>Written by the sign-in when failures lock an account or address out (<c>PasswordSignIn</c>).</summary>
     public const string LockoutAction = "signin.blocked";
+
+    /// <summary>In a lockout's detail: the account's own limit was reached.</summary>
+    public const string LockedAccount = "locked=account";
+
+    /// <summary>In a lockout's detail: the address's limit was reached; the entry names no account.</summary>
+    public const string LockedAddress = "locked=address";
 
     /// <summary>Written when an admin generates a new API key.</summary>
     public const string ApiKeyAction = "config.apikey";
@@ -40,22 +48,10 @@ internal static partial class AuditAlerts
         switch (entry.Action)
         {
             case "signin.failed":
-                await FailedSignInAsync(scan, entry, cancellationToken);
+                FailedSignIn(scan, entry);
                 break;
             case LockoutAction:
-                var lockedFrom = IpOf(entry.Detail);
-                var lockedAdmin = await IsPrivilegedAsync(scan, entry.UserId, cancellationToken);
-                scan.FailureAlerts.Add(new SecurityAlert(SecurityEvent.FailedSignIns,
-                    entry.UserId is null ? $"Sign-in locked for {AddressWords(lockedFrom)}"
-                    : lockedAdmin ? $"Sign-in locked for admin {Name(entry.Username)}" : $"Sign-in locked for {Name(entry.Username)}",
-                    $"Too many failed sign-ins locked out {(entry.UserId is null ? "an address" : Name(entry.Username))} " +
-                    $"(latest from {AddressWords(lockedFrom)}). It unlocks by itself after the lockout time.",
-                    entry.Time, $"lockout:{entry.UserId?.ToString(CultureInfo.InvariantCulture) ?? AddressKey(lockedFrom) ?? "unknown"}",
-                    entry.Username, lockedFrom)
-                {
-                    Privileged = lockedAdmin,
-                    Subjects = [entry.UserId is null ? AddressKey(lockedFrom) ?? "an unknown address" : Name(entry.Username)],
-                });
+                Lockout(scan, entry);
                 break;
             case "signin.ok" or "signin.oidc" when entry.UserId is { } userId:
                 await NewDeviceAsync(scan, entry, userId, cancellationToken);
@@ -68,10 +64,13 @@ internal static partial class AuditAlerts
                 break;
 
             case "user.create" or "user.update" or "invite.redeem" or "user.delete":
-                AdminChange(scan, entry);
+                AdminChange(scan, entry, notify: true);
                 break;
             case "gate.proxy":
-                GateChange(scan, entry);
+                GateChange(scan, entry, notify: true);
+                break;
+            case TlsChanges.Action:
+                TlsChange(scan, entry);
                 break;
             case ApiKeyAction:
                 ApiKey(scan, entry);
@@ -88,17 +87,29 @@ internal static partial class AuditAlerts
         }
     }
 
-    private static async Task FailedSignInAsync(ScanContext scan, AuditEntry entry, CancellationToken cancellationToken)
+    /// <summary>How long failed sign-ins count for, as the settings say.</summary>
+    public static TimeSpan FailureWindow(SecurityAlertSettings settings) => TimeSpan.FromMinutes(Math.Clamp(settings.FailedSignInMinutes, 1, 24 * 60));
+
+    /// <summary>
+    /// Counts one failed sign-in for its account (when it names one) and its address (IPv6 by /64: one machine usually
+    /// has a whole one); returns both counts within <paramref name="window"/>, 0 for what it doesn't name.
+    /// </summary>
+    public static (int Account, int Address) CountFailure(FailedSignInCounter failures, int? userId, string? from, DateTime time, TimeSpan window) =>
+        (userId is { } id ? failures.Add($"account:{id.ToString(CultureInfo.InvariantCulture)}", time, window) : 0,
+         from is null ? 0 : failures.Add($"ip:{from}", time, window));
+
+    private static void FailedSignIn(ScanContext scan, AuditEntry entry)
     {
-        var window = TimeSpan.FromMinutes(Math.Clamp(scan.Settings.FailedSignInMinutes, 1, 24 * 60));
+        var window = FailureWindow(scan.Settings);
         var threshold = Math.Clamp(scan.Settings.FailedSignInCount, 2, 1000);
         var minutes = ((int)window.TotalMinutes).ToString(CultureInfo.InvariantCulture);
         var ip = IpOf(entry.Detail);
-        // IPv6 by /64: one machine usually has a whole one.
         var from = AddressKey(ip);
-        if (entry.UserId is { } userId && scan.Failures.Add($"account:{userId.ToString(CultureInfo.InvariantCulture)}", entry.Time, window) is var count && count >= threshold)
+        var (count, fromIp) = CountFailure(scan.Failures, entry.UserId, from, entry.Time, window);
+        if (entry.UserId is { } userId && count >= threshold)
         {
-            var admin = await IsPrivilegedAsync(scan, userId, cancellationToken);
+            // One alert for one account guessed at from one place: the address's count still went on above.
+            var admin = IsPrivileged(scan, userId);
             scan.FailureAlerts.Add(new SecurityAlert(SecurityEvent.FailedSignIns,
                 $"{Count(count)} failed sign-ins for {(admin ? "admin " : string.Empty)}{Name(entry.Username)}",
                 $"{Count(count)} failed sign-ins for {Name(entry.Username)} in the last {minutes} minutes, the latest from {AddressWords(ip)}.",
@@ -107,16 +118,10 @@ internal static partial class AuditAlerts
                 Privileged = admin,
                 Subjects = [Name(entry.Username)],
             });
-            // One alert for one account guessed at from one place: the address's count still goes on.
-            if (from is not null)
-            {
-                scan.Failures.Add($"ip:{from}", entry.Time, window);
-            }
-
             return;
         }
 
-        if (from is not null && scan.Failures.Add($"ip:{from}", entry.Time, window) is var fromIp && fromIp >= threshold)
+        if (from is not null && fromIp >= threshold)
         {
             scan.FailureAlerts.Add(new SecurityAlert(SecurityEvent.FailedSignIns, $"{Count(fromIp)} failed sign-ins from {from}",
                 $"{Count(fromIp)} failed sign-ins from {AddressWords(from)} in the last {minutes} minutes, for one or more accounts.",
@@ -124,23 +129,36 @@ internal static partial class AuditAlerts
         }
     }
 
-    // Admins and Co-Admins, as NewDeviceAsync looks them up; cached for the look, since a flood names the same accounts.
-    private static async Task<bool> IsPrivilegedAsync(ScanContext scan, int? userId, CancellationToken cancellationToken)
+    /// <summary>
+    /// An account or an address locked out. An address's lockout names no account (<see cref="LockedAddress"/>), so it is
+    /// reported and throttled by the address, not pinned on whichever account was tried last.
+    /// </summary>
+    private static void Lockout(ScanContext scan, AuditEntry entry)
     {
-        if (userId is not { } id)
+        var ip = IpOf(entry.Detail);
+        var address = AddressKey(ip);
+        var account = entry.Detail?.Contains(LockedAddress, StringComparison.Ordinal) == true ? null : entry.UserId;
+        if (account is null)
         {
-            return false;
+            scan.FailureAlerts.Add(new SecurityAlert(SecurityEvent.FailedSignIns, $"Sign-in locked for {AddressWords(ip)}",
+                $"Too many failed sign-ins locked out {AddressWords(ip)}, for one or more accounts. It unlocks by itself after the lockout time.",
+                entry.Time, $"lockout:{address ?? "unknown"}", Address: ip) { Subjects = [address ?? "an unknown address"] });
+            return;
         }
 
-        if (!scan.Privileged.TryGetValue(id, out var privileged))
+        var admin = IsPrivileged(scan, account);
+        scan.FailureAlerts.Add(new SecurityAlert(SecurityEvent.FailedSignIns,
+            admin ? $"Sign-in locked for admin {Name(entry.Username)}" : $"Sign-in locked for {Name(entry.Username)}",
+            $"Too many failed sign-ins locked out {Name(entry.Username)} (latest from {AddressWords(ip)}). It unlocks by itself after the lockout time.",
+            entry.Time, $"lockout:{account.Value.ToString(CultureInfo.InvariantCulture)}", entry.Username, ip)
         {
-            var group = await scan.Db.Users.AsNoTracking().Where(u => u.Id == id).Select(u => (int?)u.GroupId).FirstOrDefaultAsync(cancellationToken);
-            privileged = group is { } g && GroupLevels.Allows(g, GroupLevels.CoAdmin);
-            scan.Privileged[id] = privileged;
-        }
-
-        return privileged;
+            Privileged = admin,
+            Subjects = [Name(entry.Username)],
+        });
     }
+
+    // An Admin or Co-Admin as the entries so far (and, before them, the last look) left the group.
+    private static bool IsPrivileged(ScanContext scan, int? userId) => userId is { } id && scan.State.Admins.ContainsKey(id);
 
     /// <summary>A scan with this many failing accounts or addresses raises one alert for all of them.</summary>
     public const int AggregateFrom = 4;
@@ -149,12 +167,15 @@ internal static partial class AuditAlerts
     /// Raises the failed sign-in and lockout alerts one scan collected (each key's latest). Those about Admins and
     /// Co-Admins always go on their own. The rest do too when there are a few, or become one alert naming how many and
     /// the first few (Admins and Co-Admins first) when there are <see cref="AggregateFrom"/> or more, so a flood from many
-    /// addresses can't crowd out everything else, and decoys can't hide an attack on an admin.
+    /// addresses can't crowd out everything else, and decoys can't hide an attack on an admin. When every one is about an
+    /// Admin or Co-Admin there's nothing left to merge.
     /// </summary>
     public static void RaiseFailures(List<SecurityAlert> found, DateTime now, Action<SecurityAlert> raise)
     {
-        var latest = found.GroupBy(a => a.ThrottleKey).Select(g => g.Last()).OrderByDescending(a => a.Privileged).ToList();
-        if (latest.Count < AggregateFrom)
+        // A key's latest alert, unless an earlier one was about an Admin or Co-Admin (demoted later in the same look):
+        // that one stays, so it still goes on its own and urgently.
+        var latest = found.GroupBy(a => a.ThrottleKey).Select(g => g.LastOrDefault(a => a.Privileged) ?? g.Last()).OrderByDescending(a => a.Privileged).ToList();
+        if (latest.Count < AggregateFrom || latest.TrueForAll(a => a.Privileged))
         {
             latest.ForEach(raise);
             return;
@@ -168,6 +189,23 @@ internal static partial class AuditAlerts
             now, SecurityAlertThrottle.ManyFailuresKey) { Count = latest.Count, Subjects = who });
     }
 
+    /// <summary>
+    /// An entry too old to alert on (the watcher catching up after a long stop) still moves what the state remembers:
+    /// the admins and the gate follow it, quietly, so a later entry is judged by the role it really had then.
+    /// </summary>
+    public static void Replay(ScanContext scan, AuditEntry entry)
+    {
+        switch (entry.Action)
+        {
+            case "user.create" or "user.update" or "invite.redeem" or "user.delete":
+                AdminChange(scan, entry, notify: false);
+                break;
+            case "gate.proxy":
+                GateChange(scan, entry, notify: false);
+                break;
+        }
+    }
+
     /// <summary>An IPv4 address as it is, an IPv6 address as its /64; null for none.</summary>
     internal static string? AddressKey(string? ip) =>
         ip is null ? null
@@ -179,7 +217,7 @@ internal static partial class AuditAlerts
     {
         var user = await scan.Db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => new { u.Username, u.GroupId }).FirstOrDefaultAsync(cancellationToken);
         if (user?.GroupId != GroupLevels.Admin ||
-            await NewDevices.CheckAsync(scan.Db, userId, entry.Time, IpOf(entry.Detail), cancellationToken) is not { } device)
+            await NewDevices.CheckAsync(scan.Db, userId, entry.SessionId, cancellationToken) is not { } device)
         {
             return;
         }
@@ -190,23 +228,25 @@ internal static partial class AuditAlerts
             entry.Time, $"new-device:{userId.ToString(CultureInfo.InvariantCulture)}", user.Username, device.Address));
     }
 
+    /// <summary>
+    /// Two-factor sign-in turned off for someone who was an Admin when it happened. Their name is the one the entry
+    /// gives, else the one last seen for them as an admin (an account deleted since keeps it), else the current one.
+    /// </summary>
     private static async Task TwoFactorOffAsync(ScanContext scan, AuditEntry entry, int? userId, CancellationToken cancellationToken)
     {
-        if (userId is not { } id)
+        if (userId is not { } id || !scan.State.Admins.TryGetValue(id, out var group) || group != GroupLevels.Admin)
         {
             return;
         }
 
-        var user = await scan.Db.Users.AsNoTracking().Where(u => u.Id == id).Select(u => new { u.Username, u.GroupId }).FirstOrDefaultAsync(cancellationToken);
-        if (user?.GroupId != GroupLevels.Admin)
-        {
-            return;
-        }
-
+        var name = entry.UserId == id ? entry.Username
+            : DescribedAccount(entry.Detail) is { } described && described.Id == id ? described.Name
+            : scan.State.AdminNames.GetValueOrDefault(id)
+              ?? await scan.Db.Users.AsNoTracking().Where(u => u.Id == id).Select(u => u.Username).FirstOrDefaultAsync(cancellationToken);
         var by = entry.UserId == id ? "They turned it off themselves" : $"{(entry.Username is null ? "Someone" : Name(entry.Username))} turned it off";
-        scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Two-factor sign-in turned off for admin {Name(user.Username)}",
-            $"{by}. {Name(user.Username)} now signs in with a password alone until they set it up again.",
-            entry.Time, $"protection-off:2fa:{id.ToString(CultureInfo.InvariantCulture)}", user.Username));
+        scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Two-factor sign-in turned off for admin {Name(name)}",
+            $"{by}. {Name(name)} now signs in with a password alone until they set it up again.",
+            entry.Time, $"protection-off:2fa:{id.ToString(CultureInfo.InvariantCulture)}", name));
     }
 
     private static void ApiKey(ScanContext scan, AuditEntry entry) =>
@@ -218,9 +258,9 @@ internal static partial class AuditAlerts
     /// An account created in, moved into or out of, or deleted from the Admin or Co-Admin group, as the entry says, in
     /// the order it happened, so promoting someone and demoting (or deleting) them again before the next look still
     /// alerts. What <see cref="ScanContext.State"/> remembers follows, and the watcher's snapshot of the group stays the
-    /// fallback for changes no entry describes.
+    /// fallback for changes no entry describes. Without <paramref name="notify"/> (<see cref="Replay"/>) only the state follows.
     /// </summary>
-    private static void AdminChange(ScanContext scan, AuditEntry entry)
+    private static void AdminChange(ScanContext scan, AuditEntry entry, bool notify)
     {
         if (DescribedAccount(entry.Detail) is not { } account)
         {
@@ -246,24 +286,25 @@ internal static partial class AuditAlerts
         var admins = scan.State.Admins;
         if (to > GroupLevels.CoAdmin)
         {
-            scan.StateChanged |= admins.Remove(id);
+            scan.StateChanged |= admins.Remove(id) | scan.State.AdminNames.Remove(id);
             return;
         }
 
-        if (!admins.TryGetValue(id, out var before) || before > to)
+        if (notify && (!admins.TryGetValue(id, out var before) || before > to))
         {
             scan.Raise(NewAdmin(id, name, to, entry.UserId == id ? null : entry.Username is null ? "HomePort" : Name(entry.Username), entry.Time));
         }
 
-        if (!admins.TryGetValue(id, out var known) || known != to)
+        if (!admins.TryGetValue(id, out var known) || known != to || scan.State.AdminNames.GetValueOrDefault(id) != name)
         {
             admins[id] = to;
+            scan.State.AdminNames[id] = name;
             scan.StateChanged = true;
         }
     }
 
     /// <summary>The built-in gate switched by an admin, in order: off after on alerts, even when it's back on by the next look.</summary>
-    private static void GateChange(ScanContext scan, AuditEntry entry)
+    private static void GateChange(ScanContext scan, AuditEntry entry, bool notify)
     {
         bool? on = entry.Detail?.StartsWith("Built-in gate on", StringComparison.Ordinal) == true ? true
             : entry.Detail?.StartsWith("Built-in gate off", StringComparison.Ordinal) == true ? false
@@ -273,7 +314,7 @@ internal static partial class AuditAlerts
             return;
         }
 
-        if (scan.State.GateOn == true && !now)
+        if (notify && scan.State.GateOn == true && !now)
         {
             scan.Raise(GateOff(entry, entry.Time));
         }
@@ -302,11 +343,31 @@ internal static partial class AuditAlerts
             $"{(entry is null ? "Someone" : By(entry))} switched the built-in gate off. The apps it protected are no longer behind HomePort's sign-in.",
             time, "protection-off:gate", entry?.Username);
 
-    /// <summary>The TLS weakening of a settings section, found by comparing what was stored before and after.</summary>
-    public static SecurityAlert TlsWeakened(string label, DateTime time, string section) =>
+    /// <summary>
+    /// A directory or app sign-on section saved with weaker TLS (<see cref="TlsChanges"/>), in order, so weakening it and
+    /// putting it back before the next look still alerts.
+    /// </summary>
+    private static void TlsChange(ScanContext scan, AuditEntry entry)
+    {
+        if (TlsChanges.SectionIn(entry.Detail) is not { } section)
+        {
+            return;
+        }
+
+        scan.Raise(TlsWeakened(TlsChanges.Label(section), entry.Time, section, entry));
+        scan.TlsAlerted.Add(section);
+    }
+
+    /// <summary>
+    /// The TLS weakening of a settings section: from its audit entry (<paramref name="entry"/>, naming who saved it), or
+    /// found by comparing what was stored before and after.
+    /// </summary>
+    public static SecurityAlert TlsWeakened(string label, DateTime time, string section, AuditEntry? entry = null) =>
         new(SecurityEvent.ProtectionOff, $"{label}: TLS check weakened",
-            $"The {label} settings were saved with TLS or its certificate check turned off or loosened. The audit log shows who changed settings around then.",
-            time, $"protection-off:tls:{section}");
+            entry is null
+                ? $"The {label} settings were saved with TLS or its certificate check turned off or loosened. The audit log shows who changed settings around then."
+                : $"{By(entry)} saved the {label} settings with TLS or its certificate check turned off or loosened.",
+            time, $"protection-off:tls:{section}", entry?.Username);
 
     /// <summary>An account name for an alert, with anything that looks like a secret masked.</summary>
     public static string Name(string? username) =>
