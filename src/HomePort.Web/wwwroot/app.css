@@ -1698,7 +1698,8 @@ details[open] > .hp-icon-button,
 }
 
 /* Primary actions share the brand gradient: .hp-button in plain HTML, and in the admin only a page's one primary action
-   (its header action, the unsaved-changes bar's Save, a dialog's confirm button). Other filled MudBlazor buttons are flat
+   (its header action, the unsaved-changes bar's Save, a dialog's confirm button, or .hp-primary-action on the one thing
+   to do in a step, like a finished export's Download). Other filled MudBlazor buttons are flat
    --hp-blue (white on it is 5.2:1 in both themes). */
 .hp-button,
 .mud-button-filled.mud-button-filled-primary:not(:disabled) {
@@ -1709,6 +1710,7 @@ details[open] > .hp-icon-button,
 .hp-button,
 .hp-page-actions .mud-button-filled.mud-button-filled-primary:not(:disabled),
 .mud-button-filled.mud-button-filled-primary.hp-unsaved-save:not(:disabled),
+.mud-button-filled.mud-button-filled-primary.hp-primary-action:not(:disabled),
 .mud-dialog-actions .mud-button-filled.mud-button-filled-primary:not(:disabled) {
   background: var(--hp-action-gradient);
 }

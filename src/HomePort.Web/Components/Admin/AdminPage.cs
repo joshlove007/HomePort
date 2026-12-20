@@ -5,6 +5,7 @@ using HomePort.Web.Hosting;
 using HomePort.Web.Icons;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.JSInterop;
 using MudBlazor;
 
 namespace HomePort.Web.Components.Admin;
@@ -31,6 +32,14 @@ public abstract class AdminPage : ComponentBase
     [Inject]
     private protected AdminChanges Changes { get; set; } = default!;
 
+    [Inject]
+    private IJSRuntime JSRuntime { get; set; } = default!;
+
+    private PageFocus? _focus;
+
+    /// <summary>Focus for forms that open in place (into the form, back to its button); moved after each render.</summary>
+    private protected PageFocus Focus => _focus ??= new PageFocus(JSRuntime);
+
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
@@ -46,6 +55,8 @@ public abstract class AdminPage : ComponentBase
         Caller = CurrentUser.From(CallerPrincipal);
         await LoadAsync();
     }
+
+    protected override Task OnAfterRenderAsync(bool firstRender) => _focus?.ApplyAsync() ?? Task.CompletedTask;
 
     /// <summary>Reads what the page shows. Called on open and after every successful change.</summary>
     private protected abstract Task LoadAsync();
@@ -111,9 +122,9 @@ public abstract class AdminPage : ComponentBase
         }, CancellationToken.None);
     }
 
-    /// <summary>Asks before something that can't be undone.</summary>
-    private protected async Task<bool> ConfirmAsync(string title, string message, string yes = "Delete") =>
-        await Dialogs.ShowMessageBoxAsync(title, message, yesText: yes, cancelText: "Cancel") == true;
+    /// <summary>Asks before something that can't be undone; the confirming button is the red one (UserConfirmDialog).</summary>
+    private protected Task<bool> ConfirmAsync(string title, string message, string yes = "Delete") =>
+        UserConfirmDialog.AskAsync(Dialogs, new UserConfirmation(title, message, yes));
 
     /// <summary>
     /// The caller as they are now, or null when their session was revoked or expired, they were locked or disabled, or

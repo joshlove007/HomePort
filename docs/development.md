@@ -392,7 +392,17 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 - Times on admin pages: wrap the page in `<BrowserZone>` and show each time with `<LocalTime Value="..." />` ("3 hours
   ago", the full date and time in the viewer's own time zone on hover and focus; UTC until the browser has answered).
   "Yesterday" and "3 days ago" count calendar days in that zone, and the words move on once a minute while the page is
-  live (one timer per `BrowserZone`).
+  live (one timer per `BrowserZone`). `Focusable="false"` keeps a time out of the Tab order (screen readers still get
+  the full time): Backups does that, so its rows aren't a string of stops that do nothing.
+- **Keyboard.** Escape closes every admin dialog (`MudDialogProvider CloseOnEscapeKey` in AdminLayout; closing counts
+  as Cancel). A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
+  `wwwroot/js/admin-focus.js`): `Focus.Open("#form-id")` when it opens (the first field gets focus, the button that
+  opened it is remembered, even if it disables itself), `Focus.Move("#button-id")` for the next step of the same flow
+  (a new token's Copy button), and `Focus.Return()` on Cancel, Done or Save (back to that button). The moves run after
+  the next render (`AdminPage.OnAfterRenderAsync`; a page overriding it calls the base).
+- **Destructive actions** look the same everywhere: a grey outline icon (`Class="hp-danger-icon"` on a
+  `MudIconButton`, or `hp-menu-danger` on a kebab menu's Delete) that turns red only when pointed at or focused, and
+  a confirm dialog whose button is the one red thing (`AdminPage.ConfirmAsync`, `UserConfirmDialog`, `hp-danger-button`).
 - **Add a section to the account area the same way**: `@attribute [AccountLink("Sessions", "Where you're signed in",
   Order = 20, Icon = Icons.Material.Outlined.Devices)]` on a `Components/Portal/` page, and wrap the page in
   `<AccountShell Section="/account/sessions" Title="Sessions">`. The shell draws the section menu (left on wide screens,
@@ -606,7 +616,8 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **One save model:** the unsaved-changes bar ([Settings forms](#settings-forms)). Tests, uploads, generating a key
   and other immediate actions are outlined buttons where they belong.
 - **Buttons.** The brand gradient is for the one primary action of a page: the header's filled primary action, the
-  bar's Save and a dialog's confirm button (`app.css`). Any other filled primary MudBlazor button is flat `--hp-blue`
+  bar's Save, a dialog's confirm button and `Class="hp-primary-action"` on the one thing to do in a step (a finished
+  export's Download) (`app.css`). Any other filled primary MudBlazor button is flat `--hp-blue`
   (white on it is 5.2:1 in both themes); secondary actions are outlined or text buttons.
 - **Status words** (`<StatusBadge Status="AdminStatus.Ok" Detail="200" />`): exactly four, one colour each from the
   shared status tokens and a dot, so it never rests on colour alone: **Off** (not in use, muted), **Needs setup** (on

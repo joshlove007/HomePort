@@ -212,17 +212,26 @@
   color: var(--mud-palette-primary);
 }
 
-/* Delete stays grey in the menu until it's pointed at; the confirm dialog says what it does. */
+/* One destructive style across admin: a grey outline icon (or menu item) that turns red only when pointed at or focused;
+   the confirm dialog's button is the red one (UserConfirmDialog, via AdminPage.ConfirmAsync). */
 .hp-menu-danger,
-.hp-menu-danger .mud-icon-root {
+.hp-menu-danger .mud-icon-root,
+.hp-danger-icon.mud-button-root {
   color: var(--mud-palette-text-secondary);
 }
 
 .hp-menu-danger:hover,
 .hp-menu-danger:focus-visible,
 .hp-menu-danger:hover .mud-icon-root,
-.hp-menu-danger:focus-visible .mud-icon-root {
+.hp-menu-danger:focus-visible .mud-icon-root,
+.hp-danger-icon.mud-button-root:hover,
+.hp-danger-icon.mud-button-root:focus-visible {
   color: var(--mud-palette-error);
+}
+
+.hp-danger-button.mud-button-filled:not(:disabled) {
+  background: var(--hp-error);
+  color: var(--mud-palette-surface);
 }
 
 .hp-list-empty {
