@@ -213,6 +213,7 @@ else
 
             db.Groups.Remove(existing);
             AdminAudit.Add(db, caller, Time, "group.delete", AdminAudit.Describe("Group", existing.Id, existing.Name));
+            await HomePort.Web.Announcements.AnnouncementRules.ForgetGroupAsync(db, caller, Time, existing.Id, CancellationToken.None);
             await db.SaveChangesAsync();
             return null;
         }, $"Deleted {group.Name}");

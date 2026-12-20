@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219220900_AddAlertDeliveryTargets";
+    public override string LastMigrationId => "20261220003310_AddAnnouncements";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -75,6 +75,74 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.HasIndex("UserId");
 
                 b.ToTable("AccountTokens");
+            });
+
+        modelBuilder.Entity("HomePort.Data.Announcement", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("Created")
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Dismissible")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime?>("Ends")
+                    .HasColumnType("TEXT");
+
+                b.PrimitiveCollection<string>("GroupIds")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Public")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Severity")
+                    .IsRequired()
+                    .HasMaxLength(10)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("Starts")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Text")
+                    .IsRequired()
+                    .HasMaxLength(2000)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasMaxLength(120)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("Updated")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Ends");
+
+                b.ToTable("Announcements");
+            });
+
+        modelBuilder.Entity("HomePort.Data.AnnouncementDismissal", b =>
+            {
+                b.Property<int>("AnnouncementId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("UserId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("Time")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("AnnouncementId", "UserId");
+
+                b.HasIndex("UserId");
+
+                b.ToTable("AnnouncementDismissals");
             });
 
         modelBuilder.Entity("HomePort.Data.ApiToken", b =>
@@ -1072,6 +1140,21 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Cascade);
 
                 b.Navigation("User");
+            });
+
+        modelBuilder.Entity("HomePort.Data.AnnouncementDismissal", b =>
+            {
+                b.HasOne("HomePort.Data.Announcement", null)
+                    .WithMany()
+                    .HasForeignKey("AnnouncementId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("HomePort.Data.User", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("HomePort.Data.ApiToken", b =>
