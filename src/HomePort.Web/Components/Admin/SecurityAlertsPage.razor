@@ -54,10 +54,12 @@
                         <CardHeaderContent>@CardTitle("Email", AlertChannel.Email)</CardHeaderContent>
                     </MudCardHeader>
                     <MudCardContent>
-                        <MudSwitch T="bool" @bind-Value="_settings.Email.Enabled" Color="Color.Primary" Label="Email these admins" />
+                        <MudSwitch T="bool" Value="_settings.Email.Enabled" ValueChanged="SetEmail" Color="Color.Primary" Label="Email these admins" />
                         @if (!_settings.Email.Enabled)
                         {
-                            <MudText Typo="Typo.body2" Class="mud-text-secondary">Off. Turn it on to choose which admins get an email.</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                                Off. Turn it on to choose which admins get an email.@(_putBack.Contains(AlertChannel.Email) ? " The admins you chose there were put back to the saved ones." : null)
+                            </MudText>
                         }
                         @* A channel's fields only matter while it's on, so they fold away until then (what's saved stays saved). *@
                         <MudCollapse Expanded="_settings.Email.Enabled">
@@ -296,6 +298,23 @@
 
     // Switched off, a channel's folded fields go back to what's saved, so nothing hidden is checked or saved (the server
     // keeps a channel that's off as saved anyway, SecurityAlertsAdmin.SaveAsync).
+    private void SetEmail(bool on)
+    {
+        _settings!.Email.Enabled = on;
+        if (on)
+        {
+            _putBack.Remove(AlertChannel.Email);
+            return;
+        }
+
+        if (!_settings.Email.UserIds.ToHashSet().SetEquals(_stored!.Email.UserIds))
+        {
+            _putBack.Add(AlertChannel.Email);
+        }
+
+        _settings.Email.UserIds = [.. _stored!.Email.UserIds];
+    }
+
     private void SetWebhook(bool on)
     {
         _settings!.Webhook.Enabled = on;

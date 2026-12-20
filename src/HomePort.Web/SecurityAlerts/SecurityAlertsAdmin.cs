@@ -53,8 +53,8 @@ internal static partial class SecurityAlertsAdmin
     /// <summary>
     /// Saves the settings and the channel secrets as an Admin; run inside the page's change scope. Each secret follows
     /// <see cref="SecretStore.ApplyAsync"/> (masked = unchanged, empty = removed). The webhook address and the ntfy topic
-    /// are checked as typed or, when kept, as stored, so a kept address still has to pass "Allow LAN addresses". A webhook
-    /// or ntfy channel that's off keeps what was saved for it, secrets included: the page folds its fields away, so
+    /// are checked as typed or, when kept, as stored, so a kept address still has to pass "Allow LAN addresses". A channel
+    /// that's off keeps what was saved for it, secrets and chosen admins included: the page folds its fields away, so
     /// nothing typed there is checked or saved (<see cref="KeepChannelsThatAreOff"/>).
     /// </summary>
     public static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser caller, SecurityAlertSettings submitted, SecurityAlertSecrets typed)
@@ -114,12 +114,15 @@ internal static partial class SecurityAlertsAdmin
             return Invalid("The ntfy topic is 1 to 64 letters, digits, - and _.");
         }
 
-        var admins = await db.Users.AsNoTracking().Where(u => u.GroupId == GroupLevels.Admin).Select(u => u.Id).ToListAsync();
-        submitted.Email.UserIds = [.. submitted.Email.UserIds.Distinct().Where(admins.Contains)];
-        // Checked again once only Admins are left, so email can't be saved on with nobody to send to.
-        if (submitted.Email.Enabled && submitted.Email.UserIds.Count == 0)
+        if (submitted.Email.Enabled)
         {
-            return Invalid("Choose at least one admin to email.");
+            var admins = await db.Users.AsNoTracking().Where(u => u.GroupId == GroupLevels.Admin).Select(u => u.Id).ToListAsync();
+            submitted.Email.UserIds = [.. submitted.Email.UserIds.Distinct().Where(admins.Contains)];
+            // Checked again once only Admins are left, so email can't be saved on with nobody to send to.
+            if (submitted.Email.UserIds.Count == 0)
+            {
+                return Invalid("Choose at least one admin to email.");
+            }
         }
 
         submitted.Webhook.Host = url.Length == 0 ? string.Empty : SecurityAlertNetwork.HostOf(url);
@@ -134,11 +137,16 @@ internal static partial class SecurityAlertsAdmin
     }
 
     /// <summary>
-    /// Puts back the saved webhook or ntfy channel, but for being off, when it's off, and keeps its secrets as stored.
-    /// Its server stays too, so a kept ntfy topic never moves to another server unchecked.
+    /// Puts back the saved channel, but for being off, when it's off, and keeps its secrets as stored: email its chosen
+    /// admins as saved, the ntfy channel its server too, so a kept topic never moves to another server unchecked.
     /// </summary>
     private static SecurityAlertSecrets KeepChannelsThatAreOff(SecurityAlertSettings submitted, SecurityAlertSettings saved, SecurityAlertSecrets typed)
     {
+        if (!submitted.Email.Enabled)
+        {
+            submitted.Email = new() { UserIds = saved.Email.UserIds };
+        }
+
         if (!submitted.Webhook.Enabled)
         {
             submitted.Webhook = new() { Host = saved.Webhook.Host, AllowLan = saved.Webhook.AllowLan };

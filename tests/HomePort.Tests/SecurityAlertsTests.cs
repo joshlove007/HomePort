@@ -501,16 +501,48 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         await using var scope = Factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-        Assert.False(await SecurityAlertStatus.LastDeliveredAsync(db, email, Ct));
-        Assert.False(await SecurityAlertStatus.LastDeliveredAsync(db, legacy, Ct));
-        Assert.Null(await SecurityAlertStatus.LastDeliveredAsync(db, "email-status-none", Ct));
+        HashSet<Guid> none = [];
+        Assert.False(await SecurityAlertStatus.LastDeliveredAsync(db, email, none, Ct));
+        Assert.False(await SecurityAlertStatus.LastDeliveredAsync(db, legacy, none, Ct));
+        Assert.Null(await SecurityAlertStatus.LastDeliveredAsync(db, "email-status-none", none, Ct));
 
+        // A newer alert that reached one admin while another is still being tried says nothing yet: the one before decides.
+        var sending = Guid.NewGuid();
         await Factory.UpdateAsync(db =>
         {
-            db.SecurityAlertDeliveries.Add(new() { Time = Now.AddMinutes(4), Event = "test", Title = "Test alert", Channel = email, Delivered = true, AlertId = Guid.NewGuid() });
+            db.SecurityAlertDeliveries.Add(new() { Time = Now.AddMinutes(4), Event = "test", Title = "Test alert", Channel = email, Delivered = true, AlertId = sending, Target = "email:2" });
             return db.SaveChangesAsync(Ct);
         });
-        Assert.True(await SecurityAlertStatus.LastDeliveredAsync(db, email, Ct));
+        Assert.False(await SecurityAlertStatus.LastDeliveredAsync(db, email, new HashSet<Guid> { sending }, Ct));
+        Assert.True(await SecurityAlertStatus.LastDeliveredAsync(db, email, none, Ct));
+    }
+
+    [Fact]
+    public async Task A_secret_that_cant_be_decrypted_doesnt_count_as_set_up()
+    {
+        await UseSettingsAsync(s => (s.Webhook.Enabled, s.Ntfy.Enabled) = (true, true));
+        await SetSecretAsync(SecurityAlertSettings.WebhookUrlName, WebhookUrl);
+        await SetSecretAsync(SecurityAlertSettings.WebhookSecretName, WebhookSecret);
+        await SetSecretAsync(SecurityAlertSettings.NtfyTopicName, "synthetic_topic_status_0123");
+        // Written with keys that were lost since: still stored, no longer readable.
+        await Factory.UpdateAsync(async db =>
+        {
+            (await db.Secrets.SingleAsync(s => s.Name == SecurityAlertSettings.WebhookSecretName, Ct)).ProtectedValue = "CfDJ8-synthetic-unreadable";
+            await db.SaveChangesAsync(Ct);
+        });
+
+        try
+        {
+            await using var scope = Factory.Services.CreateAsyncScope();
+            var status = await SecurityAlertStatus.LoadAsync(scope.ServiceProvider, Ct);
+            Assert.True(await scope.ServiceProvider.GetRequiredService<SecretStore>().ExistsAsync(SecurityAlertSettings.WebhookSecretName, Ct));
+            Assert.Equal(AdminStatus.NeedsSetup, status[AlertChannel.Webhook].Status);
+            Assert.NotEqual(AdminStatus.NeedsSetup, status[AlertChannel.Ntfy].Status);
+        }
+        finally
+        {
+            await SetSecretAsync(SecurityAlertSettings.WebhookSecretName, WebhookSecret);
+        }
     }
 
     [Fact]
@@ -518,7 +550,18 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     {
         await UseSettingsAsync();
         var admin = await SignedInAdminAsync("alerts-off-admin", GroupLevels.Admin);
-        Assert.Null(await SaveAsync(admin, s => (s.Webhook.Enabled, s.Ntfy.Enabled) = (true, true), new(WebhookUrl, WebhookSecret, "synthetic_topic_kept_0123", string.Empty)));
+        var recipient = await Factory.AddUserAsync("alerts-off-recipient", GroupLevels.Admin);
+        Assert.Null(await SaveAsync(admin, s =>
+        {
+            (s.Email.Enabled, s.Webhook.Enabled, s.Ntfy.Enabled) = (true, true, true);
+            s.Email.UserIds = [admin.Id!.Value, recipient.Id];
+        }, new(WebhookUrl, WebhookSecret, "synthetic_topic_kept_0123", string.Empty)));
+        // Demoted since: a save with email off leaves the chosen admins as they were, unfiltered.
+        await Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == recipient.Id, Ct)).GroupId = GroupLevels.User;
+            await db.SaveChangesAsync(Ct);
+        });
 
         // Both switched off with typed edits that wouldn't pass (a short secret) or would quietly replace what's stored.
         Assert.Null(await SaveAsync(admin, s => s.Ntfy.Server = "https://ntfy.other.example.test", new(string.Empty, "short", "synthetic_topic_new_0123", NtfyToken)));
@@ -526,6 +569,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         var saved = await ReadSettingsAsync();
         Assert.Equal(("https://ntfy.sh", "hooks.example.test"), (saved.Ntfy.Server, saved.Webhook.Host));
+        Assert.Equal([admin.Id!.Value, recipient.Id], saved.Email.UserIds.ToArray());
+        Assert.False(saved.Email.Enabled);
         Assert.Equal(WebhookUrl, await GetSecretAsync(SecurityAlertSettings.WebhookUrlName));
         Assert.Equal(WebhookSecret, await GetSecretAsync(SecurityAlertSettings.WebhookSecretName));
         Assert.Equal("synthetic_topic_kept_0123", await GetSecretAsync(SecurityAlertSettings.NtfyTopicName));
