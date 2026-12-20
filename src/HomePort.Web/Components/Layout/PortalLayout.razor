@@ -36,7 +36,6 @@
             </nav>
         </noscript>
     }
-    <AnnouncementBanner />
     <div class="hp-body">
         @if (_menu.UsesSidebar && _menu.Tabs.Count > 0)
         {
@@ -67,9 +66,14 @@
             </nav>
             <div class="hp-scrim" data-hp-menu-toggle aria-hidden="true"></div>
         }
-        <main id="hp-main" class="hp-content" tabindex="-1">
-            @Body
-        </main>
+        @* The content column: announcements, then the page or the open app, so the bar never covers the sidebar and
+           its buttons come before the app's frame for the keyboard. *@
+        <div class="hp-column">
+            <AnnouncementBanner />
+            <main id="hp-main" class="hp-content" tabindex="-1">
+                @Body
+            </main>
+        </div>
     </div>
 </div>
 <script src="@Assets["js/header.js"]"></script>
