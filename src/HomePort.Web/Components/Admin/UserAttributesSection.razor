@@ -127,6 +127,7 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        await base.OnAfterRenderAsync(firstRender);
         if (IsDirty != _wasDirty)
         {
             _wasDirty = IsDirty;
