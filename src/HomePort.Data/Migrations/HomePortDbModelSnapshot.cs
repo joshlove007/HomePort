@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219202424_AddSecurityAlerts";
+    public override string LastMigrationId => "20261219220900_AddAlertDeliveryTargets";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -136,6 +136,10 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
 
                 b.Property<string>("Detail")
                     .HasMaxLength(2000)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SessionId")
+                    .HasMaxLength(64)
                     .HasColumnType("TEXT");
 
                 b.Property<DateTime>("Time")
@@ -732,6 +736,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER");
 
+                b.Property<Guid?>("AlertId")
+                    .HasColumnType("TEXT");
+
                 b.Property<int>("Attempts")
                     .HasColumnType("INTEGER");
 
@@ -753,6 +760,10 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasMaxLength(30)
                     .HasColumnType("TEXT");
 
+                b.Property<string>("Target")
+                    .HasMaxLength(40)
+                    .HasColumnType("TEXT");
+
                 b.Property<DateTime>("Time")
                     .HasColumnType("TEXT");
 
@@ -762,6 +773,8 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.HasKey("Id");
+
+                b.HasIndex("AlertId");
 
                 b.HasIndex("Time");
 

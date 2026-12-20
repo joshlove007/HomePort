@@ -1,5 +1,6 @@
 using System.Data;
 using HomePort.Data;
+using HomePort.Web.Admin;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth.Oidc;
@@ -46,6 +47,7 @@ internal static partial class OidcAccounts
             .FirstOrDefaultAsync(l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
 
         User user;
+        var created = false;
         var conflictMessage = $"{OidcErrors.CannotLink}. Please try again.";
         if (link?.User is { } linked)
         {
@@ -55,7 +57,7 @@ internal static partial class OidcAccounts
             link.IdentifiersVouched = identity.IdentifiersVouched;
             if (updateGroups && mappedGroup is { } group)
             {
-                await ApplyMappedGroupAsync(db, user, await ExistingGroupAsync(db, group, settings, cancellationToken), providerName, now, logger, cancellationToken);
+                await ApplyMappedGroupAsync(db, user, await ExistingGroupAsync(db, group, settings, cancellationToken), providerId, providerName, now, logger, cancellationToken);
             }
         }
         else if (await FindLinkCandidateAsync(db, settings, identity, cancellationToken) is { } candidate)
@@ -86,7 +88,7 @@ internal static partial class OidcAccounts
             CheckCanSignIn(user);
             if (updateGroups && mappedGroup is { } group)
             {
-                await ApplyMappedGroupAsync(db, user, await ExistingGroupAsync(db, group, settings, cancellationToken), providerName, now, logger, cancellationToken);
+                await ApplyMappedGroupAsync(db, user, await ExistingGroupAsync(db, group, settings, cancellationToken), providerId, providerName, now, logger, cancellationToken);
             }
 
             db.ExternalLogins.Add(NewLink(providerId, identity, user, now));
@@ -128,6 +130,7 @@ internal static partial class OidcAccounts
             };
             db.Users.Add(user);
             db.ExternalLogins.Add(NewLink(providerId, identity, user, now));
+            created = true;
         }
         else
         {
@@ -143,6 +146,13 @@ internal static partial class OidcAccounts
         {
             // The unique indexes on the link and on (user, provider) back up the checks above.
             throw new OidcSignInException(conflictMessage);
+        }
+
+        if (created)
+        {
+            // Once it has an id; still inside the write lock, so it commits with the account.
+            db.AuditLog.Add(AdminAudit.CreatedAtSignIn(user, $"with {providerId}", now));
+            await db.SaveChangesAsync(cancellationToken);
         }
 
         return user;
@@ -220,7 +230,8 @@ internal static partial class OidcAccounts
     /// Moves the user to the mapped group, unless that would leave no active Admin: then they keep Admin, sign in as
     /// usual, and the audit log and the log say how to fix the mapping. Runs inside the write lock, so the count holds.
     /// </summary>
-    private static async Task ApplyMappedGroupAsync(HomePortDb db, User user, int group, string providerName, DateTime now, ILogger logger, CancellationToken cancellationToken)
+    private static async Task ApplyMappedGroupAsync(
+        HomePortDb db, User user, int group, string providerId, string providerName, DateTime now, ILogger logger, CancellationToken cancellationToken)
     {
         if (user.GroupId == GroupLevels.Admin && group != GroupLevels.Admin &&
             !await db.Users.AnyAsync(u => u.Id != user.Id && u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked, cancellationToken))
@@ -237,7 +248,12 @@ internal static partial class OidcAccounts
             return;
         }
 
-        user.GroupId = group;
+        if (user.GroupId != group)
+        {
+            // Written like an admin's group change, so the security alerts follow it in order (a new Admin, a role).
+            db.AuditLog.Add(AdminAudit.MappedGroup(user, user.GroupId, group, $"{providerId} group mapping", now));
+            user.GroupId = group;
+        }
     }
 
     [LoggerMessage(EventId = 412, Level = LogLevel.Warning, Message = "OIDC: {Username} stays Admin although the {Provider} group mapping says group {Group}: they are the last active Admin. Make another account Admin or map their group to 0.")]

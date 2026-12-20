@@ -452,6 +452,8 @@
                 // The attribute mapping has its own page (User attributes); keep what that saved.
                 form.Ldap.Attributes = storedLdap.Attributes;
                 await Settings.SaveAsync(SigninSettings.Section, form.Signin);
+                // Weaker TLS is audited on its own (no values), for the security alerts.
+                HomePort.Web.SecurityAlerts.TlsChanges.AuditIfWeakened(Db, _caller, Time, LdapSettings.Section, storedLdap, form.Ldap);
                 await Settings.SaveAsync(LdapSettings.Section, form.Ldap);
                 await Secrets.ApplyAsync(LdapSettings.BindPasswordSecret, form.BindPassword);
                 moved = await DirectoryLinks.MoveToIssuerAsync(Db, oldIssuer, PasswordSignIn.DirectoryIssuer(form.Ldap), Time.GetUtcNow().UtcDateTime, CancellationToken.None);
