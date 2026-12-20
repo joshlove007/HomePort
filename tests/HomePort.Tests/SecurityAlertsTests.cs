@@ -6,6 +6,7 @@ using System.Threading.Channels;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.DirectoryGroups;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Gate;
 using HomePort.Web.SecurityAlerts;
 using HomePort.Web.Sso;
@@ -438,6 +439,55 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal("sha256=" + Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(WebhookSecret), test.Body)), test.Headers[SecurityAlertPayload.SignatureHeader]);
         Assert.Contains(await EntriesAsync("alerts.test"), e => e.UserId == admin.Id && e.Detail == "Webhook: HTTP 200");
         Assert.Contains(await EntriesAsync("alerts.settings"), e => e.UserId == admin.Id && !e.Detail!.Contains(WebhookSecret, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_status_says_whether_the_saved_alerts_reach_anyone()
+    {
+        static SecurityAlertStatus Status(Action<SecurityAlertSettings> change, bool secret = true, bool? webhookLast = null, bool? ntfyLast = null)
+        {
+            var settings = new SecurityAlertSettings();
+            change(settings);
+            return SecurityAlertStatus.From(settings, mailConfigured: true, hasWebhookUrl: true, hasWebhookSecret: secret, hasNtfyTopic: true,
+                channel => channel == AlertChannel.Webhook ? webhookLast : channel == AlertChannel.Ntfy ? ntfyLast : null);
+        }
+
+        var fresh = Status(_ => { });
+        Assert.Equal("Not delivering: turn on email, a webhook or ntfy", fresh.Summary);
+        Assert.Equal((AdminStatus.NeedsSetup, false, "5 of 5 alerts on"), (fresh.Status, fresh.Delivering, fresh.EventsText));
+
+        Assert.Equal("Not delivering: webhook needs setup", Status(s => s.Webhook.Enabled = true, secret: false).Summary);
+
+        var mixed = Status(s => (s.Webhook.Enabled, s.Ntfy.Enabled) = (true, true), webhookLast: false, ntfyLast: true);
+        Assert.Equal("Delivering to ntfy · webhook has a problem", mixed.Summary);
+        Assert.Equal((AdminStatus.NeedsSetup, true, AdminStatus.Problem), (mixed.Status, mixed.Delivering, mixed[AlertChannel.Webhook].Status));
+
+        var working = Status(s =>
+        {
+            (s.Email.Enabled, s.Ntfy.Enabled) = (true, true);
+            s.Email.UserIds = [1];
+        }, ntfyLast: true);
+        Assert.Equal("Delivering to email and ntfy", working.Summary);
+        Assert.Equal((AdminStatus.Ok, "Ready", null), (working.Status, working[AlertChannel.Email].Label, working[AlertChannel.Ntfy].Label));
+
+        var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.Ntfy.Enabled) = (false, false, false, false, false, true));
+        Assert.Equal((AdminStatus.Off, false, "Off: no alerts are switched on"), (quiet.Status, quiet.Delivering, quiet.Summary));
+    }
+
+    [Fact]
+    public async Task The_page_says_when_alerts_go_nowhere_and_holds_tests_until_a_channel_is_on_and_saved()
+    {
+        await UseSettingsAsync();
+        using var client = await Factory.SignedInClientAsync(await Factory.AddUserAsync("alerts-page-strip", GroupLevels.Admin));
+
+        var html = await client.GetStringAsync(new Uri("/admin/security-alerts", UriKind.Relative), Ct);
+
+        Assert.Contains("hp-alert-strip-warn", html, StringComparison.Ordinal);
+        Assert.Contains("Not delivering: turn on email, a webhook or ntfy", html, StringComparison.Ordinal);
+        Assert.Contains("Off. Turn it on to set the address and the signing secret.", html, StringComparison.Ordinal);
+        Assert.Equal(3, html.Split("Turn it on and save first.").Length - 1);
+        // The channels come before the events.
+        Assert.True(html.IndexOf(">ntfy</h2>", StringComparison.Ordinal) < html.IndexOf(">What to alert on</h2>", StringComparison.Ordinal));
     }
 
     [Fact]
