@@ -93,8 +93,10 @@ internal static class JellyfinSso
                 return $"skipped: {gated} is behind the gate, but the gate's Jellyfin settings changed during the sign-in";
         }
 
-        // Script-readable: the plugin reads it with document.cookie on Jellyfin's subdomain.
-        await SsoCookies.SetAsync(http, CredentialsCookie, credentials, scriptReadable: true, cancellationToken);
+        // Script-readable: the plugin reads it with document.cookie on Jellyfin's subdomain. So can every sibling app's
+        // scripts, which is why an admin may cut its lifetime short (CookieMinutes).
+        await SsoCookies.SetAsync(http, CredentialsCookie, credentials, scriptReadable: true,
+            settings.CookieMinutes > 0 ? TimeSpan.FromMinutes(Math.Min(settings.CookieMinutes, JellyfinSsoSettings.MaxCookieMinutes)) : null, cancellationToken);
         return how;
     }
 

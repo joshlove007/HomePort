@@ -160,6 +160,8 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
 
         Assert.NotNull(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { Url = "ftp://jellyfin" }, null, Ct));
         Assert.NotNull(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { PluginRepository = "http://plain.example/manifest.json" }, null, Ct));
+        Assert.NotNull(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { CookieMinutes = -1 }, null, Ct));
+        Assert.NotNull(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { CookieMinutes = JellyfinSsoSettings.MaxCookieMinutes + 1 }, null, Ct));
 
         Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, submitted, SecretStore.Masked, Ct));
         Assert.Equal("https://elsewhere.example", (await ReadAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section)).Url);

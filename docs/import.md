@@ -79,17 +79,26 @@ The report flags what would surprise an admin moving from Organizr:
 
 - **LDAPS and StartTLS.** When the imported directory sign-in uses LDAPS (`ldapSSL`, or `ldaps://` on the first usable
   server, as the directory client reads it) or StartTLS, the report says that HomePort checks the directory's certificate, unlike Organizr, and that a directory
-  with its own CA needs that CA uploaded on *Admin > Sign-in* first ([`ldap`](#ldap)). Each server given as an IP
+  with its own CA needs that CA uploaded on *Admin > Sign-in* (or installed with `admin set-ldap-ca`) first ([`ldap`](#ldap)). Each server given as an IP
   address gets its own warning: the certificate's names are checked, so it fails unless the certificate lists that
-  address.
+  address. These warnings, and the one about a bind without TLS, look at the `ldap` section as the import leaves it:
+  when a stored bind password makes the import keep HomePort's saved servers or TLS options ([Secrets](#secrets)),
+  those are what count. A saved `verifyCertificate` of `false` drops the CA warnings only when the import runs on
+  Windows, the one platform where the directory client can skip the check; on Linux (the container) OpenLDAP checks
+  the certificate whatever that setting says, so the warnings stay. Run the dry run where HomePort will run.
 - **Addresses on the loopback.** Each imported address HomePort's server actually calls that is `localhost`, in
   127.0.0.0/8 or `::1` is listed: inside a container that is HomePort itself. Which address that is comes from the
   same targets the credential rule compares (`CredentialBindings.ServerAddressesForImport`): an app's, widget's or
   single sign-on app's `url`, but rTorrent's `urlOverride` when it's set and JellyStat's `internalUrl` when it's set
-  (and nothing for JellyStat shown as an iframe), each LDAP server, an OIDC discovery URL, the HealthChecks ping URL
-  and the PHP Mailer's SMTP host (`mail.host`). Links only a browser follows (`tabUrl`, Jellyfin's public URL, the
-  sign-in page links) aren't. A stored credential doesn't follow a changed address ([Secrets](#secrets)), so enter
-  the key or password again after changing it.
+  (and nothing for JellyStat shown as an iframe), each LDAP server, an OIDC discovery URL, the HealthChecks plugin's
+  ping URL and the internal and external addresses of its switched-on items, and the PHP Mailer's SMTP host
+  (`mail.host`). A list counts only as far as its client reads it: Tautulli and SABnzbd use the first URL only and the
+  HealthChecks widget the first five, so the entries after those aren't flagged. The iCal feeds (the secret
+  `homepage.calendar.ical`, `calendariCal`) are checked when the import stores them (not with `--skip-secrets`), the
+  first 20 as the calendar reads them; the warning names only the feed's host, never the rest of the address, which
+  can carry a private key. Links only a browser follows (`tabUrl`, Jellyfin's public URL, the sign-in page links)
+  aren't. A stored credential doesn't follow a changed address ([Secrets](#secrets)), so enter the key or password
+  again after changing it.
 - **Organizr settings HomePort ignores.** These are kept in the unmapped bag but do nothing in HomePort; the report
   lists each one that was on in Organizr (the list is `SettingsMap.Ignored`, from the spec's Later features): the IP
   block list (`blacklisted`), extra local IP ranges (`localIPList`), auth proxy sign-in (`authProxyEnabled`),
@@ -208,7 +217,8 @@ chain to a trusted CA and name the server in `hosts`), and the import report war
 given as an IP address ([Before you switch](#before-you-switch)). An Active Directory whose certificate comes from its own
 (enterprise) CA therefore stops working over LDAPS or StartTLS after the import until an Admin uploads that CA:
 *Admin > Settings > Sign-in*, LDAP card, *Upload CA certificate* (PEM or DER, the root and any intermediates, at most
-64 KB, no private key). It is stored as `<DataPath>/certs/ldap-ca.pem` (written to a temporary file and then moved
+64 KB, no private key), or, before anyone can sign in, installs it with `admin set-ldap-ca` ([admin-cli.md](admin-cli.md#installing-the-directorys-ca)),
+which runs the same checks. It is stored as `<DataPath>/certs/ldap-ca.pem` (written to a temporary file and then moved
 into place) and, while it's there, the directory's certificate must chain to it and only to it; the host name is still
 checked, so use the name in the certificate (for example `ldaps://dc1.corp.example.com`, not an IP address). With several servers, HomePort tries them one at a time in the configured order, checks each certificate against the name of the server it came from, and moves to the next only when one can't be reached or its certificate is refused. *Test
 LDAP* shows the library's reason when the check fails (for example `certificate verify failed (unable to get local
@@ -344,6 +354,9 @@ the unmapped bag: HomePort writes its own plain-text emails. The keys mapped her
 | `useCustomCertificate` | bool | `jellyfinUseCustomCertificate` | `false` |
 | `pluginRepository` | string | `jellyfinPluginRepository` | (left out when missing) |
 
+HomePort's own: `cookieMinutes` (0, the shared `jellyfin_credentials` cookie lives as long as the HomePort session;
+see [forward-auth.md](forward-auth.md#jellyfins-cookie-without-the-built-in-gate)).
+
 #### `sso.seerr`
 
 | Property | Type | From | Organizr default |
@@ -378,7 +391,7 @@ the unmapped bag: HomePort writes its own plain-text emails. The keys mapped her
 | `recentExclude` | string | `homepagePlexRecentExclude` | empty |
 | `playlist` | bool | `homepagePlexPlaylist` | `false` |
 | `playlistGroupId` | int | `homepagePlexPlaylistAuth` | `1` |
-| `searchExclude` | string | `homepagePlexSearchExclude` | empty |
+| `searchExclude` | string | `homepagePlexSearchExclude` (library section ids the search route leaves out) | empty |
 | `recentlyAddedMethod` | string | `homepagePlexRecentlyAddedMethod` | `legacy` |
 | `streamRefreshMs` | int | `homepageStreamRefresh` | `60000` |
 | `recentRefreshMs` | int | `homepageRecentRefresh` | `60000` |

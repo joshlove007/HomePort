@@ -33,8 +33,11 @@ internal sealed class LaunchConfig(IReadOnlyDictionary<string, JsonNode?> values
         _ => false,
     };
 
-    public bool Meets(string key) =>
-        int.TryParse(Text(key).Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var level) && Caller.Meets(level);
+    public bool Meets(string key) => Level(key) is { } level && Caller.Meets(level);
+
+    /// <summary>An <c>...Auth</c> key's group level, or null when it isn't a whole number (then nobody meets it).</summary>
+    public int? Level(string key) =>
+        int.TryParse(Text(key).Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var level) ? level : null;
 
     /// <summary>Whether a secret is stored for <paramref name="key"/>, without its value.</summary>
     public bool HasSecret(string key) => Values.TryGetValue(key, out var value) && SettingsMap.Scalar(value) is string { Length: > 0 };

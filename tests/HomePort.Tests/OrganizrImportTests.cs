@@ -1595,6 +1595,84 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
+    public async Task Loopback_warnings_follow_the_entries_each_client_uses_and_cover_health_check_items_and_ical_feeds()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'title' => 'Test Portal',", """
+            'title' => 'Test Portal',
+            'tautulliURL' => 'http://tautulli.example.test:8181, http://localhost:8181',
+            'sabnzbdURL' => 'http://127.0.0.1:8080, http://localhost:9090',
+            'healthChecksURL' => 'http://hc1.example.test,http://hc2.example.test,http://hc3.example.test,http://hc4.example.test,http://hc5.example.test,http://localhost:8000',
+            'HEALTHCHECKS-all-items' => '[{"name":"NAS","uuid":"synthetic-check","internalURL":"http://localhost:5000","externalURL":"https://nas.example.test"},{"name":"Off","uuid":"other-check","internalURL":"http://127.0.0.9","enabled":false}]',
+            'calendariCal' => 'https://calendar.example.test/private-feed-a.ics,webcal://localhost:5232/u/private-key-xyz.ics',
+            """);
+
+        var report = await RunAsync(factory, organizr, apply: false);
+
+        // Tautulli and SABnzbd only call their first URL, HealthChecks its first five; a switched-off health check isn't requested.
+        Assert.Equal(
+            ["healthchecks: HEALTHCHECKS-all-items points at localhost.", "homepage.calendar.ical: calendariCal points at localhost.", "homepage.sabnzbd: sabnzbdURL points at 127.0.0.1."],
+            Loopback(report).Order(StringComparer.Ordinal));
+        // Only the feed's host is named: the rest of an iCal address can be a private key.
+        Assert.DoesNotContain("private-", report.ToText(), StringComparison.Ordinal);
+
+        // Without secrets the feeds aren't imported, so they aren't checked either.
+        report = await RunAsync(factory, organizr, apply: false, new ImportOptions { SkipSecrets = true });
+        Assert.DoesNotContain(Loopback(report), m => m.StartsWith("homepage.calendar.ical", StringComparison.Ordinal));
+        Assert.Contains("homepage.sabnzbd: sabnzbdURL points at 127.0.0.1.", Loopback(report));
+
+        static IEnumerable<string> Loopback(ImportReport report) => report.Warnings
+            .Where(w => w.Message.Contains("points at HomePort itself", StringComparison.Ordinal))
+            .Select(w => w.Message[..(w.Message.IndexOf(" Inside", StringComparison.Ordinal))]);
+    }
+
+    [Fact]
+    public async Task The_directory_tls_warning_reads_the_settings_the_import_leaves_including_kept_tls_options()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection
+            {
+                Name = "ldap",
+                Json = new JsonObject { ["hosts"] = new JsonArray("ldap://dc1.example.test", "ldaps://dc2.example.test"), ["useStartTls"] = true }.ToJsonString(),
+            });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync("ldap.bindPassword", "synthetic-homeport-bind", Cancel);
+        }
+
+        // Organizr binds without TLS, but the stored bind password keeps HomePort's StartTLS: the directory is reached
+        // over StartTLS after the import, so its CA matters and the plain-bind warning would be wrong.
+        var report = await RunAsync(factory, organizr, apply: false, new ImportOptions { SkipSecrets = true });
+
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: kept HomePort's saved", StringComparison.Ordinal));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: the directory is reached over LDAPS or StartTLS", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Warnings, w => w.Message.StartsWith("ldap: passwords go to the directory without TLS", StringComparison.Ordinal));
+
+        // HomePort's own certificate check saved as off: only Windows can skip it, so only there is nothing left to upload.
+        // On Linux (the container) OpenLDAP checks the certificate anyway, so the CA warning stays.
+        await factory.UpdateAsync(async db =>
+        {
+            var row = await db.Settings.SingleAsync(s => s.Name == "ldap", Cancel);
+            var json = JsonNode.Parse(row.Json)!.AsObject();
+            json["verifyCertificate"] = false;
+            row.Json = json.ToJsonString();
+            await db.SaveChangesAsync(Cancel);
+        });
+        report = await RunAsync(factory, organizr, apply: false, new ImportOptions { SkipSecrets = true });
+        Assert.Equal(
+            !OperatingSystem.IsWindows(),
+            report.Warnings.Any(w => w.Message.StartsWith("ldap: the directory is reached over LDAPS or StartTLS", StringComparison.Ordinal)));
+        // The import's rule is the directory client's.
+        Assert.Equal(HomePort.Web.Auth.LdapGateway.CanSkipCertificateCheck, OrganizrImport.CertificateCheckCanBeSkipped);
+    }
+
+    [Fact]
     public async Task Imported_app_addresses_on_the_loopback_are_flagged_but_browser_links_are_not()
     {
         using var factory = new HomePortFactory();

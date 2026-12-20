@@ -342,6 +342,105 @@ public sealed class PlexWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task Search_asks_plex_for_the_query_and_leaves_out_excluded_libraries()
+    {
+        await _app.SetUpAsync(settings => settings.SearchExclude = "5");
+        await UseMediaSearchAsync(true, "4");
+        using var user = await _app.ClientAsync("plex-search", GroupLevels.User);
+
+        var found = await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/search/%20Road%20%26%20more");
+        var road = await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/search/road");
+
+        found.AssertSuccess(null);
+        Assert.Equal(0, found.Data.GetProperty("content").GetArrayLength());
+        // Section 9 is left out of now playing, 5 out of search: neither shows.
+        Assert.Equal(["801", "802"], road.Data.GetProperty("content").EnumerateArray().Select(item => item.GetProperty("ratingKey").GetString()));
+        Assert.Equal("Synthetic Road", road.Data.GetProperty("content")[0].GetProperty("title").GetString());
+        Assert.Equal(FakePlex.MachineId, road.Data.GetProperty("plexID").GetString());
+        var searches = _app.Fake.Requests.Where(request => request.PathAndQuery.StartsWith("/search?", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, searches.Count);
+        // Trimmed and escaped into Plex's query string, never into its path; the token stays in its header.
+        Assert.StartsWith("/search?query=Road%20%26%20more&", searches[0].PathAndQuery, StringComparison.Ordinal);
+        Assert.All(searches, request => Assert.Equal(FakePlex.Token, request.Token));
+
+        (await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/search/%20")).AssertError(HttpStatusCode.UnprocessableEntity, "Plex search query is not defined");
+        (await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/search/" + new string('a', PlexEndpoints.MaxQueryLength + 1)))
+            .AssertError(HttpStatusCode.UnprocessableEntity, "Plex search query is invalid");
+        (await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/search/a%0Ab")).AssertError(HttpStatusCode.UnprocessableEntity, "Plex search query is invalid");
+        Assert.Equal(2, _app.Fake.CountPath("/search"));
+    }
+
+    [Fact]
+    public async Task Search_needs_the_item_and_a_block_and_refuses_other_sites_before_plex_is_asked()
+    {
+        await _app.SetUpAsync(settings =>
+        {
+            settings.StreamsGroupId = GroupLevels.CoAdmin;
+            settings.RecentGroupId = GroupLevels.CoAdmin;
+            settings.Playlist = false;
+        });
+        await UseMediaSearchAsync(true, "4");
+        using var user = await _app.ClientAsync("plex-search-no-block", GroupLevels.User);
+        using var guest = _app.Factory.AnonymousClient();
+
+        var noBlock = await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/search/road");
+        var asGuest = await CompatCalls.GetAsync(guest, "/api/v2/homepage/plex/search/road");
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/v2/homepage/plex/search/road", UriKind.Relative));
+        request.Headers.Add("Sec-Fetch-Site", "cross-site");
+        var crossSite = await CompatCalls.SendAsync(user, request);
+
+        noBlock.AssertError(HttpStatusCode.Unauthorized, HomepageGate.NotApprovedMessage);
+        Assert.Equal(HttpStatusCode.Unauthorized, asGuest.Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, crossSite.Status);
+        Assert.Empty(_app.Fake.Requests);
+    }
+
+    [Fact]
+    public async Task Search_follows_organizrs_media_search_switch_and_group()
+    {
+        await _app.SetUpAsync();
+        using var user = await _app.ClientAsync("plex-media-search-user", GroupLevels.User);
+        using var coAdmin = await _app.ClientAsync("plex-media-search-co", GroupLevels.CoAdmin);
+
+        // Never set: Organizr's default is off.
+        var never = await CompatCalls.GetAsync(coAdmin, "/api/v2/homepage/plex/search/road");
+        await UseMediaSearchAsync(false, "4");
+        var off = await CompatCalls.GetAsync(coAdmin, "/api/v2/homepage/plex/search/road");
+        // On for Co-Admins and up: a Plex viewer below that is refused, as the search box is hidden from them.
+        await UseMediaSearchAsync(true, "1");
+        var tooLow = await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/search/road");
+        Assert.Empty(_app.Fake.Requests);
+        var allowed = await CompatCalls.GetAsync(coAdmin, "/api/v2/homepage/plex/search/road");
+        // A group that isn't a number lets nobody in.
+        await UseMediaSearchAsync(true, "co-admins");
+        var unreadable = await CompatCalls.GetAsync(coAdmin, "/api/v2/homepage/plex/search/road");
+
+        never.AssertError(HttpStatusCode.Conflict, "mediaSearch module is not enabled");
+        off.AssertError(HttpStatusCode.Conflict, "mediaSearch module is not enabled");
+        tooLow.AssertError(HttpStatusCode.Unauthorized, HomepageGate.NotApprovedMessage);
+        allowed.AssertSuccess(null);
+        Assert.Equal(["801", "802", "804"], allowed.Data.GetProperty("content").EnumerateArray().Select(item => item.GetProperty("ratingKey").GetString()));
+        unreadable.AssertError(HttpStatusCode.Unauthorized, HomepageGate.NotApprovedMessage);
+        Assert.Equal(1, _app.Fake.CountPath("/search"));
+    }
+
+    /// <summary>Organizr's <c>mediaSearch</c> and <c>mediaSearchAuth</c> as the import keeps them, in the unmapped bag.</summary>
+    private Task UseMediaSearchAsync(bool enabled, string groupId) => _app.Factory.UpdateAsync(async db =>
+    {
+        var json = new System.Text.Json.Nodes.JsonObject { [PlexEndpoints.MediaSearchKey] = enabled, [PlexEndpoints.MediaSearchAuthKey] = groupId }.ToJsonString();
+        if (await db.Settings.FindAsync([HomePort.Import.SettingsMap.UnmappedSection], Cancel) is { } row)
+        {
+            row.Json = json;
+        }
+        else
+        {
+            db.Settings.Add(new SettingsSection { Name = HomePort.Import.SettingsMap.UnmappedSection, Json = json, Updated = DateTime.UtcNow });
+        }
+
+        await db.SaveChangesAsync(Cancel);
+    });
+
+    [Fact]
     public async Task A_plex_that_sends_headers_and_then_stalls_fails_within_the_timeout()
     {
         _app.RequestTimeout = TimeSpan.FromSeconds(2);

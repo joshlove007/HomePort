@@ -30,6 +30,13 @@ Windows, OpenLDAP's check on Linux.
 HOMEPORT_LDAP_TLS=1 dotnet test --project tests/HomePort.Tests -c Release
 ```
 
+To try a directory CA against a local install without signing in, install it as a headless install would, with the
+admin command (`LdapCertificateAuthority.SaveAsync`, the same checks and file as the upload on `/admin/signin`):
+
+```bash
+dotnet run --project src/HomePort.Web -- admin set-ldap-ca path/to/ca.pem      # or "-" to read PEM from standard input
+```
+
 When the tests themselves run in a container (Docker socket mounted), the server's published ports aren't reachable
 on `localhost`; put both containers on one network and set `HOMEPORT_LDAP_TLS_NETWORK=<network>`, and the server is
 reached by its container name instead.
@@ -1249,8 +1256,14 @@ How it fits together:
 - **Scrape.** `POST /api/v2/homepage/scrape` (fetch a URL the caller names, a Later route) is a stub: 501 "Scrape is
   disabled" to everyone, body unread, nothing fetched. Fetching arbitrary URLs is a request-forgery risk and the spec
   doesn't narrow it down enough to offer it safely.
-- **Coverage.** Every Organizr homepage route in docs/spec/api/index.md is mapped except `scrape` (above) and
-  `plex/search/{query}` (not built yet).
+- **Coverage.** Every Organizr homepage route in docs/spec/api/index.md is mapped except `scrape` (above).
+  `plex/search/{query}` searches the configured Plex server (`/search?query=`, at most 50 items, shaped like
+  `plex/metadata`'s list). Beyond the Plex item it needs Organizr's media search switch and group (`mediaSearch`,
+  `mediaSearchAuth`, read from the unmapped bag over Organizr's defaults, off and 1, exactly as `/api/v2/launch` reads
+  them for the search box): `409 mediaSearch module is not enabled` when off, `401` below the group (or when the group
+  isn't a number). Then the caller needs at least one Plex block, and nothing comes from libraries excluded from now
+  playing, recently added or search (`homepage.plex` `searchExclude`). A query is 1 to 100 characters without control
+  characters, sent to Plex escaped in the query string and never logged. There's no search box on the card yet.
   `HomepageCompatRouteTests` calls the media server, PVR, download client, request, indexer and Donate routes as a guest,
   a user, an admin and the API key and checks the gate's envelopes (409 off, 401 below the item's group, 422 not set up)
   before anything reaches the app; each widget's own tests cover its answers. Routing ignores a trailing slash, so

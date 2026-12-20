@@ -144,7 +144,8 @@ or you can remove them from Organizr before the final import.
 **Before you switch** (warnings, see [import.md](import.md#before-you-switch)) flags what behaves differently in
 HomePort: a directory on LDAPS or StartTLS (HomePort checks its certificate, so upload or provision its CA, and a
 server given as an IP address fails the name check), app addresses on `localhost` or `127.x` (inside a container they
-point at HomePort itself), and Organizr features that were switched on but that HomePort doesn't act on. Homepage
+point at HomePort itself; health check items and iCal feeds included, the feeds named by host only), and Organizr
+features that were switched on but that HomePort doesn't act on. Homepage
 widgets are counted as on and off.
 
 **Kept in the unmapped settings bag** lists the other Organizr keys HomePort keeps but doesn't act on; the ones that
@@ -180,8 +181,19 @@ Set this up **before anyone signs in**. In `external` mode it's the only way in 
 sign-on: that mode checks the directory and nothing else, so neither `admin set-password` nor the password form at
 `/signin?local=1` gets past a directory HomePort refuses, and the CA upload page needs a signed-in Admin.
 
-1. Put the directory's CA (root and any intermediates, PEM, certificates only, no private key, at most 64 KB) where
-   HomePort looks for an uploaded one, readable by the container's user:
+1. Install the directory's CA (root and any intermediates, PEM or DER, certificates only, no private key, at most
+   64 KB) with the admin command, piping it in from the host:
+
+   ```bash
+   sudo docker exec -i homeport dotnet HomePort.Web.dll admin set-ldap-ca - < /path/to/directory-root-ca.pem
+   ```
+
+   It runs the same checks as *Upload CA certificate* on `/admin/signin` and stores the file where that does,
+   `config/certs/ldap-ca.pem`, owned by the container's user (so leave out `-u root`). It prints the certificates it
+   installed. HomePort reads it at the next directory connection (no restart) and builds `certs/ldap-ca.d/` next to
+   it. While the file is there, only it is trusted for the directory; replace or remove it on `/admin/signin` later.
+
+   Placing the file by hand works too, as long as uid 1654 can read the file and write the folder:
 
    ```bash
    sudo mkdir -p /volume1/docker/homeport/config/certs
@@ -190,10 +202,6 @@ sign-on: that mode checks the directory and nothing else, so neither `admin set-
    sudo chmod 700 /volume1/docker/homeport/config/certs
    sudo chmod 600 /volume1/docker/homeport/config/certs/ldap-ca.pem
    ```
-
-   HomePort reads it at the next directory connection (no restart) and builds `certs/ldap-ca.d/` next to it itself,
-   so the folder must stay writable by uid 1654. While the file is there, only it is trusted for the directory. It's the
-   same file *Upload CA certificate* on `/admin/signin` writes, so you can replace it there later.
 2. The server name has to be one the certificate names. If Organizr's host field holds an IP address, in `external`
    mode change `authBackendHost` in **your copy** of `config.php` to the directory server's name before importing
    (Organizr's own file stays as it is), and again before the final re-import. In `both` mode you can instead change it
@@ -256,6 +264,38 @@ A `404` means the build has no forward auth: don't switch while a gate depends o
 
 **Admin pages respond** (buttons work, no "reconnecting"): proves the WebSocket header.
 
+### Forward auth, the gate and app sign-on before the switch
+
+`HOMEPORT_COOKIE_DOMAIN` stays empty for as long as Organizr runs on the same parent domain: HomePort writes cookies
+under the names Organizr uses, so on the shared domain it would sign people out of Organizr, or into Jellyfin and
+Seerr as the wrong person ([why](forward-auth.md#trying-it-next-to-organizr)). Without it HomePort's cookies stay on
+the test host, which decides what you can try now:
+
+- **Forward auth.** The gate's hosts can't see HomePort's session yet, so ask HomePort directly in the browser signed
+  in on the test host: `https://homeport-test.example.com/auth/check?group=0` answers `200` for an Admin and `403` for
+  anyone else signed in, `/api/v2/auth/4` `200` for a User (and `401` signed out, in a private window). The gate's
+  config change itself waits for the switch (step 9).
+- **The built-in gate, on a test name per app.** Give one app a second name for the test (`sonarr-test.example.com`:
+  DNS, a certificate that covers it and a reverse proxy rule to `localhost:8090`), turn the gate on at `/admin/gate`
+  and add the app for that name with **Host-only cookie** on: without the shared domain that's how the app's host gets
+  a session (a short handshake through the test portal). Use the mode, group and path rules you plan, then check it
+  as in [step 11](#11-later-homeports-own-gate-instead-of-nginx), at home and from outside, signed out, as Admin and as
+  a low group. Organizr's gate keeps serving the real name meanwhile. Afterwards delete the test app and rule, or
+  rename the app to the real host when its turn comes.
+- **Jellyfin and Seerr sign-on.** HomePort only signs people in to them when it can write the shared cookies, so with
+  the cookie domain empty nothing happens at sign-in. Check what doesn't need it: *Test saved settings* on each card
+  at `/admin/sso/apps`, the plugin (`/api/v2/sso/jellyfin/plugin`), that Quick Connect is on in Jellyfin for single
+  sign-on users, and that people's Jellyfin accounts have their HomePort user names (password sign-ins send both to
+  Jellyfin). The cookies themselves are checked after the switch (step 10).
+- **A full rehearsal, optional,** needs a domain that isn't under Organizr's: a second domain you own
+  (`example.net`), never a subdomain such as `test.example.com`, whose hosts would still get Organizr's `.example.com`
+  cookies (two `organizr_token_<uuid>` and two `jellyfin_credentials` with the same names). Run the test portal as
+  `https://homeport.example.net` with `HOMEPORT_COOKIE_DOMAIN=.example.net`, add reverse proxy names for Jellyfin and
+  Seerr there (`jellyfin.example.net`, `seerr.example.net`), set Jellyfin's public URL on `/admin/sso/apps` to the
+  test name and register the test host's redirect URIs at the identity providers. Browsers keep the two domains'
+  cookies apart, and Jellyfin keeps its session per address, so nothing reaches Organizr or the real Jellyfin
+  session. Before the switch, put the public URL, cookie domain and Jellyfin's public URL back to the real names.
+
 ## 8. Final re-import
 
 Right before the switch, if anything changed in Organizr since the first import: copy the files again (stop Organizr
@@ -300,7 +340,10 @@ kept the install's `uuid`), so the gate's config needs no other change. Its LAN 
   `homeport_session` are on `.example.com`.
 - **Jellyfin plugin**: sign out of HomePort and in again (the hand-off happens at sign-in), then open the Jellyfin host:
   you're signed in as yourself. `jellyfin_credentials` is on `.example.com`. Sign out of HomePort, reload Jellyfin:
-  signed out. Entra sign-ins reach Jellyfin through Quick Connect, so Quick Connect must be on in Jellyfin.
+  signed out. Entra sign-ins reach Jellyfin through Quick Connect, so Quick Connect must be on in Jellyfin. That
+  cookie is readable by the scripts of every app under `.example.com`, as it was with Organizr; put Jellyfin behind
+  the built-in gate (step 11) as soon as you can, or see the
+  [other mitigations](forward-auth.md#jellyfins-cookie-without-the-built-in-gate).
 - **Seerr**: opens signed in (`connect.sid` on `.example.com`).
 - **Plex**: people link their Plex account once on `/account/security`; see [sso.md](sso.md#plex) for what that can and
   can't do.
@@ -321,8 +364,8 @@ For the built-in gate:
 1. **Turn the gate on.** On *Admin > Gate* (`/admin/gate`) switch on *Proxy the hosts below*, fill in *LAN networks*,
    and save with the bar at the bottom of the page. The gate is off by default, and saving an app doesn't turn it on:
    while it's off nothing is proxied, so a host you point at HomePort gets HomePort's own pages instead of the app.
-2. **Add the app** for one host, mapping the nginx rule. New apps start at group 4 (User), so always set *Highest group
-   allowed* to the old threshold, or an Admin-only host or path opens to every User:
+2. **Add the app** for one host, mapping the nginx rule. New apps start at group 0 (Admins only), so set *Highest
+   group allowed* to the old threshold, or only Admins get in (the form says who the chosen group lets in):
 
    | nginx gate | Built-in gate |
    | --- | --- |
@@ -383,7 +426,7 @@ Before the switch:
 - [ ] HomePort is healthy on the test host, no "Ignored X-Forwarded" warning, admin pages respond.
 - [ ] Dry-run report read: no skipped users, every warning handled or accepted, unmapped features checked.
 - [ ] `admin list-admins` shows the Admin you'll use with `can sign in yes`, and you signed in with it.
-- [ ] LDAPS/StartTLS: CA in `config/certs/ldap-ca.pem` before the first sign-in, server name matches the certificate,
+- [ ] LDAPS/StartTLS: CA installed (`admin set-ldap-ca`, or `config/certs/ldap-ca.pem`) before the first sign-in, server name matches the certificate,
       *Test LDAP* passes, a directory user can sign in.
 - [ ] Each SSO provider works on the test host (extra redirect URI registered).
 - [ ] Tabs, categories, groups, users and homepage widgets match Organizr.
