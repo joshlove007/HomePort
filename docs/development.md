@@ -222,15 +222,20 @@ their editor (`GroupMappingEditor`, with its own labels and "everyone else" text
   `FakeLdapGateway.NestedGroups` for groups only the in-chain rule finds.
 - `DirectoryGroupMapper.Decide` is pure (match, most privileged wins, earlier on a tie; an incomplete list is
   `Unreadable`). `DirectoryGroupSync.ApplyAsync` changes an account in one serialized write: only directory accounts
-  (`Manages`), never the last active Admin, audited as `user.update` with `group 4 to 0, by the directory group mapping`
+  (`Manages`) that still have exactly the directory link (`IdentityLink`) the lookup was for and, at sign-in, the security
+  stamp the password was checked under; never the last active Admin; audited as `user.update` with `group 4 to 0, by the directory group mapping`
   and no acting user, which `AuditAlerts` reads like any other group change. A move up to Co-Admin or Admin also clears
   the local password copy, rotates the security stamp and ends earlier sessions (`DirectoryGroupChange.PasswordCleared`;
   sign-in syncs the new stamp so its own session starts). Password sign-in applies it after the account checks, without
   saving a local copy when the mapping gives Co-Admin or higher, and refuses before them when the mapping says so
-  (`DirectoryGroupSync.RefuseAsync`: local copy and sessions go). While "refuse when nothing matches" is on, directory
+  (`DirectoryGroupSync.RefuseAsync`: local copy and sessions go only when the link and the pre-bind stamp and hash check
+  out, `DirectoryRefusal`). While "refuse when nothing matches" is on, directory
   accounts only use the local fallback when the bind was `Unreachable` (`LdapDirectory.SignInAsync` returns the bind
   status). `DirectoryAttributeRefresh` applies the mapping too.
-- "Test as user" is `DirectoryGroupPreview.RunAsync`, shared by the page and `POST /api/directory-groups/preview`.
+- "Test as user" is `DirectoryGroupPreview.RunAsync`, shared by the page and `POST /api/directory-groups/preview`; it
+  applies the same exemptions as sign-in before it says anything.
+- Saving asks for a confirmation whenever who becomes a Co-Admin or Admin may change (`DirectoryGroupsAdmin.NeedsConfirmation`,
+  checked again on the server; the dialog names everyone through `PrivilegedPopulations`).
 
 ### Sign-in hooks
 

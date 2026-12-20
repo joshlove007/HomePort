@@ -92,30 +92,49 @@ internal static class DirectoryGroupPreview
 
         var homeGroups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(cancellationToken);
         var decision = DirectoryGroupMapper.Decide(settings, groups);
+        // Each group with the mapping that counts for it the way Decide picks: the most privileged, the earlier on a tie.
         var listed = groups.Items
             .Select(group => (Group: group, Name: DirectoryGroupMapper.NameOf(group)))
             .OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
             .Take(ShownGroups)
-            .Select(g => settings.Mappings.FirstOrDefault(m => DirectoryGroupMapper.Matches(m.Key, g.Group)) is { Key: not null } mapping
+            .Select(g => settings.Mappings.Where(m => DirectoryGroupMapper.Matches(m.Key, g.Group)).Select(m => (KeyValuePair<string, int>?)m).MinBy(m => m!.Value.Value) is { } mapping
                 ? new DirectoryGroupPreviewGroup(g.Name, g.Group.Dn, mapping.Key.Trim(), mapping.Value)
                 : new DirectoryGroupPreviewGroup(g.Name, g.Group.Dn, null, null))
             .ToList();
 
         var target = await DirectoryGroupSync.TargetAsync(db, settings, decision, cancellationToken);
         var newAccountGroup = target ?? homeGroups.FirstOrDefault(g => g.IsDefault)?.Id ?? GroupLevels.User;
-        var why = Why(settings, decision, target, newAccountGroup, homeGroups);
-        var account = await AccountAsync(db, ldap, name, settings, decision, target, newAccountGroup, homeGroups, cancellationToken);
+        var account = await FindAccountAsync(db, ldap, name, cancellationToken);
+        var why = Why(decision, target, newAccountGroup, homeGroups);
+
+        // The exemptions sign-in makes, before anything is said: a local account is never changed or refused, and the
+        // last active Admin is never demoted or refused.
+        var gives = target;
+        var denied = decision.Outcome == DirectoryGroupOutcome.Deny ||
+                     (account.User is null && decision.Outcome == DirectoryGroupOutcome.Unreadable && settings.DenyWhenNoMatch);
+        if (account.User is not null && !account.Managed)
+        {
+            (gives, denied) = (null, false);
+            why = "The mapping never changes the group of a local HomePort account or refuses its sign-in.";
+        }
+        else if (account.LastActiveAdmin && (denied || (gives is { } to && to != GroupLevels.Admin)))
+        {
+            why = denied
+                ? "No mapping matches, and sign-in needs one to, but they're the last active Admin: they may still sign in and stay Admin."
+                : $"Admin: they're the last active Admin, so they stay Admin. Otherwise the mapping would say: {why}";
+            (gives, denied) = (GroupLevels.Admin, false);
+        }
+
         var result = new DirectoryGroupPreviewResult(
             "ok", settings.Enabled ? why : $"The mapping is off, so sign-in changes nothing. Switched on: {why}",
             listed, groups.Items.Count, groups.Truncated,
-            target, target is { } id ? GroupLabels.Name(id, homeGroups) : null,
-            decision.Outcome == DirectoryGroupOutcome.Deny, account);
+            gives, gives is { } id ? GroupLabels.Name(id, homeGroups) : null,
+            denied, AccountText(account, gives, denied, newAccountGroup, homeGroups));
         return (result, null);
     }
-
     private static DirectoryGroupPreviewResult Empty(string status, string message) => new(status, message, [], 0, false, null, null, false, null);
 
-    private static string Why(DirectoryGroupSettings settings, DirectoryGroupDecision decision, int? target, int newAccountGroup, IReadOnlyList<Group> groups)
+    private static string Why(DirectoryGroupDecision decision, int? target, int newAccountGroup, IReadOnlyList<Group> groups)
     {
         string Name(int id) => GroupLabels.Name(id, groups);
         switch (decision.Outcome)
@@ -140,10 +159,12 @@ internal static class DirectoryGroupPreview
         }
     }
 
-    // Which HomePort account the name belongs to, and what sign-in would do to it.
-    private static async Task<string> AccountAsync(
-        HomePortDb db, LdapSettings ldap, string name, DirectoryGroupSettings settings, DirectoryGroupDecision decision, int? target, int newAccountGroup,
-        IReadOnlyList<Group> groups, CancellationToken cancellationToken)
+    /// <summary>The HomePort account a directory name reaches, whether the mapping manages it, and whether it's the last active Admin.</summary>
+    private sealed record PreviewAccount(User? User, bool Managed, bool LastActiveAdmin);
+
+    // The account linked to this name in this directory, else the one with this user name (which the mapping leaves alone
+    // unless it's a directory account of that name).
+    private static async Task<PreviewAccount> FindAccountAsync(HomePortDb db, LdapSettings ldap, string name, CancellationToken cancellationToken)
     {
         var subject = PasswordSignIn.DirectorySubject(PasswordSignIn.NormalizeUsername(name));
         var issuer = PasswordSignIn.DirectoryIssuer(ldap);
@@ -154,33 +175,36 @@ internal static class DirectoryGroupPreview
         var user = linked ?? await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Username == subject, cancellationToken);
         if (user is null)
         {
-            return decision.Outcome == DirectoryGroupOutcome.Deny || (decision.Outcome == DirectoryGroupOutcome.Unreadable && settings.DenyWhenNoMatch)
+            return new PreviewAccount(null, false, false);
+        }
+
+        var managed = DirectoryGroupSync.Manages(user, subject);
+        return new PreviewAccount(user, managed, managed && await DirectoryGroupSync.IsLastActiveAdminAsync(db, user, cancellationToken));
+    }
+
+    // What sign-in would do to that account, after the exemptions.
+    private static string AccountText(PreviewAccount account, int? gives, bool denied, int newAccountGroup, IReadOnlyList<Group> groups)
+    {
+        if (account.User is not { } user)
+        {
+            return denied
                 ? "No HomePort account yet, and their first sign-in would be refused."
                 : $"No HomePort account yet: their first sign-in creates one in {GroupLabels.Name(newAccountGroup, groups)}.";
         }
 
         var current = GroupLabels.Name(user.GroupId, groups);
-        if (!DirectoryGroupSync.Manages(user, subject))
+        if (!account.Managed)
         {
-            return $"{user.Username} is a local HomePort account ({current}): the mapping never changes its group or refuses it.";
+            return $"{user.Username} is a local HomePort account ({current}): it keeps its group and its sign-in.";
         }
 
-        if (decision.Outcome == DirectoryGroupOutcome.Deny)
+        if (denied)
         {
-            return $"Their directory account is in {current}; it couldn't sign in.";
+            return $"Their directory account is in {current}; its sign-in would be refused, its local password copy removed and its sessions ended.";
         }
 
-        if (target is not { } to || to == user.GroupId)
-        {
-            return $"Their directory account is in {current} and stays there.";
-        }
-
-        if (user.GroupId == GroupLevels.Admin &&
-            !await db.Users.AnyAsync(u => u.Id != user.Id && u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked, cancellationToken))
-        {
-            return $"Their directory account is in {current}. It's the last active Admin, so it stays Admin instead of moving to {GroupLabels.Name(to, groups)}.";
-        }
-
-        return $"Their directory account is in {current}; their next sign-in moves it to {GroupLabels.Name(to, groups)}.";
+        return gives is not { } to || to == user.GroupId
+            ? $"Their directory account is in {current} and stays there{(account.LastActiveAdmin ? " (the last active Admin)" : string.Empty)}."
+            : $"Their directory account is in {current}; their next sign-in moves it to {GroupLabels.Name(to, groups)}.";
     }
 }

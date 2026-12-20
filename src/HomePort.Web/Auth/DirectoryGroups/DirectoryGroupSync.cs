@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Users.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth.DirectoryGroups;
@@ -48,10 +49,15 @@ internal static partial class DirectoryGroupSync
 
     /// <summary>
     /// Moves account <paramref name="userId"/> to the group <paramref name="decision"/> gives, in one serialized write (so
-    /// the last-Admin count holds), and audits it. Returns the change, or null when nothing changed.
+    /// the last-Admin count holds), and audits it. Returns the change, or null when nothing changed. Like the attribute sync
+    /// it only applies while the account still has exactly the directory link <paramref name="link"/> the lookup was for
+    /// (an admin may remove or move it meanwhile), and, when <paramref name="expectedStamp"/> is given (a sign-in: the
+    /// stamp the password was checked under), only while the account's security stamp is still that one, so a password
+    /// reset or "sign out everywhere" committed meanwhile is never overridden.
     /// </summary>
     public static async Task<DirectoryGroupChange?> ApplyAsync(
-        HomePortDb db, DirectoryGroupSettings settings, int userId, string subject, DirectoryGroupDecision decision, DateTime now, ILogger logger, CancellationToken cancellationToken)
+        HomePortDb db, DirectoryGroupSettings settings, int userId, IdentityLink link, string? expectedStamp, DirectoryGroupDecision decision,
+        DateTime now, ILogger logger, CancellationToken cancellationToken)
     {
         if (decision.Outcome is not (DirectoryGroupOutcome.Mapped or DirectoryGroupOutcome.Default))
         {
@@ -72,7 +78,9 @@ internal static partial class DirectoryGroupSync
         }
 
         await db.Entry(user).ReloadAsync(cancellationToken);
-        if (!Manages(user, subject) || await TargetAsync(db, settings, decision, cancellationToken) is not { } target || target == user.GroupId)
+        if (!Manages(user, link.Subject) || !await HasLinkAsync(db, user.Id, link, cancellationToken) ||
+            (expectedStamp is not null && user.SecurityStamp != expectedStamp) ||
+            await TargetAsync(db, settings, decision, cancellationToken) is not { } target || target == user.GroupId)
         {
             return null;
         }
@@ -142,12 +150,21 @@ internal static partial class DirectoryGroupSync
         user.GroupId == GroupLevels.Admin &&
         !await db.Users.AnyAsync(u => u.Id != user.Id && u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked, cancellationToken);
 
+    /// <summary>The account still has exactly this directory link (provider, issuer and subject).</summary>
+    private static Task<bool> HasLinkAsync(HomePortDb db, int userId, IdentityLink link, CancellationToken cancellationToken) =>
+        db.ExternalLogins.AnyAsync(l => l.UserId == userId && l.Provider == link.Provider && l.Issuer == link.Issuer && l.Subject == link.Subject, cancellationToken);
+
     /// <summary>
-    /// The mapping refuses directory account <paramref name="userId"/>: in one serialized write its local password copy
-    /// goes and its sessions end, so neither an old password with "both" nor an open session keeps it in. Returns false
-    /// (and audits that) when it's the last active Admin, which the mapping never locks out; then sign-in goes on as usual.
+    /// The mapping refuses directory account <paramref name="userId"/>'s sign-in. In one serialized write it first checks
+    /// the account is the one this directory identity reaches (<paramref name="link"/>, enabled, unlocked) and unchanged
+    /// since the password was checked (<paramref name="expectedStamp"/> and <paramref name="expectedHash"/>, read before
+    /// the bind; null when unknown). Only then does its local password copy go and its sessions end
+    /// (<see cref="DirectoryRefusal.Refused"/>), so neither an old password with "both" nor an open session keeps it in;
+    /// otherwise the sign-in is refused and nothing changes (<see cref="DirectoryRefusal.Denied"/>). The last active
+    /// Admin is never locked out (<see cref="DirectoryRefusal.LastAdminKept"/>, audited): its sign-in goes on as usual.
     /// </summary>
-    public static async Task<bool> RefuseAsync(HomePortDb db, int userId, string subject, DateTime now, ILogger logger, CancellationToken cancellationToken)
+    public static async Task<DirectoryRefusal> RefuseAsync(
+        HomePortDb db, int userId, IdentityLink link, string? expectedStamp, string? expectedHash, DateTime now, ILogger logger, CancellationToken cancellationToken)
     {
         await using var transaction = db.Database.CurrentTransaction is null
             ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
@@ -155,13 +172,14 @@ internal static partial class DirectoryGroupSync
         var user = await db.Users.FindAsync([userId], cancellationToken);
         if (user is null)
         {
-            return true;
+            return DirectoryRefusal.Denied;
         }
 
         await db.Entry(user).ReloadAsync(cancellationToken);
-        if (!Manages(user, subject))
+        if (!Manages(user, link.Subject) || !await HasLinkAsync(db, user.Id, link, cancellationToken) || user.Disabled || user.Locked ||
+            expectedStamp is null || user.SecurityStamp != expectedStamp || user.PasswordHash != expectedHash)
         {
-            return true;
+            return DirectoryRefusal.Denied;
         }
 
         var refused = !await IsLastActiveAdminAsync(db, user, cancellationToken);
@@ -193,7 +211,7 @@ internal static partial class DirectoryGroupSync
             await transaction.CommitAsync(cancellationToken);
         }
 
-        return refused;
+        return refused ? DirectoryRefusal.Refused : DirectoryRefusal.LastAdminKept;
     }
 
     // The tracked account's local copy of a directory password goes and its security stamp changes (two-factor
@@ -226,3 +244,15 @@ internal static partial class DirectoryGroupSync
 
 /// <summary>A group change the mapping made; <see cref="PasswordCleared"/>: the local password copy went and sessions ended (<see cref="Stamp"/> is the new security stamp).</summary>
 internal sealed record DirectoryGroupChange(int From, int To, string Stamp, bool PasswordCleared);
+/// <summary>What <see cref="DirectoryGroupSync.RefuseAsync"/> did.</summary>
+internal enum DirectoryRefusal
+{
+    /// <summary>Sign-in refused; the local password copy and the sessions are gone.</summary>
+    Refused,
+
+    /// <summary>Sign-in refused; nothing changed (the account isn't verifiably the one this identity reaches, as checked).</summary>
+    Denied,
+
+    /// <summary>The last active Admin: not refused.</summary>
+    LastAdminKept,
+}

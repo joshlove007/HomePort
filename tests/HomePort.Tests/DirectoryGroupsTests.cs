@@ -373,6 +373,198 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
             DirectoryGroupsAdmin.SaveAsync(s, coAdmin, TimeProvider.System, submitted, true, Cancel)));
     }
 
+    [Fact]
+    public void Any_change_to_who_becomes_an_Admin_or_Co_Admin_needs_a_confirmation()
+    {
+        var admins = Mapping(new() { ["HP Power"] = GroupLevels.PowerUser, ["HP Admins"] = GroupLevels.Admin });
+        var defaultAdmin = Mapping(new() { ["HP Power"] = GroupLevels.PowerUser, ["Family"] = GroupLevels.User }, s => s.DefaultGroupId = GroupLevels.Admin);
+
+        // Nested groups bring more people into the same Admin mapping.
+        Assert.True(DirectoryGroupsAdmin.NeedsConfirmation(admins, Mapping(admins.Mappings, s => s.NestedGroups = true)));
+        // A Co-Admin mapping, and a renamed or reordered privileged one.
+        Assert.True(DirectoryGroupsAdmin.NeedsConfirmation(admins, Mapping(new(admins.Mappings) { ["HP Deputies"] = GroupLevels.CoAdmin })));
+        Assert.True(DirectoryGroupsAdmin.NeedsConfirmation(admins, Mapping(new() { ["HP Power"] = GroupLevels.PowerUser, ["HP Admins 2"] = GroupLevels.Admin })));
+        // With "everyone else" an Admin, removing any mapping lets more people fall through to it.
+        Assert.True(DirectoryGroupsAdmin.NeedsConfirmation(defaultAdmin, Mapping(new() { ["HP Power"] = GroupLevels.PowerUser }, s => s.DefaultGroupId = GroupLevels.Admin)));
+        Assert.True(DirectoryGroupsAdmin.NeedsConfirmation(Mapping(defaultAdmin.Mappings, s => (s.DefaultGroupId, s.DenyWhenNoMatch) = (GroupLevels.Admin, true)), defaultAdmin));
+        Assert.True(DirectoryGroupsAdmin.NeedsConfirmation(Mapping(admins.Mappings, s => s.Enabled = false), admins));
+
+        // Unchanged, only ordinary mappings changing next to an Admin mapping, or nobody privileged at all: no question.
+        Assert.False(DirectoryGroupsAdmin.NeedsConfirmation(admins, Mapping(admins.Mappings)));
+        Assert.False(DirectoryGroupsAdmin.NeedsConfirmation(admins, Mapping(new(admins.Mappings) { ["Family"] = GroupLevels.User })));
+        Assert.False(DirectoryGroupsAdmin.NeedsConfirmation(admins, Mapping(new() { ["Family"] = GroupLevels.User }, s => s.NestedGroups = true)));
+    }
+
+    [Fact]
+    public void The_confirmation_names_every_group_and_everyone_else_when_both_become_Admins()
+    {
+        var text = DirectoryGroupsAdmin.PrivilegedPopulations(
+            Mapping(new() { ["HP Admins"] = GroupLevels.Admin, ["HP Deputies"] = GroupLevels.CoAdmin, ["Family"] = GroupLevels.User }, s => s.DefaultGroupId = GroupLevels.Admin));
+
+        Assert.Equal(
+            "everyone in \"HP Admins\" becomes an Admin, everyone in \"HP Deputies\" becomes a Co-Admin and every directory account no mapping matches becomes an Admin",
+            text);
+    }
+
+    [Fact]
+    public void Distinguished_names_keep_multi_valued_RDNs_apart_from_escaped_text()
+    {
+        Assert.NotEqual(LdapNames.NormalizeDn("CN=Admins+UID=123,DC=corp,DC=test"), LdapNames.NormalizeDn(@"CN=Admins\+UID\=123,DC=corp,DC=test"));
+        Assert.NotEqual(LdapNames.NormalizeDn(@"CN=a\,b,DC=test"), LdapNames.NormalizeDn("CN=a,b,DC=test"));
+        Assert.NotEqual(LdapNames.NormalizeDn(@"CN=a\;b,DC=test"), LdapNames.NormalizeDn("CN=a;b,DC=test"));
+        // The same name however it's written: case, spaces, attribute order in the RDN, hex or character escapes.
+        Assert.Equal(LdapNames.NormalizeDn("uid=123 + cn=Admins, dc=corp,dc=test"), LdapNames.NormalizeDn("CN=Admins+UID=123,DC=corp,DC=test"));
+        Assert.Equal(LdapNames.NormalizeDn(@"CN=a\2Cb,DC=test"), LdapNames.NormalizeDn(@"CN=a\,b,DC=test"));
+        Assert.Equal("Admins", LdapNames.FirstValue("UID=123+CN=Admins,DC=corp,DC=test"));
+
+        var multi = new LdapGroup("CN=Admins+UID=123,OU=Groups,DC=corp,DC=test", []);
+        Assert.True(DirectoryGroupMapper.Matches("cn=admins+uid=123,ou=groups,dc=corp,dc=test", multi));
+        Assert.False(DirectoryGroupMapper.Matches(@"CN=Admins\+UID\=123,OU=Groups,DC=corp,DC=test", multi));
+    }
+
+    [Fact]
+    public async Task A_group_change_needs_the_exact_directory_link_and_the_stamp_the_password_was_checked_under()
+    {
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser, ["HP Super"] = GroupLevels.SuperUser });
+        AddPerson("kim", "HP Power");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("kim"));
+        var kim = await UserAsync("kim");
+        var settings = Mapping(new() { ["HP Super"] = GroupLevels.SuperUser });
+        var decision = DirectoryGroupMapper.Decide(settings, new LdapGroups([Group("HP Super")]));
+        var issuer = PasswordSignIn.DirectoryIssuer(Ldap(_ => { }));
+
+        Task<DirectoryGroupChange?> ApplyAsync(IdentityLink link, string? stamp) => fixture.WithScopeAsync(s => DirectoryGroupSync.ApplyAsync(
+            s.GetRequiredService<HomePortDb>(), settings, kim.Id, link, stamp, decision, DateTime.UtcNow, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, Cancel));
+
+        // Another directory's link, or a password reset committed since the password was checked: nothing changes.
+        Assert.Null(await ApplyAsync(new IdentityLink(DirectoryIdentity.Provider, "ldaps://other.test:636/dc=corp,dc=test", "kim"), null));
+        Assert.Null(await ApplyAsync(new IdentityLink(DirectoryIdentity.Provider, issuer, "kim"), "a-stamp-from-before-a-reset"));
+        Assert.Equal(GroupLevels.PowerUser, (await UserAsync("kim")).GroupId);
+        Assert.NotNull(await ApplyAsync(new IdentityLink(DirectoryIdentity.Provider, issuer, "kim"), kim.SecurityStamp));
+        Assert.Equal(GroupLevels.SuperUser, (await UserAsync("kim")).GroupId);
+
+        // The refresh: an admin removes the link while the lookup is under way, so its result no longer applies.
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser });
+        await UseLookupAccountAsync();
+        AddPerson("kim", "HP Power");
+        fixture.Ldap.DuringBind = () => fixture.Factory.UpdateAsync(db =>
+            db.ExternalLogins.Where(l => l.UserId == kim.Id && l.Provider == DirectoryIdentity.Provider).ExecuteDeleteAsync(Cancel));
+        try
+        {
+            await Refresh().RefreshAsync(Cancel);
+        }
+        finally
+        {
+            fixture.Ldap.DuringBind = null;
+        }
+
+        Assert.Equal(GroupLevels.SuperUser, (await UserAsync("kim")).GroupId);
+    }
+
+    [Fact]
+    public async Task A_refusal_only_clears_the_account_its_directory_link_reaches()
+    {
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser });
+        AddPerson("vic", "HP Power");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("vic"));
+        var vic = await UserAsync("vic");
+        var session = await OpenSessionAsync(vic);
+
+        // Her directory link was removed (an admin unlinked her), and the mapping now refuses her.
+        await fixture.Factory.UpdateAsync(db => db.ExternalLogins.Where(l => l.UserId == vic.Id && l.Provider == DirectoryIdentity.Provider).ExecuteDeleteAsync(Cancel));
+        await UseLdapAsync(g => (g.Mappings, g.DenyWhenNoMatch) = (new() { ["HP Power"] = GroupLevels.PowerUser }, true));
+        AddPerson("vic");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("vic"));
+        var after = await UserAsync("vic");
+        Assert.Equal(vic.PasswordHash, after.PasswordHash);
+        Assert.Equal(vic.SecurityStamp, after.SecurityStamp);
+        Assert.False((await SessionsAsync(vic.Id)).Single(s => s.Id == session).Revoked);
+
+        // A password reset committed while the directory was answering: refused too, and the reset stays as it was.
+        AddPerson("wes", "HP Power");
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser });
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("wes"));
+        var wes = await UserAsync("wes");
+        await UseLdapAsync(g => (g.Mappings, g.DenyWhenNoMatch) = (new() { ["HP Power"] = GroupLevels.PowerUser }, true));
+        AddPerson("wes");
+        const string ResetStamp = "stamp-set-by-a-password-reset";
+        fixture.Ldap.DuringBind = () => fixture.Factory.UpdateAsync(db =>
+            db.Users.Where(u => u.Id == wes.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, ResetStamp), Cancel));
+        try
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("wes"));
+        }
+        finally
+        {
+            fixture.Ldap.DuringBind = null;
+        }
+
+        var reset = await UserAsync("wes");
+        Assert.Equal(ResetStamp, reset.SecurityStamp);
+        Assert.Equal(wes.PasswordHash, reset.PasswordHash);
+    }
+
+    [Fact]
+    public async Task Test_as_user_counts_the_most_privileged_mapping_and_the_exemptions()
+    {
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser });
+        await UseLookupAccountAsync();
+        using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("exempt-preview-admin", null, GroupLevels.Admin));
+
+        // One group matching two mappings: the later, more privileged one counts, as at sign-in.
+        AddPerson("max", "HP Staff");
+        var twice = await PreviewAsync(admin, "max", Mapping(new() { ["HP Staff"] = GroupLevels.PowerUser, ["CN=HP Staff,OU=Groups,DC=corp,DC=test"] = GroupLevels.SuperUser }));
+        var row = twice.GetProperty("groups")[0];
+        Assert.Equal(GroupLevels.SuperUser, row.GetProperty("mappedTo").GetInt32());
+        Assert.Equal("CN=HP Staff,OU=Groups,DC=corp,DC=test", row.GetProperty("mappedBy").GetString());
+
+        // A local account with that name is never refused or moved.
+        await fixture.AddUserAsync("leo", Password);
+        AddPerson("leo");
+        var local = await PreviewAsync(admin, "leo", Mapping(new() { ["HP Admins"] = GroupLevels.Admin }, s => s.DenyWhenNoMatch = true));
+        Assert.False(local.GetProperty("denied").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, local.GetProperty("groupId").ValueKind);
+        Assert.DoesNotContain("refused", local.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("local HomePort account", local.GetProperty("account").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Test_as_user_says_the_last_active_Admin_is_never_refused_or_demoted()
+    {
+        using var own = new SigninFixture();
+        await own.SaveAsync(LdapSettings.Section, Ldap(g => g.Mappings = new() { ["HP Admins"] = GroupLevels.Admin }));
+        own.Ldap.Accounts[LookupAccount] = LookupPassword;
+        await own.WithScopeAsync(async s =>
+        {
+            await s.GetRequiredService<SecretStore>().SetAsync(LdapSettings.BindPasswordSecret, LookupPassword, Cancel);
+            return true;
+        });
+        Add(own.Ldap, "ada", "HP Admins");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync(own, "ada"));
+        var ada = await own.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.SingleAsync(u => u.Username == "ada", Cancel));
+        using var client = await own.Factory.SignedInClientAsync(ada);
+        Add(own.Ldap, "ada");
+
+        var refused = await PreviewAsync(client, "ada", Mapping(new() { ["HP Admins"] = GroupLevels.Admin }, s => s.DenyWhenNoMatch = true));
+        Assert.False(refused.GetProperty("denied").GetBoolean());
+        Assert.Equal(GroupLevels.Admin, refused.GetProperty("groupId").GetInt32());
+        Assert.Contains("last active Admin", refused.GetProperty("message").GetString(), StringComparison.Ordinal);
+
+        var demoted = await PreviewAsync(client, "ada", Mapping(new() { ["HP Admins"] = GroupLevels.Admin }, s => s.DefaultGroupId = GroupLevels.User));
+        Assert.Equal(GroupLevels.Admin, demoted.GetProperty("groupId").GetInt32());
+        Assert.StartsWith("Admin: they're the last active Admin, so they stay Admin.", demoted.GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    private static async Task<JsonElement> PreviewAsync(HttpClient client, string username, DirectoryGroupSettings groups)
+    {
+        using var response = await client.PostAsJsonAsync(DirectoryGroupEndpoints.PreviewPath, new { username, groups }, Cancel);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var result = await response.Content.ReadFromJsonAsync<JsonElement>(Cancel);
+        Assert.Equal("ok", result.GetProperty("status").GetString());
+        return result;
+    }
+
     private static DirectoryGroupSettings Mapping(Dictionary<string, int> mappings, Action<DirectoryGroupSettings>? change = null)
     {
         var settings = new DirectoryGroupSettings { Enabled = true, Mappings = mappings };

@@ -143,7 +143,7 @@ internal sealed partial class PasswordSignIn(
                         // A new account needs a group the mapping vouches for when "no match" means "no sign-in".
                         if (groups is { Outcome: DirectoryGroupOutcome.Deny } || (groups is { Outcome: DirectoryGroupOutcome.Unreadable } && directory.Groups.DenyWhenNoMatch))
                         {
-                            return await DenyByGroupsAsync(null, groups.Outcome, cancellationToken);
+                            return await DenyByGroupsAsync(null, groups.Outcome, cleared: false, cancellationToken);
                         }
 
                         var group = groups is null ? null : await DirectoryGroupSync.TargetAsync(db, directory.Groups, groups, cancellationToken);
@@ -178,9 +178,11 @@ internal sealed partial class PasswordSignIn(
                     var readBeforeBind = local.Id == loadedId;
                     var managed = groups is not null && DirectoryGroupSync.Manages(local, subject);
                     if (managed && groups!.Outcome == DirectoryGroupOutcome.Deny &&
-                        await DirectoryGroupSync.RefuseAsync(db, local.Id, subject, time.GetUtcNow().UtcDateTime, logger, cancellationToken))
+                        await DirectoryGroupSync.RefuseAsync(
+                            db, local.Id, new IdentityLink(LdapMethod, issuer, subject), readBeforeBind ? loadedStamp : null, readBeforeBind ? loadedHash : null,
+                            time.GetUtcNow().UtcDateTime, logger, cancellationToken) is var refusal && refusal != DirectoryRefusal.LastAdminKept)
                     {
-                        return await DenyByGroupsAsync(local, groups.Outcome, cancellationToken);
+                        return await DenyByGroupsAsync(local, groups.Outcome, cleared: refusal == DirectoryRefusal.Refused, cancellationToken);
                     }
 
                     // No local copy of the password for someone the mapping makes an Admin or Co-Admin (§9 item 11).
@@ -195,7 +197,8 @@ internal sealed partial class PasswordSignIn(
                                 local, issuer, subject, IdentityValues.FromDirectory(person, directory.Attributes, directory.AttributeDefaults), cancellationToken);
                             if (groups is not null)
                             {
-                                await SyncDirectoryGroupsAsync(local, subject, directory.Groups, groups, cancellationToken);
+                                // Under the stamp this sign-in checked the password with: a reset committed meanwhile wins.
+                                await SyncDirectoryGroupsAsync(local, new IdentityLink(LdapMethod, issuer, subject), local.SecurityStamp, directory.Groups, groups, cancellationToken);
                             }
 
                             return await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LdapMethod), cancellationToken);
@@ -418,13 +421,14 @@ internal sealed partial class PasswordSignIn(
     /// of its own like the attribute sync, so a failed write never touches this sign-in's changes. A failure is logged and
     /// the account keeps its group.
     /// </summary>
-    private async Task SyncDirectoryGroupsAsync(User user, string subject, DirectoryGroupSettings settings, DirectoryGroupDecision decision, CancellationToken cancellationToken)
+    private async Task SyncDirectoryGroupsAsync(
+        User user, IdentityLink link, string expectedStamp, DirectoryGroupSettings settings, DirectoryGroupDecision decision, CancellationToken cancellationToken)
     {
         try
         {
             await using var scope = scopes.CreateAsyncScope();
             var own = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-            if (await DirectoryGroupSync.ApplyAsync(own, settings, user.Id, subject, decision, time.GetUtcNow().UtcDateTime, logger, cancellationToken) is { } change)
+            if (await DirectoryGroupSync.ApplyAsync(own, settings, user.Id, link, expectedStamp, decision, time.GetUtcNow().UtcDateTime, logger, cancellationToken) is { } change)
             {
                 SyncTracked(user, nameof(User.GroupId), change.To);
                 if (change.PasswordCleared)
@@ -446,12 +450,12 @@ internal sealed partial class PasswordSignIn(
     /// lockout, and it's final: with "both", the local copy of the directory password mustn't get them in instead (an
     /// existing account's copy and sessions are already gone, <see cref="DirectoryGroupSync.RefuseAsync"/>).
     /// </summary>
-    private async Task<PasswordCheck> DenyByGroupsAsync(User? user, DirectoryGroupOutcome outcome, CancellationToken cancellationToken)
+    private async Task<PasswordCheck> DenyByGroupsAsync(User? user, DirectoryGroupOutcome outcome, bool cleared, CancellationToken cancellationToken)
     {
         LogDeniedByGroups(logger, user?.Id);
         Audit(user, "signin.directory-denied", outcome == DirectoryGroupOutcome.Unreadable
             ? "the directory groups of a new account couldn't be read, and sign-in needs a group mapping to match"
-            : user is null ? "no directory group mapping matches, and sign-in needs one to"
+            : !cleared ? "no directory group mapping matches, and sign-in needs one to"
             : "no directory group mapping matches, and sign-in needs one to; local password copy removed and sessions ended");
         await db.SaveChangesAsync(cancellationToken);
         return PasswordCheck.Failed;

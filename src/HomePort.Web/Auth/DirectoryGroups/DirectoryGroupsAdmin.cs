@@ -1,3 +1,4 @@
+using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Components.Admin.Oidc;
@@ -14,12 +15,12 @@ internal static class DirectoryGroupsAdmin
     public static readonly AdminError OnlyAdmins = new(StatusCodes.Status403Forbidden, "Only admins can change the directory group mapping.");
 
     public static readonly AdminError ConfirmAdmin = new(StatusCodes.Status409Conflict,
-        "Mapping directory groups to Admin needs a confirmation: everyone in them gets full control of HomePort at their next sign-in.");
+        "This directory group mapping makes people Admins or Co-Admins at their next sign-in, so saving it needs a confirmation.");
 
     /// <summary>
-    /// Saves <paramref name="submitted"/> as the <c>groups</c> of the <c>ldap</c> section for an Admin. A mapping that
-    /// would newly make people Admins (a mapping or the "everyone else" group to Admin, or switching such a mapping on)
-    /// is refused unless <paramref name="adminConfirmed"/>, which the page sets after asking.
+    /// Saves <paramref name="submitted"/> as the <c>groups</c> of the <c>ldap</c> section for an Admin. A save that changes
+    /// who the mapping makes Admins or Co-Admins (<see cref="NeedsConfirmation"/>) is refused unless
+    /// <paramref name="adminConfirmed"/>, which the page sets after asking.
     /// </summary>
     public static async Task<AdminError?> SaveAsync(
         IServiceProvider services, CurrentUser caller, TimeProvider time, DirectoryGroupSettings submitted, bool adminConfirmed, CancellationToken cancellationToken)
@@ -38,7 +39,7 @@ internal static class DirectoryGroupsAdmin
         var store = services.GetRequiredService<SettingsStore>();
         var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         var before = ldap.Groups;
-        if (!adminConfirmed && NewAdminTargets(before, submitted).Count > 0)
+        if (!adminConfirmed && NeedsConfirmation(before, submitted))
         {
             return ConfirmAdmin;
         }
@@ -90,32 +91,60 @@ internal static class DirectoryGroupsAdmin
     }
 
     /// <summary>
-    /// The ways <paramref name="after"/> makes people Admins that <paramref name="before"/> didn't: keys mapped to Admin
-    /// (compared trimmed and without case) and <c>*</c> for "everyone else", while the mapping is on.
+    /// Whether saving <paramref name="after"/> over <paramref name="before"/> needs a confirmation: <paramref name="after"/>
+    /// makes people Admins or Co-Admins, and anything that decides who differs from what's saved (switching it on, a
+    /// mapping to Co-Admin or Admin added, removed, changed or moved, the nested groups switch, "everyone else", and, while
+    /// "everyone else" gets Co-Admin or Admin, every mapping, since each one keeps people out of it).
     /// </summary>
-    internal static List<string> NewAdminTargets(DirectoryGroupSettings before, DirectoryGroupSettings after)
-    {
-        var had = AdminTargets(before);
-        return [.. AdminTargets(after).Where(target => !had.Contains(target))];
-    }
+    internal static bool NeedsConfirmation(DirectoryGroupSettings before, DirectoryGroupSettings after) =>
+        PrivilegeFingerprint(after) is { } fingerprint && fingerprint != PrivilegeFingerprint(before);
 
-    private static HashSet<string> AdminTargets(DirectoryGroupSettings settings)
+    // Everything that decides who the mapping makes a Co-Admin or Admin, or null when it makes nobody one.
+    private static string? PrivilegeFingerprint(DirectoryGroupSettings settings)
     {
-        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!settings.Enabled)
+        var privilegedDefault = PrivilegedDefault(settings);
+        if (!settings.Enabled || (!privilegedDefault && !settings.Mappings.Values.Any(Privileged)))
         {
-            return targets;
+            return null;
         }
 
-        targets.UnionWith(settings.Mappings.Where(m => m.Value == GroupLevels.Admin).Select(m => m.Key.Trim()));
-        if (settings.DefaultGroupId == GroupLevels.Admin && !settings.DenyWhenNoMatch)
-        {
-            targets.Add("*");
-        }
-
-        return targets;
+        var mappings = settings.Mappings.Where(m => privilegedDefault || Privileged(m.Value)).Select(m => new KeyValuePair<string, int>(m.Key.Trim(), m.Value));
+        return JsonSerializer.Serialize(new { settings.NestedGroups, settings.DenyWhenNoMatch, settings.DefaultGroupId, Mappings = mappings.ToList() });
     }
 
+    private static bool Privileged(int groupId) => groupId <= GroupLevels.CoAdmin;
+
+    private static bool PrivilegedDefault(DirectoryGroupSettings settings) =>
+        settings.DefaultGroupId is { } id && Privileged(id) && !settings.DenyWhenNoMatch;
+
+    /// <summary>
+    /// Who <paramref name="settings"/> makes Admins and Co-Admins, in words, for the confirmation: every mapped group and
+    /// "everyone else" when that gets Co-Admin or Admin, for example <c>everyone in "HP Admins" becomes an Admin and every
+    /// directory account no mapping matches becomes a Co-Admin</c>.
+    /// </summary>
+    internal static string PrivilegedPopulations(DirectoryGroupSettings settings)
+    {
+        var nested = settings.NestedGroups ? " (also through nested groups)" : string.Empty;
+        var parts = new List<string>();
+        foreach (var (groupId, role) in new[] { (GroupLevels.Admin, "an Admin"), (GroupLevels.CoAdmin, "a Co-Admin") })
+        {
+            var keys = settings.Mappings.Where(m => m.Value == groupId).Select(m => $"\"{m.Key.Trim()}\"").ToList();
+            if (keys.Count > 0)
+            {
+                parts.Add($"everyone in {Join(keys, "or")}{nested} becomes {role}");
+            }
+        }
+
+        if (PrivilegedDefault(settings))
+        {
+            parts.Add($"every directory account no mapping matches becomes {(settings.DefaultGroupId == GroupLevels.Admin ? "an Admin" : "a Co-Admin")}");
+        }
+
+        return parts.Count == 0 ? "nobody becomes an Admin or Co-Admin" : Join(parts, "and");
+    }
+
+    private static string Join(List<string> items, string last) =>
+        items.Count == 1 ? items[0] : $"{string.Join(", ", items.Take(items.Count - 1))} {last} {items[^1]}";
     // Counts and switches only: group names come from the directory and DNs can be long.
     private static string Describe(DirectoryGroupSettings settings)
     {

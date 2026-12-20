@@ -247,7 +247,8 @@ sign-on group mappings.
   (`member:1.2.840.113556.1.4.1941:=<dn>`, LDAP_MATCHING_RULE_IN_CHAIN), which also finds the groups those groups are in.
   The sign-in reads them as the person signing in; the refresh and "Test as user" with the lookup account. A base DN is
   needed.
-- **Matching.** A key with `=` is a DN and matches a group's DN (case and spaces around separators don't count). Any
+- **Matching.** A key with `=` is a DN and matches a group's DN (case, spaces around separators, the order inside a
+  multi-valued RDN and how a character is escaped don't count; an escaped `+`, `,` or `;` is text, never a separator). Any
   other key is a name and matches the group's common name or its `sAMAccountName`, without case, after a `DOMAIN\`
   prefix. When several mappings match, the most privileged HomePort group (smallest id) wins; on a tie the earlier one.
 - **Who changes.** Only directory accounts: those the directory created and those an import made directory accounts
@@ -259,15 +260,23 @@ sign-on group mappings.
 - **Guard rails.** When the directory can't be reached (in `both` mode people then sign in with the local copy of their
   password), a search fails, or someone is in more than 1000 groups, nobody's group changes. The last active Admin is
   never demoted, refused or kept from its local password (audited as `ldap.lastAdminKept`); make another account Admin
-  or map their group to Admin. Saving a mapping that newly makes people Admins (a group, or "everyone else", mapped to
-  Admin) asks for a confirmation first.
+  or map their group to Admin. A save that makes people Co-Admins or Admins asks for a confirmation first, naming every
+  group and "everyone else" it makes one, whenever anything deciding who that is changed: switching the mapping on, a
+  Co-Admin or Admin mapping added, removed, renamed or moved, the nested groups switch, "everyone else" or refusal, and,
+  while "everyone else" gets Co-Admin or Admin, any mapping (each one keeps people out of it).
+- **Only the account the lookup was for.** A group change, at sign-in or in the refresh, only applies while the account
+  still has exactly the directory link (servers, base DN and name) the lookup was for, so an admin removing or moving the
+  link meanwhile wins; at sign-in it also needs the account's security stamp to be the one the password was checked
+  under, so a password reset or "sign out everywhere" committed meanwhile wins too.
 - **Admins keep no directory password.** As for every directory Admin and Co-Admin (auth-and-sso.md §9 item 11), an
   account the mapping moves up to Co-Admin or Admin (at sign-in or in the refresh) loses its local password copy, and its
   security stamp changes and its earlier sessions end; the sign-in that promoted it keeps working. A sign-in whose
   mapping gives Co-Admin or Admin doesn't save the copy in the first place. So an old directory password never works as
   an Admin with `both`, also while the directory is down.
 - **Refusing sign-in.** "Refuse sign-in" is final for that attempt: `both` doesn't fall back to the local password. A
-  refused directory account also loses its local password copy, its security stamp changes and its sessions end. While
+  refused directory account also loses its local password copy, its security stamp changes and its sessions end, but only
+  when it's the account its directory link reaches (enabled, unlocked, and unchanged since the password was checked);
+  otherwise the sign-in is just refused and nothing about the account changes. While
   it's on, directory accounts only fall back to their local copy in `both` mode when the directory can't be reached (an
   old password the directory now refuses, or a bind failing for any other reason, gets nobody in). A new account whose
   groups can't be read is refused too.
@@ -278,8 +287,9 @@ sign-on group mappings.
   security alerts raise "is now an Admin" for both. A refused sign-in is `signin.directory-denied`; a saved mapping
   `ldap.groups`; each "Test as user" lookup `ldap.groups-preview`.
 - **Test as user.** Type a user name and HomePort looks the person up with the lookup account (no password), lists their
-  directory groups (the first 50 by name) with the mapping each one matches, and says which HomePort group they'd get,
-  why, and what happens to their HomePort account. It uses the mapping on the page, saved or not. The same is
+  directory groups (the first 50 by name) with the mapping that counts for each one (the most privileged one that matches,
+  as at sign-in), and says which HomePort group they'd get, why, and what happens to their HomePort account, after the
+  exemptions (a local account with that name, the last active Admin). It uses the mapping on the page, saved or not. The same is
   `POST /api/directory-groups/preview` with `{"username": "bob"}` (and optionally `"groups": {...}` to try a mapping),
   Admins only, from HomePort's own pages or a script (cross-site requests are refused), at most 10 lookups per admin in
   5 minutes.

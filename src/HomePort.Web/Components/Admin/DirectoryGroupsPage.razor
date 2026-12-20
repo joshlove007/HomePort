@@ -253,16 +253,13 @@
             return;
         }
 
-        // Making people Admins is the one change here that hands out full control: say so and ask first.
+        // Making people Admins or Co-Admins hands out control of HomePort: whenever who that is may change, say so and ask.
         var confirmed = false;
-        if (DirectoryGroupsAdmin.NewAdminTargets(_stored, settings) is { Count: > 0 } targets)
+        if (DirectoryGroupsAdmin.NeedsConfirmation(_stored, settings))
         {
-            var who = targets.Contains("*") && targets.Count == 1
-                ? "every directory account no mapping matches"
-                : "everyone in " + string.Join(", ", targets.Where(t => t != "*").Select(t => $"\"{t}\""));
-            confirmed = await UserConfirmDialog.AskAsync(Dialogs, new("Map to Admin?",
-                $"With this mapping, {who} becomes a HomePort Admin at their next sign-in, with full control of HomePort. Only map a group whose members you trust with that.",
-                "Map to Admin"));
+            confirmed = await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?",
+                $"With this mapping, {DirectoryGroupsAdmin.PrivilegedPopulations(settings)} at their next sign-in. Admins control all of HomePort and Co-Admins most of it: only confirm if you trust them with that.",
+                "Confirm"));
             if (!confirmed)
             {
                 return;

@@ -98,6 +98,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         await Factory.UpdateAsync(async db =>
         {
             (await db.Users.SingleAsync(u => u.Id == user.Id, Ct)).AuthSource = DirectoryIdentity.Provider;
+            db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = MappingIssuer, Subject = user.Username, UserId = user.Id, Linked = Now });
             await db.SaveChangesAsync(Ct);
         });
         await ScanAsync();
@@ -115,7 +116,10 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
     private Task MapGroupsAsync(User user, DirectoryGroupSettings settings, LdapGroups groups) =>
         Factory.UpdateAsync(async db => Assert.NotNull(await DirectoryGroupSync.ApplyAsync(
-            db, settings, user.Id, user.Username, DirectoryGroupMapper.Decide(settings, groups), Now, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, Ct)));
+            db, settings, user.Id, new HomePort.Web.Users.Identity.IdentityLink(DirectoryIdentity.Provider, MappingIssuer, user.Username), expectedStamp: null,
+            DirectoryGroupMapper.Decide(settings, groups), Now, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, Ct)));
+
+    private const string MappingIssuer = "ldaps://dc.corp.test:636/dc=corp,dc=test";
 
     [Fact]
     public async Task A_new_admin_raises_one_alert_naming_who_did_it_and_a_repeat_waits_for_the_summary()

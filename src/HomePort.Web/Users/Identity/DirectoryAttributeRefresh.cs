@@ -83,7 +83,8 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
                     await using var groupScope = scopes.CreateAsyncScope();
                     var decision = DirectoryGroupMapper.Decide(ldap.Groups, person.Groups);
                     changed |= await DirectoryGroupSync.ApplyAsync(
-                        groupScope.ServiceProvider.GetRequiredService<HomePortDb>(), ldap.Groups, link.UserId, link.Subject, decision, time.GetUtcNow().UtcDateTime, logger, cancellationToken) is not null;
+                        groupScope.ServiceProvider.GetRequiredService<HomePortDb>(), ldap.Groups, link.UserId, new IdentityLink(DirectoryIdentity.Provider, issuer, link.Subject),
+                        expectedStamp: null, decision, time.GetUtcNow().UtcDateTime, logger, cancellationToken) is not null;
                 }
                 catch (Exception exception) when (exception is DbUpdateException or System.Data.Common.DbException)
                 {
