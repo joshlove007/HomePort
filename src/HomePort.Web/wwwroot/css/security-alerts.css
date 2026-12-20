@@ -1,10 +1,63 @@
 /* Security alerts page (Components/Admin/SecurityAlertsPage.razor). */
 
+.hp-alert-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--hp-border);
+  border-radius: 12px;
+  font-weight: 500;
+}
+
+.hp-alert-strip .mud-icon-root {
+  flex-shrink: 0;
+}
+
+.hp-alert-strip-warn {
+  color: var(--hp-warn);
+  background: var(--hp-warn-bg);
+  border-color: color-mix(in srgb, var(--hp-warn) 30%, transparent);
+}
+
+.hp-alert-strip-ok {
+  color: var(--hp-ok);
+  background: var(--hp-ok-bg);
+  border-color: color-mix(in srgb, var(--hp-ok) 30%, transparent);
+}
+
+.hp-alert-strip-off {
+  color: var(--mud-palette-text-secondary);
+  background: var(--mud-palette-surface);
+}
+
+/* A card's heading with its status beside it, on the title's line. */
+.hp-alert-card-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  row-gap: 4px;
+}
+
+.hp-alert-count {
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+}
+
 .hp-alert-threshold {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 12rem));
   gap: 16px;
-  padding-left: 52px;
+}
+
+/* One helper under the Failures and Within pair, in MudBlazor's helper-text size, lined up with the fields' text. */
+.hp-alert-threshold-help {
+  margin: 3px 0 0;
+  padding: 0 14px;
+  color: var(--mud-palette-text-secondary);
+  font-size: .75rem;
+  line-height: 1.66;
 }
 
 .hp-secret-row {
@@ -46,7 +99,6 @@
 @media (max-width: 599.98px) {
   .hp-alert-threshold {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    padding-left: 0;
   }
 
   .hp-secret-row {

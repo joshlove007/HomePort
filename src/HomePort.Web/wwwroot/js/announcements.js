@@ -1,7 +1,105 @@
-// Closes an announcement without leaving the page: sends the banner's own form (antiforgery token included) in the
-// background and removes the banner once the server has noted it. Without this script the form posts and comes back.
+// The portal's announcement bar (Components/Layout/AnnouncementBanner.razor, css/announcements.css).
+// 1. One line until opened: the first (most severe, then newest) announcement, and a chip, "2 more", that opens the
+//    whole stack in place. On a phone the line is the title only; tapping it opens the stack too.
+// 2. Closing one without leaving the page: sends the banner's own form (antiforgery token included) in the background
+//    and removes the banner once the server has noted it. Without this script the form posts and comes back, and every
+//    announcement shows in full.
 (function () {
   'use strict';
+
+  var section = document.querySelector('[data-hp-announcements="bar"]');
+  var phone = window.matchMedia('(max-width: 600px)');
+
+  function banners() {
+    return section ? section.querySelectorAll('[data-hp-announcement]') : [];
+  }
+
+  function toggle() {
+    return section ? section.querySelector('[data-hp-announcements-toggle]') : null;
+  }
+
+  function expanded() {
+    return !!section && section.hasAttribute('data-expanded');
+  }
+
+  function cut(element) {
+    return !!element && (element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1);
+  }
+
+  // Whether the one-line view hides anything: other announcements, or part of this one.
+  function hidesSomething(list) {
+    if (list.length > 1) {
+      return true;
+    }
+
+    var first = list[0];
+    var snippet = first.querySelector('.hp-announcement-snippet');
+    if (!snippet) {
+      return cut(first.querySelector('.hp-announcement-title'));
+    }
+
+    // On a phone the line is the title alone, so any text is hidden; elsewhere only text with formatting or cut short.
+    return phone.matches || !snippet.hasAttribute('data-plain') ||
+      cut(first.querySelector('.hp-announcement-title')) || cut(snippet);
+  }
+
+  // The chip's words follow how many are left and whether the stack is open (as AnnouncementBanner first renders them).
+  function refresh() {
+    var button = toggle();
+    var list = banners();
+    if (!button || list.length === 0) {
+      return;
+    }
+
+    var open = expanded();
+    var more = list.length - 1;
+    var text = button.querySelector('[data-hp-announcements-toggle-text]');
+    if (text) {
+      text.textContent = open ? 'Show less' : more > 0 ? more + ' more' : 'More';
+    }
+
+    button.setAttribute('aria-label', open ? 'Show less' : more > 0
+      ? more + ' more announcement' + (more === 1 ? '' : 's')
+      : 'More: show the whole announcement');
+    button.setAttribute('aria-expanded', open ? 'true' : 'false');
+    // Measured on the one-line view; once open, the chip stays to close it again.
+    button.hidden = !open && !hidesSomething(list);
+    section.toggleAttribute('data-can-expand', !button.hidden && !open);
+  }
+
+  function setOpen(open) {
+    section.toggleAttribute('data-expanded', open);
+    refresh();
+  }
+
+  if (section) {
+    refresh();
+    window.addEventListener('resize', refresh);
+    // The column also narrows without the window changing (the sidebar opening or closing), so watch the bar itself.
+    if ('ResizeObserver' in window) {
+      new ResizeObserver(refresh).observe(section);
+    }
+    if (phone.addEventListener) {
+      phone.addEventListener('change', refresh);
+    }
+
+    section.addEventListener('click', function (event) {
+      var button = toggle();
+      if (!button) {
+        return;
+      }
+
+      if (button.contains(event.target)) {
+        setOpen(!expanded());
+        return;
+      }
+
+      // Tapping the one-line announcement itself opens it (the chip is the keyboard's way).
+      if (!expanded() && !button.hidden && event.target.closest('.hp-announcement-body')) {
+        setOpen(true);
+      }
+    });
+  }
 
   document.addEventListener('submit', function (event) {
     var form = event.target;
@@ -52,15 +150,24 @@
       return;
     }
 
-    var section = banner.parentElement;
+    var parent = banner.parentElement;
     var next = banner.nextElementSibling || banner.previousElementSibling;
+    // The chip lives in the first banner; it moves on to the one that comes first next.
+    var chip = banner.querySelector('[data-hp-announcements-toggle]');
+    if (chip && next) {
+      var nextClose = next.querySelector('.hp-announcement-dismiss, .hp-announcement-close');
+      next.insertBefore(chip, nextClose);
+    }
+
     banner.remove();
-    if (section && !section.querySelector('[data-hp-announcement]')) {
-      section.remove();
+    if (parent && !parent.querySelector('[data-hp-announcement]')) {
+      parent.remove();
+    } else if (parent === section) {
+      refresh();
     }
 
     if (hadFocus) {
-      var target = (next && next.querySelector('button:not([disabled])')) || document.getElementById('hp-main');
+      var target = (next && next.querySelector('.hp-announcement-close:not([disabled])')) || document.getElementById('hp-main');
       if (target) {
         target.focus();
       }

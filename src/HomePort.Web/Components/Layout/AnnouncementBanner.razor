@@ -1,24 +1,41 @@
 @using HomePort.Web.Announcements
 @inject TimeProvider Time
 
-@* Announcements (Admin > Portal > Announcements) as banners under the portal header, above the sign-in card (public
-   ones only), and as the admin editor's preview. Plain HTML: the close button is a form post, which
-   js/announcements.js sends in the background. The text comes from AnnouncementText, which encodes everything typed. *@
+@* Announcements (Admin > Portal > Announcements). In the portal (the "bar") they sit at the top of the content column,
+   above the open app: the most severe (then the newest) on one line, the others behind an "N more" chip that opens the
+   stack in place (js/announcements.js; without script they all show in full). Above the sign-in card (public ones only)
+   and in the admin editor's preview they show in full. The close button is a form post, which js/announcements.js
+   sends in the background. The text comes from AnnouncementText, which encodes everything typed. *@
 @if (_items.Count > 0)
 {
     <link rel="stylesheet" href="@Assets["css/announcements.css"]" />
-    <section class="@($"hp-announcements{(SignInPage ? " hp-announcements-signin" : null)}")" aria-label="Announcements">
-        @foreach (var item in _items)
+    <section id="@(Bar ? BarId : null)" class="@Classes" aria-label="Announcements" data-hp-announcements="@(Bar ? "bar" : null)">
+        @for (var index = 0; index < _items.Count; index++)
         {
+            var item = _items[index];
+            var hasText = !string.IsNullOrWhiteSpace(item.Text);
             <div class="hp-announcement" data-severity="@Css(item.Severity)" data-hp-announcement>
                 <span class="hp-announcement-icon" aria-hidden="true">@HomePortHeader.Svg(Icon(item.Severity))</span>
                 <div class="hp-announcement-body">
                     <p class="hp-announcement-title"><span class="hp-visually-hidden">@Word(item.Severity): </span>@item.Title</p>
-                    @if (!string.IsNullOrWhiteSpace(item.Text))
+                    @if (hasText)
                     {
+                        @if (Bar)
+                        {
+                            <p class="hp-announcement-snippet" data-plain="@(IsPlain(item.Text) ? "true" : null)">@AnnouncementText.ToPlain(item.Text)</p>
+                        }
                         <div class="hp-announcement-text">@((MarkupString)AnnouncementText.ToHtml(item.Text))</div>
                     }
                 </div>
+                @if (Bar && index == 0)
+                {
+                    @* Shown by the script only when there's more to see: other announcements, or this one's text cut short. *@
+                    <button type="button" class="hp-announcement-toggle" aria-expanded="false" aria-controls="@BarId"
+                            aria-label="@MoreLabel" data-hp-announcements-toggle hidden>
+                        <span data-hp-announcements-toggle-text>@MoreText</span>
+                        @HomePortHeader.Svg(Icons.Material.Filled.ExpandMore)
+                    </button>
+                }
                 @if (Preview && item.Dismissible)
                 {
                     <button type="button" class="hp-announcement-close" aria-label="@($"Dismiss {item.Title}")" title="Dismiss" disabled>
@@ -38,12 +55,11 @@
             </div>
         }
     </section>
-    @if (!Preview && _canDismiss)
+    @if (Bar)
     {
         <script src="@Assets["js/announcements.js"]" defer></script>
     }
 }
-
 @code {
     [CascadingParameter]
     private HttpContext? HttpContext { get; set; }
@@ -57,6 +73,23 @@
     public bool SignInPage { get; set; }
 
     private bool Preview => Items is not null;
+
+    // The portal's own banners, collapsed to one line; the sign-in page and the editor's preview show them in full.
+    private bool Bar => !Preview && !SignInPage;
+
+    private const string BarId = "hp-announcements";
+
+    private string Classes => Bar ? "hp-announcements hp-announcements-bar" : SignInPage ? "hp-announcements hp-announcements-signin" : "hp-announcements";
+
+    // The script keeps these up to date as banners are closed (js/announcements.js, label()).
+    private string MoreText => _items.Count > 1 ? $"{_items.Count - 1} more" : "More";
+
+    private string MoreLabel => _items.Count > 1
+        ? $"{_items.Count - 1} more announcement{(_items.Count == 2 ? string.Empty : "s")}"
+        : "More: show the whole announcement";
+
+    // Text with nothing but words on one line reads the same in the one-line view, so it needs no "More" when it fits.
+    private static bool IsPlain(string text) => AnnouncementText.ToPlain(text) == text.Trim();
 
     private IReadOnlyList<Announcement> _items = [];
     private bool _canDismiss;

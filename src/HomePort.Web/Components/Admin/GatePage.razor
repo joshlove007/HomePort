@@ -144,7 +144,7 @@
                                 @if (_isAdmin)
                                 {
                                     <MudIconButton @ref="_pencils[context.Id]" Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Host}")" OnClick="() => Edit(context)" />
-                                    <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Host}")" OnClick="() => DeleteAsync(context)" />
+                                    <MudIconButton Icon="@Icons.Material.Outlined.Delete" Class="hp-danger-icon" aria-label="@($"Delete {context.Host}")" OnClick="() => DeleteAsync(context)" />
                                 }
                             </MudTd>
                         </RowTemplate>

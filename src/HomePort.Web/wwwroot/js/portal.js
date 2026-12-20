@@ -226,6 +226,36 @@
       .catch(() => 'up');
   };
 
+  // --- Apps on this computer's own address (loopback) ------------------------------------------------------------
+  // The server never contacts them ("unknown"), and Chromium paints its own white error page into the frame when
+  // nothing answers there, which can't be told from the app. So instead of showing whatever loaded, the pane keeps a
+  // placeholder in the portal's colour with the ways out (reason "local"); "Show the page" reveals it and is remembered
+  // for the tab for this browser session, so an app that does run here shows straight away after that.
+  const localKey = pane => `homeport.local.${pane.dataset.tabId}`;
+  const localShown = pane => {
+    try {
+      return sessionStorage.getItem(localKey(pane)) === 'shown';
+    } catch {
+      return false;
+    }
+  };
+  const coverLocal = (pane, frame) => {
+    try {
+      return loopback(new URL(frame.dataset.src, location.href).hostname) && !localShown(pane);
+    } catch {
+      return false;
+    }
+  };
+  // An unknown answer: the placeholder for a loopback app, otherwise the app with the "Not loading?" bar later.
+  const showUnknown = (pane, frame) => {
+    if (coverLocal(pane, frame)) {
+      fail(pane, 'local');
+      return;
+    }
+    pane.dataset.state = 'loaded';
+    offerHint(pane);
+  };
+
   // --- "Not loading?" bar (unknown apps) ---------------------------------------------------------------------------
   const hints = new Map();
   const clearHint = pane => {
@@ -344,11 +374,10 @@
         }
         if (state === 'down') {
           fail(pane, 'down');
+        } else if (state === 'unknown') {
+          showUnknown(pane, frame);
         } else {
           pane.dataset.state = 'loaded';
-          if (state === 'unknown') {
-            offerHint(pane);
-          }
         }
       });
       return;
@@ -368,7 +397,14 @@
         }
       }, loadingDelay),
       setTimeout(() => {
-        if (stillAsking()) {
+        // A loopback app waits for the answer (it may be the browser's error page), but not for ever: once the grace
+        // period is over it gets the local card, whose Try again and Show the page anyway still work.
+        if (!stillAsking()) {
+          return;
+        }
+        if (coverLocal(pane, frame)) {
+          fail(pane, 'local');
+        } else {
           pane.dataset.state = 'loaded';
         }
       }, askGrace),
@@ -381,9 +417,10 @@
         fail(pane, 'down');
       } else {
         stopWatch(pane);
-        pane.dataset.state = 'loaded';
         if (state === 'unknown') {
-          offerHint(pane);
+          showUnknown(pane, frame);
+        } else {
+          pane.dataset.state = 'loaded';
         }
       }
     });
@@ -472,6 +509,13 @@
     if (target.closest('[data-hp-retry]')) {
       navigate(pane, true);
     } else if (target.closest('[data-hp-show-anyway]')) {
+      if (pane.dataset.reason === 'local') {
+        try {
+          sessionStorage.setItem(localKey(pane), 'shown');
+        } catch {
+          // Without storage it's covered again next time.
+        }
+      }
       stopWatch(pane);
       navigations.set(pane, { touched: true });
       pane.dataset.state = 'loaded';

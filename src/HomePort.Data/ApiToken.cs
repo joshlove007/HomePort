@@ -21,6 +21,15 @@ public sealed class ApiToken
     [MaxLength(64)]
     public required string TokenHash { get; set; }
 
+    /// <summary>
+    /// The token's first <see cref="PrefixLength"/> characters (<c>hp_</c> and three of its 43 random ones), so the admin
+    /// page can tell tokens apart. Far too little of it to matter. Null for tokens made before it was kept.
+    /// </summary>
+    [MaxLength(PrefixLength)]
+    public string? Prefix { get; set; }
+
+    public const int PrefixLength = 6;
+
     /// <summary>Space-separated scope names (<c>config:read config:write</c>).</summary>
     [MaxLength(200)]
     public required string Scopes { get; set; }

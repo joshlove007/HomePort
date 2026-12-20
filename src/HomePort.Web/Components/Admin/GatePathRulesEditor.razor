@@ -51,7 +51,7 @@
             {
                 <span class="hp-gate-rule-group"></span>
             }
-            <MudIconButton Class="hp-gate-rule-remove" Icon="@Icons.Material.Filled.Delete" aria-label="@($"Remove the rule for {(string.IsNullOrWhiteSpace(rule.Prefix) ? "this path" : rule.Prefix)}")"
+            <MudIconButton Class="hp-gate-rule-remove hp-danger-icon" Icon="@Icons.Material.Outlined.Delete" aria-label="@($"Remove the rule for {(string.IsNullOrWhiteSpace(rule.Prefix) ? "this path" : rule.Prefix)}")"
                            OnClick="() => RemoveAsync(index)" />
         </div>
     }
