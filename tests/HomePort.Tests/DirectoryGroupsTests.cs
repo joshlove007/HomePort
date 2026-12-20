@@ -232,9 +232,68 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         Assert.Equal(HttpStatusCode.OK, await SignInAsync(name));
         Assert.Equal(GroupLevels.SuperUser, (await UserAsync(name)).GroupId);
 
-        await UseLdapAsync(g => (g.Mappings, g.DenyWhenNoMatch) = (new() { ["HP Power"] = GroupLevels.PowerUser }, true));
+        // As an Admin it needs its own primary link at every sign-in, compared in the link's form too.
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser, ["HP Admins"] = GroupLevels.Admin });
+        AddPerson(name, "HP Admins");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync(name));
+        Assert.Equal(GroupLevels.Admin, (await UserAsync(name)).GroupId);
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync(name));
+
+        AddPerson(name, "HP Power");
+        await UseLdapAsync(g => (g.Mappings, g.DenyWhenNoMatch) = (new() { ["HP Super"] = GroupLevels.SuperUser }, true));
+        await fixture.AddUserAsync("long-name-keeper", null, GroupLevels.Admin);
         Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync(name));
         Assert.Null((await UserAsync(name)).PasswordHash);
+    }
+
+    [Fact]
+    public async Task A_directory_password_copy_never_survives_a_promotion_to_Co_Admin_or_Admin()
+    {
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser, ["HP Admins"] = GroupLevels.Admin });
+        AddPerson("cora", "HP Power");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("cora"));
+        var cora = await UserAsync("cora");
+        Assert.NotNull(cora.PasswordHash);
+
+        // An admin makes her a Co-Admin by hand: the copy the directory sign-ins saved goes.
+        var admin = await fixture.AddUserAsync("promoting-admin", null, GroupLevels.Admin);
+        var form = HomePort.Web.Users.UserForm.From(cora);
+        form.GroupId = GroupLevels.CoAdmin;
+        Assert.Null(await fixture.WithScopeAsync(async s =>
+        {
+            var db = s.GetRequiredService<HomePortDb>();
+            var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
+            return await HomePort.Web.Admin.AdminWrite.RunAsync(db, () => HomePort.Web.Users.UserFormSave.UpdateAsync(db, caller, cora.Id, form, TimeProvider.System, Cancel), Cancel);
+        }));
+        var coAdmin = await UserAsync("cora");
+        Assert.Equal(GroupLevels.CoAdmin, coAdmin.GroupId);
+        Assert.Null(coAdmin.PasswordHash);
+        Assert.NotEqual(cora.SecurityStamp, coAdmin.SecurityStamp);
+        Assert.Contains(await AuditAsync("user.update"), a => a.Detail == $"User {cora.Id} 'cora': group 3 to 1, {DirectoryGroupSync.PasswordCleared}");
+
+        // A Co-Admin still holding a copy from before (an earlier version kept it): the mapping's promotion to Admin removes it.
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            var row = await db.Users.SingleAsync(u => u.Id == cora.Id, Cancel);
+            row.PasswordHash = LocalPasswords.Hash(row, Password);
+            await db.SaveChangesAsync(Cancel);
+        });
+        AddPerson("cora", "HP Admins");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("cora"));
+        var promoted = await UserAsync("cora");
+        Assert.Equal(GroupLevels.Admin, promoted.GroupId);
+        Assert.Null(promoted.PasswordHash);
+        Assert.Contains(await AuditAsync("user.update"), a =>
+            a.Detail == $"User {cora.Id} 'cora': group 1 to 0, {DirectoryGroupSync.PasswordCleared}, from {DirectoryGroupSync.AuditSource}");
+        fixture.Ldap.Outage = LdapBindStatus.Unreachable;
+        try
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("cora"));
+        }
+        finally
+        {
+            fixture.Ldap.Outage = null;
+        }
     }
 
     [Fact]

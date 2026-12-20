@@ -144,6 +144,10 @@ internal static class UserFormSave
             var previousGroup = user.GroupId;
             user.GroupId = form.GroupId;
             changed.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"group {previousGroup} to {form.GroupId}"));
+            if (Auth.DirectoryGroups.DirectoryGroupSync.ForgetPasswordCopyOnPromotion(user, previousGroup, form.GroupId))
+            {
+                changed.Add(Auth.DirectoryGroups.DirectoryGroupSync.PasswordCleared);
+            }
         }
 
         if ((form.Locked && !user.Locked) || (form.Disabled && !user.Disabled))

@@ -23,8 +23,8 @@ internal sealed record LdapSearchResult(IReadOnlyList<LdapEntry> Entries, bool S
 /// Reads the groups a person is in, given a way to search the directory (<see cref="LdapGateway"/> passes its
 /// connection; tests pass a stand-in). Anything that could leave the list incomplete makes it unreadable (null) or
 /// <see cref="LdapGroups.Truncated"/>, and group mapping then changes nobody's group: no search base, a failed search, a
-/// search answered with references, a group whose names can't be read, an Active Directory primary group that can't be
-/// found, or more groups than the limits.
+/// search answered with references, a group whose names can't be read (missing, or hidden from the lookup account),
+/// an Active Directory user without a readable primary group, or more groups than the limits.
 /// </summary>
 internal static class LdapGroupReader
 {
@@ -93,15 +93,16 @@ internal static class LdapGroupReader
 
         AddAll(listing);
 
-        if (activeDirectory && person.Texts("primaryGroupID") is [var rid, ..])
+        // Every Active Directory user has a primary group; one we can't name means the list isn't the whole list.
+        if (activeDirectory)
         {
-            if (PrimaryGroupSid(person.Bytes("objectSid"), rid) is not { } sid)
+            if (person.Texts("primaryGroupID") is not [var rid, ..] || PrimaryGroupSid(person.Bytes("objectSid"), rid) is not { } sid)
             {
                 return null;
             }
 
             var primary = search(new LdapSearch(searchBase, false, $"(objectSid={EscapeBinary(sid)})", NameAttributes, 2));
-            if (primary is null || primary.HasReferences || primary.Entries.Count != 1)
+            if (primary is null || primary.HasReferences || primary.Entries.Count != 1 || !NameAttributes.SelectMany(primary.Entries[0].Texts).Any(HasText))
             {
                 return null;
             }
@@ -131,18 +132,22 @@ internal static class LdapGroupReader
         {
             foreach (var group in unnamed)
             {
+                // A group whose names the lookup account may not read (hidden by its permissions) can't be matched by name.
                 var read = search(new LdapSearch(group.Dn, true, "(objectClass=*)", NameAttributes, 1));
-                if (read is null || read.HasReferences || read.Entries.Count != 1)
+                var names = read is { HasReferences: false, Entries: [var entry] } ? NameAttributes.SelectMany(entry.Texts).Where(HasText).ToList() : [];
+                if (names.Count == 0)
                 {
                     return null;
                 }
 
-                group.Names.AddRange(NameAttributes.SelectMany(read.Entries[0].Texts).Where(n => !string.IsNullOrWhiteSpace(n)));
+                group.Names.AddRange(names);
             }
         }
 
         return new LdapGroups([.. groups.Values.Select(g => new LdapGroup(g.Dn, [.. g.Names.Distinct(StringComparer.OrdinalIgnoreCase)]))], truncated);
     }
+
+    private static bool HasText(string value) => !string.IsNullOrWhiteSpace(value);
 
     /// <summary>
     /// The SID of the person's primary group: their own SID (revision, count, authority, sub-authorities) with the last

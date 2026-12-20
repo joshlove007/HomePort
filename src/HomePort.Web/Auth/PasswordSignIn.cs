@@ -479,6 +479,14 @@ internal sealed partial class PasswordSignIn(
     private static bool IsPrimaryDirectoryLink(User user, bool byUsername, int? linkedTo) =>
         user.AuthSource == LdapMethod && byUsername && linkedTo == user.Id;
 
+    /// <summary>
+    /// Whether <paramref name="subject"/> (a directory link's) is the account's own user name: compared in the link's form,
+    /// normalized and cut to the column's length (<see cref="DirectorySubject"/>), so a name longer than a link holds
+    /// still matches its own link.
+    /// </summary>
+    internal static bool IsOwnDirectoryName(string username, string subject) =>
+        SameUsername(DirectorySubject(NormalizeUsername(username)), subject);
+
     /// <summary>User names compare like the database does (SQLite NOCASE): case-insensitive for ASCII letters only.</summary>
     internal static bool SameUsername(string username, string name)
     {
@@ -528,7 +536,7 @@ internal sealed partial class PasswordSignIn(
         // it (as a user name or email); admin accounts additionally need it as their primary link. A self-registered
         // account is only reached through a link an admin made: anyone could have registered a directory name or email first.
         var linkedTo = await LinkedUserAsync(issuer, subject, cancellationToken);
-        var byUsername = SameUsername(local.Username, subject);
+        var byUsername = IsOwnDirectoryName(local.Username, subject);
         if ((linkedTo is not null && linkedTo != local.Id) ||
             (local.GroupId <= GroupLevels.CoAdmin && !IsPrimaryDirectoryLink(local, byUsername, linkedTo)) ||
             (local.AuthSource == SelfService.Registration.AuthSource && linkedTo != local.Id))

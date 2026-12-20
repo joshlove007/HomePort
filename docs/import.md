@@ -253,8 +253,9 @@ sign-on group mappings.
   sign-in reads them as the person signing in; the refresh and "Test as user" with the lookup account.
 - **Complete or nothing.** The list only counts when it's complete; otherwise nobody's group changes (and with refusal on, a
   first sign-in is refused rather than creating an account): no search base (no base DN, and for Active Directory no `DC=` part),
-  a search that fails or that the directory answers with references (referrals aren't followed), a group or primary
-  group that can't be read, or more groups than the limits.
+  a search that fails or that the directory answers with references (referrals aren't followed), a group read without
+  any name (missing, or hidden from the lookup account), an Active Directory user whose `primaryGroupID`, `objectSid` or
+  primary group can't be read, or more groups than the limits.
 - **Matching.** A key with `=` is a DN and matches a group's DN (case, spaces around separators, the order inside a
   multi-valued RDN and how a character is escaped don't count; an escaped `+`, `,` or `;` is text, never a separator). Any
   other key is a name and matches the group's common name or its `sAMAccountName`, without case, after a `DOMAIN\`
@@ -278,9 +279,12 @@ sign-on group mappings.
   under, so a password reset or "sign out everywhere" committed meanwhile wins too.
 - **Admins keep no directory password.** As for every directory Admin and Co-Admin (auth-and-sso.md §9 item 11), an
   account the mapping moves up to Co-Admin or Admin (at sign-in or in the refresh) loses its local password copy, and its
-  security stamp changes and its earlier sessions end; the sign-in that promoted it keeps working. A sign-in whose
-  mapping gives Co-Admin or Admin doesn't save the copy in the first place. So an old directory password never works as
-  an Admin with `both`, also while the directory is down.
+  security stamp changes and its earlier sessions end; the sign-in that promoted it keeps working. That includes a
+  Co-Admin moving up to Admin who still has a password (one made a Co-Admin by hand before this rule, or a password set
+  with `admin set-password`: set it again afterwards). A directory account promoted to Co-Admin or Admin by hand (the
+  Users page or the users API) loses the copy too, and its entry says `local password copy removed` after the group
+  change. A sign-in whose mapping gives Co-Admin or Admin doesn't save the copy in the first place. So an old directory
+  password never works as an Admin with `both`, also while the directory is down.
 - **Refusing sign-in.** "Refuse sign-in" is final for that attempt: `both` doesn't fall back to the local password. A
   refused directory account also loses its local password copy, its security stamp changes and its sessions end, but only
   when it's the account its directory link reaches (enabled, unlocked, and unchanged since the password was checked);

@@ -20,7 +20,7 @@ public sealed class LdapGroupReaderTests
     public void Without_a_search_base_nothing_counts_as_read()
     {
         var directory = new Directory();
-        var person = Person("uid=pia,ou=people,o=corp", memberOf: ["cn=staff,ou=groups,o=corp"]);
+        var person = Person("uid=pia,ou=people,o=corp", memberOf: ["cn=staff,ou=groups,o=corp"], primaryGroupId: null, withSid: false);
 
         Assert.Null(LdapGroupReader.Read(person, "", new LdapGroupQuery(Nested: false), "openLdap", directory.Search));
         Assert.Null(LdapGroupReader.Read(person, "  ", new LdapGroupQuery(Nested: false), "openLdap", directory.Search));
@@ -52,7 +52,7 @@ public sealed class LdapGroupReaderTests
         directory.Entries[Vpn] = Group(Vpn, "VPN Users", "vpn-users");
 
         var groups = LdapGroupReader.Read(Person(PersonDn, memberOf: [Vpn]), Base, new LdapGroupQuery(false), "activeDirectory", directory.Search)!;
-        var vpn = Assert.Single(groups.Items);
+        var vpn = Assert.Single(groups.Items, g => g.Dn == Vpn);
         Assert.True(DirectoryGroupMapper.Matches(@"CORP\vpn-users", vpn));
         Assert.Contains(directory.Searches, s => s.BaseOnly && s.Base == Vpn);
 
@@ -68,33 +68,53 @@ public sealed class LdapGroupReaderTests
     public void The_Active_Directory_primary_group_counts_with_its_parents_when_nested()
     {
         var directory = new Directory();
-        directory.BySid[LdapGroupReader.EscapeBinary(Sid(513))] = Group(DomainUsersDn, "Domain Users");
         directory.Ancestors[DomainUsersDn] = [Group("CN=Everyone Staff,OU=Groups,DC=corp,DC=test", "Everyone Staff")];
-        var person = Person(PersonDn, primaryGroupId: "513", sid: PersonSid);
+        var person = Person(PersonDn);
 
         var direct = LdapGroupReader.Read(person, Base, new LdapGroupQuery(Nested: false), "activeDirectory", directory.Search)!;
         Assert.Equal(["Domain Users"], direct.Items.Select(DirectoryGroupMapper.NameOf));
+        Assert.Contains(directory.Searches, s => s.Filter == $"(objectSid={LdapGroupReader.EscapeBinary(Sid(513))})");
 
         var nested = LdapGroupReader.Read(person, Base, new LdapGroupQuery(Nested: true), "activeDirectory", directory.Search)!;
         Assert.Equal(["Domain Users", "Everyone Staff"], nested.Items.Select(DirectoryGroupMapper.NameOf));
         Assert.Contains(directory.Searches, s => s.Filter == $"(&(objectClass=group)(member:{LdapFilter.InChainRule}:={DomainUsersDn}))");
 
-        // A primary group that can't be found, or a person without a readable SID: unreadable.
-        Assert.Null(LdapGroupReader.Read(Person(PersonDn, primaryGroupId: "514", sid: PersonSid), Base, new LdapGroupQuery(false), "activeDirectory", directory.Search));
-        Assert.Null(LdapGroupReader.Read(Person(PersonDn, primaryGroupId: "513"), Base, new LdapGroupQuery(false), "activeDirectory", directory.Search));
+        // A primary group that can't be found, a person without a readable SID or primaryGroupID (every AD user has one,
+        // so the lookup account may not read it), or a primary group whose names are hidden: unreadable.
+        Assert.Null(LdapGroupReader.Read(Person(PersonDn, primaryGroupId: "514"), Base, new LdapGroupQuery(false), "activeDirectory", directory.Search));
+        Assert.Null(LdapGroupReader.Read(Person(PersonDn, withSid: false), Base, new LdapGroupQuery(false), "activeDirectory", directory.Search));
+        Assert.Null(LdapGroupReader.Read(Person(PersonDn, primaryGroupId: null), Base, new LdapGroupQuery(false), "activeDirectory", directory.Search));
+        var hidden = new Directory();
+        hidden.BySid[LdapGroupReader.EscapeBinary(Sid(513))] = Hidden(DomainUsersDn);
+        Assert.Null(LdapGroupReader.Read(Person(PersonDn), Base, new LdapGroupQuery(false), "activeDirectory", hidden.Search));
+
         // Other directories have no primary group.
-        Assert.Empty(LdapGroupReader.Read(Person(PersonDn, primaryGroupId: "513"), Base, new LdapGroupQuery(false), "openLdap", directory.Search)!.Items);
+        Assert.Empty(LdapGroupReader.Read(Person(PersonDn, primaryGroupId: null, withSid: false), Base, new LdapGroupQuery(false), "openLdap", directory.Search)!.Items);
+    }
+
+    [Fact]
+    public void A_memberOf_group_read_without_any_names_is_unreadable()
+    {
+        const string Secret = "CN=Secret Team,OU=Elsewhere,DC=other,DC=test";
+        var directory = new Directory();
+        directory.Entries[Secret] = Hidden(Secret);
+
+        Assert.Null(LdapGroupReader.Read(Person(PersonDn, memberOf: [Secret]), Base, new LdapGroupQuery(false), "activeDirectory", directory.Search));
     }
 
     private static byte[] Sid(uint rid) => [1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, .. BitConverter.GetBytes(rid)];
 
-    private static LdapEntry Person(string dn, string[]? memberOf = null, string? primaryGroupId = null, byte[]? sid = null) =>
+    // As Active Directory returns a user: primaryGroupID 513 (Domain Users) and their own objectSid.
+    private static LdapEntry Person(string dn, string[]? memberOf = null, string? primaryGroupId = "513", bool withSid = true) =>
         new(dn,
             new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase) { ["memberOf"] = memberOf ?? [], ["primaryGroupID"] = primaryGroupId is null ? [] : [primaryGroupId] },
-            sid is null ? null : new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase) { ["objectSid"] = sid });
+            withSid ? new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase) { ["objectSid"] = PersonSid } : null);
 
     private static LdapEntry Group(string dn, string cn, string? sam = null) =>
         new(dn, new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase) { ["cn"] = [cn], ["sAMAccountName"] = [sam ?? cn] });
+
+    // An entry the lookup account may see but whose names its permissions hide.
+    private static LdapEntry Hidden(string dn) => new(dn, new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase) { ["cn"] = [], ["sAMAccountName"] = [] });
 
     /// <summary>Answers the reader's searches from what a test put in it, and records them.</summary>
     private sealed class Directory
@@ -103,7 +123,8 @@ public sealed class LdapGroupReaderTests
 
         public Dictionary<string, LdapEntry> Entries { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-        public Dictionary<string, LdapEntry> BySid { get; } = [];
+        // Domain Users answers for RID 513, as in every domain.
+        public Dictionary<string, LdapEntry> BySid { get; } = new() { [LdapGroupReader.EscapeBinary(Sid(513))] = Group(DomainUsersDn, "Domain Users") };
 
         public Dictionary<string, LdapEntry[]> Ancestors { get; } = new(StringComparer.OrdinalIgnoreCase);
 

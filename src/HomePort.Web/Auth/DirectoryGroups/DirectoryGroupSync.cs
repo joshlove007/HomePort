@@ -26,8 +26,7 @@ internal static partial class DirectoryGroupSync
     /// so the account's user name is compared in that same form: a long name would otherwise never match.
     /// </remarks>
     public static bool Manages(User user, string subject) =>
-        user.AuthSource == DirectoryIdentity.Provider &&
-        PasswordSignIn.SameUsername(PasswordSignIn.DirectorySubject(PasswordSignIn.NormalizeUsername(user.Username)), subject);
+        user.AuthSource == DirectoryIdentity.Provider && PasswordSignIn.IsOwnDirectoryName(user.Username, subject);
 
     /// <summary>
     /// The existing HomePort group <paramref name="decision"/> gives, or null for "keep the group": a mapped group that
@@ -117,8 +116,8 @@ internal static partial class DirectoryGroupSync
 
         // Admin and Co-Admin passwords are never copied from the directory (auth-and-sso.md §9 item 11), so a copy saved
         // while they were below that must go, or an old directory password would keep working as an Admin with "both".
-        // Moves between Co-Admin and Admin keep theirs: no directory copy is ever saved there.
-        var cleared = target <= GroupLevels.CoAdmin && from > GroupLevels.CoAdmin;
+        // That includes Co-Admin to Admin: a Co-Admin made one by hand may still have the copy from before.
+        var cleared = target <= GroupLevels.CoAdmin && target < from && (from > GroupLevels.CoAdmin || user.PasswordHash is not null);
         if (cleared)
         {
             ForgetLocalPassword(user);
@@ -211,6 +210,23 @@ internal static partial class DirectoryGroupSync
         }
 
         return refused ? DirectoryRefusal.Refused : DirectoryRefusal.LastAdminKept;
+    }
+
+    /// <summary>
+    /// For a group change made by hand (the Users page, the users API): a directory account moving up to Co-Admin or Admin
+    /// loses the local copy of its directory password that sign-ins saved while it was below that, and its security stamp
+    /// changes, as when the mapping promotes it. True when it did; the caller names <see cref="PasswordCleared"/> in its
+    /// audit entry, after the group change.
+    /// </summary>
+    public static bool ForgetPasswordCopyOnPromotion(User user, int from, int to)
+    {
+        if (user.AuthSource != DirectoryIdentity.Provider || to > GroupLevels.CoAdmin || to >= from || user.PasswordHash is null)
+        {
+            return false;
+        }
+
+        ForgetLocalPassword(user);
+        return true;
     }
 
     // The tracked account's local copy of a directory password goes and its security stamp changes (two-factor
