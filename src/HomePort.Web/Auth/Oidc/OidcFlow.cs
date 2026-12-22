@@ -259,7 +259,7 @@ internal static partial class OidcFlow
                 await AuditAsync(db, now, user.Id, user.Username, "signin.oidc-refused", $"{providerId} didn't confirm a second sign-in step", cancellationToken);
                 throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name));
             case TwoFactorStep.AskHomePortCode:
-                return Results.Redirect(OidcTwoStep.Begin(http, user, new OidcTwoStepState(info, providerTokens, pending.ReturnUrl ?? "/", account)));
+                return Results.Redirect(OidcTwoStep.Begin(http, user, new OidcTwoStepState(info, providerTokens, pending.ReturnUrl ?? (http.Request.PathBase + "/").ToString(), account)));
         }
 
         if (!await FinishSignInAsync(http, user, info, providerTokens, account, stamp, cancellationToken))
@@ -274,7 +274,8 @@ internal static partial class OidcFlow
 
     /// <summary>
     /// Saves the group mapping (<paramref name="account"/>), starts the session (with what the provider said about the
-    /// sign-in) and runs the signed-in hooks. The account's security stamp must still be <paramref name="expectedStamp"/>
+    /// sign-in), then saves the provider's names and addresses and runs the signed-in hooks. The account's security
+    /// stamp must still be <paramref name="expectedStamp"/>
     /// (as when the sign-in or its two-factor challenge was checked), and the provider mustn't have logged it out meanwhile
     /// (<see cref="OidcRecentLogouts"/>, its sid or the person): both are checked before the mapping is saved and again
     /// once the session exists, which is then revoked at once and false returned. Throws
@@ -302,14 +303,6 @@ internal static partial class OidcFlow
             throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name));
         }
 
-        // The names and addresses too only once the second step is done: the email is where password recovery goes.
-        if (account.Attributes is { } attributes &&
-            await IdentitySync.ApplyAsync(
-                services.GetRequiredService<IServiceScopeFactory>(), user.Id, info.ProviderId, new IdentityLink(info.ProviderId, account.Issuer, account.Subject), attributes,
-                services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(IdentitySync)), cancellationToken) is { } snapshot)
-        {
-            IdentitySync.Refresh(db, user, snapshot);
-        }
 
         var signInPage = await store.GetAsync<OidcSignInPageSettings>(OidcSignInPageSettings.Section, cancellationToken);
         // The session and its sign-in entry are saved together, so the entry can name the session.
@@ -326,6 +319,14 @@ internal static partial class OidcFlow
             return false;
         }
 
+        // The names and addresses only now the sign-in has passed every check: the email is where password recovery goes.
+        if (account.Attributes is { } attributes &&
+            await IdentitySync.ApplyAsync(
+                services.GetRequiredService<IServiceScopeFactory>(), user.Id, info.ProviderId, new IdentityLink(info.ProviderId, account.Issuer, account.Subject), attributes,
+                services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(IdentitySync)), cancellationToken) is { } snapshot)
+        {
+            IdentitySync.Refresh(db, user, snapshot);
+        }
         http.Response.Cookies.Delete(OidcSetup.NoRedirectCookie, new CookieOptions { Path = "/" });
         await services.GetRequiredService<SignInHooks>().RunSignedInAsync(new SignInEvent(http, user, info.Method, null, providerTokens), cancellationToken);
         return true;
