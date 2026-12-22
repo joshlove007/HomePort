@@ -75,6 +75,9 @@ internal static class CredentialBindings
         new("homepage.jackett", ["homepage.jackett.apiKey"], [], IntegrationAddress),
         new("homepage.prowlarr", ["homepage.prowlarr.apiKey"], [], IntegrationAddress),
         new("homepage.octoprint", ["homepage.octoprint.apiKey"], [], IntegrationAddress),
+        new("homepage.homeassistant", ["homepage.homeassistant.token"], [], IntegrationAddress),
+        new("homepage.immich", ["homepage.immich.apiKey"], [], IntegrationAddress),
+        new("homepage.nextcloud", ["homepage.nextcloud.token"], [], IntegrationAddress),
         new("sso.jellyfin", ["sso.jellyfin.apiKey"], ["apiKeyFile"], SsoAddress),
         new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"], SsoAddress, Identity: ["fallbackUser"]),
         // The bind account's password goes to the directory's hosts, with LDAPS or StartTLS as set.
