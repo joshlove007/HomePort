@@ -9,7 +9,8 @@
 //   badge     { badge: { count?, tone, label, reason? } | null }.  results   { requestId, query, items: [{ kind, label, detail?, path }], late? }.
 //   shortcut  Ctrl+K inside the app, while its frame has focus.  reset     a new document: forget sections and badge.
 //   nohello   no hello within 4 s of the frame's load.
-// API (window.HomePortDock): docked(pane), state(pane), navigate(pane, path), search(query), cancelSearch(), cleanPath(path, origin).
+// API (window.HomePortDock): docked(pane), state(pane), granted(pane, token), navigate(pane, path), search(query),
+//   dropQueued(), cancelSearch(), searchPanes(), searchLimits(pane), cleanPath(path, origin), cleanText(text, limit).
 (() => {
   'use strict';
 
@@ -411,6 +412,8 @@
     searchPanes().forEach(pane => {
       const s = state(pane);
       if (query.length < searchLimits(pane).min) {
+        // Taken back below the minimum: nothing waiting may go out after all.
+        queued.delete(pane);
         return;
       }
       targets.push(pane);
@@ -438,6 +441,9 @@
     });
   };
 
+  // The box changed: a query still waiting its turn is no longer what the person wants.
+  const dropQueued = () => panes().forEach(pane => queued.delete(pane));
+
   window.HomePortDock = {
     docked: pane => Boolean(pane?.dataset.dockOrigin),
     state: pane => {
@@ -450,6 +456,7 @@
     searchPanes,
     searchLimits,
     cancelSearch,
+    dropQueued,
     cleanPath,
     cleanText,
   };

@@ -263,6 +263,7 @@
   document.addEventListener('hp:palettequery', event => {
     query = (event.detail?.query || '').trim();
     clearTimeout(pause);
+    dock.dropQueued();
     clearRows();
     sectionRows();
     announce();

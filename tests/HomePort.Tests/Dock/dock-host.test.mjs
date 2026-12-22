@@ -417,3 +417,20 @@ test('a query typed and taken back while its answer is coming isn\'t asked twice
   assert.equal(requests.length, 1);
   assert.equal(sent(pane).filter(s => s.message.type === 'dock:search').length, 1);
 });
+
+test('a query cut back below the minimum or dropped never goes out later', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+
+  host.dock.search('ab');
+  host.dock.search('abc');
+  host.dock.search('a');
+  host.receive({ dock: 1, type: 'dock:results', requestId: sent(pane).at(-1).message.requestId, items: [] });
+  host.dock.search('xy');
+  host.dock.search('xyz');
+  host.dock.dropQueued();
+  host.receive({ dock: 1, type: 'dock:results', requestId: sent(pane).at(-1).message.requestId, items: [] });
+
+  same(sent(pane).filter(s => s.message.type === 'dock:search').map(s => s.message.query), ['ab', 'xy']);
+});
