@@ -38,7 +38,8 @@ public sealed partial class HomeAssistantClient(HttpClient http)
     public async Task<HomeAssistantAnswer> GetAsync(string? token, IReadOnlyList<string> entityIds, CancellationToken cancellationToken)
     {
         var config = await SendAsync("api/config", token, cancellationToken);
-        if (config.Body is not { } body || Object(body) is not { } root)
+        // Home Assistant's config always names its version: any other JSON (a proxy's error page) isn't it.
+        if (config.Body is not { } body || Object(body) is not { } root || Text(root, "version") is null)
         {
             return new HomeAssistantAnswer(config.Status, null, []);
         }
@@ -47,10 +48,19 @@ public sealed partial class HomeAssistantClient(HttpClient http)
         foreach (var id in entityIds.Where(IsEntityId).Distinct(StringComparer.Ordinal).Take(MaxEntities))
         {
             var answer = await SendAsync("api/states/" + id, token, cancellationToken);
-            if (answer.Body is { } stateBody && State(id, stateBody) is { } state)
+            if (answer.Status == HttpStatusCode.NotFound)
             {
-                states.Add(state);
+                // An entity Home Assistant doesn't know (renamed or removed) is left out.
+                continue;
             }
+
+            if (answer.Body is not { } stateBody || State(id, stateBody) is not { } state)
+            {
+                // Refused, down or not an entity: the card says so instead of showing the rest as if all were well.
+                return new HomeAssistantAnswer(answer.Status, null, []);
+            }
+
+            states.Add(state);
         }
 
         return new HomeAssistantAnswer(config.Status, new HomeAssistantConfig(Text(root, "location_name"), Text(root, "version")), states);

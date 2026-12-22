@@ -73,6 +73,25 @@ public sealed class AppCardTests
     }
 
     [Fact]
+    public async Task Home_assistant_says_so_when_an_entity_is_refused_or_the_config_isnt_home_assistants()
+    {
+        using var app = new MonitorTestApp(HomeAssistantWidget.TypeId);
+        app.Upstream.Respond = request => request.RequestUri!.AbsolutePath == "/api/config"
+            ? FakeUpstream.Json("""{"location_name": "Home", "version": "2026.12.1"}""")
+            : FakeUpstream.Status(HttpStatusCode.Forbidden);
+        await SetUpAsync(app, HomeAssistantWidget.App, settings => settings.Entities = "sensor.a");
+
+        var refused = await CardAsync(app, HomeAssistantWidget.TypeId);
+        app.Upstream.Respond = _ => FakeUpstream.Json("""{"error": "maintenance"}""");
+        await app.SaveAsync(HomeAssistantWidget.App.Section, new AppCardSettings { Url = "http://other.lan" });
+        await app.SetSecretAsync(HomeAssistantWidget.App.SecretName!, Token);
+        var notHomeAssistant = await CardAsync(app, HomeAssistantWidget.TypeId);
+
+        Assert.Equal(HomepageCardFailure.Credentials, refused.Data.GetProperty("failure").GetString());
+        Assert.Equal(HomepageCardFailure.Settings, notHomeAssistant.Data.GetProperty("failure").GetString());
+    }
+
+    [Fact]
     public async Task A_refused_key_is_the_homepages_credentials_failure_and_a_down_app_is_cant_reach()
     {
         using var app = new MonitorTestApp(ImmichWidget.TypeId);
@@ -138,6 +157,10 @@ public sealed class AppCardTests
         Assert.Equal("Synthetic blog", atom.Title);
         Assert.Equal(new RssItem("Hello", "https://blog.example/hello", new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.Zero)), Assert.Single(atom.Items));
         Assert.Null(RssClient.Parse(Encoding.UTF8.GetBytes("<html><body>Not a feed</body></html>")));
+
+        // A relative link is read against the feed's own address.
+        var relative = RssClient.Parse(Encoding.UTF8.GetBytes("""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Rel</title><link href="/posts/1"/></entry></feed>"""), new Uri("https://blog.example/feed.xml"))!.Value;
+        Assert.Equal("https://blog.example/posts/1", Assert.Single(relative.Items).Link);
     }
 
     [Fact]
@@ -181,7 +204,7 @@ public sealed class AppCardTests
     {
         using var app = new MonitorTestApp(VaultwardenWidget.TypeId);
         app.Upstream.Respond = request => request.RequestUri!.AbsolutePath == "/alive" ? FakeUpstream.Json("\"2026-12-22T10:00:00Z\"") : FakeUpstream.Status(HttpStatusCode.NotFound);
-        await SetUpAsync(app, VaultwardenWidget.App, settings => settings.LinkUrl = "https://vault.example");
+        await SetUpAsync(app, VaultwardenWidget.App, settings => settings.LinkUrl = "https://vault.example/#/vault");
 
         var (status, data, _) = await CardAsync(app, VaultwardenWidget.TypeId);
         // Another address (so the shared reading is fresh) behind a proxy that says the vault is down.
@@ -191,7 +214,8 @@ public sealed class AppCardTests
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.True(data.GetProperty("empty").GetBoolean());
-        Assert.Equal("https://vault.example/", data.GetProperty("open").GetString());
+        // A browser link keeps its fragment.
+        Assert.Equal("https://vault.example/#/vault", data.GetProperty("open").GetString());
         Assert.All(app.Upstream.Requests, request => Assert.Null(request.Headers.Authorization));
         // Down for now is the homepage's temporary "can't reach", not a settings problem.
         Assert.Equal(HttpStatusCode.BadGateway, behindProxy.Status);

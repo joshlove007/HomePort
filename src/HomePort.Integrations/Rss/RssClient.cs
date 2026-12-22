@@ -35,12 +35,15 @@ public sealed class RssClient(HttpClient http)
         using var request = new HttpRequestMessage(HttpMethod.Get, target);
         request.Headers.Accept.ParseAdd("application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9");
         var answer = await CappedResponse.SendAsync(http, request, MaxResponseBytes, cancellationToken);
-        var feed = answer.Body is null ? null : Parse(answer.Body);
+        var feed = answer.Body is null ? null : Parse(answer.Body, http.BaseAddress is { } site ? new Uri(site, target) : null);
         return new RssAnswer(answer.Status, feed?.Title, feed?.Items);
     }
 
-    /// <summary>The feed's title and first <see cref="MaxItems"/> entries; null when the body isn't a feed.</summary>
-    internal static (string? Title, IReadOnlyList<RssItem> Items)? Parse(byte[] body)
+    /// <summary>
+    /// The feed's title and first <see cref="MaxItems"/> entries; null when the body isn't a feed. A relative link is read
+    /// against <paramref name="feedUri"/>, the feed's own address.
+    /// </summary>
+    internal static (string? Title, IReadOnlyList<RssItem> Items)? Parse(byte[] body, Uri? feedUri = null)
     {
         XDocument document;
         try
@@ -64,7 +67,7 @@ public sealed class RssClient(HttpClient http)
         {
             var entries = root.Elements(Atom + "entry").Take(MaxItems).Select(entry => new RssItem(
                 Clip(entry.Element(Atom + "title")?.Value),
-                Link(AtomLink(entry)),
+                Link(AtomLink(entry), feedUri),
                 Date(entry.Element(Atom + "published")?.Value ?? entry.Element(Atom + "updated")?.Value)));
             return (Clip(root.Element(Atom + "title")?.Value), [.. entries]);
         }
@@ -82,7 +85,7 @@ public sealed class RssClient(HttpClient http)
             .Take(MaxItems)
             .Select(item => new RssItem(
                 Clip(Child(item, "title")),
-                Link(Child(item, "link")),
+                Link(Child(item, "link"), feedUri),
                 Date(Child(item, "pubDate") ?? Child(item, "date"))));
         return (Clip(Child(channel, "title")), [.. items]);
     }
@@ -104,10 +107,15 @@ public sealed class RssClient(HttpClient http)
         return clean.Length > MaxTitleLength ? clean[..MaxTitleLength] + "…" : clean;
     }
 
-    private static string? Link(string? text) =>
-        Uri.TryCreate(text?.Trim(), UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-            ? uri.AbsoluteUri
+    private static string? Link(string? text, Uri? feedUri)
+    {
+        var link = text?.Trim();
+        // A path (/posts/1) is relative here, though Unix would read it as a file name.
+        var uri = link is { Length: > 0 } && link[0] != '/' && Uri.TryCreate(link, UriKind.Absolute, out var absolute) ? absolute
+            : feedUri is not null && Uri.TryCreate(feedUri, link, out var relative) ? relative
             : null;
+        return uri is not null && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) ? uri.AbsoluteUri : null;
+    }
 
     private static DateTimeOffset? Date(string? text) =>
         DateTimeOffset.TryParse(text?.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date) ? date : null;

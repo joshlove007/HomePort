@@ -65,8 +65,11 @@ public abstract class AppCardWidget : HomepageWidgetComponent
     // Where "Open" goes: the link address, else (for most apps) the URL. Only http(s).
     private static string? Link(AppCardApp app, AppCardSettings settings)
     {
-        var link = settings.LinkUrl.Trim();
-        var target = link.Length > 0 ? link : app.LinkToUrl ? settings.Url : string.Empty;
-        return IntegrationServer.TryNormalize(target, out var uri) ? uri.AbsoluteUri : null;
+        if (settings.LinkUrl.Trim().Length > 0)
+        {
+            return AppCardSettings.BrowserLink(settings.LinkUrl);
+        }
+
+        return app.LinkToUrl && IntegrationServer.TryNormalize(settings.Url, out var uri) ? uri.AbsoluteUri : null;
     }
 }

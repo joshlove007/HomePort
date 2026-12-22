@@ -39,6 +39,13 @@ internal sealed class AppCardSettings
     public IReadOnlyList<string> EntityIds() =>
         [.. Entities.Split([',', '\n', '\r', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.Ordinal)];
 
+    /// <summary>A link for people's browsers as typed (path, query and fragment kept): whole http(s) addresses only, no user name.</summary>
+    public static string? BrowserLink(string? text) =>
+        Uri.TryCreate(text?.Trim(), UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
+        uri.Host.Length > 0 && uri.UserInfo.Length == 0
+            ? uri.AbsoluteUri
+            : null;
+
     /// <summary>Where the app is; null when the URL is empty or not a usable http(s) address.</summary>
     public IntegrationServer? Server() => IntegrationServer.Create(Url, DisableCertCheck, UseCustomCertificate);
 }

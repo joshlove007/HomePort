@@ -146,7 +146,7 @@ internal static class AppCardAdmin
             return Invalid($"The {app.Title} {app.UrlLabel} must be an http or https address.");
         }
 
-        if (settings.LinkUrl.Length > MaxUrlLength || (settings.LinkUrl.Length > 0 && !IntegrationServer.TryNormalize(settings.LinkUrl, out _)))
+        if (settings.LinkUrl.Length > MaxUrlLength || (settings.LinkUrl.Length > 0 && AppCardSettings.BrowserLink(settings.LinkUrl) is null))
         {
             return Invalid("The link must be an http or https address.");
         }
