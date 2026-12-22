@@ -55,5 +55,8 @@ internal static class ForwardAuthSetup
             return handler(context);
         });
 
+    /// <summary>Whether <paramref name="endpoint"/> is one of the forward-auth endpoints.</summary>
+    internal static bool IsForwardAuth(Endpoint? endpoint) => endpoint?.Metadata.GetMetadata<ForwardAuthEndpointMetadata>() is not null;
+
     private sealed class ForwardAuthEndpointMetadata;
 }

@@ -35,6 +35,22 @@ internal sealed class HomePortOptions
     /// <summary>Origins allowed to show HomePort in a frame. Empty means only HomePort itself.</summary>
     public IList<string> FrameAncestors { get; } = [];
 
+    /// <summary>
+    /// Other host names HomePort itself answers to, besides <see cref="PublicUrl"/>'s (a test name such as
+    /// <c>homeport-test.example.com</c>). Loopback names and addresses always work; see <see cref="UnknownHosts"/>.
+    /// </summary>
+    public IList<string> AdditionalHosts { get; } = [];
+
+    /// <summary>
+    /// What a request gets whose host is neither <see cref="PublicUrl"/>'s, nor in <see cref="AdditionalHosts"/>, nor
+    /// loopback, nor a gated app's (only while <see cref="PublicUrl"/> is set): a plain 404 by default.
+    /// </summary>
+    public UnknownHostAnswer UnknownHosts { get; set; } = UnknownHostAnswer.NotFound;
+
+    /// <summary>One JSON line per request through the built-in gate on standard output (docs/gate.md "Access log"). Off by default.</summary>
+    public bool GateAccessLog { get; set; }
+
+
     internal static readonly string[] DefaultTrustedProxyNetworks =
     [
         "127.0.0.0/8",
@@ -61,4 +77,17 @@ internal sealed class HomePortOptions
 
         return options;
     }
+}
+
+/// <summary>The answer for a host HomePort doesn't know (<see cref="HomePortOptions.UnknownHosts"/>).</summary>
+internal enum UnknownHostAnswer
+{
+    /// <summary>A plain 404, nothing of HomePort's.</summary>
+    NotFound,
+
+    /// <summary>A redirect to <see cref="HomePortOptions.PublicUrl"/>'s start page.</summary>
+    Redirect,
+
+    /// <summary>HomePort answers on any name (how it worked before the check existed).</summary>
+    Allow,
 }
