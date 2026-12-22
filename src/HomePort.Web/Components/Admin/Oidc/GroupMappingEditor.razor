@@ -136,7 +136,8 @@
 
     /// <summary>
     /// Sign-in uses only the first of keys that differ in case or surrounding spaces (single sign-on). The directory
-    /// mapping turns it off: it checks every key, so each one's deleted group is warned about.
+    /// mapping turns it off: it checks every key, so each one is previewed (none is "ignored") and each one's deleted
+    /// group is warned about.
     /// </summary>
     [Parameter]
     public bool FirstKeyWins { get; set; } = true;
@@ -156,7 +157,7 @@
 
     private bool UsesInherited => Inherited is { Count: > 0 } inherited && ReferenceEquals(Effective, inherited);
 
-    private (List<(int GroupId, List<string> Sources)> Destinations, List<string> Ignored) Preview => GroupMappingRows.Destinations(Effective);
+    private (List<(int GroupId, List<string> Sources)> Destinations, List<string> Ignored) Preview => GroupMappingRows.Destinations(Effective, FirstKeyWins);
 
     private string SampleResult
     {
