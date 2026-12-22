@@ -55,6 +55,8 @@ public enum DownloaderOutcome
 /// <summary>
 /// A download client's queue as the app returned it (in its order, not filtered), its history where the app keeps one
 /// (null otherwise), the overall speeds in bytes/s when known, and whether the whole queue is paused (SABnzbd, NZBGet).
+/// <paramref name="Status"/> is the app's own overall state for the Organizr-compatible route, checked and in the app's
+/// order (JDownloader's downloader state, whether LinkGrabber is collecting, whether an update is ready), or null.
 /// </summary>
 public sealed record DownloaderSnapshot(
     DownloaderOutcome Outcome,
@@ -62,7 +64,8 @@ public sealed record DownloaderSnapshot(
     IReadOnlyList<DownloadHistoryItem>? History = null,
     long? DownloadSpeed = null,
     long? UploadSpeed = null,
-    bool? Paused = null)
+    bool? Paused = null,
+    JsonArray? Status = null)
 {
     public static DownloaderSnapshot Refused { get; } = new(DownloaderOutcome.Refused, []);
 

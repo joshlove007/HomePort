@@ -42,17 +42,23 @@ public sealed partial class JDownloaderClient(HttpClient http)
         ("linkgrabber_failed", DownloadKind.Error, "Failed"),
     ];
 
-    /// <summary>The packages. The bridge checks its login on every call, so every call goes through <see cref="DownloaderSessions.CheckedAsync"/>.</summary>
-    public Task<DownloaderSnapshot> LoadAsync(DownloaderSessions sessions, string key, string? username, string? password, CancellationToken cancellationToken)
+    /// <summary>
+    /// The packages, from the bridge's full address <paramref name="endpoint"/> (<see cref="JDownloaderSettings.Endpoint"/>,
+    /// as typed: <c>/api/myjd</c> and <c>/api/myjd/</c> can be different routes). The bridge checks its login on every
+    /// call, so every call goes through <see cref="DownloaderSessions.CheckedAsync"/>.
+    /// </summary>
+    public Task<DownloaderSnapshot> LoadAsync(
+        DownloaderSessions sessions, string key, string? username, string? password, Uri endpoint, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(sessions);
+        ArgumentNullException.ThrowIfNull(endpoint);
         var auth = DownloaderHttp.Basic(username, password);
-        return sessions.CheckedAsync(App, key, token => ReadAsync(auth, token), cancellationToken);
+        return sessions.CheckedAsync(App, key, token => ReadAsync(auth, endpoint, token), cancellationToken);
     }
 
-    private async Task<DownloaderSnapshot> ReadAsync(AuthenticationHeaderValue? auth, CancellationToken cancellationToken)
+    private async Task<DownloaderSnapshot> ReadAsync(AuthenticationHeaderValue? auth, Uri endpoint, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(string.Empty, UriKind.Relative));
+        using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
         request.Headers.Authorization = auth;
         request.Headers.Accept.ParseAdd("application/json");
         var answer = await CappedResponse.SendAsync(http, request, MaxResponseBytes, cancellationToken);
@@ -81,8 +87,12 @@ public sealed partial class JDownloaderClient(HttpClient http)
             DownloaderOutcome.Ok,
             items,
             DownloadSpeed: DownloaderHttp.SaturatingSum(items.Select(item => item.DownloadSpeed)),
-            Paused: state == "PAUSE");
+            Paused: state == "PAUSE",
+            Status: [Short(DownloaderHttp.Text(info, "downloader_state"), MaxShortText), Flag(info["grabber_collecting"]), Flag(info["update_ready"])]);
     }
+
+    /// <summary>A true or false the bridge sent, else null.</summary>
+    private static bool? Flag(JsonNode? node) => node is JsonValue value && value.TryGetValue<bool>(out var flag) ? flag : null;
 
     internal static DownloadItem Item(JsonObject package, string list, DownloadKind listKind, string listState, string downloaderState)
     {

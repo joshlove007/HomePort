@@ -81,7 +81,8 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
         }
 
         var host = uri.IdnHost;
-        if (portal.Scheme == Uri.UriSchemeHttps && uri.Scheme == Uri.UriSchemeHttp)
+        // Browsers make an exception for this computer's own addresses, so those aren't mixed content (and aren't contacted).
+        if (portal.Scheme == Uri.UriSchemeHttps && uri.Scheme == Uri.UriSchemeHttp && !IsLoopbackHost(uri))
         {
             return MixedContent;
         }
@@ -109,7 +110,7 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
                     var next = location.IsAbsoluteUri ? location : new Uri(uri, location);
 
                     // The browser would follow an https->http redirect inside an https portal and then refuse it.
-                    if (portal.Scheme == Uri.UriSchemeHttps && next.Scheme == Uri.UriSchemeHttp)
+                    if (portal.Scheme == Uri.UriSchemeHttps && next.Scheme == Uri.UriSchemeHttp && !IsLoopbackHost(next))
                     {
                         return MixedContent;
                     }
@@ -289,6 +290,13 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
         a.Scheme == b.Scheme && a.Port == b.Port && string.Equals(a.IdnHost, b.IdnHost, StringComparison.OrdinalIgnoreCase);
 
     private static string Origin(Uri uri) => uri.GetLeftPart(UriPartial.Authority);
+
+    /// <summary>
+    /// The hosts browsers treat as this computer and allow as http:// inside an https:// page: localhost, *.localhost and
+    /// loopback addresses (portal.js keeps the same list).
+    /// </summary>
+    internal static bool IsLoopbackHost(Uri uri) =>
+        uri.IsLoopback || uri.IdnHost.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>An absolute http(s) URL without user name or password.</summary>
     internal static bool IsCheckableUrl(string? url, out Uri uri)

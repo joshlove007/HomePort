@@ -62,7 +62,7 @@ internal static class IndexerEndpoints
         var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         return Results.Json(new
         {
-            results = IndexerRows.Card(http.RequestServices, app, releases, canSend, now),
+            results = IndexerRows.Card(http.RequestServices, app, server, apiKey!, releases, canSend, now),
             empty = releases.Count == 0,
             more = releases.Count > IndexerRows.MaxCardResults ? $"Showing the {IndexerRows.MaxCardResults} best of {releases.Count} results." : null,
             note = answer.FailedIndexers is > 0 and var failed ? $"{failed} of {answer.Indexers} indexers couldn't search." : null,

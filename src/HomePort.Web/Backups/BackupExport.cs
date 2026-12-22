@@ -17,18 +17,22 @@ internal static class BackupExport
     /// </summary>
     /// <remarks>
     /// An export this install couldn't restore is refused with <see cref="BackupArchiveException"/> (a message that says
-    /// what to do) rather than offered: more files than a restore accepts, more than it unpacks, or a file larger than it
-    /// takes as an upload. The limits are parameters for tests only.
+    /// what to do) rather than offered: more files than a restore accepts, more than it unpacks, a file list longer than
+    /// it reads, or a file larger than it takes as an upload. So is one whose images changed under it (try again). The
+    /// limits are parameters for tests only.
     /// </remarks>
     public static async Task<(string Path, BackupManifest Manifest)> CreateAsync(
         string databasePath, string dataPath, string passphrase, bool includeKeyRing, TimeProvider time, CancellationToken cancellationToken,
         int iterations = BackupCrypto.DefaultIterations, int maxEntries = BackupArchive.MaxEntries, long maxBytes = BackupArchive.MaxExtractedBytes,
-        long maxArchiveBytes = RestoreUpload.MaxArchiveBytes)
+        long maxArchiveBytes = RestoreUpload.MaxArchiveBytes, int maxManifestBytes = BackupArchive.MaxManifestBytes)
     {
         var snapshot = BackupFolders.Claim(dataPath, "snapshot-", ".db");
         var archive = Path.Combine(BackupFolders.Work(dataPath), $"export-{Guid.NewGuid():N}{Extension}");
         try
         {
+            // Listed before the snapshot as well as after: a file gone in between (a sign-in background removed, say)
+            // may still be named in the snapshot, and the restore would then replace the folder without it.
+            var before = BackupArchive.CollectFiles(dataPath, includeKeyRing);
             await BackupFolders.CreatePrivate(snapshot).DisposeAsync();
             await DatabaseBackups.BackUpAsync(databasePath, snapshot, time, cancellationToken);
             var manifest = new BackupManifest
@@ -39,6 +43,10 @@ internal static class BackupExport
             };
 
             var files = BackupArchive.CollectFiles(dataPath, includeKeyRing);
+            if (before.Select(f => f.Entry).Except(files.Select(f => f.Entry), StringComparer.Ordinal).Any())
+            {
+                throw new BackupArchiveException("An image or certificate was removed while the export was being made, so it could be missing a file it needs. Try again.");
+            }
 
             // The database, the files and the manifest each count as one entry.
             if (files.Count + 2 > maxEntries)
@@ -47,16 +55,16 @@ internal static class BackupExport
                     $"This export would hold {files.Count + 2:N0} files, but a restore accepts at most {maxEntries:N0}. Delete unused tab images or profile pictures and try again.");
             }
 
+            // A first look; the writer checks again with the real sizes and the manifest.
             var bytes = new FileInfo(snapshot).Length + files.Sum(file => new FileInfo(file.Source).Length);
             if (bytes > maxBytes)
             {
-                throw new BackupArchiveException(
-                    $"This export would unpack to {Components.Shared.DropZone.FormatSize(bytes)}, but a restore unpacks at most {Components.Shared.DropZone.FormatSize(maxBytes)}. Delete unused images, or old audit entries (shorter audit retention), and try again.");
+                throw BackupArchive.TooLarge(bytes, maxBytes);
             }
 
             await using (var output = BackupFolders.CreatePrivate(archive))
             {
-                manifest = await BackupArchive.WriteAsync(output, passphrase, snapshot, files, manifest, cancellationToken, iterations);
+                manifest = await BackupArchive.WriteAsync(output, passphrase, snapshot, files, manifest, cancellationToken, iterations, maxBytes, maxManifestBytes);
             }
 
             var size = new FileInfo(archive).Length;

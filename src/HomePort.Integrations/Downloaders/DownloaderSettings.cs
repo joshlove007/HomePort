@@ -18,6 +18,8 @@ public abstract class DownloaderSettings
 
     public const int DefaultRefreshMs = 60_000;
 
+    public const int MaxEndpointLength = 2000;
+
     public int RefreshMs { get; set; } = DefaultRefreshMs;
 
     /// <summary>
@@ -37,6 +39,29 @@ public abstract class DownloaderSettings
 
     /// <summary>The most queue entries listed once the card's filters applied (rTorrent's limit); null lists them all.</summary>
     public virtual int? ListLimit() => null;
+
+    /// <summary>
+    /// A full http(s) endpoint (rTorrent's XML-RPC address, JDownloader's bridge): path, trailing slash and query kept as
+    /// typed, <c>http://</c> added when there's no scheme; no fragment, no user info. Null when it isn't one.
+    /// </summary>
+    public static Uri? ParseEndpoint(string? text)
+    {
+        var trimmed = (text ?? string.Empty).Trim();
+        if (trimmed.Length is 0 or > MaxEndpointLength || trimmed.Any(char.IsWhiteSpace))
+        {
+            return null;
+        }
+
+        if (!trimmed.Contains("://", StringComparison.Ordinal))
+        {
+            trimmed = "http://" + trimmed;
+        }
+
+        return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
+               !string.IsNullOrEmpty(uri.Host) && string.IsNullOrEmpty(uri.Fragment) && string.IsNullOrEmpty(uri.UserInfo)
+            ? uri
+            : null;
+    }
 }
 
 /// <summary>The options of the torrent clients (Transmission, Deluge, rTorrent, uTorrent).</summary>

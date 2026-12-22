@@ -28,22 +28,29 @@ internal static partial class DatabaseBackups
     /// <summary><c>homeport-20261219064000.db</c>, or with <c>-2</c> to <c>-99</c> for more than one in a second.</summary>
     public static bool IsBackupName(string? name) => name is not null && BackupName().IsMatch(name);
 
-    /// <summary>Newest first.</summary>
-    public static List<BackupFile> List(HomePortDb db)
+    /// <summary>
+    /// Newest first, by the time in the name (from the registered clock) and then its number (<c>-2</c>, <c>-10</c>,
+    /// counted up within a second by <see cref="DatabaseSetup.KeepBackupAsync"/>), so the order doesn't depend on file
+    /// times, which can be coarse or reset by copying the data folder. The retention deletes from the end of this list.
+    /// </summary>
+    public static List<BackupFile> List(HomePortDb db) => List(Folder(db));
+
+    internal static List<BackupFile> List(string folder)
     {
-        var folder = new DirectoryInfo(Folder(db));
-        if (!folder.Exists)
+        var directory = new DirectoryInfo(folder);
+        if (!directory.Exists)
         {
             return [];
         }
 
         return
         [
-            .. folder.EnumerateFiles("homeport-*.db")
+            .. directory.EnumerateFiles("homeport-*.db")
                 .Where(file => IsBackupName(file.Name))
                 .Select(file => new BackupFile(file.Name, file.Length, file.LastWriteTimeUtc))
-                .OrderByDescending(file => file.Created)
-                .ThenByDescending(file => file.Name, StringComparer.Ordinal),
+                .OrderByDescending(file => BackupCatalog.Stamp(file.Name) ?? file.Created)
+                .ThenByDescending(file => DatabaseSetup.BackupNumber(file.Name))
+                .ThenByDescending(file => file.Created),
         ];
     }
 
@@ -65,7 +72,24 @@ internal static partial class DatabaseBackups
         {
             await BackUpAsync(source, temporary, time, cancellationToken);
             var note = new BackupNote(kind, Settings.HomePortVersion.Text, DatabaseFacts.LatestMigration(temporary));
-            var path = await DatabaseSetup.KeepBackupAsync(temporary, folder, time.GetUtcNow(), cancellationToken, note.Write);
+
+            void SaveOrDelete(string kept)
+            {
+                try
+                {
+                    note.Save(kept);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    File.Delete(kept);
+                    throw;
+                }
+            }
+
+            // A restore's safety copy must say what it is (the retention spares it by its note): without one it fails,
+            // and the unmarked copy goes again, since the restore doesn't happen.
+            var path = await DatabaseSetup.KeepBackupAsync(temporary, folder, time.GetUtcNow(), cancellationToken,
+                kind == BackupNote.BeforeRestore ? SaveOrDelete : note.Write);
             var file = new FileInfo(path);
             return new BackupFile(file.Name, file.Length, file.LastWriteTimeUtc);
         }
@@ -106,7 +130,10 @@ internal static partial class DatabaseBackups
         return path.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.Ordinal) && File.Exists(path) ? path : null;
     }
 
-    /// <summary>Deletes a backup and its note. False when <paramref name="name"/> isn't a backup that exists.</summary>
+    /// <summary>
+    /// Deletes a backup and its note. False when <paramref name="name"/> isn't a backup that exists; an I/O error deleting
+    /// the backup itself is thrown. A note left behind is harmless (never listed), so it doesn't fail the delete.
+    /// </summary>
     public static bool Delete(HomePortDb db, string? name)
     {
         if (Find(db, name) is not { } path)
@@ -115,7 +142,14 @@ internal static partial class DatabaseBackups
         }
 
         File.Delete(path);
-        File.Delete(BackupNote.PathFor(path));
+        try
+        {
+            File.Delete(BackupNote.PathFor(path));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
+
         return true;
     }
 
