@@ -108,12 +108,13 @@ public sealed class UserIdentifier
     }
 
     /// <summary>
-    /// Stops tracking the rows once saved. They're read afresh for every change, and a long-lived context (a Blazor
-    /// circuit) holding old ones would otherwise delete rows another context already replaced when it deletes the account.
+    /// Stops tracking the rows after every save, whether it worked or not. They're read afresh for every change: a
+    /// long-lived context (a Blazor circuit) holding old ones would otherwise delete rows another context already
+    /// replaced when it deletes the account, and rows left from a failed save would be added twice on the next one.
     /// </summary>
     internal static void Forget(HomePortDb db)
     {
-        foreach (var entry in db.ChangeTracker.Entries<UserIdentifier>().Where(e => e.State == EntityState.Unchanged).ToList())
+        foreach (var entry in db.ChangeTracker.Entries<UserIdentifier>().ToList())
         {
             entry.State = EntityState.Detached;
         }

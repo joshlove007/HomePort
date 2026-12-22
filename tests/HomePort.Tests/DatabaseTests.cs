@@ -290,7 +290,17 @@ public sealed class DatabaseTests
             }
 
             Assert.Equal(["email:carol@new.example.test", "principal:carol@corp.example.test", "username:carol"], await KeysAsync(db, shared.Id));
-            db.Users.Remove(shared);
+
+            // A save that fails (a user name taken) leaves nothing behind for the retry with another name.
+            db.Users.Add(new User { Username = "Dave" });
+            await db.SaveChangesAsync(cancel);
+            var renamed = await db.Users.SingleAsync(u => u.Id == shared.Id, cancel);
+            renamed.Username = "dave";
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(cancel));
+            renamed.Username = "Caroline";
+            await db.SaveChangesAsync(cancel);
+            Assert.Equal(["email:carol@new.example.test", "principal:carol@corp.example.test", "username:caroline"], await KeysAsync(db, shared.Id));
+            db.Users.RemoveRange(await db.Users.ToListAsync(cancel));
             await db.SaveChangesAsync(cancel);
 
             // Accounts saved before the table existed (here: written around the model) get theirs at startup, once.
