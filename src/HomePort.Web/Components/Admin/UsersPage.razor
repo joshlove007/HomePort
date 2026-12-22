@@ -376,32 +376,8 @@
         await Dialogs.ShowAsync<PasswordDialog>("Reset password", parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
     }
 
-    private Task<AdminError?> SetPasswordAsync(int id, string password) => ChangeAsync(async (db, caller) =>
-    {
-        var user = await db.Users.FindAsync(id);
-        if (user is null)
-        {
-            return new AdminError(StatusCodes.Status404NotFound, "User was not found");
-        }
-
-        if (!UserRules.HasHomePortPassword(user))
-        {
-            return new AdminError(StatusCodes.Status409Conflict, "This account has no HomePort password to reset");
-        }
-
-        if ((UserRules.CheckCanManage(caller, user) ?? UserRules.CheckPassword(password)) is { } error)
-        {
-            return error;
-        }
-
-        user.PasswordHash = UserRules.HashPassword(user, password);
-        user.RotateSecurityStamp();
-        AdminAudit.Add(db, caller, Time, "user.password-reset", AdminAudit.Describe("User", user.Id, user.Username));
-        await db.SaveChangesAsync();
-        await UserRules.RevokeSessionsAfterPasswordChangeAsync(db, caller, user.Id, Time.GetUtcNow().UtcDateTime, CancellationToken.None);
-
-        return null;
-    }, "Password set");
+    private Task<AdminError?> SetPasswordAsync(int id, string password) =>
+        ChangeAsync((db, caller) => UserFormSave.SetPasswordAsync(db, caller, id, password, Time, CancellationToken.None), "Password set");
 
     // These run once UserMenu.RunAsync has the person's confirmation.
     private Task SignOutEverywhereAsync(User user) =>
@@ -409,24 +385,8 @@
             (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, user.Id, Time, CancellationToken.None),
             $"Signed {user.Username} out everywhere");
 
-    private Task DeleteAsync(User user) => ChangeAsync(async (db, caller) =>
-    {
-        var target = await db.Users.FindAsync(user.Id);
-        if (target is null)
-        {
-            return null;
-        }
-
-        if (await UserRules.CheckDeleteAsync(db, caller, target, CancellationToken.None) is { } error)
-        {
-            return error;
-        }
-
-        await UserRules.DeleteAsync(db, target, CancellationToken.None);
-        AdminAudit.Add(db, caller, Time, "user.delete", AdminAudit.Describe("User", user.Id, user.Username));
-        await db.SaveChangesAsync();
-        return null;
-    }, $"Deleted {user.Username}");
+    private Task DeleteAsync(User user) =>
+        ChangeAsync((db, caller) => UserFormSave.DeleteAsync(db, caller, user.Id, Time, CancellationToken.None), $"Deleted {user.Username}");
 
     private Task ResetTwoFactorAsync(User user) =>
         ChangeInScopeAsync((services, caller) => UserSignIns.ResetTwoFactorAsync(services, caller, user.Id, CancellationToken.None),

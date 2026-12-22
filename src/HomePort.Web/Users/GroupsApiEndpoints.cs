@@ -7,8 +7,9 @@ using Microsoft.EntityFrameworkCore;
 namespace HomePort.Web.Users;
 
 /// <summary>
-/// <c>/api/admin/v1/groups</c>, read only for now (docs/admin-api.md "Tabs, categories and groups"): the groups a tab's
-/// <c>group</c> and <c>groupMax</c> name, by level. Changing groups will need the <c>users</c> scope.
+/// <c>/api/admin/v1/groups</c> (docs/admin-api.md "People and groups"): the groups a tab's <c>group</c> and
+/// <c>groupMax</c> name, by level. Reading needs <c>read</c>; adding, changing and deleting them <c>users</c>, through
+/// <see cref="GroupsAdmin"/> as the Groups page does.
 /// </summary>
 internal static class GroupsApiEndpoints
 {
@@ -22,6 +23,14 @@ internal static class GroupsApiEndpoints
     }
 
     internal sealed record GroupList(IReadOnlyList<GroupView> Items);
+
+    /// <summary>The body of <c>POST /groups</c> and <c>PATCH /groups/{id}</c>. <c>default: true</c> makes it the group new accounts start in.</summary>
+    internal sealed class GroupBody
+    {
+        public string? Name { get; set; }
+        public string? Image { get; set; }
+        public bool? Default { get; set; }
+    }
 
     public static void MapGroupsAdminApi(this RouteGroupBuilder api)
     {
@@ -39,7 +48,109 @@ internal static class GroupsApiEndpoints
             .WithSummary("One group by level, with its ETag")
             .Produces<GroupView>()
             .ProducesProblem(StatusCodes.Status404NotFound);
+
+        groups.MapPost("/", CreateAsync)
+            .RequireAdminApi(AgentScopes.Users)
+            .WithName("groups.create")
+            .WithSummary("Add a group at the next free level")
+            .Produces<GroupView>(StatusCodes.Status201Created)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        groups.MapPatch("/{id:int}", PatchAsync)
+            .RequireAdminApi(AgentScopes.Users)
+            .WithName("groups.update")
+            .WithSummary("Rename a group, change its image or make it the default; takes If-Match")
+            .Produces<GroupView>()
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed);
+
+        groups.MapDelete("/{id:int}", DeleteAsync)
+            .RequireAdminApi(AgentScopes.Users)
+            .WithName("groups.delete")
+            .WithSummary("Delete a custom group nobody is in; takes If-Match")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status409Conflict);
     }
+
+    private static async Task<IResult> CreateAsync(AdminCall call, HttpRequest request, CancellationToken cancellationToken)
+    {
+        var (body, sent, problem) = await ApiBody.ReadAsync<GroupBody>(request, cancellationToken);
+        if (body is null)
+        {
+            return problem!;
+        }
+
+        if (sent.Contains("default") && body.Default is null)
+        {
+            return ApiBody.Invalid("default is true or false.");
+        }
+
+        Group? created = null;
+        var error = await AdminWrite.RunAsync(call.Db, async () =>
+        {
+            (created, var refused) = await GroupsAdmin.CreateAsync(call, new GroupsAdmin.GroupEdit(body.Name, true, body.Image, body.Default == true), requireImage: true, cancellationToken);
+            return refused;
+        }, cancellationToken);
+        if (error is not null)
+        {
+            return error.ToProblem();
+        }
+
+        var view = GroupView.From(created!);
+        return ETags.With(TypedResults.Created($"{AdminApiEndpoints.BasePath}/groups/{view.Id}", view), view.ETag);
+    }
+
+    private static async Task<IResult> PatchAsync(
+        AdminCall call, int id, HttpRequest request, [Microsoft.AspNetCore.Mvc.FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
+    {
+        var (body, sent, problem) = await ApiBody.ReadAsync<GroupBody>(request, cancellationToken);
+        if (body is null)
+        {
+            return problem!;
+        }
+
+        if (sent.Contains("default") && body.Default is not true)
+        {
+            return ApiBody.Invalid("default can only be set to true: make another group the default instead of clearing it.");
+        }
+
+        if (sent.Contains("name") && body.Name is null)
+        {
+            return ApiBody.Invalid("A group needs a name.");
+        }
+
+        Group? saved = null;
+        var error = await AdminWrite.RunAsync(call.Db, async () =>
+        {
+            if (await CurrentETagAsync(call.Db, id, cancellationToken) is { } etag && ETags.Mismatch(etag, ifMatch) is { } changedSince)
+            {
+                return changedSince;
+            }
+
+            var edit = new GroupsAdmin.GroupEdit(sent.Contains("name") ? body.Name : null, sent.Contains("image"), body.Image, body.Default == true);
+            (saved, var refused) = await GroupsAdmin.UpdateAsync(call, id, edit, requireImage: true, cancellationToken);
+            return refused;
+        }, cancellationToken);
+        if (error is not null)
+        {
+            return error.ToProblem();
+        }
+
+        var view = GroupView.From(saved!);
+        return ETags.With(TypedResults.Ok(view), view.ETag);
+    }
+
+    private static async Task<IResult> DeleteAsync(
+        AdminCall call, int id, [Microsoft.AspNetCore.Mvc.FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
+    {
+        var error = await AdminWrite.RunAsync(call.Db, async () =>
+            await CurrentETagAsync(call.Db, id, cancellationToken) is { } etag && ETags.Mismatch(etag, ifMatch) is { } changedSince
+                ? changedSince
+                : await GroupsAdmin.DeleteAsync(call, id, cancellationToken), cancellationToken);
+        return error?.ToProblem() ?? TypedResults.NoContent();
+    }
+
+    private static async Task<string?> CurrentETagAsync(HomePortDb db, int id, CancellationToken cancellationToken) =>
+        await db.Groups.AsNoTracking().FirstOrDefaultAsync(g => g.Id == id, cancellationToken) is { } group ? GroupView.From(group).ETag : null;
 
     private static async Task<IResult> ListAsync(AdminCall call, CancellationToken cancellationToken)
     {
