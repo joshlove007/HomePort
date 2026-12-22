@@ -779,7 +779,8 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   opacity, no track or arrows; `scrollbar-width`/`scrollbar-color` for Firefox only.
 - **Same-window tabs.** `Tab.SameWindow` only counts for new-window tabs (`MenuTab.SameWindow`):
   `TabLink` renders a plain link (no `target`, `rel="noopener noreferrer"`, no new-window arrow) and the quick switcher
-  opens it in place. The tab editor's "Opens" choice is `Components/Admin/TabDisplaySelect.razor`, which also says
+  opens it in place. The tab editor's first question, "How should people open it?", is `Components/Admin/TabOpensChoice.razor` (cards
+  with native radio buttons; its `MoreChoices` slot is where other features add answers such as Docked), which also says
   whether the address's host is a gated app with the HomePort bar on, and in which style (`GateConfig.Routes`,
   `GateRoute.InjectBar`, `GateRoute.BarStyle`).
   Organizr-compatible rows (`CompatRows.Tab`) never show `SameWindow`.

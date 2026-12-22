@@ -32,6 +32,12 @@ public sealed class AppAddressRequest
 
     /// <summary>The top bar makes room for itself (pushes the page and its fixed header down); null keeps the app's.</summary>
     public bool? BarMakesRoom { get; set; }
+
+    /// <summary>Where it really runs may be this computer or a link-local address (HomePort's own container, say).</summary>
+    public bool AllowLocalBackend { get; set; }
+
+    /// <summary>A copy, for working out what another choice would give without touching this one.</summary>
+    public AppAddressRequest Copy() => (AppAddressRequest)MemberwiseClone();
 }
 
 /// <summary>The tab editor's address choices and, once saved, what happened: shared by the dialog and the Tabs page.</summary>
@@ -97,6 +103,9 @@ public sealed record AppAddressPlan
 
     /// <summary>The problem is where the app really runs: the editor shows that field with it.</summary>
     public bool NeedsBackend { get; init; }
+
+    /// <summary>Where it really runs is a local address: the editor offers "Allow a local backend" with it.</summary>
+    public bool NeedsLocalBackend { get; init; }
 }
 
 /// <summary>What a save did to the tab's app address, for the editor to show right away.</summary>
@@ -180,10 +189,17 @@ internal static class AppAddresses
         }
 
         var backendText = string.IsNullOrWhiteSpace(request.Backend) ? existing?.BackendUrl ?? tabAddress : request.Backend.Trim();
-        var (backend, backendError) = GateRules.CheckBackend(backendText, existing?.AllowLocalBackend ?? false);
+        var (backend, backendError) = GateRules.CheckBackend(backendText, request.AllowLocalBackend || existing?.AllowLocalBackend == true);
         if (backend is null)
         {
-            return plan with { Problem = $"Where it really runs: {backendError}", NeedsBackend = true };
+            // Only the local check failed: say so in the editor's words, with the switch right there.
+            return GateRules.CheckBackend(backendText, allowLocal: true).Url is not null
+                ? plan with
+                {
+                    Problem = "Where it really runs is this computer or a link-local address. Turn on \"Allow a local backend\" if that's intended (HomePort's own container, for one).",
+                    NeedsBackend = true, NeedsLocalBackend = true,
+                }
+                : plan with { Problem = $"Where it really runs: {backendError}", NeedsBackend = true };
         }
 
         var backendHost = GateSettings.NormalizeHostName(backend.IdnHost);
@@ -365,7 +381,7 @@ internal static class AppAddresses
             // A co-admin can still save a tab whose app needs nothing new; anything for the gate needs an Admin. That
             // includes the tab's address, which is the app's (flipping "Opens" back and forth unlocks it in the editor).
             return plan.Existing is { } same && plan.Backend == same.BackendUrl && same.MinGroupId == GroupFor(tab) && PointsAt(tab.Url, same) &&
-                   !plan.Moves && !ChangesBar(request, same)
+                   !plan.Moves && !ChangesBar(request, same) && (!request.AllowLocalBackend || same.AllowLocalBackend)
                 ? (null, null)
                 : (null, plan.Existing is null ? null : OnlyAdmins);
         }
@@ -378,7 +394,7 @@ internal static class AppAddresses
         if (plan.NeedsTrust)
         {
             return (null, new AdminError(StatusCodes.Status422UnprocessableEntity,
-                "This app would share HomePort's address. Confirm that you trust it with your HomePort session, or set up a wildcard so it gets an address of its own."));
+                "Subdomains don't work yet, so this app would share HomePort's address. Choose \"Use HomePort's address instead\" and confirm it, or set up subdomains first."));
         }
 
         var options = services.GetRequiredService<HomePortOptions>();
@@ -401,8 +417,8 @@ internal static class AppAddresses
             if (!request.TurnOnGate || !plan.CanTurnOnGate)
             {
                 return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, plan.CanTurnOnGate
-                    ? "The built-in gate is off. Turn it on to give this tab its address."
-                    : "The built-in gate is off and has no LAN networks yet. Set it up on Admin > Gate first."));
+                    ? "HomePort doesn't answer for apps yet. Tick \"Let HomePort answer for its apps\" to give this tab its address."
+                    : "HomePort doesn't answer for apps yet and has no home network set. Set that up on Admin > Gate first."));
             }
 
             var gate = await settingsStore.GetAsync<GateSettings>(GateSettings.Section);
@@ -424,9 +440,9 @@ internal static class AppAddresses
                 Mode = GateMode.Gate,
                 InjectBar = true,
                 BarStyle = Enum.IsDefined(defaults.BarStyle) ? defaults.BarStyle : GateBarStyle.Pill,
-                // A subdomain the session cookie doesn't reach (no HomePort__CookieDomain over it) signs in through the
-                // host-only cookie handshake instead.
-                HostOnlyCookie = plan.Prefix is null && !CookieReaches(options.CookieDomain, plan.Host!),
+                // HomePort's session cookie stays on HomePort's own host, so a subdomain signs in through the host-only
+                // cookie handshake.
+                HostOnlyCookie = plan.Prefix is null,
             };
             db.GatedApps.Add(row);
         }
@@ -438,7 +454,7 @@ internal static class AppAddresses
             row.Host = plan.Host!;
             row.PathPrefix = null;
             row.StripPathPrefix = false;
-            row.HostOnlyCookie = !CookieReaches(options.CookieDomain, plan.Host!);
+            row.HostOnlyCookie = true;
             await db.GateHandshakeCodes.Where(c => c.AppId == row.Id).ExecuteDeleteAsync();
         }
 
@@ -458,6 +474,7 @@ internal static class AppAddresses
 
         row.BackendUrl = plan.Backend!;
         row.MinGroupId = GroupFor(tab);
+        row.AllowLocalBackend |= request.AllowLocalBackend;
         if (row.PathPrefix is not null)
         {
             row.StripPathPrefix = request.StripPrefix;
@@ -509,10 +526,6 @@ internal static class AppAddresses
 
         return (true, null);
     }
-
-    /// <summary>Whether HomePort's session cookie, set for <paramref name="cookieDomain"/> (<c>.example.com</c>), is sent to <paramref name="host"/>.</summary>
-    internal static bool CookieReaches(string? cookieDomain, string host) =>
-        cookieDomain?.Trim().TrimStart('.').ToLowerInvariant() is { Length: > 0 } domain && (host == domain || host.EndsWith("." + domain, StringComparison.Ordinal));
 
     /// <summary>A full Admin, as every gate change needs: an API token scoped below admin never counts, whatever its level.</summary>
     public static bool IsAdmin(CurrentUser caller) => caller.GroupId == GroupLevels.Admin && !caller.IsScopedToken;

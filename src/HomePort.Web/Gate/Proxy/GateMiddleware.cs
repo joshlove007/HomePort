@@ -60,21 +60,21 @@ internal static partial class GateMiddleware
 
             SetRoute(context, route);
 
-            // HomePort asking whether an app's address still reaches it (WildcardProbe): only a random answer for a probe
-            // HomePort itself started, so it comes before any access rule.
-            if (route.PathPrefix is null && context.Request.Path.StartsWithSegments(WildcardProbe.PathPrefix.TrimEnd('/'), out var nonce) &&
-                nonce.Value is ['/', .. var rest] && !rest.Contains('/'))
-            {
-                await WildcardProbes.AnswerAsync(context, rest);
-                return;
-            }
-
             // A LAN-only app or path has nothing for anyone else, the gate's own paths (handshake, bar script) included.
             var appPath = route.AppPath(context.Request.Path);
             var lanOnly = GatePathRules.Access(route, appPath).LanOnly;
             if (lanOnly && !GateRules.IsLan(route, context, options.GetTrustedProxyNetworks()))
             {
                 await RefuseOffLanAsync(context, route);
+                return;
+            }
+
+            // HomePort asking whether an app's address still reaches it (WildcardProbe): nothing but the random answer to a
+            // probe HomePort itself started, so it needs no sign-in.
+            if (route.PathPrefix is null && context.Request.Path.StartsWithSegments(WildcardProbe.PathPrefix.TrimEnd('/'), out var nonce) &&
+                nonce.Value is ['/', .. var rest] && !rest.Contains('/'))
+            {
+                await WildcardProbes.AnswerAsync(context, rest);
                 return;
             }
 

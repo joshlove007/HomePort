@@ -125,7 +125,7 @@ public sealed class GateStandaloneTests
     }
 
     [Fact]
-    public async Task A_new_app_lets_only_admins_in_until_someone_chooses_a_group()
+    public async Task A_new_app_lets_anyone_signed_in_through_the_host_cookie_handshake()
     {
         await using var backend = await GateBackend.StartAsync();
         using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
@@ -139,18 +139,17 @@ public sealed class GateStandaloneTests
         Assert.Null(await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, true, null)));
         await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
 
-        Assert.Equal(GroupLevels.Admin, (await QueryAsync(factory, db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Host == "new.example.com", Cancel))).MinGroupId);
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(user));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(admin));
-
-        async Task<HttpStatusCode> StatusAsync(User who)
-        {
-            using var client = await factory.SignedInClientAsync(who);
-            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/", UriKind.Relative));
-            request.Headers.Host = "new.example.com";
-            using var response = await client.SendAsync(request, Cancel);
-            return response.StatusCode;
-        }
+        // HomePort's session cookie stays on its own host, so the app's host signs people in with the handshake rather
+        // than sending them round between the app and the sign-in page.
+        var app = await QueryAsync(factory, db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Host == "new.example.com", Cancel));
+        Assert.Equal((GroupLevels.AnySignedIn, true), (app.MinGroupId, app.HostOnlyCookie));
+        using var client = await factory.SignedInClientAsync(user);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/", UriKind.Relative));
+        request.Headers.Host = "new.example.com";
+        request.Headers.TryAddWithoutValidation("Accept", "text/html");
+        using var response = await client.SendAsync(request, Cancel);
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.StartsWith(PublicUrl + GateHandshake.PortalPath, response.Headers.Location?.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

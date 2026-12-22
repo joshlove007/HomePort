@@ -60,7 +60,8 @@
     /* The pill: bottom-left (or right), the logo and "HomePort", and buttons to open the launcher, move and shrink it. */
     .pill {
       position: relative; display: inline-flex; align-items: center; gap: 2px; padding: 3px;
-      background: var(--bg); border: 1px solid var(--pill-border); border-radius: 999px;
+      background: color-mix(in srgb, var(--bg) 90%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+      border: 1px solid var(--pill-border); border-radius: 999px;
       box-shadow: 0 6px 18px rgba(15, 23, 42, .18), 0 1px 3px rgba(15, 23, 42, .12); font-weight: 600; font-size: 13px; line-height: 1;
     }
     .pill > a, .pill > button { border-radius: 999px; }
@@ -74,6 +75,10 @@
     .pill.collapsed .collapse .icon { transform: rotate(180deg); }
     .pill.right.collapsed .collapse .icon { transform: none; }
     .pill .launch .icon { width: 18px; height: 18px; }
+    @media (pointer: coarse) {
+      .pill > a { min-height: 40px; }
+      .pill > button { width: 40px; height: 40px; }
+    }
 
     /* The top bar: HomePort's header (64px there, 56px here), the launcher button, the logo, the app's name. */
     .top {
@@ -88,9 +93,11 @@
     .brand { flex: none; gap: 10px; padding: 4px 6px; border-radius: 8px; font-weight: 700; font-size: 18px; letter-spacing: .02em; }
     .brand .mark { width: 28px; height: 28px; }
     .app {
-      min-width: 0; margin-left: 4px; padding-left: 12px; border-left: 1px solid var(--border);
-      overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap;
+      display: flex; align-items: center; gap: 8px; min-width: 0; margin-left: 4px; padding-left: 12px;
+      border-left: 1px solid var(--border); font-weight: 600;
     }
+    .app-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .app-icon { flex: none; width: 22px; height: 22px; object-fit: contain; fill: currentColor; }
     .spacer { flex: 1; }
     @media (max-width: 480px) {
       .top .brand .label { display: none; }
@@ -319,26 +326,38 @@
       // Without storage each page starts from the system's light or dark until HomePort answers.
     }
   };
+  // The tab this app is, as the launcher lists it (its name and icon), for the top bar's title.
+  const appOf = value => value && typeof value.name === 'string' && value.name
+    ? { name: value.name, icon: value.icon ? safeUrl(value.icon) : null, glyph: typeof value.glyph === 'string' && value.glyph ? value.glyph : null }
+    : null;
   const profile = {
     theme: themes.includes(read('localStorage', 'theme')) ? read('localStorage', 'theme') : 'system',
     avatar: safeUrl(read('sessionStorage', 'avatar')),
     admin: safeUrl(read('sessionStorage', 'admin')),
+    app: (() => {
+      try {
+        return appOf(JSON.parse(read('sessionStorage', 'app') || 'null'));
+      } catch {
+        return null;
+      }
+    })(),
   };
   const remember = () => {
     write('localStorage', 'theme', profile.theme === 'system' ? null : profile.theme);
     write('sessionStorage', 'avatar', profile.avatar);
     write('sessionStorage', 'admin', profile.admin);
+    write('sessionStorage', 'app', profile.app ? JSON.stringify(profile.app) : null);
   };
 
   // --- Making room for the top bar ---------------------------------------------------------------------------------
   // A margin on <html> moves the page down by the bar's height. That alone leaves what the app pins to the top of the
-  // window (Jellyfin's header, toasts, drawers) under the bar, and pushes the bottom of a page sized to the window out of
+  // window (Jellyfin's header, its drawer) under the bar, and pushes the bottom of a page sized to the window out of
   // sight. So the bar also looks for those, after every change to the page (a few times a second at most), and moves
-  // them: a fixed or sticky element held from the top in the upper half of the window gets the bar's height added to
-  // its top; <html> and an element exactly as high as the window (100vh, 100% of <html>) lose it. Everything goes back
-  // when the bar folds into the pill. A page that keeps undoing it is left alone after a while (docs/gate.md).
+  // them: a fixed or sticky element held within the bar's height of the top gets the bar's height added to its top; <html> and an element exactly as high as the window (100vh, 100% of <html>) lose it. Everything goes back
+  // when the bar folds into the pill. A page that keeps undoing it gets the pill instead (docs/gate.md).
   const html = document.documentElement;
   const room = { on: false, changed: new Map(), timer: 0, fights: 0 };
+  let fallback = false;
 
   // Sets a style property with !important, remembering the page's own value; what's stored is what the browser read back.
   const override = (target, property, value) => {
@@ -373,6 +392,10 @@
     }
     return true;
   };
+
+  const translated = style => /^matrix(3d)?\(/.test(style.transform) &&
+    style.transform.slice(style.transform.indexOf('(') + 1, -1).split(',').map(Number)
+      .some((value, index, all) => (all.length === 6 ? index >= 4 : index >= 12 && index <= 13) && Math.abs(value) > 0.5);
 
   const ours = (target, property) => room.changed.get(target)?.[property]?.set === target.style.getPropertyValue(property);
 
@@ -410,8 +433,11 @@
       if (style.position !== 'fixed' && style.position !== 'sticky') {
         continue;
       }
+      // Only what's held at the very top: a header, a drawer, a banner. A menu or tooltip a script placed under its
+      // anchor is lower (and already follows the moved page), and one placed with a transform (Floating UI) is left alone.
       const top = parseFloat(style.top);
-      if (style.top === 'auto' || Number.isNaN(top) || top >= windowHeight / 2 || (style.position === 'sticky' && !sticksToWindow(target))) {
+      if (style.top === 'auto' || Number.isNaN(top) || top < 0 || top >= barHeight || translated(style) ||
+          (style.position === 'sticky' && !sticksToWindow(target))) {
         continue;
       }
       override(target, 'top', `${top + barHeight}px`);
@@ -449,7 +475,9 @@
     const undone = records.some(record => record.type === 'attributes' && record.target instanceof HTMLElement && room.changed.has(record.target) &&
       Object.keys(room.changed.get(record.target)).some(property => !ours(record.target, property)));
     if (undone && ++room.fights > maxFights) {
-      pageWatcher.disconnect();
+      // The app keeps putting its header back: the pill fits it, the top bar doesn't.
+      fallback = true;
+      render(false);
       return;
     }
     refit();
@@ -548,7 +576,7 @@
   // Under the tiles: light or dark, and (in the pill, which has no room for them) the account and settings links.
   const footer = () => {
     const box = element('div', 'footer');
-    if ((!topStyle || state.mini) && answer?.signedIn === true) {
+    if ((!topStyle || state.mini || fallback) && answer?.signedIn === true) {
       box.append(...[accountLink('', 'Account'), settingsLink('', 'Settings')].filter(Boolean));
     }
     const group = element('div', 'theme');
@@ -572,12 +600,16 @@
   // What HomePort says about the person: kept for the next page, and the bar redrawn when it changed.
   const learn = data => {
     const signedIn = data.signedIn === true;
+    const here = signedIn && Array.isArray(data.groups)
+      ? data.groups.flatMap(group => (Array.isArray(group?.apps) ? group.apps : [])).find(app => app?.current === true)
+      : null;
     const next = {
       theme: themes.includes(data.theme) ? data.theme : 'system',
       avatar: signedIn ? safeUrl(data.avatar) : null,
       admin: signedIn ? safeUrl(data.admin) : null,
+      app: appOf(here),
     };
-    const redraw = next.avatar !== profile.avatar || next.admin !== profile.admin;
+    const redraw = next.avatar !== profile.avatar || next.admin !== profile.admin || JSON.stringify(next.app) !== JSON.stringify(profile.app);
     Object.assign(profile, next);
     remember();
     applyTheme();
@@ -868,7 +900,8 @@
       created.append(element('span', 'label', 'HomePort'));
     }
     label(created, launcherOn ? 'HomePort home' : 'Open HomePort');
-    created.title = config.name ? `Leave ${config.name} and go back to HomePort` : 'Back to HomePort';
+    const appName = profile.app?.name || config.name;
+    created.title = appName ? `Leave ${appName} and go back to HomePort` : 'Back to HomePort';
     return created;
   };
 
@@ -880,7 +913,19 @@
       launcherButton = makeLauncherButton();
       bar.append(launcherButton);
     }
-    const name = element('span', 'app', config.name || config.app || '');
+    // The tab's own name and icon once HomePort said which tab this is; until then, the host's name.
+    const name = element('span', 'app');
+    if (profile.app?.icon) {
+      const picture = element('img', 'app-icon');
+      picture.alt = '';
+      picture.referrerPolicy = 'no-referrer';
+      picture.addEventListener('error', () => picture.remove(), { once: true });
+      picture.src = profile.app.icon;
+      name.append(picture);
+    } else if (profile.app?.glyph) {
+      name.append(svg('svg', { class: 'app-icon glyph', viewBox: '0 0 48 48', 'aria-hidden': 'true', focusable: 'false' }, [svg('path', { d: profile.app.glyph })]));
+    }
+    name.append(element('span', 'app-name', profile.app?.name || config.name || config.app || ''));
     const shrink = button('shrink', paths.shrink, 'Make the HomePort bar smaller');
     shrink.addEventListener('click', () => {
       toggleState('mini');
@@ -896,7 +941,7 @@
   const buildPill = () => {
     const bar = element('div', 'pill');
     bar.classList.toggle('right', state.right);
-    bar.classList.toggle('collapsed', state.collapsed && !topStyle);
+    bar.classList.toggle('collapsed', state.collapsed && (!topStyle || fallback));
     const parts = [];
     if (launcherOn) {
       launcherButton = makeLauncherButton();
@@ -909,7 +954,7 @@
       render(true);
     });
     parts.push(moveButton);
-    if (topStyle) {
+    if (topStyle && !fallback) {
       // The top bar folded into the pill: this button brings it back.
       const grow = button('grow', paths.grow, 'Show the HomePort bar across the top');
       grow.addEventListener('click', () => {
@@ -972,7 +1017,7 @@
   // Draws the bar for the current state; the open launcher stays open, and focus goes back to the control just used.
   const render = keepFocus => {
     const active = keepFocus ? root.activeElement?.className : null;
-    const asTop = topStyle && !state.mini;
+    const asTop = topStyle && !state.mini && !fallback;
     place(asTop);
     container.replaceChildren(asTop ? buildTop() : buildPill());
     setRoom(asTop && config.pushDown === true);

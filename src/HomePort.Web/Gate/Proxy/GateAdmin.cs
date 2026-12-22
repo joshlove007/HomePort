@@ -16,8 +16,8 @@ public sealed class GateAppForm
     public bool AcceptAnyCertificate { get; set; }
     public GateMode Mode { get; set; } = GateMode.Gate;
 
-    /// <summary>A new app starts as Admins only, the safest group: the form makes whoever adds it choose who else gets in.</summary>
-    public int MinGroupId { get; set; } = GroupLevels.Admin;
+    /// <summary>A new app starts open to anyone signed in, as most apps are meant for the household; the form says so.</summary>
+    public int MinGroupId { get; set; } = GroupLevels.AnySignedIn;
 
     /// <summary>User ids (the page shows their names), never names parsed from text.</summary>
     public IReadOnlyCollection<int> AllowedUserIds { get; set; } = [];
@@ -41,7 +41,12 @@ public sealed class GateAppForm
     /// <summary>Cookie names, separated by commas, spaces or lines.</summary>
     public string? CookieAllowList { get; set; }
 
-    public bool HostOnlyCookie { get; set; }
+    /// <summary>
+    /// On for a new app: HomePort's session cookie stays on its own host, so another host signs people in through the
+    /// handshake (without it, a browser would go round between the app and the sign-in page).
+    /// </summary>
+    public bool HostOnlyCookie { get; set; } = true;
+
     public GateFraming Framing { get; set; }
 
     /// <summary>Origins, separated by commas, spaces or lines.</summary>

@@ -282,6 +282,82 @@
   margin-top: 4px;
 }
 
+/* Tab editor, "How should people open it?": one card per answer (a native radio inside each), a quiet answer under. */
+.hp-open-choice {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.hp-open-choice legend {
+  padding: 0;
+  margin-bottom: 8px;
+}
+
+.hp-open-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.hp-open-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px 12px 40px;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.hp-open-card:hover {
+  background: var(--mud-palette-action-default-hover);
+}
+
+.hp-open-card input {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  margin: 0;
+  accent-color: var(--mud-palette-primary);
+}
+
+.hp-open-card:has(input:focus-visible) {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 2px;
+}
+
+.hp-open-card-on {
+  border-color: var(--mud-palette-primary);
+  box-shadow: inset 0 0 0 1px var(--mud-palette-primary);
+}
+
+.hp-open-card-title {
+  font-weight: 600;
+}
+
+.hp-open-card-hint {
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+  line-height: 1.35;
+}
+
+.hp-open-quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--mud-palette-text-secondary);
+  font-size: .875rem;
+  cursor: pointer;
+}
+
+.hp-open-quiet input {
+  accent-color: var(--mud-palette-primary);
+}
+
 /* Tab editor, "Address and HomePort bar": the name field with its domain, the checks under it, the bar choices. */
 .hp-address-row {
   display: flex;

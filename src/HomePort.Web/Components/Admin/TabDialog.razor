@@ -22,16 +22,16 @@
         else
         {
             <div class="hp-dialog-sections">
+                @* Other features add answers to the first question through TabOpensChoice's MoreChoices slot (Docked). *@
+                <TabOpensChoice Tab="Tab" Changed="() => _frame = null" />
+
                 <section aria-labelledby="tab-basics">
                     <h3 id="tab-basics" class="hp-dialog-section-title">Basics</h3>
                     <MudGrid Spacing="3">
-                        <MudItem xs="12" sm="6">
+                        <MudItem xs="12">
                             <MudTextField T="string" Value="Tab.Name" ValueChanged="SetName" Immediate="true" Label="Name" MaxLength="TabRules.NameLimit"
                                           Variant="Variant.Outlined" Margin="Margin.Dense" AutoFocus="true" OnBlur="NameLeft"
                                           Error="NameError is not null" ErrorText="@NameError" />
-                        </MudItem>
-                        <MudItem xs="12" sm="6">
-                            <TabDisplaySelect Tab="Tab" Changed="() => _frame = null" />
                         </MudItem>
                         <MudItem xs="12">
                             <MudTextField T="string" Value="Tab.Url" ValueChanged="SetUrl" Immediate="true" Label="Address" Variant="Variant.Outlined" Margin="Margin.Dense"
@@ -88,7 +88,7 @@
                 {
                     <section aria-labelledby="tab-address">
                         <h3 id="tab-address" class="hp-dialog-section-title">Address and HomePort bar</h3>
-                        <TabAppAddress Tab="Tab" State="Address" IsAdmin="IsAdmin" Changed="StateHasChanged" />
+                        <TabAppAddress @ref="_address" Tab="Tab" State="Address" IsAdmin="IsAdmin" Changed="StateHasChanged" />
                     </section>
                 }
 
@@ -273,6 +273,8 @@
 
     // The app HomePort made for this tab before, if any: then the address is its, and only "where it really runs" changes.
     private Data.GatedApp? _managed;
+
+    private TabAppAddress? _address;
 
     // A save that set up the tab's address: the dialog stays open to show what happened, read-only, with Done instead of Save.
     private bool _done;
@@ -515,7 +517,10 @@
                 }
 
                 Dialog.Close(DialogResult.Ok(true));
+                return;
             }
+
+            _address?.SaveRefused();
         }
         finally
         {

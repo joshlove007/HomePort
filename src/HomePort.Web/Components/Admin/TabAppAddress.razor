@@ -48,7 +48,7 @@
         {
             <MudAlert Severity="Severity.Info" Dense="true" Class="mb-1">Only an Admin can give this tab an address of its own with the HomePort bar; until then it opens the address above as it is.</MudAlert>
         }
-        @if (TabDisplaySelect.ManualHint(Tab, Gate) is { } hint)
+        @if (TabOpensChoice.ManualHint(Tab, Gate) is { } hint)
         {
             <MudAlert Severity="hint.Severity" Variant="Variant.Text" Dense="true">@hint.Text</MudAlert>
         }
@@ -56,7 +56,7 @@
     else if (!IsAdmin)
     {
         <MudText Typo="Typo.body2">
-            Opens at <MudLink Href="@Tab.Url" Target="_blank">@Tab.Url</MudLink>, an address of its own on HomePort's gate.
+            Opens at <MudLink Href="@Tab.Url" Target="_blank">@Tab.Url</MudLink>, an address of its own.
             Only an Admin can change its address, its HomePort bar or where it really runs.
         </MudText>
     }
@@ -69,7 +69,7 @@
             {
                 <MudText Typo="Typo.body2" Class="mb-2">
                     Give it an address of its own, such as <strong>@(offer.Name ?? "app").@offer.Domain</strong>: people open it there
-                    through HomePort's gate, signed in, with the HomePort bar to switch apps.
+                    through HomePort, signed in, with the HomePort bar to switch apps.
                 </MudText>
                 <div class="hp-address-row">
                     <MudTextField T="string" Value="@(State.Request.Name ?? offer.Name)" ValueChanged="SetNameAsync" DebounceInterval="400" Immediate="true"
@@ -85,6 +85,7 @@
                 <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true">@blocked</MudAlert>
                 @if (offer.NeedsBackend)
                 {
+                    @LocalBackendSwitch(offer)
                     @BackendField(offer)
                 }
                 else
@@ -101,7 +102,25 @@
             @if (plan.Problem is { } problem && plan.Name is null)
             {
                 <MudAlert Severity="Severity.Warning" Dense="true">@problem</MudAlert>
+                @if (plan.NeedsBackend)
+                {
+                    @LocalBackendSwitch(plan)
+                }
+                else
+                {
+                    @WildcardTest(plan)
+                }
+            }
+            else if (plan.Prefix is not null && plan.Existing is null && !_usePath && !State.Request.ConfirmTrust)
+            {
+                @* No subdomains yet: say what's missing; HomePort's own address is the last resort, one click away. *@
+                <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true">
+                    It can't have an address of its own yet: @(plan.Wildcard?.Detail ?? $"subdomains of {plan.Domain} haven't been tested.")
+                </MudAlert>
                 @WildcardTest(plan)
+                <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="() => _usePath = true">
+                    Use HomePort's address instead (@plan.Prefix/)
+                </MudButton>
             }
             else
             {
@@ -143,29 +162,31 @@
                     @if (plan.CanTurnOnGate)
                     {
                         <MudCheckBox T="bool" @bind-Value="State.Request.TurnOnGate" Color="Color.Primary"
-                                     Label="Turn on the built-in gate when saving (it then proxies every app on Admin > Gate)" />
+                                     Label="Let HomePort answer for its apps when saving (every app on Admin > Gate)" />
                     }
                     else
                     {
-                        <MudAlert Severity="Severity.Warning" Dense="true">The built-in gate is off and has no LAN networks yet. Set it up on <MudLink Href="/admin/gate">Admin > Gate</MudLink> first.</MudAlert>
+                        <MudAlert Severity="Severity.Warning" Dense="true">HomePort doesn't answer for apps yet and has no home network set. Set that up on <MudLink Href="/admin/gate">Admin > Gate</MudLink> first.</MudAlert>
                     }
                 }
                 @if (plan.Prefix is not null)
                 {
-                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-1">
-                        A path on HomePort's address means the app shares HomePort's origin: its pages and scripts can do anything
-                        in HomePort as whoever is signed in, admins included. A subdomain keeps it apart, which is why it's the
-                        safer choice.
-                        @(plan.Wildcard is { } check ? check.Detail : $"The wildcard for {plan.Domain} hasn't been tested yet.")
-                        <MudLink Href="@AppAddressTest.HelpUrl" Target="_blank">Set up subdomains</MudLink>
-                    </MudAlert>
-                    @if (!plan.Subdomains)
-                    {
-                        @WildcardTest(plan)
-                    }
                     @if (plan.Existing is not { SameOriginConfirmed: true })
                     {
-                        <MudCheckBox T="bool" Value="State.Request.ConfirmTrust" ValueChanged="SetTrustAsync" Color="Color.Primary" Label="I trust this app with my HomePort session" />
+                        <MudCheckBox T="bool" Value="State.Request.ConfirmTrust" ValueChanged="SetTrustAsync" Color="Color.Primary"
+                                     Label="@($"{Tab.Name}'s pages will run as part of HomePort, so they could act as you in HomePort. Only do this for apps you run yourself.")" />
+                        @if (plan.NeedsTrust && _saveTried)
+                        {
+                            <MudText Typo="Typo.body2" Color="Color.Error">Tick this to use HomePort's address, or give it a subdomain instead.</MudText>
+                        }
+                    }
+                    else if (!plan.Subdomains)
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">
+                            It shares HomePort's address. @(plan.Wildcard?.Detail)
+                            <MudLink Href="@AppAddressTest.HelpUrl" Target="_blank">Why a subdomain is better</MudLink>
+                        </MudText>
+                        @WildcardTest(plan)
                     }
                     <MudCheckBox T="bool" @bind-Value="State.Request.StripPrefix" Color="Color.Primary"
                                  Label="@($"Strip the prefix: the app gets / instead of {plan.Prefix}/ (for apps that only use relative links)")" />
@@ -246,6 +267,12 @@
 
     private object? _planned;
     private bool _defaultsLoaded;
+
+    // "Use HomePort's address instead": the path is the last resort, shown only once asked for.
+    private bool _usePath;
+
+    // A save was refused for want of the path's consent: say so next to the box, not only in a snackbar.
+    private bool _saveTried;
     private bool _testing;
     private string? _testError;
 
@@ -276,15 +303,10 @@
         _offer = null;
         if (!_plan.Wanted && Tab.Type == TabType.NewWindow && IsAdmin)
         {
-            State.Request.OwnAddress = true;
-            try
-            {
-                _offer = await AppAddresses.PlanAsync(db, scope.ServiceProvider, Tab, State.Request);
-            }
-            finally
-            {
-                State.Request.OwnAddress = false;
-            }
+            // From a copy: the request itself is what Save uses, and a Save can run while this awaits.
+            var offer = State.Request.Copy();
+            offer.OwnAddress = true;
+            _offer = await AppAddresses.PlanAsync(db, scope.ServiceProvider, Tab, offer);
         }
 
         if (!_defaultsLoaded)
@@ -408,11 +430,35 @@
         }
     }
 
+    private RenderFragment LocalBackendSwitch(AppAddressPlan plan) => __builder =>
+    {
+        if (plan.NeedsLocalBackend || State.Request.AllowLocalBackend)
+        {
+            <MudSwitch T="bool" Value="State.Request.AllowLocalBackend" ValueChanged="SetLocalBackendAsync" Color="Color.Primary"
+                       Label="Allow a local backend (this computer, or HomePort's own container)" />
+        }
+    };
+
+    private async Task SetLocalBackendAsync(bool on)
+    {
+        State.Request.AllowLocalBackend = on;
+        _planned = null;
+        await OnParametersSetAsync();
+    }
+
+    /// <summary>The editor's Save was refused; shows what the address section still needs inline.</summary>
+    public void SaveRefused()
+    {
+        _saveTried = true;
+        _usePath |= _plan is { NeedsTrust: true };
+        StateHasChanged();
+    }
+
     private RenderFragment BackendField(AppAddressPlan plan) => __builder =>
     {
         <MudTextField T="string" Value="State.Request.Backend" ValueChanged="SetBackendAsync" DebounceInterval="400" Immediate="true" Label="Where it really runs"
                       Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-3" Placeholder="@(plan.Existing?.BackendUrl ?? "The address above")"
-                      HelperText="The app's own address the gate passes requests to, such as http://192.168.1.10:8096. Empty keeps it." />
+                      HelperText="The app's own address HomePort passes requests to, such as http://192.168.1.10:8096. Empty keeps it." />
     };
 
     private async Task SetBackendAsync(string? backend)

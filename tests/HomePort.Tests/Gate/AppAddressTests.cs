@@ -495,15 +495,6 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
     }
 
     [Theory]
-    [InlineData(".example.com", "jellyfin.example.com", true)]
-    [InlineData("example.com", "jellyfin.apps.example.com", true)]
-    [InlineData(".example.com", "jellyfin.example.net", false)]
-    [InlineData(".ample.com", "jellyfin.example.com", false)]
-    [InlineData(null, "jellyfin.example.com", false)]
-    public void A_subdomain_uses_the_shared_cookie_only_where_it_reaches(string? cookieDomain, string host, bool reaches) =>
-        Assert.Equal(reaches, AppAddresses.CookieReaches(cookieDomain, host));
-
-    [Theory]
     [InlineData("qBittorrent", "Strip the prefix")]
     [InlineData("Portainer", "Strip the prefix")]
     [InlineData("Home Assistant", "can't run under a path")]
@@ -570,7 +561,7 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
         var request = new AppAddressRequest();
 
         var refused = await SyncAsync(admin, tab.Id, request);
-        Assert.Contains("trust it with your HomePort session", refused.Error?.Message, StringComparison.Ordinal);
+        Assert.Contains("would share HomePort's address", refused.Error?.Message, StringComparison.Ordinal);
         Assert.Null(await AppForAsync(tab.Id));
 
         request.ConfirmTrust = true;
@@ -621,7 +612,7 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
         var app = await AppForAsync(tab.Id);
         Assert.Equal($"{slug}-2.apps.example.com", app!.Host);
         Assert.Null(app.PathPrefix);
-        // No HomePort__CookieDomain here, so the session cookie doesn't reach the subdomain: the handshake signs people in.
+        // HomePort's session cookie stays on its own host, so the handshake signs people in on the subdomain.
         Assert.True(app.HostOnlyCookie);
         Assert.Equal($"https://{slug}-2.apps.example.com/", (await TabAsync(tab.Id)).Url);
         Assert.Contains(created.Outcome!.Notes, note => note.Contains("already an app on the gate", StringComparison.Ordinal));
@@ -686,6 +677,19 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
     }
 
     [Fact]
+    public async Task A_local_backend_is_offered_in_the_editor_and_allowed_from_there()
+    {
+        var (admin, tab) = await SetUpAsync("Local " + Suffix(), gateOn: true, lan: false, wildcard: true, url: "http://127.0.0.1:8096/");
+
+        var plan = await PlanAsync(await TabAsync(tab.Id), new AppAddressRequest());
+        Assert.True(plan is { NeedsBackend: true, NeedsLocalBackend: true });
+        Assert.Contains("Allow a local backend", plan.Problem, StringComparison.Ordinal);
+
+        Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest { AllowLocalBackend = true })).Error);
+        Assert.True(await AppForAsync(tab.Id) is { AllowLocalBackend: true, BackendUrl: "http://127.0.0.1:8096/" });
+    }
+
+    [Fact]
     public async Task Without_working_subdomains_a_new_window_tab_keeps_its_address_and_says_why()
     {
         var (admin, tab) = await SetUpAsync("No Wildcard " + Suffix(), gateOn: true, lan: false, wildcard: false);
@@ -734,7 +738,7 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
     {
         var (admin, tab) = await SetUpAsync("Gate Off " + Suffix(), gateOn: false, lan: false, wildcard: true);
         var noLan = await SyncAsync(admin, tab.Id, new AppAddressRequest { TurnOnGate = true });
-        Assert.Contains("no LAN networks", noLan.Error?.Message, StringComparison.Ordinal);
+        Assert.Contains("no home network set", noLan.Error?.Message, StringComparison.Ordinal);
 
         await Factory.UpdateAsync(async db =>
         {
@@ -744,7 +748,7 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
             await settings.SaveAsync(GateSettings.Section, gate);
         });
         var notAsked = await SyncAsync(admin, tab.Id, new AppAddressRequest());
-        Assert.Contains("Turn it on", notAsked.Error?.Message, StringComparison.Ordinal);
+        Assert.Contains("Let HomePort answer for its apps", notAsked.Error?.Message, StringComparison.Ordinal);
 
         var turnedOn = await SyncAsync(admin, tab.Id, new AppAddressRequest { TurnOnGate = true });
         Assert.Null(turnedOn.Error);
