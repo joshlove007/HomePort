@@ -451,8 +451,19 @@
       fitHeight(target, 'height');
       fitHeight(target, 'min-height');
     }
+    // A drawer as high as the window (top 0, height 100vh) that moved down would end below it: it ends at the bottom.
+    const fitDrawer = target => {
+      const box = target.getBoundingClientRect();
+      if (!ours(target, 'height') && box.top < windowHeight && box.bottom > windowHeight + 1) {
+        override(target, 'height', `calc(100vh - ${Math.round(box.top)}px)`);
+      }
+    };
     for (const target of document.body.getElementsByTagName('*')) {
-      if (target === host || !(target instanceof HTMLElement) || ours(target, 'top')) {
+      if (target === host || !(target instanceof HTMLElement)) {
+        continue;
+      }
+      if (ours(target, 'top')) {
+        fitDrawer(target);
         continue;
       }
       const style = getComputedStyle(target);
@@ -472,6 +483,7 @@
         continue;
       }
       override(target, 'top', `${top + barHeight}px`);
+      fitDrawer(target);
     }
   };
 
@@ -513,6 +525,10 @@
     }
     refit();
   });
+  // A drawer or header sliding in with a transition is still translated when the page changes: look again once it's in.
+  document.addEventListener('transitionend', refit, true);
+  document.addEventListener('animationend', refit, true);
+
   // A resize can change what's window-sized (a shell at 100vh on a wide screen, auto on a narrow one): the heights are
   // given back and measured again from the app's own styles, in the same frame so nothing jumps.
   let resizing = 0;
@@ -616,8 +632,11 @@
     panel.querySelectorAll('[data-theme]').forEach(choice => choice.setAttribute('aria-pressed', String(choice.dataset.theme === profile.theme)));
   };
 
-  // The choice is HomePort's own (its theme cookie, through HomePort), so HomePort and every app's bar follow it.
+  // The choice is HomePort's own (its theme cookie, through HomePort), so HomePort and every app's bar follow it. An
+  // answer to a request sent before the latest choice doesn't get to undo it.
+  let themeChoices = 0;
   const chooseTheme = choice => {
+    themeChoices++;
     profile.theme = choice;
     remember();
     applyTheme();
@@ -652,13 +671,13 @@
   };
 
   // What HomePort says about the person: kept for the next page, and the bar redrawn when it changed.
-  const learn = data => {
+  const learn = (data, themeFresh) => {
     const signedIn = data.signedIn === true;
     const here = signedIn && Array.isArray(data.groups)
       ? data.groups.flatMap(group => (Array.isArray(group?.apps) ? group.apps : [])).find(app => app?.current === true)
       : null;
     const next = {
-      theme: themes.includes(data.theme) ? data.theme : 'system',
+      theme: !themeFresh ? profile.theme : themes.includes(data.theme) ? data.theme : 'system',
       avatar: signedIn ? safeUrl(data.avatar) : null,
       admin: signedIn ? safeUrl(data.admin) : null,
       app: appOf(here),
@@ -825,6 +844,7 @@
       return;
     }
     loading = true;
+    const asked = themeChoices;
     fetch(config.apps, { credentials: 'include', cache: 'no-store', mode: 'cors', redirect: 'error' })
       .then(response => {
         if (!response.ok) {
@@ -839,7 +859,7 @@
         const hadAnswer = Boolean(answer);
         answer = data;
         fetchedAt = Date.now();
-        learn(data);
+        learn(data, asked === themeChoices);
         // A refresh of a list already shown waits for the next opening, so the tiles never jump under the pointer.
         if (isOpen() && !hadAnswer) {
           showApps(data);

@@ -79,6 +79,7 @@
                                OnClick="() => SetOwnAddressAsync(true)">Give it its own address</MudButton>
                 </div>
                 @NameStatus(offer)
+                @LocalBackendSwitch(offer)
             }
             else if (offer.Problem is { } blocked)
             {
@@ -102,11 +103,7 @@
             @if (plan.Problem is { } problem && plan.Name is null)
             {
                 <MudAlert Severity="Severity.Warning" Dense="true">@problem</MudAlert>
-                @if (plan.NeedsBackend)
-                {
-                    @LocalBackendSwitch(plan)
-                }
-                else
+                @if (!plan.NeedsBackend)
                 {
                     @WildcardTest(plan)
                 }
@@ -225,6 +222,7 @@
             }
         </fieldset>
 
+        @LocalBackendSwitch(plan)
         @BackendField(plan)
 
         @if (!AppAddresses.IsThisWindow(Tab))
