@@ -3,6 +3,8 @@
 @attribute [RequireGroup(GroupLevels.Admin)]
 @attribute [AdminNav("API tokens", Icon = Icons.Material.Filled.VpnKey, Group = "Access", Order = 43)]
 @inherits AdminPage
+@using HomePort.Web.Admin
+@using HomePort.Web.AdminApi
 @using HomePort.Web.ApiTokens
 @using Microsoft.JSInterop
 @inject IJSRuntime JS
@@ -10,14 +12,20 @@
 <PageTitle>API tokens · Admin · HomePort</PageTitle>
 
 <AdminPageShell Title="API tokens" Wide="true" Docs="api-tokens.md"
-                Description="Tokens for scripts that call HomePort's Organizr-compatible API. Each one does only what its scopes allow and stops working on its end date.">
+                Description="Tokens for scripts and AI agents that call HomePort's APIs. Each one does only what its scopes allow and stops working on its end date.">
 <Actions>
+    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.SmartToy" OnClick="OpenAgentForm" Disabled="_showForm" id="hp-token-agent">For an AI agent</MudButton>
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="OpenForm" Disabled="_showForm">New token</MudButton>
 </Actions>
 <Help>
     <p>
         A script sends the token as <code>Authorization: Bearer hp_…</code> (or in a <code>Token</code> header). A route its
         scopes don't cover answers as it would without a token. Tokens never sign anyone in to HomePort's pages.
+    </p>
+    <p>
+        <strong>For an AI agent</strong> makes a short-lived token (@ApiTokensAdmin.AgentDefaultDays days by default, at most @ApiTokensAdmin.AgentMaxDays) for
+        HomePort's admin API, <code>/api/admin/v1</code>, named after the agent and you. Give it only the scopes the job needs. A token never makes
+        another token; <code>admin:high</code> (High-risk changes) needs your two-factor code and ends after 24 hours.
     </p>
     <p>
         A token stops working when it ends, when it's revoked, and when the admin who made it is no longer an Admin or is locked or disabled.
@@ -51,24 +59,57 @@
     @if (_showForm)
     {
         <MudPaper Outlined="true" Class="pa-4 hp-form-column" id="hp-token-form">
-            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">New token</MudText>
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">@(_agent ? "New token for an AI agent" : "New token")</MudText>
             <MudStack Spacing="3">
-                <div>
-                    <MudTextField T="string" Immediate="true" @bind-Value="_name" Label="Name" MaxLength="ApiTokenRules.NameLimit"
-                                  HelperText="What uses it, for example &quot;NAS secret rotation&quot;." />
-                    @if (_list is not null && ApiTokenRules.NameInUse(_list.Active, _name))
+                @if (_agent)
+                {
+                    <MudSelect T="string" Value="_kind" ValueChanged="KindChanged" Label="For" Dense="true">
+                        <MudSelectItem T="string" Value="@ApiToken.KindAgent">An AI agent (Claude Code, Copilot, ...)</MudSelectItem>
+                        <MudSelectItem T="string" Value="@ApiToken.KindService">A service integration (Rigging, ...)</MudSelectItem>
+                    </MudSelect>
+                    @if (_kind == ApiToken.KindService)
                     {
-                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
-                            A token in use already has this name. Give this one its own, so you can tell them apart when one has to be revoked.
-                        </MudAlert>
+                        <MudSelect T="string" @bind-Value="_ownerScope" Label="May only change items owned by" Dense="true"
+                                   HelperText="Its tabs and gated apps belong to this owner; it can't touch anyone else's, HomePort's own included.">
+                            <MudSelectItem T="string" Value="@("rigging")">Rigging</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("external")">Another service (external)</MudSelectItem>
+                        </MudSelect>
                     }
-                </div>
-                <MudNumericField T="int" Immediate="true" @bind-Value="_days" Label="Works for" Min="1" Max="ApiTokenRules.MaxDays"
-                                 Adornment="Adornment.End" AdornmentText="days"
+                    <MudTextField T="string" Immediate="true" @bind-Value="_agentName" Label="What runs it" MaxLength="ApiTokensAdmin.AgentNameLimit"
+                                  HelperText="@AgentNameHint" />
+                }
+                else
+                {
+                    <div>
+                        <MudTextField T="string" Immediate="true" @bind-Value="_name" Label="Name" MaxLength="ApiTokenRules.NameLimit"
+                                      HelperText="What uses it, for example &quot;NAS secret rotation&quot;." />
+                        @if (_list is not null && ApiTokenRules.NameInUse(_list.Active, _name))
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
+                                A token in use already has this name. Give this one its own, so you can tell them apart when one has to be revoked.
+                            </MudAlert>
+                        }
+                    </div>
+                }
+                <MudNumericField T="int" Immediate="true" @bind-Value="_days" Label="Works for" Min="1" Max="MaxDays"
+                                 Adornment="Adornment.End" AdornmentText="days" Disabled="High"
                                  HelperText="@ExpiryHint" />
+                @if (!_agent)
+                {
+                    <fieldset class="hp-frame-choices">
+                        <legend>Organizr-compatible API (/api/v2)</legend>
+                        @foreach (var (scope, description) in ApiTokenScopes.All)
+                        {
+                            <MudCheckBox T="bool" Value="_scopes.Contains(scope)" ValueChanged="on => Toggle(scope, on)" Dense="true" Color="Color.Primary">
+                                <span class="hp-choice-name">@scope</span>
+                                <span class="hp-choice-hint">@description</span>
+                            </MudCheckBox>
+                        }
+                    </fieldset>
+                }
                 <fieldset class="hp-frame-choices">
-                    <legend>Scopes</legend>
-                    @foreach (var (scope, description) in ApiTokenScopes.All)
+                    <legend>HomePort admin API (/api/admin/v1)</legend>
+                    @foreach (var (scope, description) in AdminApiScopes)
                     {
                         <MudCheckBox T="bool" Value="_scopes.Contains(scope)" ValueChanged="on => Toggle(scope, on)" Dense="true" Color="Color.Primary">
                             <span class="hp-choice-name">@scope</span>
@@ -76,6 +117,17 @@
                         </MudCheckBox>
                     }
                 </fieldset>
+                <MudTextField T="string" Immediate="true" @bind-Value="_networks" Label="Only from (optional)"
+                              HelperText="Networks it may be used from, like 192.168.1.0/24, separated by spaces. Empty: anywhere." />
+                @if (High)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true">
+                        admin:high lets the token make High-risk changes (sign-in, Admins, who gets through the gate) without asking you. It ends after 24 hours.
+                        Confirm with the current code from your authenticator app.
+                    </MudAlert>
+                    <MudTextField T="string" Immediate="true" @bind-Value="_code" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric"
+                                  UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
+                }
             </MudStack>
             <MudStack Row="true" Spacing="2" Class="mt-3">
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CreateAsync" Disabled="_busy">Create token</MudButton>
@@ -126,12 +178,45 @@
     private string? _name;
     private int _days = ApiTokenRules.DefaultDays;
     private HashSet<string> _scopes = [];
+    private bool _agent;
+    private string _kind = ApiToken.KindAgent;
+    private string? _ownerScope = "rigging";
+    private string? _agentName;
+    private string? _networks;
+    private string? _code;
+
+    private bool High => _scopes.Contains(AgentScopes.AdminHigh);
+
+    private int MaxDays => _agent && _kind == ApiToken.KindAgent ? ApiTokensAdmin.AgentMaxDays : ApiTokenRules.MaxDays;
+
+    private void KindChanged(string kind)
+    {
+        _kind = kind;
+        _days = kind == ApiToken.KindService ? ApiTokensAdmin.ServiceDefaultDays : ApiTokensAdmin.AgentDefaultDays;
+        if (kind == ApiToken.KindService)
+        {
+            _scopes.Remove(AgentScopes.AdminHigh);
+        }
+    }
+
+    // A scope both APIs share (once the gate's land in /api/v2) is listed once, under the Organizr-compatible API.
+    private IEnumerable<(string Name, string Description)> AdminApiScopes =>
+        AgentScopes.All.Where(scope => (_agent || !ApiTokenScopes.All.Any(v2 => v2.Name == scope.Name)) &&
+                                       !(_agent && _kind == ApiToken.KindService && scope.Name == AgentScopes.AdminHigh));
+
+    private string AgentNameHint =>
+        string.IsNullOrWhiteSpace(_agentName)
+            ? "For example \"Claude Code on my-laptop\". The token is named after it and you."
+            : $"The token is named \"{_agentName.Trim()} for {Caller.Username}\".";
     private ApiTokenRules.NewApiToken? _created;
 
     private string ExpiryHint =>
-        _days is >= 1 and <= ApiTokenRules.MaxDays
-            ? $"Ends {_now.AddDays(_days):d MMM yyyy}. Default {ApiTokenRules.DefaultDays} days, at most a year."
-            : $"Between 1 and {ApiTokenRules.MaxDays} days.";
+        High ? "admin:high tokens end after 24 hours."
+        : _days >= 1 && _days <= MaxDays
+            ? (_agent && _kind == ApiToken.KindAgent
+                ? $"Ends {_now.AddDays(_days):d MMM yyyy}. Default {ApiTokensAdmin.AgentDefaultDays} days, at most {ApiTokensAdmin.AgentMaxDays}."
+                : $"Ends {_now.AddDays(_days):d MMM yyyy}. Default {ApiTokenRules.DefaultDays} days, at most a year.")
+            : $"Between 1 and {MaxDays} days.";
 
     private protected override async Task LoadAsync()
     {
@@ -153,19 +238,29 @@
         }
 
         _endedLimit = ApiTokenRules.EndedPageSize;
-        await ChangeAsync(async (db, caller) =>
+        await ChangeInScopeAsync(async (services, caller) =>
         {
-            var (_, error) = await ApiTokenRules.ClearEndedAsync(db, caller, Time, CancellationToken.None);
+            var (_, error) = await ApiTokensAdmin.ClearEndedAsync(AdminCall.ForPage(services, caller), CancellationToken.None);
             return error;
         }, "Ended tokens cleared");
     }
 
-    private void OpenForm()
+    private void OpenForm() => Open(agent: false);
+
+    private void OpenAgentForm() => Open(agent: true);
+
+    private void Open(bool agent)
     {
         _created = null;
+        _agent = agent;
+        _kind = ApiToken.KindAgent;
+        _ownerScope = "rigging";
         _name = null;
-        _days = ApiTokenRules.DefaultDays;
-        _scopes = [];
+        _agentName = null;
+        _networks = null;
+        _code = null;
+        _days = agent ? ApiTokensAdmin.AgentDefaultDays : ApiTokenRules.DefaultDays;
+        _scopes = agent ? [.. AgentScopes.AgentDefaults] : [];
         _showForm = true;
         Focus.Open("#hp-token-form");
     }
@@ -187,6 +282,10 @@
         if (on)
         {
             _scopes.Add(scope);
+            if (scope == AgentScopes.AdminHigh)
+            {
+                _days = 1;
+            }
         }
         else
         {
@@ -196,14 +295,23 @@
 
     private async Task CreateAsync()
     {
-        var (name, days, scopes) = (_name, _days, _scopes.ToList());
+        var request = new ApiTokensAdmin.TokenRequest(_name, High ? 1 : _days, _scopes.ToList())
+        {
+            Kind = _agent ? _kind : ApiToken.KindScript,
+            AgentName = _agentName,
+            OwnerScope = _agent && _kind == ApiToken.KindService ? _ownerScope : null,
+            AllowedNetworks = _networks,
+            TwoFactorCode = _code,
+        };
+        // A code works once; the next try needs the next one.
+        _code = null;
         ApiTokenRules.NewApiToken? created = null;
         _busy = true;
         try
         {
-            var error = await ChangeAsync(async (db, caller) =>
+            var error = await ChangeInScopeAsync(async (services, caller) =>
             {
-                (created, var failure) = await ApiTokenRules.CreateAsync(db, caller, Time, name, days, scopes, CancellationToken.None);
+                (created, var failure) = await ApiTokensAdmin.CreateAsync(AdminCall.ForPage(services, caller), request, CancellationToken.None);
                 return failure;
             }, "API token created");
             if (error is null && created is not null)
@@ -227,7 +335,7 @@
             return;
         }
 
-        await ChangeAsync((db, caller) => ApiTokenRules.RevokeAsync(db, caller, Time, token.Id, CancellationToken.None), $"{token.Name} revoked");
+        await ChangeInScopeAsync((services, caller) => ApiTokensAdmin.RevokeAsync(AdminCall.ForPage(services, caller), token.Id, null, CancellationToken.None), $"{token.Name} revoked");
     }
 
     private async Task CopyAsync()
@@ -256,6 +364,7 @@
             <MudTh>Name</MudTh>
             <MudTh>Token</MudTh>
             <MudTh>Scopes</MudTh>
+            <MudTh>For</MudTh>
             <MudTh>Made by</MudTh>
             <MudTh>Created</MudTh>
             <MudTh>Last used</MudTh>
@@ -282,12 +391,17 @@
                     }
                 </span>
             </MudTd>
+            <MudTd DataLabel="For">@(context.Kind switch { ApiToken.KindAgent => "AI agent", ApiToken.KindService => "Service", _ => "Script" })@(context.OwnerScope is { } only ? $" ({only}'s items only)" : null)</MudTd>
             <MudTd DataLabel="Made by">@context.Owner</MudTd>
             <MudTd DataLabel="Created"><LocalTime Value="context.Created" /></MudTd>
             <MudTd DataLabel="Last used">
                 @if (context.LastUsed is { } used)
                 {
                     <LocalTime Value="used" />
+                    @if (context.LastUsedFrom is { } from)
+                    {
+                        <div class="mud-text-secondary">from @from</div>
+                    }
                 }
                 else
                 {

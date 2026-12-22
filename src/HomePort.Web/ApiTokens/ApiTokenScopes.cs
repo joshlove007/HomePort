@@ -31,13 +31,16 @@ internal static class ApiTokenScopes
 
     private const string ApiPrefix = CompatEndpoints.BasePath + "/";
 
-    public static bool IsKnown(string scope) => All.Any(s => s.Name == scope);
+    /// <summary>A scope of the Organizr-compatible API or of the admin API (<see cref="AdminApi.AgentScopes"/>).</summary>
+    public static bool IsKnown(string scope) => All.Any(s => s.Name == scope) || AdminApi.AgentScopes.IsKnown(scope);
 
-    /// <summary>The stored form: known scopes only, once each, in <see cref="All"/>'s order, space separated.</summary>
+    /// <summary>
+    /// The stored form: known scopes only, once each, in <see cref="All"/>'s order then the admin API's, space separated.
+    /// </summary>
     public static string Format(IEnumerable<string> scopes)
     {
         var set = scopes.ToHashSet(StringComparer.Ordinal);
-        return string.Join(' ', All.Select(s => s.Name).Where(set.Contains));
+        return string.Join(' ', All.Select(s => s.Name).Concat(AdminApi.AgentScopes.Names).Distinct(StringComparer.Ordinal).Where(set.Contains));
     }
 
     public static IReadOnlyList<string> Parse(string? stored) =>

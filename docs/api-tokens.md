@@ -1,6 +1,7 @@
 # API tokens
 
-Scoped tokens for scripts that call HomePort's Organizr-compatible API (`/api/v2/...`). They're a HomePort extra:
+Scoped tokens for scripts that call HomePort's Organizr-compatible API (`/api/v2/...`), and for scripts and AI agents
+that call HomePort's own [admin API](admin-api.md) (`/api/admin/v1/...`). They're a HomePort extra:
 Organizr only has one install-wide API key, which can do everything an admin can. That key still works exactly as
 before (Admin > Sign-in > Sign-in, "Organizr compatibility"), but **for scripts, use a token**: each one does only
 what its scopes allow, ends on a date you choose, names itself in the audit log and can be revoked on its own.
@@ -11,7 +12,17 @@ Admin > Access > **API tokens** (Admins only), **New token**:
 
 - **Name**: what uses it ("NAS secret rotation"). The audit log names the caller `API token: <name>`.
 - **Works for**: 1 to 365 days, 90 by default. Every token ends; make a new one before it does.
-- **Scopes**: one or more of the table below.
+- **Scopes**: one or more of the table below, and of the [admin API's](admin-api.md#scopes) (`read`, `config:apply`, ...)
+  for HomePort's own API under `/api/admin/v1`.
+- **Only from** (optional): networks it may be used from, like `192.168.1.0/24`.
+
+**For an AI agent** is the same form preset for an agent: say what runs it ("Claude Code on josh-pc") and the token is
+named "Claude Code on josh-pc for <you>"; it gets only admin API scopes (`read`, `config:plan` and `config:apply`
+ticked), 7 days by default and at most 30. Ticking `admin:high` asks for your two-factor code and makes it end after 24
+hours. See [admin-api.md](admin-api.md#agents) for what an agent token can and can never do. The same preset makes a
+token for a **service integration** such as Rigging: choose *A service integration* and whose items it may change
+(Rigging's, or another service's); it's named "Rigging on nas for <you>", may only touch tabs and gated apps that
+owner has, and lasts 90 days by default ([admin-api.md](admin-api.md#owners)).
 
 HomePort shows the token **once**, right after it's made (`hp_` and 43 more characters). Copy it then: HomePort keeps
 only a SHA-256 fingerprint of it and its first 6 characters (`hp_` and three of the random ones, far too few to
@@ -126,6 +137,7 @@ as it did with Organizr.
 
 - It ended (**Works for** ran out) or was revoked.
 - The admin who made it is no longer an Admin, or their account was locked or disabled (as for their sessions). Deleting the account deletes its tokens.
+- It has **Only from** networks and the request came from elsewhere.
 - The address it comes from sent 10 tokens HomePort didn't accept in 15 minutes; tokens from that address are then
   refused until the window has passed. Behind a reverse proxy, set `HomePort__TrustedProxyNetworks__0` so HomePort sees
   the real client address ([development.md](development.md#bootstrap-settings)).

@@ -214,6 +214,13 @@ public sealed class GatedApp
 
     [MaxLength(500)]
     public string? MaintenanceMessage { get; set; }
+
+    /// <summary>Who manages the app: people in HomePort, or a service integration such as Rigging.</summary>
+    public ItemOwner Owner { get; set; }
+
+    /// <summary>The owner's own name for it, for example a Rigging app id. Null for HomePort's own apps.</summary>
+    [MaxLength(100)]
+    public string? OwnerRef { get; set; }
 }
 
 /// <summary>

@@ -1,0 +1,114 @@
+using System.Globalization;
+using HomePort.Data;
+using HomePort.Web.Auth;
+
+namespace HomePort.Web.Admin;
+
+/// <summary>
+/// Through what an admin change came in, stamped into its audit entry (<see cref="AuditEntry.Via"/>): an admin page,
+/// the admin API (with a token or a session), MCP, the <c>admin</c> command, the setup token, or (later) a plan.
+/// </summary>
+/// <param name="Kind">One of the constants below.</param>
+/// <param name="TokenId">The API token the change was made with (<see cref="Api"/> and <see cref="Mcp"/>).</param>
+/// <param name="TokenName">That token's name ("Claude Code on josh-pc for josh"), for messages; not stored.</param>
+/// <param name="PlanId">The plan the change belongs to (<see cref="Plan"/>).</param>
+internal sealed record AdminVia(string Kind, int? TokenId = null, string? TokenName = null, string? PlanId = null)
+{
+    public const string Ui = "ui";
+    public const string Api = "api";
+    public const string Mcp = "mcp";
+    public const string Cli = "cli";
+    public const string Setup = "setup";
+    public const string Plan = "plan";
+
+    public static AdminVia Page { get; } = new(Ui);
+
+    public static AdminVia CommandLine { get; } = new(Cli);
+
+    public static AdminVia SetupToken { get; } = new(Setup);
+
+    /// <summary>A call to <c>/api/admin/v1</c> (or MCP, <paramref name="kind"/> <see cref="Mcp"/>) with API token <paramref name="id"/>.</summary>
+    public static AdminVia Token(int id, string name, string kind = Api) => new(kind, id, name);
+
+    /// <summary>What <see cref="AuditEntry.Via"/> holds: <c>ui</c>, <c>cli</c>, <c>api</c> (a session), <c>api:12</c>, <c>plan:pl_7QK2M9</c>.</summary>
+    public string Stamp =>
+        PlanId is not null ? $"{Plan}:{PlanId}"
+        : TokenId is { } id ? $"{Kind}:{id.ToString(CultureInfo.InvariantCulture)}"
+        : Kind;
+}
+
+/// <summary>
+/// Who is asking, and through what, for an admin change: built once per request, page action or command and handed to
+/// the area's <c>*Admin</c> class, the one place the change happens. Pages, <c>/api/admin/v1</c>, the CLI and (later)
+/// MCP and plans all build one; the <c>*Admin</c> method checks, writes and audits with it
+/// (<see cref="AdminAudit.Add(AdminCall, string, string)"/>). See docs/admin-api.md#one-code-path.
+/// </summary>
+/// <param name="Services">The scope of this request or change: its <see cref="HomePortDb"/>, <c>SettingsStore</c>, <c>SecretStore</c>.</param>
+/// <param name="Caller">
+/// The person the change is made for. With a token it's the token's owner (always an Admin at that moment) marked
+/// <see cref="CurrentUser.IsScopedToken"/>, so rules that decide by level never take it for a full Admin; check
+/// <see cref="Allows"/> for anything beyond what the endpoint's scope already covers.
+/// </param>
+/// <param name="Scopes">The token's scopes; null for a page, a session on the API, the command line or the setup call.</param>
+internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, AdminVia Via, IReadOnlySet<string>? Scopes = null)
+{
+    public HomePortDb Db => Services.GetRequiredService<HomePortDb>();
+
+    public TimeProvider Time => Services.GetRequiredService<TimeProvider>();
+
+    public DateTime Now => Time.GetUtcNow().UtcDateTime;
+
+    /// <summary>True when the change comes from an API token (an agent or a script), not a person or the server.</summary>
+    public bool IsToken => Via.TokenId is not null;
+
+    /// <summary>
+    /// Whether the call may do what <paramref name="scope"/> covers. A token needs the scope; everything else may do
+    /// whatever its level allows (checked by the caller of the <c>*Admin</c> method, as today).
+    /// </summary>
+    public bool Allows(string scope) => Scopes is null || Scopes.Contains(scope);
+
+    /// <summary>
+    /// The only owner whose tabs and gated apps this call may change (a token's <see cref="ApiToken.OwnerScope"/>, such
+    /// as Rigging's); null: no limit beyond scopes and level.
+    /// </summary>
+    public ItemOwner? OwnerScope { get; init; }
+
+    /// <summary>
+    /// The one check every <c>*Admin</c> method makes before changing, deleting or planning a change to an owned item
+    /// (<see cref="Tab.Owner"/>, <see cref="GatedApp.Owner"/>): null when allowed, else the refusal. A call limited to
+    /// one owner never touches anyone else's items, HomePort's own included.
+    /// </summary>
+    public AdminError? MayChange(ItemOwner owner) =>
+        OwnerScope is { } only && owner != only
+            ? new AdminError(StatusCodes.Status403Forbidden,
+                $"This token only changes items owned by {ItemOwners.Name(only)}; this one belongs to {ItemOwners.Name(owner)}.", Code: "owner.not-yours")
+            : null;
+
+    /// <summary>The owner of an item this call creates: the token's owner scope, else HomePort.</summary>
+    public ItemOwner OwnerForNew => OwnerScope ?? ItemOwner.HomePort;
+
+    /// <summary>
+    /// A token that may plan but not apply (no <c>config:apply</c>): every plan it makes needs a person's approval before
+    /// it applies, even when all its steps are Normal risk (<see cref="AdminApi.PlanRules"/>).
+    /// </summary>
+    public bool IsPlanOnly => IsToken && !Allows(AdminApi.AgentScopes.ConfigApply);
+
+    /// <summary>
+    /// Whether this call may approve a plan: an Admin on a page or the server, never a token, whatever its scopes
+    /// (<c>admin:high</c> included).
+    /// </summary>
+    public bool MayApprove => !IsToken && !Caller.IsScopedToken && Caller.GroupId == GroupLevels.Admin;
+
+    /// <summary>An admin page's change, by the caller the page re-read (<c>AdminPage.RunAsCallerAsync</c>).</summary>
+    public static AdminCall ForPage(IServiceProvider scope, CurrentUser caller) => new(scope, caller, AdminVia.Page);
+
+    /// <summary>An <c>admin</c> command's change, by the "command line" Admin.</summary>
+    public static AdminCall ForCommandLine(IServiceProvider scope) => new(scope, AdminCommands.Caller, AdminVia.CommandLine);
+
+    /// <summary>
+    /// For minimal API handlers under <c>/api/admin/v1</c>: <c>async (AdminCall call, ...) =&gt;</c>. The endpoint's
+    /// authorization (<c>RequireAdminApi</c>) has already decided who the caller is.
+    /// </summary>
+    public static ValueTask<AdminCall?> BindAsync(HttpContext http) =>
+        ValueTask.FromResult(AdminApi.AgentAuth.CallFor(http));
+}

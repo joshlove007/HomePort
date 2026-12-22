@@ -1,0 +1,214 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using HomePort.Data;
+using HomePort.Web.AdminApi;
+using HomePort.Web.Hosting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace HomePort.Tests.AdminApi;
+
+/// <summary>The setup token of a fresh install: one successful use, only while no Admin exists, only from nearby, for an hour.</summary>
+public sealed class SetupTokenTests
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private const string Password = "Correct-horse-battery-9";
+
+    private static readonly string[] AgentScopes = ["read", "config:plan"];
+
+    private static async Task<string> TokenFileAsync(HomePortFactory factory)
+    {
+        _ = factory.Services;
+        return (await File.ReadAllTextAsync(Path.Combine(factory.DataPath, "setup-token"), Cancel)).Trim();
+    }
+
+    private static async Task<HttpResponseMessage> SetupAsync(HomePortFactory factory, string? token, object body, string address = "192.168.1.20", string? forwardedFor = null)
+    {
+        using var client = factory.AnonymousClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/admin/v1/setup", UriKind.Relative)) { Content = JsonContent.Create(body) };
+        if (token is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+
+        request.Headers.Add(HomePortFactory.RemoteAddressHeader, address);
+        if (forwardedFor is not null)
+        {
+            request.Headers.Add("X-Forwarded-For", forwardedFor);
+        }
+
+        return await client.SendAsync(request, Cancel);
+    }
+
+    private static object Body(string password = Password, object? agentToken = null) => new
+    {
+        admin = new { username = "josh", email = "josh@example.test", password },
+        agentToken,
+    };
+
+    [Fact]
+    public async Task Setup_makes_the_first_admin_and_an_agent_token_and_then_the_token_is_dead()
+    {
+        using var factory = new HomePortFactory();
+        var token = await TokenFileAsync(factory);
+        Assert.StartsWith(SetupToken.Prefix, token, StringComparison.Ordinal);
+
+        using var response = await SetupAsync(factory, token, Body(agentToken: new { agentName = "Claude Code on nas", scopes = AgentScopes, days = 1 }));
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        var result = JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal("josh", result.GetProperty("admin").GetProperty("username").GetString());
+        var agentToken = result.GetProperty("agentToken").GetProperty("token").GetString()!;
+        Assert.Equal("Claude Code on nas for josh", result.GetProperty("agentToken").GetProperty("name").GetString());
+        Assert.DoesNotContain(Password, result.ToString(), StringComparison.Ordinal);
+
+        var admin = await factory.QueryAsync(db => db.Users.SingleAsync(u => u.Username == "josh", Cancel));
+        Assert.Equal(GroupLevels.Admin, admin.GroupId);
+        Assert.Equal("setup", (await factory.QueryAsync(db => db.AuditLog.SingleAsync(a => a.Action == "setup.complete", Cancel))).Via);
+        Assert.Equal("setup", (await factory.QueryAsync(db => db.AuditLog.SingleAsync(a => a.Action == "user.create", Cancel))).Via);
+        Assert.False(File.Exists(Path.Combine(factory.DataPath, "setup-token")));
+
+        // The agent token works on the admin API...
+        using var client = factory.AnonymousClient();
+        using var overview = AdminApiTests.Request(HttpMethod.Get, "/api/admin/v1/overview", agentToken);
+        using (var read = await client.SendAsync(overview, Cancel))
+        {
+            Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        }
+
+        // ...and the setup token never again.
+        using var again = await SetupAsync(factory, token, Body());
+        Assert.Equal(HttpStatusCode.Forbidden, again.StatusCode);
+        Assert.Equal("setup.closed", (await AdminApiTests.ProblemAsync(again)).GetProperty("code").GetString());
+        Assert.DoesNotContain(factory.Logs.Entries, e => e.Message.Contains(agentToken, StringComparison.Ordinal) || e.Message.Contains(Password, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Setup_refuses_wrong_tokens_far_addresses_and_weak_passwords_and_closes_once_an_admin_exists()
+    {
+        using var factory = new HomePortFactory();
+        var token = await TokenFileAsync(factory);
+
+        using (var wrong = await SetupAsync(factory, SetupToken.Prefix + new string('a', 43), Body()))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+            Assert.Equal("setup.token-refused", (await AdminApiTests.ProblemAsync(wrong)).GetProperty("code").GetString());
+        }
+
+        using (var far = await SetupAsync(factory, token, Body(), address: "8.8.8.8"))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, far.StatusCode);
+            Assert.Equal("setup.address", (await AdminApiTests.ProblemAsync(far)).GetProperty("code").GetString());
+        }
+
+        // Forwarded by a proxy HomePort doesn't trust: the private address is only the proxy's.
+        using (var proxied = await SetupAsync(factory, token, Body(), address: "172.17.0.1", forwardedFor: "8.8.4.4"))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, proxied.StatusCode);
+        }
+
+        // A refused setup leaves the token usable for the next try.
+        using (var weak = await SetupAsync(factory, token, Body(password: "short"), address: "10.1.2.3"))
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, weak.StatusCode);
+            Assert.DoesNotContain("short", await weak.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        }
+
+        Assert.False(await factory.QueryAsync(db => db.Users.AnyAsync(Cancel)));
+
+        // An Admin made another way (admin create-admin, an import) closes setup at once.
+        await factory.AddUserAsync("someone", GroupLevels.Admin);
+        using var closed = await SetupAsync(factory, token, Body(), address: "10.1.2.4");
+        Assert.Equal(HttpStatusCode.Forbidden, closed.StatusCode);
+        Assert.Equal("setup.closed", (await AdminApiTests.ProblemAsync(closed)).GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task Setup_is_rate_limited_per_address()
+    {
+        using var factory = new HomePortFactory();
+        _ = await TokenFileAsync(factory);
+        HttpStatusCode last = default;
+        for (var i = 0; i <= AdminApiRateLimits.SetupCalls; i++)
+        {
+            using var response = await SetupAsync(factory, SetupToken.Prefix + "nope", Body(), address: "192.168.7.7");
+            last = response.StatusCode;
+            if (last == HttpStatusCode.TooManyRequests)
+            {
+                Assert.True(response.Headers.RetryAfter is not null);
+                Assert.Equal("rate-limited", (await AdminApiTests.ProblemAsync(response)).GetProperty("code").GetString());
+            }
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, last);
+    }
+
+    [Fact]
+    public async Task The_password_can_come_from_a_secret_file_but_only_from_that_folder()
+    {
+        using var secrets = new TempDirectory();
+        await File.WriteAllTextAsync(Path.Combine(secrets.Path, "admin_pw"), Password + "\n", Cancel);
+        using var factory = new HomePortFactory { Settings = [("HomePort:Setup:PasswordFileFolder", secrets.Path)] };
+        var token = await TokenFileAsync(factory);
+
+        using (var outside = await SetupAsync(factory, token, new { admin = new { username = "josh", passwordFile = Path.Combine(secrets.Path, "..", "elsewhere") } }))
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, outside.StatusCode);
+            Assert.Equal("setup.invalid-passwordfile", (await AdminApiTests.ProblemAsync(outside)).GetProperty("code").GetString());
+        }
+
+        using var response = await SetupAsync(factory, token, new { admin = new { username = "josh", passwordFile = Path.Combine(secrets.Path, "admin_pw") } }, address: "127.0.0.1");
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var admin = await factory.QueryAsync(db => db.Users.SingleAsync(u => u.Username == "josh", Cancel));
+        Assert.True(HomePort.Web.Auth.LocalPasswords.Verify(admin, Password, out _));
+    }
+
+    [Fact]
+    public void A_setup_token_expires_and_works_only_once()
+    {
+        var clock = new StoppedClock(new DateTimeOffset(2026, 12, 22, 6, 0, 0, TimeSpan.Zero));
+        var setup = new SetupToken(clock);
+        var token = setup.Issue();
+
+        Assert.False(setup.TryClaim(token + "x"));
+        Assert.True(setup.TryClaim(token));
+        Assert.False(setup.TryClaim(token)); // held by the running setup
+        setup.Release();
+        Assert.True(setup.TryClaim(token));
+        setup.Complete();
+        Assert.False(setup.TryClaim(token));
+        Assert.Null(setup.Expires);
+
+        var late = setup.Issue();
+        clock.Now += SetupToken.Lifetime;
+        Assert.False(setup.TryClaim(late));
+    }
+
+    [Fact]
+    public async Task No_setup_token_is_made_once_an_admin_exists()
+    {
+        using var factory = new HomePortFactory();
+        _ = await TokenFileAsync(factory);
+        await factory.AddUserAsync("root", GroupLevels.Admin);
+        var token = new SetupToken(TimeProvider.System);
+        var options = factory.Services.GetRequiredService<HomePortOptions>();
+
+        await new SetupTokenStartup(factory.Services.GetRequiredService<IServiceScopeFactory>(), token, new SetupOptions(), options,
+            NullLogger<SetupTokenStartup>.Instance).StartAsync(Cancel);
+
+        Assert.Null(token.Expires);
+        Assert.False(File.Exists(Path.Combine(factory.DataPath, "setup-token")));
+    }
+
+    private sealed class StoppedClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+}

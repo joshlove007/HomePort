@@ -61,8 +61,10 @@ internal static partial class PendingRestore
     private static readonly string[] DatabaseFiles = ["", "-wal", "-shm", "-journal"];
     private static readonly string[] AlertStateFiles = [SecurityAlertState.FileName, SecurityAlertState.FileName + ".tmp"];
 
-    // Sign-ins don't survive a restore: an old copy would bring back sessions and links that were ended since.
-    private static readonly string[] ClearedTables = ["Sessions", "AccountTokens", "GateHandshakeCodes"];
+    // Sign-ins don't survive a restore: an old copy would bring back sessions and links that were ended since. Neither do
+    // config plans (an old copy could turn an applied plan back into an approved one and apply it twice, against a
+    // state it wasn't approved for) or stored idempotent answers (they describe changes the restore undid).
+    private static readonly string[] ClearedTables = ["Sessions", "AccountTokens", "GateHandshakeCodes", "AgentPlans", "IdempotencyKeys"];
 
     public static string Folder(string dataPath) => Path.Combine(dataPath, BackupFolders.PendingFolderName);
 
