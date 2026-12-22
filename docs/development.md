@@ -331,6 +331,11 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 ### UI
 
 - Everyday pages (`Components/Portal/`) are static server-rendered HTML in `PortalLayout`. No live connection.
+  A static page outside that folder says `@attribute [ExcludeFromInteractiveRouting]` itself (the Portal folder's
+  `_Imports.razor` does it there), so a link to it from an admin page is a full page load; a test checks every page in
+  `PortalLayout` or `SignInLayout`. Both inherit `StaticLayout`: if the live admin connection still lands on a portal
+  address (Back or Forward, a programmatic `NavigateTo`, a connection resumed there, which shows the not-found page),
+  the layout renders nothing and loads the address as a normal page.
 - Admin pages (`Components/Admin/`) use MudBlazor in `AdminLayout` and declare `@rendermode InteractiveServer`.
 - **Add an admin page = add the attribute, never edit AdminLayout.** The admin menu is built from the pages
   themselves:
