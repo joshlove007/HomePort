@@ -109,7 +109,7 @@
                 means <code>amr</code> has <code>mfa</code>, or a password plus <code>otp</code>, <code>hwk</code>, <code>swk</code>, <code>fido</code>
                 or <code>sms</code>, or <code>acr</code> is the value below. @(Preset.IsEntra ? "Microsoft Entra puts mfa in amr once the person did multi-factor; add amr as an optional claim of the ID token if it's missing." : null)
             </MudText>
-            <MudSelect T="string" Variant="Variant.Outlined" Margin="Margin.Dense" Value="Settings.TwoFactor" ValueChanged="@(value => SetAsync(() => Settings.TwoFactor = value))"
+            <MudSelect T="string" Variant="Variant.Outlined" Margin="Margin.Dense" Value="@Settings.TwoFactor" ValueChanged="@(value => SetAsync(() => Settings.TwoFactor = value))"
                        Label="Two-factor from this provider">
                 <MudSelectItem Value="@OidcProviderSettings.TwoFactorNone">Not required</MudSelectItem>
                 <MudSelectItem Value="@OidcProviderSettings.TwoFactorAdmins">Required for Admins and Co-Admins</MudSelectItem>
@@ -125,7 +125,7 @@
                 On (the default): a second step the provider reports counts. Off: only HomePort's own code counts, and people who set it
                 up under Account › Security are asked for it after every sign-in with this provider.
             </MudText>
-            <MudTextField T="string" Value="Settings.TwoFactorAcr" ValueChanged="@(value => SetAsync(() => Settings.TwoFactorAcr = value?.Trim() ?? string.Empty))" Immediate="true"
+            <MudTextField T="string" Value="@Settings.TwoFactorAcr" ValueChanged="@(value => SetAsync(() => Settings.TwoFactorAcr = value?.Trim() ?? string.Empty))" Immediate="true"
                           Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-3" Label="acr value that means multi-factor (optional)"
                           HelperText="@AcrHelp" />
         </MudForm>

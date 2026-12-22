@@ -269,7 +269,7 @@ internal static partial class OidcFlow
 
         if (!await FinishSignInAsync(http, user, info, providerTokens, account, stamp, cancellationToken))
         {
-            throw new OidcSignInException("Your account changed while you were signing in. Please sign in again.");
+            throw new OidcSignInException("Your sign-in was ended while it was being finished (signed out at the provider, or your account changed). Please sign in again.");
         }
 
         return Results.Redirect(pending.ReturnUrl ?? BaseUrl(http));
@@ -278,10 +278,11 @@ internal static partial class OidcFlow
     /// <summary>
     /// Saves the group mapping (<paramref name="account"/>), starts the session (with what the provider said about the
     /// sign-in) and runs the signed-in hooks. The account's security stamp must still be <paramref name="expectedStamp"/>
-    /// (as when the sign-in or its two-factor challenge was checked): it is read again once the session exists, and on a
-    /// mismatch (signed out everywhere, a logout from the provider, blocked meanwhile) that session is revoked at once and
-    /// false returned. Throws <see cref="OidcSignInException"/> when the account can't sign in any more, or the group it
-    /// lands in needs a second step this sign-in didn't have.
+    /// (as when the sign-in or its two-factor challenge was checked), and its provider session must not have been logged
+    /// out (<see cref="OidcEndedSids"/>): both are checked once the session exists, and otherwise (signed out everywhere,
+    /// a logout from the provider, blocked meanwhile) that session is revoked at once and false returned. Throws
+    /// <see cref="OidcSignInException"/> when the account can't sign in any more, or the group it lands in needs a second
+    /// step this sign-in didn't have.
     /// </summary>
     internal static async Task<bool> FinishSignInAsync(
         HttpContext http, User user, OidcSessionInfo info, Dictionary<string, string> providerTokens, OidcAccountUpdate account, string expectedStamp, CancellationToken cancellationToken)
@@ -307,7 +308,9 @@ internal static partial class OidcFlow
         var session = await Sessions.StartAsync(http, user, signInPage.SessionLifetime,
             new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "signin.oidc", Detail = $"Signed in with {info.ProviderId}" },
             describe: session => info.ApplyTo(session, now));
-        if (await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) != expectedStamp)
+        // Read again now the session exists: a logout or "sign out everywhere" that ran meanwhile can't have missed it.
+        var stampNow = await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken);
+        if (stampNow != expectedStamp || services.GetRequiredService<OidcEndedSids>().Has(info.ProviderId, info.Sid))
         {
             await db.Sessions.Where(s => s.Id == session.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
             await http.SignOutAsync(AuthSetup.Scheme);

@@ -169,6 +169,11 @@ internal static partial class OidcLogout
             return Error("invalid_request", "This logout token was already used.");
         }
 
+        if (request.Sid is { } endedSid)
+        {
+            services.GetRequiredService<OidcEndedSids>().Note(provider, endedSid);
+        }
+
         await RevokeAsync(services.GetRequiredService<HomePortDb>(), provider, discovery.Issuer!, request.Sid, request.Sub, "signout.oidc-backchannel", Now(services).UtcDateTime, cancellationToken);
         return Results.Ok();
     }
@@ -231,6 +236,7 @@ internal static partial class OidcLogout
 
         // Nothing proves a front-channel request came from the provider, so one that ends nothing is counted as noise
         // (and not written to the audit log).
+        services.GetRequiredService<OidcEndedSids>().Note(provider, sid);
         if (await RevokeAsync(services.GetRequiredService<HomePortDb>(), provider, issuer, sid, null, "signout.oidc-frontchannel", Now(services).UtcDateTime, cancellationToken) == 0)
         {
             services.GetRequiredService<OidcLogoutLimiter>().RecordFailure(http.Connection.RemoteIpAddress);
@@ -248,6 +254,11 @@ internal static partial class OidcLogout
     /// </summary>
     internal static async Task<int> RevokeAsync(HomePortDb db, string providerId, string issuer, string? sid, string? sub, string action, DateTime now, CancellationToken cancellationToken)
     {
+        // One write lock from the lookup to the stamp changes: a sign-in finishing meanwhile either has its session among
+        // those ended here, or sees the new stamp when it checks its own (OidcFlow.FinishSignInAsync).
+        await using var transaction = db.Database.CurrentTransaction is null
+            ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
+            : null;
         var method = OidcSessionInfo.MethodFor(providerId);
         var sessions = db.Sessions.Where(s => s.Method == method && !s.Revoked);
         int? subjectUserId = null;
@@ -283,6 +294,7 @@ internal static partial class OidcLogout
 
             db.AuditLog.Add(new AuditEntry { Time = now, Action = action, Detail = $"{providerId} sent a {source} logout that matched no HomePort session" });
             await db.SaveChangesAsync(cancellationToken);
+            await CommitAsync(transaction, cancellationToken);
             return 0;
         }
 
@@ -308,8 +320,12 @@ internal static partial class OidcLogout
         }
 
         await db.SaveChangesAsync(cancellationToken);
+        await CommitAsync(transaction, cancellationToken);
         return ended.Count;
     }
+
+    private static Task CommitAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction, CancellationToken cancellationToken) =>
+        transaction?.CommitAsync(cancellationToken) ?? Task.CompletedTask;
 
     private static async Task NewStampAsync(HomePortDb db, int userId, CancellationToken cancellationToken)
     {
@@ -370,6 +386,25 @@ internal sealed class OidcLogoutReplay(TimeProvider time)
     private readonly OidcConsumedStates _used = new(time, 20_000);
 
     public StateUse TryUse(string providerId, string jti, DateTimeOffset keepUntil) => _used.TryConsume(providerId + "\n" + jti, keepUntil);
+}
+
+/// <summary>
+/// Provider sessions (<c>sid</c>) a logout ended lately. A sign-in from one of them that was still waiting for its
+/// two-factor code, or finishing as the logout ran, had no session yet for the logout to end, so it checks here once
+/// its session exists (<see cref="OidcFlow.FinishSignInAsync"/>).
+/// </summary>
+internal sealed class OidcEndedSids(TimeProvider time)
+{
+    // Longer than a sign-in waits for its two-factor code (five minutes).
+    private static readonly TimeSpan Keep = TimeSpan.FromMinutes(15);
+
+    private readonly OidcConsumedStates _ended = new(time, 20_000);
+
+    public void Note(string providerId, string sid) => _ended.TryConsume(Key(providerId, sid), time.GetUtcNow() + Keep);
+
+    public bool Has(string providerId, string? sid) => sid is not null && _ended.Contains(Key(providerId, sid));
+
+    private static string Key(string providerId, string sid) => providerId + "\n" + OidcSessionInfo.Cut(sid);
 }
 
 /// <summary>

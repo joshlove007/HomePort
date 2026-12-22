@@ -177,7 +177,9 @@ internal static partial class OidcRecheck
         var current = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => new { s.SecondFactor, s.User }).FirstOrDefaultAsync(cancellationToken);
         var updateGroups = provider.ShouldUpdateGroups(config.Global);
         string? provedBy = proved ? OidcAssurance.ByProvider : null;
-        bool NeedsStep(int group) => OidcAssurance.Requires(provider.TwoFactor, group) && current!.SecondFactor is null && !proved;
+        // The provider's earlier proof counts only while the provider's two-factor is trusted; HomePort's own code always does.
+        var hadStep = current?.SecondFactor == OidcAssurance.ByHomePort || (current?.SecondFactor == OidcAssurance.ByProvider && provider.TrustProviderTwoFactor);
+        bool NeedsStep(int group) => OidcAssurance.Requires(provider.TwoFactor, group) && !hadStep && !proved;
         if (current?.User is null || NeedsStep(await OidcAccounts.GroupAfterMappingAsync(db, config.Global, current.User, redeemed.MappedGroup, updateGroups, cancellationToken)))
         {
             return await EndAsync(http, providerId, sessionId, userId, "a second sign-in step is needed for this account", returnUrl);

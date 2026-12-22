@@ -96,6 +96,18 @@ public sealed class OidcAssuranceTests : IDisposable
     }
 
     [Fact]
+    public async Task The_security_card_shows_the_saved_two_factor_settings()
+    {
+        await _test.ConfigureAsync(provider: p => (p.TwoFactor, p.TwoFactorAcr) = (OidcProviderSettings.TwoFactorEveryone, "urn:example:acr:mfa"));
+        using var client = await _test.SignedInClientAsync(await _test.AddUserAsync("card-admin", GroupLevels.Admin));
+
+        var html = await client.GetStringAsync(new Uri("/admin/oidc/keycloak", UriKind.Relative), Ct);
+
+        Assert.Contains("value=\"urn:example:acr:mfa\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Settings.TwoFactor", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Saving_refuses_a_pin_that_isnt_a_thumbprint()
     {
         Assert.True(OidcKeyPins.IsWellFormed("NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"));
@@ -229,23 +241,42 @@ public sealed class OidcAssuranceTests : IDisposable
     [Fact]
     public async Task A_stamp_changed_before_the_session_exists_revokes_it()
     {
+        var (scope, http, user, account) = await FinishingAsync();
+        await using var _ = scope;
+
+        var finished = await OidcFlow.FinishSignInAsync(http, user, new OidcSessionInfo("keycloak", null, null, null, null, null, null), [], account, "an-older-stamp", Ct);
+
+        Assert.False(finished);
+        Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => !s.Revoked, Ct)));
+    }
+
+    [Fact]
+    public async Task A_provider_session_logged_out_before_the_session_exists_revokes_it()
+    {
+        var (scope, http, user, account) = await FinishingAsync();
+        await using var _ = scope;
+        _test.App.Services.GetRequiredService<OidcEndedSids>().Note("keycloak", "sid-waiting");
+
+        var finished = await OidcFlow.FinishSignInAsync(
+            http, user, new OidcSessionInfo("keycloak", null, null, null, "sid-waiting", OidcAssurance.ByHomePort, null), [], account, user.SecurityStamp, Ct);
+
+        Assert.False(finished);
+        Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => !s.Revoked, Ct)));
+    }
+
+    // Alice signed in once (one session, her link made); then what finishing another sign-in of hers needs.
+    private async Task<(AsyncServiceScope Scope, HttpContext Http, User User, OidcAccountUpdate Account)> FinishingAsync()
+    {
         await _test.ConfigureAsync();
         using (var client = _test.Client())
         {
             using var signedIn = await _test.SignInAsync(client);
         }
 
-        var link = await _test.WithDbAsync(db => db.ExternalLogins.Include(l => l.User).SingleAsync(Ct));
-        await using var scope = _test.App.Services.CreateAsyncScope();
-        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        var link = await _test.WithDbAsync(db => db.ExternalLogins.SingleAsync(Ct));
+        var scope = _test.App.Services.CreateAsyncScope();
         var user = await scope.ServiceProvider.GetRequiredService<HomePortDb>().Users.SingleAsync(u => u.Id == link.UserId, Ct);
-        var info = new OidcSessionInfo("keycloak", null, null, null, null, null, null);
-
-        var finished = await OidcFlow.FinishSignInAsync(
-            http, user, info, [], new OidcAccountUpdate(link.Issuer, link.Subject, null, false), "an-older-stamp", Ct);
-
-        Assert.False(finished);
-        Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => !s.Revoked, Ct)));
+        return (scope, new DefaultHttpContext { RequestServices = scope.ServiceProvider }, user, new OidcAccountUpdate(link.Issuer, link.Subject, null, false));
     }
 
     [Fact]

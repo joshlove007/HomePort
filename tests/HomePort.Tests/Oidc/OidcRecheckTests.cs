@@ -4,6 +4,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Oidc;
 
@@ -202,6 +203,29 @@ public sealed class OidcRecheckTests : IDisposable
 
         Assert.True((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).Revoked);
         Assert.Equal(GroupLevels.Admin, await GroupAsync());
+    }
+
+    [Fact]
+    public async Task A_provider_proof_stops_counting_once_the_provider_is_no_longer_trusted()
+    {
+        _test.Idp.Claims["amr"] = new[] { "mfa" };
+        using var client = await SignedInAsync(recheckHours: 4, provider: p => p.TwoFactor = OidcProviderSettings.TwoFactorAdmins);
+        Assert.Equal(OidcAssurance.ByProvider, (await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).SecondFactor);
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+            var section = OidcProviderSettings.SectionFor("keycloak");
+            var provider = await store.GetAsync<OidcProviderSettings>(section, Ct);
+            provider.TrustProviderTwoFactor = false;
+            await store.SaveAsync(section, provider, Ct);
+        }
+
+        _test.Time.Offset = TimeSpan.FromHours(5);
+        var authorize = await StartRecheckAsync(client, "/account/security");
+        _test.Idp.Claims["groups"] = new[] { "Admins" };
+        using var back = await CallbackAsync(client, authorize, $"code={_test.Idp.Approve(authorize)}");
+
+        Assert.True((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).Revoked);
     }
 
     // Alice signs in, mapped into Power Users by her Owners group, with group updates at sign-in on.
