@@ -46,12 +46,20 @@ else
     {
         <p class="hp-signin-error" role="alert">@_error</p>
     }
+    else if (_notice is not null)
+    {
+        <p class="hp-signin-intro" role="status">@_notice</p>
+    }
 
     @if (_pendingKey is not null)
     {
         <form method="post" @formname="signin-2fa" @onsubmit="VerifyCodeAsync" class="hp-signin-form">
             <AntiforgeryToken />
             <input type="hidden" name="PendingKey" value="@_pendingKey" />
+            @if (_singleSignOnName is not null)
+            {
+                <p class="hp-signin-intro">You signed in with @_singleSignOnName. HomePort also needs the code from your authenticator app.</p>
+            }
             <label for="signin-code">Code from your authenticator app</label>
             <input id="signin-code" class="hp-signin-code" name="Code" inputmode="numeric" autocomplete="one-time-code" aria-describedby="signin-code-hint" required autofocus />
             <p id="signin-code-hint" class="hp-signin-hint">Lost your phone? Enter one of your recovery codes instead.</p>
@@ -92,16 +100,11 @@ else
         }
     }
 
-    @if (_pendingKey is null && (_resetLink is not null || _registerLink is not null))
+    @if (_pendingKey is null && _links.Count > 0)
     {
         <p class="hp-signin-links">
-            @foreach (var link in new[] { _resetLink, _registerLink })
+            @foreach (var link in _links)
             {
-                if (link is null)
-                {
-                    continue;
-                }
-
                 <a href="@link.Href" target="@(link.External ? LinkTarget : null)" rel="@(link.External ? LinkRel : null)">@link.Text</a>
             }
         </p>
@@ -178,6 +181,12 @@ else
     [SupplyParameterFromForm(FormName = "signin-2fa")]
     private string? Code { get; set; }
 
+    [SupplyParameterFromQuery(Name = OidcTwoStep.QueryFlag)]
+    private string? TwoStep { get; set; }
+
+    [SupplyParameterFromQuery(Name = "ended")]
+    private string? Ended { get; set; }
+
     private SigninSettings _settings = new();
     private IReadOnlyList<SignInButton> _buttons = [];
     private string _layout = SigninSettings.LayoutClassic;
@@ -186,11 +195,12 @@ else
     private bool _showLocal;
     private bool _remember;
     private string? _error;
+    private string? _notice;
     private string? _pendingKey;
+    private string? _singleSignOnName;
     private HomePort.Web.Gate.Proxy.GateRoute? _loop;
     private bool _firstRun;
-    private HomePort.Web.SelfService.SignInLink? _resetLink;
-    private HomePort.Web.SelfService.SignInLink? _registerLink;
+    private List<HomePort.Web.SelfService.SignInLink> _links = [];
 
     private CancellationToken Aborted => HttpContext.RequestAborted;
 
@@ -203,17 +213,32 @@ else
         ? $"{portal.Scheme}://{_loop!.Host}/"
         : "/";
 
-    // Back to the password form (a two-factor step only follows a password), keeping where to go afterwards.
-    private string StartOverUrl => _returnTo == "/"
-        ? $"{AuthSetup.SignInPath}?local=1"
-        : $"{AuthSetup.SignInPath}?local=1&{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(_returnTo)}";
+    // Back to the password form (or the plain sign-in page after single sign-on), keeping where to go afterwards.
+    private string StartOverUrl
+    {
+        get
+        {
+            var parameters = new Dictionary<string, string?>();
+            if (_singleSignOnName is null)
+            {
+                parameters["local"] = "1";
+            }
+
+            if (_returnTo != "/")
+            {
+                parameters[AuthSetup.ReturnUrlParameter] = _returnTo;
+            }
+
+            return Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(AuthSetup.SignInPath, parameters);
+        }
+    }
 
     protected override async Task OnInitializedAsync()
     {
         _settings = await PasswordSignIn.GetSettingsAsync(Aborted);
         _returnTo = await ReturnUrls.ResolveAsync(HttpContext, ReturnUrl, _settings, Aborted);
         _buttons = await Hooks.GetButtonsAsync(HttpContext, Aborted);
-        (_resetLink, _registerLink) = await HomePort.Web.SelfService.SelfServiceLinks.ForSignInAsync(HttpContext.RequestServices, _settings, Aborted);
+        _links = await HomePort.Web.SelfService.SelfServiceLinks.ForSignInAsync(HttpContext.RequestServices, _settings, Aborted);
         // The layout and auto-redirect come from the single sign-on settings: classic and no redirect unless a provider
         // is usable, and no redirect right after signing out (docs/spec/auth-and-sso.md §6.3).
         var (layout, autoRedirect) = await OidcSetup.GetSignInPageOptionsAsync(HttpContext, Aborted);
@@ -230,12 +255,32 @@ else
         _remember = HttpMethods.IsGet(HttpContext.Request.Method) ? _settings.RememberMeDefault : Remember == true;
         // Blazor only runs a form's handler if that form is on the page, so keep the code form while it's posted.
         _pendingKey = PendingKey;
+        // A single sign-on sent here for HomePort's own code: its challenge is named by a cookie, never the address.
+        if (_pendingKey is null && TwoStep == "1" && HttpMethods.IsGet(HttpContext.Request.Method) && OidcTwoStep.PendingKey(HttpContext) is { } waiting &&
+            Pending.Get(waiting) is { } waitingEntry && OidcTwoStep.IsSingleSignOn(waitingEntry))
+        {
+            _pendingKey = waiting;
+        }
+
+        if (_pendingKey is not null && Pending.Get(_pendingKey) is { } pendingEntry && OidcTwoStep.IsSingleSignOn(pendingEntry))
+        {
+            _singleSignOnName = await OidcTwoStep.ProviderNameAsync(HttpContext, pendingEntry, Aborted) ?? "single sign-on";
+            // Where that sign-in was going, so starting over goes there too.
+            _returnTo = await ReturnUrls.ResolveAsync(HttpContext, pendingEntry.ReturnUrl, _settings, Aborted);
+            _autoRedirect = null;
+        }
+
+        if (Ended == OidcRecheck.EndedNote && _pendingKey is null && _error is null)
+        {
+            _notice = OidcRecheck.EndedText;
+        }
 
         // Already signed in (for example sent here by a gate after signing in elsewhere): carry on. After a link from
         // another site, go through the landing page so the browser starts a fresh navigation from HomePort: a redirect
         // straight back would still be cross-site, and the gate would send it here again. Otherwise redirect, so any
-        // other loop stays a redirect chain the browser stops.
-        if (HttpMethods.IsGet(HttpContext.Request.Method) && CurrentUser.From(HttpContext).IsSignedIn)
+        // other loop stays a redirect chain the browser stops. Not while a single sign-on waits here for its code: that
+        // sign-in (perhaps as someone else) finishes first.
+        if (HttpMethods.IsGet(HttpContext.Request.Method) && CurrentUser.From(HttpContext).IsSignedIn && _singleSignOnName is null)
         {
             var crossSite = HttpContext.Request.Headers["Sec-Fetch-Site"].ToString() == "cross-site";
             _loop = LoopingApp(crossSite);
@@ -339,6 +384,17 @@ else
 
         switch (await PasswordSignIn.CheckTwoFactorAsync(HttpContext, _settings, user, Code, entry.SecurityStamp, Aborted))
         {
+            case SignInStatus.Success when OidcTwoStep.IsSingleSignOn(entry) && Pending.Take(PendingKey!) is { } parked:
+                if (await OidcTwoStep.CompleteAsync(HttpContext, user, parked, entry.SecurityStamp, Aborted))
+                {
+                    Navigation.NavigateTo(SignInContinue.AfterPost(entry.ReturnUrl));
+                    break;
+                }
+
+                _pendingKey = null;
+                _singleSignOnName = null;
+                _error = "That took too long. Please sign in again.";
+                break;
             case SignInStatus.Success when Pending.Take(PendingKey!, out var photo) is { } password:
                 DirectoryPhoto.Keep(HttpContext, photo);
                 var check = new PasswordCheck(SignInStatus.Success, user, entry.Method, entry.Created) { PasswordExpires = entry.PasswordExpires };

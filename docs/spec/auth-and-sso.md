@@ -441,7 +441,8 @@ where listed in settings.md.
 * Sources: LDAP `thumbnailPhoto`/`jpegPhoto` at LDAP login; Entra -> Graph `GET /v1.0/me/photos/240x240/$value`
   (needs `User.Read`); other IdPs -> download the `picture` claim; if the IdP gave nothing and
   `syncUserAvatarsFromDirectory` is on with an LDAP backend, the directory photo looked up by the user's
-  names.
+  names (the name their directory link holds; a link that is the account's own user name is looked up by that
+  whole name, since a link keeps only its first 200 characters).
 * Stored as JPEG/PNG/GIF/WebP (max 5 MiB, type sniffed) under
   `plugins/images/userAvatars/<sha256(organizrHash + "|" + userId)>.<ext>`, and `users.image` set to that
   relative path plus `?v=<first 8 hex of md5(bytes)>`.

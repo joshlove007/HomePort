@@ -111,6 +111,9 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
         var collisions = (await AuditAsync("user.attributes-collision")).Where(a => a.UserId == fay.Id).ToList();
         Assert.Equal(3, collisions.Count);
         Assert.All(collisions, a => Assert.Contains($"account {holder.Id}", a.Detail, StringComparison.Ordinal));
+        // The principal name and email keep their old values; the other address is only left out of the new list.
+        Assert.Equal(2, collisions.Count(a => a.Detail!.EndsWith("; kept the old value", StringComparison.Ordinal)));
+        Assert.Single(collisions, a => a.Detail!.Contains("the other email address from", StringComparison.Ordinal) && a.Detail.EndsWith("; left that address out", StringComparison.Ordinal));
         Assert.Contains(fixture.Factory.Logs.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("already belongs to account", StringComparison.Ordinal));
         // Typing the principal name still finds its holder, never Fay.
         Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("held@corp.example"));
@@ -207,9 +210,10 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
         Assert.Equal(HttpStatusCode.OK, await SignInAsync("lou"));
         AddPerson("lou", "Louise", "lou@corp.example", "lou@corp.example");
 
-        var updated = await fixture.Factory.Services.GetRequiredService<DirectoryAttributeRefresh>().RefreshAsync(Cancel);
+        var result = await fixture.Factory.Services.GetRequiredService<DirectoryAttributeRefresh>().RefreshAsync(Cancel);
 
-        Assert.True(updated >= 1);
+        Assert.True(result.Updated >= 1);
+        Assert.False(result.Stopped);
         Assert.Equal("Louise", (await UserAsync("lou")).DisplayName);
         Assert.Contains(fixture.Ldap.Binds, b => b.Name == "svc-lookup@corp.test" && b.Lookup?.LoginName == "lou" && b.Lookup.IncludePhoto == false);
     }

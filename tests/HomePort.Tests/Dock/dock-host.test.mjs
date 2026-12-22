@@ -1,0 +1,509 @@
+// The Dock host script (src/HomePort.Web/wwwroot/js/dock-host.js) against messages a docked app could send, in a small
+// stand-in for the portal page. Run by DockHostScriptTests with `node --test`; DOCK_HOST_JS names the script.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const source = readFileSync(process.env.DOCK_HOST_JS, 'utf8');
+const APP = 'https://ship.example.test';
+
+// A frame element and the window inside it, which records what the host posts to it.
+class FakeFrame {
+  constructor(pane) {
+    this.pane = pane;
+    this.dataset = { loaded: 'true' };
+    this.attributes = { src: APP + '/' };
+    this.contentWindow = { sent: [], postMessage(message, targetOrigin) { this.sent.push({ message, targetOrigin }); } };
+  }
+
+  getAttribute(name) {
+    return this.attributes[name] ?? null;
+  }
+
+  set src(value) {
+    this.attributes.src = value;
+  }
+
+  closest() {
+    return this.pane;
+  }
+}
+
+class FakePane {
+  constructor(tab, origin, grants, search = '{"max":5,"timeout":500,"min":2}') {
+    this.dataset = { tab, dockOrigin: origin, dockGrants: grants, dockSearch: search };
+    this.hidden = false;
+    this.frame = new FakeFrame(this);
+  }
+
+  querySelector(selector) {
+    return selector === 'iframe.hp-frame' ? this.frame : null;
+  }
+}
+
+/** A portal page with the given panes, dock-host.js loaded into it. */
+const page = (...panes) => {
+  const window = new EventTarget();
+  const document = new EventTarget();
+  const events = [];
+  document.addEventListener('hp:dock', event => events.push(event.detail));
+  document.querySelectorAll = selector => (selector === '.hp-pane[data-dock-origin]' ? panes : []);
+  document.querySelector = selector => (selector === '.hp-portal' ? { dataset: { theme: 'dark' } } : null);
+  document.documentElement = { dataset: {} };
+  document.activeElement = null;
+  window.matchMedia = () => ({ matches: false });
+  // Timers run only when a test says so.
+  const timers = [];
+  const fakeSetTimeout = callback => timers.push(callback);
+  const fakeClearTimeout = id => {
+    timers[id - 1] = null;
+  };
+  const context = vm.createContext({
+    window, document, CustomEvent, Event, EventTarget, TextEncoder, URL, performance, crypto,
+    setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, HTMLIFrameElement: FakeFrame,
+  });
+  context.window.HomePortDock = undefined;
+  vm.runInContext(source, context);
+  const dock = window.HomePortDock;
+
+  // A message as the browser delivers it: from a window, with the sender's origin.
+  const receive = (data, { origin = APP, source = panes[0].frame.contentWindow } = {}) => {
+    const event = new Event('message');
+    Object.defineProperties(event, { data: { value: data }, origin: { value: origin }, source: { value: source } });
+    window.dispatchEvent(event);
+  };
+  const load = pane => {
+    const event = new Event('load');
+    Object.defineProperty(event, 'target', { value: pane.frame });
+    document.dispatchEvent(event);
+  };
+  const runTimers = () => timers.splice(0).forEach(callback => callback?.());
+  return { window, document, events, dock, receive, load, runTimers, of: kind => events.filter(e => e.kind === kind) };
+};
+
+const hello = (extra = {}) => ({
+  dock: 1,
+  type: 'dock:hello',
+  supportedVersions: [1],
+  app: { id: 'test.fake.ship', name: 'Fake SHIP' },
+  capabilities: ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts'],
+  ...extra,
+});
+const sent = pane => pane.frame.contentWindow.sent;
+// Values made inside the script's own realm compare by their JSON.
+const same = (actual, expected) => assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected);
+const ALL = 'theme navigate sections badge search shortcuts';
+
+test('a valid hello gets a welcome with the intersection of grants, posted to the exact origin', () => {
+  const pane = new FakePane('SHIP', APP, 'theme sections badge');
+  const host = page(pane);
+
+  host.receive(hello({ capabilities: ['theme', 'navigate', 'sections', 'telepathy'] }));
+
+  const [welcome] = sent(pane);
+  assert.equal(welcome.targetOrigin, APP);
+  assert.equal(welcome.message.type, 'dock:welcome');
+  assert.equal(welcome.message.version, 1);
+  same(welcome.message.granted, ['theme', 'sections']);
+  same(welcome.message.theme, { mode: 'dark' });
+  same(welcome.message.host, { name: 'HomePort' });
+  assert.equal(host.of('ready').length, 1);
+});
+
+test('no theme in the welcome when the app opted out of it', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+
+  host.receive(hello({ capabilities: ['navigate'] }));
+
+  assert.equal(sent(pane)[0].message.theme, undefined);
+});
+
+test('only the docked frame on the docked origin is heard', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const other = new FakePane('Other', 'https://other.example.test', ALL);
+  const host = page(pane, other);
+  const nested = { postMessage() {} };
+
+  host.receive(hello(), { origin: 'https://evil.example.test' });
+  host.receive(hello(), { origin: 'null' });
+  host.receive(hello(), { source: nested });
+  host.receive(hello(), { source: other.frame.contentWindow });
+
+  assert.equal(sent(pane).length, 0);
+  assert.equal(sent(other).length, 0);
+  assert.equal(host.events.length, 0);
+});
+
+test('envelopes that break the rules are dropped', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+
+  host.receive({ ...hello(), dock: '1' });
+  host.receive({ ...hello(), dock: 2 });
+  host.receive({ ...hello(), type: 'hello' });
+  host.receive(hello({ supportedVersions: [2, 3] }));
+  host.receive(hello({ app: { id: 'Not A Token', name: 'x' } }));
+  host.receive(hello({ capabilities: 'theme' }));
+  host.receive([hello()]);
+  host.receive(hello({ padding: 'x'.repeat(17 * 1024) }));
+
+  assert.equal(sent(pane).length, 0);
+});
+
+test('nothing but hello counts before the handshake, and ungranted types never count', () => {
+  const pane = new FakePane('SHIP', APP, 'theme navigate');
+  const host = page(pane);
+
+  host.receive({ dock: 1, type: 'dock:location', path: '/me' });
+  host.receive(hello());
+  host.receive({ dock: 1, type: 'dock:badge', badge: { tone: 'info', label: 'Hi' } });
+  host.receive({ dock: 1, type: 'dock:location', path: '/me', title: 'Me' });
+
+  assert.equal(host.of('badge').length, 0);
+  same(host.of('location').map(e => e.path), ['/me']);
+});
+
+test('paths that could leave the app are dropped with their item', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+
+  host.receive({ dock: 1, type: 'dock:location', path: '//evil.example/x' });
+  host.receive({ dock: 1, type: 'dock:location', path: '/\t/evil.example' });
+  host.receive({ dock: 1, type: 'dock:location', path: '/a/..//evil.example/x' });
+  host.receive({
+    dock: 1,
+    type: 'dock:sections',
+    items: [
+      { id: 'me', label: 'My \u202eprofile', path: '/me#top' },
+      { id: 'out', label: 'Out', path: 'https://evil.example/' },
+      { id: 'blank', label: '\u200b', path: '/blank' },
+    ],
+    current: 'me',
+  });
+
+  assert.equal(host.of('location').length, 0);
+  same(host.of('sections')[0].items, [{ id: 'me', label: 'My profile', path: '/me' }]);
+  assert.equal(host.of('sections')[0].current, 'me');
+});
+
+test('a field of the wrong type drops the whole message', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+
+  host.receive({ dock: 1, type: 'dock:location', path: '/me', title: 42 });
+  host.receive({ dock: 1, type: 'dock:sections', items: [{ id: 'a', label: 'A', path: '/a' }], current: 7 });
+  host.receive({ dock: 1, type: 'dock:sections', items: [{ id: 'a', label: 'A', path: '/a' }, { id: 'b', label: 42, path: '/b' }], current: null });
+  host.receive({ dock: 1, type: 'dock:sections', items: Array.from({ length: 9 }, (_, i) => ({ id: `s${i}`, label: 'S', path: '/s' })), current: null });
+  host.receive({ dock: 1, type: 'dock:badge', badge: { tone: 'loud', label: 'Hi' } });
+  host.receive({ dock: 1, type: 'dock:badge', badge: { count: 1000, tone: 'info', label: 'Hi' } });
+
+  assert.equal(host.events.filter(e => ['location', 'sections', 'badge'].includes(e.kind)).length, 0);
+});
+
+test('badges are text only, at most one a second', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+
+  host.receive({ dock: 1, type: 'dock:badge', badge: { count: 3, tone: 'warning', label: '  Recovery \u200bnot   set up ', reason: 'recovery-missing' } });
+  host.receive({ dock: 1, type: 'dock:badge', badge: null });
+
+  same(host.of('badge').map(e => e.badge), [{ count: 3, tone: 'warning', label: 'Recovery not set up', reason: 'recovery-missing' }]);
+});
+
+test('the shortcut opens the palette only while the app has focus', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+
+  host.receive({ dock: 1, type: 'dock:shortcut', name: 'search' });
+  host.document.activeElement = pane.frame;
+  host.receive({ dock: 1, type: 'dock:shortcut', name: 'search' });
+  host.receive({ dock: 1, type: 'dock:shortcut', name: 'other' });
+
+  assert.equal(host.of('shortcut').length, 1);
+});
+
+test('navigation goes through dock:navigate when granted and is checked first', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+
+  assert.equal(host.dock.navigate(pane, '/people?q=ann'), true);
+  assert.equal(host.dock.navigate(pane, '//evil.example'), false);
+
+  same(sent(pane).slice(1).map(s => s.message), [{ dock: 1, type: 'dock:navigate', path: '/people?q=ann' }]);
+});
+
+test('without navigate the page is loaded instead', () => {
+  const pane = new FakePane('SHIP', APP, 'theme');
+  const host = page(pane);
+
+  assert.equal(host.dock.navigate(pane, '/me'), true);
+
+  assert.equal(pane.frame.getAttribute('src'), APP + '/me');
+  assert.equal(sent(pane).length, 0);
+});
+
+test('a theme change reaches only apps granted theme', () => {
+  const themed = new FakePane('SHIP', APP, ALL);
+  const plain = new FakePane('Plain', 'https://plain.example.test', 'navigate');
+  const host = page(themed, plain);
+  host.receive(hello());
+  host.receive(hello(), { origin: 'https://plain.example.test', source: plain.frame.contentWindow });
+
+  host.document.dispatchEvent(new CustomEvent('hp:themechange', { detail: { dark: true } }));
+
+  same(sent(themed).at(-1).message, { dock: 1, type: 'dock:theme', mode: 'dark' });
+  assert.equal(sent(plain).filter(s => s.message.type === 'dock:theme').length, 0);
+});
+
+test('search goes once to each app granted it, and only its latest answer counts', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const twin = new FakePane('SHIP admin', APP, ALL);
+  const quiet = new FakePane('Quiet', 'https://quiet.example.test', 'theme');
+  const host = page(pane, twin, quiet);
+  host.receive(hello());
+  host.receive(hello(), { source: twin.frame.contentWindow });
+
+  assert.equal(host.dock.search('a').length, 0);
+  host.dock.search('ann');
+
+  const request = sent(pane).at(-1).message;
+  assert.equal(request.type, 'dock:search');
+  assert.equal(request.query, 'ann');
+  assert.match(request.requestId, /^[A-Za-z0-9_-]{1,32}$/);
+  assert.equal(sent(twin).filter(s => s.message.type === 'dock:search').length, 0);
+  assert.equal(sent(quiet).length, 0);
+
+  host.receive({ dock: 1, type: 'dock:results', requestId: 'stale', items: [] });
+  host.receive({
+    dock: 1,
+    type: 'dock:results',
+    requestId: request.requestId,
+    items: [
+      { kind: 'person', label: 'Ann Lee', detail: 'Staff', path: '/people/ann' },
+      { kind: 'action', label: 'Reset password', path: '/reset' },
+    ],
+  });
+  host.receive({ dock: 1, type: 'dock:results', requestId: request.requestId, items: [] });
+
+  const results = host.of('results');
+  assert.equal(results.length, 1);
+  same(results[0].items, [{ kind: 'person', label: 'Ann Lee', detail: 'Staff', path: '/people/ann' }]);
+});
+
+test('more results than the manifest allows drop the answer', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+  host.dock.search('ann');
+  const { requestId } = sent(pane).at(-1).message;
+
+  host.receive({ dock: 1, type: 'dock:results', requestId, items: Array.from({ length: 6 }, () => ({ kind: 'page', label: 'P', path: '/p' })) });
+
+  assert.equal(host.of('results').length, 0);
+});
+
+test('every hello gets a welcome and resets the tab, since it may be a new document', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+  host.receive(hello());
+
+  host.load(pane);
+  host.receive(hello());
+
+  assert.equal(sent(pane).filter(s => s.message.type === 'dock:welcome').length, 3);
+  assert.equal(host.of('reset').length, 3);
+});
+
+test('a hello before or after its own load proves the document', () => {
+  for (const order of [['hello', 'load'], ['load', 'hello']]) {
+    const pane = new FakePane('SHIP', APP, ALL);
+    const host = page(pane);
+    order.forEach(step => (step === 'hello' ? host.receive(hello()) : host.load(pane)));
+
+    host.runTimers();
+
+    assert.equal(host.of('nohello').length, 0, order.join(' then '));
+  }
+});
+
+test('a later document that never says hello gets the hint, loses the handshake and is reset', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+  host.load(pane);
+  host.runTimers();
+  const resets = host.of('reset').length;
+
+  host.load(pane);
+  host.runTimers();
+  host.receive({ dock: 1, type: 'dock:location', path: '/elsewhere' });
+
+  assert.equal(host.of('nohello').length, 1);
+  assert.equal(host.of('reset').length, resets + 1);
+  assert.equal(host.of('location').length, 0);
+});
+
+test('a hello between two loads proves the second page, whichever page sent it', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.load(pane);
+  host.load(pane);
+  host.receive(hello());
+  host.load(pane);
+  host.runTimers();
+  host.receive({ dock: 1, type: 'dock:location', path: '/me' });
+
+  assert.equal(host.of('nohello').length, 0);
+  assert.equal(host.of('location').length, 1);
+});
+
+test('a late hello and the next document\'s early hello are told apart', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.load(pane);
+  host.receive(hello());
+  host.receive(hello());
+
+  host.load(pane);
+  host.runTimers();
+
+  assert.equal(host.of('nohello').length, 0);
+});
+
+test('at most five hellos a document', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+
+  for (let i = 0; i < 7; i++) {
+    host.receive(hello());
+  }
+
+  assert.equal(sent(pane).length, 5);
+});
+
+test('after a document without a hello, the next one\'s early hello still proves it', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.load(pane);
+  host.runTimers();
+
+  host.receive(hello());
+  host.load(pane);
+  host.runTimers();
+  host.receive({ dock: 1, type: 'dock:sections', items: [{ id: 'me', label: 'Me', path: '/me' }], current: 'me' });
+
+  assert.equal(host.of('nohello').length, 1);
+  assert.equal(host.of('sections').length, 1);
+});
+
+test('a query typed and taken back while its answer is coming isn\'t asked twice', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+
+  host.dock.search('ab');
+  host.dock.search('abc');
+  host.dock.search('ab');
+  const requests = sent(pane).filter(s => s.message.type === 'dock:search');
+  host.receive({ dock: 1, type: 'dock:results', requestId: requests[0].message.requestId, items: [] });
+
+  assert.equal(requests.length, 1);
+  assert.equal(sent(pane).filter(s => s.message.type === 'dock:search').length, 1);
+});
+
+test('a query cut back below the minimum or dropped never goes out later', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+
+  host.dock.search('ab');
+  host.dock.search('abc');
+  host.dock.search('a');
+  host.receive({ dock: 1, type: 'dock:results', requestId: sent(pane).at(-1).message.requestId, items: [] });
+  host.dock.search('xy');
+  host.dock.search('xyz');
+  host.dock.dropQueued();
+  host.receive({ dock: 1, type: 'dock:results', requestId: sent(pane).at(-1).message.requestId, items: [] });
+
+  same(sent(pane).filter(s => s.message.type === 'dock:search').map(s => s.message.query), ['ab', 'xy']);
+});
+
+test('a new page\'s badge isn\'t lost to the last page\'s rate', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  const badge = { dock: 1, type: 'dock:badge', badge: { tone: 'info', label: 'Recovery not set up' } };
+  host.receive(hello());
+  host.receive(badge);
+
+  host.receive(hello());
+  host.receive(badge);
+
+  assert.equal(host.of('badge').length, 2);
+});
+
+test('the last sections and badge are kept for scripts that start later, until a reset', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+  host.receive({ dock: 1, type: 'dock:sections', items: [{ id: 'me', label: 'Me', path: '/me' }], current: 'me' });
+  host.receive({ dock: 1, type: 'dock:badge', badge: { count: 1, tone: 'danger', label: 'Expired' } });
+
+  same(host.dock.state(pane).sections, { items: [{ id: 'me', label: 'Me', path: '/me' }], current: 'me' });
+  same(host.dock.state(pane).badge, { count: 1, tone: 'danger', label: 'Expired' });
+
+  host.receive(hello());
+  assert.equal(host.dock.state(pane).sections, null);
+  assert.equal(host.dock.state(pane).badge, null);
+});
+
+test('a result of the wrong type drops the answer but not the question', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+  host.dock.search('ann');
+  const { requestId } = sent(pane).at(-1).message;
+
+  host.receive({ dock: 1, type: 'dock:results', requestId, items: [{ kind: 'person', label: 'Ann', detail: 42, path: '/ann' }] });
+  host.receive({ dock: 1, type: 'dock:results', requestId, items: [{ kind: 'person', label: 'Ann', path: '/ann' }] });
+
+  const results = host.of('results');
+  assert.equal(results.length, 1);
+  same(results[0].items, [{ kind: 'person', label: 'Ann', detail: null, path: '/ann' }]);
+});
+
+test('a hello with no version in common proves nothing', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.load(pane);
+  host.receive(hello({ supportedVersions: [2] }));
+
+  host.load(pane);
+  host.runTimers();
+
+  assert.equal(host.of('nohello').length, 1);
+  assert.equal(sent(pane).length, 0);
+});
+
+test('a search asked of the last page never goes to the next one', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+  host.dock.search('ab');
+  const { requestId } = sent(pane).at(-1).message;
+  host.dock.search('abc');
+
+  host.receive(hello({ capabilities: ['theme'] }));
+  host.runTimers();
+  host.receive({ dock: 1, type: 'dock:results', requestId, items: [] });
+
+  assert.equal(sent(pane).filter(s => s.message.type === 'dock:search').length, 1);
+  assert.equal(host.of('results').length, 0);
+});

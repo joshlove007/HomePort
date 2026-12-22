@@ -84,6 +84,7 @@ app.UseGate();
 app.UseForwardAuth();
 app.UseHomePortAdminApi();
 app.UseAuthentication();
+app.UseOidcRecheck();
 app.UseHomePortSso();
 app.UsePlexSso();
 app.UseHomePortAdminApiLimits();

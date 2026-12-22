@@ -190,8 +190,9 @@ off by default. The user guide is the wiki page
   own registration and credential. With its default matching, SHIP only accepts accounts synced from AD
   (`onprem_sid`).
 - **Links, not trust.** SHIP is shown as a HomePort tab (new window recommended, so people see SHIP's address before
-  typing a password). HomePort's "Forgot password?" and "Create account" links (`loginResetUrl`, `loginRegisterUrl`)
-  can point at SHIP's `/forgot` and `/register`. A generic "Password portal" setting with a SHIP preset and a SHIP
+  typing a password). HomePort's "Forgot password?", "Forgot username?" and "Create account" links (`loginResetUrl`,
+  `loginForgotUsernameUrl`, `loginRegisterUrl`) can point at SHIP's `/forgot`, `/forgot-username` and `/register`. A
+  generic "Password portal" setting with a SHIP preset and a SHIP
   status widget (reading SHIP's `/metrics`) are next.
 - **Never:** SHIP behind HomePort's gate or with the HomePort button, shared keys, cookies or app registrations, or
   SHIP's broker port through any proxy.

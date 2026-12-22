@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -16,6 +17,23 @@ internal sealed record OidcDiscovery(
     [property: JsonPropertyName("jwks_uri")] string? JwksUri,
     [property: JsonPropertyName("end_session_endpoint")] string? EndSessionEndpoint)
 {
+    /// <summary>The <c>acr</c> values the provider says it can be asked for; null when it doesn't say.</summary>
+    [JsonPropertyName("acr_values_supported")]
+    public IReadOnlyList<string>? AcrValuesSupported { get; init; }
+
+    /// <summary>The <c>prompt</c> values the provider accepts (OpenID Connect Prompt Create 1.0); null when it doesn't say.</summary>
+    [JsonPropertyName("prompt_values_supported")]
+    public IReadOnlyList<string>? PromptValuesSupported { get; init; }
+
+    /// <summary>Whether <c>prompt=<paramref name="value"/></c> may be sent: the provider lists it, or lists nothing.</summary>
+    public bool SupportsPrompt(string value) => PromptValuesSupported is null || PromptValuesSupported.Contains(value, StringComparer.Ordinal);
+
+    [JsonPropertyName("backchannel_logout_supported")]
+    public bool? BackChannelLogoutSupported { get; init; }
+
+    [JsonPropertyName("frontchannel_logout_supported")]
+    public bool? FrontChannelLogoutSupported { get; init; }
+
     /// <summary>The first field sign-in needs that the document lacks, or null when it has them all.</summary>
     public string? MissingField() =>
         string.IsNullOrWhiteSpace(AuthorizationEndpoint) ? "authorization_endpoint"
@@ -48,6 +66,11 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
 
     private static readonly TimeSpan CacheFor = TimeSpan.FromHours(1);
+    private static readonly TimeSpan MinRefreshInterval = TimeSpan.FromMinutes(1);
+
+    // After a failed read the same address isn't asked again for this long: anyone can post to the logout endpoint, and
+    // a provider that's down mustn't get a request from HomePort for each one.
+    private static readonly TimeSpan RetryAfterFailure = TimeSpan.FromSeconds(15);
     private const string GraphBase = "https://graph.microsoft.com/";
     private const int MaxGraphPages = 10;
 
@@ -78,7 +101,7 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
             return cached;
         }
 
-        var discovery = await http.GetFromJsonAsync<OidcDiscovery>(url, cancellationToken)
+        var discovery = await FetchAsync(url, fresh, () => http.GetFromJsonAsync<OidcDiscovery>(url, cancellationToken), cancellationToken)
             ?? throw new JsonException("The discovery document is empty.");
         if (discovery.InsecureField() is { } insecure)
         {
@@ -100,17 +123,86 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
 
     public async Task<IList<SecurityKey>> GetSigningKeysAsync(string jwksUri, bool fresh, CancellationToken cancellationToken)
     {
-        var key = ("oidc-jwks", jwksUri);
-        if (!fresh && cache.TryGetValue(key, out IList<SecurityKey>? cached) && cached is not null)
+        // Reading the keys again (a token names a key HomePort hasn't seen) happens at most once a minute per key list
+        // after a read that worked, and FetchAsync's backoff spaces out reads that fail: anyone can post a token to the
+        // logout endpoint, and the provider mustn't see HomePort hammering it.
+        if (fresh && cache.TryGetValue(("oidc-jwks-refreshed", jwksUri), out _))
+        {
+            fresh = false;
+        }
+
+        if (!fresh && cache.TryGetValue(("oidc-jwks", jwksUri), out IList<SecurityKey>? cached) && cached is not null)
         {
             return cached;
         }
 
         RequireSecure(jwksUri, "jwks_uri");
-        var json = await http.GetStringAsync(jwksUri, cancellationToken);
-        var keys = new JsonWebKeySet(json).GetSigningKeys();
-        cache.Set(key, keys, CacheFor);
-        return keys;
+        // One read at a time per key list, shared by everyone who needs it meanwhile and never cancelled by one of them
+        // giving up (HttpClient's timeout still bounds it). Lazy, so the read only starts once the cache holds it.
+        var reading = cache.GetOrCreate(("oidc-jwks-reading", jwksUri), entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = Timeout + TimeSpan.FromSeconds(5);
+            Lazy<Task<IList<SecurityKey>>> lazy = null!;
+            lazy = new(() => ReadKeysAsync(jwksUri, fresh, lazy));
+            return lazy;
+        })!;
+        return await reading.Value.WaitAsync(cancellationToken);
+    }
+
+    private async Task<IList<SecurityKey>> ReadKeysAsync(string jwksUri, bool fresh, Lazy<Task<IList<SecurityKey>>> self)
+    {
+        try
+        {
+            var keys = await FetchAsync(
+                jwksUri, false, async () => new JsonWebKeySet(await http.GetStringAsync(jwksUri, CancellationToken.None)).GetSigningKeys(), CancellationToken.None);
+            cache.Set(("oidc-jwks", jwksUri), keys, CacheFor);
+            if (fresh)
+            {
+                cache.Set(("oidc-jwks-refreshed", jwksUri), true, MinRefreshInterval);
+            }
+
+            return keys;
+        }
+        finally
+        {
+            // Only this read's entry: two callers that both missed the cache each store and run their own.
+            if (cache.TryGetValue(("oidc-jwks-reading", jwksUri), out Lazy<Task<IList<SecurityKey>>>? current) && ReferenceEquals(current, self))
+            {
+                cache.Remove(("oidc-jwks-reading", jwksUri));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="fetch"/> for <paramref name="url"/> unless a read of it failed within <see cref="RetryAfterFailure"/>
+    /// (then throws <see cref="HttpRequestException"/> at once), and remembers a failure. <paramref name="always"/> (an
+    /// admin's explicit test) skips the wait.
+    /// </summary>
+    private async Task<T> FetchAsync<T>(string url, bool always, Func<Task<T>> fetch, CancellationToken cancellationToken)
+    {
+        var failed = ("oidc-fetch-failed", url);
+        if (!always && cache.TryGetValue(failed, out _))
+        {
+            throw new HttpRequestException($"Reading {url} failed moments ago; HomePort tries again shortly.");
+        }
+
+        try
+        {
+            return await fetch();
+        }
+        // ArgumentException: a key list that isn't one (a maintenance page answered with 200).
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or ArgumentException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            cache.Set(failed, true, RetryAfterFailure);
+            throw;
+        }
+    }
+
+    /// <summary>The keys the provider publishes right now, read fresh (for the admin page; sign-in keeps using its cache until it needs another key).</summary>
+    public async Task<IReadOnlyList<OidcPublishedKey>> GetPublishedKeysAsync(string jwksUri, CancellationToken cancellationToken)
+    {
+        RequireSecure(jwksUri, "jwks_uri");
+        return OidcKeyPins.Describe(await http.GetStringAsync(jwksUri, cancellationToken));
     }
 
     /// <summary>Redeems the authorization code. Failures become a readable <see cref="OidcSignInException"/>.</summary>
@@ -126,7 +218,7 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             LogUnreachable(logger, exception, "token endpoint");
-            throw new OidcSignInException("Failed to exchange authorization code. The identity provider couldn't be reached.");
+            throw new OidcProviderUnreachableException("Failed to exchange authorization code. The identity provider couldn't be reached.");
         }
 
         using (response)
@@ -135,11 +227,13 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
             if (!response.IsSuccessStatusCode || body is not { ValueKind: JsonValueKind.Object } json)
             {
                 var error = body is { ValueKind: JsonValueKind.Object } e ? e : default;
-                throw new OidcSignInException(OidcErrors.ForTokenError(
-                    StringOf(error, "error"),
-                    StringOf(error, "error_description"),
-                    CodesOf(error),
-                    usesCertificate));
+                var code = StringOf(error, "error");
+                var message = OidcErrors.ForTokenError(code, StringOf(error, "error_description"), CodesOf(error), usesCertificate);
+                // The provider having trouble is worth trying again later (a re-check keeps the session meanwhile); an answer
+                // that isn't JSON at all is a maintenance or proxy page, not the provider's verdict.
+                var trouble = (int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests ||
+                              code is "server_error" or "temporarily_unavailable" || body is not { ValueKind: JsonValueKind.Object };
+                throw trouble ? new OidcProviderUnreachableException(message) : new OidcSignInException(message);
             }
 
             var idToken = StringOf(json, "id_token");

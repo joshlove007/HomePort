@@ -24,7 +24,10 @@ internal sealed class FakeIdp : HttpMessageHandler
     public const string AccessToken = "synthetic-access-token";
     private const string KeyId = "test-key";
 
+    private const string SecondKeyId = "test-key-2";
+
     private readonly RSA _key = RSA.Create(2048);
+    private readonly RSA _secondKey = RSA.Create(2048);
     private readonly Dictionary<string, (string Challenge, string Nonce, string RedirectUri)> _codes = [];
 
     /// <summary>Claims of the person who signs in next (iss, aud, exp, iat and nonce are added).</summary>
@@ -47,6 +50,12 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>Every Graph request, with its <c>ConsistencyLevel</c> header.</summary>
     public List<(Uri Url, string? ConsistencyLevel)> GraphRequests { get; } = [];
 
+    /// <summary>Graph's answer to <c>/me</c> (the signed-in person's profile, for <c>otherMails</c>); null answers 404.</summary>
+    public object? GraphProfile { get; set; }
+
+    /// <summary>The status <c>/me</c> answers with, for example 503 while Graph is down.</summary>
+    public HttpStatusCode GraphProfileStatus { get; set; } = HttpStatusCode.OK;
+
     /// <summary>A string, or an array for a token issued to several audiences.</summary>
     public object Audience { get; set; } = ClientId;
 
@@ -61,6 +70,18 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>Sign the next ID token with a key the JWKS doesn't publish.</summary>
     public bool SignWithWrongKey { get; set; }
 
+    /// <summary>Also publish a second signing key (a rotation announced ahead).</summary>
+    public bool PublishSecondKey { get; set; }
+
+    /// <summary>Sign ID tokens with the second key (published or not).</summary>
+    public bool SignWithSecondKey { get; set; }
+
+    /// <summary>More members of the discovery document, for example <c>end_session_endpoint</c>.</summary>
+    public Dictionary<string, object> Discovery { get; } = [];
+
+    /// <summary>Every authorization request the person approved, in order.</summary>
+    public List<Uri> Authorizations { get; } = [];
+
     /// <summary>An error the token endpoint answers with instead of tokens.</summary>
     public (HttpStatusCode Status, string Json)? TokenError { get; set; }
 
@@ -69,6 +90,17 @@ internal sealed class FakeIdp : HttpMessageHandler
 
     /// <summary>The client is registered as public: PKCE alone, and a client secret or assertion is refused.</summary>
     public bool PublicClient { get; set; }
+
+    /// <summary>The key list answers 503 (the provider is down).</summary>
+    public bool JwksDown { get; set; }
+
+    /// <summary>The key list answers 200 with a maintenance page instead of keys.</summary>
+    public bool JwksHtml { get; set; }
+
+    public int JwksRequests { get; private set; }
+
+    /// <summary>Runs as the token endpoint is called, before it answers.</summary>
+    public Func<Task>? BeforeToken { get; set; }
 
     public Dictionary<string, string> LastTokenForm { get; private set; } = [];
 
@@ -88,6 +120,7 @@ internal sealed class FakeIdp : HttpMessageHandler
         Assert.Equal("code", query["response_type"].ToString());
         Assert.Equal(ClientId, query["client_id"].ToString());
         Assert.Equal("S256", query["code_challenge_method"].ToString());
+        Authorizations.Add(authorizeUrl);
         var code = Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
         _codes[code] = (query["code_challenge"].ToString(), query["nonce"].ToString(), query["redirect_uri"].ToString());
         return code;
@@ -103,10 +136,15 @@ internal sealed class FakeIdp : HttpMessageHandler
             return GraphPage(request);
         }
 
+        if (url.AbsolutePath == "/token" && BeforeToken is not null)
+        {
+            await BeforeToken();
+        }
+
         return url.AbsolutePath switch
         {
             // Any path ending like this, so providers whose issuer has a path (Entra's tenant, Authentik's application) work too.
-            var path when path.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal) => Json(new Dictionary<string, string>
+            var path when path.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal) => Json(new Dictionary<string, object>(Discovery)
             {
                 ["issuer"] = TokenIssuer,
                 ["authorization_endpoint"] = Issuer + "/authorize",
@@ -114,17 +152,31 @@ internal sealed class FakeIdp : HttpMessageHandler
                 ["userinfo_endpoint"] = Issuer + "/userinfo",
                 ["jwks_uri"] = Issuer + "/jwks",
             }),
-            "/jwks" => Json(new { keys = new[] { PublicJwk() } }),
+            "/jwks" => Jwks(),
             "/token" => Token(await request.Content!.ReadAsStringAsync(cancellationToken)),
             "/userinfo" when UserInfo is not null => Json(UserInfo),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };
     }
 
+    private HttpResponseMessage Jwks()
+    {
+        JwksRequests++;
+        return JwksDown ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            : JwksHtml ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>Down for maintenance</html>") }
+            : Json(new { keys = PublishSecondKey ? new[] { PublicJwk(_key, KeyId), PublicJwk(_secondKey, SecondKeyId) } : new[] { PublicJwk(_key, KeyId) } });
+    }
+
     private HttpResponseMessage GraphPage(HttpRequestMessage request)
     {
         var url = request.RequestUri!;
         GraphRequests.Add((url, request.Headers.TryGetValues("ConsistencyLevel", out var level) ? level.Single() : null));
+        if (url.AbsolutePath == "/v1.0/me")
+        {
+            return GraphProfileStatus != HttpStatusCode.OK ? new HttpResponseMessage(GraphProfileStatus)
+                : GraphProfile is { } profile ? Json(profile)
+                : new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
         var page = int.Parse(QueryHelpers.ParseQuery(url.Query).GetValueOrDefault("$skiptoken", "0").ToString(), System.Globalization.CultureInfo.InvariantCulture);
         if (page == GraphFailingPage)
         {
@@ -208,22 +260,69 @@ internal sealed class FakeIdp : HttpMessageHandler
             ["exp"] = now + 300,
             ["nonce"] = nonce,
         };
-        var header = new { alg = "RS256", typ = "JWT", kid = KeyId };
+        return Sign(payload, "JWT", SignWithWrongKey ? null : SignWithSecondKey ? _secondKey : _key, SignWithSecondKey ? SecondKeyId : KeyId);
+    }
+
+    /// <summary>
+    /// A back-channel logout token from this provider: iss, aud, iat, jti and the logout event, then
+    /// <paramref name="claims"/> (a null value removes a member). Signed with the provider's key unless <paramref name="wrongKey"/>.
+    /// </summary>
+    public string LogoutToken(Dictionary<string, object?> claims, bool wrongKey = false)
+    {
+        var payload = new Dictionary<string, object>
+        {
+            ["iss"] = TokenIssuer,
+            ["aud"] = ClientId,
+            ["iat"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            ["jti"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)),
+            ["events"] = new Dictionary<string, object> { ["http://schemas.openid.net/event/backchannel-logout"] = new Dictionary<string, object>() },
+        };
+        foreach (var (name, value) in claims)
+        {
+            if (value is null)
+            {
+                payload.Remove(name);
+            }
+            else
+            {
+                payload[name] = value;
+            }
+        }
+
+        return Sign(payload, "logout+jwt", wrongKey ? null : _key, KeyId);
+    }
+
+    /// <summary>The RFC 7638 SHA-256 thumbprint of the first (or second) signing key, worked out here from its numbers.</summary>
+    public string Thumbprint(bool second = false)
+    {
+        var parameters = (second ? _secondKey : _key).ExportParameters(false);
+        var canonical = $$"""{"e":"{{Base64Url.EncodeToString(parameters.Exponent)}}","kty":"RSA","n":"{{Base64Url.EncodeToString(parameters.Modulus)}}"}""";
+        return Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+    }
+
+    // A null key signs with a throwaway one the JWKS doesn't publish.
+    private static string Sign(Dictionary<string, object> payload, string type, RSA? key, string keyId)
+    {
+        var header = new { alg = "RS256", typ = type, kid = keyId };
         var input = Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(header)) + "." + Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(payload));
         using var wrongKey = RSA.Create(2048);
-        var signature = (SignWithWrongKey ? wrongKey : _key).SignData(Encoding.ASCII.GetBytes(input), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var signature = (key ?? wrongKey).SignData(Encoding.ASCII.GetBytes(input), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         return input + "." + Base64Url.EncodeToString(signature);
     }
 
-    private object PublicJwk()
+    private static object PublicJwk(RSA key, string keyId)
     {
-        var parameters = _key.ExportParameters(false);
-        return new { kty = "RSA", use = "sig", alg = "RS256", kid = KeyId, n = Base64Url.EncodeToString(parameters.Modulus), e = Base64Url.EncodeToString(parameters.Exponent) };
+        var parameters = key.ExportParameters(false);
+        return new { kty = "RSA", use = "sig", alg = "RS256", kid = keyId, n = Base64Url.EncodeToString(parameters.Modulus), e = Base64Url.EncodeToString(parameters.Exponent) };
     }
 
     private static HttpResponseMessage Json(object value) =>
         new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };
 
-    public void DisposeKey() => _key.Dispose();
+    public void DisposeKey()
+    {
+        _key.Dispose();
+        _secondKey.Dispose();
+    }
 }
 

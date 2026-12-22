@@ -1,7 +1,9 @@
 # Single sign-on into other apps
 
 How HomePort signs people in to the apps behind its tabs. Signing in to HomePort itself (passwords, LDAP, OpenID
-Connect) is in [spec/auth-and-sso.md](spec/auth-and-sso.md) §2 and §6.
+Connect) is in [spec/auth-and-sso.md](spec/auth-and-sso.md) §2 and §6; the identity provider extras HomePort adds on
+top (signing-key pins, two-factor, signing out together, re-checks) are at the end of this page, under
+[Signing in to HomePort with an identity provider](#signing-in-to-homeport-with-an-identity-provider).
 
 ## Plex
 
@@ -160,3 +162,172 @@ is used when one is set. People without a linked token get the password sign-in 
 The token goes only to the Seerr URL the admin configured, from HomePort's server, never to the browser. HomePort doesn't
 send it to a Seerr that hasn't finished its setup, because Seerr makes the first person who signs in with Plex there its
 admin.
+
+## Signing in to HomePort with an identity provider
+
+These settings are per provider, on the provider's admin page (**Admin → Sign-in → Single sign-on → the provider**).
+Every one of them is off, or keeps today's behaviour, until an Admin changes it, and none needs anything special from
+the provider beyond standard OpenID Connect. They work with Microsoft Entra ID, Synology SSO Server, Authentik,
+Keycloak and any other provider that follows the standards. All of them are stored in the provider's settings section
+(`oidc.<id>`, for example `oidc.keycloak`): `pinnedKeys`, `twoFactor`, `trustProviderTwoFactor`, `twoFactorAcr`, `signOutAtProvider`,
+`backChannelLogout`, `frontChannelLogout` and `recheckHours`.
+
+### Signing-key pins
+
+HomePort checks every ID token's signature against the keys the provider publishes (its `jwks_uri`). If the provider's
+website were taken over, it could publish a key of its own and sign tokens for anyone. Pinning closes that gap:
+
+- The **Signing keys** card lists each key the provider publishes now: its key id, algorithm and RFC 7638 thumbprint
+  (SHA-256, base64url), each with **Pin**. Compare the thumbprint with the one the provider shows before pinning.
+- With one or more keys pinned, HomePort only checks signatures with those keys. A token signed by any other key is
+  refused, even when the provider's key list names it. Logout tokens (below) follow the same pins.
+- With pins, HomePort also stops asking the provider's userinfo endpoint and reads names, email and groups from the
+  signed ID token alone, since a userinfo answer isn't signed. Make sure the provider puts the claims you map (groups,
+  `email`, `preferred_username`) in the ID token. The exceptions are Microsoft Entra ID's group overage (too many
+  groups for the token) and, when other addresses are read, its `otherMails`: those come from Microsoft Graph, whose
+  address is fixed in HomePort (`https://graph.microsoft.com`) rather than read from the provider's website, so a
+  taken-over discovery document can't redirect them.
+- Several keys can be pinned, for rotation. When the provider publishes a key that isn't pinned, the card warns: *Your
+  provider announced a new key: pin it before it starts signing.* Pin the new key, and remove the old pin once the
+  provider has stopped using it. A key the provider shows you before publishing it can be pinned by typing its
+  thumbprint.
+- The thumbprint is always computed from the key that checks the signature. A published key whose certificate (`x5c`)
+  holds a different key than its `n` and `e` can't be pinned.
+- If the provider switches to a key nobody pinned, sign-ins with it fail with a message that says so. Sign in with a
+  password (local or LDAP) and pin the new key. An empty list (the default) accepts any key the provider publishes, as
+  before.
+
+### Two-factor from the provider
+
+HomePort records how the provider says someone signed in. Each single sign-on session stores the ID token's `amr`
+(RFC 8176 methods), `acr`, `auth_time` and the provider's session id `sid`.
+
+The second step counts as proved when `amr` contains `mfa`, or a password (`pwd`) together with `otp`, `hwk`, `swk`,
+`fido` or `sms`, or when `acr` equals the **acr value that means multi-factor** set on the page (optional).
+
+**Two-factor from this provider** can be:
+
+- **Not required** (the default);
+- **Required for Admins and Co-Admins**;
+- **Required for everyone**.
+
+"Admins" means the HomePort group the person lands in after group mapping, so someone mapped into Admins by a group
+claim is held to the admin rule at that very sign-in (the last active Admin, whom a mapping never moves, stays an
+Admin for this too). The new group is only saved once the sign-in has passed its second step, so a refused sign-in
+leaves the account, and its other sessions, where they were. When the second step is required and wasn't proved:
+
+1. If an acr value is set (and the provider's discovery document doesn't rule it out), HomePort asks the provider once
+   more with `acr_values` and `prompt=login` (left out when the provider's `prompt_values_supported` lacks `login`).
+2. Otherwise, or if the second answer still proves nothing, HomePort asks for the person's own HomePort two-factor code
+   if they set one up (Account › Security).
+3. Otherwise the sign-in is refused with a message saying what to do. No session is created. The audit log records
+   `signin.oidc-refused`.
+
+**Trust the provider's two-factor** (on by default): when the provider proved a second step, HomePort doesn't ask for
+its own code for that sign-in. When it's off, only HomePort's own code counts, and people who set one up are asked for
+it after every sign-in with that provider. Before this setting existed, HomePort never asked for its own code after a
+single sign-on; with the defaults it still doesn't.
+
+When the provider did the second step, **Account › Security** says *Two-step verification: done at {provider}* for
+that session.
+
+Provider notes:
+
+- **Microsoft Entra ID** puts `mfa` in `amr` once the person did multi-factor authentication. For v2.0 app
+  registrations, add `amr` (and `auth_time`) as optional claims of the ID token under **Token configuration**. Entra
+  doesn't take `acr_values`, so leave the acr value empty and require MFA with Conditional Access: with **Required**,
+  sign-ins that come back without `mfa` then fall back to HomePort's code or are refused.
+- **Synology SSO Server**: its public documentation doesn't say whether it reports `amr` or `acr`. Check the claims
+  of one of its ID tokens before choosing **Required**; without them, people are asked for their HomePort code, or
+  refused if they have none.
+- **Keycloak**, **Authentik** and similar providers can report `acr` and `amr`, depending on their version and
+  configuration (claim mappers, authentication flows). Set the acr value your multi-factor flow reports, if any.
+
+### Signing out together with the provider
+
+All three are off by default.
+
+**Sign out at the provider too.** When someone whose session came from this provider signs out of HomePort, HomePort
+ends its own session first, then sends the browser to the provider's `end_session_endpoint` (from its discovery
+document) with `id_token_hint`, `client_id` and `post_logout_redirect_uri`. The ID token for the hint is kept on the
+session only while this is on, encrypted with HomePort's data protection keys. Register the **post-logout redirect
+URI** the card shows (`https://<homeport>/signed-out`) at the provider; it leads to HomePort's sign-in page. The audit
+log records `signout.oidc-provider`. The Organizr-compatible logout API (`/api/v2/logout`) only ends the HomePort
+session.
+
+**Back-channel logout** (OpenID Connect Back-Channel Logout 1.0). The provider POSTs a signed `logout_token` to
+`https://<homeport>/api/v2/oidc/<provider>/backchannel-logout` (register this address at the provider). HomePort
+checks:
+
+- the signature, with the provider's keys and pins;
+- `iss` (the provider's issuer) and `aud` (HomePort's client id, among others or alone; an `azp`, when there is one,
+  must be HomePort's client id too);
+- `iat` within the last five minutes (two minutes of clock skew allowed), and `exp` when present;
+- `events` holds `http://schemas.openid.net/event/backchannel-logout`;
+- there's no `nonce`, so an ID token can't be passed off as a logout token;
+- `sid` and/or `sub` are present;
+- the `jti` hasn't been used before (remembered for as long as the token could be accepted).
+
+It then ends this provider's sessions with that `sid`, or all of that person's sessions from this provider when only
+`sub` is sent, or the one session that matches both. It answers `200` (also when no session matched), `400` with an
+`error` for a token that fails a check, `404` while back-channel logout is off for the provider, `429` over the rate
+limit (below), and `503` when the provider's keys can't be read. Every answer has `Cache-Control: no-store`. It needs no cookie and no antiforgery token:
+the signature is the proof. The audit log records `signout.oidc-backchannel` per session, and once when nothing
+matched.
+
+**Front-channel logout** (OpenID Connect Front-Channel Logout 1.0). The provider loads
+`https://<homeport>/api/v2/oidc/<provider>/frontchannel-logout?iss=…&sid=…` in a hidden frame of its sign-out page.
+HomePort ends this provider's sessions with that `sid`. `sid` is required, and `iss`, when sent, must be the provider's
+issuer. Only the provider's own origin may frame the answer (`frame-ancestors` on that response only). The audit log
+records `signout.oidc-frontchannel` for each session it ends; a request that ends nothing isn't recorded, since nothing
+proves where it came from.
+
+Both logout endpoints turn away an address (an IPv6 /64 counts as one) for the rest of the minute once it sent 30
+requests that were refused, ended nothing or found the provider unreachable. Valid logouts never count, so noise from
+elsewhere can't hold up the provider's own requests. Behind a reverse proxy, set `HomePort__TrustedProxyNetworks` so
+HomePort sees the real addresses. A logout token that doesn't name the provider's issuer and HomePort's client id is
+refused before any signature work, and a token naming an unknown key makes HomePort read the provider's key list again
+at most once a minute while it can be read, and at most once every 15 seconds while it can't.
+
+Provider notes:
+
+- **Microsoft Entra ID** uses front-channel logout, not back-channel. Under **Authentication**, set **Front-channel
+  logout URL** to the address the card shows, and add the post-logout redirect URI as a **Web redirect URI** (Entra
+  only returns to registered redirect URIs). Add `sid` as an optional claim of the ID token so HomePort knows which
+  session to end. Entra sends both `iss` and `sid`.
+- **Synology SSO Server**: its public documentation doesn't describe signing out. The provider's page shows a warning
+  when its discovery document has no `end_session_endpoint`, and says when it announces that it doesn't send
+  back-channel logouts.
+- **Keycloak** and **Authentik** document RP-initiated and back-channel logout; register the addresses in the client's
+  logout settings.
+
+### Re-checking sign-ins
+
+**Re-check sign-in every N hours** (0, the default, is off; 4 is a good start). On the first top-level page load of a
+HomePort page after N hours, HomePort sends the browser to the provider with `prompt=none` and straight back:
+
+- the provider still knows the person: the session goes on, with a fresh `auth_time`, and the group mapping is applied
+  again as at sign-in (when the provider updates groups at sign-in). If the group they now land in needs a second step
+  (**Two-factor from this provider**) that this session never had, the answer has to prove one, or the session ends
+  and they sign in again;
+- the provider answers `login_required`, `interaction_required`, `consent_required` or another error, the account can't
+  sign in any more, or a different person comes back: the HomePort session ends, and the sign-in page says *You were
+  signed out because your identity provider asked you to sign in again.* The audit log records `signout.oidc-recheck`;
+- the provider can't be reached, or answers `server_error` or `temporarily_unavailable`: the session goes on, and the
+  check is tried again 15 minutes later.
+
+The trade-off of the last case: while the provider is down, a session it would refuse keeps working. Being locked out
+of HomePort whenever the provider has an outage seemed worse.
+
+Only page loads of HomePort's own pages trigger it (a `GET` for HTML that the browser marks as a top-level
+navigation), never API calls, fetches, frames, Blazor's live connection or the sign-in pages. The page asked for is
+where the browser ends up afterwards, and only HomePort paths are accepted there.
+
+### Directory object ids
+
+When someone signs in with LDAP or Active Directory, the same search that reads their name and email (bound as that
+person, so no extra traffic and no lookup account) also reads the entry's own id: Active Directory's `objectGUID`, or
+OpenLDAP's and FreeIPA's `entryUUID`. HomePort stores it on the account (`DirectoryObjectId`, unique), and shows it
+read-only as **Directory object ID** in the account's details on **Admin → Users**. It survives renames and moves, so a
+later link to an identity provider that uses it as `sub` can be certain. An id another account already holds isn't
+stored again; the log says so.

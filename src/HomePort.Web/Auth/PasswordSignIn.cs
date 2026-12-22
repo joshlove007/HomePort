@@ -156,6 +156,7 @@ internal sealed partial class PasswordSignIn(
                         if (created is not null)
                         {
                             await SyncDirectoryAttributesAsync(created, issuer, subject, values, cancellationToken);
+                            await DirectoryObjectIds.RecordAsync(scopes, created.Id, person.DirectoryObjectId, logger, cancellationToken);
                             return await AcceptAsync(
                                 new PasswordCheck(SignInStatus.Success, created, LdapMethod, Created: true) { PasswordExpires = directorySignIn.PasswordExpires }, cancellationToken);
                         }
@@ -199,6 +200,7 @@ internal sealed partial class PasswordSignIn(
                         case DirectoryOutcome.Accepted:
                             await SyncDirectoryAttributesAsync(
                                 local, issuer, subject, IdentityValues.FromDirectory(person, directory.Attributes, directory.AttributeDefaults), cancellationToken);
+                            await DirectoryObjectIds.RecordAsync(scopes, local.Id, person.DirectoryObjectId, logger, cancellationToken);
                             if (groups is not null)
                             {
                                 // Under the stamp this sign-in checked the password with: a reset committed meanwhile wins.

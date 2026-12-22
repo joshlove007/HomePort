@@ -26,6 +26,11 @@
             <MudTextField @bind-Value="_form.OtherEmails" Label="Other email addresses" Lines="2" Sizing="InputSizing.Auto" MaxLines="6" Variant="Variant.Outlined" Margin="Margin.Dense"
                           ReadOnly="@IsManaged(IdentityField.OtherEmails)" HelperText="@Help(IdentityField.OtherEmails, "One per line; people can sign in with any of them")"
                           Adornment="@LockAdornment(IdentityField.OtherEmails)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.OtherEmails)" />
+            @if (!IsNew && DirectoryObjectId is { } directoryId)
+            {
+                <MudTextField T="string" Value="@directoryId.ToString("D")" Label="Directory object ID" ReadOnly="true" Variant="Variant.Outlined" Margin="Margin.Dense"
+                              HelperText="The directory entry this account signs in as (objectGUID or entryUUID), read at its last directory sign-in" />
+            }
             @if (IsNew)
             {
                 <MudTextField @bind-Value="_form.Password" Label="Password" InputType="InputType.Password" Required="true" Variant="Variant.Outlined" Margin="Margin.Dense"
@@ -78,6 +83,10 @@
     /// </summary>
     [Parameter]
     public IReadOnlyDictionary<string, string> Managed { get; set; } = new Dictionary<string, string>();
+
+    /// <summary>The account's <c>User.DirectoryObjectId</c>, shown read-only.</summary>
+    [Parameter]
+    public Guid? DirectoryObjectId { get; set; }
 
     /// <summary>Stores the form; true when it worked. The dialog stays open otherwise.</summary>
     [Parameter, EditorRequired]

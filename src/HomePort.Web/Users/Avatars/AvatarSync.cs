@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Users.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Users.Avatars;
@@ -259,13 +260,15 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
     /// The names the lookup account may search the directory for on a user's behalf: the login name of their link to the
     /// current directory (the directory vouched for it at sign-in), else their user name and email while those are
     /// trusted (set by the directory, an import or an admin). Names people typed for themselves are never used, or
-    /// anyone could take a colleague's name and get their photo. Empty means don't look.
+    /// anyone could take a colleague's name and get their photo. Empty means don't look. A link holds its name cut to
+    /// 200 characters, which for a longer name could be another entry's whole name, so a link that is the account's own
+    /// user name is looked up by that full name (<see cref="DirectoryAttributeRefresh.LookupName"/>).
     /// </summary>
-    internal static IReadOnlyList<string> LookupNames(string? linkedName, bool identifiersTrusted, string username, string? email)
+    internal static IReadOnlyList<string> LookupNames(string? linkedSubject, bool identifiersTrusted, string username, string? email)
     {
-        if (!string.IsNullOrWhiteSpace(linkedName))
+        if (!string.IsNullOrWhiteSpace(linkedSubject))
         {
-            return [linkedName];
+            return [DirectoryAttributeRefresh.LookupName(username, linkedSubject)];
         }
 
         if (!identifiersTrusted || string.IsNullOrWhiteSpace(username))

@@ -1,0 +1,81 @@
+using System.Text.Json;
+using HomePort.Data;
+using Microsoft.AspNetCore.DataProtection;
+
+namespace HomePort.Web.Auth.Oidc;
+
+/// <summary>
+/// What a single sign-on session remembers about its sign-in at the provider (the <see cref="Session"/> columns):
+/// <c>amr</c>, <c>acr</c>, <c>auth_time</c>, the provider's <c>sid</c>, who checked the second step and, only when
+/// the provider signs out with HomePort, the encrypted ID token for <c>id_token_hint</c>.
+/// </summary>
+internal sealed record OidcSessionInfo(string ProviderId, string? Amr, string? Acr, DateTime? AuthTime, string? Sid, string? SecondFactor, string? IdTokenHint)
+{
+    private const int MaxClaimLength = 200;
+
+    /// <summary>Read from the ID token's own claims (never userinfo's).</summary>
+    public static OidcSessionInfo From(string providerId, JsonElement idClaims, string? secondFactor, string? protectedIdToken)
+    {
+        var amr = OidcAssurance.Amr(idClaims);
+        return new(
+            providerId,
+            Cut(amr.Count == 0 ? null : string.Join(' ', amr)),
+            Cut(OidcHttp.StringOf(idClaims, "acr")),
+            idClaims.TryGetProperty("auth_time", out var authTime) && authTime.ValueKind == JsonValueKind.Number && authTime.TryGetInt64(out var seconds) &&
+            seconds is > 0 and < 253402300800
+                ? DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime
+                : null,
+            Cut(OidcHttp.StringOf(idClaims, "sid")),
+            secondFactor,
+            protectedIdToken);
+    }
+
+    public string Method => MethodFor(ProviderId);
+
+    public static string MethodFor(string providerId) => $"oidc:{providerId}";
+
+    /// <summary>The provider id in a session's <see cref="Session.Method"/>, or null when it isn't a single sign-on.</summary>
+    public static string? ProviderOf(string? method) =>
+        method is { Length: > 5 } && method.StartsWith("oidc:", StringComparison.Ordinal) ? method[5..] : null;
+
+    public void ApplyTo(Session session, DateTime now)
+    {
+        session.Method = Method;
+        session.Amr = Amr;
+        session.Acr = Acr;
+        session.AuthTime = AuthTime;
+        session.ProviderSid = Sid;
+        session.SecondFactor = SecondFactor;
+        session.IdTokenHint = IdTokenHint;
+        session.ProviderCheckedAt = now;
+    }
+
+    /// <summary>The ID token encrypted for <see cref="Session.IdTokenHint"/>.</summary>
+    public static string ProtectIdToken(IServiceProvider services, string idToken) => Protector(services).Protect(idToken);
+
+    /// <summary>The ID token back from <see cref="Session.IdTokenHint"/>, or null when it can't be read (keys replaced).</summary>
+    public static string? UnprotectIdToken(IServiceProvider services, string? stored)
+    {
+        if (string.IsNullOrEmpty(stored))
+        {
+            return null;
+        }
+
+        try
+        {
+            return Protector(services).Unprotect(stored);
+        }
+        catch (System.Security.Cryptography.CryptographicException)
+        {
+            return null;
+        }
+    }
+
+    // The generated ToString would print the encrypted token and the provider's session id.
+    public override string ToString() => $"OidcSessionInfo {{ Provider = {ProviderId}, SecondFactor = {SecondFactor} }}";
+
+    internal static string? Cut(string? value) => value is null ? null : value.Length <= MaxClaimLength ? value : value[..MaxClaimLength];
+
+    private static IDataProtector Protector(IServiceProvider services) =>
+        services.GetRequiredService<IDataProtectionProvider>().CreateProtector("HomePort.Oidc.IdTokenHint");
+}
