@@ -247,7 +247,7 @@ internal static class GateApiEndpoints
             return new(null, null, changedSince);
         }
 
-        if ((call.MayChange(existing.Owner) ?? (patch.OwnerRef is null ? null : call.MaySetOwnerRef(patch.OwnerRef))) is { } notYours)
+        if ((call.MayChange(existing.Owner) ?? (patch.OwnerRefSent ? call.MaySetOwnerRef(patch.OwnerRef) : null)) is { } notYours)
         {
             return new(null, null, notYours);
         }

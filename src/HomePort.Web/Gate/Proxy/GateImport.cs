@@ -45,9 +45,19 @@ internal sealed class GateImportApp
 
     /// <summary>
     /// The owner's own id for the app (a Rigging app id); <c>""</c> clears it. Only a token limited to one owner sets it
-    /// (<see cref="AdminCall.MaySetOwnerRef"/>); not part of an import file people write.
+    /// (<see cref="AdminCall.MaySetOwnerRef"/>); not part of an import file people write. <c>null</c> clears it too, so
+    /// whether it was sent at all is <see cref="OwnerRefSent"/>.
     /// </summary>
-    public string? OwnerRef { get; set; }
+    public string? OwnerRef
+    {
+        get => _ownerRef;
+        set => (_ownerRef, OwnerRefSent) = (value, true);
+    }
+
+    private string? _ownerRef;
+
+    [JsonIgnore]
+    internal bool OwnerRefSent { get; private set; }
 
     /// <summary>The 1.1 fields this app uses, by their names in the file.</summary>
     internal IEnumerable<string> NewerFields()
@@ -236,7 +246,7 @@ internal static class GateImport
                 continue;
             }
 
-            if (item.OwnerRef is not null && (call is null ? NoOwnerRef : call.MaySetOwnerRef(item.OwnerRef)) is { } badRef)
+            if (item.OwnerRefSent && (call is null ? NoOwnerRef : call.MaySetOwnerRef(item.OwnerRef)) is { } badRef)
             {
                 ownerRefusal ??= badRef;
                 errors.Add($"{host}: {badRef.Message}");
@@ -309,7 +319,7 @@ internal static class GateImport
     /// </summary>
     internal static void SetOwnerRef(GateImportApp item, GatedApp app, List<string>? changed)
     {
-        if (item.OwnerRef is null || AdminCall.OwnerRefValue(item.OwnerRef) == app.OwnerRef)
+        if (!item.OwnerRefSent || AdminCall.OwnerRefValue(item.OwnerRef) == app.OwnerRef)
         {
             return;
         }

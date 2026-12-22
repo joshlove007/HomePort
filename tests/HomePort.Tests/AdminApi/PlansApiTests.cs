@@ -197,6 +197,7 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
 
         using var own = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", rigging, """{ "ownerRef": "radarr" }""");
         using var notScoped = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", unscoped, """{ "ownerRef": "other" }""");
+        using var notScopedNull = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", unscoped, """{ "ownerRef": null }""");
         using var import = await PostAsync(rigging, Steps(new
         {
             op = "gate.import",
@@ -207,11 +208,16 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
             Totp.Code(secret!, Totp.StepAt(DateTimeOffset.UtcNow)));
 
         Assert.Equal(HttpStatusCode.OK, own.StatusCode);
-        Assert.Equal("owner.ref-needs-owner", await CodeAsync(notScoped));
+        Assert.Equal(("owner.ref-needs-owner", "owner.ref-needs-owner"), (await CodeAsync(notScoped), await CodeAsync(notScopedNull)));
         Assert.Equal("radarr", await Factory.QueryAsync(db => db.GatedApps.Where(a => a.Id == appId).Select(a => a.OwnerRef).SingleAsync(Cancel)));
         Assert.True(outcome.Applied, outcome.Message);
         Assert.Equal((ItemOwner.Rigging, "prowlarr"), await Factory.QueryAsync(async db =>
             await db.GatedApps.Where(a => a.Host == host).Select(a => new ValueTuple<ItemOwner, string?>(a.Owner, a.OwnerRef)).SingleAsync(Cancel)));
+
+        // null clears it, as "" does.
+        using var cleared = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", rigging, """{ "ownerRef": null }""");
+        Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
+        Assert.Null(await Factory.QueryAsync(db => db.GatedApps.Where(a => a.Id == appId).Select(a => a.OwnerRef).SingleAsync(Cancel)));
 
         // A file imported on the gate page (a person, no owner) can't carry one either.
         await using var scope = Factory.Services.CreateAsyncScope();
