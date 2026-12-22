@@ -1,0 +1,165 @@
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.AdminApi;
+using HomePort.Web.ApiTokens;
+using HomePort.Web.Auth;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using static HomePort.Tests.CompatCalls;
+
+namespace HomePort.Tests.AdminApi;
+
+/// <summary>Agent tokens: the preset's rules, admin:high with a two-factor code, and admin create-token.</summary>
+public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
+{
+    private readonly HomePortFactory _factory;
+
+    public AgentTokenTests(HomePortFactory factory) => _factory = factory;
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private async Task<(ApiTokenRules.NewApiToken? Created, AdminError? Error)> CreateAsync(User owner, ApiTokensAdmin.TokenRequest request)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, owner.GroupId, null));
+        return await ApiTokensAdmin.CreateAsync(call, request, Cancel);
+    }
+
+    private static ApiTokensAdmin.TokenRequest Agent(int days, params string[] scopes) =>
+        new(null, days, scopes) { Kind = ApiToken.KindAgent, AgentName = "Claude Code on josh-pc" };
+
+    [Fact]
+    public async Task An_agent_token_is_named_for_its_admin_and_kept_narrow_and_short()
+    {
+        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+
+        var (created, error) = await CreateAsync(owner, Agent(ApiTokensAdmin.AgentDefaultDays, AgentScopes.Read, AgentScopes.ConfigPlan));
+
+        Assert.Null(error);
+        Assert.Equal($"Claude Code on josh-pc for {owner.Username}", created!.Name);
+        var row = await _factory.QueryAsync(db => db.ApiTokens.SingleAsync(t => t.Id == created.Id, Cancel));
+        Assert.Equal((ApiToken.KindAgent, "Claude Code on josh-pc", "read config:plan"), (row.Kind, row.AgentName, row.Scopes));
+        Assert.InRange(row.Expires - row.Created, TimeSpan.FromDays(7) - TimeSpan.FromMinutes(1), TimeSpan.FromDays(7));
+        var audit = (await _factory.AuditAsync("apitoken.create")).Single(a => a.Detail!.StartsWith($"API token {created.Id} ", StringComparison.Ordinal));
+        Assert.Equal("ui", audit.Via);
+        Assert.DoesNotContain(created.Token, audit.Detail, StringComparison.Ordinal);
+
+        Assert.Equal("token.invalid-days", (await CreateAsync(owner, Agent(ApiTokensAdmin.AgentMaxDays + 1, AgentScopes.Read))).Error?.Code);
+        Assert.Equal("token.invalid-scopes", (await CreateAsync(owner, Agent(1, ApiTokenScopes.Admin))).Error?.Code);
+        Assert.Equal("token.invalid-agentname", (await CreateAsync(owner, Agent(1, AgentScopes.Read) with { AgentName = " " })).Error?.Code);
+        Assert.Equal("token.invalid-allowednetworks", (await CreateAsync(owner, Agent(1, AgentScopes.Read) with { AllowedNetworks = "my lan" })).Error?.Code);
+    }
+
+    [Fact]
+    public async Task Admin_high_needs_a_fresh_two_factor_code_and_ends_within_a_day()
+    {
+        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var high = Agent(1, AgentScopes.Users, AgentScopes.AdminHigh);
+
+        // Without two-factor sign-in there's no code to confirm with.
+        Assert.Equal("token.high-needs-2fa", (await CreateAsync(owner, high with { TwoFactorCode = "123456" })).Error?.Code);
+
+        var secret = Totp.NewSecret();
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(owner.Id), secret, Cancel);
+        }
+
+        var code = Totp.Code(secret, Totp.StepAt(DateTimeOffset.UtcNow));
+        Assert.Equal("token.high-code", (await CreateAsync(owner, high with { TwoFactorCode = code == "000000" ? "111111" : "000000" })).Error?.Code);
+        Assert.Equal("token.invalid-days", (await CreateAsync(owner, high with { Days = 2, TwoFactorCode = code })).Error?.Code);
+
+        var (created, error) = await CreateAsync(owner, high with { TwoFactorCode = code });
+        Assert.Null(error);
+        var row = await _factory.QueryAsync(db => db.ApiTokens.SingleAsync(t => t.Id == created!.Id, Cancel));
+        Assert.True(row.Expires - row.Created <= AgentScopes.HighMaxLifetime);
+        var audit = (await _factory.AuditAsync(ApiTokensAdmin.HighAction)).Single(a => a.Detail!.Contains($"API token {created!.Id} ", StringComparison.Ordinal));
+        Assert.StartsWith("HIGH RISK", audit.Detail, StringComparison.Ordinal);
+
+        // The same code never works twice.
+        Assert.Equal("token.high-code", (await CreateAsync(owner, high with { TwoFactorCode = code })).Error?.Code);
+
+        // Never from the command line or the setup call, whatever they send.
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var cli = await ApiTokensAdmin.CreateAsync(AdminCall.ForCommandLine(scope.ServiceProvider), high with { ForUser = owner.Username, TwoFactorCode = code }, Cancel);
+            Assert.Equal("token.high-needs-page", cli.Error?.Code);
+            var setup = new AdminCall(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null), AdminVia.SetupToken);
+            Assert.Equal("token.high-needs-page", (await ApiTokensAdmin.CreateAsync(setup, high with { TwoFactorCode = code }, Cancel)).Error?.Code);
+        }
+    }
+
+    [Fact]
+    public async Task Create_token_prints_only_the_token_and_audits_the_command_line()
+    {
+        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var command = AdminCommands.Parse(["create-token", "--for", owner.Username, "--agent", "Claude Code on nas", "--scopes", "read,config:plan", "--days", "1"]);
+        Assert.NotNull(command);
+
+        using var output = new StringWriter();
+        Assert.Equal(0, await AdminCommands.RunAsync(command, _factory.Services, TextReader.Null, output));
+
+        var token = output.ToString().Trim();
+        Assert.True(ApiTokenAuth.IsWellFormed(token));
+        var row = await _factory.QueryAsync(db => db.ApiTokens.SingleAsync(t => t.TokenHash == ApiToken.HashOf(token), Cancel));
+        Assert.Equal(($"Claude Code on nas for {owner.Username}", "read config:plan", ApiToken.KindAgent), (row.Name, row.Scopes, row.Kind));
+        var audit = (await _factory.AuditAsync("apitoken.create")).Single(a => a.Detail!.StartsWith($"API token {row.Id} ", StringComparison.Ordinal));
+        Assert.Equal(("cli", "command line"), (audit.Via, audit.Username));
+        Assert.DoesNotContain(token, audit.Detail, StringComparison.Ordinal);
+
+        using var refused = new StringWriter();
+        var high = AdminCommands.Parse(["create-token", "--for", owner.Username, "--agent", "x", "--scopes", "read,admin:high"])!;
+        Assert.Equal(1, await AdminCommands.RunAsync(high, _factory.Services, TextReader.Null, refused));
+        Assert.Null(AdminCommands.Parse(["create-token", "--agent", "x"]));
+        Assert.Null(AdminCommands.Parse(["create-token", "--for", "josh", "--agent", "x", "--name", "y"]));
+        Assert.Null(AdminCommands.Parse(["create-token", "--for", "josh", "--service", "Rigging on nas"]));
+
+        using var serviceOutput = new StringWriter();
+        var service = AdminCommands.Parse(["create-token", "--for", owner.Username, "--service", "Rigging on nas", "--owns", "rigging"])!;
+        Assert.Equal(0, await AdminCommands.RunAsync(service, _factory.Services, TextReader.Null, serviceOutput));
+        var serviceToken = serviceOutput.ToString().Trim();
+        var serviceRow = await _factory.QueryAsync(db => db.ApiTokens.SingleAsync(t => t.TokenHash == ApiToken.HashOf(serviceToken), Cancel));
+        Assert.Equal((ApiToken.KindService, "rigging", "read config:plan"), (serviceRow.Kind, serviceRow.OwnerScope, serviceRow.Scopes));
+    }
+
+    [Fact]
+    public async Task Create_token_writes_a_file_only_its_owner_can_read()
+    {
+        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        using var folder = new TempDirectory();
+        var path = Path.Combine(folder.Path, "token");
+        var command = AdminCommands.Parse(["create-token", "--for", owner.Username, "--name", "nas script", "--scopes", "read", "--out", path])!;
+
+        using var output = new StringWriter();
+        Assert.Equal(0, await AdminCommands.RunAsync(command, _factory.Services, TextReader.Null, output));
+
+        var token = (await File.ReadAllTextAsync(path, Cancel)).Trim();
+        Assert.True(ApiTokenAuth.IsWellFormed(token));
+        Assert.DoesNotContain(token, output.ToString(), StringComparison.Ordinal);
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+        }
+
+        // An existing file is never overwritten.
+        using var again = new StringWriter();
+        Assert.Equal(1, await AdminCommands.RunAsync(command, _factory.Services, TextReader.Null, again));
+        Assert.Equal(token, (await File.ReadAllTextAsync(path, Cancel)).Trim());
+    }
+
+    [Fact]
+    public async Task The_page_wrappers_keep_working_for_script_tokens()
+    {
+        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var caller = new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null);
+
+        var (created, error) = await ApiTokenRules.CreateAsync(db, caller, TimeProvider.System, "nas", 30, [ApiTokenScopes.ConfigRead, AgentScopes.Read], Cancel);
+
+        Assert.Null(error);
+        Assert.Equal("config:read read", (await db.ApiTokens.SingleAsync(t => t.Id == created!.Id, Cancel)).Scopes);
+        // admin:high needs the page's own scope (secrets, limits); the database-only path refuses it.
+        Assert.NotNull((await ApiTokenRules.CreateAsync(db, caller, TimeProvider.System, "nas", 1, [AgentScopes.AdminHigh], Cancel)).Error);
+    }
+}

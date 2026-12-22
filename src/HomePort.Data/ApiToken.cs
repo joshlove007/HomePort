@@ -13,9 +13,44 @@ public sealed class ApiToken
 {
     public int Id { get; set; }
 
-    /// <summary>What it's for, as the admin wrote it ("NAS secret rotation").</summary>
-    [MaxLength(60)]
+    /// <summary>
+    /// What it's for, as the admin wrote it ("NAS secret rotation"), at most 60 characters. An agent token's name is
+    /// "&lt;agent&gt; for &lt;admin&gt;" ("Claude Code on josh-pc for josh"), which can be longer.
+    /// </summary>
+    [MaxLength(130)]
     public required string Name { get; set; }
+
+    /// <summary><see cref="KindScript"/> (made for a script), <see cref="KindAgent"/> (for an AI agent), <see cref="KindService"/> (a service integration such as Rigging).</summary>
+    [MaxLength(10)]
+    public string Kind { get; set; } = KindScript;
+
+    public const string KindScript = "script";
+
+    public const string KindAgent = "agent";
+
+    public const string KindService = "service";
+
+    /// <summary>For an agent or service token, what runs it ("Claude Code on josh-pc", "Rigging on nas"); null for a script token.</summary>
+    [MaxLength(60)]
+    public string? AgentName { get; set; }
+
+    /// <summary>
+    /// The only owner whose items (<see cref="Tab.Owner"/>, <see cref="GatedApp.Owner"/>) this token may change, stored
+    /// as its lower-case name (<c>rigging</c>, <c>external</c>); what it creates belongs to that owner. Null: no limit
+    /// beyond its scopes. Service tokens always have one.
+    /// </summary>
+    [MaxLength(10)]
+    public string? OwnerScope { get; set; }
+
+    /// <summary>
+    /// Space-separated networks (CIDR) the token may be used from, for example <c>192.168.1.0/24</c>. Null: anywhere.
+    /// </summary>
+    [MaxLength(500)]
+    public string? AllowedNetworks { get; set; }
+
+    /// <summary>The client address of its last use, written with <see cref="LastUsed"/>.</summary>
+    [MaxLength(45)]
+    public string? LastUsedFrom { get; set; }
 
     /// <summary>SHA-256 of the whole token (<see cref="HashOf"/>), lower-case hex. Unique.</summary>
     [MaxLength(64)]

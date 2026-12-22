@@ -164,6 +164,10 @@ public sealed partial class SigninFixture : IDisposable
         return await client.SendAsync(post, TestContext.Current.CancellationToken);
     }
 
+    /// <summary>A <c>homeport_session=...</c> pair renamed as a browser sends it over https (<c>__Host-homeport_session</c>).</summary>
+    public static string OverHttps(string cookie) =>
+        cookie.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal) ? SessionCookie.SecureName + cookie[AuthSetup.CookieName.Length..] : cookie;
+
     public static IEnumerable<string> SetCookies(HttpResponseMessage response) =>
         response.Headers.TryGetValues("Set-Cookie", out var values) ? values : [];
 

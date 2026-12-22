@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222043143_AddGatedAppBarAndAddresses";
+    public override string LastMigrationId => "20261222075820_AddAdminApiFoundation";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -75,6 +75,73 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.HasIndex("UserId");
 
                 b.ToTable("AccountTokens");
+            });
+
+        modelBuilder.Entity("HomePort.Data.AgentPlan", b =>
+            {
+                b.Property<string>("Id")
+                    .HasMaxLength(40)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("Applied")
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("Approved")
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("ApprovedByUserId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("Created")
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("CreatedByTokenId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("CreatedByUserId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("CreatedVia")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("Expires")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Hash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("NeedsApproval")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Operations")
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("PlanOnly")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Risk")
+                    .IsRequired()
+                    .HasMaxLength(10)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(12)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Text")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CreatedByTokenId");
+
+                b.HasIndex("Status", "Expires");
+
+                b.ToTable("AgentPlans");
             });
 
         modelBuilder.Entity("HomePort.Data.Announcement", b =>
@@ -151,18 +218,41 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("AgentName")
+                    .HasMaxLength(60)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("AllowedNetworks")
+                    .HasMaxLength(500)
+                    .HasColumnType("TEXT");
+
                 b.Property<DateTime>("Created")
                     .HasColumnType("TEXT");
 
                 b.Property<DateTime>("Expires")
                     .HasColumnType("TEXT");
 
+                b.Property<string>("Kind")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasMaxLength(10)
+                    .HasColumnType("TEXT")
+                    .HasDefaultValue("script");
+
                 b.Property<DateTime?>("LastUsed")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("LastUsedFrom")
+                    .HasMaxLength(45)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("Name")
                     .IsRequired()
-                    .HasMaxLength(60)
+                    .HasMaxLength(130)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("OwnerScope")
+                    .HasMaxLength(10)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("Prefix")
@@ -224,6 +314,10 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasMaxLength(100)
                     .HasColumnType("TEXT")
                     .UseCollation("NOCASE");
+
+                b.Property<string>("Via")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
 
                 b.HasKey("Id");
 
@@ -531,6 +625,17 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasMaxLength(10)
                     .HasColumnType("TEXT");
 
+                b.Property<string>("Owner")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasMaxLength(10)
+                    .HasColumnType("TEXT")
+                    .HasDefaultValue("homeport");
+
+                b.Property<string>("OwnerRef")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
                 b.Property<bool>("PassPortalCookies")
                     .HasColumnType("INTEGER");
 
@@ -582,6 +687,8 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasFilter("\"PathPrefix\" IS NOT NULL");
 
                 b.HasIndex("TabId");
+
+                b.HasIndex("Owner", "OwnerRef");
 
                 b.ToTable("GatedApps");
             });
@@ -717,6 +824,61 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.ToTable("HomepageItems");
+            });
+
+        modelBuilder.Entity("HomePort.Data.IdempotencyKey", b =>
+            {
+                b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Body")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Caller")
+                    .IsRequired()
+                    .HasMaxLength(40)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ContentType")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("Created")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ETag")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("Expires")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Key")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Location")
+                    .HasMaxLength(500)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RequestHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("Status")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Expires");
+
+                b.HasIndex("Caller", "Key")
+                    .IsUnique();
+
+                b.ToTable("IdempotencyKeys");
             });
 
         modelBuilder.Entity("HomePort.Data.Invite", b =>
@@ -1038,6 +1200,17 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<int>("Order")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("Owner")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasMaxLength(10)
+                    .HasColumnType("TEXT")
+                    .HasDefaultValue("homeport");
+
+                b.Property<string>("OwnerRef")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
                 b.Property<bool>("Ping")
                     .HasColumnType("INTEGER");
 
@@ -1071,6 +1244,8 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
 
                 b.HasIndex("Name")
                     .IsUnique();
+
+                b.HasIndex("Owner", "OwnerRef");
 
                 b.ToTable("Tabs");
             });

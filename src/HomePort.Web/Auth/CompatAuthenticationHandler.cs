@@ -6,7 +6,8 @@ namespace HomePort.Web.Auth;
 
 /// <summary>
 /// The default way a request is authenticated: the HomePort session cookie, or else the Organizr-compatible
-/// <c>organizr_token_&lt;uuid&gt;</c> cookie (what a reverse proxy forwards from an app on another subdomain). Both end
+/// <c>organizr_token_&lt;uuid&gt;</c> cookie (what a reverse proxy forwards from an app on another subdomain), unless
+/// <see cref="SigninSettings.OrganizrCookieForwardAuthOnly"/> keeps that one for forward auth. Both end
 /// up as the same HomePort session principal. It also notes whether the request carried the API key. Challenges,
 /// sign-in and sign-out stay with the HomePort cookie scheme.
 /// </summary>
@@ -25,7 +26,8 @@ internal sealed class CompatAuthenticationHandler(IOptionsMonitor<Authentication
             return session;
         }
 
-        if (await CompatSession.FindCookieAsync(Context, Context.RequestAborted) is not { } cookie)
+        if (await CompatSession.FindCookieAsync(Context, Context.RequestAborted) is not { } cookie ||
+            await CompatSession.OnlyForForwardAuthAsync(Context, Context.RequestAborted))
         {
             return AuthenticateResult.NoResult();
         }
@@ -43,7 +45,7 @@ internal sealed class CompatAuthenticationHandler(IOptionsMonitor<Authentication
         if (check is not { State: CompatSession.TokenState.Valid, Session: { } active, SessionId: { } sessionId })
         {
             // Organizr deletes a stale or forged session cookie and treats the caller as a guest.
-            CompatCookies.Delete(Context, cookie.Name);
+            CompatCookies.Delete(Context, cookie.Name, alsoHostOnly: true);
             return AuthenticateResult.NoResult();
         }
 

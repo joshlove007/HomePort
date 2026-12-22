@@ -117,4 +117,11 @@ public sealed class Tab
     /// <summary>The <c>referrerpolicy</c>, for <see cref="IframeSecurity.Custom"/> only; empty for the page's default.</summary>
     [MaxLength(40)]
     public string? IframeReferrerPolicy { get; set; }
+
+    /// <summary>Who manages the tab: people in HomePort, or a service integration such as Rigging.</summary>
+    public ItemOwner Owner { get; set; }
+
+    /// <summary>The owner's own name for it, for example a Rigging app id. Null for HomePort's own tabs.</summary>
+    [MaxLength(100)]
+    public string? OwnerRef { get; set; }
 }

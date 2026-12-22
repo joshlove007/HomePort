@@ -290,7 +290,7 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
         using var response = await SigninFixture.CompatLoginAsync(browser, SigninFixture.NewIp(), ("username", username), ("password", "alice-password"));
         response.EnsureSuccessStatusCode();
         var cookies = SigninFixture.SetCookies(response).ToList();
-        var session = cookies.Select(c => c.Split(';')[0]).First(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal));
+        var session = cookies.Select(c => c.Split(';')[0]).First(c => c.StartsWith(SessionCookie.SecureName + "=", StringComparison.Ordinal));
         var handoff = ValueOf(cookies.First(c => c.StartsWith(JellyfinHandoff.Cookie + "=", StringComparison.Ordinal)));
         return (session, handoff, cookies);
     }

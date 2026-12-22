@@ -265,14 +265,25 @@
             <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Organizr compatibility</MudText></MudCardHeader>
             <MudCardContent>
                 <MudText Class="mb-2">
-                    Session cookie domain: <code>@(string.IsNullOrWhiteSpace(Options.CookieDomain) ? "this host only" : Options.CookieDomain)</code>.
+                    HomePort's own sign-in cookie always stays on this host. Shared cookie domain for the Organizr and single sign-on cookies: <code>@(string.IsNullOrWhiteSpace(Options.CookieDomain) ? "none (this host only)" : Options.CookieDomain)</code>.
                     @if (string.IsNullOrWhiteSpace(Options.CookieDomain) && _suggestedCookieDomain is not null)
                     {
-                        <span>To share sign-in with apps and the nginx gate on sibling subdomains, set <code>HomePort__CookieDomain=@_suggestedCookieDomain</code> and restart. Every app under that domain then receives the session cookie.</span>
+                        <span>To share sign-in with apps and the nginx gate on sibling subdomains, set <code>HomePort__CookieDomain=@_suggestedCookieDomain</code> and restart. Every app under that domain then receives the Organizr cookie and the single sign-on cookies.</span>
                     }
                 </MudText>
                 @if (_isAdmin)
                 {
+                    <MudSelect T="string" Class="mb-2" Label="Where the Organizr cookie signs people in" @bind-Value="OrganizrCookieScope"
+                               HelperText="Every app under the shared cookie domain receives the organizr_token cookie. Kept for forward auth only, a copy one of those apps steals still passes your gate as that person, but never opens HomePort.">
+                        <MudSelectItem Value="@("auto")">@(string.IsNullOrWhiteSpace(Options.CookieDomain) ? "Automatic: everywhere, as there's no shared cookie domain" : "Automatic: only for forward auth, as a cookie domain is set")</MudSelectItem>
+                        <MudSelectItem Value="@("forward-auth")">Only for forward auth (the gate's checks)</MudSelectItem>
+                        <MudSelectItem Value="@("everywhere")">Everywhere, as in Organizr</MudSelectItem>
+                    </MudSelect>
+                    <MudSwitch T="bool" @bind-Value="_signin.OrganizrCookieHostOnly" Color="Color.Primary" Label="Keep the Organizr cookie on this host only" />
+                    <MudText Typo="Typo.body2" Class="mb-4 mud-text-secondary">
+                        Stops sharing organizr_token with other subdomains. Turn it on only once no gate on another host reads it: the nginx gate is retired
+                        and every built-in gate app uses the host-only cookie. Copies already in browsers go when people sign out.
+                    </MudText>
                     <MudText Class="mb-2">Scripts and the nginx gate can call the Organizr-compatible API with the API key in a <code>Token</code> header. It acts as an admin. For scripts, prefer an <MudLink Href="/admin/api-tokens">API token</MudLink> with only the scopes the script needs and an end date.</MudText>
                     @if (_newApiKey is not null)
                     {
@@ -308,6 +319,13 @@
     private string? _savedIssuer;
     private CurrentUser _caller = CurrentUser.Guest;
     private string? _suggestedCookieDomain;
+
+    // SigninSettings.OrganizrCookieForwardAuthOnly: null follows the cookie domain.
+    private string OrganizrCookieScope
+    {
+        get => _signin?.OrganizrCookieForwardAuthOnly switch { true => "forward-auth", false => "everywhere", null => "auto" };
+        set => _signin!.OrganizrCookieForwardAuthOnly = value switch { "forward-auth" => true, "everywhere" => false, _ => null };
+    }
     private string? _backgroundUrl;
     private int _dim = SigninBackgroundSettings.DefaultDim;
     private readonly FormSnapshot _saved = new();
