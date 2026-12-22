@@ -83,15 +83,18 @@ public sealed class UserIdentifier
         }
 
         var changed = db.ChangeTracker.Entries<User>()
-            .Where(entry => entry.State == EntityState.Added || (entry.State == EntityState.Modified && IdentifierChanged(entry)))
-            .Select(entry => entry.Entity)
+            .Where(entry => entry.State == EntityState.Added || (entry.State == EntityState.Modified && ModifiedKinds(entry).Count > 0))
             .ToList();
-        foreach (var user in changed)
+        foreach (var entry in changed)
         {
-            var wanted = Of(user);
-            var query = db.UserIdentifiers.Where(row => row.UserId == user.Id);
-            var stored = db.Entry(user).State == EntityState.Added ? []
-                : async ? await query.ToListAsync(cancellationToken) : query.ToList();
+            var user = entry.Entity;
+            var added = entry.State == EntityState.Added;
+            // Only the kinds this save writes: another context may have changed the others since this one read the account,
+            // and the save leaves those columns as they are in the database, so their rows must stay too.
+            var kinds = added ? AllKinds : ModifiedKinds(entry);
+            var wanted = Of(user).Where(pair => kinds.Contains(pair.Kind)).ToHashSet();
+            var query = db.UserIdentifiers.Where(row => row.UserId == user.Id && kinds.Contains(row.Kind));
+            var stored = added ? [] : async ? await query.ToListAsync(cancellationToken) : query.ToList();
             foreach (var row in stored.Where(row => !wanted.Contains((row.Kind, row.Key))))
             {
                 db.UserIdentifiers.Remove(row);
@@ -104,10 +107,45 @@ public sealed class UserIdentifier
         }
     }
 
-    private static bool IdentifierChanged(Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry<User> entry) =>
-        entry.Property(u => u.Username).IsModified || entry.Property(u => u.Email).IsModified ||
-        entry.Property(u => u.PrincipalName).IsModified || entry.Property(u => u.OtherEmails).IsModified;
+    /// <summary>
+    /// Stops tracking the rows once saved. They're read afresh for every change, and a long-lived context (a Blazor
+    /// circuit) holding old ones would otherwise delete rows another context already replaced when it deletes the account.
+    /// </summary>
+    internal static void Forget(HomePortDb db)
+    {
+        foreach (var entry in db.ChangeTracker.Entries<UserIdentifier>().Where(e => e.State == EntityState.Unchanged).ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+    }
 
+    private static readonly List<string> AllKinds = [UsernameKind, EmailKind, PrincipalKind, OtherEmailKind];
+
+    private static List<string> ModifiedKinds(Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry<User> entry)
+    {
+        var kinds = new List<string>();
+        if (entry.Property(u => u.Username).IsModified)
+        {
+            kinds.Add(UsernameKind);
+        }
+
+        if (entry.Property(u => u.Email).IsModified)
+        {
+            kinds.Add(EmailKind);
+        }
+
+        if (entry.Property(u => u.PrincipalName).IsModified)
+        {
+            kinds.Add(PrincipalKind);
+        }
+
+        if (entry.Property(u => u.OtherEmails).IsModified)
+        {
+            kinds.Add(OtherEmailKind);
+        }
+
+        return kinds;
+    }
     /// <summary>
     /// Fills the table from every account when it's empty but accounts exist: after the migration that adds it, or after
     /// restoring a backup made before it. One transaction, holding the write lock, so no account changes in between.

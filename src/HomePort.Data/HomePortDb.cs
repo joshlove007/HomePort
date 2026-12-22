@@ -66,13 +66,17 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         UserIdentifier.SyncAsync(this, async: false, CancellationToken.None).GetAwaiter().GetResult();
-        return base.SaveChanges(acceptAllChangesOnSuccess);
+        var saved = base.SaveChanges(acceptAllChangesOnSuccess);
+        UserIdentifier.Forget(this);
+        return saved;
     }
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
         await UserIdentifier.SyncAsync(this, async: true, cancellationToken);
-        return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        var saved = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        UserIdentifier.Forget(this);
+        return saved;
     }
 
     /// <summary>

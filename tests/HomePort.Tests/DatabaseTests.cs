@@ -274,6 +274,25 @@ public sealed class DatabaseTests
             await db.SaveChangesAsync(cancel);
             Assert.False(await db.UserIdentifiers.AnyAsync(cancel));
 
+            // Two pages hold the same account and each changes a different identifier: neither undoes the other's.
+            var shared = new User { Username = "Carol", Email = "carol@example.test" };
+            db.Users.Add(shared);
+            await db.SaveChangesAsync(cancel);
+            await using (var first = new HomePortDb(options))
+            await using (var second = new HomePortDb(options))
+            {
+                var inFirst = await first.Users.SingleAsync(u => u.Id == shared.Id, cancel);
+                var inSecond = await second.Users.SingleAsync(u => u.Id == shared.Id, cancel);
+                inFirst.Email = "carol@new.example.test";
+                await first.SaveChangesAsync(cancel);
+                inSecond.PrincipalName = "carol@corp.example.test";
+                await second.SaveChangesAsync(cancel);
+            }
+
+            Assert.Equal(["email:carol@new.example.test", "principal:carol@corp.example.test", "username:carol"], await KeysAsync(db, shared.Id));
+            db.Users.Remove(shared);
+            await db.SaveChangesAsync(cancel);
+
             // Accounts saved before the table existed (here: written around the model) get theirs at startup, once.
             await db.Database.OpenConnectionAsync(cancel);
             await InsertAsync(db.Database.GetDbConnection(), "Users", new() { ["Id"] = 7, ["Username"] = "Bob", ["Email"] = " BOB@example.test " }, cancel);
