@@ -80,7 +80,8 @@
                                 nginx gate, the number its auth check asked for (<code>/api/v2/auth/4</code> is 4, User).
                             </MudAlert>
                         }
-                        <MudSelect T="int" Label="Highest group allowed" @bind-Value="Form.MinGroupId" HelperText="This group and every group with a lower number, once signed in.">
+                        <MudSelect T="int" Label="Highest group allowed" @bind-Value="Form.MinGroupId" Disabled="@(Form.TabId is not null)"
+                                   HelperText="@(Form.TabId is null ? "This group and every group with a lower number, once signed in." : "The tab's group: change who sees the tab in the tab editor.")">
                             @foreach (var (id, name) in Groups.Where(g => g.Id < GroupLevels.AnySignedIn))
                             {
                                 <MudSelectItem Value="id">@id · @name</MudSelectItem>
@@ -175,7 +176,10 @@
                     <TitleContent>@SectionTitle("Advanced", AdvancedHint)</TitleContent>
                     <ChildContent>
                         <MudSwitch T="bool" @bind-Value="Form.PreserveHost" Label="Send the public host name to the app" />
-                        <MudSwitch T="bool" @bind-Value="Form.HostOnlyCookie" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
+                        @if (Form.PathPrefix is null)
+                        {
+                            <MudSwitch T="bool" @bind-Value="Form.HostOnlyCookie" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
+                        }
                         @foreach (var formWarning in new[] { GateAdmin.PortWarning(Form.Host, Form.HostOnlyCookie), GateAdmin.CrossSiteWarning(Form.Host, Form.HostOnlyCookie, Config.PortalHost, FramedTabs) }.OfType<string>())
                         {
                             <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2 hp-gate-warn">@formWarning</MudAlert>

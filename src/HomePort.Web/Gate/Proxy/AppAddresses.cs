@@ -192,6 +192,12 @@ internal static class AppAddresses
             return plan with { Problem = $"Every path from {under}{slug} to {under}{slug}-{MaxSuffix} is taken. Rename the tab." };
         }
 
+        // Never a prefix the gate would refuse to serve (it would leave the tab on a dead address).
+        if (!GateConfig.IsUsablePrefix(prefix, reserved))
+        {
+            return plan with { Problem = $"{prefix}/ can't be an app's address on HomePort's host. Rename the tab." };
+        }
+
         if (prefix != under + slug)
         {
             notes.Add($"{under}{slug}/ is already another app's, so this tab gets {prefix}/.");
@@ -213,7 +219,7 @@ internal static class AppAddresses
         HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab, AppAddressRequest request)
     {
         var plan = await PlanAsync(db, services, tab, request);
-        var admin = caller.GroupId == GroupLevels.Admin;
+        var admin = IsAdmin(caller);
         if (!plan.Wanted)
         {
             if (plan.Existing is not { } old)
@@ -264,7 +270,8 @@ internal static class AppAddresses
         }
 
         var settingsStore = services.GetRequiredService<SettingsStore>();
-        if (!plan.GateOn)
+        // Only a new app needs the gate running; changing or removing one works with it off too.
+        if (!plan.GateOn && plan.Existing is null)
         {
             if (!request.TurnOnGate || !plan.CanTurnOnGate)
             {
@@ -327,21 +334,63 @@ internal static class AppAddresses
     }
 
     /// <summary>
-    /// After an Admin deletes a tab: its app goes too. Call in the same transaction, before the tab row is removed.
+    /// Before a tab is deleted (same transaction): its app address on the gate goes with it. That's a gate change, so a tab
+    /// that has one takes an Admin; anyone else gets the error and nothing is removed. Returns whether an app was removed
+    /// (reload the gate after the commit).
     /// </summary>
-    public static async Task RemoveForDeletedTabAsync(HomePortDb db, CurrentUser caller, TimeProvider time, Tab tab)
+    public static async Task<(bool Removed, AdminError? Error)> RemoveForDeletedTabAsync(HomePortDb db, CurrentUser caller, TimeProvider time, Tab tab)
     {
-        foreach (var app in await db.GatedApps.Where(a => a.TabId == tab.Id).ToListAsync())
+        var apps = await db.GatedApps.Where(a => a.TabId == tab.Id).ToListAsync();
+        if (apps.Count == 0)
+        {
+            return (false, null);
+        }
+
+        if (!IsAdmin(caller))
+        {
+            return (false, new AdminError(StatusCodes.Status403Forbidden, "This tab has an app address on the gate, so only an Admin can delete it."));
+        }
+
+        foreach (var app in apps)
         {
             db.GatedApps.Remove(app);
             await db.GateHandshakeCodes.Where(c => c.AppId == app.Id).ExecuteDeleteAsync();
             AdminAudit.Add(db, caller, time, "gate.app.delete", Describe(app, tab, ["removed with its tab"]));
         }
+
+        return (true, null);
     }
 
     /// <summary>Whether HomePort's session cookie, set for <paramref name="cookieDomain"/> (<c>.example.com</c>), is sent to <paramref name="host"/>.</summary>
     internal static bool CookieReaches(string? cookieDomain, string host) =>
         cookieDomain?.Trim().TrimStart('.').ToLowerInvariant() is { Length: > 0 } domain && (host == domain || host.EndsWith("." + domain, StringComparison.Ordinal));
+
+    /// <summary>A full Admin, as every gate change needs: an API token scoped below admin never counts, whatever its level.</summary>
+    public static bool IsAdmin(CurrentUser caller) => caller.GroupId == GroupLevels.Admin && !caller.IsScopedToken;
+
+    /// <summary>
+    /// For the Organizr-compatible tab routes, inside their transaction: a tab with an app address on the gate keeps it in
+    /// step (<see cref="SyncAsync"/>: removed when the tab no longer opens "this window", the group kept equal), and only
+    /// an Admin may change how it opens or who sees it. Tabs without one are left as they are (the API never makes one).
+    /// Returns whether the gate changed (reload it after the commit), or the error.
+    /// </summary>
+    public static async Task<(bool Changed, AdminError? Error)> SyncFromApiAsync(HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab)
+    {
+        if (await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.TabId == tab.Id) is not { } app)
+        {
+            return (false, null);
+        }
+
+        // The API can't say where the app really runs, so it can't move a "this window" tab's address either.
+        if (IsThisWindow(tab) && !PointsAt(tab.Url, app))
+        {
+            return (false, new AdminError(StatusCodes.Status422UnprocessableEntity,
+                "This tab's address is its app address on the gate. Change where it really runs in the tab editor."));
+        }
+
+        var (outcome, error) = await SyncAsync(db, services, caller, time, tab, new AppAddressRequest { StripPrefix = app.StripPathPrefix });
+        return (outcome is not null, error);
+    }
 
     /// <summary>The highest group the gate lets in for a tab: the tab's own, or anyone signed in for a guests' tab.</summary>
     public static int GroupFor(Tab tab) => Math.Clamp(tab.GroupId, GroupLevels.Admin, GroupLevels.AnySignedIn);
@@ -364,12 +413,17 @@ internal static class AppAddresses
     private static readonly AdminError OnlyAdmins =
         new(StatusCodes.Status403Forbidden, "This tab has an app address on the gate, so only an Admin can change how it opens, who sees it or where it runs.");
 
-    /// <summary>The first of <c>slug</c>, <c>slug-2</c>, ... whose <paramref name="name"/> isn't taken, or null.</summary>
+    /// <summary>
+    /// The first of <c>slug</c>, <c>slug-2</c>, ... whose <paramref name="name"/> isn't taken, or null. A numbered slug is
+    /// shortened to stay within <see cref="AppSlugs.MaxLength"/>, as the gate requires.
+    /// </summary>
     private static string? Free(string slug, Func<string, string> name, Func<string, bool> taken)
     {
         for (var i = 1; i <= MaxSuffix; i++)
         {
-            var candidate = name(i == 1 ? slug : $"{slug}-{i.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+            var suffix = i == 1 ? string.Empty : "-" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var stem = slug.Length + suffix.Length > AppSlugs.MaxLength ? slug[..(AppSlugs.MaxLength - suffix.Length)].TrimEnd('-') : slug;
+            var candidate = name(stem + suffix);
             if (!taken(candidate))
             {
                 return candidate;

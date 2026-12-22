@@ -344,7 +344,12 @@ internal static class GateAdmin
         app.AllowLocalBackend = form.AllowLocalBackend;
         app.AcceptAnyCertificate = form.AcceptAnyCertificate;
         app.Mode = form.Mode;
-        app.MinGroupId = form.MinGroupId;
+        // An app made for a tab lets in the tab's group (AppAddresses keeps them equal): only the tab editor changes it.
+        if (app.TabId is null)
+        {
+            app.MinGroupId = form.MinGroupId;
+        }
+
         app.AllowedUserIds = users;
         app.AllowedGroupIds = groups;
         app.LanCidrs = lan;
@@ -358,7 +363,8 @@ internal static class GateAdmin
         app.PassPortalCookies = form.PassPortalCookies;
         app.ForwardCookies = Enum.IsDefined(form.ForwardCookies) ? form.ForwardCookies : GateCookieForwarding.All;
         app.CookieAllowList = cookieNames;
-        app.HostOnlyCookie = form.HostOnlyCookie;
+        // Path-mode apps share HomePort's host, where the handshake has nowhere to land.
+        app.HostOnlyCookie = form.HostOnlyCookie && app.PathPrefix is null;
         app.Framing = Enum.IsDefined(form.Framing) ? form.Framing : GateFraming.AppDecides;
         app.ExtraFrameAncestors = ancestors;
         app.FixHttpRedirects = form.FixHttpRedirects;

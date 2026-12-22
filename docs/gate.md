@@ -441,8 +441,10 @@ That's all; HomePort (only for an Admin, since it changes the gate):
 
 Every step is in the audit log: `gate.app.create`, `gate.app.update`, `gate.app.delete` (each naming the tab),
 `gate.app.trust`, `gate.proxy`, `gate.addresses` and `gate.wildcard`. Co-Admins can edit such a tab's name, icon and
-category, but changing how it opens, who sees it, where it runs, or deleting it, takes an Admin. Changes made through
-the Organizr-compatible API don't update the app; open the tab in the editor and save it again.
+category, but changing how it opens, who sees it, where it runs, or deleting it, takes an Admin. The
+Organizr-compatible tab routes follow the same rules: `DELETE /api/v2/tabs/{id}` removes the app with the tab (Admins
+only), and `PUT /api/v2/tabs/{id}` keeps the app's group equal to the tab's and removes the app when the tab no
+longer opens "this window" (Admins only); it refuses to change such a tab's address, which is the app's.
 
 ### Two kinds of address
 

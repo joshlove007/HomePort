@@ -600,6 +600,85 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
     }
 
     [Fact]
+    public async Task The_compat_api_keeps_a_tabs_app_address_in_step_and_only_admins_change_it()
+    {
+        var (admin, tab) = await SetUpAsync("Api Tab " + Suffix(), gateOn: true, lan: false, wildcard: true);
+        Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest())).Error);
+        using var coAdmin = await Factory.SignedInClientAsync(await Factory.AddUserAsync("api-co-" + Suffix(), GroupLevels.CoAdmin));
+        using var asAdmin = await Factory.SignedInClientAsync((await ReadAsync(db => db.Users.SingleAsync(u => u.Id == admin.Id!.Value, Cancel)))!);
+
+        // A co-admin may neither delete it nor change how it opens or who sees it.
+        using (var refused = await coAdmin.DeleteAsync(new Uri($"/api/v2/tabs/{tab.Id}", UriKind.Relative), Cancel))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await PutAsync(coAdmin, tab.Id, new { group_id = 2 })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PutAsync(coAdmin, tab.Id, new { type = 1 })).StatusCode);
+        Assert.Equal(GroupLevels.User, (await TabAsync(tab.Id)).GroupId);
+        Assert.NotNull(await AppForAsync(tab.Id));
+
+        // An Admin changing the group changes the app's; changing how it opens removes the app.
+        Assert.Equal(HttpStatusCode.OK, (await PutAsync(asAdmin, tab.Id, new { group_id = 2 })).StatusCode);
+        Assert.Equal(2, (await AppForAsync(tab.Id))!.MinGroupId);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await PutAsync(asAdmin, tab.Id, new { url = "https://elsewhere.example.net/" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PutAsync(asAdmin, tab.Id, new { type = 1 })).StatusCode);
+        Assert.Null(await AppForAsync(tab.Id));
+        Assert.Equal("http://192.168.1.50:8096/", (await TabAsync(tab.Id)).Url);
+
+        // Deleting a tab with an app address removes the app and takes it off the running gate.
+        var (_, other) = await SetUpAsync("Api Delete " + Suffix(), gateOn: true, lan: false, wildcard: true);
+        Assert.Null((await SyncAsync(admin, other.Id, new AppAddressRequest())).Error);
+        var otherHost = (await AppForAsync(other.Id))!.Host;
+        var gate = Factory.Services.GetRequiredService<GateConfig>();
+        await gate.ReloadAsync(Cancel);
+        Assert.Contains(gate.Routes, route => route.Host == otherHost);
+        using (var deleted = await asAdmin.DeleteAsync(new Uri($"/api/v2/tabs/{other.Id}", UriKind.Relative), Cancel))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        }
+
+        Assert.Null(await AppForAsync(other.Id));
+        Assert.False(await ReadAsync(db => db.Tabs.AnyAsync(t => t.Id == other.Id, Cancel)));
+        Assert.DoesNotContain(gate.Routes, route => route.Host == otherHost);
+        Assert.Contains(await AuditAsync(), entry => entry.Action == "gate.app.delete" && entry.Detail?.Contains("removed with its tab", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
+    public async Task An_import_never_takes_a_path_app_or_homeports_own_host()
+    {
+        var (admin, tab) = await SetUpAsync("Import Path " + Suffix(), gateOn: true, lan: false, wildcard: false);
+        Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest { ConfirmTrust = true })).Error);
+        var before = (await AppForAsync(tab.Id))!;
+        const string file = """{ "format": "homeport-gate/1", "apps": [ { "host": "portal.example.com", "upstream": "http://192.168.1.99:80", "mode": "lan" } ] }""";
+
+        (GateImportPlan? Plan, AdminError? Error) result = default;
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            var options = scope.ServiceProvider.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>();
+            await AdminWrite.RunAsync(db, async () =>
+            {
+                result = await GateImport.ImportAsync(db, admin, TimeProvider.System, options, file);
+                return result.Error;
+            }, Cancel);
+        }
+
+        Assert.NotNull(result.Error);
+        Assert.Contains(result.Plan!.Errors, error => error.Contains("HomePort's own host", StringComparison.Ordinal));
+        var after = (await AppForAsync(tab.Id))!;
+        Assert.Equal((before.BackendUrl, before.Mode, before.PathPrefix), (after.BackendUrl, after.Mode, after.PathPrefix));
+    }
+
+    private static async Task<HttpResponseMessage> PutAsync(HttpClient client, int tabId, object body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, new Uri($"/api/v2/tabs/{tabId}", UriKind.Relative)) { Content = System.Net.Http.Json.JsonContent.Create(body) };
+        var response = await client.SendAsync(request, Cancel);
+        await response.Content.LoadIntoBufferAsync(Cancel);
+        return response;
+    }
+
+    [Fact]
     public async Task A_tab_on_a_gated_app_added_by_hand_keeps_it()
     {
         var host = "manual-" + Suffix() + ".example.com";

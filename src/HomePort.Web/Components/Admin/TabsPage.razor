@@ -516,14 +516,9 @@ else
             if (existing is not null)
             {
                 // Its app address on the gate goes with it; that's a gate change, so it takes an Admin.
-                if (await db.GatedApps.AnyAsync(a => a.TabId == existing.Id))
+                if ((await AppAddresses.RemoveForDeletedTabAsync(db, caller, Time, existing)).Error is { } refused)
                 {
-                    if (caller.GroupId != GroupLevels.Admin)
-                    {
-                        return new AdminError(StatusCodes.Status403Forbidden, "This tab has an app address on the gate, so only an Admin can delete it.");
-                    }
-
-                    await AppAddresses.RemoveForDeletedTabAsync(db, caller, Time, existing);
+                    return refused;
                 }
 
                 db.Tabs.Remove(existing);

@@ -300,7 +300,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             app.PathPrefixes,
             app.PreserveHost,
             app.PassPortalCookies,
-            app.HostOnlyCookie,
+            app.HostOnlyCookie && app.PathPrefix is null,
             app.Maintenance,
             app.MaintenanceMessage,
             app.Framing,
