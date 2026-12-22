@@ -10,13 +10,16 @@ using static HomePort.Tests.CompatCalls;
 namespace HomePort.Tests;
 
 /// <summary>PUT /api/v2/config never lets anyone past what the settings pages allow: Admin-only keys and the credential binding rule.</summary>
-public sealed class ConfigTrustTests : IDisposable
+public sealed class ConfigTrustTests(HomePortFactory factory) : IClassFixture<HomePortFactory>, IAsyncLifetime
 {
-    private readonly HomePortFactory _factory = new();
+    private readonly HomePortFactory _factory = factory;
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    public void Dispose() => _factory.Dispose();
+    // One host for the class: every case starts from its settings and secrets as they were at start.
+    public async ValueTask InitializeAsync() => await _factory.RestoreSettingsAsync();
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     private async Task<HttpClient> SignedInAsync(int groupId) => await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("trust"), groupId));
 
