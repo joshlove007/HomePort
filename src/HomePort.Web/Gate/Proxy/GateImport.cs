@@ -408,9 +408,10 @@ internal static class GateImport
             var ids = new List<int>();
             foreach (var name in names)
             {
-                if (users.FirstOrDefault(u => string.Equals(u.Username, name?.Trim(), StringComparison.OrdinalIgnoreCase)) is { } user)
+                // Users are value tuples: FirstOrDefault would hand back (0, null) for a name nobody has.
+                if (users.Where(u => string.Equals(u.Username, name?.Trim(), StringComparison.OrdinalIgnoreCase)).Select(u => (int?)u.Id).FirstOrDefault() is { } userId)
                 {
-                    ids.Add(user.Id);
+                    ids.Add(userId);
                 }
                 else
                 {

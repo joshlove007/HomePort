@@ -515,6 +515,18 @@ public sealed class GateImportTests
     }
 
     [Fact]
+    public void An_unknown_user_name_is_reported_rather_than_read_as_user_0()
+    {
+        var problems = new List<string>();
+        var form = new GateAppForm();
+
+        GateImport.ApplyFields(new GateImportApp { AllowUsers = ["nobody-here", "alice"] }, form, [(5, "alice")], [], problems);
+
+        Assert.Equal(["there is no user \"nobody-here\"."], problems);
+        Assert.Equal([5], form.AllowedUserIds);
+    }
+
+    [Fact]
     public void A_typo_is_reported_by_where_it_is_without_naming_dotnet_types()
     {
         var (_, error) = GateImport.Read("""{ "format": "homeport-gate/1", "apps": [{ "host": "x.example.com", "upsteam": "http://192.168.0.2/" }] }""");
