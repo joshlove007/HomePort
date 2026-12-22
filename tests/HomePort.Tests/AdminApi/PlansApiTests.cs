@@ -128,6 +128,13 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         Assert.All(audit, entry => Assert.EndsWith($"asked for by token '{riggingName}'", entry.Detail, StringComparison.Ordinal));
         Assert.Equal(PlansAdmin.Applied, (await GetAsync(rigging, id)).GetProperty("status").GetString());
         Assert.NotEqual(0, riggingId);
+
+        // Applied: its page doesn't pretend the steps went stale.
+        var viewer = await Factory.AddUserAsync(Unique("plan-viewer"), GroupLevels.Admin);
+        using var client = await Factory.SignedInClientAsync(viewer);
+        var html = await client.GetStringAsync(new Uri($"/admin/plans/{id}", UriKind.Relative), Cancel);
+        Assert.Contains("Applied", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Changed since the plan was made", html, StringComparison.Ordinal);
     }
 
     [Fact]
