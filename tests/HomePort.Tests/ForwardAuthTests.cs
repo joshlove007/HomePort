@@ -598,10 +598,15 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
     [InlineData("192.168.1.50", "sonarr.example.com", null)]
     [InlineData(Proxy, "radarr.example.com", null)]
     [InlineData(Proxy, "sonarr.example.com.evil.example", null)]
+    [InlineData(Proxy, "me@sonarr.example.com", null)]
+    [InlineData(Proxy, "sonarr.example.com/evil", null)]
+    [InlineData(Proxy, "evil.example, sonarr.example.com", "https://sonarr.example.com/x")]
     [InlineData(Proxy, "portal.example.com", "https://portal.example.com/x")]
     public async Task Return_urls_only_come_from_trusted_proxies_and_protected_hosts(string from, string host, string? rd)
     {
-        using var response = await SendAsync("/auth/check", from: from, headers: [("X-Forwarded-Proto", "https"), ("X-Forwarded-Host", host), ("X-Forwarded-Uri", "/x")]);
+        // Called by HomePort's public name: a forwarded host that isn't usable never falls back to it.
+        using var response = await SendAsync("/auth/check", from: from,
+            headers: [("Host", "portal.example.com"), ("X-Forwarded-Proto", "https"), ("X-Forwarded-Host", host), ("X-Forwarded-Uri", "/x")]);
 
         var link = rd is null ? $"{ForwardAuthFixture.PublicUrl}/signin" : $"{ForwardAuthFixture.PublicUrl}/signin?rd={Uri.EscapeDataString(rd)}";
         Assert.Equal(link, Header(response, ForwardAuthEndpoints.SignInHeader));
@@ -648,7 +653,7 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
 
         Assert.Equal("https://homepage.example.com/signin", Header(response, ForwardAuthEndpoints.SignInHeader));
 
-        // Without X-Forwarded-Host the forwarded-headers step leaves X-Original-Host alone, so a client could send one.
+        // Nor does any other host header a client could send.
         using var spoofing = new HttpRequestMessage(HttpMethod.Get, new Uri("/auth/check", UriKind.Relative));
         spoofing.Headers.Host = "homepage.example.com";
         spoofing.Headers.Add(HomePortFactory.RemoteAddressHeader, Proxy);

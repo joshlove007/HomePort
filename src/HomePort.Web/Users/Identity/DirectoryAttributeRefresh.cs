@@ -6,6 +6,22 @@ using Microsoft.EntityFrameworkCore;
 namespace HomePort.Web.Users.Identity;
 
 /// <summary>
+/// How a directory attribute refresh went: how many accounts changed, and whether it stopped early because the lookup
+/// account's bind failed (<see cref="FailedBind"/>) or the directory settings changed meanwhile.
+/// </summary>
+internal sealed record DirectoryAttributeRefreshResult(int Updated, LdapBindStatus? FailedBind = null, bool DirectoryChanged = false)
+{
+    public bool Stopped => FailedBind is not null || DirectoryChanged;
+
+    /// <summary>What the admin pages say after "Refresh linked accounts now".</summary>
+    public string Message => FailedBind is { } status
+        ? $"The lookup account couldn't search the directory ({status}), so the refresh stopped after {Updated} updated. Check the lookup account on the Sign-in page."
+        : DirectoryChanged
+            ? $"The directory settings changed while the refresh ran, so it stopped after {Updated} updated. Run it again to use the new settings."
+            : $"Linked accounts checked; {Updated} updated.";
+}
+
+/// <summary>
 /// Re-reads the mapped attributes of every enabled account linked to the configured directory, with the lookup account,
 /// as part of the scheduled directory refresh (the one that refreshes directory photos, <c>/admin/profiles</c>) or when
 /// an admin asks, and applies the directory group mapping (<see cref="DirectoryGroupSync"/>) when it's on. Like the
@@ -15,8 +31,8 @@ namespace HomePort.Web.Users.Identity;
 /// </summary>
 internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory scopes, ILogger<DirectoryAttributeRefresh> logger)
 {
-    /// <summary>How many accounts changed; 0 when there's no directory or it maps nothing.</summary>
-    public async Task<int> RefreshAsync(CancellationToken cancellationToken)
+    /// <summary>How many accounts changed (0 when there's no directory or it maps nothing), and whether the run stopped early.</summary>
+    public async Task<DirectoryAttributeRefreshResult> RefreshAsync(CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -24,7 +40,7 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
         var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         if (!ldap.Enabled || !ldap.IsConfigured || string.IsNullOrWhiteSpace(ldap.BaseDn))
         {
-            return 0;
+            return new DirectoryAttributeRefreshResult(0);
         }
 
         var source = IdentitySources.ForDirectory(ldap);
@@ -32,7 +48,7 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
         var groupQuery = ldap.Groups.Query(ldap);
         if (!mapsAttributes && groupQuery is null)
         {
-            return 0;
+            return new DirectoryAttributeRefreshResult(0);
         }
 
         var issuer = PasswordSignIn.DirectoryIssuer(ldap);
@@ -52,14 +68,14 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
             if (result.Status != LdapBindStatus.Ok)
             {
                 LogStopped(logger, result.Status);
-                return updated;
+                return new DirectoryAttributeRefreshResult(updated, FailedBind: result.Status);
             }
 
             var current = await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
             if (!current.Enabled || PasswordSignIn.DirectoryIssuer(current) != issuer)
             {
                 LogDirectoryChanged(logger);
-                return updated;
+                return new DirectoryAttributeRefreshResult(updated, DirectoryChanged: true);
             }
 
             if (result.Person is not { } person)
@@ -96,7 +112,7 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
         }
 
         LogRefreshed(logger, links.Count, updated);
-        return updated;
+        return new DirectoryAttributeRefreshResult(updated);
     }
 
     /// <summary>

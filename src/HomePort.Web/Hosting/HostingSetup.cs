@@ -20,8 +20,10 @@ internal static class HostingSetup
         builder.Services.Configure<ForwardedHeadersOptions>(forwarded =>
         {
             // Behind a TLS-terminating reverse proxy the app has to trust X-Forwarded-Proto so redirects and cookies
-            // use https, but only from the proxy's network.
-            forwarded.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
+            // use https, but only from the proxy's network. Not X-Forwarded-Host: proxies often pass on whatever the
+            // client sent there, so Request.Host stays the Host header the proxy routed by. Forward auth reads the
+            // header itself (TrustedProxy.ForwardedHost), only for the protected app's sign-in link.
+            forwarded.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
             forwarded.KnownIPNetworks.Clear();
             forwarded.KnownProxies.Clear();
             foreach (var network in options.GetTrustedProxyNetworks())
