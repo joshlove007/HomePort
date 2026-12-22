@@ -596,7 +596,7 @@ longer opens in a window of its own (Admins only); it refuses to change such a t
 | | Subdomain (recommended) | Path on HomePort's address |
 | --- | --- | --- |
 | Address | `https://jellyfin.homeport.example.com/` | `https://homeport.example.com/jellyfin/` |
-| Needs | A wildcard DNS record, a wildcard certificate and a reverse proxy rule, once ([below](#optional-upgrade-subdomains)) | Nothing |
+| Needs | A wildcard DNS record, a wildcard certificate and a reverse proxy catch-all, once ([below](#optional-upgrade-subdomains)) | Nothing |
 | The app's pages run | On their own origin, apart from HomePort | **On HomePort's origin** ([read this](#path-mode-means-trusting-the-app)) |
 | The app must | Nothing special | Work under a path: a base URL setting, or only relative links |
 
@@ -699,22 +699,86 @@ Three pieces, once, for the app domain (here `homeport.example.com`; apps become
 1. **DNS**: a wildcard record `*.homeport.example.com` pointing where `homeport.example.com` points (a `CNAME` to it,
    or the same `A` record), at your DNS provider.
 2. **Certificate**: one covering `*.homeport.example.com`. Wildcard certificates need a DNS challenge.
-3. **Reverse proxy**: a rule sending `*.homeport.example.com` to HomePort, keeping the host name (as for any
-   [gated host](#before-you-turn-it-on)).
+3. **Reverse proxy**: a catch-all sending `*.homeport.example.com` to HomePort, keeping the host name (as for any
+   [gated host](#before-you-turn-it-on)) and passing WebSockets.
 
-On **Synology DSM 7**:
+On **Synology DSM 7** the wildcard can't be a reverse proxy rule; it's a small nginx file of your own instead.
 
-- *Certificate*: Control Panel > Security > Certificate > **Add**. DSM's own Let's Encrypt only issues wildcard
-  certificates for Synology DDNS names (`*.yourname.synology.me`); for your own domain, get one with a DNS challenge
-  (for example `acme.sh` with your DNS provider's API) and **Import certificate** it there. Then **Settings** and pick it
-  for the reverse proxy rule below.
-- *Reverse proxy*: Control Panel > Login Portal > Advanced > **Reverse Proxy** > Create. Source: HTTPS, hostname
-  `*.homeport.example.com`, port 443. Destination: HTTP, `localhost` (or HomePort's address), HomePort's port. Under
-  Custom Header, **Create > WebSocket**.
-- Then **Admin > Gate > App addresses > Test again** in HomePort. New "this window" tabs get subdomains from then on.
+**Why not a rule.** DSM's template for a reverse proxy rule writes the source host name twice: as `server_name` and in
+a guard, `if ($host !~ "(^<host name>$)") { return 404; }`. With `*.homeport.example.com` that guard is the regular
+expression `(^*.homeport.example.com$)`, which nginx can't compile ("nothing to repeat"). DSM's own pages, the Login
+Portal and every reverse proxy rule share that one nginx, so a configuration it can't load takes down every DSM web
+service at once. (If DSM escaped the `*` instead, the guard would turn every real name away with a 404.) Don't try it.
 
-With the wildcard in place, any name under the app domain reaches HomePort; names that aren't an app's just show
-HomePort (without a session, unless `HomePort__CookieDomain` covers them).
+**The catch-all file** sits next to the rules DSM generates. nginx always prefers an exact `server_name` over a
+wildcard, whatever the file order, so every rule you already have keeps its host name; only names without a rule of
+their own reach HomePort.
+
+1. *Certificate*: Control Panel > Security > Certificate > **Add**. DSM's own Let's Encrypt only issues wildcard
+   certificates for Synology DDNS names (`*.yourname.synology.me`); for your own domain, get one with a DNS challenge
+   (for example `acme.sh` with your DNS provider's API) and **Import certificate** it there. The file below uses DSM's
+   **default certificate**, so it follows renewals. DSM's own pages and every rule without a certificate of its own use
+   the default too, so if you make this one the default, it must also cover those names: put them all in one
+   certificate (`example.com`, `*.example.com` and `*.homeport.example.com`, say). To leave the default alone
+   instead, replace the `system_default` include below with `ssl_certificate` and `ssl_certificate_key` lines pointing
+   at the imported certificate's `fullchain.pem` and `privkey.pem` under `/usr/syno/etc/certificate/_archive/<its id>/`.
+2. Over SSH, as root, create `/usr/local/etc/nginx/conf.d/http.<name>.conf` (any name; `http.homeport_edge.conf`,
+   say), with your app domain in `server_name` and HomePort's port (`HOMEPORT_PORT`, 8090 in the compose file) in
+   `proxy_pass`. For the app domain `homeport.example.com` (apps at `jellyfin.homeport.example.com`):
+
+   ```nginx
+   # /usr/local/etc/nginx/conf.d/http.homeport_edge.conf
+   # Every *.homeport.example.com name without a DSM rule of its own goes to HomePort.
+   server {
+       listen 443 ssl;
+       listen [::]:443 ssl;
+       server_name *.homeport.example.com;
+
+       # DSM's default certificate and TLS settings
+       include /usr/syno/etc/www/certificate/system_default/cert.conf*;
+       include /usr/syno/etc/security-profile/tls-profile/config/dsm.conf*;
+
+       location / {
+           proxy_pass http://127.0.0.1:8090;
+           proxy_http_version 1.1;
+           proxy_set_header Host              $host;
+           proxy_set_header X-Real-IP         $remote_addr;
+           proxy_set_header X-Forwarded-For   $remote_addr;   # one hop: replace, don't append
+           proxy_set_header X-Forwarded-Proto $scheme;
+           proxy_set_header Upgrade           $http_upgrade;  # WebSockets
+           proxy_set_header Connection        $connection_upgrade;
+
+           proxy_buffering         off;
+           proxy_request_buffering off;    # stream uploads instead of spooling them on the system partition
+           client_max_body_size    0;      # HomePort's upload limit per app decides
+           proxy_connect_timeout   10s;
+           proxy_read_timeout      3600s;  # at least as long as the longest idle timeout of your gated apps
+           proxy_send_timeout      3600s;
+       }
+   }
+   ```
+
+   `server_name *.homeport.example.com` doesn't match the bare `homeport.example.com`, and a name under it that has a
+   DSM rule or a custom block of its own keeps going there.
+3. Check it and load it. A reload doesn't restart anything, and with `&&` a failed check loads nothing:
+
+   ```bash
+   sudo nginx -t -c /etc/nginx/nginx.conf.run && sudo /usr/syno/bin/synosystemctl reload nginx
+   ```
+
+   If the check fails, move the file out of `conf.d` straight away, before you change anything in DSM: DSM reloads
+   nginx by itself when you save a rule or a certificate, and at every start, and would then load the broken file. Fix
+   it and try again. To undo it later, move the file away and run the same line again.
+4. **Keep a copy of the file somewhere else.** DSM doesn't know about it, and a DSM update can wipe customisations
+   under `/usr/local/etc/nginx/conf.d`; after an update, check it's still there and put it back if not (a scheduled
+   task that copies it back at boot works too).
+5. Then **Admin > Gate > App addresses > Test again** in HomePort. Apps given an address of their own get subdomains
+   from then on, and path-mode apps offer **Give it a subdomain of its own instead**.
+
+With the wildcard in place, any name under the app domain reaches HomePort. A name that isn't HomePort's own or a
+gated app's gets a plain `404` ([Unknown hosts](#unknown-hosts)). A name that has its own DSM rule never reaches
+HomePort, so don't give an app a name that's already in use there.
+
 ## Health, maintenance and logs
 
 - Every enabled backend is checked once a minute (an HTTP GET with a 5 second limit, four at a time). Any HTTP answer is
@@ -784,7 +848,8 @@ app's prefix) to standard output, where `docker logs homeport` shows it:
 
 ## Unknown hosts
 
-With a wildcard rule in front of it (`*.example.com` to HomePort), every name under the domain reaches HomePort.
+With a wildcard catch-all in front of it (`*.example.com` to HomePort, see
+[Optional upgrade: subdomains](#optional-upgrade-subdomains)), every name under the domain reaches HomePort.
 HomePort only answers as itself on its own names: `PublicUrl`'s host, the names in `HomePort__AdditionalHosts__0..n`
 (a test name such as `homeport-test.example.com`), and loopback (`localhost`, `127.0.0.1`, `[::1]`, for the
 container's own healthcheck and an SSH tunnel). A gated app's host goes to the app. Any other name gets a plain `404`
@@ -804,8 +869,8 @@ setup where nothing but your own names can reach it). Without `PublicUrl` every 
 without its port, ignoring case and a trailing dot. An entry in `HomePort__AdditionalHosts` that isn't a host name or
 an address (a scheme, a port, a wildcard) stops HomePort at start-up with a message saying so.
 
-The host is the request's `Host`, or a trusted proxy's `X-Forwarded-Host`; DSM's rules and the edge block in
-[deploy.md](deploy.md#5-dsm-reverse-proxy) pass the name the browser used.
+The host is the request's `Host`, or a trusted proxy's `X-Forwarded-Host`; DSM's rules and the catch-all file in
+[Optional upgrade: subdomains](#optional-upgrade-subdomains) pass the name the browser used.
 
 ## Who can change it
 
