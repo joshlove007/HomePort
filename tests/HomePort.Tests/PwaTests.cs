@@ -26,6 +26,20 @@ public sealed class PwaTests(HomePortFactory factory) : IClassFixture<HomePortFa
         Assert.Contains("no-store", response.Headers.CacheControl?.ToString(), StringComparison.Ordinal);
         Assert.Contains($"const VERSION = '{PwaEndpoints.Version}';", script, StringComparison.Ordinal);
         Assert.DoesNotContain("__HOMEPORT_SW_VERSION__", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("__HOMEPORT_SW_OWN__", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_service_worker_allows_homeports_own_paths_and_never_the_ones_path_apps_live_under()
+    {
+        var own = PwaEndpoints.OwnSegments(factory.Services).ToList();
+
+        Assert.Contains("admin", own);
+        Assert.Contains("pwa", own);
+        Assert.Contains("css", own);
+        // Path-mode apps go under /apps/<slug> when their own name is HomePort's, and elsewhere only off this list.
+        Assert.DoesNotContain(own, segment => segment.Equals("apps", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("const OWN = [\"admin\",\"b\"];", PwaEndpoints.WorkerFor(["b", "Admin"]), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -40,7 +54,7 @@ public sealed class PwaTests(HomePortFactory factory) : IClassFixture<HomePortFa
         // Whole segments of the decoded, lower-case path, so /API/x, /%61pi/x and /api?x are bypassed too.
         Assert.Contains("path = decodeURIComponent(pathname).toLowerCase();", script, StringComparison.Ordinal);
         Assert.Contains("return BYPASS.some((root) => path === root || path.startsWith(root + '/'));", script, StringComparison.Ordinal);
-        Assert.Contains("url.origin !== self.location.origin || bypassed(url.pathname)", script, StringComparison.Ordinal);
+        Assert.Contains("url.origin !== self.location.origin || !ours(url.pathname) || bypassed(url.pathname)", script, StringComparison.Ordinal);
 
         // Requests it might answer: GET only, never with credentials in an Authorization header, same origin only.
         Assert.Contains("request.method !== 'GET' || request.headers.has('Authorization')", script, StringComparison.Ordinal);

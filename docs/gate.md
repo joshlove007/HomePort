@@ -489,7 +489,8 @@ nothing is saved, and the gate never serves a path app nobody confirmed. The con
 (`gate.app.trust`, with who and when). What HomePort still does to keep them apart:
 
 - HomePort's own pages are never served under an app's path: every request under `/<name>/` goes to the app, and
-  HomePort's service worker (the installable app) is told to leave those paths alone.
+  HomePort's service worker (the installable app) only handles HomePort's own paths, so it never answers for an app's,
+  even an older copy of it from before the app was added.
 - The app's answers keep their own headers and Content-Security-Policy; HomePort's are not added.
 - HomePort's sign-in, gate and antiforgery cookies are taken out of every request before it reaches the app, and any
   `Set-Cookie` from the app for those names is dropped.

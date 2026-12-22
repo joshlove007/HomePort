@@ -210,14 +210,23 @@ public sealed class PathAppTests(PathAppFixture fixture) : IClassFixture<PathApp
     }
 
     [Fact]
-    public async Task HomePorts_service_worker_leaves_path_apps_alone()
+    public async Task HomePorts_service_worker_handles_only_its_own_paths_so_path_apps_are_never_its()
     {
         using var response = await GetAsync("/sw.js");
         var script = await response.Content.ReadAsStringAsync(Cancel);
 
-        // Its fetch handler would otherwise answer the app's page loads itself (and the gate would lose Sec-Fetch-Dest).
-        Assert.Contains("const APPS = [\"/down\",\"/kept\",\"/stripped\"];", script, StringComparison.Ordinal);
-        Assert.Contains("APPS.some((root) => path === root || path.startsWith(root + '/'))", script, StringComparison.Ordinal);
+        // An allow-list of HomePort's own first segments, and no list of apps that could go stale in a running worker.
+        var own = Assert.Single(script.Split('\n'), line => line.StartsWith("const OWN = ", StringComparison.Ordinal));
+        var segments = System.Text.Json.JsonSerializer.Deserialize<string[]>(own["const OWN = ".Length..].TrimEnd(';', '\r'))!;
+        Assert.Contains("admin", segments);
+        Assert.Contains("tab", segments);
+        Assert.DoesNotContain("apps", segments);
+        Assert.DoesNotContain("kept", segments);
+        Assert.DoesNotContain("stripped", segments);
+        Assert.DoesNotContain("down", segments);
+        Assert.DoesNotContain("/kept", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("APPS", script, StringComparison.Ordinal);
+        Assert.Contains("url.origin !== self.location.origin || !ours(url.pathname) || bypassed(url.pathname)", script, StringComparison.Ordinal);
     }
 
     [Fact]

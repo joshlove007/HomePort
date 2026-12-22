@@ -797,9 +797,11 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   (`GateConfig.IsUsablePrefix`); `GateRoute.AppPath` is the path without the prefix, for path rules, the bar script and
   the gate's own paths. `GatePathPrefix` rewrites `Location` and `Set-Cookie` paths (adds the prefix where there's no `Path`, drops `__Host-`
   cookies); bodies are never rewritten, and
-  `AppAddressTest` checks the app instead, right after the save. `/sw.js` lists the path apps' prefixes
-  (`PwaEndpoints.WorkerFor`, `APPS` in the worker), so the service worker never answers an app's page loads (it
-  would also take `Sec-Fetch-Dest: document`, and with it the bar, away from them).
+  `AppAddressTest` checks the app instead, right after the save. The service worker handles only HomePort's own
+  paths, an allow-list of its first segments (`PwaEndpoints.OwnSegments`: `AppSlugs.Reserved` without `apps`; `OWN` in
+  the worker) and the root page, so it never answers an app's page loads (it would also take `Sec-Fetch-Dest:
+  document`, and with it the bar, away from them). It holds no list of apps, so an active worker from before an app
+  was added can't answer for it either.
 
 ### Iframe security
 
@@ -1187,7 +1189,8 @@ HomePort is a small progressive web app, on by default; the "Installable app" ca
   splash is less jarring in light mode than a white one in dark); the pages' media-scoped `theme-color` metas colour
   the title bar.
 - **The worker** (`Pwa/service-worker.js`, embedded and served by `Pwa/PwaEndpoints.cs` with `Cache-Control: no-cache,
-  no-store`) keeps one cache, `homeport-static-<version>` (a hash of the build and the worker), and drops older ones
+  no-store`) only handles the root page and paths whose first segment is one of HomePort's own (`OWN`, filled in from
+  `PwaEndpoints.OwnSegments`; anything else, such as a path-mode app, goes to the browser untouched), keeps one cache, `homeport-static-<version>` (a hash of the build and the worker), and drops older ones
   when it activates. It stores only same-origin `GET`s without a query or `Authorization` header for files whose name
   carries `MapStaticAssets`' fingerprint (`app.<10 letters and digits>.css`), requested by the top-level portal window
   (`clients.get(event.clientId)`, `frameType` `top-level`; a same-origin page in a tab's iframe, or a requester it
