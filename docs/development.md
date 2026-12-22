@@ -1156,11 +1156,11 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   group writes it as `user.update` "group A to B" (`AdminAudit.GroupChange`); a sign-in's group mapping writes
   `AdminAudit.MappedGroup` ("..., from keycloak group mapping", no actor) and an account a sign-in creates
   `AdminAudit.CreatedAtSignIn` ("...; in group N"). Then, as a fallback for changes no entry describes, it compares
-  the Admin and Co-Admin accounts (an import), `gate.proxyEnabled` (the config API; audit retention can't hide it) and the stored `ldap`, `sso.jellyfin`
+  the Admin and Co-Admin accounts (an import), `gate.proxyEnabled` (the config API; audit retention can't hide it; a section with a null network list is off, as `GateConfig` reads it) and the stored `ldap`, `sso.jellyfin`
   and `sso.seerr` sections (a save that `CredentialBindings.WeakensTls` calls weaker, https to plain http included, is
   "protection turned off") with what it last saw. The admin pages of those sections write `config.tls-weakened` (the
   section only, no values: `TlsChanges`) when they save weaker TLS; the comparison covers the config API and an
-  import. Its checkpoint, `<DataPath>/security-alerts.json` (not the database, so its bookkeeping never reads as a
+  import. The batch and what those fallbacks compare are read in one snapshot (`SettingsSnapshot`), so a change committed with its entry just after the batch is missing from both. Its checkpoint, `<DataPath>/security-alerts.json` (not the database, so its bookkeeping never reads as a
   changed setting), holds the cursor, those snapshots, and the alerts the sender hasn't finished plus its held-back
   count, which are taken up again after a restart (each skips the channels and recipients already recorded for it, see
   Delivery). It's saved again on the next look whenever that set changed, and right after a restart takes it up. So a
@@ -1181,7 +1181,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   nothing to go on learns the first one quietly; a sign-in whose session can't be read, from before entries named it
   or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), the built-in gate switched
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
-  import (`import.organizr`). A feature whose change should alert writes an audit entry with one of these keys.
+  import (`import.organizr`); a backup restore staged (`database.restore.staged`) and applied (`database.restore`, written at the start that applied it, right after the watcher took its fresh baseline from the restored database). A feature whose change should alert writes an audit entry with one of these keys.
 - **Throttle**: one alert per event and account (or address, IPv6 by /64) per 10 minutes; what's held back follows as
   one summary with a count. Failed sign-ins and lockouts are capped across keys too: a look with 4 or more failing
   accounts or addresses raises one "N accounts or addresses" alert, and at most 5 such alerts go out per window; the
@@ -1190,7 +1190,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   first, so decoys can't hide an attack on an admin; a look where every one is about an admin raises no merged alert. A summary only goes out while its event is still switched on.
   In memory.
 - **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin,
-  protection off, an admin's failed sign-ins or lockout) may take, read before everything else; what doesn't fit is
+  protection off, a backup restore, an admin's failed sign-ins or lockout) may take, read before everything else; what doesn't fit is
   counted into one "held back" summary sent as soon as there's room (also when deliveries finish), never silently
   dropped. The bound counts every alert not finished: queued, being sent or waiting to retry. A few at a time, each delivery
   with one snapshot of the settings and secrets (`SecurityAlertConfig`) that every retry reuses, so a retry never
@@ -1205,14 +1205,14 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   (`SecurityAlertDelivery.AlertId`, `.Target`: `webhook`, `ntfy`, `email:<user id>`), once, and the alert is only
   finished when every job's outcome is recorded; an alert taken up again after a restart, clean or not, only runs the
   jobs not recorded yet, so a recorded delivery is never sent again. A failure to prepare a delivery (reading the
-  settings, secrets or recipients) or to record an outcome keeps the alert pending and tries again a minute later; a
+  settings, secrets or recipients, or for email the mail settings and password read before each try) or to record an outcome keeps the alert (or that job) pending and tries again a minute later without using up a try; a
   delivery that went out is then only recorded. "Send test" sends one right away with the saved settings (10 per
   admin per 10 minutes); it stays disabled ("Turn it on and save first") until the channel is on and saved.
 - **Status** (`SecurityAlertStatus`): whether the saved settings reach anyone, in words, from the settings and
-  secrets as the sender reads them (`SecurityAlertConfig`: one that can't be decrypted counts as missing), whether email is set up and reaches a chosen admin now (`SecurityAlertChannels.RecipientsAsync`)
+  secrets as the sender reads them (`SecurityAlertConfig`: one that can't be decrypted counts as missing), whether email is set up as `Mailer` would send (with a readable password when it signs in with a user name) and reaches a chosen admin now (`SecurityAlertChannels.RecipientsAsync`)
   and each channel's latest alert. A channel is Off, Needs setup (on but missing something), Problem (its latest alert
-  failed; for email, for any admin it went to: its rows grouped by `AlertId`, or by time for rows without one; an email alert
-  the sender still has pending and that hasn't failed for anyone yet leaves the one before it to decide) or OK
+  failed; for email, for any admin it went to: whole alerts newest first, all rows of one `AlertId`, or by time for rows without one; an email alert
+  the sender still has pending, or a test still being sent, that hasn't failed for anyone yet leaves the one before it to decide) or OK
   ("Ready" until something went through it). The page shows it as a strip under its title ("Not delivering: turn on
   email, a webhook or ntfy" in amber, "Delivering to ntfy · webhook has a problem"), its channels first with their
   status beside the title and their fields folded while off, then what to alert on. Switching a channel off puts its

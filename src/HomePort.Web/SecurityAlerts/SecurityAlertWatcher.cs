@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Gate;
+using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 using HomePort.Web.Settings;
 using Microsoft.EntityFrameworkCore;
@@ -105,11 +106,18 @@ internal sealed partial class SecurityAlertWatcher(
             DateTime? lastTime = null;
             try
             {
-                var entries = await db.AuditLog.AsNoTracking()
-                    .Where(a => a.Id > cursor)
-                    .OrderBy(a => a.Id)
-                    .Take(BatchSize)
-                    .ToListAsync(cancellationToken);
+                // The batch and what the fallbacks compare with it, read in one snapshot: a change committed with its
+                // entry just after the batch (a failure, then a demotion) is then missing from both, not only from the
+                // batch, so the fallbacks never take a role or the gate away before its entry is replayed.
+                var (entries, admins, gateOn, tls) = await SettingsSnapshot.ReadAsync(db, async () => (
+                    await db.AuditLog.AsNoTracking()
+                        .Where(a => a.Id > cursor)
+                        .OrderBy(a => a.Id)
+                        .Take(BatchSize)
+                        .ToListAsync(cancellationToken),
+                    await ReadAdminsAsync(db, cancellationToken),
+                    await GateOnAsync(store, logger, cancellationToken),
+                    await ReadTlsAsync(db, cancellationToken)), cancellationToken);
                 foreach (var entry in entries)
                 {
                     if (now - entry.Time < CatchUpLimit)
@@ -130,9 +138,9 @@ internal sealed partial class SecurityAlertWatcher(
                 // While working through a backlog the state follows the entries as they happened: the fallbacks still
                 // alert at once (a flood of entries mustn't hold back a new admin), but only once caught up may the
                 // database as it is now take a role or the gate back, which the next batch may still be judged by.
-                scan.StateChanged |= await CheckAdminsAsync(db, state, entries, now, caughtUp, Raise, cancellationToken);
-                scan.StateChanged |= await CheckGateAsync(store, state, entries, now, caughtUp, Raise, logger, cancellationToken);
-                scan.StateChanged |= await CheckTlsAsync(db, state, scan.TlsAlerted, now, Raise, cancellationToken);
+                scan.StateChanged |= CheckAdmins(state, admins, entries, now, caughtUp, Raise);
+                scan.StateChanged |= CheckGate(state, gateOn, entries, now, caughtUp, Raise);
+                scan.StateChanged |= CheckTls(state, tls, scan.TlsAlerted, now, Raise);
                 // Only once caught up: failures are counted by their own times, and the wall clock would drop the ones
                 // the next batch still needs.
                 if (caughtUp)
@@ -183,9 +191,12 @@ internal sealed partial class SecurityAlertWatcher(
     /// </summary>
     private async Task<bool> StartAsync(HomePortDb db, SettingsStore store, SecurityAlertSettings settings, DateTime now, CancellationToken cancellationToken)
     {
-        var tls = await ReadTlsAsync(db, cancellationToken);
-        var last = await db.AuditLog.MaxAsync(a => (long?)a.Id, cancellationToken) ?? 0;
-        var gateOn = await GateOnAsync(store, logger, cancellationToken);
+        // One snapshot, so the baseline's end of the log and its admins, gate and TLS agree.
+        var (last, admins, gateOn, tls) = await SettingsSnapshot.ReadAsync(db, async () => (
+            await db.AuditLog.MaxAsync(a => (long?)a.Id, cancellationToken) ?? 0,
+            await ReadAdminsAsync(db, cancellationToken),
+            await GateOnAsync(store, logger, cancellationToken),
+            await ReadTlsAsync(db, cancellationToken)), cancellationToken);
         if (SecurityAlertState.Load(StatePath) is { } saved)
         {
             // A database restored from an older backup: start from its end rather than wait for ids to catch up.
@@ -205,8 +216,6 @@ internal sealed partial class SecurityAlertWatcher(
             return false;
         }
 
-        var admins = await db.Users.AsNoTracking().Where(u => u.GroupId <= GroupLevels.CoAdmin)
-            .Select(u => new { u.Id, u.Username, u.GroupId }).ToListAsync(cancellationToken);
         _state = new SecurityAlertState
         {
             AuditCursor = last,
@@ -261,14 +270,12 @@ internal sealed partial class SecurityAlertWatcher(
 
     /// <summary>
     /// The fallback for the built-in gate going from on to off without a <c>gate.proxy</c> entry saying so (the config
-    /// API, an import): the stored setting against the state the entries left. Returns whether that state changed. Until
-    /// <paramref name="caughtUp"/>, a gate that's on now isn't taken as on yet: later entries may still switch it off.
+    /// API, an import): the stored setting (<paramref name="on"/>) against the state the entries left. Returns whether
+    /// that state changed. Until <paramref name="caughtUp"/>, a gate that's on now isn't taken as on yet: later entries
+    /// may still switch it off.
     /// </summary>
-    private static async Task<bool> CheckGateAsync(
-        SettingsStore store, SecurityAlertState state, List<AuditEntry> entries, DateTime now, bool caughtUp, Action<SecurityAlert> raise, ILogger logger,
-        CancellationToken cancellationToken)
+    private static bool CheckGate(SecurityAlertState state, bool on, List<AuditEntry> entries, DateTime now, bool caughtUp, Action<SecurityAlert> raise)
     {
-        var on = await GateOnAsync(store, logger, cancellationToken);
         if (state.GateOn == on || (on && !caughtUp))
         {
             return false;
@@ -328,19 +335,14 @@ internal sealed partial class SecurityAlertWatcher(
     }
 
     /// <summary>
-    /// The fallback for accounts that are Admins or Co-Admins now and weren't (or were only Co-Admins) after this look's
-    /// entries, however they got there without an entry saying so: an import, a change from before entries named it.
-    /// Returns whether the set changed. Until <paramref name="caughtUp"/> it only adds (or raises) roles: one taken away
-    /// since may still be what a later entry of the backlog is judged by.
+    /// The fallback for accounts that are Admins or Co-Admins now (<paramref name="current"/>) and weren't (or were only
+    /// Co-Admins) after this look's entries, however they got there without an entry saying so: an import, a change from
+    /// before entries named it. Returns whether the set changed. Until <paramref name="caughtUp"/> it only adds (or
+    /// raises) roles: one taken away since may still be what a later entry of the backlog is judged by.
     /// </summary>
-    private static async Task<bool> CheckAdminsAsync(
-        HomePortDb db, SecurityAlertState state, List<AuditEntry> entries, DateTime now, bool caughtUp, Action<SecurityAlert> raise,
-        CancellationToken cancellationToken)
+    private static bool CheckAdmins(
+        SecurityAlertState state, List<AdminRow> current, List<AuditEntry> entries, DateTime now, bool caughtUp, Action<SecurityAlert> raise)
     {
-        var current = await db.Users.AsNoTracking()
-            .Where(u => u.GroupId <= GroupLevels.CoAdmin)
-            .Select(u => new { u.Id, u.Username, u.GroupId })
-            .ToListAsync(cancellationToken);
         var added = current.Where(u => !state.Admins.TryGetValue(u.Id, out var before) || before > u.GroupId).ToList();
         foreach (var user in added)
         {
@@ -386,14 +388,14 @@ internal sealed partial class SecurityAlertWatcher(
 
     /// <summary>
     /// The fallback for weaker TLS saved without a <see cref="TlsChanges"/> entry (the config API, an import): compares
-    /// each watched section with the one last seen (kept in the checkpoint), unless an entry of this look already alerted
-    /// on it (<paramref name="alerted"/>). Returns whether any changed.
+    /// each watched section as stored now (<paramref name="current"/>) with the one last seen (kept in the checkpoint),
+    /// unless an entry of this look already alerted on it (<paramref name="alerted"/>). Returns whether any changed.
     /// </summary>
-    private static async Task<bool> CheckTlsAsync(
-        HomePortDb db, SecurityAlertState state, HashSet<string> alerted, DateTime now, Action<SecurityAlert> raise, CancellationToken cancellationToken)
+    private static bool CheckTls(
+        SecurityAlertState state, List<(string Section, string Json)> current, HashSet<string> alerted, DateTime now, Action<SecurityAlert> raise)
     {
         var changed = false;
-        foreach (var (section, json) in await ReadTlsAsync(db, cancellationToken))
+        foreach (var (section, json) in current)
         {
             if (state.Tls.TryGetValue(section, out var before) && before == json)
             {
@@ -423,13 +425,29 @@ internal sealed partial class SecurityAlertWatcher(
 
     private static string DefaultsJson(object defaults) => JsonSerializer.Serialize(defaults, defaults.GetType(), StoredJson);
 
-    // The gate section as the gate itself reads it: one that doesn't fit its class is off (GateConfig does the same),
-    // logged rather than stopping every look.
+    private sealed record AdminRow(int Id, string Username, int GroupId);
+
+    // The Admin and Co-Admin accounts as stored now.
+    private static Task<List<AdminRow>> ReadAdminsAsync(HomePortDb db, CancellationToken cancellationToken) =>
+        db.Users.AsNoTracking()
+            .Where(u => u.GroupId <= GroupLevels.CoAdmin)
+            .Select(u => new AdminRow(u.Id, u.Username, u.GroupId))
+            .ToListAsync(cancellationToken);
+
+    // The gate section as the gate itself reads it (GateConfig.ReloadAsync): one that doesn't fit its class, or holds a
+    // null network list or entry, is off, logged rather than stopping every look.
     private static async Task<bool> GateOnAsync(SettingsStore store, ILogger logger, CancellationToken cancellationToken)
     {
         try
         {
-            return (await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken)).ProxyEnabled;
+            var gate = await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
+            if (gate.LanNetworks is null || gate.LanNetworks.Any(network => network is null))
+            {
+                LogGateUnreadable(logger);
+                return false;
+            }
+
+            return gate.ProxyEnabled;
         }
         catch (JsonException)
         {

@@ -94,9 +94,10 @@ internal sealed record SecurityAlertStatus(int EventsOn, IReadOnlyList<AlertChan
         var db = services.GetRequiredService<HomePortDb>();
         var config = await SecurityAlertConfig.ReadAsync(services, cancellationToken);
         var settings = config.Settings;
-        var mailConfigured = (await services.GetRequiredService<Mailer>().GetSettingsAsync(cancellationToken)).IsConfigured;
+        // Ready only as the mailer would send: set up, with a readable password when it signs in with a user name.
+        var mailReady = (await services.GetRequiredService<Mailer>().ReadServerAsync(cancellationToken)).Problem is null;
         var recipients = await SecurityAlertChannels.RecipientsAsync(db, settings.Email.UserIds, cancellationToken);
-        HashSet<Guid> sending = [.. services.GetRequiredService<SecurityAlertSender>().Pending().Select(alert => alert.Id)];
+        var sending = services.GetRequiredService<SecurityAlertSender>().Sending();
         var last = new Dictionary<AlertChannel, bool?>();
         foreach (var channel in Enum.GetValues<AlertChannel>())
         {
@@ -104,7 +105,7 @@ internal sealed record SecurityAlertStatus(int EventsOn, IReadOnlyList<AlertChan
             last[channel] = await LastDeliveredAsync(db, SecurityAlertChannels.Name(channel), channel == AlertChannel.Email ? sending : [], cancellationToken);
         }
 
-        return From(settings, mailConfigured, recipients.Count,
+        return From(settings, mailReady, recipients.Count,
             !string.IsNullOrEmpty(config.WebhookUrl), !string.IsNullOrEmpty(config.WebhookSecret), !string.IsNullOrEmpty(config.NtfyTopic),
             channel => last[channel]);
     }
@@ -113,35 +114,42 @@ internal sealed record SecurityAlertStatus(int EventsOn, IReadOnlyList<AlertChan
     /// Whether the channel's latest alert arrived everywhere it went, or null if nothing went through it yet. Email
     /// records a row per admin, so every row of an alert counts (by its id; rows from before alerts had one, by their
     /// time). An alert still <paramref name="sending"/> with no failure so far says nothing yet, so the one before it
-    /// decides.
+    /// decides. Whole alerts are read, newest first, until one decides.
     /// </summary>
     internal static async Task<bool?> LastDeliveredAsync(HomePortDb db, string channel, IReadOnlySet<Guid> sending, CancellationToken cancellationToken)
     {
-        var rows = await db.SecurityAlertDeliveries.AsNoTracking()
-            .Where(delivery => delivery.Channel == channel)
-            .OrderByDescending(delivery => delivery.Time).ThenByDescending(delivery => delivery.Id)
-            .Select(delivery => new { delivery.AlertId, delivery.Time, delivery.Delivered })
-            .Take(RecentRows)
-            .ToListAsync(cancellationToken);
-        // GroupBy keeps the order each alert first appears in: newest first.
-        foreach (var alert in rows.GroupBy(row => row.AlertId?.ToString() ?? row.Time.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+        var rows = db.SecurityAlertDeliveries.AsNoTracking().Where(delivery => delivery.Channel == channel);
+        var passed = new List<Guid>();
+        while (true)
         {
-            if (alert.Any(row => !row.Delivered))
+            var newest = await rows
+                .Where(delivery => delivery.AlertId == null || !passed.Contains(delivery.AlertId.Value))
+                .OrderByDescending(delivery => delivery.Time).ThenByDescending(delivery => delivery.Id)
+                .Select(delivery => new { delivery.AlertId, delivery.Time })
+                .FirstOrDefaultAsync(cancellationToken);
+            if (newest is null)
+            {
+                return null;
+            }
+
+            if (newest.AlertId is not { } id)
+            {
+                return await rows.Where(delivery => delivery.AlertId == null && delivery.Time == newest.Time).AllAsync(delivery => delivery.Delivered, cancellationToken);
+            }
+
+            if (await rows.AnyAsync(delivery => delivery.AlertId == id && !delivery.Delivered, cancellationToken))
             {
                 return false;
             }
 
-            if (alert.First().AlertId is not { } id || !sending.Contains(id))
+            if (!sending.Contains(id))
             {
                 return true;
             }
+
+            passed.Add(id);
         }
-
-        return null;
     }
-
-    /// <summary>How many of a channel's newest delivery rows <see cref="LastDeliveredAsync"/> reads, enough for any alert's admins.</summary>
-    private const int RecentRows = 500;
 
     // "email", "email and ntfy", "email, webhook and ntfy".
     private static string List(List<string> names) =>
