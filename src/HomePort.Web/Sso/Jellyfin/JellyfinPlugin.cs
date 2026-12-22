@@ -18,8 +18,12 @@ internal static class JellyfinPlugin
 
     public const string NotConfigured = "Set the Jellyfin API URL and API key first";
 
-    /// <summary>The oldest Jellyfin the plugin's releases are built for (the lowest <c>targetAbi</c> in its manifest).</summary>
-    public const string MinimumJellyfin = "10.11";
+    /// <summary>
+    /// The oldest Jellyfin the plugin has releases for. Keep it in step with the plugin's own minimum: the lowest Jellyfin
+    /// line its release workflow builds (<c>.github/workflows/release.yml</c> in joshlove007/jellyfin-plugin-homeport-sso,
+    /// which becomes the lowest <c>targetAbi</c> in its manifest).
+    /// </summary>
+    public static readonly Version MinimumJellyfin = new(10, 11);
 
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan PollLimit = TimeSpan.FromSeconds(30);
@@ -108,7 +112,7 @@ internal static class JellyfinPlugin
                 var version = (await client.GetSystemInfoAsync(admin, cancellationToken)).Version;
                 return new Result(
                     StatusCodes.Status500InternalServerError,
-                    Version.TryParse(version, out var parsed) && parsed < Version.Parse(MinimumJellyfin)
+                    Version.TryParse(version, out var parsed) && parsed < MinimumJellyfin
                         ? $"Jellyfin {parsed} is too old for {Name}: its releases are built for Jellyfin {MinimumJellyfin} and newer. Update Jellyfin first."
                         : $"Jellyfin found no release of {Name} it can install. Check the plugin repository address and that Jellyfin can download it.");
             }
