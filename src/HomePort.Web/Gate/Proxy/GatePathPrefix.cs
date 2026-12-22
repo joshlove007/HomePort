@@ -25,7 +25,8 @@ internal static class GatePathPrefix
         var publicOrigin = $"{http.Request.Scheme}://{http.Request.Host.ToUriComponent()}";
         if (headers.Location.ToString() is { Length: > 0 } location)
         {
-            headers.Location = Location(location, prefix, route.StripPathPrefix, publicOrigin, route.Backend);
+            var requestPath = http.Request.Path.ToUriComponent() + http.Request.QueryString.ToUriComponent();
+            headers.Location = Location(location, prefix, route.StripPathPrefix, publicOrigin, route.Backend, requestPath);
         }
 
         if (headers.SetCookie.Count > 0)
@@ -57,18 +58,20 @@ internal static class GatePathPrefix
     /// (the app knows its base URL) a path already under it stays as it is. A backend with a base path
     /// (<c>http://upstream/base/</c>) gets it back on every forwarded request, so a redirect under it loses it first
     /// (<c>http://upstream/base/login</c> is <c>/login</c> to the app); one on the backend outside it can't be reached
-    /// through the gate and is left alone. Anything else (another site, a relative path) is left alone.
+    /// through the gate and is left alone. A relative redirect (<c>../login</c>, <c>next</c>) and dot segments
+    /// (<c>/web/../../login</c>) are resolved against the address the app answered first, as the browser would, so
+    /// they can't climb out of the prefix. Anything else (another site) is left alone.
     /// </summary>
-    internal static string Location(string location, string prefix, bool strip, string publicOrigin, Uri backend)
+    /// <param name="requestPath">The public path (and query) of the request the redirect answers, such as <c>/app/logout</c>.</param>
+    internal static string Location(string location, string prefix, bool strip, string publicOrigin, Uri backend, string requestPath)
     {
         var basePath = backend.AbsolutePath.TrimEnd('/');
         // Scheme-relative (//host/path, or /\host as browsers read it): resolve it as the browser would, so one pointing
         // at the backend or the public host is rewritten like an absolute URL. Any other host is left alone.
-        var resolved = location;
-        if (location.Length > 1 && location[0] is '/' or '\\' && location[1] is '/' or '\\')
-        {
-            resolved = publicOrigin[..publicOrigin.IndexOf(':')] + "://" + location[2..].Replace('\\', '/');
-        }
+        var schemeRelative = location.Length > 1 && location[0] is '/' or '\\' && location[1] is '/' or '\\';
+        var resolved = schemeRelative
+            ? publicOrigin[..publicOrigin.IndexOf(':')] + "://" + location[2..].Replace('\\', '/')
+            : location;
 
         if (Uri.TryCreate(resolved, UriKind.Absolute, out var absolute) && absolute.Scheme is "http" or "https")
         {
@@ -84,9 +87,26 @@ internal static class GatePathPrefix
             return onPublic ? publicOrigin + UnderPrefix(absolute.PathAndQuery + absolute.Fragment, prefix, strip: false) : location;
         }
 
-        return location.StartsWith('/') && !location.StartsWith("//", StringComparison.Ordinal) && !location.StartsWith("/\\", StringComparison.Ordinal)
-            ? UnderPrefix(WithoutBase(location, basePath) ?? location, prefix, strip)
-            : location;
+        if (schemeRelative)
+        {
+            return location;
+        }
+
+        // The address the app answered, as it saw it (prefix stripped or not, under the backend's base path).
+        var backendOrigin = backend.GetLeftPart(UriPartial.Authority);
+        var appRequest = strip && IsUnder(requestPath, prefix) ? requestPath[prefix.Length..] : requestPath;
+        var answered = new Uri(backendOrigin + basePath + "/" + appRequest.TrimStart('/'));
+        // A path (/login, or \login as browsers read it) is built by hand: on Linux "/login" alone parses as a file path.
+        var found = location.StartsWith('/') || location.StartsWith('\\')
+            ? Uri.TryCreate(backendOrigin + "/" + location[1..], UriKind.Absolute, out var target)
+            : Uri.TryCreate(answered, location, out target);
+        if (!found || target is not { Scheme: "http" or "https" } || target.Authority != answered.Authority)
+        {
+            return location;
+        }
+
+        var path = target.PathAndQuery + target.Fragment;
+        return UnderPrefix(WithoutBase(path, basePath) ?? path, prefix, strip);
     }
 
     /// <summary>A backend path without the backend's base path (<c>/base/login</c> is <c>/login</c>); null when it isn't under it.</summary>

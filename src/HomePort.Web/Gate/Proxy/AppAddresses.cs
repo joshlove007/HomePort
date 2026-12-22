@@ -298,8 +298,9 @@ internal static class AppAddresses
         }
 
         var settingsStore = services.GetRequiredService<SettingsStore>();
-        // Only a new app needs the gate running; changing or removing one works with it off too.
-        if (!plan.GateOn && plan.Existing is null)
+        // Only a new app needs the gate running; changing or removing one works with it off too, unless the editor's
+        // "Turn on the built-in gate" box was ticked, which is honored either way.
+        if (!plan.GateOn && (plan.Existing is null || request.TurnOnGate))
         {
             if (!request.TurnOnGate || !plan.CanTurnOnGate)
             {

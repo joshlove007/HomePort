@@ -360,13 +360,21 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
     [InlineData("http://192.168.1.10:8096/web/", true, "https://portal.example.com/app/web/")]
     [InlineData("https://portal.example.com/app/x", false, "https://portal.example.com/app/x")]
     [InlineData("https://other.example.net/x", true, "https://other.example.net/x")]
-    [InlineData("next", true, "next")]
+    [InlineData("next", true, "/app/web/next")]
+    [InlineData("?page=2", false, "/app/web/page?page=2")]
+    [InlineData("../login", true, "/app/login")]
+    [InlineData("../../login", false, "/app/login")]
+    [InlineData("/web/../../login", true, "/app/login")]
+    [InlineData("/app/web/../../login", false, "/app/login")]
+    [InlineData("/web/%2e%2e/%2E%2E/login", true, "/app/login")]
+    [InlineData("\\login", true, "/app/login")]
+    [InlineData("mailto:admin@example.net", true, "mailto:admin@example.net")]
     [InlineData("//evil.example.net/", true, "//evil.example.net/")]
     [InlineData("//portal.example.com/login", true, "https://portal.example.com/app/login")]
     [InlineData("/\\portal.example.com/login", false, "https://portal.example.com/app/login")]
     [InlineData("//192.168.1.10:8096/web/", true, "https://portal.example.com/app/web/")]
     public void Locations_are_mapped_under_the_prefix(string location, bool strip, string expected) =>
-        Assert.Equal(expected, GatePathPrefix.Location(location, "/app", strip, "https://portal.example.com", new Uri("http://192.168.1.10:8096/")));
+        Assert.Equal(expected, GatePathPrefix.Location(location, "/app", strip, "https://portal.example.com", new Uri("http://192.168.1.10:8096/"), "/app/web/page"));
 
     [Theory]
     [InlineData("http://upstream/base/login", true, "https://portal.example.com/app/login")]
@@ -376,8 +384,10 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
     [InlineData("/login", true, "/app/login")]
     [InlineData("http://upstream/elsewhere", true, "http://upstream/elsewhere")]
     [InlineData("//upstream/base/login", true, "https://portal.example.com/app/login")]
+    [InlineData("../login", true, "/app/login")]
+    [InlineData("../../../login", true, "/app/login")]
     public void Redirects_lose_the_backends_base_path_before_getting_the_prefix(string location, bool strip, string expected) =>
-        Assert.Equal(expected, GatePathPrefix.Location(location, "/app", strip, "https://portal.example.com", new Uri("http://upstream/base/")));
+        Assert.Equal(expected, GatePathPrefix.Location(location, "/app", strip, "https://portal.example.com", new Uri("http://upstream/base/"), "/app/web/page"));
 
     [Fact]
     public async Task The_wildcard_probe_knows_its_own_answer()
@@ -606,6 +616,26 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
         Assert.Null(turnedOn.Error);
         Assert.True((await ReadAsync(db => new SettingsStore(db, TimeProvider.System).GetAsync<GateSettings>(GateSettings.Section))).ProxyEnabled);
         Assert.Contains(await AuditAsync(), entry => entry.Action == "gate.proxy" && entry.Detail?.Contains("tab editor", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
+    public async Task An_existing_app_saves_with_the_gate_off_and_the_editor_may_still_turn_it_on()
+    {
+        var (admin, tab) = await SetUpAsync("Gate Off Later " + Suffix(), gateOn: true, lan: true, wildcard: true);
+        Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest())).Error);
+        await Factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
+            gate.ProxyEnabled = false;
+            await settings.SaveAsync(GateSettings.Section, gate);
+        });
+
+        Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest())).Error);
+        Assert.False((await ReadAsync(db => new SettingsStore(db, TimeProvider.System).GetAsync<GateSettings>(GateSettings.Section))).ProxyEnabled);
+
+        Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest { TurnOnGate = true })).Error);
+        Assert.True((await ReadAsync(db => new SettingsStore(db, TimeProvider.System).GetAsync<GateSettings>(GateSettings.Section))).ProxyEnabled);
     }
 
     [Fact]
