@@ -12,6 +12,8 @@ internal static class GatePathPrefix
     /// <summary>The <c>__Host-</c> prefix: such a cookie must have <c>Path=/</c>, so it can't be kept under a prefix.</summary>
     public const string HostCookiePrefix = "__Host-";
 
+    private static readonly char[] ControlsAndSpace = [.. Enumerable.Range(0, 33).Select(c => (char)c)];
+
     /// <summary>Rewrites the headers; returns the names of the <c>__Host-</c> cookies it dropped (never their values).</summary>
     public static List<string> Apply(HttpContext http, GateRoute route)
     {
@@ -60,18 +62,21 @@ internal static class GatePathPrefix
     /// (<c>http://upstream/base/login</c> is <c>/login</c> to the app); one on the backend outside it can't be reached
     /// through the gate and is left alone. A relative redirect (<c>../login</c>, <c>next</c>) and dot segments
     /// (<c>/web/../../login</c>) are resolved against the address the app answered first, as the browser would, so
-    /// they can't climb out of the prefix. Anything else (another site) is left alone.
+    /// they can't climb out of the prefix. One that can't be read becomes the app's start page under the prefix.
+    /// Anything else (another site) is left alone.
     /// </summary>
     /// <param name="requestPath">The public path (and query) of the request the redirect answers, such as <c>/app/logout</c>.</param>
     internal static string Location(string location, string prefix, bool strip, string publicOrigin, Uri backend, string requestPath)
     {
         var basePath = backend.AbsolutePath.TrimEnd('/');
+        // Read it as browsers do: tabs and newlines anywhere are dropped, spaces and control characters around it too.
+        var url = location.Replace("\t", "").Replace("\r", "").Replace("\n", "").Trim(ControlsAndSpace);
         // Scheme-relative (//host/path, or /\host as browsers read it): resolve it as the browser would, so one pointing
         // at the backend or the public host is rewritten like an absolute URL. Any other host is left alone.
-        var schemeRelative = location.Length > 1 && location[0] is '/' or '\\' && location[1] is '/' or '\\';
+        var schemeRelative = url.Length > 1 && url[0] is '/' or '\\' && url[1] is '/' or '\\';
         var resolved = schemeRelative
-            ? publicOrigin[..publicOrigin.IndexOf(':')] + "://" + location[2..].Replace('\\', '/')
-            : location;
+            ? publicOrigin[..publicOrigin.IndexOf(':')] + "://" + url[2..].Replace('\\', '/')
+            : url;
 
         if (Uri.TryCreate(resolved, UriKind.Absolute, out var absolute) && absolute.Scheme is "http" or "https")
         {
@@ -87,20 +92,22 @@ internal static class GatePathPrefix
             return onPublic ? publicOrigin + UnderPrefix(absolute.PathAndQuery + absolute.Fragment, prefix, strip: false) : location;
         }
 
-        if (schemeRelative)
-        {
-            return location;
-        }
-
         // The address the app answered, as it saw it (prefix stripped or not, under the backend's base path).
         var backendOrigin = backend.GetLeftPart(UriPartial.Authority);
         var appRequest = strip && IsUnder(requestPath, prefix) ? requestPath[prefix.Length..] : requestPath;
         var answered = new Uri(backendOrigin + basePath + "/" + appRequest.TrimStart('/'));
         // A path (/login, or \login as browsers read it) is built by hand: on Linux "/login" alone parses as a file path.
-        var found = location.StartsWith('/') || location.StartsWith('\\')
-            ? Uri.TryCreate(backendOrigin + "/" + location[1..], UriKind.Absolute, out var target)
-            : Uri.TryCreate(answered, location, out target);
-        if (!found || target is not { Scheme: "http" or "https" } || target.Authority != answered.Authority)
+        Uri? target = null;
+        var found = !schemeRelative && (url.StartsWith('/') || url.StartsWith('\\')
+            ? Uri.TryCreate(backendOrigin + "/" + url[1..], UriKind.Absolute, out target)
+            : Uri.TryCreate(answered, url, out target));
+        if (!found || target is null)
+        {
+            // Nothing a browser could be trusted to read the same way: the app's start page instead.
+            return prefix + "/";
+        }
+
+        if (target.Scheme is not ("http" or "https") || target.Authority != answered.Authority)
         {
             return location;
         }
