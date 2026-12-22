@@ -225,7 +225,8 @@ internal static class PlansAdmin
         }
 
         return await SharedOwnerAsync(call, cancellationToken) is { } shared
-            ? db.AgentPlans.Where(p => p.SharedOwner == shared)
+            // Its own too: a plan made before sharing whose clientRef another of Rigging's plans already had stays unshared.
+            ? db.AgentPlans.Where(p => p.SharedOwner == shared || p.CreatedByTokenId == tokenId)
             : db.AgentPlans.Where(p => p.CreatedByTokenId == tokenId);
     }
 
