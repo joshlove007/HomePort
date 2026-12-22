@@ -142,8 +142,22 @@ internal static class DockConnect
         var approved = DockRules.Tokens(returned);
         var grants = pending.Request.Capabilities.Where(approved.Contains).ToList();
         var request = pending.Request with { Capabilities = grants };
-        return await SaveAsync(services, admin, pending.Host, pending.Manifest, request, pending.Draft, manual: false, cancellationToken);
+        var outcome = await SaveAsync(services, admin, pending.Host, pending.Manifest, request, pending.Draft, manual: false, cancellationToken);
+        if (!outcome.Succeeded)
+        {
+            return outcome;
+        }
+
+        var declined = pending.Request.Capabilities.Except(grants).ToList();
+        return outcome with
+        {
+            Message = $"{pending.Manifest.Name} is docked. It can: {Labels(grants) ?? "show its pages here"}." +
+                      (declined.Count > 0 ? $" Its admin said no to: {Labels(declined)}." : null) + " " + outcome.Message,
+        };
     }
+
+    private static string? Labels(List<string> tokens) =>
+        tokens.Count == 0 ? null : string.Join(", ", DockGrants.Capabilities.Where(c => tokens.Contains(c.Token)).Select(c => c.Label.ToLowerInvariant()));
 
     /// <summary>
     /// Manual pairing (protocol §10.8): the app's admin already added HomePort by hand, so only the framing check runs.

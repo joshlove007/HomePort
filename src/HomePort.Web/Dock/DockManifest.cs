@@ -2,13 +2,13 @@ using System.Text.Json;
 
 namespace HomePort.Web.Dock;
 
-internal sealed record DockIcon(string Src, string? Sizes, string Type);
+public sealed record DockIcon(string Src, string? Sizes, string Type);
 
-internal sealed record DockSection(string Id, string Label, string Path, string? Requires);
+public sealed record DockSection(string Id, string Label, string Path, string? Requires);
 
-internal sealed record DockLink(string Rel, string Path, string? Label);
+public sealed record DockLink(string Rel, string Path, string? Label);
 
-internal sealed record DockSearch(int MaxResults, int TimeoutMs, int MinQueryLength)
+public sealed record DockSearch(int MaxResults, int TimeoutMs, int MinQueryLength)
 {
     public static DockSearch Default { get; } = new(10, 1000, 2);
 }
@@ -18,7 +18,7 @@ internal sealed record DockSearch(int MaxResults, int TimeoutMs, int MinQueryLen
 /// <c>docs/dock/dock-app.schema.json</c> and the protocol's own rules: every path (§9) against the app's origin, text
 /// cleaned (§6). Unknown fields are ignored; anything else wrong is an error and the manifest isn't used.
 /// </summary>
-internal sealed class DockManifest
+public sealed class DockManifest
 {
     public const int MaxBytes = 64 * 1024;
 

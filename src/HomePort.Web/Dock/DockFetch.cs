@@ -77,7 +77,8 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
 
         var url = ManifestUrl(address);
         var origin = DockRules.Origin(address);
-        return await SendAsync(url, null, async (response, budget) =>
+        using var budget = Budget(cancellationToken);
+        return await SendAsync(url, null, async (response, token) =>
         {
             if ((int)response.StatusCode is >= 300 and < 400)
             {
@@ -97,7 +98,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
                 return new(null, "The app's manifest isn't sent as JSON in UTF-8 (Content-Type: application/json).");
             }
 
-            if (await ReadAsync(response, DockManifest.MaxBytes, budget) is not { } bytes)
+            if (await ReadAsync(response, DockManifest.MaxBytes, token) is not { } bytes)
             {
                 return new(null, "The app's manifest is bigger than 64 KiB.");
             }
@@ -115,7 +116,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
             return DockManifest.Parse(json, origin, out var errors, BaseOf(address).AbsoluteUri) is { } manifest
                 ? new(manifest, null)
                 : new(null, "The app's manifest has problems: " + string.Join(" ", errors.Take(5)));
-        }, cancellationToken);
+        }, budget, cancellationToken);
     }
 
     /// <summary>The manifest's PNG icon, for HomePort's own image checks, or null when it has none or it can't be had.</summary>
@@ -127,11 +128,12 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
             return null;
         }
 
-        var result = await SendAsync(url, null, async (response, budget) =>
+        using var budget = Budget(cancellationToken);
+        var result = await SendAsync(url, null, async (response, token) =>
             response.StatusCode == HttpStatusCode.OK && response.Content.Headers.ContentType?.MediaType == "image/png" &&
-            await ReadAsync(response, MaxIconBytes, budget) is { } bytes
+            await ReadAsync(response, MaxIconBytes, token) is { } bytes
                 ? new DockFetchResult<byte[]>(bytes, null)
-                : new DockFetchResult<byte[]>(null, "No usable icon."), cancellationToken);
+                : new DockFetchResult<byte[]>(null, "No usable icon."), budget, cancellationToken);
         return result.Value;
     }
 
@@ -149,6 +151,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
 
         var origin = DockRules.Origin(embed);
         var url = embed;
+        using var budget = Budget(cancellationToken);
         for (var hop = 0; hop <= FrameCheck.MaxRedirects; hop++)
         {
             var next = default(Uri);
@@ -161,7 +164,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
                 }
 
                 return Task.FromResult(Judge(response, url, host));
-            }, cancellationToken);
+            }, budget, cancellationToken);
             if (next is null)
             {
                 return result;
@@ -207,13 +210,19 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         _ => "Only http:// and https:// addresses can be docked.",
     };
 
+    /// <summary>The time a whole fetch may take, redirects and body included.</summary>
+    private CancellationTokenSource Budget(CancellationToken cancellationToken)
+    {
+        var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(settings.Timeout);
+        return budget;
+    }
+
     private async Task<DockFetchResult<T>> SendAsync<T>(Uri url, string? frameSite, Func<HttpResponseMessage, CancellationToken, Task<DockFetchResult<T>>> read,
-        CancellationToken cancellationToken) where T : class
+        CancellationTokenSource budget, CancellationToken cancellationToken) where T : class
     {
         var certificateRefused = false;
         using var http = new HttpClient(settings.CreateHandler(url.Scheme == Uri.UriSchemeHttp, () => certificateRefused = true)) { Timeout = settings.Timeout };
-        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(settings.Timeout);
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.UserAgent.ParseAdd("HomePort");
         if (frameSite is not null)
@@ -231,7 +240,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         try
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token);
-            // The same budget covers the body: an app trickling it out still ends at the time limit.
+            // The budget covers the body too: an app trickling it out still ends at the time limit.
             return await read(response, budget.Token);
         }
         catch (Exception exception) when (FrameCheck.IsBlockedAddress(exception))

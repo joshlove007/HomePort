@@ -29,16 +29,17 @@ You need to be an Admin in HomePort, and an admin in the app.
 2. Paste the app's address into **Address**, for example `https://ship.example.com`, and press **Dock this app**.
    HomePort reads the app's Dock manifest (`/.well-known/dock-app.json`) and shows:
    - the app's name and, in large type, its **address**: check it's the app you mean;
-   - its sections, and what it asks for, each in a sentence with a box to untick: light and dark mode, address and
-     history, sections in the top bar, a tab badge, search, Ctrl+K, and browser features such as the clipboard or
-     passkeys;
+   - its sections, and what it asks for, each in a sentence with a box: light and dark mode, address and history,
+     sections in the menu, a tab badge, search, Ctrl+K, and browser features such as the clipboard or passkeys.
+     Search starts unticked, because it sends what people type in HomePort's search to the app;
    - whether it needs to share a site with HomePort, and any cookie warning.
 
    The tab's name and icon are filled in from the app if you left them empty.
-3. Untick anything you don't want to grant, then press **Pair with SHIP**. HomePort opens SHIP's own pairing page (not
-   inside HomePort). SHIP's admin signs in there if needed, checks HomePort's address, and approves.
+3. Tick what you want to grant, then press **Pair with SHIP**. This window goes to SHIP's own pairing page (never a
+   frame or a popup inside HomePort). SHIP's admin signs in there if needed, checks HomePort's address, and approves.
+   What you entered in the tab editor is kept for when you come back.
 4. SHIP sends you back to HomePort's **Docking an app** page. Press **Finish**. HomePort checks that SHIP now allows
-   HomePort to show it, then saves the tab.
+   HomePort to show it, saves the tab, and says what SHIP may do and what its admin said no to.
 
 HomePort grants only what you ticked **and** SHIP's admin approved. Nothing is saved until the final check passes, and
 opening the page SHIP sends you back to changes nothing by itself.

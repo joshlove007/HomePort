@@ -57,19 +57,19 @@
     else if (_manifest is { } manifest)
     {
         <section class="hp-dock-connect" aria-label="@($"Dock {manifest.Name}")">
-            <div class="hp-dock-app">
-                <div>
-                    <div class="hp-dock-name">@manifest.Name @(manifest.Version is { } version ? $"· {version}" : null)</div>
-                    <div class="hp-dock-origin" title="The app's address">@manifest.Origin</div>
-                    @if (manifest.Description is { } description)
-                    {
-                        <div class="mud-text-secondary">@description</div>
-                    }
-                    @if (manifest.Homepage is { } homepage)
-                    {
-                        <div class="mud-text-secondary">Project: @homepage</div>
-                    }
-                </div>
+            @* The origin is what the admin really approves; the rest is what the app says about itself. *@
+            <div class="hp-dock-origin" title="The app's address">@manifest.Origin</div>
+            <div class="hp-dock-app mt-1">
+                <span class="mud-text-secondary">The app describes itself as</span>
+                <span class="hp-dock-name">@manifest.Name @(manifest.Version is { } version ? $"· {version}" : null)</span>
+                @if (manifest.Description is { } description)
+                {
+                    <div class="mud-text-secondary">@description</div>
+                }
+                @if (manifest.Homepage is { } homepage)
+                {
+                    <div class="mud-text-secondary">Project: @homepage</div>
+                }
             </div>
             @if (manifest.Sections.Count > 0)
             {
@@ -161,7 +161,7 @@
     {
         @if (IsAdmin)
         {
-            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Link" Disabled="_busy" OnClick="FindAsync">
+            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Link" Disabled="_busy" OnClick="() => FindAsync()">
                 @(_busy ? "Looking…" : "Dock this app")
             </MudButton>
             <span class="hp-choice-hint">For apps that support Dock, such as SHIP: its pages in HomePort's top bar, one search and one theme.</span>
@@ -186,6 +186,17 @@
     /// <summary>Whether the tab is docked: the editor locks its address and frame security while it is.</summary>
     [Parameter]
     public EventCallback<bool> DockedChanged { get; set; }
+
+    /// <summary>
+    /// Look for a Dock manifest on its own once the address settles (for an editor that offers "Docked" only when the
+    /// app can dock), instead of waiting for "Dock this app". Each look counts as a frame check for the rate limit.
+    /// </summary>
+    [Parameter]
+    public bool Detect { get; set; }
+
+    /// <summary>What a look for the manifest found: the manifest, or null when the app can't dock.</summary>
+    [Parameter]
+    public EventCallback<DockManifest?> Detected { get; set; }
 
     /// <summary>The Dock part filled in the tab's name or icon from the manifest: the editor shows them.</summary>
     [Parameter]
@@ -233,6 +244,34 @@
         }
     }
 
+    private string? _detectedFor;
+    private CancellationTokenSource? _detecting;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Detect || !IsAdmin || _dock is not null || !Dockable || Tab.Url == _detectedFor)
+        {
+            return;
+        }
+
+        // Typing changes the address on every key: look only once it has stayed the same for a moment.
+        _detectedFor = Tab.Url;
+        _detecting?.Cancel();
+        _detecting = new CancellationTokenSource();
+        var settled = _detecting.Token;
+        try
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(600), settled);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        await FindAsync(quiet: true);
+        await Detected.InvokeAsync(_manifest);
+    }
+
     private async Task LoadAsync()
     {
         await using var scope = Scopes.CreateAsyncScope();
@@ -269,23 +308,29 @@
 
     private async Task<CurrentUser> CallerAsync() => CurrentUser.From((await AuthenticationState).User);
 
-    private async Task FindAsync()
+    private async Task FindAsync(bool quiet = false)
     {
         _busy = true;
         _message = null;
         try
         {
             await using var scope = Scopes.CreateAsyncScope();
-            var found = await DockConnect.FindAsync(scope.ServiceProvider, await CallerAsync(), _dock!.ManifestBase ?? _dock.Origin + "/", Host, CancellationToken.None);
+            var found = await DockConnect.FindAsync(scope.ServiceProvider, await CallerAsync(), Tab.Url, Host, CancellationToken.None);
             if (found.Value is not { } manifest)
             {
-                Say(found.Error!, failed: true);
+                _manifest = null;
+                if (!quiet)
+                {
+                    Say(found.Error!, failed: true);
+                }
+
                 return;
             }
 
             _manifest = manifest;
             _capabilities.Clear();
-            _capabilities.UnionWith(DockGrants.Known(manifest.Capabilities, DockGrants.Capabilities));
+            // Search starts unticked: it sends what people type to the app (protocol §12.4).
+            _capabilities.UnionWith(DockGrants.Known(manifest.Capabilities, DockGrants.Capabilities).Where(token => token != "search"));
             _permissions.Clear();
             _permissions.UnionWith(DockGrants.Known(manifest.Permissions, DockGrants.Permissions));
             _sandbox.Clear();
