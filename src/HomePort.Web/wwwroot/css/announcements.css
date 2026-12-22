@@ -24,6 +24,19 @@
   overflow: visible;
 }
 
+/* Nothing to close above the sign-in card, so no room kept for a close button and the title runs the full width. */
+.hp-announcements-signin .hp-announcement {
+  padding-right: 16px;
+}
+
+.hp-announcements-signin .hp-announcement-body {
+  padding-right: 0;
+}
+
+.hp-announcements-signin .hp-announcement-title {
+  text-wrap: pretty;
+}
+
 .hp-announcement {
   --hp-announcement-color: var(--hp-info);
   --hp-announcement-bg: var(--hp-info-bg);
@@ -96,7 +109,7 @@
   padding: 0 4px;
   border-radius: 4px;
   background: color-mix(in srgb, var(--hp-text) 8%, transparent);
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-family: var(--hp-font-mono);
   font-size: .875em;
 }
 

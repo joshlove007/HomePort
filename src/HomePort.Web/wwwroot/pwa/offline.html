@@ -10,9 +10,17 @@
   <!-- Shown by the service worker (Pwa/service-worker.js) when a page can't be reached. Self-contained apart from
        offline-theme.js, which the worker caches with it: it sets data-theme from the homeport_theme cookie, so the page
        is light or dark like the rest of HomePort (without the cookie it follows the system). Colours are app.css's
-       tokens. -->
+       tokens. The worker keeps Inter too, so the page reads like the rest of HomePort offline. -->
   <script src="/pwa/offline-theme.js"></script>
   <style>
+    @font-face {
+      font-family: "Inter";
+      font-style: normal;
+      font-weight: 100 900;
+      font-display: swap;
+      src: url("/fonts/InterVariable.woff2") format("woff2");
+    }
+
     :root {
       --bg: #f6f8fb;
       --surface: #ffffff;
@@ -20,7 +28,7 @@
       --muted: #475569;
       --border: #e2e8f0;
       --gradient: linear-gradient(135deg, #2563eb, #0f766e);
-      --focus: #2563eb;
+      --focus: #1d4ed8;
     }
 
     :root[data-theme="light"] {
@@ -76,6 +84,8 @@
     h1 {
       margin: 16px 0 8px;
       font-size: 1.5rem;
+      font-weight: 650;
+      letter-spacing: -.01em;
       line-height: 1.25;
     }
 
