@@ -102,6 +102,17 @@ internal static partial class GateMiddleware
             return;
         }
 
+        // A page at the bare prefix (/jellyfin) would resolve the app's relative links against / and leave its path, so
+        // the browser goes to /jellyfin/ first, as a web server does for a folder. The query goes along.
+        if (route.PathPrefix is { } prefix && context.Request.Path.Value?.Length == prefix.Length &&
+            (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)))
+        {
+            context.Response.StatusCode = StatusCodes.Status302Found;
+            context.Response.Headers.Location = context.Request.PathBase + context.Request.Path + "/" + context.Request.QueryString;
+            context.Response.Headers.CacheControl = "no-store";
+            return;
+        }
+
         // HomePort asking whether an app's address still reaches it (WildcardProbe): nothing but the random answer to a
         // probe HomePort itself started, so it needs no sign-in.
         if (route.PathPrefix is null && context.Request.Path.StartsWithSegments(WildcardProbe.PathPrefix.TrimEnd('/'), out var nonce) &&

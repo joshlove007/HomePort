@@ -135,7 +135,7 @@ public sealed class PathAppTests(PathAppFixture fixture) : IClassFixture<PathApp
     [Theory]
     [InlineData("/kept/hello", "/kept/hello")]
     [InlineData("/KEPT/hello?x=1", "/KEPT/hello")]
-    [InlineData("/kept", "/kept")]
+    [InlineData("/kept/", "/kept/")]
     [InlineData("/stripped/hello", "/hello")]
     [InlineData("/stripped/", "/")]
     public async Task A_path_app_gets_its_requests_with_the_prefix_kept_or_stripped(string path, string seen)
@@ -169,9 +169,8 @@ public sealed class PathAppTests(PathAppFixture fixture) : IClassFixture<PathApp
     [InlineData("/kept/c?h=Set-Cookie:a=1;%20Path=/", "a=1; Path=/kept")]
     [InlineData("/kept/c?h=Set-Cookie:a=1;%20Path=/kept/web", "a=1; Path=/kept/web")]
     [InlineData("/kept/c?h=Set-Cookie:a=1", "a=1; Path=/kept")]
-    [InlineData("/kept?h=Set-Cookie:a=1", "a=1; Path=/kept")]
-    [InlineData("/kept?x=1&h=Set-Cookie:a=1;%20HttpOnly", "a=1; HttpOnly; Path=/kept")]
-    [InlineData("/stripped?h=Set-Cookie:a=1", "a=1; Path=/stripped")]
+    [InlineData("/kept/?x=1&h=Set-Cookie:a=1;%20HttpOnly", "a=1; HttpOnly; Path=/kept")]
+    [InlineData("/stripped/?h=Set-Cookie:a=1", "a=1; Path=/stripped")]
     [InlineData("/kept/c?h=Set-Cookie:__Secure-a=1;%20Path=/;%20Secure", "__Secure-a=1; Path=/kept; Secure")]
     [InlineData("/kept/c?h=Set-Cookie:a=1;%20path%20=%20/", "a=1; Path=/kept")]
     public async Task Cookies_stay_under_the_prefix(string path, string cookie)
@@ -352,6 +351,22 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
         Assert.Equal(expected, GatePathPrefix.CookiePath(field, "/app", strip));
 
     [Theory]
+    [InlineData("a=1; Path=/base/web", true, "a=1; Path=/app/web")]
+    [InlineData("a=1; Path=/base", true, "a=1; Path=/app")]
+    [InlineData("a=1; Path=/base/", true, "a=1; Path=/app")]
+    [InlineData("a=1; Path=/elsewhere", true, "a=1; Path=/app")]
+    [InlineData("a=1; Path=/base/app/x", false, "a=1; Path=/app/x")]
+    [InlineData("a=1; Path=/basement", false, "a=1; Path=/app")]
+    public void A_cookie_path_loses_the_backends_base_path_like_a_redirect(string field, bool strip, string expected) =>
+        Assert.Equal(expected, GatePathPrefix.CookiePath(field, "/app", strip, "/base"));
+
+    [Theory]
+    [InlineData("next", true, "/app//dir/next")]
+    [InlineData("../up", false, "/app//up")]
+    public void Relative_redirects_keep_doubled_slashes_as_browsers_do(string location, bool strip, string expected) =>
+        Assert.Equal(expected, GatePathPrefix.Location(location, "/app", strip, "https://portal.example.com", new Uri("http://192.168.1.10:8096/"), "/app//dir/page"));
+
+    [Theory]
     [InlineData("/login", true, "/app/login")]
     [InlineData("/", true, "/app/")]
     [InlineData("/app/next", false, "/app/next")]
@@ -377,6 +392,12 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
     [InlineData("//portal.example.com/login", true, "https://portal.example.com/app/login")]
     [InlineData("/\\portal.example.com/login", false, "https://portal.example.com/app/login")]
     [InlineData("//192.168.1.10:8096/web/", true, "https://portal.example.com/app/web/")]
+    [InlineData("/login?next=\\x#\\y", true, "/app/login?next=\\x#\\y")]
+    [InlineData("\\a\\b?next=\\x", true, "/app/a/b?next=\\x")]
+    [InlineData("//portal.example.com\\a\\b?x=\\y", false, "https://portal.example.com/app/a/b?x=\\y")]
+    [InlineData("http://192.168.1.10:8096/web/?q=a\\b", true, "https://portal.example.com/app/web/?q=a\\b")]
+    [InlineData("next?q=a\\b", true, "/app/web/next?q=a\\b")]
+    [InlineData("#top", true, "/app/web/page#top")]
     public void Locations_are_mapped_under_the_prefix(string location, bool strip, string expected) =>
         Assert.Equal(expected, GatePathPrefix.Location(location, "/app", strip, "https://portal.example.com", new Uri("http://192.168.1.10:8096/"), "/app/web/page"));
 
