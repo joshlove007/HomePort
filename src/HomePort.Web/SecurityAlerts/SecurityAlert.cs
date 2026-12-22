@@ -11,6 +11,7 @@ internal enum SecurityEvent
     BackupRestore,
     AgentPlan,
     AppPublic,
+    CredentialDue,
     Test,
 }
 
@@ -49,6 +50,7 @@ internal sealed record SecurityAlert(
         SecurityEvent.BackupRestore => "restore",
         SecurityEvent.AgentPlan => "agent-plan",
         SecurityEvent.AppPublic => "app-public",
+        SecurityEvent.CredentialDue => "credential-due",
         _ => "test",
     };
 
@@ -62,6 +64,7 @@ internal sealed record SecurityAlert(
         SecurityEvent.BackupRestore => "Restore",
         SecurityEvent.AgentPlan => "Agent plan",
         SecurityEvent.AppPublic => "App made public",
+        SecurityEvent.CredentialDue => "Credential due",
         _ => "Test",
     };
 }

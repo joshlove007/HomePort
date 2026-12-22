@@ -182,6 +182,7 @@ public sealed class GateEdgeTests(GateEdgeFixture fixture) : IClassFixture<GateE
     [InlineData("127.0.0.1:8080", "/signin")]
     [InlineData("[::1]", "/signin")]
     [InlineData("stranger.example.com", "/healthz")]
+    [InlineData("stranger.example.com", "/healthz/ready")]
     public async Task HomePorts_own_names_and_healthz_still_work(string host, string path)
     {
         using var response = await SendAsync(host, path, html: true);
