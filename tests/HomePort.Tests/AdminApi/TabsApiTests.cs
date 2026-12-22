@@ -16,7 +16,7 @@ using static HomePort.Tests.CompatCalls;
 
 namespace HomePort.Tests.AdminApi;
 
-/// <summary>HomePort with a category and four kinds of tab (plain, Rigging's, one with an app address on the gate, a docked one).</summary>
+/// <summary>HomePort with a category and several kinds of tab: plain, Rigging's, one with an app address on the gate, docked ones.</summary>
 public sealed class TabsApiFixture : IAsyncLifetime
 {
     public HomePortFactory Factory { get; } = new() { Settings = [("HomePort:PublicUrl", "https://portal.example.com")] };
@@ -36,7 +36,8 @@ public sealed class TabsApiFixture : IAsyncLifetime
             New("Plain", "https://plain.example.com/"),
             New("Rigged", "https://rigged.example.com/"),
             New("Gated", "https://gatedtab.example.com/"),
-            New("Docked", "https://ship.example.com/"));
+            New("Docked", "https://ship.example.com/"),
+            New("Paired", Dock.FakeDockApp.Origin + "/"));
         await db.SaveChangesAsync();
         foreach (var tab in await db.Tabs.ToListAsync())
         {
@@ -54,6 +55,7 @@ public sealed class TabsApiFixture : IAsyncLifetime
         var settings = new SettingsStore(db, TimeProvider.System);
         var docks = new DockApps();
         docks.Apps[Tabs["Docked"]] = new DockApp { Origin = "https://ship.example.com", Manifest = "{}" };
+        docks.Apps[Tabs["Paired"]] = new DockApp { Origin = Dock.FakeDockApp.Origin, Manifest = Dock.FakeDockApp.DefaultManifest, Permissions = "publickey-credentials-get" };
         await settings.SaveAsync(DockApps.Section, docks);
     });
 
@@ -259,7 +261,7 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
         var mineId = mine.GetProperty("id").GetInt32();
         using var notYours = await SendAsync(HttpMethod.Patch, $"/tabs/{fixture.Tabs["Plain"]}", rigging, """{ "ping": true }""");
         using var notYoursToDelete = await SendAsync(HttpMethod.Delete, $"/tabs/{fixture.Tabs["Plain"]}", rigging);
-        using var own = await SendAsync(HttpMethod.Patch, $"/tabs/{fixture.Tabs["Rigged"]}", rigging, """{ "ownerRef": "app-8" }""");
+        using var own = await SendAsync(HttpMethod.Patch, $"/tabs/{mineId}", rigging, """{ "ownerRef": "app-10" }""");
         using var category = await SendAsync(HttpMethod.Post, "/categories", rigging, """{ "name": "Rigging", "image": "x.png" }""");
         using var homePortRef = await SendAsync(HttpMethod.Post, "/tabs", josh, $$"""{ "name": "{{Unique("ref")}}", "url": "https://x.example.com/", "image": "x.png", "ownerRef": "x" }""");
 
@@ -295,7 +297,22 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
     public async Task A_tab_with_an_app_address_keeps_it_in_step_and_only_an_admin_session_changes_how_it_opens()
     {
         var (token, _) = await RawTokenAsync(AgentScopes.ConfigApply, AgentScopes.AdminHigh);
-        var path = $"/tabs/{fixture.Tabs["Gated"]}";
+        var host = Unique("gated") + ".example.com";
+        var id = 0;
+        await Factory.UpdateAsync(async db =>
+        {
+            var gated = new Tab
+            {
+                Name = Unique("Gated"), Url = $"https://{host}/", Image = "x.png", Enabled = true, GroupId = GroupLevels.User,
+                Type = TabType.NewWindow, SameWindow = true,
+            };
+            db.Tabs.Add(gated);
+            await db.SaveChangesAsync(Cancel);
+            db.GatedApps.Add(new GatedApp { Host = host, BackendUrl = "http://192.168.0.50/", TabId = gated.Id, MinGroupId = GroupLevels.User, InjectBar = true });
+            await db.SaveChangesAsync(Cancel);
+            id = gated.Id;
+        });
+        var path = $"/tabs/{id}";
 
         using var group = await SendAsync(HttpMethod.Patch, path, token, """{ "group": 2 }""");
         using var opens = await SendAsync(HttpMethod.Patch, path, token, """{ "opens": "portal" }""");
@@ -309,7 +326,7 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.UnprocessableEntity, address.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, delete.StatusCode);
         Assert.Equal(HttpStatusCode.OK, rename.StatusCode);
-        Assert.True(await Factory.QueryAsync(db => db.GatedApps.AnyAsync(a => a.TabId == fixture.Tabs["Gated"] && a.MinGroupId == GroupLevels.User, Cancel)));
+        Assert.True(await Factory.QueryAsync(db => db.GatedApps.AnyAsync(a => a.TabId == id && a.MinGroupId == GroupLevels.User, Cancel)));
 
         // An Admin's session may: the app address goes with "this window", audited through the API.
         var admin = await Factory.AddUserAsync(Unique("tabs-admin"), GroupLevels.Admin);
@@ -323,7 +340,7 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.OK, portal.StatusCode);
         var tab = JsonElement.Parse(await portal.Content.ReadAsStringAsync(Cancel)).GetProperty("tab");
         Assert.Equal(("portal", "http://192.168.0.50/"), (tab.GetProperty("opens").GetString(), tab.GetProperty("url").GetString()));
-        Assert.False(await Factory.QueryAsync(db => db.GatedApps.AnyAsync(a => a.TabId == fixture.Tabs["Gated"], Cancel)));
+        Assert.False(await Factory.QueryAsync(db => db.GatedApps.AnyAsync(a => a.TabId == id, Cancel)));
         var removed = Assert.Single(await Factory.AuditAsync("gate.app.delete"));
         Assert.Equal(("api", admin.Id), (removed.Via, removed.UserId));
     }
@@ -343,6 +360,14 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
         Assert.Equal("tab.docked", await CodeAsync(frame));
         Assert.Equal(HttpStatusCode.OK, icon.StatusCode);
         Assert.True(JsonElement.Parse(await icon.Content.ReadAsStringAsync(Cancel)).GetProperty("tab").GetProperty("docked").GetBoolean());
+
+        // A pairing kept while the tab opened elsewhere brings its grants back with it: that loosens the frame.
+        var (plain, _) = await AgentAsync(AgentScopes.ConfigApply);
+        var paired = $"/tabs/{fixture.Tabs["Paired"]}";
+        using var away = await SendAsync(HttpMethod.Patch, paired, plain, """{ "opens": "new-window" }""");
+        using var back = await SendAsync(HttpMethod.Patch, paired, plain, """{ "opens": "portal" }""");
+        Assert.Equal(HttpStatusCode.OK, away.StatusCode);
+        Assert.Equal("auth.high-risk", await CodeAsync(back));
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Dock;
 
 namespace HomePort.Web.Tabs;
 
@@ -28,20 +29,29 @@ internal static class TabRisk
 
     /// <summary>
     /// The app in an iframe tab may do something it couldn't before: a <c>sandbox</c> token or an <c>allow</c> feature it
-    /// didn't have, or no sandbox at all. Compares what the portal would render (<see cref="FramePolicy.For"/>); a tab
-    /// that wasn't shown in a frame before is compared with Recommended, as a new tab is.
+    /// didn't have, or no sandbox at all. Compares what the portal would render (<see cref="Rendered"/>), its Dock
+    /// pairing's frame included; a tab that wasn't shown in a frame before is compared with Recommended, as a new tab is.
     /// </summary>
-    public static bool LoosensFrame(Tab before, Tab after, PortalSettings portal)
+    public static bool LoosensFrame(Tab before, Tab after, PortalSettings portal, DockApp? dock)
     {
         if (after.Type != TabType.Iframe)
         {
             return false;
         }
 
-        var old = before.Type == TabType.Iframe ? FramePolicy.For(before, portal) : FramePolicy.Recommended;
-        var now = FramePolicy.For(after, portal);
+        var old = before.Type == TabType.Iframe ? Rendered(before, portal, dock) : FramePolicy.Recommended;
+        var now = Rendered(after, portal, dock);
         var sandbox = old.Sandbox is not null &&
             (now.Sandbox is null || PortalSettings.Tokens(now.Sandbox).Except(PortalSettings.Tokens(old.Sandbox)).Any());
         return sandbox || now.Features.Except(old.Features).Any();
     }
+
+    /// <summary>
+    /// The frame the portal gives an iframe tab (<see cref="PortalMenu.FrameFor"/>): its Dock pairing's while that still
+    /// applies (<see cref="DockedTab.For"/>), else its preset's.
+    /// </summary>
+    private static FramePolicy Rendered(Tab tab, PortalSettings portal, DockApp? dock) =>
+        dock is not null && DockApps.Applies(tab, dock) && DockManifest.FromSnapshot(dock.Manifest, dock.Origin) is { } manifest
+            ? new DockedTab(dock, manifest).Frame
+            : FramePolicy.For(tab, portal);
 }

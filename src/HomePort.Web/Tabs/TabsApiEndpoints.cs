@@ -139,7 +139,7 @@ internal static class TabsApiEndpoints
             var refused = await TabRules.ValidateAsync(db, tab, cancellationToken)
                 ?? await CheckCategoryAsync(db, tab.CategoryId, cancellationToken)
                 // A new tab starts from Recommended, as in the tab editor.
-                ?? (TabRisk.LoosensFrame(new Tab { Name = string.Empty }, tab, await PortalAsync(call, cancellationToken))
+                ?? (TabRisk.LoosensFrame(new Tab { Name = string.Empty }, tab, await PortalAsync(call, cancellationToken), dock: null)
                     ? HighRisk(call, "Frame security looser than Recommended") : null)
                 ?? await MayTakeDefaultAsync(call, tab, cancellationToken);
             if (refused is not null)
@@ -183,7 +183,8 @@ internal static class TabsApiEndpoints
                 return NotFound;
             }
 
-            var current = (await ContextAsync(call, cancellationToken)).View(tab);
+            var context = await ContextAsync(call, cancellationToken);
+            var current = context.View(tab);
             if (ETags.Mismatch(current.ETag, ifMatch) is { } changedSince)
             {
                 return changedSince;
@@ -212,7 +213,8 @@ internal static class TabsApiEndpoints
                 ?? (sent.Contains("categoryId") ? await CheckCategoryAsync(db, edited.CategoryId, cancellationToken) : null)
                 ?? TabRules.CheckDocked(before, edited, current.Docked)
                 ?? (TabRisk.ShowsToMore(before, edited) ? HighRisk(call, "Showing a tab to more people") : null)
-                ?? (TabRisk.LoosensFrame(before, edited, await PortalAsync(call, cancellationToken)) ? HighRisk(call, "Loosening a tab's frame security") : null)
+                ?? (TabRisk.LoosensFrame(before, edited, await PortalAsync(call, cancellationToken), context.Docks.Apps.GetValueOrDefault(id))
+                    ? HighRisk(call, "Loosening a tab's frame security") : null)
                 ?? await MayTakeDefaultAsync(call, edited, cancellationToken);
             if (refused is not null)
             {
