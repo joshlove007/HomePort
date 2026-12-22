@@ -133,9 +133,10 @@ alone. Gated follows from HomePort's gate serving the app, and both admins ackno
 A docked app is still a separate site in a frame, with HomePort's strictest frame settings: it can't replace the
 HomePort page, read HomePort's pages, or see your HomePort sign-in (unless you accepted weaker isolation above). It can
 only write text into its own tab: its sections, title, badge and search results. HomePort never sends it your other
-tabs or anything you type, except search text when you granted **Search**. What it does share, when you granted it:
-the directory object ID of the person open in **Admin › Users**, to the user editor card, and, from your browser,
-the object IDs on that page for **Account status**. HomePort can't read the app's pages either.
+tabs or anything you type, except search text when you granted **Search** and, from Dock 1.2 (draft), what you've
+typed on an admin page for a card that takes it (a host name, container or project). What it does share, when you
+granted it: the directory object ID of the person open in **Admin › Users**, to the user editor card, and, from your
+browser, the object IDs on that page for **Account status**. HomePort can't read the app's pages either.
 
 Unless the app's admin allows passwords inside HomePort (next), the app's sign-in and password pages open in their own
 window, at the app's own address, and a card shows a button that opens them.

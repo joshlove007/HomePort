@@ -923,10 +923,18 @@ Gated docking is an honest second trust level for that case, not a way round §2
 served, says plainly that docking adds no separation, and keeps the gate from changing anything the app sends.
 
 **When a docking is gated.** The host's own gate serves the app's origin: the app's origin is exactly
-`https://<host name>`, on the default port, where the host name is that of one of the gate's enabled apps. The host
-refuses to dock any other scheme or port on a host name its gate serves, because it couldn't check what it would
-frame. Apps on a path of the host's own origin stay refused (§13.1). Everything else in this document applies to a
-gated docking, except where this section says otherwise.
+`https://<host name>`, on the default port, where the host name is that of one of the gate's enabled apps, and the
+gate is on (proxying). The host refuses to dock any other scheme or port on a host name its gate serves, because it
+couldn't check what it would frame. Apps on a path of the host's own origin stay refused (§13.1). Everything else in
+this document applies to a gated docking, except where this section says otherwise.
+
+**Proof that the gate is in the path.** Configuration alone doesn't show that browsers reach the app through the
+gate: the outside reverse proxy might send that name straight to the app. So at pairing, and on every re-check, the
+host's server sends a request to the app's public address, through the network as a browser would, for a path only
+its gate answers, carrying a fresh random value only the host knows, and expects its gate's own answer with that value
+(HomePort's `/.homeport/probe/` wildcard test). It sends no cookies or credentials, and the gate needs no exception
+for it. If the answer isn't the gate's, the host refuses the gated docking and tells its admin that its gate doesn't
+serve that address; it never falls back to an ordinary docking on its own.
 
 **Who allows it.**
 - **The app, in its manifest.** `embed.hostGate: "allowed"` (§11.2). Without it, or with `"refused"`, a host whose
@@ -944,8 +952,9 @@ manifest allows it (§10.3). The app answers `gated=1` on approval, and the host
 error (§10.4). Both sides store `gated: true` with the pairing.
 - The app MAY show "Docked in <host> (proxied)" wherever it shows the pairing, including its docked layout.
 - The host SHOULD mark the tab as gated in its own admin pages.
-- If the host's gate starts or stops serving a docked origin, that's a new trust level: the host doesn't dock the tab
-  until it has paired again (§10.9), and offers "Open in a new window" meanwhile.
+- If the host's gate starts or stops serving a docked origin (the gate app is added, removed, enabled or disabled,
+  the gate as a whole is turned on or off, or the proof above stops passing), that's a new trust level: the host
+  doesn't dock the tab until it has paired again (§10.9), and offers "Open in a new window" meanwhile.
 
 **The gate changes nothing in the app's responses.** For a gated docked app's host, the gate:
 - injects nothing: no bar or other script (the host keeps its bar off for that host), and no body rewriting of any
@@ -1174,7 +1183,8 @@ dock.badge({ tone: 'info', label: 'Recovery not set up', reason: 'recovery-missi
   text on that tab only, shows nothing on anything but a valid `200`, and keeps the answers in the page (§8.5).
 - H16. Sends a `dock:context` subject only of a kind the surface takes, only from its admin pages (§8.1, §8.3).
 - H17. Gated docking (§13.7): docks an app its gate serves only at exactly `https://<gate host>` on the default port,
-  when the manifest allows it, on the same site, after its admin acknowledged the plain words; sends `gated=1` and
+  with the gate on and proven in the path at pairing and on every re-check, when the manifest allows it, on the same
+  site, after its admin acknowledged the plain words; sends `gated=1` and
   requires it back; fetches the manifest and runs the checks through its own proxy path; its gate injects nothing,
   passes the app's framing headers as sent, adds no identity headers unless that gate app's setting is on, strips its
   own cookies both ways, forwards no credential of its own or its gate's, and keeps its access rule; it refuses to
