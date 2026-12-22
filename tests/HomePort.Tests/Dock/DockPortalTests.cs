@@ -112,6 +112,22 @@ public sealed partial class DockPortalTests : IClassFixture<HomePortFactory>
         Assert.Contains("data-nav=\"launcher\"", portal, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_tab_name_with_a_slash_still_opens_from_a_split_deep_link()
+    {
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "AC/DC", Url = "https://acdc.example.test/", Image = "dashboard-icons::ship", Enabled = true, GroupId = GroupLevels.User, Type = TabType.Iframe });
+            await db.SaveChangesAsync(Ct);
+        });
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("dock-slash-" + Guid.NewGuid().ToString("N")[..6], GroupLevels.User));
+
+        using var response = await client.GetAsync(new Uri("/tab/AC?at=%2FDC", UriKind.Relative), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("data-hp-initial=\"AC/DC\"", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
     [GeneratedRegex("<section class=\"hp-pane\"[^>]*>[\\s\\S]*?<iframe[^>]*>", RegexOptions.None)]
     private static partial Regex Pane();
 }

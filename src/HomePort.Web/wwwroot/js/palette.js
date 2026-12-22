@@ -242,7 +242,9 @@
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest('[data-hp-palette-close]')) {
       close(true);
-    } else if (target?.closest('[role="option"]')) {
+    } else if (target?.closest('[role="option"]') && !target.closest('[data-hp-dock-open]')) {
+      // A docked app's row (dock-ui.js) shows its tab first; hp:tabshown then closes the switcher, so focus doesn't go
+      // back to a frame that's about to be hidden.
       close(true);
     }
   });
