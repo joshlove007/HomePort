@@ -41,10 +41,12 @@ internal sealed record LdapGroups(IReadOnlyList<LdapGroup> Items, bool Truncated
 /// <see cref="PhotoRead"/>: the photo attributes were asked for, so a null <see cref="Photo"/> means the person has none.
 /// <see cref="Values"/>: every text attribute read from the entry (all values of each, attribute names case-insensitive),
 /// or null when the entry's attributes weren't read. <see cref="Groups"/>: the person's groups when they were asked for
-/// and could be read, else null.
+/// and could be read, else null. <see cref="DirectoryObjectId"/>: the entry's own id (Active Directory's <c>objectGUID</c>,
+/// OpenLDAP's <c>entryUUID</c>) when it has one.
 /// </summary>
 internal sealed record LdapPerson(
-    string? Email, string? DisplayName, byte[]? Photo, bool PhotoRead = false, IReadOnlyDictionary<string, string[]>? Values = null, LdapGroups? Groups = null);
+    string? Email, string? DisplayName, byte[]? Photo, bool PhotoRead = false, IReadOnlyDictionary<string, string[]>? Values = null, LdapGroups? Groups = null,
+    Guid? DirectoryObjectId = null);
 
 /// <summary><see cref="Error"/> is the directory's own message (never contains the password); <see cref="Server"/> the configured host that answered (or was tried last).</summary>
 internal sealed record LdapBindResult(LdapBindStatus Status, string? Error = null, LdapPerson? Person = null, string? Server = null);
@@ -238,13 +240,26 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
 
     private static readonly string[] StandardAttributes = ["mail", "displayName"];
 
+    private const string ObjectGuidAttribute = "objectGUID";
+    private const string EntryUuidAttribute = "entryUUID";
+
+    /// <summary>
+    /// The entry's own id: Active Directory's 16-byte <c>objectGUID</c> (in the byte order .NET's <see cref="Guid"/> and
+    /// AD's own tools use), else OpenLDAP's <c>entryUUID</c> text; null when neither is there or makes sense.
+    /// </summary>
+    internal static Guid? ObjectId(byte[]? objectGuid, string? entryUuid) =>
+        objectGuid is { Length: 16 } bytes && new Guid(bytes) is var guid && guid != Guid.Empty ? guid
+        : Guid.TryParse(entryUuid?.Trim(), out var uuid) && uuid != Guid.Empty ? uuid
+        : null;
+
     private static LdapPerson? Find(LdapConnection connection, LdapLookup lookup, string directoryType)
     {
         var activeDirectory = directoryType is not ("openLdap" or "freeIpa");
         string[] groupAttributes = lookup.Groups is null ? [] : activeDirectory ? ["memberOf", "primaryGroupID"] : ["memberOf"];
         string[] text = [.. StandardAttributes.Concat(lookup.Attributes ?? []).Concat(groupAttributes).Distinct(StringComparer.OrdinalIgnoreCase)];
         string[] binary = [.. lookup.IncludePhoto ? new[] { "thumbnailPhoto", "jpegPhoto" } : [], .. lookup.Groups is not null && activeDirectory ? new[] { "objectSid" } : []];
-        string[] attributes = [.. text, .. binary];
+        // The entry's own id comes with the same read: objectGUID (binary) on Active Directory, entryUUID elsewhere.
+        string[] attributes = [.. text, .. binary, activeDirectory ? ObjectGuidAttribute : EntryUuidAttribute];
         var request = lookup.Dn is { Length: > 0 } dn
             ? new SearchRequest(dn, "(objectClass=*)", SearchScope.Base, attributes)
             : new SearchRequest(lookup.BaseDn, LdapFilter.ForLoginName(lookup.LoginName ?? string.Empty), SearchScope.Subtree, attributes) { SizeLimit = 1 };
@@ -268,7 +283,8 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
             }
 
             return new LdapPerson(
-                Text(entry, "mail"), Text(entry, "displayName"), lookup.IncludePhoto ? Bytes(entry, "thumbnailPhoto") ?? Bytes(entry, "jpegPhoto") : null, lookup.IncludePhoto, values, groups);
+                Text(entry, "mail"), Text(entry, "displayName"), lookup.IncludePhoto ? Bytes(entry, "thumbnailPhoto") ?? Bytes(entry, "jpegPhoto") : null, lookup.IncludePhoto, values, groups,
+                ObjectId(activeDirectory ? Bytes(entry, ObjectGuidAttribute) : null, activeDirectory ? null : Text(entry, EntryUuidAttribute)));
         }
         catch (DirectoryException)
         {

@@ -1,0 +1,61 @@
+using HomePort.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Auth;
+
+/// <summary>
+/// Keeps <see cref="User.DirectoryObjectId"/>: the directory entry's own id (<c>objectGUID</c> or <c>entryUUID</c>) read
+/// in the same search as the rest of a directory sign-in, bound as the person, so it costs no extra directory traffic and
+/// never uses the lookup account. It identifies the entry through renames and moves, for linking it with certainty later.
+/// </summary>
+internal static partial class DirectoryObjectIds
+{
+    /// <summary>
+    /// Stores <paramref name="objectId"/> on the account that just signed in with it, in a scope of its own. Never takes
+    /// an id another account already has. Failures are logged and never affect the sign-in.
+    /// </summary>
+    public static async Task RecordAsync(IServiceScopeFactory scopes, int userId, Guid? objectId, ILogger logger, CancellationToken cancellationToken)
+    {
+        if (objectId is not { } id)
+        {
+            return;
+        }
+
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            if (await db.Users.AnyAsync(u => u.Id != userId && u.DirectoryObjectId == id, cancellationToken))
+            {
+                LogTaken(logger, userId);
+                return;
+            }
+
+            var previous = await db.Users.Where(u => u.Id == userId).Select(u => u.DirectoryObjectId).FirstOrDefaultAsync(cancellationToken);
+            if (previous == id)
+            {
+                return;
+            }
+
+            if (previous is not null)
+            {
+                LogChanged(logger, userId);
+            }
+
+            await db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(u => u.SetProperty(x => x.DirectoryObjectId, id), cancellationToken);
+        }
+        catch (DbUpdateException exception)
+        {
+            LogFailed(logger, exception, userId);
+        }
+    }
+
+    [LoggerMessage(EventId = 430, Level = LogLevel.Warning, Message = "Directory: the entry user {UserId} signed in as has an id another HomePort account already has; it isn't stored for this one")]
+    private static partial void LogTaken(ILogger logger, int userId);
+
+    [LoggerMessage(EventId = 431, Level = LogLevel.Warning, Message = "Directory: user {UserId} now signs in as a different directory entry (its objectGUID or entryUUID changed); the new id is stored")]
+    private static partial void LogChanged(ILogger logger, int userId);
+
+    [LoggerMessage(EventId = 432, Level = LogLevel.Warning, Message = "Directory: couldn't store the directory entry's id for user {UserId}")]
+    private static partial void LogFailed(ILogger logger, Exception exception, int userId);
+}

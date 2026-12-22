@@ -317,6 +317,27 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task A_directory_sign_in_keeps_the_entrys_object_id_unless_another_account_has_it()
+    {
+        await UseLdapAsync(LdapSettings.Both);
+        var objectId = Guid.NewGuid();
+        _fixture.Ldap.Accounts["guid.person@corp.test"] = "Dir-pass-1";
+        _fixture.Ldap.People["guid.person"] = new LdapPerson("guid.person@corp.test", "Guid Person", null, DirectoryObjectId: objectId);
+        _fixture.Ldap.Accounts["guid.copycat@corp.test"] = "Dir-pass-2";
+        _fixture.Ldap.People["guid.copycat"] = new LdapPerson("guid.copycat@corp.test", "Copycat", null, DirectoryObjectId: objectId);
+
+        using var first = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "guid.person"), ("password", "Dir-pass-1"));
+        using var second = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "guid.copycat"), ("password", "Dir-pass-2"));
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        var ids = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.AsNoTracking()
+            .Where(u => u.Username == "guid.person" || u.Username == "guid.copycat").ToDictionaryAsync(u => u.Username, u => u.DirectoryObjectId, Cancel));
+        Assert.Equal(objectId, ids["guid.person"]);
+        Assert.Null(ids["guid.copycat"]);
+    }
+
+    [Fact]
     public async Task Directory_sign_ins_refresh_an_ordinary_users_local_password_so_both_survives_an_outage()
     {
         await UseLdapAsync(LdapSettings.Both);

@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace HomePort.Data;
 
+[Microsoft.EntityFrameworkCore.Index(nameof(DirectoryObjectId), IsUnique = true)]
 public sealed class User
 {
     /// <summary>Kept from Organizr on import (its session tokens carry it as <c>userID</c>).</summary>
@@ -45,6 +46,13 @@ public sealed class User
     /// </summary>
     [MaxLength(64)]
     public string? DonorId { get; set; }
+
+    /// <summary>
+    /// The directory entry's own id, read during the directory sign-in's bind as the person: Active Directory's
+    /// <c>objectGUID</c> or OpenLDAP's <c>entryUUID</c>. It survives renames and moves, so it identifies the person with
+    /// certainty. Unique when set.
+    /// </summary>
+    public Guid? DirectoryObjectId { get; set; }
 
     /// <summary>The most characters <see cref="OtherEmails"/> holds.</summary>
     public const int OtherEmailsLimit = 4000;
