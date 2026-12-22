@@ -868,10 +868,11 @@ What the API refuses, as the editor does:
   tab (the tab editor's).
 - **Path-mode apps** can be read but not changed (`403` `gate.path-mode`): they share HomePort's origin, so only an
   Admin signed in to HomePort confirms and edits them, in the tab editor.
-- **Who gets in is High risk.** A new app, or a change to an app's mode, group, allow lists, LAN networks or path
-  rules, and the gate's own settings, need a token with `admin:high` (`403` `auth.high-risk` otherwise). An Admin's
-  session decides by level, as on the page. Everything else (upstream, timeouts, upload limit, framing, cookies, the
-  bar, enabled) only needs `gate:write`. A preview tells you up front: `highRisk: true`.
+- **Who gets in is High risk.** A new app; a change to an app's mode, group, allow lists, LAN networks, path rules or
+  upstream (an open app pointed at another service would publish that one); turning an app back on; and the gate's own
+  settings need a token with `admin:high` (`403` `auth.high-risk` otherwise). An Admin's session decides by level, as on
+  the page. Everything else (timeouts, upload limit, framing, cookies, the bar, maintenance, turning an app off) only
+  needs `gate:write`. A preview tells you up front: `highRisk: true`.
 - **Owners.** A token limited to one owner (Rigging's) only changes that owner's apps (`403` `owner.not-yours`), and
   apps it imports belong to that owner.
 

@@ -14,8 +14,8 @@ namespace HomePort.Web.Gate.Proxy;
 /// <c>/api/admin/v1/gate</c> (docs/gate.md "Automating the gate"): the gate's apps with their health, one app's change,
 /// the gate-wide settings and the import, with the same checks, audit entries and reload as Admin > Gate. Reads need
 /// <c>gate:read</c>, changes <c>gate:write</c> (Admins only for sessions). Changing who gets in (a new app, a mode, a
-/// group, allow lists, LAN networks, path rules, the gate on or off) is High risk and needs <c>admin:high</c> from a
-/// token. A token limited to one owner only changes that owner's apps. Path-mode apps are read-only here: they share
+/// group, allow lists, LAN networks, path rules, the upstream, turning an app back on, the gate's settings) is High risk
+/// and needs <c>admin:high</c> from a token. A token limited to one owner only changes that owner's apps. Path-mode apps are read-only here: they share
 /// HomePort's origin, so only an Admin signed in to HomePort changes them.
 /// </summary>
 internal static class GateApiEndpoints
@@ -222,7 +222,7 @@ internal static class GateApiEndpoints
                 return null;
             }
 
-            if (GateImport.TouchesAccess(changed) && NeedsHighRisk(call))
+            if (GateImport.TouchesAccess(changed, app!) && NeedsHighRisk(call))
             {
                 return HighRisk("Changing who gets into an app");
             }

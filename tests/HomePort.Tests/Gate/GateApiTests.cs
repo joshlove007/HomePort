@@ -33,8 +33,9 @@ public sealed class GateApiFixture : IAsyncLifetime
             db.GatedApps.AddRange(
                 new GatedApp { Host = "sonarr.example.com", BackendUrl = "http://192.168.0.20:8989/", MinGroupId = GroupLevels.User },
                 new GatedApp { Host = "reader.example.com", BackendUrl = "http://192.168.0.23:8989/", MinGroupId = GroupLevels.User },
-                new GatedApp { Host = "tabapp.example.com", BackendUrl = "http://192.168.0.21:80/", TabId = 77 },
-                new GatedApp { Host = "rigged.example.com", BackendUrl = "http://192.168.0.24:80/", Owner = ItemOwner.Rigging, OwnerRef = "app-42" },
+                new GatedApp { Host = "tabapp.example.com", BackendUrl = "http://192.168.0.21/", TabId = 77 },
+                new GatedApp { Host = "rigged.example.com", BackendUrl = "http://192.168.0.24/", Owner = ItemOwner.Rigging, OwnerRef = "app-42" },
+                new GatedApp { Host = "off.example.com", BackendUrl = "http://192.168.0.25/", Mode = GateMode.Open, Enabled = false },
                 new GatedApp { Host = "portal.example.com", PathPrefix = "/jelly", BackendUrl = "http://192.168.0.22:8096/", SameOriginConfirmed = true });
             await db.SaveChangesAsync();
             foreach (var app in await db.GatedApps.ToListAsync())
@@ -188,6 +189,8 @@ public sealed class GateApiTests(GateApiFixture fixture) : IClassFixture<GateApi
         using var pathMode = await SendAsync(HttpMethod.Patch, $"/apps/{fixture.Apps["portal.example.com/jelly"]}", write, """{ "enabled": false }""");
         using var tabGroup = await SendAsync(HttpMethod.Patch, $"/apps/{fixture.Apps["tabapp.example.com"]}", write, """{ "group": 0 }""");
         using var widen = await SendAsync(HttpMethod.Patch, path, write, """{ "mode": "open" }""");
+        using var retarget = await SendAsync(HttpMethod.Patch, path, write, """{ "upstream": "http://192.168.0.1/" }""");
+        using var turnOn = await SendAsync(HttpMethod.Patch, $"/apps/{fixture.Apps["off.example.com"]}", write, """{ "enabled": true }""");
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, tooShort.StatusCode);
         Assert.Contains("idle timeout", (await ProblemAsync(tooShort)).GetProperty("title").GetString(), StringComparison.Ordinal);
@@ -201,6 +204,8 @@ public sealed class GateApiTests(GateApiFixture fixture) : IClassFixture<GateApi
         Assert.Equal(HttpStatusCode.UnprocessableEntity, tabGroup.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, widen.StatusCode);
         Assert.Equal("auth.high-risk", await CodeAsync(widen));
+        Assert.Equal("auth.high-risk", await CodeAsync(retarget));
+        Assert.Equal("auth.high-risk", await CodeAsync(turnOn));
         Assert.False(await Factory.QueryAsync(db => db.AuditLog.AnyAsync(a => a.Via == $"api:{writeId}" && a.Action.StartsWith("gate."), Cancel)));
 
         using var timeouts = await SendAsync(HttpMethod.Patch, path, write, """{ "connectTimeoutSeconds": 15, "maxRequestBodyMegabytes": 2048 }""");

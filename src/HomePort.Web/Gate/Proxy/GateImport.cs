@@ -267,7 +267,7 @@ internal static class GateImport
             Audit(changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
             changes.Add(changed is null
                 ? new GateImportChange(host, "Add", Summary(app, gateNames, gateLan), ChangesAccess: true)
-                : new GateImportChange(host, "Update", Changes(changed, app, gateNames, gateLan), ChangesAccess: TouchesAccess(changed)));
+                : new GateImportChange(host, "Update", Changes(changed, app, gateNames, gateLan), ChangesAccess: TouchesAccess(changed, app)));
         }
 
         if (errors.Count > 0)
@@ -661,8 +661,13 @@ internal static class GateImport
     private static string Summary(GatedApp app, GateNames names, IReadOnlyList<System.Net.IPNetwork> gateLan) =>
         $"{GateSummary.ModeLabel(app.Mode)} · {app.BackendUrl} · {GateSummary.For(app, gateLan, names).Text}";
 
-    /// <summary>Whether a change to an app (its changed field names, as <see cref="GateAdmin.StageAppAsync"/> lists them) decides who gets in.</summary>
-    internal static bool TouchesAccess(IEnumerable<string> changed) => changed.Any(field => AccessFields.Contains(field.Split(' ')[0]));
+    /// <summary>
+    /// Whether a change to <paramref name="app"/> (its changed field names, as <see cref="GateAdmin.StageAppAsync"/> lists
+    /// them) may let more people reach something: who gets in, where the app points (an open app pointed at another
+    /// service publishes that one), or the app turned back on.
+    /// </summary>
+    internal static bool TouchesAccess(IEnumerable<string> changed, GatedApp app) => changed.Select(field => field.Split(' ')[0]).Any(field =>
+        AccessFields.Contains(field) || field is nameof(GatedApp.BackendUrl) or nameof(GatedApp.AllowLocalBackend) || (field == nameof(GatedApp.Enabled) && app.Enabled));
 
     // The fields that change who gets in; an update that touches any of them says who gets in now.
     private static readonly HashSet<string> AccessFields =
