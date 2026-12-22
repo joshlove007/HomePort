@@ -37,7 +37,7 @@ internal sealed class SecurityAlertSettings
     /// <summary>An API token (an AI agent, a service like Rigging) made a plan that waits for an Admin.</summary>
     public bool AgentPlan { get; set; } = true;
 
-    /// <summary>An app was switched to (or made in) No sign-in mode, "Let the app sign people in itself".</summary>
+    /// <summary>An app was made public (No sign-in, sign-in on some paths only) or a path rule made one of its paths public.</summary>
     public bool AppPublic { get; set; } = true;
 
     public EmailChannel Email { get; set; } = new();

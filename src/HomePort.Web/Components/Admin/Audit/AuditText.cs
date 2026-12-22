@@ -143,6 +143,7 @@ internal static partial class AuditText
         ["gate.app.update"] = "Changed gated app",
         ["gate.app.delete"] = "Deleted gated app",
         ["gate.app.public"] = "Made gated app public",
+        ["gate.app.public-paths"] = "Made paths of gated app public",
         ["gate.import"] = "Imported gate rules",
         ["config.update"] = "Changed settings",
         ["config.apikey"] = "Generated a new API key",
@@ -281,6 +282,13 @@ internal static partial class AuditText
         if (action == "gate.import" && ImportCounts(detail) is { } import)
         {
             return ImportWords(import);
+        }
+
+        // Paths made public (GateAdmin.PublicPathsDetail) are paths as typed, which the replacements below would change
+        // (/api/True): only the app's id goes, as for any gated app.
+        if (action == Gate.Proxy.GateAdmin.PublicPathsAction)
+        {
+            return IdBeforeName().Replace(detail, "$1 $2");
         }
 
         var visibility = VisibilityAreas.Any(area => action.StartsWith(area, StringComparison.Ordinal));

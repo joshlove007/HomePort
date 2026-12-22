@@ -254,6 +254,28 @@ public sealed class GateApiTests(GateApiFixture fixture) : IClassFixture<GateApi
     }
 
     [Fact]
+    public async Task A_patch_that_opens_paths_is_written_once_and_a_lan_list_that_covers_too_much_is_refused()
+    {
+        var (high, highId) = await RawTokenAsync(AgentScopes.GateWrite, AgentScopes.GateRead, AgentScopes.AdminHigh);
+        var host = Unique("paths") + ".example.com";
+        await Factory.UpdateAsync(async db =>
+        {
+            db.GatedApps.Add(new GatedApp { Host = host, BackendUrl = "http://192.168.0.41:8080/", Mode = GateMode.Lan, LanCidrs = ["192.168.0.0/24"] });
+            await db.SaveChangesAsync(Cancel);
+        });
+        var path = $"/apps/{await Factory.QueryAsync(db => db.GatedApps.Where(a => a.Host == host).Select(a => a.Id).SingleAsync(Cancel))}";
+
+        using var wide = await SendAsync(HttpMethod.Patch, path, high, """{ "lanNetworks": ["192.168.0.0/24", "0.0.0.0/1"] }""");
+        using var opened = await SendAsync(HttpMethod.Patch, path, high, """{ "paths": [{ "prefix": "/api", "access": "public" }, { "prefix": "/share", "access": "public" }] }""");
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, wide.StatusCode);
+        Assert.Contains("LAN lists are for your own networks", (await ProblemAsync(wide)).GetProperty("title").GetString(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, opened.StatusCode);
+        var entry = Assert.Single(await Factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Via == $"api:{highId}" && a.Action == GateAdmin.PublicPathsAction).ToListAsync(Cancel)));
+        Assert.Contains($"'{host}': 2 paths made public, open without signing in to HomePort: /api, /share", entry.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Settings_need_admin_high_and_go_through_the_same_checks()
     {
         var (write, _) = await AgentAsync(AgentScopes.GateRead, AgentScopes.GateWrite);
@@ -261,6 +283,7 @@ public sealed class GateApiTests(GateApiFixture fixture) : IClassFixture<GateApi
 
         using var refused = await SendAsync(HttpMethod.Put, "/settings", write, """{ "lanNetworks": ["192.168.7.0/24"] }""");
         using var bad = await SendAsync(HttpMethod.Put, "/settings", high, """{ "lanNetworks": ["0.0.0.0/0"] }""");
+        using var wide = await SendAsync(HttpMethod.Put, "/settings", high, """{ "lanNetworks": ["192.168.7.0/24", "128.0.0.0/1"] }""");
         using var saved = await SendAsync(HttpMethod.Put, "/settings", high, """{ "lanNetworks": ["192.168.7.0/24"] }""");
         using var read = await SendAsync(HttpMethod.Get, "/settings", write);
         var settings = JsonElement.Parse(await read.Content.ReadAsStringAsync(Cancel));
@@ -268,6 +291,8 @@ public sealed class GateApiTests(GateApiFixture fixture) : IClassFixture<GateApi
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
         Assert.Equal("auth.high-risk", await CodeAsync(refused));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, bad.StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, wide.StatusCode);
+        Assert.Contains("LAN lists are for your own networks", (await ProblemAsync(wide)).GetProperty("title").GetString(), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         Assert.NotNull(read.Headers.ETag);
         Assert.Equal(["192.168.7.0/24"], settings.GetProperty("lanNetworks").EnumerateArray().Select(n => n.GetString()));
