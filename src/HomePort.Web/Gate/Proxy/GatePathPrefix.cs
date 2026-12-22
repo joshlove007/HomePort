@@ -1,0 +1,133 @@
+using Microsoft.Extensions.Primitives;
+
+namespace HomePort.Web.Gate.Proxy;
+
+/// <summary>
+/// Path mode (<see cref="GateRoute.PathPrefix"/>): keeps an app's redirects and cookies under its prefix on HomePort's
+/// host. Only headers change; page bodies are never rewritten (that's fragile), which is why the tab editor tests the
+/// app's links instead (<see cref="AppAddressTest"/>).
+/// </summary>
+internal static class GatePathPrefix
+{
+    /// <summary>The <c>__Host-</c> prefix: such a cookie must have <c>Path=/</c>, so it can't be kept under a prefix.</summary>
+    public const string HostCookiePrefix = "__Host-";
+
+    /// <summary>Rewrites the headers; returns the names of the <c>__Host-</c> cookies it dropped (never their values).</summary>
+    public static List<string> Apply(HttpContext http, GateRoute route)
+    {
+        var dropped = new List<string>();
+        if (route.PathPrefix is not { } prefix)
+        {
+            return dropped;
+        }
+
+        var headers = http.Response.Headers;
+        var publicOrigin = $"{http.Request.Scheme}://{http.Request.Host.ToUriComponent()}";
+        if (headers.Location.ToString() is { Length: > 0 } location)
+        {
+            headers.Location = Location(location, prefix, route.StripPathPrefix, publicOrigin, route.Backend);
+        }
+
+        if (headers.SetCookie.Count > 0)
+        {
+            var kept = new List<string>();
+            foreach (var field in headers.SetCookie)
+            {
+                if (CookiePath(field ?? string.Empty, prefix, route.StripPathPrefix) is { } rewritten)
+                {
+                    kept.Add(rewritten);
+                }
+                else
+                {
+                    // A nameless cookie's "name" is part of its value, which is never logged.
+                    var pair = (field ?? string.Empty).Split(';', 2)[0];
+                    dropped.Add(pair.Split('=', 2) is [var name, _] && name.Trim().Length > 0 ? name.Trim() : "(nameless)");
+                }
+            }
+
+            headers.SetCookie = new StringValues([.. kept]);
+        }
+
+        return dropped;
+    }
+
+    /// <summary>
+    /// A redirect as people must follow it: a path at the app's root (<c>/login</c>) or an absolute URL on the app's own
+    /// backend address or on the public host becomes a path under the prefix on the public host. With the prefix kept
+    /// (the app knows its base URL) a path already under it stays as it is. A backend with a base path
+    /// (<c>http://upstream/base/</c>) gets it back on every forwarded request, so a redirect under it loses it first
+    /// (<c>http://upstream/base/login</c> is <c>/login</c> to the app); one on the backend outside it can't be reached
+    /// through the gate and is left alone. Anything else (another site, a relative path) is left alone.
+    /// </summary>
+    internal static string Location(string location, string prefix, bool strip, string publicOrigin, Uri backend)
+    {
+        var basePath = backend.AbsolutePath.TrimEnd('/');
+        if (Uri.TryCreate(location, UriKind.Absolute, out var absolute) && absolute.Scheme is "http" or "https")
+        {
+            var onBackend = string.Equals(absolute.Authority, backend.Authority, StringComparison.OrdinalIgnoreCase);
+            var onPublic = string.Equals(Hosting.SecurityHeaders.Origin(absolute), publicOrigin, StringComparison.OrdinalIgnoreCase);
+            if (onBackend)
+            {
+                return WithoutBase(absolute.PathAndQuery + absolute.Fragment, basePath) is { } appPath
+                    ? publicOrigin + UnderPrefix(appPath, prefix, strip)
+                    : location;
+            }
+
+            return onPublic ? publicOrigin + UnderPrefix(absolute.PathAndQuery + absolute.Fragment, prefix, strip: false) : location;
+        }
+
+        return location.StartsWith('/') && !location.StartsWith("//", StringComparison.Ordinal) && !location.StartsWith("/\\", StringComparison.Ordinal)
+            ? UnderPrefix(WithoutBase(location, basePath) ?? location, prefix, strip)
+            : location;
+    }
+
+    /// <summary>A backend path without the backend's base path (<c>/base/login</c> is <c>/login</c>); null when it isn't under it.</summary>
+    private static string? WithoutBase(string path, string basePath) =>
+        basePath.Length == 0 ? path
+        : !IsUnder(path, basePath) ? null
+        : path.Length == basePath.Length || path[basePath.Length] != '/' ? "/" + path[basePath.Length..]
+        : path[basePath.Length..];
+
+    /// <summary>
+    /// A cookie's <c>Path</c> under the prefix, so an app's cookies never reach HomePort's own pages or another app's: with
+    /// the prefix stripped, the app's path is put under it (<c>/</c> becomes <c>/jellyfin</c>); with it kept, a path
+    /// outside it becomes the prefix. A cookie without a <c>Path</c> gets the prefix too: its default would be the
+    /// request's folder, which for the bare prefix (<c>/jellyfin</c>, <c>/jellyfin?x</c>) is <c>/</c> (RFC 6265 5.1.4).
+    /// Null for a <c>__Host-</c> cookie, which only works with <c>Path=/</c>, all of HomePort's origin: it's dropped.
+    /// </summary>
+    internal static string? CookiePath(string field, string prefix, bool strip)
+    {
+        if (GateTransforms.SetCookieName(field).StartsWith(HostCookiePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var parts = field.Split(';');
+        var hadPath = false;
+        for (var i = 1; i < parts.Length; i++)
+        {
+            var pair = parts[i].Split('=', 2);
+            if (!pair[0].Trim().Equals("path", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var path = pair.Length > 1 ? pair[1].Trim() : string.Empty;
+            var mapped = strip
+                ? prefix + (path is "" or "/" ? string.Empty : path.StartsWith('/') ? path.TrimEnd('/') : "/" + path)
+                : path.StartsWith('/') && IsUnder(path, prefix) ? path : prefix;
+            parts[i] = " Path=" + mapped;
+            hadPath = true;
+        }
+
+        return hadPath ? string.Join(';', parts) : string.Join(';', parts) + "; Path=" + prefix;
+    }
+
+    private static string UnderPrefix(string pathAndQuery, string prefix, bool strip) =>
+        !strip && IsUnder(pathAndQuery, prefix) ? pathAndQuery : prefix + pathAndQuery;
+
+    /// <summary><paramref name="path"/> (perhaps with a query) is the prefix or below it, by whole segments, ignoring case.</summary>
+    internal static bool IsUnder(string path, string prefix) =>
+        path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+        (path.Length == prefix.Length || path[prefix.Length] is '/' or '?' or '#');
+}

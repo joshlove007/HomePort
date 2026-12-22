@@ -1,8 +1,9 @@
 // HomePort's service worker, served at /sw.js by Pwa/PwaEndpoints.cs with its version filled in. It only ever keeps
 // static files whose address carries a content fingerprint (app.<hash>.css), which never change, plus the offline
 // page and its theme script. It never stores pages, API answers, sign-in or gate traffic, or anything sent with
-// credentials, and it leaves every request it doesn't recognise to the browser. See docs/development.md,
-// "Installable app".
+// credentials, and it leaves every request it doesn't recognise to the browser. It only handles HomePort's own paths
+// (OWN below): anything else on this address, such as an app the gate serves under a path, never reaches its fetch
+// handler's answers. See docs/development.md, "Installable app".
 'use strict';
 
 const VERSION = '__HOMEPORT_SW_VERSION__';
@@ -16,10 +17,18 @@ const OFFLINE_THEME_URL = '/pwa/offline-theme.js';
 // and handshake, Blazor's live connection and framework files, and sign-out. Each is a whole first path segment,
 // compared without case (bypassed below), as the server routes them.
 const BYPASS = ['/api', '/auth', '/.homeport', '/gate', '/_blazor', '/_framework', '/signin', '/signout', '/sso'];
+// HomePort's own first path segments (its pages, static files and framework paths, lower case), filled in when /sw.js
+// is served; the root page is HomePort's too. Everything else is left to the browser: the built-in gate serves apps
+// under paths of this address (path mode, docs/gate.md), never under these, and their pages are the app's, not
+// HomePort's. An allow-list, so the worker needs no list of apps and a copy from before an app was added can't answer
+// for it.
+const OWN = __HOMEPORT_SW_OWN__;
 
 // MapStaticAssets names fingerprinted files <name>.<10 letters and digits>.<ext> and serves them as immutable.
 const FINGERPRINTED = /\.[a-z0-9]{10}\.(?:css|js|mjs|woff2?|ttf|otf|png|svg|webp|gif|jpe?g|ico)$/;
 const STATIC_DESTINATIONS = ['style', 'script', 'font', 'image'];
+// A fingerprint in a file name at the top (app.<hash>.css is app.css).
+const FINGERPRINT = /\.[a-z0-9]{10}(?=\.[a-z0-9]+$)/;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -45,7 +54,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || bypassed(url.pathname)) {
+  if (url.origin !== self.location.origin || !ours(url.pathname) || bypassed(url.pathname)) {
     return;
   }
 
@@ -80,6 +89,29 @@ function bypassed(pathname) {
   }
 
   return BYPASS.some((root) => path === root || path.startsWith(root + '/'));
+}
+
+// The root, or a path whose first segment is one of HomePort's own, decoded and without case as the server routes it.
+// A first segment that can't be decoded, or hides a slash or a dot segment, isn't.
+function ours(pathname) {
+  if (pathname === '/') {
+    return true;
+  }
+
+  const raw = pathname.slice(1).split('/')[0];
+  let first;
+  try {
+    first = decodeURIComponent(raw).toLowerCase();
+  } catch {
+    return false;
+  }
+
+  if (first === '' || first === '.' || first === '..' || first.includes('/') || first.includes('\\')) {
+    return false;
+  }
+
+  const topFile = !pathname.slice(1).includes('/');
+  return OWN.includes(first) || (topFile && OWN.includes(first.replace(FINGERPRINT, '')));
 }
 
 async function fromCache(event, request) {

@@ -52,8 +52,8 @@ services:
     #   - ship_metrics_token
 
   ship:
-    # A release tag from https://github.com/joshlove007/SHIP/releases (:latest arrives with SHIP 1.0).
-    image: joshlove007/ship:${SHIP_TAG:?set SHIP_TAG to a SHIP release tag, for example 0.1.0-beta.12}
+    # A release tag from https://github.com/joshlove007/SHIP/releases, or latest.
+    image: joshlove007/ship:${SHIP_TAG:-1.0.0}
     container_name: ship
     restart: unless-stopped
     user: "1654:1654"

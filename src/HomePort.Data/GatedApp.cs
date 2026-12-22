@@ -60,6 +60,16 @@ public enum GateFraming
     OnlyHomePort = 2,
 }
 
+/// <summary>How the HomePort bar looks on a <see cref="GatedApp"/> with <see cref="GatedApp.InjectBar"/> on (stored as the number).</summary>
+public enum GateBarStyle
+{
+    /// <summary>A small pill in a bottom corner (the default, and what the button always was).</summary>
+    Pill = 0,
+
+    /// <summary>A bar across the top of the page, like HomePort's own header.</summary>
+    TopBar = 1,
+}
+
 /// <summary>Which of the browser's cookies the gate passes on to a <see cref="GatedApp"/> (stored as the number). HomePort's own sign-in cookies never pass.</summary>
 public enum GateCookieForwarding
 {
@@ -78,7 +88,10 @@ public sealed class GatedApp
 {
     public int Id { get; set; }
 
-    /// <summary>The public host name, lower case without a trailing dot (<c>sonarr.example.com</c>). Unique.</summary>
+    /// <summary>
+    /// The public host name, lower case without a trailing dot (<c>sonarr.example.com</c>). Unique among apps with a host of
+    /// their own; HomePort's own host for path-mode apps (<see cref="PathPrefix"/>).
+    /// </summary>
     [MaxLength(253)]
     public required string Host { get; set; }
 
@@ -140,10 +153,41 @@ public sealed class GatedApp
     /// <summary>On https requests, turns the app's <c>Location: http://&lt;its host&gt;/...</c> redirects into https (mixed content inside an https frame).</summary>
     public bool FixHttpRedirects { get; set; }
     /// <summary>
-    /// Experimental: adds a small HomePort button to the app's pages when they're opened in a window of their own
-    /// (docs/gate.md). Off by default.
+    /// Experimental: adds the HomePort bar to the app's pages when they're opened in a window of their own
+    /// (docs/gate.md). Off by default; <see cref="BarStyle"/> says how it looks.
     /// </summary>
     public bool InjectBar { get; set; }
+
+    /// <summary>How the HomePort bar looks while <see cref="InjectBar"/> is on (stored as the number; 0, the pill, for older rows).</summary>
+    public GateBarStyle BarStyle { get; set; }
+
+    /// <summary>
+    /// The top bar lies over the top of the app's page instead of pushing the page down. Off by default (the page is
+    /// pushed down), so rows from before the top bar existed need no value.
+    /// </summary>
+    public bool BarOverlapsPage { get; set; }
+
+    /// <summary>
+    /// The tab HomePort made this app for (a tab that opens "this window, with a HomePort bar"); null for apps an admin
+    /// added. Only these are created, changed and removed by the tab editor (docs/gate.md "HomePort bar and app addresses").
+    /// </summary>
+    public int? TabId { get; set; }
+
+    /// <summary>
+    /// Path mode: the app lives under this prefix on HomePort's own host (<c>/jellyfin</c>, no trailing slash) instead of
+    /// a host of its own; <see cref="Host"/> is then HomePort's host. Null (the usual) for an app with its own host.
+    /// </summary>
+    [MaxLength(100)]
+    public string? PathPrefix { get; set; }
+
+    /// <summary>Path mode: the app gets paths without <see cref="PathPrefix"/> (for apps that only use relative URLs).</summary>
+    public bool StripPathPrefix { get; set; }
+
+    /// <summary>
+    /// Path mode: an Admin confirmed once that they trust this app with HomePort sessions (it shares HomePort's origin).
+    /// A path-mode app isn't served without it.
+    /// </summary>
+    public bool SameOriginConfirmed { get; set; }
 
     public bool Enabled { get; set; } = true;
 
