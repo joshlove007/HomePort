@@ -39,7 +39,20 @@ internal static partial class AdminApiSetup
     {
         app.Use(async (http, next) =>
         {
-            if (!http.Request.Path.StartsWithSegments(AdminApiEndpoints.BasePath))
+            var openApi = http.Request.Path.StartsWithSegments("/openapi");
+            if (!http.Request.Path.StartsWithSegments(AdminApiEndpoints.BasePath) && !openApi)
+            {
+                await next(http);
+                return;
+            }
+
+            // Answers depend on who asks: no cache, shared or not, may keep them.
+            http.Response.OnStarting(() =>
+            {
+                http.Response.Headers.CacheControl = "no-store";
+                return Task.CompletedTask;
+            });
+            if (openApi)
             {
                 await next(http);
                 return;

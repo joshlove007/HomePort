@@ -53,10 +53,10 @@ internal static partial class SetupEndpoints
         HomePortDb db, ILogger<SetupToken> logger, CancellationToken cancellationToken)
     {
         http.Response.Headers.CacheControl = "no-store";
-        var address = http.Connection.RemoteIpAddress;
-        // A forwarded header still here came through a proxy HomePort doesn't trust: the address is the proxy's, which
-        // says nothing about where the caller is (it may be the internet), so it never counts as nearby.
-        if (!setup.Accepts(address) || http.Request.Headers.ContainsKey("X-Forwarded-For"))
+        // Only an address HomePort can vouch for: behind a proxy it doesn't trust, or one that didn't name its client,
+        // the address is the proxy's, which says nothing about where the caller is (it may be the internet).
+        var address = ClientAddress.Verified(http);
+        if (!setup.Accepts(address))
         {
             return AdminProblem.Result(StatusCodes.Status403Forbidden, "setup.address",
                 "Setup is only accepted from this machine or the local network (HomePort__Setup__AllowFrom adds networks).");
@@ -196,19 +196,15 @@ internal static partial class SetupEndpoints
         string? password;
         if (!string.IsNullOrEmpty(admin.PasswordFile))
         {
-            var folder = Path.GetFullPath(setup.PasswordFileFolder).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            var path = Path.GetFullPath(admin.PasswordFile);
-            if (!path.StartsWith(folder, StringComparison.Ordinal) || !File.Exists(path) || new FileInfo(path).Length > 1024)
+            password = await ReadPasswordFileAsync(setup.PasswordFileFolder, admin.PasswordFile, cancellationToken);
+            if (password is null)
             {
-                return (null, Invalid("passwordFile", $"passwordFile must name a file of at most 1 KB in {setup.PasswordFileFolder} (a Docker secret)."));
+                return (null, Invalid("passwordFile", $"passwordFile must name a regular file of at most 1 KB in {setup.PasswordFileFolder} (a Docker secret)."));
             }
-
-            password = (await File.ReadAllTextAsync(path, cancellationToken)).TrimEnd('\r', '\n');
         }
         else
         {
-            var remote = http.Connection.RemoteIpAddress;
-            if (!http.Request.IsHttps && (remote is null || !SetupOptions.IsLocal(remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote)))
+            if (!http.Request.IsHttps && (ClientAddress.Verified(http) is not { } remote || !SetupOptions.IsLocal(remote)))
             {
                 return (null, Invalid("password", "Send the password over HTTPS, or use passwordFile."));
             }
@@ -224,10 +220,52 @@ internal static partial class SetupEndpoints
         return AdminCommands.PasswordProblem(password) is { } problem ? (null, Invalid("password", problem)) : (password, null);
     }
 
+    // Scheme, host, port and path only: never user info or a query the setting may carry.
     private static string SignInLink(string? publicUrl) =>
         Uri.TryCreate(publicUrl?.Trim(), UriKind.Absolute, out var url) && url.Scheme is "http" or "https"
-            ? url.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/signin?local=1"
+            ? url.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped).TrimEnd('/') + "/signin?local=1"
             : "/signin?local=1";
+
+    /// <summary>
+    /// The first line of a regular file inside <paramref name="folder"/>, or null. No link anywhere below the folder
+    /// is followed (a link could point outside it), and at most 1 KB is read.
+    /// </summary>
+    internal static async Task<string?> ReadPasswordFileAsync(string folder, string file, CancellationToken cancellationToken)
+    {
+        var root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var path = Path.GetFullPath(file);
+        if (!path.StartsWith(root, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        // Every step from the folder down to the file must be a real directory or file, not a link.
+        var step = root;
+        foreach (var part in path[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            step = Path.Combine(step, part);
+            FileSystemInfo info = Directory.Exists(step) ? new DirectoryInfo(step) : new FileInfo(step);
+            if (!info.Exists || info.LinkTarget is not null || info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                return null;
+            }
+        }
+
+        if (Directory.Exists(path))
+        {
+            return null;
+        }
+
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var buffer = new byte[1025];
+        var read = 0;
+        while (read < buffer.Length && await stream.ReadAsync(buffer.AsMemory(read), cancellationToken) is var count and > 0)
+        {
+            read += count;
+        }
+
+        return read > 1024 ? null : System.Text.Encoding.UTF8.GetString(buffer, 0, read).TrimEnd('\r', '\n');
+    }
 
     private static AdminError Invalid(string field, string message) =>
         new(StatusCodes.Status422UnprocessableEntity, message, Code: "setup.invalid-" + field.ToLowerInvariant());

@@ -33,6 +33,21 @@ public sealed class RestoreDatabaseChecksTests
     }
 
     [Fact]
+    public void Admin_high_tokens_do_not_come_back_from_an_archive()
+    {
+        using var temp = new TempDirectory();
+        var path = Database(temp, """
+            CREATE TABLE ApiTokens (Id INTEGER, Scopes TEXT);
+            INSERT INTO ApiTokens VALUES (1, 'read admin:high'), (2, 'admin:high'), (3, 'read config:plan'), (4, 'admin');
+            """);
+
+        PendingRestore.ClearSignIns(path);
+
+        Assert.Equal(2L, Scalar(path, "SELECT COUNT(*) FROM ApiTokens"));
+        Assert.Equal(0L, Scalar(path, "SELECT COUNT(*) FROM ApiTokens WHERE Id IN (1, 2)"));
+    }
+
+    [Fact]
     public void Two_factor_recovery_codes_are_cleared_and_counted()
     {
         using var temp = new TempDirectory();

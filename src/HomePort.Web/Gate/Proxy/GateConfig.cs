@@ -185,13 +185,16 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             var revision = ++_revision;
             var byHost = new Dictionary<string, GateRoute>(StringComparer.Ordinal);
             var byPrefix = new List<GateRoute>();
-            var reserved = AppSlugs.Reserved(scope.ServiceProvider);
+            // Only path-mode apps need HomePort's own path segments. Listing them builds every endpoint, and the first reload
+            // runs while endpoints are still being mapped, so doing it for every reload made routing build them again for
+            // each one mapped after it.
+            HashSet<string>? reserved = null;
             foreach (var app in apps)
             {
                 if (app.PathPrefix is not null)
                 {
                     // Path mode: only with the Admin's confirmation, and never over one of HomePort's own paths.
-                    if (PortalHost is not null && app.SameOriginConfirmed && IsUsablePrefix(app.PathPrefix, reserved) &&
+                    if (PortalHost is not null && app.SameOriginConfirmed && IsUsablePrefix(app.PathPrefix, reserved ??= AppSlugs.Reserved(scope.ServiceProvider)) &&
                         ToRoute(app, globalLan, PortalOrigin, HomePortFrameAncestors, revision) is { } pathRoute &&
                         !byPrefix.Any(other => string.Equals(other.PathPrefix, pathRoute.PathPrefix, StringComparison.OrdinalIgnoreCase)))
                     {

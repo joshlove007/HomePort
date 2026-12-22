@@ -3,10 +3,17 @@ namespace HomePort.Web.AdminApi;
 /// <summary>Writes a file only the app's own user can read (mode 600 on Linux), for a token handed over through a file.</summary>
 internal static class PrivateFile
 {
-    public static void Write(string path, string text)
+    /// <param name="replace">
+    /// Delete a file already there first (HomePort's own setup-token file, which may have looser permissions). Without
+    /// it an existing file is never touched, and <see cref="IOException"/> says so.
+    /// </param>
+    public static void Write(string path, string text, bool replace = false)
     {
-        // A file left from before may have looser permissions; start over so the new one is created 600.
-        File.Delete(path);
+        if (replace)
+        {
+            File.Delete(path);
+        }
+
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
         if (!OperatingSystem.IsWindows())
         {

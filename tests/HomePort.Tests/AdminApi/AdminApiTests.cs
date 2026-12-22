@@ -458,7 +458,13 @@ public sealed class AdminApiTests : IClassFixture<HomePortFactory>
 
         await _factory.Services.GetRequiredService<AdminApiReads>().FlushAsync(Cancel);
 
-        var entry = (await _factory.AuditAsync("api.reads")).Single(a => a.Via == $"api:{id}");
+        using (var response = await SendAsync(HttpMethod.Get, "/api/admin/v1/overview", token))
+        {
+            Assert.True(response.Headers.CacheControl?.NoStore);
+        }
+
+        await _factory.Services.GetRequiredService<AdminApiReads>().FlushAsync(Cancel);
+        var entry = (await _factory.AuditAsync("api.reads")).First(a => a.Via == $"api:{id}");
         Assert.Equal(owner.Id, entry.UserId);
         Assert.Contains("3 read(s) of overview", entry.Detail, StringComparison.Ordinal);
     }

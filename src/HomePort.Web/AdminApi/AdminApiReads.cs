@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using HomePort.Data;
 using HomePort.Web.Admin;
@@ -18,30 +17,47 @@ internal sealed partial class AdminApiReads(IServiceScopeFactory scopes, TimePro
 
     private sealed record Who(int TokenId, string TokenName, int OwnerId, string OwnerName);
 
-    private readonly ConcurrentDictionary<Who, ConcurrentDictionary<string, int>> _reads = new();
+    // Counting and taking a batch hold the same lock, so every read lands in exactly one batch.
+    private readonly Dictionary<Who, Dictionary<string, int>> _reads = [];
+    private readonly Lock _lock = new();
 
     /// <summary>Counts a successful read of <paramref name="area"/> (the first path segment after <c>/api/admin/v1</c>).</summary>
     public void Note(AgentAuth.ApiCaller caller, string area)
     {
-        if (caller.TokenId is not { } id || (_reads.Count >= MaxTokens && !_reads.Keys.Any(w => w.TokenId == id)))
+        if (caller.TokenId is not { } id)
         {
             return;
         }
 
-        var areas = _reads.GetOrAdd(new Who(id, caller.TokenName ?? string.Empty, caller.UserId, caller.Username), _ => new ConcurrentDictionary<string, int>(StringComparer.Ordinal));
-        areas.AddOrUpdate(area, 1, (_, count) => count + 1);
+        Add(new Who(id, caller.TokenName ?? string.Empty, caller.UserId, caller.Username), area, 1);
+    }
+
+    private void Add(Who who, string area, int count)
+    {
+        lock (_lock)
+        {
+            if (!_reads.TryGetValue(who, out var areas))
+            {
+                if (_reads.Count >= MaxTokens)
+                {
+                    return;
+                }
+
+                _reads[who] = areas = new Dictionary<string, int>(StringComparer.Ordinal);
+            }
+
+            areas[area] = areas.GetValueOrDefault(area) + count;
+        }
     }
 
     /// <summary>Writes one <c>api.reads</c> entry per token counted so far.</summary>
     internal async Task FlushAsync(CancellationToken cancellationToken)
     {
-        var batch = new List<(Who Who, Dictionary<string, int> Areas)>();
-        foreach (var who in _reads.Keys)
+        List<(Who Who, Dictionary<string, int> Areas)> batch;
+        lock (_lock)
         {
-            if (_reads.TryRemove(who, out var areas))
-            {
-                batch.Add((who, new Dictionary<string, int>(areas, StringComparer.Ordinal)));
-            }
+            batch = [.. _reads.Select(pair => (pair.Key, pair.Value))];
+            _reads.Clear();
         }
 
         if (batch.Count == 0)
@@ -49,6 +65,27 @@ internal sealed partial class AdminApiReads(IServiceScopeFactory scopes, TimePro
             return;
         }
 
+        try
+        {
+            await WriteAsync(batch, cancellationToken);
+        }
+        catch
+        {
+            // Counted again for the next round (or the final flush), never lost to one failed write.
+            foreach (var (who, areas) in batch)
+            {
+                foreach (var (area, count) in areas)
+                {
+                    Add(who, area, count);
+                }
+            }
+
+            throw;
+        }
+    }
+
+    private async Task WriteAsync(List<(Who Who, Dictionary<string, int> Areas)> batch, CancellationToken cancellationToken)
+    {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var now = time.GetUtcNow().UtcDateTime;

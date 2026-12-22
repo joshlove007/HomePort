@@ -193,10 +193,8 @@
     {
         _kind = kind;
         _days = kind == ApiToken.KindService ? ApiTokensAdmin.ServiceDefaultDays : ApiTokensAdmin.AgentDefaultDays;
-        if (kind == ApiToken.KindService)
-        {
-            _scopes.Remove(AgentScopes.AdminHigh);
-        }
+        // A service reads and proposes; applying without a person's approval is an explicit choice.
+        _scopes = kind == ApiToken.KindService ? [.. AdminTokenCommand.ServiceDefaults] : [.. AgentScopes.AgentDefaults];
     }
 
     // A scope both APIs share (once the gate's land in /api/v2) is listed once, under the Organizr-compatible API.

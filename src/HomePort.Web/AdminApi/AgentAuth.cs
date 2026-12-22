@@ -241,6 +241,9 @@ internal sealed class AdminApiAccessHandler : AuthorizationHandler<AdminApiAcces
 
 internal static class AdminApiAccessExtensions
 {
+    /// <summary>The header a session's write must carry its antiforgery token in (never a form field).</summary>
+    public const string AntiforgeryHeader = "RequestVerificationToken";
+
     /// <summary>
     /// Every <c>/api/admin/v1</c> endpoint calls this once: the token scope it needs, the lowest group a session needs
     /// (Co-Admin unless said), and its risk (High needs <see cref="AgentScopes.AdminHigh"/> from a token). Also applies
@@ -259,7 +262,8 @@ internal static class AdminApiAccessExtensions
             var http = context.HttpContext;
             if (!HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method) &&
                 AgentAuth.CallerFrom(http.User) is { IsToken: false } &&
-                !await http.RequestServices.GetRequiredService<IAntiforgery>().IsRequestValidAsync(http))
+                (!http.Request.Headers.ContainsKey(AntiforgeryHeader) ||
+                 !await http.RequestServices.GetRequiredService<IAntiforgery>().IsRequestValidAsync(http)))
             {
                 return AdminProblem.Result(StatusCodes.Status403Forbidden, "auth.antiforgery",
                     "Changes with a session cookie need the antiforgery token in the RequestVerificationToken header. Scripts and agents use an API token instead.");

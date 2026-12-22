@@ -84,7 +84,7 @@ internal sealed partial class SetupTokenStartup(
         {
             try
             {
-                PrivateFile.Write(path, issued + Environment.NewLine);
+                PrivateFile.Write(path, issued + Environment.NewLine, replace: true);
                 inFile = true;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
