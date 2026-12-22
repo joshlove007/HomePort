@@ -279,7 +279,8 @@ public sealed class GateEdgeTests(GateEdgeFixture fixture) : IClassFixture<GateE
         using var response = await fixture.Client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
         response.EnsureSuccessStatusCode();
         var value = SigninFixture.SetCookies(response).Select(c => c.Split(';')[0].Split('=', 2)).Single(pair => pair[0] == AuthSetup.CookieName)[1];
-        return $"{AuthSetup.CookieName}={value}";
+        // As an https browser sends it to the gate (requests come with X-Forwarded-Proto: https).
+        return $"{SessionCookie.SecureName}={value}";
     }
 
     private static async Task<JsonElement> EchoAsync(HttpResponseMessage response) =>
