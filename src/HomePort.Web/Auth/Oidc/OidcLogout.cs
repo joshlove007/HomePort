@@ -48,12 +48,14 @@ internal static partial class OidcLogout
     }
 
     /// <summary>
-    /// For HomePort's sign-out, before the session ends: the provider's sign-out address and name when the session is a
-    /// single sign-on whose provider signs out with HomePort, else null.
+    /// For HomePort's sign-out, before the session ends (the database only, so nothing slow holds the sign-out up): what
+    /// signing out at the provider too needs, when the session is a single sign-on whose provider signs out with
+    /// HomePort, else null. <see cref="EndSessionUrlAsync"/> takes it from there once the session has ended.
     /// </summary>
-    public static async Task<(string Url, string ProviderName)?> EndSessionUrlAsync(HttpContext http)
+    public static async Task<ProviderSignOut?> PrepareSignOutAsync(HttpContext http)
     {
-        if (CurrentUser.From(http).SessionId is not { } sessionId)
+        var caller = CurrentUser.From(http);
+        if (caller.SessionId is not { } sessionId)
         {
             return null;
         }
@@ -74,7 +76,14 @@ internal static partial class OidcLogout
             return null;
         }
 
-        var preset = OidcPresets.Find(providerId)!;
+        return new ProviderSignOut(sessionId, row!.UserId, caller.Username, OidcPresets.Find(providerId)!, provider, row.IdTokenHint);
+    }
+
+    /// <summary>The provider's sign-out address and name for <paramref name="signOut"/>, or null when the provider has none usable.</summary>
+    public static async Task<(string Url, string ProviderName)?> EndSessionUrlAsync(HttpContext http, ProviderSignOut signOut)
+    {
+        var services = http.RequestServices;
+        var (preset, provider) = (signOut.Preset, signOut.Provider);
         if (await DiscoveryAsync(http, preset, provider) is not { EndSessionEndpoint: { } endpoint } || !OidcHttp.IsSecureUrl(endpoint))
         {
             return null;
@@ -85,21 +94,22 @@ internal static partial class OidcLogout
             ["client_id"] = provider.ClientId.Trim(),
             ["post_logout_redirect_uri"] = SignedOutUrl(OidcFlow.BaseUrl(http)),
         };
-        if (OidcSessionInfo.UnprotectIdToken(services, row!.IdTokenHint) is { Length: <= MaxHintLength } hint)
+        if (OidcSessionInfo.UnprotectIdToken(services, signOut.IdTokenHint) is { Length: <= MaxHintLength } hint)
         {
             parameters["id_token_hint"] = hint;
         }
 
+        var db = services.GetRequiredService<HomePortDb>();
         db.AuditLog.Add(new AuditEntry
         {
             Time = Now(services).UtcDateTime,
-            UserId = row.UserId,
-            Username = CurrentUser.From(http).Username,
+            UserId = signOut.UserId,
+            Username = signOut.Username,
             Action = "signout.oidc-provider",
-            Detail = $"Signed out of HomePort and sent to {providerId} to sign out there too",
-            SessionId = sessionId,
+            Detail = $"Signed out of HomePort and sent to {preset.Id} to sign out there too",
+            SessionId = signOut.SessionId,
         });
-        await db.SaveChangesAsync(cancellationToken);
+        await db.SaveChangesAsync(http.RequestAborted);
         return (QueryHelpers.AddQueryString(endpoint, parameters), preset.NameFor(provider));
     }
 
@@ -379,6 +389,13 @@ internal static partial class OidcLogout
 
     [LoggerMessage(EventId = 417, Level = LogLevel.Warning, Message = "OIDC: {Provider}'s discovery document couldn't be read for signing out")]
     private static partial void LogDiscoveryFailed(ILogger logger, Exception exception, string provider);
+}
+
+/// <summary>What signing out at the provider too needs, read before HomePort's session ends (<see cref="OidcLogout.PrepareSignOutAsync"/>).</summary>
+internal sealed record ProviderSignOut(string SessionId, int UserId, string? Username, OidcPreset Preset, OidcProviderSettings Provider, string? IdTokenHint)
+{
+    // The generated ToString would print the encrypted ID token.
+    public override string ToString() => $"ProviderSignOut {{ Provider = {Preset.Id} }}";
 }
 
 /// <summary>The <c>jti</c>s of logout tokens already used, per provider, kept as long as the token would be accepted.</summary>

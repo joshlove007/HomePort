@@ -194,11 +194,24 @@
     private string? LinkRel => _settings.NewTab ? "noopener noreferrer" : null;
 
     // Back to the password form (or the plain sign-in page after single sign-on), keeping where to go afterwards.
-    private string StartOverUrl => _singleSignOnName is not null
-        ? AuthSetup.SignInPath
-        : _returnTo == "/"
-        ? $"{AuthSetup.SignInPath}?local=1"
-        : $"{AuthSetup.SignInPath}?local=1&{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(_returnTo)}";
+    private string StartOverUrl
+    {
+        get
+        {
+            var parameters = new Dictionary<string, string?>();
+            if (_singleSignOnName is null)
+            {
+                parameters["local"] = "1";
+            }
+
+            if (_returnTo != "/")
+            {
+                parameters[AuthSetup.ReturnUrlParameter] = _returnTo;
+            }
+
+            return Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(AuthSetup.SignInPath, parameters);
+        }
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -232,6 +245,8 @@
         if (_pendingKey is not null && Pending.Get(_pendingKey) is { } pendingEntry && OidcTwoStep.IsSingleSignOn(pendingEntry))
         {
             _singleSignOnName = await OidcTwoStep.ProviderNameAsync(HttpContext, pendingEntry, Aborted) ?? "single sign-on";
+            // Where that sign-in was going, so starting over goes there too.
+            _returnTo = await ReturnUrls.ResolveAsync(HttpContext, pendingEntry.ReturnUrl, _settings, Aborted);
             _autoRedirect = null;
         }
 

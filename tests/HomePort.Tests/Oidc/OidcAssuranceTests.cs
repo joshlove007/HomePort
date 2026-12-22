@@ -342,6 +342,22 @@ public sealed class OidcAssuranceTests : IDisposable
         Assert.Contains("You signed in with Keycloak. HomePort also needs the code from your authenticator app.", page, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Starting_over_from_homeports_code_keeps_where_the_sign_in_was_going()
+    {
+        await _test.ConfigureAsync(provider: p => p.TrustProviderTwoFactor = false);
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User, "alice@example.test");
+        await AddTotpAsync(alice);
+        using var client = _test.Client();
+        using var start = await client.GetAsync(new Uri("/api/v2/oidc/keycloak/authorize?rd=%2Ftabs%2F2", UriKind.Relative), Ct);
+        var authorize = start.Headers.Location!;
+
+        using var callback = await CallbackAsync(client, authorize);
+        var page = await client.GetStringAsync(callback.Headers.Location, Ct);
+
+        Assert.Contains("href=\"/signin?rd=%2Ftabs%2F2\">Start over</a>", page, StringComparison.Ordinal);
+    }
+
     private Task ConfigureAdminsRequiredAsync(Action<OidcProviderSettings>? more = null)
     {
         _test.Idp.Claims["groups"] = new[] { "Owners" };

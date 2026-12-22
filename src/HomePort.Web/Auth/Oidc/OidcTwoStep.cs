@@ -63,8 +63,15 @@ internal static class OidcTwoStep
 
         try
         {
-            return await OidcFlow.FinishSignInAsync(
+            var finished = await OidcFlow.FinishSignInAsync(
                 http, user, state.Session with { SecondFactor = OidcAssurance.ByHomePort }, state.ProviderTokens, state.Account, expectedStamp, cancellationToken);
+            if (finished)
+            {
+                // As a password sign-in does: codes mistyped before this one don't count towards a lockout any more.
+                http.RequestServices.GetRequiredService<SignInThrottle>().RecordSuccess(SignInThrottle.AccountKey(user.Id), SignInThrottle.AccountKey(user.Username));
+            }
+
+            return finished;
         }
         catch (OidcSignInException)
         {

@@ -22,8 +22,10 @@ internal static class SignOutEndpoints
                 return Results.BadRequest();
             }
 
-            var atProvider = await OidcLogout.EndSessionUrlAsync(http);
+            // HomePort's session ends first: reaching the provider (which may be slow or down) is best effort afterwards.
+            var signOut = await OidcLogout.PrepareSignOutAsync(http);
             await Sessions.EndAsync(http);
+            var atProvider = signOut is null ? null : await OidcLogout.EndSessionUrlAsync(http, signOut);
             return atProvider is { } provider
                 ? OidcErrors.ContinuePage("Signing out", "Signing you out", $"Signing you out of {provider.ProviderName} too…", provider.Url, $"Continue to {provider.ProviderName}")
                 : Results.Redirect("/");
