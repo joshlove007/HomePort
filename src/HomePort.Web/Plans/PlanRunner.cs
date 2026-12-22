@@ -40,6 +40,7 @@ internal static class PlanRunner
         AdminCall call, IReadOnlyList<PlanStep> steps, IReadOnlyList<string?> expected, bool checkOutcomes, bool stopOnChange, CancellationToken cancellationToken)
     {
         var results = new List<StepResult>();
+        var createdCategories = new HashSet<int>();
         for (var i = 0; i < steps.Count; i++)
         {
             var step = steps[i];
@@ -47,7 +48,7 @@ internal static class PlanRunner
             var now = await PreconditionAsync(call, step, cancellationToken);
             var changed = expected[i] is { } wanted && wanted != now;
             var touched = await PlanSnapshots.TouchesAsync(call, step, createdId: null, cancellationToken);
-            var before = await PlanSnapshots.ReadAsync(call, touched, cancellationToken);
+            var before = await PlanSnapshots.ReadAsync(call, touched, createdCategories, cancellationToken);
             if (changed && stopOnChange)
             {
                 results.Add(new(i + 1, step, now, true, ChangedSince, notes, [], false));
@@ -55,8 +56,14 @@ internal static class PlanRunner
             }
 
             var (error, createdId, reloadsGate) = await ExecuteAsync(call with { HighRiskNotes = notes }, step, cancellationToken);
+            if (error is null && step.Op == PlanOps.CategoryCreate && createdId is { } category)
+            {
+                createdCategories.Add(category);
+            }
+
             var after = error is null
-                ? await PlanSnapshots.ReadAsync(call, [.. touched, .. await PlanSnapshots.TouchesAsync(call, step, createdId, cancellationToken)], cancellationToken)
+                ? await PlanSnapshots.ReadAsync(call, [.. touched, .. await PlanSnapshots.TouchesAsync(call, step, createdId, cancellationToken)], createdCategories,
+                    cancellationToken)
                 : before;
             var outcome = PlanSnapshots.Outcome(after);
             changed |= error is null && checkOutcomes && step.Outcome != outcome;

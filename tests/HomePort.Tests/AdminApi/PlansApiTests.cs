@@ -209,6 +209,33 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     }
 
     [Fact]
+    public async Task A_new_category_and_its_tabs_still_apply_after_someone_adds_another_category()
+    {
+        var category = Unique("Games");
+        var tab = Unique("Steam");
+        var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.ConfigApply);
+        using var created = await PostAsync(token, Steps(
+            new { op = "category.create", body = new { name = category, image = "x.png" } },
+            new { op = "tab.create", category, body = new { name = tab, url = "https://steam.example.com/", image = "x.png" } }));
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        // The key the plan's category got when it was made goes to this one.
+        await Factory.UpdateAsync(async db =>
+        {
+            var other = await CategoryRules.NewAsync(db, Cancel);
+            (other.Name, other.Image) = (Unique("Other"), "y.png");
+            db.Categories.Add(other);
+            await db.SaveChangesAsync(Cancel);
+        });
+        var (admin, _) = await AdminAsync(withTwoFactor: false);
+
+        var outcome = await ApproveAsync(admin, id, null);
+
+        Assert.True(outcome.Applied, outcome.Message);
+        Assert.Equal(category, await Factory.QueryAsync(db =>
+            db.Tabs.Where(t => t.Name == tab).Join(db.Categories, t => t.CategoryId, c => c.CategoryId, (t, c) => c.Name).SingleAsync(Cancel)));
+    }
+
+    [Fact]
     public async Task Taking_the_default_shows_the_tab_that_loses_it()
     {
         var current = await TabAsync();

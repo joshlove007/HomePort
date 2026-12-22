@@ -142,8 +142,12 @@ internal static class PlanSnapshots
         return [.. refs.Distinct()];
     }
 
-    /// <summary>The items <paramref name="refs"/> names, as they are now; one that isn't there is left out.</summary>
-    public static async Task<List<Snapshot>> ReadAsync(AdminCall call, IEnumerable<ItemRef> refs, CancellationToken cancellationToken)
+    /// <summary>
+    /// The items <paramref name="refs"/> names, as they are now; one that isn't there is left out.
+    /// <paramref name="created"/> are the categories (row ids) earlier steps of this run added: their keys are given out
+    /// as they're made, so a category stands in an identity by its name when this plan made it, else by its row.
+    /// </summary>
+    public static async Task<List<Snapshot>> ReadAsync(AdminCall call, IEnumerable<ItemRef> refs, IReadOnlySet<int> created, CancellationToken cancellationToken)
     {
         var db = call.Db;
         var names = await NamesAsync(call, cancellationToken);
@@ -153,10 +157,13 @@ internal static class PlanSnapshots
             switch (item.Kind)
             {
                 case ItemRef.Tab when await TabsApiEndpoints.ViewAsync(call, item.Id, cancellationToken) is { } tab:
-                    found.Add(Read(item, "Tab", tab.Name, tab, tab with { Id = 0, Order = 0 }, TabLabels, names));
+                    var home = names.CategoryRows.GetValueOrDefault(tab.CategoryId);
+                    var inCategory = home is null ? "none" : created.Contains(home.Value) ? "new:" + names.Categories[tab.CategoryId] : "row:" + home;
+                    found.Add(Read(item, "Tab", tab.Name, tab, new { tab = tab with { Id = 0, Order = 0, CategoryId = 0 }, inCategory }, TabLabels, names));
                     break;
                 case ItemRef.Category when await CategoriesApiEndpoints.ViewAsync(db, item.Id, cancellationToken) is { } category:
-                    found.Add(Read(item, "Category", category.Name, category, category with { Id = 0, Order = 0 }, CategoryLabels, names));
+                    var key = created.Contains(category.Id) ? 0 : category.CategoryId;
+                    found.Add(Read(item, "Category", category.Name, category, category with { Id = 0, Order = 0, CategoryId = key }, CategoryLabels, names));
                     break;
                 case ItemRef.App when await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == item.Id, cancellationToken) is { } app:
                     var view = GateApiEndpoints.View(app, names.Gate);
@@ -220,14 +227,20 @@ internal static class PlanSnapshots
     }
 
     /// <summary>Group and category names, and what a gated app's view needs, for values in words.</summary>
-    private sealed record Names(Dictionary<int, string> Groups, Dictionary<int, string> Categories, GateApiEndpoints.ViewContext Gate);
+    private sealed record Names(
+        Dictionary<int, string> Groups, Dictionary<int, string> Categories, Dictionary<int, int?> CategoryRows, GateApiEndpoints.ViewContext Gate);
 
-    private static async Task<Names> NamesAsync(AdminCall call, CancellationToken cancellationToken) => new(
-        await call.Db.Groups.AsNoTracking().ToDictionaryAsync(g => g.Id, g => g.Name, cancellationToken),
-        await call.Db.Categories.AsNoTracking().ToDictionaryAsync(c => c.CategoryId, c => c.Name, cancellationToken),
-        await GateApiEndpoints.ContextAsync(call, cancellationToken));
+    private static async Task<Names> NamesAsync(AdminCall call, CancellationToken cancellationToken)
+    {
+        var categories = await call.Db.Categories.AsNoTracking().Select(c => new { c.Id, c.CategoryId, c.Name }).ToListAsync(cancellationToken);
+        return new(
+            await call.Db.Groups.AsNoTracking().ToDictionaryAsync(g => g.Id, g => g.Name, cancellationToken),
+            categories.ToDictionary(c => c.CategoryId, c => c.Name),
+            categories.ToDictionary(c => c.CategoryId, c => (int?)c.Id),
+            await GateApiEndpoints.ContextAsync(call, cancellationToken));
+    }
 
-    private static Snapshot Read<T>(ItemRef key, string kind, string name, T view, T identity, Dictionary<string, string> labels, Names names)
+    private static Snapshot Read<T>(ItemRef key, string kind, string name, T view, object identity, Dictionary<string, string> labels, Names names)
     {
         var element = JsonSerializer.SerializeToElement(view, Json);
         var fields = new List<(string, string)>();
