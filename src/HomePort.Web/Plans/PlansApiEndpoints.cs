@@ -12,7 +12,7 @@ namespace HomePort.Web.Plans;
 
 /// <summary>
 /// <c>/api/admin/v1/plans</c> (docs/admin-api.md "Plans"): make a plan, read its status, cancel it. All with
-/// <c>config:plan</c>; a token sees and cancels only its own plans. Nothing here approves or applies: that's an Admin on
+/// <c>config:plan</c>; a token sees and cancels only its own plans (Rigging's tokens, each other's: <see cref="PlansAdmin.SameMakerAsync"/>). Nothing here approves or applies: that's an Admin on
 /// <c>/admin/plans/{id}</c>, never a token.
 /// </summary>
 internal static class PlansApiEndpoints
@@ -27,9 +27,13 @@ internal static class PlansApiEndpoints
 
     internal sealed record PlanStepView(int Number, string Op, int? Id, string? Category, JsonElement? Body, string Precondition, string Risk, IReadOnlyList<string> Reasons);
 
+    /// <summary>The token that made a plan.</summary>
+    internal sealed record PlanTokenView(int Id, string Name);
+
     /// <summary>A plan as its maker reads it. <see cref="Hash"/> is HomePort's, of the stored steps; an approval is for exactly these.</summary>
+    /// <param name="CreatedByToken">Null when a person made it without a token.</param>
     internal sealed record PlanView(
-        string Id, string? ClientRef, string Status, string Risk, bool PlanOnly, string Hash, DateTime Created, DateTime Expires, DateTime? Approved, DateTime? Applied,
+        string Id, string? ClientRef, PlanTokenView? CreatedByToken, string Status, string Risk, bool PlanOnly, string Hash, DateTime Created, DateTime Expires, DateTime? Approved, DateTime? Applied,
         string? Reason, string ApprovalUrl, string? Text, IReadOnlyList<PlanStepView> Steps);
 
     internal sealed record PlanList(IReadOnlyList<PlanView> Items);
@@ -52,7 +56,7 @@ internal static class PlansApiEndpoints
         plans.MapGet("/", ListAsync)
             .RequireAdminApi(AgentScopes.ConfigPlan, GroupLevels.Admin)
             .WithName("plans.list")
-            .WithSummary("The plans you made, newest first (a session sees everyone's); ?clientRef= finds yours with that clientRef, however old")
+            .WithSummary("The plans you made, newest first (a session sees everyone's); ?clientRef= finds yours with that clientRef, however old (Rigging's tokens share theirs)")
             .Produces<PlanList>();
 
         plans.MapGet("/{id}", GetAsync)
@@ -114,24 +118,22 @@ internal static class PlansApiEndpoints
             return AdminProblem.Result(status, code, $"Step {number.ToString(CultureInfo.InvariantCulture)}: {title}", extra: new Dictionary<string, object?> { ["step"] = number });
         }
 
-        var view = View(plan!, call);
+        var view = (await ViewsAsync([plan!], call, cancellationToken))[0];
         return TypedResults.Created($"{AdminApiEndpoints.BasePath}/plans/{view.Id}", view);
     }
 
     private static async Task<IResult> ListAsync(AdminCall call, string? clientRef, CancellationToken cancellationToken)
     {
-        var tokenId = call.Via.TokenId;
         var wanted = clientRef?.Trim();
-        var plans = await call.Db.AgentPlans.AsNoTracking()
-            .Where(p => tokenId == null || p.CreatedByTokenId == tokenId)
+        var plans = await (await PlansAdmin.VisibleAsync(call, cancellationToken))
             .Where(p => wanted == null || p.ClientRef == wanted)
             .OrderByDescending(p => p.Created).Take(50).ToListAsync(cancellationToken);
-        return TypedResults.Ok(new PlanList([.. plans.Select(plan => View(plan, call))]));
+        return TypedResults.Ok(new PlanList(await ViewsAsync(plans, call, cancellationToken)));
     }
 
     private static async Task<IResult> GetAsync(AdminCall call, string id, CancellationToken cancellationToken) =>
-        await PlansAdmin.FindAsync(call.Db, id, call.Via.TokenId, cancellationToken) is { } plan
-            ? TypedResults.Ok(View(plan, call))
+        await (await PlansAdmin.VisibleAsync(call, cancellationToken)).FirstOrDefaultAsync(p => p.Id == id, cancellationToken) is { } plan
+            ? TypedResults.Ok((await ViewsAsync([plan], call, cancellationToken))[0])
             : NotFound();
 
     private static async Task<IResult> CancelAsync(AdminCall call, string id, CancellationToken cancellationToken)
@@ -141,15 +143,22 @@ internal static class PlansApiEndpoints
             return error.ToProblem();
         }
 
-        return TypedResults.Ok(View((await PlansAdmin.FindAsync(call.Db, id, null, cancellationToken))!, call));
+        return TypedResults.Ok((await ViewsAsync([(await PlansAdmin.FindAsync(call.Db, id, cancellationToken))!], call, cancellationToken))[0]);
     }
 
-    private static PlanView View(AgentPlan plan, AdminCall call)
+    private static async Task<List<PlanView>> ViewsAsync(IReadOnlyList<AgentPlan> plans, AdminCall call, CancellationToken cancellationToken)
+    {
+        var tokenIds = plans.Select(p => p.CreatedByTokenId).OfType<int>().Distinct().ToList();
+        var names = await call.Db.ApiTokens.AsNoTracking().Where(t => tokenIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, t => t.Name, cancellationToken);
+        return [.. plans.Select(plan => View(plan, call, plan.CreatedByTokenId is { } id && names.TryGetValue(id, out var name) ? new PlanTokenView(id, name) : null))];
+    }
+
+    private static PlanView View(AgentPlan plan, AdminCall call, PlanTokenView? createdByToken)
     {
         var steps = PlanDocument.Parse(plan.Operations)?.Steps ?? [];
         var publicUrl = call.Services.GetRequiredService<HomePortOptions>().PublicUrl?.TrimEnd('/') ?? string.Empty;
         return new PlanView(
-            plan.Id, plan.ClientRef, PlansAdmin.StatusOf(plan, call.Now), plan.Risk, plan.PlanOnly, "sha256:" + plan.Hash, plan.Created, plan.Expires, plan.Approved,
+            plan.Id, plan.ClientRef, createdByToken, PlansAdmin.StatusOf(plan, call.Now), plan.Risk, plan.PlanOnly, "sha256:" + plan.Hash, plan.Created, plan.Expires, plan.Approved,
             plan.Applied, plan.Reason, $"{publicUrl}{PlansAdmin.ApprovalPath}/{plan.Id}", plan.Text,
             [.. steps.Select((s, i) => new PlanStepView(i + 1, s.Op, s.Id, s.Category, s.Body, s.Precondition, s.Risk, s.Reasons))]);
     }

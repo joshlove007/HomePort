@@ -309,7 +309,7 @@ else
             return;
         }
 
-        var plan = await PlansAdmin.FindAsync(db, planId, null, CancellationToken.None);
+        var plan = await PlansAdmin.FindAsync(db, planId, CancellationToken.None);
         var document = PlanDocument.Parse(plan?.Operations);
         var maker = plan is null ? null : await PlansAdmin.MakerAsync(db, plan, CancellationToken.None);
         // Worked out again on every load, from the data as it is now; only while it can still be approved.
