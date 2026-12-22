@@ -559,6 +559,16 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Password_reset_by_email_shows_off_until_email_is_set_up()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-recovery", GroupLevels.Admin));
+
+        var html = await GetHtmlAsync(client, "/admin/recovery");
+
+        Assert.Contains("Off until email is set up.", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task App_pages_show_real_logos_in_the_menu_and_on_single_sign_on_providers_with_the_generic_icon_otherwise()
     {
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-logos", GroupLevels.Admin));
@@ -578,22 +588,34 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         Assert.Contains(">Other OpenID Connect</a>", oidc, StringComparison.Ordinal);
         Assert.Matches("synology-dsm\\.svg\"[^>]* width=\"32\"", oidc);
         Assert.DoesNotContain(">Edit</", oidc, StringComparison.Ordinal);
+        // A provider nobody set up says what it needs, with a way to set it up.
+        Assert.Contains("Needs a tenant ID and a client ID.", oidc, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Set up Keycloak\"", oidc, StringComparison.Ordinal);
         Assert.Equal(TabIcon.Fallback, TabIcons.Logo("no-such-app-logo"));
         Assert.Equal(TabIcon.Fallback, TabIcons.Known(TabIcons.Resolve("dashboard-icons::no-such-app-logo")));
         Assert.Equal(TabIcons.Resolve("dashboard-icons::sonarr"), TabIcons.Known(TabIcons.Resolve("sonarr")));
     }
 
     [Theory]
-    [InlineData(false, "client", true, false, "Off")]
-    [InlineData(true, " ", true, false, "Needs a client ID")]
-    [InlineData(true, "client", false, false, "Off")]
-    [InlineData(true, "client", true, true, "Error")]
-    [InlineData(true, "client", true, false, "Ready")]
-    public void Provider_cards_say_off_needs_a_client_id_ready_or_error(bool enabled, string clientId, bool ssoOn, bool expired, string word)
+    [InlineData("keycloak", false, null, null, true, false, "Not set up", "Needs a discovery URL and a client ID.")]
+    [InlineData("entra", false, null, null, true, false, "Not set up", "Needs a tenant ID and a client ID.")]
+    [InlineData("google", false, null, " ", true, false, "Not set up", "Needs a client ID.")]
+    [InlineData("google", false, null, "client", true, false, "Off", "set up, turned off")]
+    [InlineData("keycloak", true, "https://id.example.test/.well-known/openid-configuration", " ", true, false, "Needs a client ID", null)]
+    [InlineData("keycloak", true, null, "client", true, false, "Needs a discovery URL", null)]
+    [InlineData("google", true, null, "client", false, false, "Off", "single sign-on is paused")]
+    [InlineData("google", true, null, "client", true, true, "Error", null)]
+    [InlineData("google", true, null, "client", true, false, "Ready", null)]
+    public void Provider_cards_say_what_they_need_and_whether_they_are_ready(
+        string presetId, bool enabled, string? discoveryUrl, string? clientId, bool ssoOn, bool expired, string word, string? detail)
     {
-        var provider = new HomePort.Web.Auth.Oidc.OidcProviderSettings { Enabled = enabled, ClientId = clientId };
+        var provider = new HomePort.Web.Auth.Oidc.OidcProviderSettings { Enabled = enabled, DiscoveryUrl = discoveryUrl ?? string.Empty, ClientId = clientId ?? string.Empty };
+        var preset = HomePort.Web.Auth.Oidc.OidcPresets.Find(presetId)!;
 
-        Assert.Equal(word, HomePort.Web.Components.Admin.Oidc.OidcAdmin.StateOf(provider, ssoOn, expired).Word);
+        var state = HomePort.Web.Components.Admin.Oidc.OidcAdmin.StateOf(preset, provider, ssoOn, expired);
+
+        // A provider nobody set up says what it needs on a line of its own; the others in the status.
+        Assert.Equal((word, detail), (state.Word, state.Detail ?? state.Needs));
     }
 
     [Fact]

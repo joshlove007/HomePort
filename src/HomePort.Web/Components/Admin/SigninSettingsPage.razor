@@ -17,6 +17,7 @@
 @inject NavigationManager Navigation
 @inject TimeProvider Time
 @inject SigninBackground Background
+@inject HomePort.Web.Gate.Proxy.GateConfig Gate
 
 <PageTitle>Sign-in · Admin · HomePort</PageTitle>
 
@@ -281,8 +282,8 @@
                     </MudSelect>
                     <MudSwitch T="bool" @bind-Value="_signin.OrganizrCookieHostOnly" Color="Color.Primary" Label="Keep the Organizr cookie on this host only" />
                     <MudText Typo="Typo.body2" Class="mb-4 mud-text-secondary">
-                        Stops sharing organizr_token with other subdomains. Turn it on only once no gate on another host reads it: the nginx gate is retired
-                        and every built-in gate app uses the host-only cookie. Copies already in browsers go when people sign out.
+                        Stops sharing organizr_token with other subdomains. Turn it on only once the nginx gate is retired: the apps HomePort proxies itself
+                        then sign people in with a short handshake on their own host. Copies already in browsers go when people sign out.
                     </MudText>
                     <MudText Class="mb-2">Scripts and the nginx gate can call the Organizr-compatible API with the API key in a <code>Token</code> header. It acts as an admin. For scripts, prefer an <MudLink Href="/admin/api-tokens">API token</MudLink> with only the scopes the script needs and an end date.</MudText>
                     @if (_newApiKey is not null)
@@ -494,6 +495,9 @@
             {
                 await SaveBackgroundDimAsync(Db, _caller, Time, Background, form.Dim, CancellationToken.None);
             }
+
+            // Where the Organizr cookie goes decides which gated apps sign in with the handshake.
+            await Gate.ReloadAsync(CancellationToken.None);
 
             _savedIssuer = PasswordSignIn.DirectoryIssuer(form.Ldap);
             _storedLdap = FormSnapshot.Copy(form.Ldap);
