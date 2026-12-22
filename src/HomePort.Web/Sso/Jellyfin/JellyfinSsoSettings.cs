@@ -12,7 +12,10 @@ internal sealed class JellyfinSsoSettings
     public const string Section = "sso.jellyfin";
     public const string ApiKeySecret = "sso.jellyfin.apiKey";
 
-    public const string DefaultPluginRepository = "https://raw.githubusercontent.com/joshlove007/jellyfin-plugin-organizr-sso/manifest/manifest.json";
+    public const string DefaultPluginRepository = "https://raw.githubusercontent.com/joshlove007/jellyfin-plugin-homeport-sso/manifest/manifest.json";
+
+    /// <summary>The manifest's address from before the plugin was renamed from Organizr SSO; read as the new one.</summary>
+    public const string FormerPluginRepository = "https://raw.githubusercontent.com/joshlove007/jellyfin-plugin-organizr-sso/manifest/manifest.json";
 
     /// <summary><c>ssoJellyfin</c>: sign people in to Jellyfin when they sign in to HomePort.</summary>
     public bool Enabled { get; set; }
@@ -62,5 +65,8 @@ internal sealed class JellyfinSsoSettings
     public string? BrowserUrl => (SsoUrls.Parse(PublicUrl) ?? ApiUrl)?.AbsoluteUri.TrimEnd('/');
 
     [JsonIgnore]
-    public string Repository => string.IsNullOrWhiteSpace(PluginRepository) ? DefaultPluginRepository : PluginRepository.Trim();
+    public string Repository =>
+        string.IsNullOrWhiteSpace(PluginRepository) || string.Equals(PluginRepository.Trim(), FormerPluginRepository, StringComparison.OrdinalIgnoreCase)
+            ? DefaultPluginRepository
+            : PluginRepository.Trim();
 }
