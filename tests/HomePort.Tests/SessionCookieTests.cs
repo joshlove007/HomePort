@@ -183,6 +183,26 @@ public sealed class SessionCookieTests(SharedDomainFixture fixture) : IClassFixt
         Assert.False(settings.OrganizrCookieHostOnly);
     }
 
+    [Fact]
+    public async Task HomePorts_responses_carry_the_isolation_headers()
+    {
+        using var client = Client(Portal);
+        using var signin = await client.GetAsync(new Uri("/signin", UriKind.Relative), Cancel);
+        using var icon = await client.GetAsync(new Uri("/icons/tab.svg", UriKind.Relative), Cancel);
+        using var portal = await client.GetAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        Assert.Equal("?1", Header(signin, "Origin-Agent-Cluster"));
+        Assert.Equal("same-origin", Header(signin, "Cross-Origin-Opener-Policy"));
+        Assert.Equal("same-origin", Header(signin, "Cross-Origin-Resource-Policy"));
+        Assert.Equal("require-trusted-types-for 'script'", Header(signin, "Content-Security-Policy-Report-Only"));
+        Assert.Equal(HttpStatusCode.OK, icon.StatusCode);
+        // Pictures custom HTML blocks (opaque origins) and gated apps' pages show.
+        Assert.Equal("cross-origin", Header(icon, "Cross-Origin-Resource-Policy"));
+        Assert.Equal("?1", Header(icon, "Origin-Agent-Cluster"));
+        // The tab shell lets framed apps keep their sign-in popups.
+        Assert.Equal("same-origin-allow-popups", Header(portal, "Cross-Origin-Opener-Policy"));
+    }
+
     private HttpClient Client(Uri address) =>
         Factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = address, AllowAutoRedirect = false, HandleCookies = false });
 
@@ -263,4 +283,6 @@ public sealed class SessionCookieTests(SharedDomainFixture fixture) : IClassFixt
     private static bool IsExpired(string setCookie, string name) =>
         setCookie.StartsWith(name + "=;", StringComparison.Ordinal) && setCookie.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase);
 
+    private static string? Header(HttpResponseMessage response, string name) =>
+        response.Headers.TryGetValues(name, out var values) || response.Content.Headers.TryGetValues(name, out values) ? string.Join(", ", values) : null;
 }

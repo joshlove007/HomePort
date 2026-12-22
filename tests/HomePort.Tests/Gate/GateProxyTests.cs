@@ -197,6 +197,10 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         Assert.True(gated.Headers.CacheControl is { Private: true, NoCache: true, Public: false, MaxAge: null }, gated.Headers.CacheControl?.ToString());
         Assert.False(gated.Headers.Contains("Content-Security-Policy"));
         Assert.False(gated.Headers.Contains("X-Frame-Options"));
+        Assert.False(gated.Headers.Contains("Origin-Agent-Cluster"));
+        Assert.False(gated.Headers.Contains("Cross-Origin-Opener-Policy"));
+        Assert.False(gated.Headers.Contains("Cross-Origin-Resource-Policy"));
+        Assert.False(gated.Headers.Contains("Content-Security-Policy-Report-Only"));
         Assert.True(noStore.Headers.CacheControl?.NoStore);
         Assert.Equal(HttpStatusCode.OK, open.StatusCode);
         Assert.True(open.Headers.CacheControl?.Public);

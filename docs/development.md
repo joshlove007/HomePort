@@ -831,6 +831,23 @@ microphone and screen capture are off by default; a tab that needs them (a video
   `IframeReferrerPolicy` when they changed (`TabRules.ApplyEdit`); the menu page's `config.update` entry names
   `frameSources` (with old → new when it changed) and `frameSourcesList` when the list changed.
 - The compat routes and the importer don't read or write these columns; their outputs are unchanged.
+- **Isolation headers** (`Hosting/SecurityHeaders.cs`, docs/dock/protocol.md §13.3) on every HomePort response, besides
+  CSP, `nosniff`, `Referrer-Policy` and `X-Frame-Options`:
+  - `Origin-Agent-Cluster: ?1`: a same-site page (an app on a sibling subdomain) can't use `document.domain` to script
+    HomePort, and the browser may put them in separate processes.
+  - `Cross-Origin-Opener-Policy: same-origin`, so no other site's window keeps a handle on HomePort's. The tab shell
+    (`/`, `/tab/{name}`) sends `same-origin-allow-popups` instead: under `same-origin` a browser forces `noopener` on
+    every window a cross-origin frame opens (`window.open` returns null there), which breaks apps that sign in through a
+    popup they keep a handle on, such as Seerr's "Sign in with Plex". HomePort's own pages open no windows that need an
+    opener (links use `noopener`), and its sign-in flows (OIDC, Plex PIN linking) are top-level redirects.
+  - `Cross-Origin-Resource-Policy: same-origin`, except `cross-origin` under `/images` and `/icons` and for the logo and
+    `favicon.ico` (pictures a gated app's page on a sibling host shows, the HomePort button's tab icons, and custom HTML
+    blocks, whose sandboxed documents have an opaque origin that `same-site` wouldn't match), and `same-site` under
+    `/pwa` and for the manifest.
+  - `Content-Security-Policy-Report-Only: require-trusted-types-for 'script'`: Trusted Types in report-only mode, so the
+    browser console lists what enforcing it would break (Blazor and MudBlazor still need checking). No report endpoint.
+  - No `Cross-Origin-Embedder-Policy`: it would make every framed app and every tab icon from another origin opt in.
+  - The built-in gate removes all of these from responses on gated hosts, so an app's own headers pass unchanged.
 
 ### Built-in gate responses
 
