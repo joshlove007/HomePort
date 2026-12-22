@@ -520,7 +520,7 @@ public sealed class CalendarWidgetTests : IDisposable
         var markup = File.ReadAllText(Path.Combine(web, "Homepage", "Widgets", "Calendar", "CalendarWidget.razor"));
 
         // Every source down: the card's panel (with its Retry) says "Sonarr and Holidays didn't answer."
-        Assert.Contains("throw new CardFailure(data.failure, data.failureNames);", chrome, StringComparison.Ordinal);
+        Assert.Contains("throw new CardFailure(data.failure, data.failureNames, explained);", chrome, StringComparison.Ordinal);
         Assert.Contains("case 'unavailable': return { severity: 'warn', text: who ? `${who} didn't answer.`", chrome, StringComparison.Ordinal);
         // Some down: the grid, then one line naming them with its own Retry; no line above the grid.
         Assert.Contains("`${names(quiet)} didn't answer`", script, StringComparison.Ordinal);
