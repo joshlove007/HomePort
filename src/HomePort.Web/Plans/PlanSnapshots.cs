@@ -172,7 +172,7 @@ internal static class PlanSnapshots
                         paired.Origin, paired.Grants, paired.Permissions, paired.Sandbox, paired.ManifestBase, paired.WeakerIsolationAccepted,
                         manifest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(paired.Manifest))),
                     };
-                    var grants = paired is null ? null : string.Join("; ", new[] { paired.Grants, paired.Permissions }.Where(g => !string.IsNullOrWhiteSpace(g)));
+                    var grants = paired is null ? null : string.Join("; ", new[] { paired.Grants, Dock.DockRules.Join(Dock.DockGrants.Known(Dock.DockRules.Tokens(paired.Permissions), Dock.DockGrants.Permissions)) }.Where(g => !string.IsNullOrWhiteSpace(g)));
                     found.Add(Read(item, "Tab", tab.Name, tab, new { tab = tab with { Id = 0, Order = 0, CategoryId = 0 }, inCategory, frame, dock }, TabLabels, names,
                         [
                             // What the app may really do in its frame: Compatible's comes from the portal-wide settings.

@@ -12,7 +12,7 @@
   "embed": {
     "url": "/",
     "sameSiteRequired": true,
-    "permissions": ["clipboard-write", "publickey-credentials-get"],
+    "permissions": ["clipboard-write"],
     "sandbox": ["allow-downloads", "allow-modals"]
   },
   "capabilities": ["theme", "navigate", "sections", "badge", "search", "shortcuts", "surfaces", "status"],

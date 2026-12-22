@@ -71,6 +71,17 @@ public sealed partial class DockPortalTests : IClassFixture<HomePortFactory>
         Assert.Equal("""{"max":5,"timeout":500,"min":2}""", Attribute(pane, "data-dock-search"));
     }
 
+    [Fact]
+    public async Task A_passkey_grant_from_dock_1_0_is_dropped_from_the_frame()
+    {
+        var name = await DockedTabAsync("https://ship.example.test/", permissions: "clipboard-write publickey-credentials-get");
+
+        var allow = Attribute(Frame(await PaneAsync(name)), "allow");
+
+        Assert.StartsWith("clipboard-write;", allow, StringComparison.Ordinal);
+        Assert.DoesNotContain("publickey", allow, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("?at=%2Fpeople%3Fq%3Dann", "https://ship.example.test/people?q=ann")]
     [InlineData("?at=%2F%2Fevil.example%2F", "https://ship.example.test/")]

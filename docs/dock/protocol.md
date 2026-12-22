@@ -4,7 +4,7 @@
 |---|---|
 | Document revision | **1.1.0** (see [Changes](#changes)) |
 | Wire version | **1** |
-| Status | Version 1 final since 2026-12-21. Revision 1.1.0, 2026-12-22, adds surfaces, re-approval in place, the `agent` field and a framed-password exception (§12.2) |
+| Status | Version 1 final since 2026-12-21. Revision 1.1.0, 2026-12-22, adds the docked layout principle, surfaces, status reads, re-approval in place, the `agent` field and a framed-password exception (§12.2), and withdraws one browser permission (§17) |
 | Licence | Apache-2.0 (this document, the schema and `dock.js`) |
 | Files | `protocol.md` (this document), `dock-app.schema.json` (manifest schema), `example-dock-app.json`, `dock.js` (helper), `conformance.md` |
 | Where it lives | In HomePort's `docs/dock/` while version 1 settles. It moves, unchanged, to a standalone repository (proposed: `joshlove007/dock-protocol`) when `dock.js` first ships. Every link inside this folder is relative, so the folder moves as a unit (§19) |
@@ -99,6 +99,9 @@ All of these MUST hold:
   - Revisions are additive only: new optional messages, fields, capabilities or registered tokens.
   - They never change the wire version, because receivers ignore what they don't know.
   - A third number (`1.0.1`) marks clarifications of existing text, with no new message, field or token.
+  - One narrowing is allowed without a new wire version: a revision MAY withdraw a grantable browser permission
+    (§17). Hosts then stop granting it and drop it from stored pairings, which only takes a feature away from the
+    frame's `allow`.
 - **Breaking changes.** A breaking change needs wire version 2. Implementations SHOULD keep speaking 1 for at least
   one release after they add 2.
 - **Independence.** The protocol's versions are independent of any host's or app's own version.
@@ -114,7 +117,7 @@ All of these MUST hold:
 | `search` | host → app `dock:search`; app → host `dock:results` | Sends what the user types in the host's search to the app (§12.4) |
 | `shortcuts` | app → host `dock:shortcut` | Ctrl+K inside the app opens the host's palette |
 | `surfaces` | surface frames (§8.3): app → host `dock:resize` and `dock:open`; host → app `dock:context` | Granted per surface at pairing (§10). Since 1.1 |
-| `status` | the host's browser reads account status from the app over HTTP (§8.4), not `postMessage` | Read-only, with the signed-in person's rights in the app. Since 1.1 |
+| `status` | the host's browser reads account status from the app over HTTP (§8.4), not `postMessage` | Read-only: the signed-in person's own, and the accounts they may manage in the app where it allows its admin areas for that host. Since 1.1 |
 
 `dock:hello` and `dock:welcome` are always allowed. A host MAY implement fewer capabilities than an app offers, and the
 other way round.
@@ -313,8 +316,11 @@ app, from the person's own browser, with the person's own rights in the app.
   - refuse one without `Dock-Request: 1`, or whose `Sec-Fetch-Site` is missing or anything but `same-site`, so
     `status` works only for a host on the same site, from that host's pages. Browsers send `Sec-Fetch-Site` only over
     https (and to localhost), so `status` needs an https app and host; the host doesn't offer it otherwise;
-  - require its own session: without one, answer `401`. With one, return only accounts the signed-in person may read
-    there; any other id is simply absent, so "doesn't exist" and "no rights" look the same;
+  - require its own session: without one, answer `401`. With one, answer `self` for anyone signed in. Return another
+    account only when the app lets the signed-in person **manage** it (an admin console or helpdesk scope, say, not
+    merely read it in a directory) **and** the app allows its admin areas for that host. Any other id is simply absent,
+    so "doesn't exist" and "no rights" look the same. Reading rights aren't enough: many apps let everyone browse the
+    directory, and status would then show everyone's MFA and recovery gaps;
   - rate-limit per session (`429` over the limit), and send `Cache-Control: no-store`;
   - send the same CORS headers on every answer to a granted origin, `401` and `429` included, so the host can tell
     them apart;
@@ -328,11 +334,11 @@ app, from the person's own browser, with the person's own rights in the app.
   | `locked` | boolean | Locked out now |
   | `lockedUntil` | RFC 3339 UTC time, optional | When a lockout ends, if known |
   | `disabled` | boolean | The account is disabled |
-  | `passwordExpiresAt` | RFC 3339 UTC time, or `"never"` | When the password expires |
+  | `passwordExpiresAt` | RFC 3339 UTC time, or `"never"` | When the password expires; absent when unknown |
   | `mustChangePassword` | boolean | Must change it at next sign-in |
   | `recoveryReady` | boolean | Meets the app's recovery policy |
   | `mfaEnrolled` | boolean | Has a second factor in the app |
-  | `lastSignIn` | `YYYY-MM-DD`, optional | Last sign-in, to the day |
+  | `lastSignIn` | `YYYY-MM-DD`, optional | Last sign-in, to the day, and approximate: Active Directory's `lastLogonTimestamp`, for one, can be up to 14 days behind. Hosts show it as "about" |
   | `protected` | boolean | A protected account: changes happen in the app itself |
 
   Only `id` is required. Any other field may be absent, which means "unknown, or not shown to you", and the host shows
@@ -525,7 +531,7 @@ tells its admin which tab already docks that origin.
 - Every `path` follows §9 against the app origin.
 - An icon `src` is a path (§9), resolved against the app origin. Absolute URLs aren't allowed, so icons always come
   from the app's own origin.
-- The JSON Schema is `dock-app.schema.json`, and `example-dock-app.json` is a complete example.
+- The JSON Schema is `dock-app.schema.json`, and `example-dock-app.json` is an illustrative example, including fields that are planned for SHIP rather than live.
 
 ### 11.3 Serving rules (app)
 - The manifest response SHOULD send:
@@ -635,7 +641,8 @@ tells its admin which tab already docks that origin.
 - In a surface (§8.3), show nobody's data without its own session, and treat `dock:context` as a hint resolved with
   the signed-in person's own rights.
 - Answer `status` reads (§8.4) only as that section says: CORS for granted host origins only, same-site, a session,
-  the person's own rights, and only the listed fields.
+  `self` plus only accounts the person may manage where the app allows its admin areas for that host, and only the
+  listed fields.
 - Keep `dock:results` to names and kind-level details, with no secrets (passwords, keys, recovery data) and no sensitive
   attributes.
 
@@ -764,7 +771,7 @@ Surface frames (§8.3) use the same attributes as the docked tab of their app.
 | If this is compromised… | …it can | …it can't |
 |---|---|---|
 | **The app** (server or scripts) | <ul><li>Write text into its own tab's sections, title, badge and palette group.</li><li>Change the host's `#<tab>/…` address with `replaceState`.</li><li>Ask for the palette while focused.</li><li>Show anything inside its own pane, including a fake "host sign-in" (users learn that the host never asks for its own password in a pane, §12.1).</li><li>With no `sandbox` (first-party), navigate the host's top window after a click.</li><li>With surfaces: show anything inside its surface boxes on the host's account and admin pages (each labelled with the tab's name), resize them within the host's clamp, and open its own docked tab at a path.</li></ul> | <ul><li>Read the host's DOM, storage or other tabs (cross-origin, `Origin-Agent-Cluster`).</li><li>Receive the host's session cookie (§13.5), unless the admin accepted the weaker-isolation exception at connect.</li><li>Toss cookies into the host, if the host uses `__Host-` cookies (§13.5).</li><li>Run code in the host, open windows through it, or reach other apps' messages.</li></ul> |
-| **The host** (server or scripts) | <ul><li>Point the frame at any app page by setting its `src` directly. The §8.1 denylist only governs `dock:navigate` messages. Pairing and approval pages stay safe because the app makes them unframeable. Password pages do too, unless the app's admin enabled the §12.2 exception for this host: then they can be framed, and the click guard, step-up and second factor stand between steered clicks and a change. Sign-out and other actions are safe only if the app requires a POST with CSRF protection or a confirmation (§12.3).</li><li>Send any `subject` to an `admin.user` surface. The app resolves it with the signed-in admin's own rights, so it learns nothing the admin couldn't see in the app.</li><li>With `status` granted, read the §8.4 facts about any account the person in front of it may read in the app, while they have an app session.</li><li>Run `search` as the signed-in user, within the coverage the app's admin approved at pairing.</li><li>Cover the frame and steer clicks on non-sensitive pages.</li><li>Swap the pane for a look-alike of the app. Without the §12.2 exception, a password prompt there stands out. With it, a look-alike password form in the pane is believable, and what's typed into it goes to the host, not the app: the exception trades that cue away, which is why it's per host and the app's admin decides.</li></ul> | <ul><li>Read the app's pages, cookies or storage.</li><li>Receive the app's session (§13.5 no cross-delivery, which has no exception for apps; host-only `__Host-` recommended).</li><li>Make the app take a password in a frame, or run sensitive actions there, unless the app's admin enabled the §12.2 exception for it.</li><li>Even with the exception: read what's typed in the frame, or get past the app's click guard, step-up and second factor.</li><li>Pair with the app by itself (top-level approval by the app's admin).</li><li>Change the app's pairing list.</li></ul> |
+| **The host** (server or scripts) | <ul><li>Point the frame at any app page by setting its `src` directly. The §8.1 denylist only governs `dock:navigate` messages. Pairing and approval pages stay safe because the app makes them unframeable. Password pages do too, unless the app's admin enabled the §12.2 exception for this host: then they can be framed, and the click guard, step-up and second factor stand between steered clicks and a change. Sign-out and other actions are safe only if the app requires a POST with CSRF protection or a confirmation (§12.3).</li><li>Send any `subject` to an `admin.user` surface. The app resolves it with the signed-in admin's own rights, so it learns nothing the admin couldn't see in the app.</li><li>With `status` granted, read the §8.4 facts about the person in front of it, and about the accounts they may manage in the app where the app allows its admin areas for this host, while they have an app session.</li><li>Run `search` as the signed-in user, within the coverage the app's admin approved at pairing.</li><li>Cover the frame and steer clicks on non-sensitive pages.</li><li>Swap the pane for a look-alike of the app. Without the §12.2 exception, a password prompt there stands out. With it, a look-alike password form in the pane is believable, and what's typed into it goes to the host, not the app: the exception trades that cue away, which is why it's per host and the app's admin decides.</li></ul> | <ul><li>Read the app's pages, cookies or storage.</li><li>Receive the app's session (§13.5 no cross-delivery, which has no exception for apps; host-only `__Host-` recommended).</li><li>Make the app take a password in a frame, or run sensitive actions there, unless the app's admin enabled the §12.2 exception for it.</li><li>Even with the exception: read what's typed in the frame, or get past the app's click guard, step-up and second factor.</li><li>Pair with the app by itself (top-level approval by the app's admin).</li><li>Change the app's pairing list.</li></ul> |
 | **The pairing return** (forged) | Narrow grants, or start a check | Widen grants, or dock without the app's `frame-ancestors` |
 
 ## 14. Recommended deployment (informative)
@@ -858,7 +865,8 @@ dock.badge({ tone: 'info', label: 'Recovery not set up', reason: 'recovery-missi
   sends `dock:resize` and `dock:open` only within the limits, shows nobody's data without a session, and treats
   `dock:context` as a hint (§8.3).
 - A17. With `status`: CORS only for granted host origins, `Dock-Request` and same-site required, `401` without a
-  session, the person's own rights, rate limits, `no-store`, and only the §8.4 fields.
+  session, `self` plus only accounts the person may manage where admin areas are allowed for that host, rate limits,
+  `no-store`, and only the §8.4 fields.
 - A18. Treats `dock:welcome`'s `subject` as a hint, and shows "signed in as" with "Switch account" when its session is
   someone else's. Validates a theme `accent` before deriving anything from it.
 
@@ -902,8 +910,8 @@ These are open sets. New values arrive with a document revision.
 | Section `requires` (a hint) | `signed-in`, `admin`. Apps MAY use others. Hosts treat unknown values as "don't show before the live list" |
 | Link `rel` | `account`, `password`, `help`, `status`; since 1.1 `signin` (the app's sign-in page, opened at the top level) |
 | Shortcut `name` | `search` |
-| Browser permissions a host MAY grant | `clipboard-write`, `publickey-credentials-get`, `fullscreen`. Granted per pairing, and delegated in the frame's `allow` only (§13.4) |
-| Browser permissions reserved for a later revision | `publickey-credentials-create`. Passkeys inside a frame (registering, and signing in with `publickey-credentials-get` under user activation) are left to a later revision; until then apps run passkey ceremonies at the top level, and hosts don't grant `publickey-credentials-create` |
+| Browser permissions a host MAY grant | `clipboard-write`, `fullscreen`. Granted per pairing, and delegated in the frame's `allow` only (§13.4) |
+| Browser permissions reserved for a later revision | `publickey-credentials-get`, `publickey-credentials-create`. Passkeys inside a frame are left to a later revision; until then apps run passkey ceremonies at the top level, and hosts don't grant either. A host with a stored pairing that still lists `publickey-credentials-get` (granted under 1.0) ignores it: it drops the grant and leaves it out of the frame's `allow`. An app leaves both out of `embed.permissions`, and a host ignores them there |
 
 ## 18. Implementer notes for the first pair (informative)
 
@@ -931,7 +939,10 @@ These are open sets. New values arrive with a document revision.
   - Never framed for any host: `/connect/dock`, the `/settings` panels that change trust (embedding and Dock, admin
     access networks, Entra sign-in, hosting and the broker connection), `/setup`, `/secure-account`, delegation,
     bulk import, BitLocker key search, and the Microsoft sign-in start and callback.
-  - Sensitive submits carry SHIP's click guard; framed changes ask for an authenticator code where the person has one,
+  - SHIP decides in-frame or top-level from the welcome's origin, and stays top-level until a welcome arrives from a
+    host with the option; never-framed pages reached by client-side routing become the top-level button.
+  - Sensitive submits carry SHIP's click guard; without IntersectionObserver v2, SHIP asks for step-up on every guarded
+    framed submit. Framed changes ask for an authenticator code where the person has one,
     and every framed sensitive action is audited with the host origin.
 - **SHIP's surfaces (planned)** are `account.profile`, `account.security` and `admin.user`. For `admin.user`, SHIP
   accepts only an `objectGUID` subject. Protected accounts show their status read-only, with "Manage in SHIP" for
@@ -954,7 +965,8 @@ These are open sets. New values arrive with a document revision.
 
 ## Changes
 
-- **1.1.0** (2026-12-22). Additive; wire version 1 and manifest format 1 are unchanged.
+- **1.1.0** (2026-12-22). Additive, except one withdrawn browser permission (§4, §17); wire version 1 and manifest
+  format 1 are unchanged.
   - §2.8: one product when docked, two when not. A docked app SHOULD render a docked layout after a valid welcome and
     its full layout otherwise; surfaces always use the docked layout; navigation stays in the dock; and the host shows
     the app's title and sections in its chrome, drops its "not loading" hints after the hello and lifts its loading
@@ -976,13 +988,15 @@ These are open sets. New values arrive with a document revision.
   - `dock:welcome` may carry `subject`, the host's signed-in directory person, as an account-mismatch hint, when the
     host's admin chose it at pairing (§8.1, §10.1, §12.1). A18.
   - Status reads (§8.4): the `status` capability and manifest field, a credentialed, preflighted browser GET of up to
-    100 accounts or `self`, with fixed read-only fields, CORS only for granted hosts on the same site, and `401`
+    100 accounts or `self` (other accounts only where the person may manage them and the app allows its admin areas for
+    that host), with fixed read-only fields, CORS only for granted hosts on the same site, and `401`
     shown as "Sign in to <app> to see status", with a new `signin` link `rel` for where that goes. A17, H14.
   - §14: signing out together, once the app is the host's identity provider (informative).
   - The manifest's optional `agent: { mcp, openapi }` field, for discovery only (§11.2).
   - Pairing may send `permissions`, the browser features the host would delegate, so the app's admin sees them (§10).
-    `clipboard-write` and the rest of 1.0's grantable permissions stay grantable per pairing.
-    `publickey-credentials-create` is reserved until a revision defines passkeys in frames (§17).
+    `clipboard-write` and `fullscreen` stay grantable per pairing. `publickey-credentials-get` and `-create` are
+    reserved until a revision defines passkeys in frames, and a host drops a stored `publickey-credentials-get` grant
+    (§17). That's the one narrowing in 1.1, agreed with the only app that asked for it, which never used it.
 - **1.0.1** (2026-12-22). Clarifications from the first host and app; no wire change.
   - §6 Text: tab, LF and CR become a space before whitespace collapses (`a\nb` reads `a b`); other control characters
     are still removed.
