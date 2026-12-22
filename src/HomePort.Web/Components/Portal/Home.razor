@@ -45,8 +45,10 @@ else
             var isSelected = tab == _selected;
             var timeout = TimeoutMode(tab);
             // A frame check found the app refuses to be shown here: portal.js shows the failure panel instead of loading it.
+            // For co-admins it also runs the check again, since the app may allow HomePort by now.
             var refuses = tab.Kind == TabKind.Iframe && _hints.IsBlocked(tab.Tab, _portal);
             <section class="hp-pane" data-tab="@tab.Name" hidden="@(!isSelected)" aria-label="@tab.Name" data-frame-hint="@(refuses ? "blocked" : null)"
+                     data-frame-recheck="@(refuses && canEdit ? "true" : null)"
                      data-tab-id="@(tab.Kind == TabKind.Iframe ? (int?)tab.Tab.Id : null)"
                      data-state="@(isSelected && tab.Kind == TabKind.Iframe ? "pending" : null)"
                      data-preload="@(tab.Tab.Preload && tab.Kind == TabKind.Iframe ? "true" : null)"
