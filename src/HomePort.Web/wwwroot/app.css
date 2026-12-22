@@ -1323,6 +1323,7 @@ html[data-hp-install-hint] .hp-usermenu-hint {
 }
 
 .hp-link-button[hidden],
+.hp-pane-failed .hp-button-outlined[hidden],
 .hp-pane[data-reason="insecure"] [data-hp-retry] {
   display: none;
 }
