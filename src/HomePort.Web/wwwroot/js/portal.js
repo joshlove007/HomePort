@@ -426,7 +426,8 @@
               return;
             }
             if ((state === 'up' || state === 'unknown') && !first) {
-              navigate(pane, false);
+              // A pane with a known failure only got here through Try again, so it's loaded the same way.
+              navigate(pane, knownFailure(pane, frame) !== null);
             } else if (state === 'up') {
               pane.dataset.state = 'loaded';
             } else if (state === 'unknown') {
