@@ -118,6 +118,10 @@ else
                                 {
                                     <span class="hp-chip hp-chip-primary">Opens first</span>
                                 }
+                                @if (_docked.Contains(context.Id))
+                                {
+                                    <span class="hp-chip">Docked</span>
+                                }
                                 @if (!context.Enabled)
                                 {
                                     <span class="hp-chip">Off</span>
@@ -190,6 +194,7 @@ else
     private List<Tab>? _tabs;
     private List<Category> _categories = [];
     private List<Group> _groups = [];
+    private HashSet<int> _docked = [];
     private string? _query;
     private int? _pendingEdit;
 
@@ -250,6 +255,8 @@ else
             await db.Tabs.AsNoTracking().OrderBy(t => t.Order).ThenBy(t => t.Id).ToListAsync(),
             await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).ToListAsync(),
             await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync()));
+        var docks = await ReadAsync(db => HomePort.Web.Dock.DockApps.LoadAsync(new SettingsStore(db, Time), CancellationToken.None));
+        _docked = [.. _tabs.Where(t => docks.Apps.TryGetValue(t.Id, out var dock) && HomePort.Web.Dock.DockApps.Applies(t, dock)).Select(t => t.Id)];
         _container?.Refresh();
     }
 
@@ -384,6 +391,7 @@ else
             { d => d.Address, address },
             { d => d.IsAdmin, Caller.GroupId == GroupLevels.Admin },
             { d => d.Save, async () => await SaveAsync(tab, isNew, address) is null },
+            { d => d.Reload, LoadAsync },
         };
         await Dialogs.ShowAsync<TabDialog>(isNew ? "Add tab" : $"Edit {tab.Name}", parameters,
             new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseButton = true });
@@ -525,6 +533,7 @@ else
                 AdminAudit.Add(db, caller, Time, "tab.delete", AdminAudit.Describe("Tab", existing.Id, existing.Name));
                 await db.SaveChangesAsync();
                 await TabFrameHints.ForgetAsync(db, services.GetRequiredService<SettingsStore>(), existing.Id, CancellationToken.None);
+                await HomePort.Web.Dock.DockApps.ForgetAsync(db, services.GetRequiredService<SettingsStore>(), existing.Id, CancellationToken.None);
             }
 
             return null;

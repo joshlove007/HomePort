@@ -23,8 +23,8 @@ namespace HomePort.Web.Homepage.Widgets.Downloaders;
 /// <param name="Load">Reads the queue with these settings and this credential, keeping sessions in the given store.</param>
 /// <param name="Note">A paragraph for the settings page about what the URL points at (JDownloader's bridge), or null.</param>
 /// <param name="CompatContent">
-/// The Organizr queue route's <c>content</c> for the listed entries, when it isn't the usual <c>queueItems</c> and
-/// <c>historyItems</c> (JDownloader's LinkGrabber groups), or null.
+/// The Organizr queue route's <c>content</c> for the queue and its listed entries, when it isn't the usual
+/// <c>queueItems</c> and <c>historyItems</c> (JDownloader's LinkGrabber groups and status), or null.
 /// </param>
 public sealed record DownloaderApp(
     string Type,
@@ -41,4 +41,4 @@ public sealed record DownloaderApp(
     Func<SettingsStore, CancellationToken, Task<DownloaderSettings>> ReadSettings,
     Func<IServiceProvider, DownloaderSessions, DownloaderSettings, string?, CancellationToken, Task<DownloaderSnapshot>> Load,
     string? Note = null,
-    Func<IReadOnlyList<DownloadItem>, Dictionary<string, object?>>? CompatContent = null);
+    Func<DownloaderSnapshot, IReadOnlyList<DownloadItem>, Dictionary<string, object?>>? CompatContent = null);

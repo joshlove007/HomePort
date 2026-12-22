@@ -89,11 +89,33 @@ public sealed class MoreDownloaderSettingsTests : IDisposable
     {
         var form = (RTorrentSettings)DownloaderAdmin.FormOf(new RTorrentSettings { SortOrder = "addeda", Limit = 0 });
         var labels = (RTorrentSettings)DownloaderAdmin.FormOf(new RTorrentSettings { SortOrder = "labeld", Limit = 5000 });
+        var upper = (RTorrentSettings)DownloaderAdmin.FormOf(new RTorrentSettings { SortOrder = " DATED " });
 
         Assert.Equal((RTorrentSettings.DefaultSortOrder, 0), (form.SortOrder, form.Limit));
         Assert.Null(DownloaderAdmin.Validate(RTorrentWidget.App, form));
         Assert.Equal(("labeld", 5000), (labels.SortOrder, labels.Limit));
         Assert.Null(DownloaderAdmin.Validate(RTorrentWidget.App, labels));
+        Assert.Equal("dated", upper.SortOrder);
+    }
+
+    [Theory]
+    [InlineData("http://rt.test/rutorrent/plugins/httprpc/action.php", "", "http://rt.test/rutorrent/plugins/httprpc/action.php", false)]
+    [InlineData("http://rt.test/", "/RPC2", "http://rt.test/RPC2", false)]
+    [InlineData("rt.test/rutorrent", "/plugins/httprpc/action.php?mode=xmlrpc", "rt.test/rutorrent/plugins/httprpc/action.php?mode=xmlrpc", false)]
+    [InlineData("http://rt.test", "http://other.test/RPC2", "http://other.test/RPC2", false)]
+    [InlineData("http://rt.test", "", "", false)]
+    [InlineData("", "/RPC2", "/RPC2", true)]
+    [InlineData("http://user:pw@rt.test/action.php", "", "", true)]
+    public void An_imported_php_url_or_path_only_override_becomes_the_full_xml_rpc_address(string url, string urlOverride, string expected, bool warns)
+    {
+        var section = new JsonObject { ["url"] = url, ["urlOverride"] = urlOverride };
+
+        var warning = SettingsMap.MapRTorrentEndpoint(section);
+
+        Assert.Equal(expected, section["urlOverride"]!.GetValue<string>());
+        Assert.Equal(warns, warning is not null);
+        Assert.DoesNotContain("pw@", warning ?? string.Empty, StringComparison.Ordinal);
+        Assert.Equal(url, section["url"]!.GetValue<string>());
     }
 
     [Theory]

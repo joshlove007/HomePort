@@ -287,9 +287,35 @@ public sealed class FramePolicyShellTests : IClassFixture<HomePortFactory>
         var html = await client.GetStringAsync(new Uri("/tab/Hint%20Refuses", UriKind.Relative), Ct);
 
         Assert.Contains("aria-label=\"Hint Refuses\" data-frame-hint=\"blocked\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-frame-recheck", html, StringComparison.Ordinal);
         Assert.DoesNotContain("src=\"https://hint-refuses", html.Replace("data-src=", "data-x=", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.Contains("aria-label=\"Hint Fine\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("aria-label=\"Hint Fine\" data-frame-hint", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Co_admins_get_the_refusing_tab_checked_again_in_case_the_app_changed()
+    {
+        var refusing = Iframe("Recheck Refuses", GroupLevels.CoAdmin, 1);
+        var fine = Iframe("Recheck Fine", GroupLevels.CoAdmin, 2);
+        await SeedAsync(refusing, fine);
+        try
+        {
+            await _factory.UpdateAsync(db => TabFrameHints.RecordAsync(db, new SettingsStore(db, TimeProvider.System), refusing.Id, refusing.Url,
+                FrameCheckTests.LocalPortal, FrameVerdict.Blocked, Ct));
+            using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("recheck-coadmin", GroupLevels.CoAdmin));
+
+            var html = await client.GetStringAsync(new Uri("/tab/Recheck%20Refuses", UriKind.Relative), Ct);
+
+            // portal.js runs the frame check again for this pane (it still shows the card until the check passes).
+            Assert.Contains("aria-label=\"Recheck Refuses\" data-frame-hint=\"blocked\" data-frame-recheck=\"true\"", html, StringComparison.Ordinal);
+            Assert.Contains("aria-label=\"Recheck Fine\" data-tab-id=", html, StringComparison.Ordinal);
+        }
+        finally
+        {
+            // Other tests here sign in as co-admins and list every tab they can see.
+            await _factory.UpdateAsync(async db => await db.Tabs.Where(t => t.Id == refusing.Id || t.Id == fine.Id).ExecuteDeleteAsync(Ct));
+        }
     }
 
     [Fact]

@@ -63,7 +63,7 @@ internal static class IndexerCompat
         var canSend = settings.BlackholeDownload && CompatCaller.From(http).Meets(GroupLevels.CoAdmin);
         return OrganizrResponse.Success(app == IndexerApp.Jackett
             ? IndexerRows.JackettCompat(releases, canSend)
-            : IndexerRows.ProwlarrCompat(http.RequestServices, releases, canSend));
+            : IndexerRows.ProwlarrCompat(http.RequestServices, server, apiKey!, releases, canSend));
     }
 
     internal static async Task<IResult> SendAsync(HttpContext http, IndexerApp app)

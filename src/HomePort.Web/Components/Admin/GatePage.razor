@@ -130,6 +130,10 @@
                                         </div>
                                     </TooltipContent>
                                 </MudTooltip>
+                                @if (context.Mode == GateMode.Open)
+                                {
+                                    <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">no sign-in</MudChip>
+                                }
                             </MudTd>
                             <MudTd DataLabel="Group" Class="hp-gate-nowrap">
                                 <MudTooltip Inline="true" Text="@GroupTip(context.MinGroupId)">@GateSummary.GroupLabel(context.MinGroupId, Names)</MudTooltip>

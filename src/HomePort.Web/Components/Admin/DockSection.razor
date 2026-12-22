@@ -1,0 +1,561 @@
+@using HomePort.Web.Dock
+@using HomePort.Web.Hosting
+@using HomePort.Web.Tabs
+@inject IServiceScopeFactory Scopes
+@inject NavigationManager Navigation
+@inject HomePortOptions Options
+
+@* The tab editor's Dock part (docs/dock/protocol.md §10): for an app with a Dock manifest, what it asks for in plain
+   words, then pairing with it. For a docked tab: what it was granted, Check again, Check for updates and Undock. *@
+<div class="hp-dock mt-2" data-hp-dock>
+    @if (_dock is { } dock)
+    {
+        <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Dense="true" Icon="@Icons.Material.Filled.Link">
+            <div><strong>Docked with @(_snapshot?.Name ?? dock.Origin)</strong> at <span class="hp-dock-origin">@dock.Origin</span>@(dock.Manual ? " (paired by hand)" : null).</div>
+            <div class="mt-1">@Granted(dock)</div>
+            @if (_weaker)
+            {
+                <div class="mt-1"><span class="hp-chip hp-chip-warning">Weaker isolation</span> HomePort's sign-in still reaches this app's address (HomePort__CookieDomain).</div>
+            }
+        </MudAlert>
+        @if (IsAdmin)
+        {
+            <div class="hp-dock-actions mt-1">
+                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" Disabled="_busy" OnClick="CheckAgainAsync">Check again</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" Disabled="_busy" OnClick="CheckUpdatesAsync">Check for updates</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" Disabled="_busy" OnClick="UndockAsync">Undock</MudButton>
+            </div>
+        }
+        @if (_update is { } update)
+        {
+            <MudAlert Severity="@(update.NeedsApproval ? Severity.Warning : Severity.Info)" Dense="true" Class="mt-1" role="status">
+                @if (update.Changes.Count == 0)
+                {
+                    <div>Its manifest hasn't changed.</div>
+                }
+                else
+                {
+                    <div>Its manifest changed:</div>
+                    <ul class="hp-dock-list">
+                        @foreach (var change in update.Changes)
+                        {
+                            <li>@change</li>
+                        }
+                    </ul>
+                    @if (update.NeedsApproval)
+                    {
+                        <div>It asks for more than before, so it needs approving again: undock it, then dock it again.</div>
+                    }
+                    else
+                    {
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" Class="mt-1" Disabled="_busy" OnClick="UseUpdateAsync">Use the new manifest</MudButton>
+                    }
+                }
+            </MudAlert>
+        }
+    }
+    else if (_manifest is { } manifest)
+    {
+        <section class="hp-dock-connect" aria-label="@($"Dock {manifest.Name}")">
+            @* The origin is what the admin really approves; the rest is what the app says about itself. *@
+            <div class="hp-dock-origin" title="The app's address">@manifest.Origin</div>
+            <div class="hp-dock-app mt-1">
+                <span class="mud-text-secondary">The app describes itself as</span>
+                <span class="hp-dock-name">@manifest.Name @(manifest.Version is { } version ? $"· {version}" : null)</span>
+                @if (manifest.Description is { } description)
+                {
+                    <div class="mud-text-secondary">@description</div>
+                }
+                @if (manifest.Homepage is { } homepage)
+                {
+                    <div class="mud-text-secondary">Project: @homepage</div>
+                }
+            </div>
+            @if (manifest.Sections.Count > 0)
+            {
+                <p class="mt-2 mb-0">Its sections, shown in HomePort's menu: @string.Join(", ", manifest.Sections.Select(s => s.Label)). Each person only sees the ones @manifest.Name shows them.</p>
+            }
+            <fieldset class="hp-frame-choices mt-2">
+                <legend>What it asks for</legend>
+                @foreach (var choice in DockGrants.Capabilities.Where(c => manifest.Capabilities.Contains(c.Token)))
+                {
+                    <MudCheckBox T="bool" Value="_capabilities.Contains(choice.Token)" ValueChanged="on => Toggle(_capabilities, choice.Token, on)" Dense="true" Color="Color.Primary">
+                        <span class="hp-choice-name">@choice.Label</span>
+                        <span class="hp-choice-hint">@DockGrants.Words(choice, manifest.Name)</span>
+                    </MudCheckBox>
+                }
+                @foreach (var choice in DockGrants.Permissions.Where(c => manifest.Permissions.Contains(c.Token)))
+                {
+                    <MudCheckBox T="bool" Value="_permissions.Contains(choice.Token)" ValueChanged="on => Toggle(_permissions, choice.Token, on)" Dense="true" Color="Color.Primary">
+                        <span class="hp-choice-name">@choice.Label</span>
+                        <span class="hp-choice-hint">@choice.Words</span>
+                    </MudCheckBox>
+                }
+                @foreach (var choice in DockGrants.Sandbox.Where(c => manifest.Sandbox.Contains(c.Token)))
+                {
+                    <MudCheckBox T="bool" Value="_sandbox.Contains(choice.Token)" ValueChanged="on => Toggle(_sandbox, choice.Token, on)" Dense="true" Color="Color.Primary">
+                        <span class="hp-choice-name">@choice.Label</span>
+                        <span class="hp-choice-hint">@choice.Words</span>
+                    </MudCheckBox>
+                }
+                @if (NotGrantable(manifest) is { Count: > 0 } ignored)
+                {
+                    <p class="hp-choice-hint mb-0">Not grantable, so ignored: @string.Join(", ", ignored).</p>
+                }
+            </fieldset>
+            @if (manifest.SameSiteRequired)
+            {
+                @if (_sameSite)
+                {
+                    <MudCheckBox T="bool" @bind-Value="_sameSiteConfirmed" Dense="true" Color="Color.Primary"
+                                 Label="@($"{manifest.Name} needs to share a site with HomePort to sign people in here. {AppHost} and {HostName} look like one site: is that right?")" />
+                }
+                else
+                {
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true">
+                        @manifest.Name needs to share a site with HomePort (such as ship.example.com and homepage.example.com) to sign people in here.
+                        @AppHost and @HostName don't look like one site, so people will need "Open in a new window" to sign in.
+                    </MudAlert>
+                }
+            }
+            @if (_cookies.Count > 0)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-1">
+                    Because of HomePort__CookieDomain, browsers also send @AppHost: @string.Join("; ", _cookies.Select(c => $"{c.What} ({c.Name})")).
+                    @if (_cookies.Any(c => c.SignIn))
+                    {
+                        <span> A compromised @manifest.Name could then act as anyone signed in to HomePort. Narrow the cookie domain to keep them apart, or accept the risk.</span>
+                    }
+                </MudAlert>
+                @if (_cookies.Any(c => c.SignIn))
+                {
+                    <MudCheckBox T="bool" @bind-Value="_acceptCookies" Dense="true" Color="Color.Error"
+                                 Label="@($"I accept that {manifest.Name} receives HomePort sign-ins (weaker isolation)")" />
+                }
+            }
+            @if (manifest.Capabilities.Contains("badge"))
+            {
+                <MudCheckBox T="bool" Value="Tab.Preload" ValueChanged="on => Tab.Preload = on" Dense="true" Color="Color.Primary"
+                             Label="@($"Load {manifest.Name} in the background when the portal opens, so its badges show straight away")" />
+            }
+            @if (_hostProblem is { } hostProblem)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-1">@hostProblem</MudAlert>
+            }
+            <div class="hp-dock-actions mt-2">
+                @if (manifest.PairingPath is not null)
+                {
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="!Ready" OnClick="PairAsync">Pair with @manifest.Name</MudButton>
+                }
+                <MudButton Variant="Variant.Text" Color="Color.Primary" Disabled="!Ready" OnClick="ConnectManuallyAsync">@manifest.Name already allows HomePort</MudButton>
+                <MudButton Variant="Variant.Text" OnClick="Forget">Cancel</MudButton>
+            </div>
+            <p class="hp-choice-hint mb-0">
+                @(manifest.PairingPath is null
+                    ? $"{manifest.Name} has no pairing page: its admin adds {HostOrigin} by hand, then you finish here."
+                    : $"Pairing opens {manifest.Name}'s own page, where its admin approves; you come back here after.")
+            </p>
+        </section>
+    }
+    else if (Dockable)
+    {
+        @if (IsAdmin)
+        {
+            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Link" Disabled="_busy" OnClick="() => FindAsync()">
+                @(_busy ? "Looking…" : "Dock this app")
+            </MudButton>
+            <span class="hp-choice-hint">For apps that support Dock, such as SHIP: its pages in HomePort's top bar, one search and one theme.</span>
+        }
+    }
+    @if (_message is { } message)
+    {
+        <MudAlert Severity="@(_failed ? Severity.Warning : Severity.Success)" Variant="Variant.Text" Dense="true" Class="mt-1" role="status">@message</MudAlert>
+    }
+</div>
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public Tab Tab { get; set; } = default!;
+
+    [Parameter]
+    public bool IsAdmin { get; set; }
+
+    /// <summary>Whether the tab is docked: the editor locks its address and frame security while it is.</summary>
+    [Parameter]
+    public EventCallback<bool> DockedChanged { get; set; }
+
+    /// <summary>
+    /// Look for a Dock manifest on its own once the address settles (for an editor that offers "Docked" only when the
+    /// app can dock), instead of waiting for "Dock this app". Each look counts as a frame check for the rate limit.
+    /// </summary>
+    [Parameter]
+    public bool Detect { get; set; }
+
+    /// <summary>What a look for the manifest found: the manifest, or null when the app can't dock.</summary>
+    [Parameter]
+    public EventCallback<DockManifest?> Detected { get; set; }
+
+    /// <summary>The Dock part filled in the tab's name or icon from the manifest: the editor shows them.</summary>
+    [Parameter]
+    public EventCallback Changed { get; set; }
+
+    /// <summary>A docking or undocking was saved: the editor closes and the list reloads.</summary>
+    [Parameter]
+    public EventCallback Saved { get; set; }
+
+    private DockApp? _dock;
+    private DockManifest? _snapshot;
+    private DockManifest? _manifest;
+    private DockUpdate? _update;
+    private bool _weaker;
+    private bool _busy;
+    private string? _message;
+    private bool _failed;
+    private readonly HashSet<string> _capabilities = [];
+    private readonly HashSet<string> _permissions = [];
+    private readonly HashSet<string> _sandbox = [];
+    private IReadOnlyList<ReachingCookie> _cookies = [];
+    private bool _sameSite;
+    private bool _sameSiteConfirmed;
+    private bool _acceptCookies;
+    private string? _hostProblem;
+
+    private Uri Host => DockConnect.HostFor(Options, new Uri(Navigation.BaseUri));
+
+    private string HostOrigin => DockRules.Origin(Host);
+
+    private string HostName => Host.IdnHost;
+
+    private string AppHost => _manifest is null ? string.Empty : new Uri(_manifest.Origin).IdnHost;
+
+    private bool Dockable => Tab.Type == TabType.Iframe && FrameCheck.IsCheckableUrl(Tab.Url, out _) && !Tab.Url!.Contains('{', StringComparison.Ordinal);
+
+    private bool Ready => !_busy && _hostProblem is null && (!_manifest!.SameSiteRequired || !_sameSite || _sameSiteConfirmed) &&
+                          (!_cookies.Any(c => c.SignIn) || _acceptCookies);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Tab.Id != 0)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private string? _detectedFor;
+    private CancellationTokenSource? _detecting;
+
+    // The address the manifest on show was found at: another address (or tab type) means another app, so it goes.
+    private string? _manifestFor;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_manifest is not null && (Tab.Url != _manifestFor || !Dockable))
+        {
+            _manifest = null;
+            _detecting?.Cancel();
+            _busy = false;
+            if (!Detect)
+            {
+                _message = null;
+            }
+        }
+
+        if (!Detect || !IsAdmin || _dock is not null || Tab.Url == _detectedFor)
+        {
+            return;
+        }
+
+        // Typing changes the address on every key: look only once it has stayed the same for a moment, and drop any
+        // look still running for an earlier address.
+        _detectedFor = Tab.Url;
+        _detecting?.Cancel();
+        _busy = false;
+        if (!Dockable)
+        {
+            if (_manifest is not null)
+            {
+                _manifest = null;
+                await Detected.InvokeAsync(null);
+            }
+
+            return;
+        }
+
+        _detecting = new CancellationTokenSource();
+        var settled = _detecting.Token;
+        try
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(600), settled);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        await FindAsync(quiet: true, settled);
+        if (!settled.IsCancellationRequested)
+        {
+            await Detected.InvokeAsync(_manifest);
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        // An entry that no longer applies to the tab (its address was changed elsewhere) reads as not docked; docking again replaces it.
+        _dock = await DockApps.FindAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Tab.Id, CancellationToken.None) is { } found && DockApps.Applies(Tab, found) ? found : null;
+        _snapshot = _dock is null ? null : DockManifest.FromSnapshot(_dock.Manifest, _dock.Origin);
+        _weaker = _dock is not null && (await DockSites.ReachingCookiesAsync(scope.ServiceProvider, new Uri(_dock.Origin).IdnHost, CancellationToken.None)).Any(c => c.SignIn);
+        await DockedChanged.InvokeAsync(_dock is not null);
+    }
+
+    private static string Granted(DockApp dock)
+    {
+        var all = DockRules.Tokens(dock.Grants).Concat(DockRules.Tokens(dock.Permissions)).Concat(DockRules.Tokens(dock.Sandbox)).ToList();
+        return all.Count == 0 ? "Granted nothing beyond showing it." : $"Granted: {string.Join(", ", all)}.";
+    }
+
+    private static List<string> NotGrantable(DockManifest manifest) =>
+    [
+        .. manifest.Capabilities.Where(c => DockGrants.Capabilities.All(choice => choice.Token != c)),
+        .. manifest.Permissions.Where(p => DockGrants.Permissions.All(choice => choice.Token != p)),
+        .. manifest.Sandbox.Where(s => DockGrants.Sandbox.All(choice => choice.Token != s)),
+    ];
+
+    private static void Toggle(HashSet<string> set, string token, bool on)
+    {
+        if (on)
+        {
+            set.Add(token);
+        }
+        else
+        {
+            set.Remove(token);
+        }
+    }
+
+    private async Task<CurrentUser> CallerAsync() => CurrentUser.From((await AuthenticationState).User);
+
+    private async Task FindAsync(bool quiet = false, CancellationToken superseded = default)
+    {
+        _busy = true;
+        _message = null;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var address = Tab.Url;
+            var found = await DockConnect.FindAsync(scope.ServiceProvider, await CallerAsync(), address, Host, superseded);
+            // Superseded, or the address was edited while it looked: the answer belongs to an address that's gone.
+            if (superseded.IsCancellationRequested || Tab.Url != address)
+            {
+                return;
+            }
+
+            if (found.Value is not { } manifest)
+            {
+                _manifest = null;
+                if (!quiet)
+                {
+                    Say(found.Error!, failed: true);
+                }
+
+                return;
+            }
+
+            _manifest = manifest;
+            _manifestFor = address;
+            // Consent is for this app only: never carried over from one looked up before.
+            _sameSiteConfirmed = false;
+            _acceptCookies = false;
+            _capabilities.Clear();
+            // Search starts unticked: it sends what people type to the app (protocol §12.4).
+            _capabilities.UnionWith(DockGrants.Known(manifest.Capabilities, DockGrants.Capabilities).Where(token => token != "search"));
+            _permissions.Clear();
+            _permissions.UnionWith(DockGrants.Known(manifest.Permissions, DockGrants.Permissions));
+            _sandbox.Clear();
+            _sandbox.UnionWith(DockGrants.Known(manifest.Sandbox, DockGrants.Sandbox));
+            _sameSite = DockSites.SameSite(AppHost, HostName);
+            _cookies = await DockSites.ReachingCookiesAsync(scope.ServiceProvider, AppHost, CancellationToken.None);
+            _hostProblem = Uri.TryCreate(Options.PublicUrl, UriKind.Absolute, out var configured) &&
+                           DockRules.Origin(configured) != DockRules.Origin(new Uri(Navigation.BaseUri))
+                ? $"You're using HomePort at {DockRules.Origin(new Uri(Navigation.BaseUri))}, but its public address is {DockRules.Origin(configured)}. Open HomePort there to dock apps, so {manifest.Name} sends you back to the same place."
+                : null;
+            if (string.IsNullOrWhiteSpace(Tab.Name))
+            {
+                Tab.Name = manifest.Name.Length > TabRules.NameLimit ? manifest.Name[..TabRules.NameLimit] : manifest.Name;
+            }
+
+            if (string.IsNullOrWhiteSpace(Tab.Image))
+            {
+                var icon = await DockConnect.CopyIconAsync(scope.ServiceProvider, manifest, Host, superseded);
+                if (superseded.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                Tab.Image = icon ?? (HomePort.Web.Icons.DashboardIcons.Suggest(Tab.Name) is { } logo ? HomePort.Web.Icons.IconFiles.DashboardIconsPrefix + logo : TabIcon.FallbackUrl);
+            }
+
+            await Changed.InvokeAsync();
+        }
+        catch (OperationCanceledException) when (superseded.IsCancellationRequested)
+        {
+            // A newer address took over; its own look decides.
+        }
+        finally
+        {
+            if (!superseded.IsCancellationRequested)
+            {
+                _busy = false;
+            }
+        }
+    }
+
+    private DockRequest Request => new([.. _capabilities], [.. _permissions], [.. _sandbox], _acceptCookies);
+
+    // The manifest on show still belongs to the address in the editor.
+    private bool Current()
+    {
+        if (Tab.Url == _manifestFor)
+        {
+            return true;
+        }
+
+        _manifest = null;
+        Say("The address changed. Press Dock this app again.", failed: true);
+        return false;
+    }
+
+    private async Task PairAsync()
+    {
+        if (!Current())
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var (url, error) = await DockConnect.StartAsync(scope.ServiceProvider, await CallerAsync(), Host, _manifest!, Request, Tab, CancellationToken.None);
+            if (url is null)
+            {
+                Say(error!, failed: true);
+                return;
+            }
+
+            // At the top level, never in a frame or a popup: the app's admin approves on the app's own page.
+            Navigation.NavigateTo(url, forceLoad: true);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ConnectManuallyAsync()
+    {
+        if (!Current())
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var outcome = await DockConnect.ConnectManuallyAsync(scope.ServiceProvider, await CallerAsync(), Host, _manifest!, Request, Tab, CancellationToken.None);
+            Say(outcome.Message, !outcome.Succeeded);
+            if (outcome.Succeeded)
+            {
+                await Saved.InvokeAsync();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CheckAgainAsync()
+    {
+        _busy = true;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var outcome = await DockConnect.CheckAgainAsync(scope.ServiceProvider, await CallerAsync(), Tab.Id, Host, CancellationToken.None);
+            Say(outcome.Message, !outcome.Succeeded);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CheckUpdatesAsync()
+    {
+        _busy = true;
+        _update = null;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var found = await DockConnect.FindAsync(scope.ServiceProvider, await CallerAsync(), _dock!.ManifestBase ?? _dock.Origin + "/", Host, CancellationToken.None);
+            if (found.Value is not { } fresh || _snapshot is null)
+            {
+                Say(found.Error ?? "HomePort couldn't read the manifest it stored.", failed: true);
+                return;
+            }
+
+            _message = null;
+            _update = new DockUpdate(_snapshot, fresh);
+            _fresh = fresh;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private DockManifest? _fresh;
+
+    private async Task UseUpdateAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var error = await DockConnect.UseManifestAsync(scope.ServiceProvider, await CallerAsync(), Tab.Id, _fresh!, Host, CancellationToken.None);
+        Say(error?.Message ?? "Updated.", error is not null);
+        if (error is null)
+        {
+            _update = null;
+            await Saved.InvokeAsync();
+        }
+    }
+
+    private async Task UndockAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var error = await DockConnect.UndockAsync(scope.ServiceProvider, await CallerAsync(), Tab.Id, CancellationToken.None);
+        if (error is not null)
+        {
+            Say(error.Message, failed: true);
+            return;
+        }
+
+        await LoadAsync();
+        Say($"Undocked. {Tab.Name} stays as an ordinary tab.", failed: false);
+    }
+
+    private void Forget()
+    {
+        _manifest = null;
+        _message = null;
+    }
+
+    private void Say(string message, bool failed)
+    {
+        _message = message;
+        _failed = failed;
+    }
+}

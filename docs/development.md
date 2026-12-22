@@ -68,6 +68,12 @@ edited in the UI and stored in the database.
 | `CookieDomain` | empty (host-only) | Set `.example.com` to share the Organizr-compatible `organizr_token_<uuid>` cookie the nginx gate reads, and the single sign-on cookies (`jellyfin_credentials`, `mpt`, `connect.sid`), with sibling subdomains. HomePort's own session cookie is always host-only, whatever this says (see [Sign-in hooks](#sign-in-hooks)). Never derived automatically; the sign-in settings page suggests a value. |
 | `FrameAncestors__0..n` | empty (HomePort only) | Origins allowed to frame HomePort. |
 | `ImageCacheMaxMegabytes` | `500` | Total size of the homepage artwork cache in `<DataPath>/cache/images`; least recently used images go first. |
+| `AdditionalHosts__0..n` | empty | Other host names HomePort answers to besides `PublicUrl`'s (and loopback), such as a test name. See [gate.md](gate.md#unknown-hosts). |
+| `UnknownHosts` | `NotFound` | What any other name that isn't a gated app gets (only with `PublicUrl` set): `NotFound` (plain 404), `Redirect` (to `PublicUrl`) or `Allow` (HomePort on any name). |
+| `GateAccessLog` | `false` | One JSON line per request through the built-in gate on standard output ([gate.md](gate.md#access-log)). |
+
+Kestrel takes request lines up to 32 KB and 64 KB of request headers in all (DSM's nginx limits), so a browser with
+many parent-domain cookies isn't refused before the gate sees it.
 
 **Behind a reverse proxy**, tell HomePort the proxy's network, or it ignores the proxy's `X-Forwarded-*` headers (client
 IPs, https and the public host name) and logs one warning naming the address it didn't trust. Only loopback is trusted
@@ -532,7 +538,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   tab's editor (the portal's "Edit tab" link). Its "Check if this app can be shown inside HomePort" button runs
   `Tabs/FrameCheck.cs`, also at `POST /api/tabs/frame-check` (JSON `{"url": "...", "tabId": 12}`, Co-Admin and up):
   one GET of the address (its variables filled in for the calling admin as the portal would; one without a value
-  for them means no check and no hint), headers only, within 5 seconds, certificates checked as usual (a certificate
+  for them means no check and no hint), asked as a frame (`Sec-Fetch-Dest: iframe`, as browsers send it, since some
+  apps refuse only windows), headers only, within 5 seconds, certificates checked as usual (a certificate
   that was checked and refused says so; any other TLS failure, like a port that doesn't speak TLS, is no answer), no cookies or proxy, redirects followed only on the same
   host and scheme (at most 3), and the connection refuses loopback, link-local (169.254.169.254 included), multicast
   and cloud metadata addresses (private LAN addresses are fine). It reads `X-Frame-Options` and CSP `frame-ancestors`
@@ -554,7 +561,10 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   tab's `Url` changes or the portal is opened on another origin (an http:// app is only blocked under an https://
   portal, and an app may allow one of HomePort's addresses but not another). `Home.razor` sets
   `data-frame-hint="blocked"` on that tab's pane and leaves its iframe without a `src`, so `portal.js` shows the
-  failure panel straight away instead of loading the app (Try again still loads it).
+  failure panel straight away instead of loading the app (Try again still loads it). A hint stays until the next
+  check, so for Co-Admins and up the pane also carries `data-frame-recheck="true"` and `portal.js` runs the check again
+  (`POST /api/tabs/frame-check` with the tab id, so it counts against their limit and is audited) the first time the
+  pane is opened on a page; when the app now allows HomePort the hint is gone for everyone and the app loads.
 - The tab editor's Advanced section also has **Security inside HomePort** for iframe tabs (see
   [Iframe security](#iframe-security)), and the address field warns when an http:// app would be blocked as mixed
   content inside an https:// HomePort.
@@ -710,10 +720,10 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   on the pane: `pending` (the app stays hidden under `--hp-bg`, so dark mode never flashes white; `visibility: hidden` while covered, so Tab and screen readers skip it; only under `.hp-scripted`, which `js/portal-start.js` sets), `loading` after
   300ms (logo, "Opening <app>…", a 2px bar), `loaded`, or `failed` with `data-reason`. `js/portal-start.js` runs before
   the markup so an app that loads before `portal.js` still counts. The failure panel offers Open in a new window, Try
-  again, Edit tab (Co-Admin and up) and, after a timeout or when the app isn't answering, Show the page anyway. A
+  again, Edit tab (Co-Admin and up) and, when the app isn't answering, Show the page anyway. A
   browser can't see into another site's frame (an app refusing to be framed, and Chromium's own error page for an app
-  that is down, fire `load` like any other), so the detectable reasons are: `timeout`
-  (no `load` in 8 seconds), `down` (the server says the app isn't answering, below), `insecure` (http:// app in an https:// portal, except loopback hosts browsers trust:
+  that is down, fire `load` like any other), so the detectable reasons are: `down` (the server says the app isn't
+  answering, below), `insecure` (http:// app in an https:// portal, except loopback hosts browsers trust:
   `localhost`, `*.localhost`, 127.0.0.0/8 and `[::1]`), `blocked` (a same-origin
   frame left at `about:blank`, or the server hint below), and `local`: an app on the viewer's own computer (a loopback
   host, see below) that the server can't check, where Chromium would otherwise paint its white error page into the
@@ -725,9 +735,11 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   iframe has the page colour behind it and the portal's `color-scheme` (light or dark, from the theme), so a page that
   offers both, the browser's error page among them, matches the portal.
 - **Is the app answering?** Iframe panes carry `data-tab-id`. After the first `load` of another site's page (the app
-  stays covered while it asks, for 1.5 seconds at most), when a tab times out, and when a page arrives after the
-  timeout (the timeout card stays until the answer), `portal.js` asks
-  `GET /api/tabs/{id}/reachable` (`Tabs/TabReachability.cs`) and shows the `down` card on `{"state": "down"}`. On
+  stays covered while it asks, for 1.5 seconds at most) and when a tab has no `load` in 8 seconds, `portal.js` asks
+  `GET /api/tabs/{id}/reachable` (`Tabs/TabReachability.cs`) and shows the `down` card on `{"state": "down"}`. A slow
+  app isn't covered by a card: after the timeout any other answer (or none within 1.5 seconds) shows the page as far
+  as it got with the "Not loading?" bar below, which goes away once its `load` has arrived and the server has said
+  `up` (a late `load` alone may be Chromium's error page, so for an `unknown` app the bar stays). On
   `{"state": "unknown"}` (an address the server won't contact, below) the app shows as usual and, if nobody has clicked
   into it 8 seconds after it started loading (focus moving into its frame counts), a bar at the bottom of the pane says
   "Not loading? Open <app> in a new window · Try again" with a dismiss button (`.hp-pane-hint` in
@@ -749,7 +761,8 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   `{"state": "up"|"down"|"unknown"}`, never a status code, body or timing, and nothing is audited.
 - **Server hint.** The tab editor's frame check remembers saved tabs that refuse framing (`Tabs/TabFrameHints.cs`,
   above); `Home.razor` renders `data-frame-hint="blocked"` on that tab's `section.hp-pane` and no iframe `src`, and
-  `portal.js` shows the failure panel straight away instead of loading the app (Try again still loads it). The
+  `portal.js` shows the failure panel straight away instead of loading the app (Try again still loads it, and for
+  Co-Admins the app is checked again when the pane opens, see the tab editor notes above). The
   panel's Edit tab link is `/admin/tabs?edit=<tab id>` (`FramePaneStatus.EditHref`), which opens that tab's editor.
 - **Quick switcher.** Ctrl+K / Cmd+K or the header's Search pill (wide screens; a 40px round search button, labelled
   "Search", at 900px and below) opens `Components/Portal/QuickSwitcher.razor` (`js/palette.js`); at 700px and below it
@@ -816,6 +829,40 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   the worker) and the root page, so it never answers an app's page loads (it would also take `Sec-Fetch-Dest:
   document`, and with it the bar, away from them). It holds no list of apps, so an active worker from before an app
   was added can't answer for it either.
+
+### Docked apps
+
+HomePort is a Dock host: wire version 1, document revision 1.0 of [the Dock protocol](dock/protocol.md) (the spec;
+the admin guide is [docking.md](docking.md)). Everything is in `Dock/`, plus `Components/Admin/DockSection.razor` (the
+tab editor's part) and `DockReturnPage.razor` (`/admin/dock/return`).
+
+- **Data.** The settings section `tabs.dock` (`DockApps`, a few apps, so no table): per tab id, the app's origin, the
+  granted capabilities, browser features and extra sandbox tokens (space-separated), the manifest snapshot, who paired
+  it and when, whether by hand, whether weaker isolation was accepted, and the last framing check. Every change drops
+  entries whose tab is gone, and deleting a tab (editor or compat route) drops its entry. A docked tab stays an
+  ordinary `Tab` (type Iframe, `Url` = origin + `embed.url`); the runtime ignores the entry when the tab's address no
+  longer has its origin.
+- **Rules.** `DockRules` has the protocol's path (§9), token and text (§6) checks; `DockManifest` parses strictly
+  (`AllowDuplicateProperties = false`, no comments or trailing commas) and checks the schema and §9 against the origin;
+  `DockGrants` is what HomePort implements and may grant (capabilities, the permission allowlist, `allow-downloads` and
+  `allow-modals`).
+- **Fetches** (`DockFetch`, only when an Admin acts, through `FrameCheckGate`'s 6 a minute and audited as
+  `tab.dock.*` with host and port only): `FrameCheck.CreateHandler` (no cookies, credentials or proxy, never loopback,
+  link-local, multicast or metadata addresses, on the dialled address), 5 seconds, https only (http only when HomePort
+  is on http and the app's address is private). The manifest: one GET, no redirects, 64 KiB, `application/json` in
+  UTF-8. The icon: the manifest's PNG, at most 256 KiB, stored through `IconFiles`. The framing check: one GET of the
+  embed URL with `Sec-Fetch-Dest: iframe` (apps answer frames and windows differently), headers only, redirects only on
+  the app's exact origin (at most 3); it passes only on an explicit CSP `frame-ancestors` that allows HomePort's origin
+  (`*` or a bare scheme passes with a warning).
+- **Pairing** (`DockPairing`, `DockConnect`). `state` is 32 random bytes, kept in memory as a SHA-256 hash for 10
+  minutes with the admin, their session, HomePort's origin, the manifest and a copy of the tab being edited. The
+  approval page opens at the top level. `/admin/dock/return` only shows what came back (`Referrer-Policy: no-referrer`,
+  `no-store`); **Finish** takes the state (same admin and session, still an Admin, once), grants the intersection of
+  what was asked and returned, runs the framing check and only then saves the tab and its `DockApp` in one transaction.
+  `host_origin` is `HomePort__PublicUrl` when set; the editor refuses to pair from another address. Never HomePort's
+  own origin, never a host the gate serves. Cookie scope (`DockSites.ReachingCookiesAsync`): anything on
+  `HomePort__CookieDomain` that covers the app's host is listed, and a HomePort sign-in among it needs the admin's
+  "weaker isolation" acceptance. Same site is the last-two-labels heuristic (three under well-known two-level suffixes).
 
 ### Iframe security
 
@@ -1110,11 +1157,11 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   group writes it as `user.update` "group A to B" (`AdminAudit.GroupChange`); a sign-in's group mapping writes
   `AdminAudit.MappedGroup` ("..., from keycloak group mapping", no actor) and an account a sign-in creates
   `AdminAudit.CreatedAtSignIn` ("...; in group N"). Then, as a fallback for changes no entry describes, it compares
-  the Admin and Co-Admin accounts (an import), `gate.proxyEnabled` (the config API; audit retention can't hide it) and the stored `ldap`, `sso.jellyfin`
+  the Admin and Co-Admin accounts (an import), `gate.proxyEnabled` (the config API; audit retention can't hide it; a section with a null network list is off, as `GateConfig` reads it) and the stored `ldap`, `sso.jellyfin`
   and `sso.seerr` sections (a save that `CredentialBindings.WeakensTls` calls weaker, https to plain http included, is
   "protection turned off") with what it last saw. The admin pages of those sections write `config.tls-weakened` (the
   section only, no values: `TlsChanges`) when they save weaker TLS; the comparison covers the config API and an
-  import. Its checkpoint, `<DataPath>/security-alerts.json` (not the database, so its bookkeeping never reads as a
+  import. The batch and what those fallbacks compare are read in one snapshot (`SettingsSnapshot`), so a change committed with its entry just after the batch is missing from both. Its checkpoint, `<DataPath>/security-alerts.json` (not the database, so its bookkeeping never reads as a
   changed setting), holds the cursor, those snapshots, and the alerts the sender hasn't finished plus its held-back
   count, which are taken up again after a restart (each skips the channels and recipients already recorded for it, see
   Delivery). It's saved again on the next look whenever that set changed, and right after a restart takes it up. So a
@@ -1135,7 +1182,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   nothing to go on learns the first one quietly; a sign-in whose session can't be read, from before entries named it
   or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), the built-in gate switched
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
-  import (`import.organizr`). A feature whose change should alert writes an audit entry with one of these keys.
+  import (`import.organizr`); a backup restore staged (`database.restore.staged`) and applied (`database.restore`, written at the start that applied it, right after the watcher took its fresh baseline from the restored database). A feature whose change should alert writes an audit entry with one of these keys.
 - **Throttle**: one alert per event and account (or address, IPv6 by /64) per 10 minutes; what's held back follows as
   one summary with a count. Failed sign-ins and lockouts are capped across keys too: a look with 4 or more failing
   accounts or addresses raises one "N accounts or addresses" alert, and at most 5 such alerts go out per window; the
@@ -1144,7 +1191,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   first, so decoys can't hide an attack on an admin; a look where every one is about an admin raises no merged alert. A summary only goes out while its event is still switched on.
   In memory.
 - **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin,
-  protection off, an admin's failed sign-ins or lockout) may take, read before everything else; what doesn't fit is
+  protection off, a backup restore, an admin's failed sign-ins or lockout) may take, read before everything else; what doesn't fit is
   counted into one "held back" summary sent as soon as there's room (also when deliveries finish), never silently
   dropped. The bound counts every alert not finished: queued, being sent or waiting to retry. A few at a time, each delivery
   with one snapshot of the settings and secrets (`SecurityAlertConfig`) that every retry reuses, so a retry never
@@ -1159,14 +1206,14 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   (`SecurityAlertDelivery.AlertId`, `.Target`: `webhook`, `ntfy`, `email:<user id>`), once, and the alert is only
   finished when every job's outcome is recorded; an alert taken up again after a restart, clean or not, only runs the
   jobs not recorded yet, so a recorded delivery is never sent again. A failure to prepare a delivery (reading the
-  settings, secrets or recipients) or to record an outcome keeps the alert pending and tries again a minute later; a
+  settings, secrets or recipients, or for email the mail settings and password read before each try) or to record an outcome keeps the alert (or that job) pending and tries again a minute later without using up a try; a
   delivery that went out is then only recorded. "Send test" sends one right away with the saved settings (10 per
   admin per 10 minutes); it stays disabled ("Turn it on and save first") until the channel is on and saved.
 - **Status** (`SecurityAlertStatus`): whether the saved settings reach anyone, in words, from the settings and
-  secrets as the sender reads them (`SecurityAlertConfig`: one that can't be decrypted counts as missing), whether email is set up and reaches a chosen admin now (`SecurityAlertChannels.RecipientsAsync`)
+  secrets as the sender reads them (`SecurityAlertConfig`: one that can't be decrypted counts as missing), whether email is set up as `Mailer` would send (with a readable password when it signs in with a user name) and reaches a chosen admin now (`SecurityAlertChannels.RecipientsAsync`)
   and each channel's latest alert. A channel is Off, Needs setup (on but missing something), Problem (its latest alert
-  failed; for email, for any admin it went to: its rows grouped by `AlertId`, or by time for rows without one; an email alert
-  the sender still has pending and that hasn't failed for anyone yet leaves the one before it to decide) or OK
+  failed; for email, for any admin it went to: whole alerts newest first, all rows of one `AlertId`, or by time for rows without one; an email alert
+  the sender still has pending, or a test still being sent, that hasn't failed for anyone yet leaves the one before it to decide) or OK
   ("Ready" until something went through it). The page shows it as a strip under its title ("Not delivering: turn on
   email, a webhook or ntfy" in amber, "Delivering to ntfy · webhook has a problem"), its channels first with their
   status beside the title and their fields folded while off, then what to alert on. Switching a channel off puts its

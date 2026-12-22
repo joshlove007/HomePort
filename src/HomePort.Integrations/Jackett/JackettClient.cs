@@ -53,8 +53,10 @@ public sealed partial class JackettClient(HttpClient http)
         using var request = new HttpRequestMessage(HttpMethod.Get,
             $"api/v2.0/indexers/all/results?apikey={Uri.EscapeDataString(apiKey)}&Query={Uri.EscapeDataString(query)}");
         var answer = await CappedResponse.SendAsync(http, request, MaxResponseBytes, cancellationToken);
-        if (JsonFields.Parse(answer.Body) is not { ValueKind: JsonValueKind.Object } body)
+        if (JsonFields.Parse(answer.Body) is not { ValueKind: JsonValueKind.Object } body ||
+            JsonFields.Get(body, "Results") is not { ValueKind: JsonValueKind.Array })
         {
+            // Not a search answer ({} or an error object), as opposed to one with no results ([]).
             return new IndexerSearchAnswer(answer.Status, null);
         }
 

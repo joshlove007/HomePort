@@ -57,13 +57,23 @@ internal sealed class SecurityAlertChannels(Mailer mailer, IHttpClientFactory cl
         }
     }
 
-    /// <summary>Sends <paramref name="alert"/>; <paramref name="recipient"/> is the admin's address for email, null otherwise.</summary>
-    public Task<ChannelResult> SendAsync(AlertChannel channel, SecurityAlert alert, SecurityAlertConfig config, string? recipient, CancellationToken cancellationToken) => channel switch
+    /// <summary>
+    /// Sends <paramref name="alert"/>; for email, <paramref name="recipient"/> is the admin's address and
+    /// <paramref name="mail"/> the email settings read for this try (<see cref="ReadMailAsync"/>), both null otherwise.
+    /// </summary>
+    public Task<ChannelResult> SendAsync(
+        AlertChannel channel, SecurityAlert alert, SecurityAlertConfig config, string? recipient, MailServer? mail, CancellationToken cancellationToken) => channel switch
     {
-        AlertChannel.Email => EmailAsync(alert, recipient, cancellationToken),
+        AlertChannel.Email => EmailAsync(alert, mail, recipient, cancellationToken),
         AlertChannel.Webhook => WebhookAsync(alert, config, cancellationToken),
         _ => NtfyAsync(alert, config, cancellationToken),
     };
+
+    /// <summary>
+    /// The email settings and password, read apart from sending so a failed read (the database) can be told from a
+    /// failed send: the sender tries the read again later without counting it as a try.
+    /// </summary>
+    public Task<MailServer> ReadMailAsync(CancellationToken cancellationToken) => mailer.ReadServerAsync(cancellationToken);
 
     /// <summary>
     /// The chosen admins' addresses: accounts still in the Admin group, neither disabled nor locked, with a usable email.
@@ -87,17 +97,18 @@ internal sealed class SecurityAlertChannels(Mailer mailer, IHttpClientFactory cl
         db.Users.AsNoTracking().AnyAsync(u => u.Id == recipient.UserId && u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked &&
                                               u.Email == recipient.Address, cancellationToken);
 
-    private async Task<ChannelResult> EmailAsync(SecurityAlert alert, string? to, CancellationToken cancellationToken)
+    private async Task<ChannelResult> EmailAsync(SecurityAlert alert, MailServer? mail, string? to, CancellationToken cancellationToken)
     {
         if (to is null)
         {
             return new(false, "No chosen admin has an email address", Retry: false);
         }
 
-        var linkBase = mailer.LinkBase(await mailer.GetSettingsAsync(cancellationToken));
+        ArgumentNullException.ThrowIfNull(mail);
         try
         {
-            await mailer.SendAsync(new OutgoingMail(to, SecurityAlertPayload.EmailSubject(alert), SecurityAlertPayload.EmailBody(alert, linkBase)), cancellationToken);
+            await mailer.SendAsync(mail, new OutgoingMail(to, SecurityAlertPayload.EmailSubject(alert), SecurityAlertPayload.EmailBody(alert, mailer.LinkBase(mail.Settings))),
+                cancellationToken);
             return new(true, $"Sent to {MailAddresses.Mask(to)}", false);
         }
         catch (MailException exception)
