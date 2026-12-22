@@ -123,9 +123,11 @@ internal static class DockConnect
 
     /// <summary>
     /// The end of a pairing (protocol §10.4): grants only what was asked for and came back, and saves the docked tab only
-    /// once the framing check passes. <paramref name="returned"/> is the app's space-separated <c>capabilities</c>.
+    /// once the framing check passes. <paramref name="returned"/> is the app's space-separated <c>capabilities</c>, and
+    /// <paramref name="returnedSurfaces"/> its <c>surfaces</c> (1.1).
     /// </summary>
-    public static async Task<DockOutcome> FinishAsync(IServiceProvider services, CurrentUser caller, string? state, string? result, string? returned, CancellationToken cancellationToken)
+    public static async Task<DockOutcome> FinishAsync(IServiceProvider services, CurrentUser caller, string? state, string? result, string? returned,
+        string? returnedSurfaces, CancellationToken cancellationToken)
     {
         if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
         {
@@ -146,7 +148,9 @@ internal static class DockConnect
 
         var approved = DockRules.Tokens(returned);
         var grants = pending.Request.Capabilities.Where(approved.Contains).ToList();
-        var request = pending.Request with { Capabilities = grants };
+        // An allowed return without surfaces grants none (§10.4).
+        var surfaces = grants.Contains("surfaces") ? pending.Request.Surfaces.Where(DockRules.Tokens(returnedSurfaces).Contains).ToList() : [];
+        var request = pending.Request with { Capabilities = grants, Surfaces = surfaces };
         var outcome = await SaveAsync(services, admin, pending.Host, pending.Manifest, request, pending.Draft, manual: false, cancellationToken);
         if (!outcome.Succeeded)
         {
@@ -154,15 +158,19 @@ internal static class DockConnect
         }
 
         var declined = pending.Request.Capabilities.Except(grants).ToList();
+        var declinedSurfaces = grants.Contains("surfaces") ? pending.Request.Surfaces.Except(surfaces).ToList() : [];
         return outcome with
         {
             Message = $"{pending.Manifest.Name} is docked. It can: {Labels(grants) ?? "show its pages here"}." +
-                      (declined.Count > 0 ? $" Its admin said no to: {Labels(declined)}." : null) + " " + outcome.Message,
+                      (declined.Count > 0 ? $" Its admin said no to: {Labels(declined)}." : null) +
+                      (declinedSurfaces.Count > 0 ? $" Its admin said no to these cards: {SurfaceLabels(declinedSurfaces)}." : null) + " " + outcome.Message,
         };
     }
 
     private static string? Labels(List<string> tokens) =>
         tokens.Count == 0 ? null : string.Join(", ", DockGrants.Capabilities.Where(c => tokens.Contains(c.Token)).Select(c => c.Label));
+
+    private static string SurfaceLabels(List<string> names) => string.Join(", ", DockGrants.Surfaces.Where(c => names.Contains(c.Token)).Select(c => c.Label));
 
     /// <summary>
     /// Manual pairing (protocol §10.8): the app's admin already added HomePort by hand, so only the framing check runs.
@@ -288,6 +296,7 @@ internal static class DockConnect
                 dock.Grants = DockRules.Join(DockRules.Tokens(dock.Grants).Where(fresh.Capabilities.Contains));
                 dock.Permissions = DockRules.Join(DockGrants.Known(DockRules.Tokens(dock.Permissions), DockGrants.Permissions).Where(fresh.Permissions.Contains));
                 dock.Sandbox = DockRules.Join(DockRules.Tokens(dock.Sandbox).Where(fresh.Sandbox.Contains));
+                dock.Surfaces = DockRules.Join(DockRules.Tokens(dock.Surfaces).Where(fresh.Surfaces.Select(s => s.Name).Contains));
                 tab.Url = fresh.EmbedUrl;
                 if (moved)
                 {
@@ -330,6 +339,22 @@ internal static class DockConnect
         if (check.Value is not { } framing)
         {
             return DockOutcome.Failed(check.Error!);
+        }
+
+        // Each surface's own page needs the same proof; one that fails isn't granted, and the docking goes ahead (§10.4).
+        var surfaces = new List<string>();
+        var refusedSurfaces = new List<string>();
+        if (request.Capabilities.Contains("surfaces"))
+        {
+            foreach (var surface in manifest.Surfaces.Where(s => DockGrants.Known(request.Surfaces, DockGrants.Surfaces).Contains(s.Name)))
+            {
+                var allowed = await services.GetRequiredService<DockFetch>().FramingAsync(new Uri(manifest.Origin + surface.Path), host,
+                    DockSites.SameSite(new Uri(manifest.Origin).IdnHost, host.IdnHost), cancellationToken);
+                (allowed.Value is null ? refusedSurfaces : surfaces).Add(surface.Name);
+            }
+
+            Audit(services, admin, "tab.dock.check", $"Dock surface framing checks on {Target(new Uri(manifest.Origin))}: " +
+                $"{DockRules.Number(surfaces.Count)} allowed, {DockRules.Number(refusedSurfaces.Count)} refused");
         }
 
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
@@ -379,7 +404,9 @@ internal static class DockConnect
                 ManifestBase = manifest.Base,
                 Manifest = manifest.Json,
                 ManifestFetched = now,
-                Grants = DockRules.Join(DockGrants.Known(request.Capabilities, DockGrants.Capabilities).Where(manifest.Capabilities.Contains)),
+                Grants = DockRules.Join(DockGrants.Known(request.Capabilities, DockGrants.Capabilities).Where(manifest.Capabilities.Contains)
+                    .Where(token => token != "surfaces" || surfaces.Count > 0)),
+                Surfaces = DockRules.Join(surfaces),
                 Permissions = DockRules.Join(DockGrants.Known(request.Permissions, DockGrants.Permissions).Where(manifest.Permissions.Contains)),
                 Sandbox = DockRules.Join(DockGrants.Known(request.Sandbox, DockGrants.Sandbox).Where(manifest.Sandbox.Contains)),
                 Paired = now,
@@ -409,7 +436,11 @@ internal static class DockConnect
             return null;
         }, cancellationToken);
 
-        return error is null ? DockOutcome.Done(tabId, Allowed(manifest.Name, framing)) : DockOutcome.Failed(error.Message);
+        return error is null
+            ? DockOutcome.Done(tabId, Allowed(manifest.Name, framing) + (refusedSurfaces.Count > 0
+                ? $" It doesn't allow HomePort to show these cards yet, so they're left out: {SurfaceLabels(refusedSurfaces)}."
+                : null))
+            : DockOutcome.Failed(error.Message);
     }
     private static async Task<DockFetchResult<DockFraming>> FramingAsync(IServiceProvider services, CurrentUser admin, Uri host, DockManifest manifest, CancellationToken cancellationToken)
     {

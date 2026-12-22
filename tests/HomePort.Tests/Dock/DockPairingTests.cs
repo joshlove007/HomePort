@@ -19,6 +19,7 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         fixture.App.RootRedirects = 0;
         fixture.App.RedirectTarget = "/signin";
         fixture.App.CspOverride = null;
+        fixture.App.RefusedPaths.Clear();
         while (fixture.App.FrameAncestors.TryTake(out _))
         {
         }
@@ -82,8 +83,8 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         return (uri, query);
     }
 
-    private Task<DockOutcome> FinishAsync(CurrentUser admin, string? state, string result, string capabilities) =>
-        InScopeAsync(services => DockConnect.FinishAsync(services, admin, state, result, capabilities, Ct));
+    private Task<DockOutcome> FinishAsync(CurrentUser admin, string? state, string result, string capabilities, string? surfaces = null) =>
+        InScopeAsync(services => DockConnect.FinishAsync(services, admin, state, result, capabilities, surfaces, Ct));
 
     private Task<(Tab? Tab, DockApp? Dock)> SavedAsync(string name) => InScopeAsync(async services =>
     {
@@ -107,6 +108,62 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.Equal("theme navigate sections badge search shortcuts", query["capabilities"]);
         Assert.Equal("clipboard-write", query["permissions"]);
         Assert.Matches("^[A-Za-z0-9_-]{43}$", query["state"]);
+    }
+
+    [Fact]
+    public async Task Surfaces_are_granted_one_by_one_and_only_where_their_page_allows_HomePort()
+    {
+        var admin = await SignInAsync();
+        var original = _fixture.App.Manifest;
+        try
+        {
+            _fixture.App.Manifest = original
+                .Replace("\"telepathy\"]", "\"telepathy\", \"surfaces\"]", StringComparison.Ordinal)
+                .Replace("\"pairing\"", "\"surfaces\": {\"account.security\": {\"path\": \"/dock/surface/security\", \"minHeight\": 160}, \"admin.user\": {\"path\": \"/dock/surface/user\"}}, \"pairing\"", StringComparison.Ordinal);
+            var manifest = await ManifestAsync(admin);
+            _fixture.App.RefusedPaths.Add("/dock/surface/user");
+            var request = Everything(manifest) with { Surfaces = ["account.security", "admin.user", "account.profile"] };
+
+            var (_, query) = await StartAsync(admin, manifest, request, Draft("Surfaced"));
+            _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+            var outcome = await FinishAsync(admin, query["state"], "allowed", "theme surfaces", "account.security admin.user");
+
+            Assert.Equal("account.security admin.user", query["surfaces"]);
+            Assert.True(outcome.Succeeded, outcome.Message);
+            Assert.Contains("User editor card", outcome.Message, StringComparison.Ordinal);
+            var dock = (await SavedAsync("Surfaced")).Dock!;
+            Assert.Equal("theme surfaces", dock.Grants);
+            Assert.Equal("account.security", dock.Surfaces);
+        }
+        finally
+        {
+            _fixture.App.Manifest = original;
+        }
+    }
+
+    [Fact]
+    public async Task An_allowed_return_without_surfaces_grants_none()
+    {
+        var admin = await SignInAsync();
+        var original = _fixture.App.Manifest;
+        try
+        {
+            _fixture.App.Manifest = original
+                .Replace("\"telepathy\"]", "\"telepathy\", \"surfaces\"]", StringComparison.Ordinal)
+                .Replace("\"pairing\"", "\"surfaces\": {\"account.security\": {\"path\": \"/dock/surface/security\"}}, \"pairing\"", StringComparison.Ordinal);
+            var manifest = await ManifestAsync(admin);
+            var (_, query) = await StartAsync(admin, manifest, Everything(manifest) with { Surfaces = ["account.security"] }, Draft("No surfaces"));
+            _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+
+            Assert.True((await FinishAsync(admin, query["state"], "allowed", "theme surfaces")).Succeeded);
+            var dock = (await SavedAsync("No surfaces")).Dock!;
+            Assert.Equal("theme", dock.Grants);
+            Assert.Equal(string.Empty, dock.Surfaces);
+        }
+        finally
+        {
+            _fixture.App.Manifest = original;
+        }
     }
 
     [Fact]

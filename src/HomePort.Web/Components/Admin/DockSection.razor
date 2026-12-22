@@ -97,9 +97,17 @@
             }
             <fieldset class="hp-frame-choices mt-2">
                 <legend>What it asks for</legend>
-                @foreach (var choice in DockGrants.Capabilities.Where(c => manifest.Capabilities.Contains(c.Token)))
+                @foreach (var choice in DockGrants.Capabilities.Where(c => c.Token != "surfaces" && manifest.Capabilities.Contains(c.Token)))
                 {
                     <MudCheckBox T="bool" Value="_capabilities.Contains(choice.Token)" ValueChanged="on => Toggle(_capabilities, choice.Token, on)" Dense="true" Color="Color.Primary">
+                        <span class="hp-choice-name">@choice.Label</span>
+                        <span class="hp-choice-hint">@DockGrants.Words(choice, manifest.Name)</span>
+                    </MudCheckBox>
+                }
+                @* Surfaces are granted one by one (protocol §8.3); the surfaces capability goes with any of them. *@
+                @foreach (var choice in OfferedSurfaces(manifest))
+                {
+                    <MudCheckBox T="bool" Value="_surfaces.Contains(choice.Token)" ValueChanged="on => Toggle(_surfaces, choice.Token, on)" Dense="true" Color="Color.Primary">
                         <span class="hp-choice-name">@choice.Label</span>
                         <span class="hp-choice-hint">@DockGrants.Words(choice, manifest.Name)</span>
                     </MudCheckBox>
@@ -254,6 +262,11 @@
     private readonly HashSet<string> _capabilities = [];
     private readonly HashSet<string> _permissions = [];
     private readonly HashSet<string> _sandbox = [];
+    private readonly HashSet<string> _surfaces = [];
+
+    // The surfaces the app offers that HomePort has a place for; none without the surfaces capability.
+    private static IEnumerable<DockChoice> OfferedSurfaces(DockManifest manifest) =>
+        manifest.Capabilities.Contains("surfaces") ? DockGrants.Surfaces.Where(c => manifest.Surfaces.Any(s => s.Name == c.Token)) : [];
     private IReadOnlyList<ReachingCookie> _cookies = [];
     private bool _sameSite;
     private bool _sameSiteConfirmed;
@@ -378,7 +391,7 @@
 
     private static string Granted(DockApp dock)
     {
-        var all = DockRules.Tokens(dock.Grants).Concat(DockGrants.Known(DockRules.Tokens(dock.Permissions), DockGrants.Permissions)).Concat(DockRules.Tokens(dock.Sandbox)).ToList();
+        var all = DockRules.Tokens(dock.Grants).Concat(DockRules.Tokens(dock.Surfaces)).Concat(DockGrants.Known(DockRules.Tokens(dock.Permissions), DockGrants.Permissions)).Concat(DockRules.Tokens(dock.Sandbox)).ToList();
         return all.Count == 0 ? "Granted nothing beyond showing it." : $"Granted: {string.Join(", ", all)}.";
     }
 
@@ -463,6 +476,8 @@
             _capabilities.Clear();
             // Search starts unticked: it sends what people type to the app (protocol §12.4).
             _capabilities.UnionWith(DockGrants.Known(manifest.Capabilities, DockGrants.Capabilities).Where(token => token != "search"));
+            _surfaces.Clear();
+            _surfaces.UnionWith(OfferedSurfaces(manifest).Select(c => c.Token));
             _permissions.Clear();
             _permissions.UnionWith(DockGrants.Known(manifest.Permissions, DockGrants.Permissions));
             _sandbox.Clear();
@@ -554,6 +569,8 @@
             Reset(_capabilities, DockRules.Tokens(dock.Grants), manifest.Capabilities, before?.Capabilities, DockGrants.Capabilities, token => token != "search");
             Reset(_permissions, DockRules.Tokens(dock.Permissions), manifest.Permissions, before?.Permissions, DockGrants.Permissions, _ => true);
             Reset(_sandbox, DockRules.Tokens(dock.Sandbox), manifest.Sandbox, before?.Sandbox, DockGrants.Sandbox, _ => true);
+            Reset(_surfaces, DockRules.Tokens(dock.Surfaces), [.. OfferedSurfaces(manifest).Select(c => c.Token)], before?.Surfaces.Select(s => s.Name).ToList(),
+                DockGrants.Surfaces, _ => true);
             _sameSiteConfirmed = true;
             _acceptCookies = dock.WeakerIsolationAccepted;
             _update = null;
@@ -574,7 +591,8 @@
         ticked.UnionWith(DockGrants.Known(offered, choices).Where(token => offeredBefore?.Contains(token) != true && tickedByDefault(token)));
     }
 
-    private DockRequest Request => new([.. _capabilities], [.. _permissions], [.. _sandbox], _acceptCookies);
+    private DockRequest Request => new([.. _capabilities.Where(token => token != "surfaces"), .. _surfaces.Count > 0 ? new[] { "surfaces" } : []],
+        [.. _permissions], [.. _sandbox], _acceptCookies) { Surfaces = [.. _surfaces] };
 
     // The manifest on show still belongs to the address in the editor.
     private bool Current()

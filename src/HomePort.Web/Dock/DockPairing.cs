@@ -7,7 +7,11 @@ using HomePort.Web.Auth;
 namespace HomePort.Web.Dock;
 
 /// <summary>What the admin ticked on the pairing screen.</summary>
-internal sealed record DockRequest(IReadOnlyList<string> Capabilities, IReadOnlyList<string> Permissions, IReadOnlyList<string> Sandbox, bool WeakerIsolationAccepted);
+internal sealed record DockRequest(IReadOnlyList<string> Capabilities, IReadOnlyList<string> Permissions, IReadOnlyList<string> Sandbox, bool WeakerIsolationAccepted)
+{
+    /// <summary>The surfaces ticked (protocol §8.3); asked for only with the <c>surfaces</c> capability.</summary>
+    public IReadOnlyList<string> Surfaces { get; init; } = [];
+}
 
 /// <summary>A pairing on its way through the app's approval page (protocol §10.2), bound to the admin and their session.</summary>
 internal sealed record PendingDock(byte[] StateHash, int UserId, string SessionId, Uri Host, DockManifest Manifest, DockRequest Request, Tab Draft, DateTime Created);
@@ -60,7 +64,13 @@ internal sealed class DockPairing(TimeProvider time)
             ("state", state),
             ("capabilities", DockRules.Join(request.Capabilities)),
         ];
-        // Since 1.1: the browser features the frame would get, so the app's admin sees them too (§10.2).
+        // Since 1.1: the surfaces asked for (with the surfaces capability), and the browser features the frame would get,
+        // so the app's admin sees them too (§10.2).
+        if (request.Capabilities.Contains("surfaces"))
+        {
+            parameters = [.. parameters, ("surfaces", DockRules.Join(DockGrants.Known(request.Surfaces, DockGrants.Surfaces).Where(name => manifest.Surfaces.Any(s => s.Name == name))))];
+        }
+
         var permissions = DockGrants.Known(request.Permissions, DockGrants.Permissions).ToList();
         if (permissions.Count > 0)
         {

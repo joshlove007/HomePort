@@ -19,6 +19,9 @@ public sealed class DockApp
     /// <summary>Granted browser features for the iframe's <c>allow</c>, space-separated.</summary>
     public string Permissions { get; set; } = string.Empty;
 
+    /// <summary>Granted surfaces (<c>account.security admin.user</c>, protocol §8.3), space-separated; only with the <c>surfaces</c> capability.</summary>
+    public string Surfaces { get; set; } = string.Empty;
+
     /// <summary>Granted extra sandbox tokens (<c>allow-downloads allow-modals</c>), space-separated.</summary>
     public string Sandbox { get; set; } = string.Empty;
 
