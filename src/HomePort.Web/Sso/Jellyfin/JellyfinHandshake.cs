@@ -159,7 +159,7 @@ internal static class JellyfinHandshake
         return (sessionId, code);
     }
 
-    private static bool IsWebPage(PathString path) =>
+    internal static bool IsWebPage(PathString path) =>
         path.Value is { } value &&
         (value.Equals("/web", StringComparison.OrdinalIgnoreCase) ||
          value.Equals("/web/", StringComparison.OrdinalIgnoreCase) ||

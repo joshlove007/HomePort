@@ -191,14 +191,22 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
     [Fact]
     public async Task A_jellyfin_cookie_the_browser_already_has_is_kept_and_passed_on()
     {
-        // The parent-domain cookie a sign-in wrote (or any copy the gate didn't hand over): not the gate's to judge.
+        // The parent-domain cookie a sign-in wrote: not the gate's to judge.
         const string Existing = $"{Credentials}=%7B%22Servers%22%3A%5B%5D%7D";
 
+        using var call = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/Users/Me", Existing);
         using var page = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/web/", Existing, Navigation);
 
+        Assert.Equal(HttpStatusCode.OK, call.StatusCode);
+        Assert.Empty(SigninFixture.SetCookies(call));
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
-        Assert.Empty(SigninFixture.SetCookies(page));
         Assert.Equal(Existing, EchoHeader(await EchoAsync(page), "cookie"));
+        // On a page load only a host-only copy without a binding goes (one an older version's gate left, for a session
+        // nobody can check now); that deletion can't touch a parent-domain cookie.
+        var deleted = Assert.Single(SigninFixture.SetCookies(page));
+        Assert.True(IsDeletion(deleted), deleted);
+        Assert.StartsWith(Credentials + "=", deleted, StringComparison.Ordinal);
+        Assert.DoesNotContain("domain=", deleted, StringComparison.Ordinal);
     }
 
     [Fact]

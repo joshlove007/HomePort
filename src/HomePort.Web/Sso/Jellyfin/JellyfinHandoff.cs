@@ -98,13 +98,26 @@ internal static class JellyfinHandoff
     /// </summary>
     public static async Task CheckAsync(HttpContext http, GateRoute route)
     {
-        if (!route.JellyfinHost || GateHandshake.ReadCookie(http, GateHandshake.CookieName(http, BindingCookie)) is not { } raw)
+        if (!route.JellyfinHost)
         {
             return;
         }
 
-        var binding = Unprotect<Binding>(http, BindingPurpose, raw);
         var values = CredentialValues(http.Request.Headers.Cookie);
+        if (GateHandshake.ReadCookie(http, GateHandshake.CookieName(http, BindingCookie)) is not { } raw)
+        {
+            // A host-only copy without a binding can only be one an older version's gate set, for a session this one
+            // can't check. It goes when the page loads, before the plugin reads it; the host-only deletion leaves a
+            // parent-domain copy alone.
+            if (values.Count > 0 && HttpMethods.IsGet(http.Request.Method) && JellyfinHandshake.IsWebPage(http.Request.Path))
+            {
+                http.Items[DropItem] = string.Empty;
+            }
+
+            return;
+        }
+
+        var binding = Unprotect<Binding>(http, BindingPurpose, raw);
         var keep = binding is not null && route.JellyfinSsoEnabled &&
                    values.Count > 0 && values.All(value => Hash(value) == binding.Hash) &&
                    await ForwardAuthCaller.FromSessionIdAsync(http, binding.SessionId, DateTimeOffset.FromUnixTimeSeconds(binding.Expires), http.RequestAborted) is not null;
@@ -131,13 +144,17 @@ internal static class JellyfinHandoff
     /// </summary>
     public static void Apply(HttpContext http, GateRoute route)
     {
+        var hasBinding = http.Request.Cookies.ContainsKey(GateHandshake.CookieName(http, BindingCookie));
         var drop = route.JellyfinHost
             ? http.Items.ContainsKey(DropItem)
-            : CredentialValues(http.Request.Headers.Cookie).Count > 0 || http.Request.Cookies.ContainsKey(GateHandshake.CookieName(http, BindingCookie));
+            : CredentialValues(http.Request.Headers.Cookie).Count > 0 || hasBinding;
         if (drop)
         {
             http.Response.Cookies.Append(JellyfinSso.CredentialsCookie, string.Empty, Readable(http, DateTimeOffset.UnixEpoch));
-            http.Response.Cookies.Delete(GateHandshake.CookieName(http, BindingCookie), GateHandshake.Options(http));
+            if (hasBinding)
+            {
+                http.Response.Cookies.Delete(GateHandshake.CookieName(http, BindingCookie), GateHandshake.Options(http));
+            }
         }
     }
 
