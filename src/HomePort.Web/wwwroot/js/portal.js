@@ -423,7 +423,11 @@
     }
     // The first load of another site's page: it stays covered while the server is asked, but not for long. After a
     // timeout, a page the server hasn't called up gets the "Not loading?" bar, since it may be the browser's error page.
-    const doubtful = state => state === 'unknown' || (navigation?.timedOut && state !== 'up');
+    // Without a usable answer of its own, it goes by what the timeout's question found.
+    const doubtful = state => {
+      const known = state ?? navigation?.answer;
+      return known === 'unknown' || (navigation?.timedOut && known !== 'up');
+    };
     const stillAsking = () => navigations.get(pane) === navigation && pane.dataset.state !== 'failed';
     watches.set(pane, [
       setTimeout(() => {
