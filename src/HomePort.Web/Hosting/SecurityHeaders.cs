@@ -33,11 +33,15 @@ internal static class SecurityHeaders
 
     /// <summary>
     /// Builds the Content-Security-Policy. Scripts, styles and connections stay on HomePort's own origin (MudBlazor needs
-    /// inline styles). Images may come from anywhere because tabs show their apps' icons. Frames may too, unless
-    /// <paramref name="frameSources"/> lists the only origins the page may frame (the portal's <c>frameSources</c> setting).
+    /// inline styles), apart from the exact <paramref name="connectSources"/> a page reads from. Images may come from
+    /// anywhere because tabs show their apps' icons. Frames may too, unless <paramref name="frameSources"/> lists the only
+    /// origins the page may frame (the portal's <c>frameSources</c> setting).
     /// </summary>
-    internal static string BuildContentSecurityPolicy(IEnumerable<string> frameAncestors, IEnumerable<string>? frameSources = null, bool topLevelOnly = false)
+    internal static string BuildContentSecurityPolicy(IEnumerable<string> frameAncestors, IEnumerable<string>? frameSources = null, bool topLevelOnly = false,
+        IEnumerable<string>? connectSources = null)
     {
+        // Only a page that reads a docked app's status (protocol §8.4) gets that app's exact origin, never a wildcard.
+        var connect = string.Join(' ', ["'self'", .. ValidOrigins(connectSources ?? [])]);
         var ancestors = topLevelOnly ? "'none'" : string.Join(' ', ["'self'", .. frameAncestors.Select(NormalizeOrigin)]);
         var frames = frameSources is null
             ? "'self' http: https:"
@@ -47,7 +51,7 @@ internal static class SecurityHeaders
                "style-src 'self' 'unsafe-inline'; " +
                "img-src 'self' data: blob: http: https:; " +
                "font-src 'self' data:; " +
-               "connect-src 'self'; " +
+               $"connect-src {connect}; " +
                $"frame-src {frames}; " +
                "form-action 'self'; " +
                // Blazor needs <base href="/">; 'self' still stops injected markup from pointing it elsewhere.

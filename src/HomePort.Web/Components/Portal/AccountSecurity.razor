@@ -17,6 +17,7 @@
 @inject TimeProvider Time
 @inject IDataProtectionProvider DataProtection
 @inject NavigationManager Navigation
+@inject HomePortOptions Options
 
 <PageTitle>Security · HomePort</PageTitle>
 
@@ -106,6 +107,13 @@
                     @:Your account has no HomePort password. Ask an admin to set one if you need it.
                 }
             </p>
+            @if (_status is { } status && _self is not null)
+            {
+                @* The person's own status from a docked app (docs/dock/protocol.md §8.4), read by js/dock-status.js in the
+                   browser with their own sign-in there, and shown only if it's really theirs. *@
+                <div class="hp-dock-status-source" data-hp-dock-status-source data-url="@status.Url" data-tab="@status.TabName" data-signin="@status.SignInUrl" data-self="@_self"></div>
+                <script src="@Assets["js/dock-status.js"]" defer></script>
+            }
             @if (_offer == PasswordChangeOffer.Directory && _portalChange is not null)
             {
                 <p><a class="hp-account-link" href="@_portalChange" target="_blank" rel="noopener noreferrer">Change it in @_portalName</a></p>
@@ -223,6 +231,10 @@
 
     // A docked app's account.security surface, for people whose password is the directory's.
     private DockSurfaceView? _surface;
+
+    // Without that card: the app's status source and the person's objectGUID, to read and check their own status.
+    private DockStatusSource? _status;
+    private string? _self;
     private IReadOnlyList<AccountSignIn> _methods = [];
     private string? _resetUrl;
     private string _resetText = "Forgot password?";
@@ -283,6 +295,13 @@
                 {
                     // The app's frame may sign in through a popup (protocol §13.2), as on the portal page.
                     HttpContext.Response.Headers[SecurityHeaders.OpenerPolicyHeader] = SecurityHeaders.FramingPageOpenerPolicy;
+                }
+                else if (await DockSurfaces.SubjectAsync(Settings, _user.DirectoryObjectId, Aborted) is { } self &&
+                         await DockStatus.FindAsync(Db, Settings, CurrentUser.From(HttpContext).GroupId, Aborted) is { } status)
+                {
+                    // Without the app's card, its status for this person, when HomePort knows their objectGUID to check it against.
+                    (_status, _self) = (status, self);
+                    HttpContext.Response.Headers.ContentSecurityPolicy = SecurityHeaders.BuildContentSecurityPolicy(Options.FrameAncestors, connectSources: [status.Origin]);
                 }
             }
         }

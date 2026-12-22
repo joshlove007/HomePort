@@ -8,8 +8,11 @@
 @using HomePort.Web.Components.Admin.Oidc
 @using HomePort.Web.Users
 @using HomePort.Web.Users.Identity
+@using HomePort.Web.Dock
+@using HomePort.Web.Hosting
 @using Microsoft.EntityFrameworkCore
 @inject NavigationManager Navigation
+@inject HomePortOptions Options
 
 <PageTitle>Users · Admin · HomePort</PageTitle>
 @* In the body: a page's HeadContent would replace the layout's (only one shows). *@
@@ -33,6 +36,12 @@
             <MudChip T="int" Value="id" Text="@($"{name} · {count}")" />
         }
     </MudChipSet>
+    @if (_status is { } status)
+    {
+        @* A docked app's account status (docs/dock/protocol.md §8.4): js/dock-status.js reads it in the browser, with the
+           admin's own sign-in there, and draws it and its filters here and in the column. It never reaches the server. *@
+        <div class="hp-dock-status-source" data-hp-dock-status-source data-url="@status.Url" data-tab="@status.TabName" data-signin="@status.SignInUrl"></div>
+    }
 </div>
 
 <MudTable T="UserRow" Items="_rows" Filter="Matches" Hover="true" Outlined="true" Elevation="0" Breakpoint="Breakpoint.Sm"
@@ -42,6 +51,10 @@
         <MudTh>Group</MudTh>
         <MudTh>Signs in with</MudTh>
         <MudTh>Last active</MudTh>
+        @if (_status is { } status)
+        {
+            <MudTh>@status.TabName</MudTh>
+        }
         <MudTh><span class="hp-visually-hidden">Actions</span></MudTh>
     </HeaderContent>
     <RowTemplate>
@@ -120,6 +133,10 @@
                 <span class="mud-text-secondary">Never signed in</span>
             }
         </MudTd>
+        @if (_status is { } rowStatus)
+        {
+            <MudTd DataLabel="@rowStatus.TabName"><span class="hp-dock-status" data-hp-dock-status-id="@(StatusId(context.User) ?? string.Empty)"></span></MudTd>
+        }
         <MudTd Class="hp-access-actions">
             @* Clicks here are the buttons' own, not the row's. *@
             <div class="hp-access-actions-inner" @onclick:stopPropagation="true">
@@ -172,6 +189,16 @@
     private HashSet<int> _twoFactor = [];
     private bool _directoryReady;
 
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    // A docked app granted status, and whether HomePort's directory ids are objectGUIDs (Active Directory) it can ask about.
+    private DockStatusSource? _status;
+    private bool _objectGuids;
+
+    private string? StatusId(User user) =>
+        _objectGuids && user.DirectoryObjectId is { } id && id != Guid.Empty ? id.ToString("D") : null;
+
     // Only decides which buttons show; every change checks the caller's group again on the server.
     private bool CallerIsAdmin => Caller.GroupId == GroupLevels.Admin;
 
@@ -200,6 +227,18 @@
             var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section);
             return new Loaded(users, groups, lastSeen, links, names, twoFactor, callerIsAdmin ? ldap : null, ldap.Mode == LdapSettings.External);
         });
+
+        (_status, _objectGuids) = await ReadAsync(async db =>
+        {
+            var store = new SettingsStore(db, Time);
+            var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section);
+            return (await DockStatus.FindAsync(db, store, Caller.GroupId, CancellationToken.None), ldap.DirectoryType == "activeDirectory");
+        });
+        if (_status is not null && HttpContext is { Response.HasStarted: false } http)
+        {
+            // This page alone may connect to the app's exact origin, for its status reads (protocol §8.4).
+            http.Response.Headers.ContentSecurityPolicy = SecurityHeaders.BuildContentSecurityPolicy(Options.FrameAncestors, connectSources: [_status.Origin]);
+        }
 
         _groups = loaded.Groups;
         _twoFactor = loaded.TwoFactor;

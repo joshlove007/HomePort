@@ -97,7 +97,8 @@
             }
             <fieldset class="hp-frame-choices mt-2">
                 <legend>What it asks for</legend>
-                @foreach (var choice in DockGrants.Capabilities.Where(c => c.Token != "surfaces" && manifest.Capabilities.Contains(c.Token)))
+                @foreach (var choice in DockGrants.Capabilities.Where(c => c.Token != "surfaces" && manifest.Capabilities.Contains(c.Token) &&
+                                                                           (c.Token != "status" || DockStatus.Possible(manifest, Host))))
                 {
                     <MudCheckBox T="bool" Value="_capabilities.Contains(choice.Token)" ValueChanged="on => Toggle(_capabilities, choice.Token, on)" Dense="true" Color="Color.Primary">
                         <span class="hp-choice-name">@choice.Label</span>
@@ -125,6 +126,10 @@
                         <span class="hp-choice-name">@choice.Label</span>
                         <span class="hp-choice-hint">@choice.Words</span>
                     </MudCheckBox>
+                }
+                @if (manifest.Capabilities.Contains("status") && !DockStatus.Possible(manifest, Host))
+                {
+                    <p class="hp-choice-hint mb-0">Account status needs https for both @manifest.Name and HomePort, so it isn't offered here.</p>
                 }
                 @if (NotGrantable(manifest) is { Count: > 0 } ignored)
                 {
@@ -591,7 +596,8 @@
         ticked.UnionWith(DockGrants.Known(offered, choices).Where(token => offeredBefore?.Contains(token) != true && tickedByDefault(token)));
     }
 
-    private DockRequest Request => new([.. _capabilities.Where(token => token != "surfaces"), .. _surfaces.Count > 0 ? new[] { "surfaces" } : []],
+    private DockRequest Request => new([.. _capabilities.Where(token => token != "surfaces" && (token != "status" || (_manifest is not null && DockStatus.Possible(_manifest, Host)))),
+        .. _surfaces.Count > 0 ? new[] { "surfaces" } : []],
         [.. _permissions], [.. _sandbox], _acceptCookies) { Surfaces = [.. _surfaces] };
 
     // The manifest on show still belongs to the address in the editor.

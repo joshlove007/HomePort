@@ -1,0 +1,329 @@
+// A docked app's account status in HomePort (docs/dock/protocol.md §8.4): read here, in the browser, with the person's
+// own sign-in to the app, and drawn read-only with textContent. Nothing read here goes to HomePort's server.
+//
+// A source element ([data-hp-dock-status-source]: data-url, data-tab, data-signin) says where to read. With data-self
+// (the person's objectGUID) it asks for ids=self and shows the answer only when it's that person's. Otherwise it asks
+// for the objectGUIDs of the page's [data-hp-dock-status-id] elements, at most 100 a request, draws each one's facts
+// there, and offers filters on the rows. A 401 shows "Sign in to <app> to see status", and the page reads again when
+// it gets focus back. Plain JavaScript, no build step.
+(() => {
+  'use strict';
+
+  if (window.HomePortDockStatus) {
+    return;
+  }
+  window.HomePortDockStatus = true;
+
+  const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  const DAY = /^\d{4}-\d{2}-\d{2}$/;
+  const BATCH = 100;
+  const SOON_DAYS = 14;
+
+  // What the app said, by objectGUID, for this page only.
+  const facts = new Map();
+  const asked = new Set();
+  let signedOut = false;
+  // The person's own status is read once a page, and again only after signing in to the app.
+  let selfAsked = false;
+  let filter = 'all';
+
+  const sources = () => [...document.querySelectorAll('[data-hp-dock-status-source]')];
+  const cells = () => [...document.querySelectorAll('[data-hp-dock-status-id]')];
+
+  // --- Reading (§8.4) ----------------------------------------------------------------------------------------------
+  const time = value => (typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? new Date(value) : null);
+  const optional = (value, check) => value === undefined || check(value);
+  const bool = value => typeof value === 'boolean';
+
+  // One account's facts, or null when a field has the wrong type (only id is required).
+  const clean = item => {
+    if (!item || typeof item !== 'object' || !GUID.test(item.id) ||
+        !optional(item.locked, bool) || !optional(item.disabled, bool) || !optional(item.mustChangePassword, bool) ||
+        !optional(item.recoveryReady, bool) || !optional(item.mfaEnrolled, bool) || !optional(item.protected, bool) ||
+        !optional(item.lockedUntil, value => time(value) !== null) ||
+        !optional(item.passwordExpiresAt, value => value === 'never' || time(value) !== null) ||
+        !optional(item.lastSignIn, value => typeof value === 'string' && DAY.test(value))) {
+      return null;
+    }
+    return {
+      id: item.id,
+      locked: item.locked,
+      lockedUntil: item.lockedUntil === undefined ? null : time(item.lockedUntil),
+      disabled: item.disabled,
+      expires: item.passwordExpiresAt === undefined ? undefined : item.passwordExpiresAt === 'never' ? 'never' : time(item.passwordExpiresAt),
+      mustChange: item.mustChangePassword,
+      recoveryReady: item.recoveryReady,
+      mfa: item.mfaEnrolled,
+      lastSignIn: item.lastSignIn ?? null,
+      protected: item.protected,
+    };
+  };
+
+  // The answer's accounts, or 'signed-out' on a 401, or null on anything else.
+  const read = async (url, ids) => {
+    try {
+      const response = await fetch(`${url}?ids=${ids.map(encodeURIComponent).join(',')}`, { credentials: 'include', headers: { 'Dock-Request': '1' } });
+      if (response.status === 401) {
+        return 'signed-out';
+      }
+      const body = response.ok ? await response.json() : null;
+      return Array.isArray(body?.users) ? body.users.map(clean).filter(Boolean) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  // --- Drawing -------------------------------------------------------------------------------------------------------
+  const daysUntil = date => Math.ceil((date.getTime() - Date.now()) / 86400000);
+
+  // The facts worth a look, as [text, tone]; an account with none of them is "All set".
+  const notes = fact => {
+    const list = [];
+    if (fact.locked) {
+      list.push([fact.lockedUntil ? `Locked until ${fact.lockedUntil.toLocaleString()}` : 'Locked', 'warning']);
+    }
+    if (fact.disabled) {
+      list.push(['Disabled', 'danger']);
+    }
+    if (fact.mustChange) {
+      list.push(['Must change password', 'warning']);
+    } else if (fact.expires instanceof Date) {
+      const days = daysUntil(fact.expires);
+      if (days <= 0) {
+        list.push(['Password expired', 'danger']);
+      } else if (days <= SOON_DAYS) {
+        list.push([`Password expires in ${days} day${days === 1 ? '' : 's'}`, 'warning']);
+      }
+    }
+    if (fact.recoveryReady === false) {
+      list.push(['Recovery not set', 'warning']);
+    }
+    if (fact.mfa === false) {
+      list.push(['No MFA', 'warning']);
+    }
+    if (fact.protected) {
+      list.push(['Protected', 'info']);
+    }
+    return list;
+  };
+
+  const chip = (text, tone) => {
+    const span = document.createElement('span');
+    span.className = 'hp-dock-status-chip';
+    span.dataset.tone = tone;
+    span.textContent = text;
+    return span;
+  };
+
+  const drawCell = cell => {
+    const fact = facts.get(cell.dataset.hpDockStatusId);
+    cell.replaceChildren();
+    if (!fact) {
+      return;
+    }
+    const list = notes(fact);
+    cell.append(...(list.length ? list.map(([text, tone]) => chip(text, tone)) : [chip('All set', 'ok')]));
+    if (fact.lastSignIn) {
+      cell.title = `Last sign-in about ${fact.lastSignIn}`;
+    }
+  };
+
+  // The sentence for a person's own account page.
+  const ownStatus = (fact, tab) => {
+    const parts = [`From ${tab}:`];
+    if (fact.mustChange) {
+      parts.push('You must change your password.');
+    } else if (fact.expires instanceof Date) {
+      const days = daysUntil(fact.expires);
+      parts.push(days <= 0 ? 'Your password has expired.' : `Your password expires in ${days} day${days === 1 ? '' : 's'}.`);
+    } else if (fact.expires === 'never') {
+      parts.push('Your password doesn\'t expire.');
+    }
+    if (fact.recoveryReady !== undefined) {
+      parts.push(fact.recoveryReady ? 'Password recovery is set up.' : 'Password recovery isn\'t set up yet.');
+    }
+    if (fact.mfa !== undefined) {
+      parts.push(fact.mfa ? 'A second factor is on.' : 'No second factor yet.');
+    }
+    return parts.join(' ');
+  };
+
+  const note = (source, text, link) => {
+    const p = document.createElement('p');
+    p.className = 'hp-dock-status-note';
+    p.textContent = text;
+    if (link) {
+      const a = document.createElement('a');
+      a.href = link.href;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.textContent = link.text;
+      p.append(' ', a);
+    }
+    source.querySelector('.hp-dock-status-note')?.remove();
+    source.append(p);
+  };
+
+  const signInPrompt = source => {
+    const tab = source.dataset.tab || 'the app';
+    const p = document.createElement('p');
+    p.className = 'hp-dock-status-note';
+    const a = document.createElement('a');
+    a.href = source.dataset.signin;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.textContent = `Sign in to ${tab} to see status`;
+    p.append(a);
+    source.querySelector('.hp-dock-status-note')?.remove();
+    source.append(p);
+  };
+
+  // --- Filters on the rows (Users page) --------------------------------------------------------------------------------
+  const FILTERS = [
+    ['all', 'All'],
+    ['locked', 'Locked', fact => fact.locked],
+    ['expiring', 'Password expiring', fact => fact.mustChange || (fact.expires instanceof Date && daysUntil(fact.expires) <= SOON_DAYS)],
+    ['recovery', 'Recovery not set', fact => fact.recoveryReady === false],
+    ['mfa', 'No MFA', fact => fact.mfa === false],
+  ];
+
+  const applyFilter = () => {
+    const test = FILTERS.find(([name]) => name === filter)?.[2];
+    cells().forEach(cell => {
+      const row = cell.closest('tr');
+      if (row) {
+        const fact = facts.get(cell.dataset.hpDockStatusId);
+        row.hidden = Boolean(test) && !(fact && test(fact));
+      }
+    });
+  };
+
+  const drawFilters = source => {
+    if (source.querySelector('.hp-dock-status-filters')) {
+      return;
+    }
+    const group = document.createElement('div');
+    group.className = 'hp-dock-status-filters';
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', `Filter by ${source.dataset.tab || 'app'} status`);
+    FILTERS.forEach(([name, label]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'hp-dock-status-filter';
+      button.textContent = label;
+      button.setAttribute('aria-pressed', String(name === filter));
+      button.addEventListener('click', () => {
+        filter = name;
+        group.querySelectorAll('button').forEach(other => other.setAttribute('aria-pressed', String(other === button)));
+        applyFilter();
+      });
+      group.append(button);
+    });
+    source.prepend(group);
+  };
+
+  // --- Running ---------------------------------------------------------------------------------------------------
+  const refresh = async () => {
+    for (const source of sources()) {
+      const url = source.dataset.url;
+      if (!url) {
+        continue;
+      }
+      const self = source.dataset.self;
+      if (self) {
+        if (selfAsked) {
+          continue;
+        }
+        selfAsked = true;
+        const answer = await read(url, ['self']);
+        if (answer === 'signed-out') {
+          signedOut = true;
+          sources().forEach(signInPrompt);
+        } else if (Array.isArray(answer) && answer.length > 0) {
+          const own = answer[0];
+          note(source, own.id === self ? ownStatus(own, source.dataset.tab || 'the app') : `You're signed in to ${source.dataset.tab || 'the app'} as someone else, so its status isn't shown here.`);
+        }
+        continue;
+      }
+
+      drawFilters(source);
+      const wanted = [...new Set(cells().map(cell => cell.dataset.hpDockStatusId).filter(id => GUID.test(id || '') && !asked.has(id)))];
+      // Marked before asking, so a second refresh while this one waits doesn't ask again.
+      wanted.forEach(id => asked.add(id));
+      for (let start = 0; start < wanted.length; start += BATCH) {
+        const ids = wanted.slice(start, start + BATCH);
+        const answer = await read(url, ids);
+        if (answer === 'signed-out') {
+          signedOut = true;
+          wanted.slice(start).forEach(id => asked.delete(id));
+          // The page may have been redrawn while the request was out: the prompt goes on the source shown now.
+          sources().forEach(signInPrompt);
+          break;
+        }
+        if (answer) {
+          answer.forEach(fact => facts.set(fact.id, fact));
+          sources().forEach(live => live.querySelector('.hp-dock-status-note')?.remove());
+        }
+      }
+      cells().forEach(drawCell);
+      applyFilter();
+    }
+  };
+
+  // After a sign-in in another tab, coming back reads again.
+  const again = () => {
+    if (signedOut && document.visibilityState === 'visible') {
+      signedOut = false;
+      selfAsked = false;
+      asked.clear();
+      refresh();
+    }
+  };
+  window.addEventListener('focus', again);
+  document.addEventListener('visibilitychange', again);
+
+  // The user list redraws its rows (search, edits): new ones are read, and every row keeps its facts and the filter.
+  let pending = 0;
+  const ours = node => node instanceof Element && node.closest('[data-hp-dock-status-id], [data-hp-dock-status-source]') !== null;
+  new MutationObserver(records => {
+    // What this script draws itself doesn't count.
+    if (records.every(record => ours(record.target))) {
+      return;
+    }
+    clearTimeout(pending);
+    pending = setTimeout(() => {
+      if (sources().length > 0) {
+        // A redrawn page gets its prompt back while the person still isn't signed in to the app.
+        cells().filter(cell => cell.childElementCount === 0).forEach(drawCell);
+        applyFilter();
+        // Signed out, nothing is asked again until the person comes back from signing in (again()).
+        if (signedOut) {
+          sources().filter(source => !source.querySelector('.hp-dock-status-note')).forEach(signInPrompt);
+        } else {
+          refresh();
+        }
+      }
+    }, 150);
+  }).observe(document.body, { childList: true, subtree: true });
+
+  // An admin page reached without a full load keeps the first page's Content-Security-Policy, which doesn't let it
+  // connect to the app; loading the page once more gets this page's own.
+  document.addEventListener('securitypolicyviolation', event => {
+    const source = sources()[0];
+    const key = `hp-dock-status-reload:${location.pathname}`;
+    let origin = null;
+    try {
+      origin = source ? new URL(source.dataset.url).origin : null;
+    } catch {
+      origin = null;
+    }
+    // Once a minute at most, so a page whose own policy still refuses never reloads in a loop.
+    const last = Number(sessionStorage.getItem(key) || 0);
+    if (origin && event.violatedDirective.startsWith('connect-src') && (event.blockedURI || '').startsWith(origin) && Date.now() - last > 60000) {
+      sessionStorage.setItem(key, String(Date.now()));
+      location.reload();
+    }
+  });
+
+  refresh();
+})();
