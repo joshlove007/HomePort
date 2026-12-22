@@ -148,12 +148,12 @@
   const hashName = () => hashTarget().name;
 
   // A #<name> this page has no pane for (a new-window tab, one that needs signing in, or no tabs shown here at all):
-  // /tab/<name> knows what to do with it, and ?at= keeps a docked app's page. Only on the portal start page, so other
-  // pages keep ordinary #anchors.
+  // /tab/<name> knows what to do with it, and ?at= keeps a docked app's page (with hash=1: split from a hash here, so
+  // a tab named like the whole hash still wins). Only on the portal start page, so other pages keep ordinary #anchors.
   const onPortalPage = location.pathname === '/' || location.pathname.startsWith('/tab/');
   const openOnServer = (name, path) => {
     if (onPortalPage) {
-      location.assign('/tab/' + encodeURIComponent(name) + (path ? '?at=' + encodeURIComponent(path) : ''));
+      location.assign('/tab/' + encodeURIComponent(name) + (path ? '?at=' + encodeURIComponent(path) + '&hash=1' : ''));
     }
   };
 
@@ -314,7 +314,8 @@
     const navigation = navigations.get(pane);
     const frame = frameOf(pane);
     navigation.timedOut = true;
-    const current = () => navigations.get(pane) === navigation && pane.dataset.state !== 'failed';
+    // A docked app's hello since then answers the question better than the server can.
+    const current = () => navigations.get(pane) === navigation && pane.dataset.state !== 'failed' && !navigation.hello;
     const showSoFar = () => {
       if (current() && !navigation.loadSeen && pane.dataset.state !== 'loaded') {
         showUnknown(pane, frame);
@@ -402,6 +403,19 @@
     }
   };
 
+  // A docked app stays covered until it says which page it's on, for 1.5 seconds at most from its hello or its frame's
+  // load, whichever came first, so neither the wrong theme nor its own menu flashes (protocol §7.6). Its hello proves
+  // it loaded, so the usual loading timers stop.
+  const revealDocked = (pane, navigation) => {
+    navigation.coverSince ??= Date.now();
+    stopWatch(pane);
+    watches.set(pane, [setTimeout(() => {
+      if (navigations.get(pane) === navigation && pane.dataset.state !== 'failed') {
+        pane.dataset.state = 'loaded';
+      }
+    }, Math.max(0, askGrace - (Date.now() - navigation.coverSince)))]);
+  };
+
   const loaded = (pane, frame) => {
     const src = frame.getAttribute('src');
     if (!src || src === 'about:blank') {
@@ -449,18 +463,13 @@
       }
       return;
     }
-    // A docked app needs no question to the server: its hello proves it loaded. It stays covered until it says which
-    // page it's on, for 1.5 seconds at most, so neither the wrong theme nor its own menu flashes (protocol §7.6).
+    // A docked app needs no question to the server: its hello proves it loaded.
     if (pane.dataset.dockOrigin && pane.dataset.state !== 'loaded') {
-      if (window.HomePortDock?.state(pane).location) {
+      if (window.HomePortDock?.state(pane).location || !navigation) {
         pane.dataset.state = 'loaded';
         return;
       }
-      watches.set(pane, [setTimeout(() => {
-        if (navigations.get(pane) === navigation && pane.dataset.state !== 'failed') {
-          pane.dataset.state = 'loaded';
-        }
-      }, askGrace)]);
+      revealDocked(pane, navigation);
       return;
     }
     // Later loads are the app's own navigation; a page from this site has already been looked into. A slow app the
@@ -760,8 +769,20 @@
         });
       }
     } else if (kind === 'ready') {
-      if (pane.dataset.hint === 'dock') {
-        delete pane.dataset.hint;
+      // Its hello proves it works: neither "Not loading?" nor the no-hello bar applies.
+      clearHint(pane);
+      // Said hello before its frame's load (a slow image, say): no need to wait for that load.
+      const navigation = navigations.get(pane);
+      if (navigation) {
+        navigation.hello = true;
+      }
+      // The server may have called it down (it can't always reach what the browser can): the hello says otherwise.
+      if (navigation && pane.dataset.state === 'failed' && pane.dataset.reason === 'down') {
+        delete pane.dataset.reason;
+        pane.dataset.state = 'loading';
+      }
+      if (navigation && (pane.dataset.state === 'pending' || pane.dataset.state === 'loading')) {
+        revealDocked(pane, navigation);
       }
     } else if (kind === 'nohello' && pane.dataset.state === 'loaded' && !pane.dataset.hint) {
       pane.dataset.hint = 'dock';
@@ -830,6 +851,22 @@
     history.replaceState(history.state, '', tabHash(current));
     setTitle(current);
   }
+  // A docked app that said hello before this script ran: uncovered as above.
+  panes.forEach(pane => {
+    const navigation = navigations.get(pane);
+    if (!navigation || !window.HomePortDock?.state(pane).welcomed) {
+      return;
+    }
+    navigation.hello = true;
+    if (pane.dataset.state === 'pending' || pane.dataset.state === 'loading') {
+      if (dockPage(pane)) {
+        stopWatch(pane);
+        pane.dataset.state = 'loaded';
+      } else {
+        revealDocked(pane, navigation);
+      }
+    }
+  });
   panes.forEach(pane => {
     if (pane.dataset.preload === 'true') {
       load(pane);

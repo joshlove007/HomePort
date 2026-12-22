@@ -64,7 +64,7 @@ else
                         var start = dock is not null && isSelected ? dock.Start(tab.Url!, At) : tab.Url;
                         <iframe class="hp-frame" title="@tab.Name" data-src="@start" src="@(loadNow ? start : null)" name="@(dock is null ? null : "dock-v1")"
                                 data-loaded="@(loadNow ? "true" : null)" sandbox="@frame.Sandbox" allow="@frame.AllowAttribute" referrerpolicy="@frame.ReferrerPolicy"></iframe>
-                        <FramePaneStatus Tab="tab" CanEdit="canEdit" />
+                        <FramePaneStatus Tab="tab" Url="@start" CanEdit="canEdit" />
                         break;
                     case TabKind.Homepage:
                         <HomepageView />
@@ -97,6 +97,12 @@ else
     /// <summary>A docked app's page to open (<c>/tab/SHIP?at=/people</c>), checked against the app's origin (protocol §9).</summary>
     [SupplyParameterFromQuery(Name = "at")]
     public string? At { get; set; }
+
+    /// <summary>"1" when portal.js split a #AC/DC hash into the name and At: then a tab with the whole name wins.</summary>
+    [SupplyParameterFromQuery(Name = "hash")]
+    public string? Hash { get; set; }
+
+    private bool FromHash => Hash == "1";
 
     private PortalMenu _menu = default!;
     private MenuTab? _selected;
@@ -143,8 +149,8 @@ else
     {
         var tab = _menu.Find(name);
         // portal.js splits #AC/DC into the tab "AC" and the page "/DC" when it can't see the tabs (a guest's start page):
-        // the whole name wins when that's a tab.
-        if (tab is null && !string.IsNullOrEmpty(At) && _menu.Find(name + Uri.UnescapeDataString(At)) is { } whole)
+        // the whole name wins when that's a tab, and is the only match for a plain ?at= link.
+        if ((tab is null || FromHash) && !string.IsNullOrEmpty(At) && _menu.Find(name + Uri.UnescapeDataString(At)) is { } whole)
         {
             tab = whole;
             At = null;
@@ -173,7 +179,7 @@ else
     }
 
     // Kept through sign-in; checked against the app's origin only once the tab is known.
-    private string AtQuery => string.IsNullOrEmpty(At) || At.Length > Dock.DockRules.PathLimit ? string.Empty : "?at=" + Uri.EscapeDataString(At);
+    private string AtQuery => string.IsNullOrEmpty(At) || At.Length > Dock.DockRules.PathLimit ? string.Empty : "?at=" + Uri.EscapeDataString(At) + (FromHash ? "&hash=1" : null);
 
     // Timeouts only apply to iframes; under a second is ignored rather than reloading constantly.
     private static string? TimeoutMode(MenuTab tab) =>

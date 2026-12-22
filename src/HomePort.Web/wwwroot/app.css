@@ -398,6 +398,16 @@ h1:focus {
   .hp-dock-inline-too:not(.hp-dock-shown) {
     display: block;
   }
+
+  /* Like the account menu, the Sections menu hangs from the header's right edge, so it stays on screen. */
+  .hp-dock-more {
+    position: static;
+  }
+
+  .hp-dock-menu {
+    left: auto;
+    right: 8px;
+  }
 }
 
 /* A docked app's badge on its tab's links: a dot, or a count, in the status colours; its words are the tooltip and,

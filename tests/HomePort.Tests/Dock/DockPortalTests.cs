@@ -128,6 +128,49 @@ public sealed partial class DockPortalTests : IClassFixture<HomePortFactory>
         Assert.Contains("data-hp-initial=\"AC/DC Live\"", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_split_hash_prefers_the_tab_with_the_whole_name_but_an_at_link_doesnt()
+    {
+        var prefix = "Band" + Guid.NewGuid().ToString("N")[..6];
+        await _factory.UpdateAsync(async db =>
+        {
+            foreach (var name in new[] { prefix, prefix + "/DC" })
+            {
+                db.Tabs.Add(new Tab { Name = name, Url = "https://acdc.example.test/", Image = "dashboard-icons::ship", Enabled = true, GroupId = GroupLevels.User, Type = TabType.Iframe });
+            }
+
+            await db.SaveChangesAsync(Ct);
+        });
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("dock-band-" + Guid.NewGuid().ToString("N")[..6], GroupLevels.User));
+
+        var fromHash = await client.GetStringAsync(new Uri($"/tab/{prefix}?at=%2FDC&hash=1", UriKind.Relative), Ct);
+        var atLink = await client.GetStringAsync(new Uri($"/tab/{prefix}?at=%2FDC", UriKind.Relative), Ct);
+
+        Assert.Contains($"data-hp-initial=\"{prefix}/DC\"", fromHash, StringComparison.Ordinal);
+        Assert.Contains($"data-hp-initial=\"{prefix}\"", atLink, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_split_hash_keeps_its_flag_through_sign_in()
+    {
+        using var client = _factory.CreateClient(new() { AllowAutoRedirect = false });
+
+        using var response = await client.GetAsync(new Uri("/tab/Members?at=%2FDC&hash=1", UriKind.Relative), Ct);
+
+        Assert.Contains(Uri.EscapeDataString("/tab/Members?at=%2FDC&hash=1"), response.Headers.Location!.OriginalString, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_new_window_links_open_the_deep_linked_page()
+    {
+        var name = await DockedTabAsync("https://ship.example.test/");
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("dock-open-" + Guid.NewGuid().ToString("N")[..6], GroupLevels.User));
+
+        var html = await client.GetStringAsync(new Uri($"/tab/{Uri.EscapeDataString(name)}?at=%2Fpeople", UriKind.Relative), Ct);
+
+        Assert.Contains("href=\"https://ship.example.test/people\" target=\"_blank\"", html, StringComparison.Ordinal);
+    }
+
     [GeneratedRegex("<section class=\"hp-pane\"[^>]*>[\\s\\S]*?<iframe[^>]*>", RegexOptions.None)]
     private static partial Regex Pane();
 }
