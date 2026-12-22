@@ -171,13 +171,15 @@ internal static class GroupMappingRows
     }
 
     /// <summary>
-    /// Who goes where, built the way sign-in builds its table (GroupMapper.Map): keys trimmed, compared without case, the
-    /// first one winning. Keys that lose to an earlier twin come back as <c>Ignored</c>; blank keys are left out.
+    /// Who goes where, built the way sign-in builds its table: keys trimmed, blank ones left out. With
+    /// <paramref name="firstKeyWins"/> (single sign-on, <c>GroupMapper.Map</c>) keys are compared without case and the
+    /// first one wins; keys that lose to an earlier twin come back as <c>Ignored</c>. The directory mapping checks every
+    /// key (<c>DirectoryGroupMapper.Decide</c>), so there every key is listed and none is ignored.
     /// </summary>
-    public static (List<(int GroupId, List<string> Sources)> Destinations, List<string> Ignored) Destinations(IReadOnlyDictionary<string, int> mappings)
+    public static (List<(int GroupId, List<string> Sources)> Destinations, List<string> Ignored) Destinations(IReadOnlyDictionary<string, int> mappings, bool firstKeyWins = true)
     {
-        var table = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var order = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var used = new List<(string Source, int GroupId)>();
         var ignored = new List<string>();
         foreach (var (key, id) in mappings)
         {
@@ -188,9 +190,9 @@ internal static class GroupMappingRows
                 continue;
             }
 
-            if (table.TryAdd(source, id))
+            if (seen.Add(source) || !firstKeyWins)
             {
-                order.Add(source);
+                used.Add((source, id));
             }
             else
             {
@@ -198,7 +200,7 @@ internal static class GroupMappingRows
             }
         }
 
-        var destinations = order.GroupBy(source => table[source]).Select(g => (g.Key, g.ToList())).ToList();
+        var destinations = used.GroupBy(u => u.GroupId).Select(g => (g.Key, g.Select(u => u.Source).ToList())).ToList();
         return (destinations, ignored);
     }
 }

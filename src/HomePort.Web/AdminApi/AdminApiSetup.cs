@@ -1,6 +1,7 @@
 using HomePort.Web.ApiTokens;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.Features;
 
 namespace HomePort.Web.AdminApi;
 
@@ -153,9 +154,9 @@ internal static class AdminApiEndpoints
         // Anything else under the group is a problem-details 404, never a page. "{**path}", since the default pattern
         // leaves out paths whose last segment looks like a file name (x.json). Routing also lands here when a route
         // takes JSON and the body isn't marked as JSON (without this fallback it would answer an empty 415), so such a
-        // body is a 415 here: no admin API route takes anything else.
+        // body (with a length or chunked) is a 415 here: no admin API route takes anything else.
         api.MapFallback("{**path}", (HttpRequest request) =>
-                (request.ContentLength > 0 || !string.IsNullOrEmpty(request.ContentType)) && !request.HasJsonContentType()
+                (request.HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true || !string.IsNullOrEmpty(request.ContentType)) && !request.HasJsonContentType()
                     ? AdminApiSetup.Unreadable(StatusCodes.Status415UnsupportedMediaType)
                     : AdminProblem.Result(StatusCodes.Status404NotFound, "not-found",
                         "There's no such admin API route. The routes are listed in /openapi/v1.json (needs the read scope)."))
