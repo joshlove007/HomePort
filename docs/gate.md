@@ -122,10 +122,14 @@ an API has no dialog). Both follow the "An app or a path of one was made public"
 
 - **An app was made public: tv.example.com** (audited as `gate.app.public`): a new app that is public, or an app that
   becomes so: No sign-in, or Sign-in on some paths without `/`.
-- **A path on tv.example.com was made public: /api** (audited as `gate.app.public-paths`): a [path rule](#path-rules)
-  added or changed to **Public** on an app that isn't public itself. Several paths opened in one save are one alert
-  ("Paths on tv.example.com were made public: /api, /media"). A path that was already public, a rule on an app that
-  already was, and rules on a `lan-only` app (they never reach past the LAN) don't alert.
+- **A path on tv.example.com was made public: /api** (audited as `gate.app.public-paths`): a save that leaves a path
+  reachable without signing in that wasn't before, while the app as a whole doesn't become public: a
+  [path rule](#path-rules) added or changed to **Public**, or a sign-in rule or **Sign-in on some paths** entry
+  dropped. HomePort asks the gate's own rules about each path a rule or the paths mode names, before and after the
+  save, so a new spelling counts (rules match case), while a rule under a path that was already public, a rule on an
+  app that already was public everywhere, and rules on a `lan-only` app (they never reach past the LAN) don't alert.
+  Several paths opened in one save are one alert ("Paths on tv.example.com were made public: /api, /media"), naming
+  up to three; a path that looks like it holds a secret (a webhook token) is counted but never named.
 
 ### Path rules
 

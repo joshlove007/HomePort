@@ -1,6 +1,7 @@
 using System.Globalization;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Admin.Audit;
 using HomePort.Web.Auth;
 using HomePort.Web.Hosting;
 using Microsoft.EntityFrameworkCore;
@@ -245,33 +246,27 @@ internal static class GateAdmin
 
     /// <summary>
     /// What saving the tracked <paramref name="app"/> opens to anyone that wasn't open before, or null: the whole app
-    /// when it becomes public (<see cref="IsPublic"/>), or else the paths whose rule became <c>public</c> (added, or changed
-    /// to it). A LAN-only app opens nothing: its rules never reach past the LAN. Call it before the save, while the
-    /// database still holds the app as it was; then add the opening's action and detail after it, once per save.
+    /// when it becomes public (<see cref="IsPublic"/>), or else the paths the gate now lets anyone reach and didn't before
+    /// (a rule added or changed to <c>public</c>, a sign-in rule or path dropped), asked of the gate's own rules
+    /// (<see cref="GatePathRules.Access"/>) for each path a rule or the paths mode names, then and now. So a rule under a
+    /// path that was already public, or on a LAN-only app, opens nothing. Call it before the save, while the database
+    /// still holds the app as it was; then add the opening's action and detail after it, once per save.
     /// </summary>
     internal static async Task<GateOpening?> OpeningAsync(HomePortDb db, GatedApp app)
     {
         var before = db.Entry(app).State == EntityState.Added ? null : await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == app.Id);
-        if (before is not null && IsPublic(before.Mode, before.PathPrefixes))
-        {
-            return null;
-        }
-
-        if (IsPublic(app.Mode, app.PathPrefixes))
+        if (IsPublic(app.Mode, app.PathPrefixes) && (before is null || !IsPublic(before.Mode, before.PathPrefixes)))
         {
             return new GateOpening([]);
         }
 
-        if (app.Mode == GateMode.LanOnly)
-        {
-            return null;
-        }
-
-        var openBefore = before is null || before.Mode == GateMode.LanOnly ? [] : PublicPaths(before);
-        List<string> opened = [.. PublicPaths(app).Where(path => !openBefore.Contains(path, StringComparer.OrdinalIgnoreCase))];
+        var now = GateConfig.ToRoute(app, [], null, [], 0);
+        var then = before is null ? null : GateConfig.ToRoute(before, [], null, [], 0);
+        IEnumerable<string> named = [.. app.PathRules.Select(rule => rule.Prefix), .. before?.PathRules.Select(rule => rule.Prefix) ?? [], .. before?.PathPrefixes ?? []];
+        List<string> opened = [.. named.Where(path => path.StartsWith('/')).Distinct(StringComparer.Ordinal).Where(path => IsOpen(now, path) && !IsOpen(then, path))];
         return opened.Count > 0 ? new GateOpening(opened) : null;
 
-        static List<string> PublicPaths(GatedApp app) => [.. app.PathRules.Where(rule => rule.Access == GatePathAccess.Public).Select(rule => rule.Prefix)];
+        static bool IsOpen(GateRoute? route, string path) => route is not null && GatePathRules.Access(route, new PathString(path)).IsPublic;
     }
 
     /// <summary>The <see cref="PublicAction"/> entry's detail: the app by id and address (the alert reads the address).</summary>
@@ -279,12 +274,18 @@ internal static class GateAdmin
         AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix) + ": anyone who finds it can reach it without signing in to HomePort";
 
     /// <summary>
-    /// The <see cref="PublicPathsAction"/> entry's detail: the app by id and address, how many paths and which (the alert
-    /// reads all three).
+    /// The <see cref="PublicPathsAction"/> entry's detail: the app by id and address, how many paths, and up to three of
+    /// them, so a long list can't be cut short in the log. A path that looks like it holds a secret (a webhook token) is
+    /// only counted, never written.
     /// </summary>
-    internal static string PublicPathsDetail(GatedApp app, IReadOnlyList<string> paths) =>
-        AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix) +
-        string.Create(CultureInfo.InvariantCulture, $": {paths.Count} {(paths.Count == 1 ? "path" : "paths")} made public, open without signing in to HomePort: {string.Join(", ", paths)}");
+    internal static string PublicPathsDetail(GatedApp app, IReadOnlyList<string> paths)
+    {
+        List<string> shown = [.. paths.Where(path => !AuditRedaction.LooksSecret(path)).Take(3)];
+        var rest = paths.Count - shown.Count;
+        var list = shown.Count == 0 ? string.Empty : ": " + string.Join(", ", shown) + (rest > 0 ? $" and {rest} more" : string.Empty);
+        return AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix) +
+               string.Create(CultureInfo.InvariantCulture, $": {paths.Count} {(paths.Count == 1 ? "path" : "paths")} made public, open without signing in to HomePort{list}");
+    }
 
     /// <summary>
     /// Checks <paramref name="form"/> and puts it on a tracked app (new or existing) without saving. Returns the app and
@@ -650,7 +651,7 @@ internal static class GateAdmin
     /// still do: <paramref name="whose"/> names the list ("The gate's", "sonarr.example.com's"). They keep working until
     /// someone removes them. Null when nothing is wrong.
     /// </summary>
-    public static string? LanWarning(string whose, IEnumerable<string> lan) =>
+    public static string? LanWarning(string whose, IEnumerable<string?>? lan) =>
         GateRules.TooWideEntries(lan) is { Count: > 0 } wide
             ? $"{whose} LAN networks include {string.Join(", ", wide)}, which cover far more than a home network: anyone there gets in as if they were at home. LAN lists are for your own networks; remove {(wide.Count == 1 ? "it" : "them")}."
             : null;

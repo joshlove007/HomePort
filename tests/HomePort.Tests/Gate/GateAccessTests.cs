@@ -497,18 +497,40 @@ public sealed class GateImportTests
         Assert.Null(await Save(vault));
         vault.Mode = GateMode.Lan;
         Assert.Null(await Save(vault));
+        // Matching is case-sensitive, so a new spelling opens a new path; a rule under a public one opens nothing new.
+        vault = await EditAsync("vault.example.com");
+        vault.PathRules[1].Prefix = "/Share";
+        vault.PathRules.Add(Rule("/api/v2", GatePathAccess.Public));
+        Assert.Null(await Save(vault));
+        // A path that looks like it holds a secret is counted, never written.
+        vault.PathRules.Add(Rule("/hooks/token=abc123", GatePathAccess.Public));
+        Assert.Null(await Save(vault));
         // An app that is public says so once, not path by path; and its paths were already open.
         Assert.Null(await Save(new GateAppForm { Host = "jelly.example.com", BackendUrl = "http://192.168.1.10:8096", Mode = GateMode.Open, PathRules = [Rule("/api", GatePathAccess.Public)] }));
         var jelly = await EditAsync("jelly.example.com");
         jelly.PathRules.Add(Rule("/web", GatePathAccess.Public));
         Assert.Null(await Save(jelly));
+        // Still public, but a path that needed sign-in no longer does.
+        Assert.Null(await Save(new GateAppForm { Host = "wiki.example.com", BackendUrl = "http://192.168.1.10:3000", Mode = GateMode.Paths, PathPrefixes = "/admin, /edit" }));
+        var wiki = await EditAsync("wiki.example.com");
+        wiki.PathPrefixes = "/edit";
+        Assert.Null(await Save(wiki));
 
         var made = await QueryAsync(factory, db => db.AuditLog.AsNoTracking().Where(a => a.Action.StartsWith(GateAdmin.PublicAction)).OrderBy(a => a.Id)
             .Select(a => new { a.Action, a.Detail }).ToListAsync(Cancel));
-        Assert.Equal([GateAdmin.PublicPathsAction, GateAdmin.PublicPathsAction, GateAdmin.PublicPathsAction, GateAdmin.PublicAction], made.Select(a => a.Action));
-        Assert.Equal($"Gated app {vault.Id} 'vault.example.com': 2 paths made public, open without signing in to HomePort: /api, /share", made[0].Detail);
-        Assert.EndsWith("1 path made public, open without signing in to HomePort: /admin", made[1].Detail, StringComparison.Ordinal);
-        Assert.EndsWith("4 paths made public, open without signing in to HomePort: /api, /share, /admin, /lan", made[2].Detail, StringComparison.Ordinal);
+        Assert.Equal(
+            [
+                GateAdmin.PublicPathsAction, GateAdmin.PublicPathsAction, GateAdmin.PublicPathsAction, GateAdmin.PublicPathsAction, GateAdmin.PublicPathsAction,
+                GateAdmin.PublicAction, GateAdmin.PublicAction, GateAdmin.PublicPathsAction,
+            ],
+            made.Select(a => a.Action));
+        const string Open = "made public, open without signing in to HomePort";
+        Assert.Equal($"Gated app {vault.Id} 'vault.example.com': 2 paths {Open}: /api, /share", made[0].Detail);
+        Assert.EndsWith($"1 path {Open}: /admin", made[1].Detail, StringComparison.Ordinal);
+        Assert.EndsWith($"4 paths {Open}: /api, /share, /admin and 1 more", made[2].Detail, StringComparison.Ordinal);
+        Assert.EndsWith($"1 path {Open}: /Share", made[3].Detail, StringComparison.Ordinal);
+        Assert.EndsWith($"'vault.example.com': 1 path {Open}", made[4].Detail, StringComparison.Ordinal);
+        Assert.EndsWith($"'wiki.example.com': 1 path {Open}: /admin", made[7].Detail, StringComparison.Ordinal);
     }
 
     [Fact]

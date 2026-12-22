@@ -211,14 +211,15 @@ internal static class GateRules
     /// already in <paramref name="saved"/> passes: a list saved before this rule keeps working, and other changes can still
     /// be saved next to it; the gate page warns about it instead (<see cref="TooWideEntries"/>).
     /// </summary>
-    public static string? TooWideError(IEnumerable<string> entries, IEnumerable<string> saved)
+    public static string? TooWideError(IEnumerable<string> entries, IEnumerable<string?>? saved)
     {
-        var kept = saved.Select(entry => entry.Trim()).ToHashSet(StringComparer.Ordinal);
+        var kept = (saved ?? []).OfType<string>().Select(entry => entry.Trim()).ToHashSet(StringComparer.Ordinal);
         return entries.Where(entry => !kept.Contains(entry.Trim())).Select(TooWide).FirstOrDefault(problem => problem is not null);
     }
 
     /// <summary>The saved entries of a LAN list that cover too much (<see cref="TooWide"/>), for the gate page's warning.</summary>
-    public static List<string> TooWideEntries(IEnumerable<string> entries) => [.. entries.Where(entry => TooWide(entry) is not null).Select(entry => entry.Trim())];
+    public static List<string> TooWideEntries(IEnumerable<string?>? entries) =>
+        [.. (entries ?? []).OfType<string>().Where(entry => TooWide(entry) is not null).Select(entry => entry.Trim())];
 
     // A network inside ::ffff:0:0/96 (its base address can only be mapped when the prefix covers those 96 bits).
     private static IPNetwork Plain(IPNetwork network) =>

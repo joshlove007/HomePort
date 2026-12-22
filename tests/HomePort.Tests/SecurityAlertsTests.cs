@@ -340,7 +340,9 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 3 'tv.example.com': 1 path {Open}/api", admin);
         await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 3 'tv.example.com': 2 paths {Open}/api/v2, /share; asked for by token 'x'", admin);
-        await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 3 'tv.example.com': 5 paths {Open}/a, /b, /c, /d, /e", admin);
+        await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 3 'tv.example.com': 5 paths {Open}/a, /b, /c and 2 more", admin);
+        // Only counted: none of its paths could be written.
+        await AuditAsync(GateAdmin.PublicPathsAction, "Gated app 6 'hooks.example.com': 1 path made public, open without signing in to HomePort", admin);
         // A path that doesn't read as a plain one isn't repeated.
         await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 4 'nas.example.com': 2 paths {Open}/<b>hp_secret</b>, /x", admin);
 
@@ -349,11 +351,11 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal(
             [
                 "A path on tv.example.com was made public: /api", "Paths on tv.example.com were made public: /api/v2, /share",
-                "Paths on tv.example.com were made public: /a, /b, /c and 2 more", "Paths on nas.example.com were made public",
+                "Paths on tv.example.com were made public: /a, /b, /c and 2 more", "A path on hooks.example.com was made public", "Paths on nas.example.com were made public",
             ],
             alerts.Select(a => a.Title));
-        Assert.StartsWith("alerts-paths-admin made /api on tv.example.com public with a path rule", alerts[0].Text, StringComparison.Ordinal);
-        Assert.StartsWith("alerts-paths-admin made 2 paths on nas.example.com public", alerts[3].Text, StringComparison.Ordinal);
+        Assert.StartsWith("alerts-paths-admin made /api on tv.example.com public: HomePort no longer asks people to sign in before they reach it.", alerts[0].Text, StringComparison.Ordinal);
+        Assert.StartsWith("alerts-paths-admin made 2 paths on nas.example.com public", alerts[4].Text, StringComparison.Ordinal);
         Assert.DoesNotContain("hp_secret", string.Concat(alerts.Select(a => a.Title + a.Text)), StringComparison.Ordinal);
 
         await UseSettingsAsync(s => (s.NewAdmin, s.AppPublic) = (false, false));

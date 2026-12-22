@@ -200,7 +200,7 @@ internal static class GateImport
             }
             else
             {
-                if (!gate.LanNetworks.SequenceEqual(lan, StringComparer.Ordinal))
+                if (!(gate.LanNetworks ?? []).SequenceEqual(lan, StringComparer.Ordinal))
                 {
                     gate.LanNetworks = lan;
                     await settings.SaveAsync(GateSettings.Section, gate);
