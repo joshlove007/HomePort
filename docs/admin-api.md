@@ -101,7 +101,11 @@ Tabs and gated apps have an **owner**: `homeport` (people in HomePort, the defau
 
 - it may only change, delete, reorder or plan changes to items of that owner (tabs, categories, gated apps). Anything
   else, HomePort's own items included, is `403` `owner.not-yours`;
-- what it creates belongs to that owner;
+- what it creates belongs to that owner; `owner` itself is never something a request sets;
+- it may set `ownerRef`, its own id for an item (a Rigging app id), on what it creates and on its own items: tabs,
+  categories and gated apps (`PATCH /gate/apps/{id}`, and per app in an import). At most 100 printable characters,
+  trimmed; `""` or `null` clears it. Any other caller sending `ownerRef` (a token without an owner, a person) gets `422`
+  `owner.ref-needs-owner`;
 - it never gets `admin:high`.
 
 Categories have an owner and `ownerRef` too, so Rigging can add a category of its own and put its tabs in it.
@@ -376,7 +380,8 @@ A tab as read (and, without `id`, `order`, `owner`, `gatedAppId` and `docked`, a
   Custom's.
 - A field left out stays as it is. `null` or `""` clears a text field (`localUrl`, `pingUrl`, `ownerRef`, ...); the
   rules then say whether it may be empty. A field the API doesn't know is refused.
-- `ownerRef` is only for a service's tabs. A tab made by a token limited to an owner belongs to that owner.
+- `ownerRef` is set only by a token limited to an owner ([Owners](#owners)). A tab such a token makes belongs to that
+  owner.
 - The `ETag` leaves out `order`, so a reorder doesn't make your next `PATCH` stale.
 
 What the API checks, with the tab editor's own code:
@@ -453,11 +458,14 @@ hp_curl -s https://homeport.example.com/api/admin/v1/plans -X POST -H "Content-T
   plan becomes `stale`: make it again from what's there now.
 - **Risk.** HomePort works out each step's risk with the direct writes' own rules (`Normal` or `High`, with its
   reasons) and the plan's risk is the highest. Nothing in the request can set it.
-- **Owners come from the token, never from a step.** A step's body can't set `owner` or `ownerRef` (anywhere in it, an
-  import's apps included): the plan is refused with `422` `plan.owner-not-settable`. What a plan adds belongs to the
-  owner of the token that made it (`rigging` for Rigging's token, `homeport` for an unlimited token or a person) and
-  gets no `ownerRef`, as tokens don't carry one. Changes and deletes are checked against the token's owner when the
-  plan is made, and again inside the transaction that applies it.
+- **Owners come from the token, never from a step.** A step's body can't set `owner` (anywhere in it, an import's apps
+  included): the plan is refused with `422` `plan.owner-not-settable`. What a plan adds belongs to the owner of the
+  token that made it (`rigging` for Rigging's token, `homeport` for an unlimited token or a person). Changes and
+  deletes are checked against the token's owner when the plan is made, and again inside the transaction that applies
+  it.
+- **`ownerRef`, the owner's own id for an item,** may be set in a step's body (a tab, a category, a gated app or an
+  import's app) by a token limited to one owner, on what it adds and on its own items, as on the direct writes. From
+  any other token the plan is refused with `422` `plan.owner-ref-needs-owner`. The approval page shows it as data.
 - **Applied within the token's limits.** The steps run as the approving Admin (the audit log names them), but with the
   limits of the token that asked, as when the plan was made: its owner, and the rules that let only a person do
   something (changing how a tab with an app address opens, for example) still refuse. The Admin's own rights never

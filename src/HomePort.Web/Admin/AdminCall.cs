@@ -87,6 +87,31 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
     /// <summary>The owner of an item this call creates: the token's owner scope, else HomePort.</summary>
     public ItemOwner OwnerForNew => OwnerScope ?? ItemOwner.HomePort;
 
+    /// <summary>The longest <c>ownerRef</c>: the owner's own id for an item (a Rigging app id).</summary>
+    public const int OwnerRefLimit = 100;
+
+    /// <summary>
+    /// The one check for an <c>ownerRef</c> a caller sends (<paramref name="value"/>; null or blank clears it): only a call
+    /// limited to one owner sets one, on the items that owner has (<see cref="MayChange"/> sees to that), at most
+    /// <see cref="OwnerRefLimit"/> printable characters once trimmed. Null when it may.
+    /// </summary>
+    public AdminError? MaySetOwnerRef(string? value)
+    {
+        if (OwnerScope is null)
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity,
+                "Only a token limited to one owner (a service such as Rigging) sets ownerRef, its own id for an item.", Code: "owner.ref-needs-owner");
+        }
+
+        var trimmed = value?.Trim() ?? string.Empty;
+        return trimmed.Length > OwnerRefLimit || trimmed.Any(char.IsControl)
+            ? new AdminError(StatusCodes.Status422UnprocessableEntity, $"ownerRef is at most {OwnerRefLimit} printable characters.", Code: "validation")
+            : null;
+    }
+
+    /// <summary>An <c>ownerRef</c> as it's stored: trimmed, null when blank.</summary>
+    public static string? OwnerRefValue(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
     /// <summary>
     /// For a reorder by a call limited to one owner: null when <paramref name="ids"/> only moves that owner's items, so
     /// everyone else's keep their order among themselves (compared with <paramref name="current"/>); else the refusal.

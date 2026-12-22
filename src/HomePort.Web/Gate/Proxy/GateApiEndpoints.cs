@@ -247,7 +247,7 @@ internal static class GateApiEndpoints
             return new(null, null, changedSince);
         }
 
-        if (call.MayChange(existing.Owner) is { } notYours)
+        if ((call.MayChange(existing.Owner) ?? (patch.OwnerRef is null ? null : call.MaySetOwnerRef(patch.OwnerRef))) is { } notYours)
         {
             return new(null, null, notYours);
         }
@@ -278,6 +278,8 @@ internal static class GateApiEndpoints
         {
             return new(null, null, stageError);
         }
+
+        GateImport.SetOwnerRef(patch, app!, changed);
 
         if (changed is not { Count: > 0 })
         {

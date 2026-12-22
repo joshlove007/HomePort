@@ -143,7 +143,8 @@ internal sealed class TabBody
         Text("sandbox", Sandbox, 1000, value => tab.IframeSandbox = value);
         Text("allow", Allow, 1000, value => tab.IframeAllow = value);
         Text("referrerPolicy", ReferrerPolicy, 40, value => tab.IframeReferrerPolicy = value);
-        Text("ownerRef", OwnerRef, 100, value => tab.OwnerRef = value);
+        // Who may set it is the call's to say (AdminCall.MaySetOwnerRef).
+        Text("ownerRef", OwnerRef, int.MaxValue, value => tab.OwnerRef = value);
         Flag("addToAdmin", AddToAdmin, value => tab.AddToAdmin = value);
         Flag("enabled", Enabled, value => tab.Enabled = value);
         Flag("default", Default, value => tab.IsDefault = value);
@@ -171,11 +172,6 @@ internal sealed class TabBody
         else if (TimeoutMs is { } milliseconds)
         {
             tab.TimeoutMs = milliseconds;
-        }
-
-        if (Has("ownerRef") && tab.Owner == ItemOwner.HomePort && tab.OwnerRef is not null)
-        {
-            Fail("ownerRef", "Only a service's tabs (rigging, external) have an ownerRef.");
         }
 
         return errors;

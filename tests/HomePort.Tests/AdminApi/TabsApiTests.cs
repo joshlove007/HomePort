@@ -276,7 +276,7 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
         var ownCategory = JsonElement.Parse(await category.Content.ReadAsStringAsync(Cancel));
         Assert.Equal(("rigging", "group-1"), (ownCategory.GetProperty("owner").GetString(), ownCategory.GetProperty("ownerRef").GetString()));
         Assert.Equal("owner.not-yours", await CodeAsync(notYourCategory));
-        Assert.True((await ProblemAsync(homePortRef)).GetProperty("errors").TryGetProperty("ownerRef", out _));
+        Assert.Equal("owner.ref-needs-owner", await CodeAsync(homePortRef));
 
         // Taking the default from a HomePort tab changes that tab too.
         await Factory.UpdateAsync(db => db.Tabs.Where(t => t.Id == fixture.Tabs["Plain"]).ExecuteUpdateAsync(s => s.SetProperty(t => t.IsDefault, true), Cancel));

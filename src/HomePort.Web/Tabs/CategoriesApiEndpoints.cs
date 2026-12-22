@@ -151,7 +151,7 @@ internal static class CategoriesApiEndpoints
         var db = call.Db;
         var category = await CategoryRules.NewAsync(db, cancellationToken);
         category.Owner = call.OwnerForNew;
-        var refused = Apply(body, sent, category)
+        var refused = Apply(call, body, sent, category)
             ?? await CategoryRules.CheckNameAsync(db, category.Name, category.Id, cancellationToken)
             ?? CategoryRules.CheckImage(category.Image)
             ?? await MayTakeDefaultAsync(call, category, cancellationToken);
@@ -208,7 +208,7 @@ internal static class CategoriesApiEndpoints
         }
 
         var refused = call.MayChange(category.Owner)
-            ?? Apply(body, sent, category)
+            ?? Apply(call, body, sent, category)
             ?? (sent.Contains("name") ? await CategoryRules.CheckNameAsync(db, category.Name, category.Id, cancellationToken) : null)
             ?? (sent.Contains("image") ? CategoryRules.CheckImage(category.Image) : null)
             ?? await MayTakeDefaultAsync(call, category, cancellationToken);
@@ -337,7 +337,7 @@ internal static class CategoriesApiEndpoints
         new(await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).Select(c => c.Id).ToListAsync(cancellationToken));
 
     /// <summary>Copies the fields that were sent. <c>categoryId</c> is given on create and never changes: tabs point at it.</summary>
-    private static AdminError? Apply(CategoryBody body, HashSet<string> sent, Category category)
+    private static AdminError? Apply(AdminCall call, CategoryBody body, HashSet<string> sent, Category category)
     {
         if (sent.Contains("default") && body.Default is null)
         {
@@ -361,18 +361,17 @@ internal static class CategoriesApiEndpoints
 
         if (sent.Contains("ownerRef"))
         {
-            category.OwnerRef = string.IsNullOrWhiteSpace(body.OwnerRef) ? null : body.OwnerRef.Trim();
-            if (category.OwnerRef is not null && category.Owner == ItemOwner.HomePort)
+            if (call.MaySetOwnerRef(body.OwnerRef) is { } refused)
             {
-                return new AdminError(StatusCodes.Status422UnprocessableEntity, "Only a service's categories (rigging, external) have an ownerRef.", Code: "validation");
+                return refused;
             }
+
+            category.OwnerRef = AdminCall.OwnerRefValue(body.OwnerRef);
         }
 
         return category.Image?.Length > 1000
             ? new AdminError(StatusCodes.Status422UnprocessableEntity, "image is at most 1000 characters.", Code: "validation")
-            : category.OwnerRef?.Length > 100
-                ? new AdminError(StatusCodes.Status422UnprocessableEntity, "ownerRef is at most 100 characters.", Code: "validation")
-                : null;
+            : null;
     }
 
     private static readonly AdminError NotFound = new(StatusCodes.Status404NotFound, "There's no category with that id.", Code: "category.not-found");

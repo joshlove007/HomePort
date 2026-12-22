@@ -107,8 +107,8 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
 
         using var notYours = await PostAsync(rigging, Steps(new { op = "tab.update", id = plain, body = new { ping = true } }));
         using var mine = await PostAsync(rigging, Steps(
-            new { op = "category.create", body = new { name = category, image = "x.png" } },
-            new { op = "tab.create", category, body = new { name = tabName, url = "https://sonarr.example.com/", image = "x.png" } }));
+            new { op = "category.create", body = new { name = category, image = "x.png", ownerRef = "stack-media" } },
+            new { op = "tab.create", category, body = new { name = tabName, url = "https://sonarr.example.com/", image = "x.png", ownerRef = "  sonarr  " } }));
 
         Assert.Equal(("owner.not-yours", 1), (await CodeAsync(notYours), (await ProblemAsync(notYours)).GetProperty("step").GetInt32()));
         Assert.Equal(HttpStatusCode.Created, mine.StatusCode);
@@ -120,9 +120,9 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         Assert.True(outcome.Applied, outcome.Message);
         var (madeCategory, madeTab) = await Factory.QueryAsync(async db =>
             (await db.Categories.AsNoTracking().SingleAsync(c => c.Name == category, Cancel), await db.Tabs.AsNoTracking().SingleAsync(t => t.Name == tabName, Cancel)));
-        // Owned by the token that asked, never by anything a step said.
-        Assert.Equal((ItemOwner.Rigging, null), (madeCategory.Owner, madeCategory.OwnerRef));
-        Assert.Equal((ItemOwner.Rigging, null, madeCategory.CategoryId), (madeTab.Owner, madeTab.OwnerRef, madeTab.CategoryId));
+        // Owned by the token that asked; each with Rigging's own id for it, trimmed.
+        Assert.Equal((ItemOwner.Rigging, "stack-media"), (madeCategory.Owner, madeCategory.OwnerRef));
+        Assert.Equal((ItemOwner.Rigging, "sonarr", madeCategory.CategoryId), (madeTab.Owner, madeTab.OwnerRef, madeTab.CategoryId));
         var audit = await Factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Via == "plan:" + id).OrderBy(a => a.Id).ToListAsync(Cancel));
         Assert.Equal(["category.create", "tab.create", "plan.apply"], audit.Select(a => a.Action));
         Assert.All(audit, entry => Assert.Equal((approver.Id, approver.Username), (entry.UserId, entry.Username)));
@@ -142,9 +142,18 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     public async Task A_step_never_sets_an_owner_and_owners_are_checked_again_when_applied()
     {
         var (rigging, _, _) = await ServiceTokenAsync(AgentScopes.Read, AgentScopes.ConfigPlan, AgentScopes.GateWrite);
+        var (unscoped, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.GateWrite);
         var own = await TabAsync(ItemOwner.Rigging);
 
-        using var tabRef = await PostAsync(rigging, Steps(new { op = "tab.create", body = new { name = Unique("Mine"), url = "https://m.example.com/", image = "x.png", ownerRef = "app-1" } }));
+        using var tabRef = await PostAsync(rigging, Steps(new { op = "tab.create", body = new { name = Unique("Mine"), url = "https://m.example.com/", image = "x.png", owner = "rigging" } }));
+        using var refWithoutOwner = await PostAsync(unscoped, Steps(new { op = "tab.update", id = own, body = new { ownerRef = "app-1" } }));
+        using var importRefWithoutOwner = await PostAsync(unscoped, Steps(new
+        {
+            op = "gate.import",
+            body = new { format = "homeport-gate/1.1", apps = new[] { new { host = Unique("ref") + ".example.com", upstream = "http://192.168.0.42", ownerRef = "app-2" } } },
+        }));
+        using var unprintable = await PostAsync(rigging, Steps(new { op = "tab.update", id = own, body = new { ownerRef = "app\u0007" } }));
+        using var tooLong = await PostAsync(rigging, Steps(new { op = "tab.update", id = own, body = new { ownerRef = new string('x', 101) } }));
         using var categoryOwner = await PostAsync(rigging, Steps(new { op = "tab.update", id = own, body = new { ping = true } },
             new { op = "category.create", body = new { name = Unique("Mine"), image = "x.png", owner = "homeport" } }));
         using var importOwner = await PostAsync(rigging, Steps(new
@@ -157,6 +166,8 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         Assert.Equal(("plan.owner-not-settable", 1), (await CodeAsync(tabRef), (await ProblemAsync(tabRef)).GetProperty("step").GetInt32()));
         Assert.Equal(("plan.owner-not-settable", 2), (await CodeAsync(categoryOwner), (await ProblemAsync(categoryOwner)).GetProperty("step").GetInt32()));
         Assert.Equal("plan.owner-not-settable", await CodeAsync(importOwner));
+        Assert.Equal(("plan.owner-ref-needs-owner", "plan.owner-ref-needs-owner"), (await CodeAsync(refWithoutOwner), await CodeAsync(importRefWithoutOwner)));
+        Assert.Equal(("validation", "validation"), (await CodeAsync(unprintable), await CodeAsync(tooLong)));
         Assert.Equal(HttpStatusCode.Created, edit.StatusCode);
 
         // The tab is HomePort's by the time an Admin approves: the Rigging plan doesn't touch it.
@@ -168,6 +179,46 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
 
         Assert.False(outcome.Applied);
         Assert.False(await Factory.QueryAsync(db => db.Tabs.Where(t => t.Id == own).Select(t => t.Ping).SingleAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task A_rigging_token_sets_its_own_ids_on_gated_apps_directly_and_through_a_plan()
+    {
+        var (rigging, _, _) = await ServiceTokenAsync(AgentScopes.Read, AgentScopes.ConfigPlan, AgentScopes.GateWrite);
+        var (unscoped, _) = await AgentAsync(AgentScopes.GateWrite);
+        var appId = await Factory.QueryAsync(async db =>
+        {
+            var app = new GatedApp { Host = Unique("rig") + ".example.com", BackendUrl = "http://192.168.0.43/", MinGroupId = GroupLevels.Admin, Owner = ItemOwner.Rigging };
+            db.GatedApps.Add(app);
+            await db.SaveChangesAsync(Cancel);
+            return app.Id;
+        });
+        var host = Unique("new-rig") + ".example.com";
+
+        using var own = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", rigging, """{ "ownerRef": "radarr" }""");
+        using var notScoped = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", unscoped, """{ "ownerRef": "other" }""");
+        using var import = await PostAsync(rigging, Steps(new
+        {
+            op = "gate.import",
+            body = new { format = "homeport-gate/1.1", apps = new[] { new { host, upstream = "http://192.168.0.44", group = "User", ownerRef = "prowlarr" } } },
+        }));
+        var (admin, secret) = await AdminAsync(withTwoFactor: true);
+        var outcome = await ApproveAsync(admin, JsonElement.Parse(await import.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!,
+            Totp.Code(secret!, Totp.StepAt(DateTimeOffset.UtcNow)));
+
+        Assert.Equal(HttpStatusCode.OK, own.StatusCode);
+        Assert.Equal("owner.ref-needs-owner", await CodeAsync(notScoped));
+        Assert.Equal("radarr", await Factory.QueryAsync(db => db.GatedApps.Where(a => a.Id == appId).Select(a => a.OwnerRef).SingleAsync(Cancel)));
+        Assert.True(outcome.Applied, outcome.Message);
+        Assert.Equal((ItemOwner.Rigging, "prowlarr"), await Factory.QueryAsync(async db =>
+            await db.GatedApps.Where(a => a.Host == host).Select(a => new ValueTuple<ItemOwner, string?>(a.Owner, a.OwnerRef)).SingleAsync(Cancel)));
+
+        // A file imported on the gate page (a person, no owner) can't carry one either.
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var page = await HomePort.Web.Gate.Proxy.GateImport.PreviewAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), admin, TimeProvider.System,
+            scope.ServiceProvider.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>(),
+            $$"""{ "format": "homeport-gate/1.1", "apps": [ { "host": "{{Unique("page")}}.example.com", "upstream": "http://192.168.0.45", "ownerRef": "x" } ] }""");
+        Assert.Contains(page.Errors, e => e.Contains("ownerRef", StringComparison.Ordinal));
     }
 
     [Fact]
