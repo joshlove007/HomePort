@@ -24,6 +24,14 @@ public sealed class AuditEntry
     public string? Detail { get; set; }
 
     /// <summary>
+    /// Through what the change was made: <c>ui</c> (an admin page), <c>api:12</c> (API token 12), <c>mcp:12</c>,
+    /// <c>cli</c> (the <c>admin</c> command), <c>setup</c> (the setup token), <c>plan:pl_7QK2M9</c>. Null for entries
+    /// written before it was recorded and for sign-ins and background jobs.
+    /// </summary>
+    [MaxLength(100)]
+    public string? Via { get; set; }
+
+    /// <summary>
     /// For a sign-in (<c>signin.ok</c>, <c>signin.oidc</c>), the <see cref="Session"/> it started, so the security
     /// alerts read that session's browser and network. Never shown or exported.
     /// </summary>

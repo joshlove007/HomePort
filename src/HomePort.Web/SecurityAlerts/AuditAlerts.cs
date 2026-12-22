@@ -75,6 +75,12 @@ internal static partial class AuditAlerts
             case ApiKeyAction:
                 ApiKey(scan, entry);
                 break;
+            case ApiTokens.ApiTokensAdmin.HighAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "High-risk API token made",
+                    $"{By(entry)} made an API token with admin:high: for the next 24 hours it can make High-risk changes (sign-in, Admins, " +
+                    "the gate) without anyone approving them. Revoke it on the API tokens page if this wasn't planned.",
+                    entry.Time, "protection-off:admin-high:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
+                break;
             case "config.update" when ConfigKeys(entry.Detail).Contains(ConfigUpdate.ApiKeyKey, StringComparer.OrdinalIgnoreCase):
                 ApiKey(scan, entry);
                 break;

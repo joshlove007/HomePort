@@ -16,18 +16,21 @@ internal sealed partial class ApiTokenUsage(IServiceScopeFactory scopes, TimePro
     private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(2);
     private const int MaxPending = 1_000;
 
-    private readonly ConcurrentDictionary<int, DateTime> _pending = new();
+    private readonly ConcurrentDictionary<int, (DateTime Used, string? From)> _pending = new();
     private readonly SemaphoreSlim _flushing = new(1, 1);
 
-    /// <summary>Notes that token <paramref name="id"/> was used, unless <paramref name="lastUsed"/> is recent anyway. Never waits.</summary>
-    public void Note(int id, DateTime? lastUsed, DateTime now)
+    /// <summary>
+    /// Notes that token <paramref name="id"/> was used (from <paramref name="from"/>, a client address), unless
+    /// <paramref name="lastUsed"/> is recent anyway. Never waits.
+    /// </summary>
+    public void Note(int id, DateTime? lastUsed, DateTime now, string? from = null)
     {
         if ((lastUsed is { } used && now - used < Precision) || (_pending.Count >= MaxPending && !_pending.ContainsKey(id)))
         {
             return;
         }
 
-        _pending.AddOrUpdate(id, now, (_, noted) => noted > now ? noted : now);
+        _pending.AddOrUpdate(id, (now, from), (_, noted) => noted.Used > now ? noted : (now, from));
     }
 
     /// <summary>Writes what's noted so far; what fails is noted again for the next round.</summary>
@@ -36,12 +39,12 @@ internal sealed partial class ApiTokenUsage(IServiceScopeFactory scopes, TimePro
         await _flushing.WaitAsync(cancellationToken);
         try
         {
-            var batch = new List<(int Id, DateTime Used)>();
+            var batch = new List<(int Id, DateTime Used, string? From)>();
             foreach (var id in _pending.Keys)
             {
-                if (_pending.TryRemove(id, out var used))
+                if (_pending.TryRemove(id, out var noted))
                 {
-                    batch.Add((id, used));
+                    batch.Add((id, noted.Used, noted.From));
                 }
             }
 
@@ -53,18 +56,18 @@ internal sealed partial class ApiTokenUsage(IServiceScopeFactory scopes, TimePro
                 db.Database.SetCommandTimeout(WriteTimeout);
                 for (; attempted < batch.Count; attempted++)
                 {
-                    var (id, used) = batch[attempted];
+                    var (id, used, from) = batch[attempted];
                     var stale = used - Precision;
                     await db.ApiTokens
                         .Where(t => t.Id == id && (t.LastUsed == null || t.LastUsed <= stale))
-                        .ExecuteUpdateAsync(t => t.SetProperty(x => x.LastUsed, used), cancellationToken);
+                        .ExecuteUpdateAsync(t => t.SetProperty(x => x.LastUsed, used).SetProperty(x => x.LastUsedFrom, from), cancellationToken);
                 }
             }
             finally
             {
-                foreach (var (id, used) in batch.Skip(attempted))
+                foreach (var (id, used, from) in batch.Skip(attempted))
                 {
-                    Note(id, null, used);
+                    Note(id, null, used, from);
                 }
             }
         }

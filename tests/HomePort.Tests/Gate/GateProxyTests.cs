@@ -156,9 +156,9 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     {
         var user = await AddUserAsync("case", GroupLevels.User);
         var session = await SessionCookieAsync(user);
-        var value = session[(AuthSetup.CookieName.Length + 1)..];
+        var value = session[(SessionCookie.SecureName.Length + 1)..];
 
-        using var response = await SendAsync("sonarr.example.com", "/", $"HOMEPORT_SESSION={value}; App_Cookie=1; Connect.Sid=2");
+        using var response = await SendAsync("sonarr.example.com", "/", $"__Host-HOMEPORT_SESSION={value}; App_Cookie=1; Connect.Sid=2");
         var echo = await EchoAsync(response);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -170,10 +170,10 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     public async Task A_chunked_session_ticket_signs_in_but_none_of_its_chunks_reach_the_app()
     {
         var user = await AddUserAsync("chunked", GroupLevels.User);
-        var value = (await SessionCookieAsync(user))[(AuthSetup.CookieName.Length + 1)..];
+        var value = (await SessionCookieAsync(user))[(SessionCookie.SecureName.Length + 1)..];
         var half = value.Length / 2;
         // What ASP.NET's chunking cookie manager writes for a big ticket, and reads back ignoring case.
-        var chunked = $"{AuthSetup.CookieName}=chunks-2; {AuthSetup.CookieName}C1={value[..half]}; HOMEPORT_SESSIONc2={value[half..]}";
+        var chunked = $"{SessionCookie.SecureName}=chunks-2; {SessionCookie.SecureName}C1={value[..half]}; __Host-HOMEPORT_SESSIONc2={value[half..]}";
 
         using var response = await SendAsync("sonarr.example.com", "/", $"{chunked}; AppC1=1; app_sessionC2=2");
         var echo = await EchoAsync(response);
@@ -197,6 +197,10 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         Assert.True(gated.Headers.CacheControl is { Private: true, NoCache: true, Public: false, MaxAge: null }, gated.Headers.CacheControl?.ToString());
         Assert.False(gated.Headers.Contains("Content-Security-Policy"));
         Assert.False(gated.Headers.Contains("X-Frame-Options"));
+        Assert.False(gated.Headers.Contains("Origin-Agent-Cluster"));
+        Assert.False(gated.Headers.Contains("Cross-Origin-Opener-Policy"));
+        Assert.False(gated.Headers.Contains("Cross-Origin-Resource-Policy"));
+        Assert.False(gated.Headers.Contains("Content-Security-Policy-Report-Only"));
         Assert.True(noStore.Headers.CacheControl?.NoStore);
         Assert.Equal(HttpStatusCode.OK, open.StatusCode);
         Assert.True(open.Headers.CacheControl?.Public);
@@ -663,6 +667,8 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     private async Task<HttpResponseMessage> SendRawAsync(string pathAndQuery, string? cookie = null, params (string Name, string Value)[] headers)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(pathAndQuery, UriKind.Relative));
+        // The portal's own host (its https public URL), where the browser sends HomePort's __Host- session cookie.
+        request.Headers.Host = new Uri(GateFixture.PublicUrl).Host;
         if (cookie is not null)
         {
             request.Headers.Add("Cookie", cookie);
@@ -696,7 +702,8 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     {
         using var response = await fixture.Client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
         response.EnsureSuccessStatusCode();
-        return $"{AuthSetup.CookieName}={SetCookie(response, AuthSetup.CookieName)}";
+        // As an https browser sends it to the gate (the gate's requests come with X-Forwarded-Proto: https).
+        return $"{SessionCookie.SecureName}={SetCookie(response, AuthSetup.CookieName)}";
     }
 
     private async Task<User> AddUserAsync(string prefix, int groupId, string? email = null, string? password = null)

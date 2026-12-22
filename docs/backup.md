@@ -89,10 +89,13 @@ At the next start, before anything opens the database:
 - the current database (with its `-wal`/`-shm` files), `images/` and `certs/` move to
   `<data>/restore-previous/<time>/` (the newest three are kept);
 - the archive's database and files take their place, with its sessions, password reset links and sign-in codes
-  removed, so everyone signs in again and nothing revoked since the export comes back. HomePort's schema has no
+  removed, so everyone signs in again and nothing revoked since the export comes back. Its config plans and the
+  admin API's stored idempotent answers go too: an old plan could otherwise be approved or applied again against a
+  setup it wasn't made for. So do its `admin:high` API tokens. Other API tokens come back as they were at the export:
+  one revoked since then works again until it ends, so revoke it again on the API tokens page after a restore. HomePort's schema has no
   triggers and no views, so any trigger in the archive's database is dropped first (one could quietly skip those
   deletes) and any view refuses the archive (a `Sessions` view would be read in place of the table). Table names are
-  matched without case, as SQLite resolves them, and the three tables are checked to be empty; if a trigger stays, a
+  matched without case, as SQLite resolves them, and the cleared tables are checked to be empty; if a trigger stays, a
   view is there or a row survives, the restore is refused before the swap;
 - two-factor **recovery codes are cleared** too: a code used after the export would otherwise work again. Two-factor
   sign-in stays on (the authenticator app keeps working), and the restore's outcome, the page and the audit entry say

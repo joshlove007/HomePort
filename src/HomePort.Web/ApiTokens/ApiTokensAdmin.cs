@@ -1,0 +1,397 @@
+using System.Globalization;
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.AdminApi;
+using HomePort.Web.Auth;
+using HomePort.Web.SelfService;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.ApiTokens;
+
+/// <summary>
+/// The one place API tokens are made, revoked and cleared, whoever asks (the API tokens page, the setup call, the
+/// <c>admin create-token</c> command, <c>/api/admin/v1/tokens</c>). Rules that never bend:
+/// <list type="bullet">
+/// <item>a token never makes a token (there is no API route for it, and this refuses any call that came with one);</item>
+/// <item>a token only revokes itself;</item>
+/// <item><see cref="AgentScopes.AdminHigh"/> only from an Admin's own page with a fresh two-factor code, for at most 24 hours;</item>
+/// <item>the token itself is returned once and never stored, logged or audited.</item>
+/// </list>
+/// </summary>
+internal static class ApiTokensAdmin
+{
+    public const int AgentDefaultDays = 7;
+    public const int AgentMaxDays = 30;
+
+    /// <summary>A service integration (Rigging) runs for good, so its tokens live as long as a script's.</summary>
+    public const int ServiceDefaultDays = ApiTokenRules.DefaultDays;
+    public const int AgentNameLimit = 60;
+    public const int NetworkLimit = 10;
+
+    /// <summary>Wrong two-factor codes for <see cref="AgentScopes.AdminHigh"/> per Admin before it waits.</summary>
+    public const int CodeAttempts = 5;
+
+    public static readonly TimeSpan CodeWindow = TimeSpan.FromMinutes(15);
+
+    /// <summary>What to make.</summary>
+    /// <param name="Name">A script token's name; ignored for an agent token, whose name is "&lt;agent&gt; for &lt;admin&gt;".</param>
+    internal sealed record TokenRequest(string? Name, int Days, IReadOnlyList<string> Scopes)
+    {
+        /// <summary><see cref="ApiToken.KindScript"/>, <see cref="ApiToken.KindAgent"/> or <see cref="ApiToken.KindService"/>.</summary>
+        public string Kind { get; init; } = ApiToken.KindScript;
+
+        /// <summary>What runs an agent or service token ("Claude Code on josh-pc", "Rigging on nas").</summary>
+        public string? AgentName { get; init; }
+
+        /// <summary>
+        /// <c>rigging</c> or <c>external</c>: the only owner whose tabs and gated apps the token may change (and what
+        /// it creates belongs to). Required for a service token, optional for the others.
+        /// </summary>
+        public string? OwnerScope { get; init; }
+
+        /// <summary>Space- or comma-separated networks (CIDR) it may be used from; empty for anywhere.</summary>
+        public string? AllowedNetworks { get; init; }
+
+        /// <summary>The Admin's current two-factor code, needed for <see cref="AgentScopes.AdminHigh"/>.</summary>
+        public string? TwoFactorCode { get; init; }
+
+        /// <summary>The <c>admin</c> command's <c>--for</c>: the Admin the token acts for. Others make tokens for themselves.</summary>
+        public string? ForUser { get; init; }
+    }
+
+    /// <summary>A token as the API lists it: never the token or its hash, only its first characters.</summary>
+    internal sealed record TokenView(
+        int Id, string Name, string Kind, string? AgentName, string? OwnerScope, string? Prefix, IReadOnlyList<string> Scopes, string Owner,
+        DateTime Created, DateTime Expires, DateTime? LastUsed, string? LastUsedFrom, DateTime? Revoked, string? AllowedNetworks, string Status);
+
+    /// <summary>Makes a token. See the class summary for what's refused.</summary>
+    public static async Task<(ApiTokenRules.NewApiToken? Created, AdminError? Error)> CreateAsync(AdminCall call, TokenRequest request, CancellationToken cancellationToken)
+    {
+        if (call.IsToken)
+        {
+            return (null, new AdminError(StatusCodes.Status403Forbidden, "A token can't make tokens. An Admin makes them on the API tokens page or with admin create-token.", Code: "token.by-token"));
+        }
+
+        var db = call.Db;
+        User? owner;
+        if (call.Via.Kind == AdminVia.Cli)
+        {
+            owner = await db.Users.FirstOrDefaultAsync(u => u.Username == request.ForUser, cancellationToken);
+            if (owner is not { GroupId: GroupLevels.Admin, Locked: false, Disabled: false })
+            {
+                return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, "A token acts for an Admin who can sign in: name one with --for.", Code: "token.owner"));
+            }
+        }
+        else if (call.Caller is { Id: { } callerId, GroupId: GroupLevels.Admin, IsScopedToken: false })
+        {
+            owner = await db.Users.FirstOrDefaultAsync(u => u.Id == callerId, cancellationToken);
+        }
+        else
+        {
+            owner = null;
+        }
+
+        if (owner is null)
+        {
+            return (null, new AdminError(StatusCodes.Status403Forbidden, ApiTokenRules.AdminOnly));
+        }
+
+        var (row, error) = Check(owner, request, call.Now);
+        if (error is not null)
+        {
+            return (null, error);
+        }
+
+        // The code is checked (and used up) only once everything else is fine, so a typo elsewhere doesn't burn it.
+        if (request.Scopes.Contains(AgentScopes.AdminHigh) && await CheckHighAsync(call, owner, request, cancellationToken) is { } refused)
+        {
+            return (null, refused);
+        }
+
+        return (await WriteAsync(call, owner, row!, cancellationToken), null);
+    }
+
+    /// <summary>The token row <paramref name="request"/> describes (without its hash yet), or why it can't be made.</summary>
+    private static (ApiToken? Row, AdminError? Error) Check(User owner, TokenRequest request, DateTime now)
+    {
+        var service = request.Kind == ApiToken.KindService;
+        var agent = request.Kind == ApiToken.KindAgent || service;
+        if (!agent && request.Kind != ApiToken.KindScript)
+        {
+            return (null, Invalid("kind", "A token is for a script, an AI agent or a service."));
+        }
+
+        string? ownerScope = null;
+        if (!string.IsNullOrWhiteSpace(request.OwnerScope) || service)
+        {
+            if (ItemOwners.Parse(request.OwnerScope) is not { } limit || limit == ItemOwner.HomePort)
+            {
+                return (null, Invalid("ownerScope", "Say whose items it may change: rigging or external. A service token always says."));
+            }
+
+            ownerScope = ItemOwners.Name(limit);
+        }
+
+        string name;
+        string? agentName = null;
+        if (agent)
+        {
+            agentName = request.AgentName?.Trim();
+            if (string.IsNullOrEmpty(agentName) || agentName.Length > AgentNameLimit || agentName.Any(char.IsControl))
+            {
+                return (null, Invalid("agentName", $"Say what runs it, on one line of at most {AgentNameLimit} characters (\"Claude Code on josh-pc\")."));
+            }
+
+            name = $"{agentName} for {owner.Username}";
+            name = name.Length > 130 ? name[..130] : name;
+        }
+        else
+        {
+            name = request.Name?.Trim() ?? string.Empty;
+            if (name.Length == 0)
+            {
+                return (null, Invalid("name", "Give the token a name, so you know later what uses it."));
+            }
+
+            if (name.Length > ApiTokenRules.NameLimit || name.Any(char.IsControl))
+            {
+                return (null, Invalid("name", $"Use a name of at most {ApiTokenRules.NameLimit} characters, on one line."));
+            }
+        }
+
+        var maxDays = agent && !service ? AgentMaxDays : ApiTokenRules.MaxDays;
+        if (request.Days < 1 || request.Days > maxDays)
+        {
+            return (null, Invalid("days", $"A{(service ? " service" : agent ? "n agent" : string.Empty)} token must end within 1 to {maxDays} days."));
+        }
+
+        var scopes = request.Scopes.Distinct(StringComparer.Ordinal).ToList();
+        if (scopes.Count == 0 || !scopes.All(ApiTokenScopes.IsKnown))
+        {
+            return (null, Invalid("scopes", "Choose at least one scope, from the list."));
+        }
+
+        if (agent && !scopes.All(AgentScopes.IsKnown))
+        {
+            return (null, Invalid("scopes", "An agent or service token only gets admin API scopes (read, config:plan, ...), never the Organizr API's."));
+        }
+
+        var high = scopes.Contains(AgentScopes.AdminHigh);
+        if (high && service)
+        {
+            return (null, Invalid("scopes", "A service token never gets admin:high: its High-risk changes wait for a person's approval."));
+        }
+        if (high && request.Days != 1)
+        {
+            return (null, Invalid("days", "A token with admin:high works for 1 day (24 hours) at most."));
+        }
+
+        if (NormalizeNetworks(request.AllowedNetworks) is not { } networks)
+        {
+            return (null, Invalid("allowedNetworks", $"List at most {NetworkLimit} networks like 192.168.1.0/24 or 10.0.0.5/32."));
+        }
+
+        return (new ApiToken
+        {
+            Name = name,
+            Kind = request.Kind,
+            AgentName = agentName,
+            OwnerScope = ownerScope,
+            TokenHash = string.Empty,
+            Scopes = ApiTokenScopes.Format(scopes),
+            AllowedNetworks = networks.Length == 0 ? null : networks,
+            UserId = owner.Id,
+            Created = now,
+            Expires = high ? now + AgentScopes.HighMaxLifetime : now.AddDays(request.Days),
+        }, null);
+    }
+
+    private static async Task<ApiTokenRules.NewApiToken> WriteAsync(AdminCall call, User owner, ApiToken row, CancellationToken cancellationToken)
+    {
+        var token = ApiTokenRules.Generate();
+        row.TokenHash = ApiToken.HashOf(token);
+        row.Prefix = token[..ApiToken.PrefixLength];
+        call.Db.ApiTokens.Add(row);
+        await call.Db.SaveChangesAsync(cancellationToken);
+        var high = ApiTokenScopes.Parse(row.Scopes).Contains(AgentScopes.AdminHigh);
+
+        var detail = string.Create(CultureInfo.InvariantCulture,
+            $"{AdminAudit.Describe("API token", row.Id, row.Name)}; {row.Kind} for {owner.Username}; scopes {row.Scopes}; expires {row.Expires:yyyy-MM-dd HH:mm} UTC");
+        if (row.AllowedNetworks is not null)
+        {
+            detail += "; only from " + row.AllowedNetworks;
+        }
+
+        if (row.OwnerScope is not null)
+        {
+            detail += "; only " + row.OwnerScope + "'s items";
+        }
+
+        // admin:high gets an action of its own, so the audit page and the security alerts make it stand out.
+        AdminAudit.Add(call, high ? HighAction : "apitoken.create", high ? "HIGH RISK, admin:high for 24 hours: " + detail : detail);
+        await call.Db.SaveChangesAsync(cancellationToken);
+        return new ApiTokenRules.NewApiToken(row.Id, row.Name, token, row.Expires);
+    }
+
+    /// <summary>The audit action for a token made with <see cref="AgentScopes.AdminHigh"/>.</summary>
+    public const string HighAction = "apitoken.create-high";
+
+    /// <summary>
+    /// <see cref="AgentScopes.AdminHigh"/> only from an Admin on the API tokens page, with a current two-factor code that
+    /// hasn't been used yet (it's used up here, like at sign-in). Wrong codes are limited per Admin.
+    /// </summary>
+    private static async Task<AdminError?> CheckHighAsync(AdminCall call, User owner, TokenRequest request, CancellationToken cancellationToken)
+    {
+        if (call.Via.Kind != AdminVia.Ui || call.Caller.Id != owner.Id ||
+            call.Services.GetService<RequestLimits>() is not { } limits || call.Services.GetService<SecretStore>() is not { } secrets)
+        {
+            return new AdminError(StatusCodes.Status403Forbidden,
+                "admin:high is only made on the API tokens page, by the Admin it's for, with their two-factor code.", Code: "token.high-needs-page");
+        }
+
+        var key = "admin-high-code:" + owner.Id.ToString(CultureInfo.InvariantCulture);
+        if (limits.IsLimited(key, CodeAttempts, CodeWindow))
+        {
+            return new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "token.high-code-limit");
+        }
+
+        var secret = await secrets.GetAsync(PasswordSignIn.TotpSecretName(owner.Id), cancellationToken);
+        if (!Totp.IsUsableSecret(secret))
+        {
+            return new AdminError(StatusCodes.Status409Conflict,
+                "Turn on two-factor sign-in for your account first (Account > Security): admin:high needs your code.", Code: "token.high-needs-2fa");
+        }
+
+        // Only a newer step than the last one used counts, and claiming it is one conditional update, so a code works once.
+        if (Totp.Match(secret!, request.TwoFactorCode, call.Time.GetUtcNow(), owner.TotpLastStep) is not { } step ||
+            await call.Db.Users
+                .Where(u => u.Id == owner.Id && (u.TotpLastStep == null || u.TotpLastStep < step))
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.TotpLastStep, step), cancellationToken) != 1)
+        {
+            limits.Hit(key);
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "token.high-code");
+        }
+
+        owner.TotpLastStep = step;
+        return null;
+    }
+
+    /// <summary>The tokens, newest first, from <paramref name="afterId"/> (a page's cursor) on.</summary>
+    public static async Task<(List<TokenView> Items, int? Next)> ListAsync(HomePortDb db, DateTime now, int limit, int? afterId, CancellationToken cancellationToken)
+    {
+        limit = Math.Clamp(limit, 1, 500);
+        var query = db.ApiTokens.AsNoTracking();
+        if (afterId is { } after)
+        {
+            query = query.Where(t => t.Id < after);
+        }
+
+        var rows = await query.OrderByDescending(t => t.Id).Take(limit + 1)
+            .Select(t => new { Token = t, Owner = t.User!.Username })
+            .ToListAsync(cancellationToken);
+        var items = rows.Take(limit).Select(r => View(r.Token, r.Owner, now)).ToList();
+        return (items, rows.Count > limit ? items[^1].Id : null);
+    }
+
+    public static async Task<TokenView?> FindAsync(HomePortDb db, int id, DateTime now, CancellationToken cancellationToken) =>
+        await db.ApiTokens.AsNoTracking().Where(t => t.Id == id).Select(t => new { Token = t, Owner = t.User!.Username }).FirstOrDefaultAsync(cancellationToken)
+            is { } row ? View(row.Token, row.Owner, now) : null;
+
+    /// <summary>
+    /// A token's ETag: what a change to it would be decided on, without its last use (which moves while it's used, and a
+    /// token still in use is the one that most needs revoking) or its status (which moves with the clock).
+    /// </summary>
+    public static string ETagOf(TokenView view) =>
+        ETags.For(new { view.Id, view.Name, view.Kind, view.AgentName, view.OwnerScope, view.Scopes, view.Expires, view.Revoked, view.AllowedNetworks });
+
+    private static TokenView View(ApiToken t, string owner, DateTime now) => new(
+        t.Id, t.Name, t.Kind, t.AgentName, t.OwnerScope, t.Prefix is null ? null : t.Prefix + "…", ApiTokenScopes.Parse(t.Scopes), owner,
+        t.Created, t.Expires, t.LastUsed, t.LastUsedFrom, t.Revoked, t.AllowedNetworks,
+        t.Revoked is not null ? "revoked" : t.Expires <= now ? "expired" : "active");
+
+    /// <summary>
+    /// Revokes token <paramref name="id"/> at once. A token may only revoke itself; anything else needs a person (an
+    /// Admin) or the server. <paramref name="ifMatch"/> is the token's ETag when the caller sent one.
+    /// </summary>
+    public static async Task<AdminError?> RevokeAsync(AdminCall call, int id, string? ifMatch, CancellationToken cancellationToken)
+    {
+        if (call.IsToken ? call.Via.TokenId != id : call.Caller is not { GroupId: GroupLevels.Admin, IsScopedToken: false } && call.Via.Kind != AdminVia.Cli)
+        {
+            return new AdminError(StatusCodes.Status403Forbidden,
+                call.IsToken ? "A token can only revoke itself. Revoke others on the API tokens page." : ApiTokenRules.AdminOnly, Code: "token.revoke-forbidden");
+        }
+
+        var now = call.Now;
+        if (await FindAsync(call.Db, id, now, cancellationToken) is not { } view)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "That token is gone already", Code: "token.not-found");
+        }
+
+        if (ETags.Mismatch(ETagOf(view), ifMatch) is { } stale)
+        {
+            return stale;
+        }
+
+        var row = await call.Db.ApiTokens.FirstAsync(t => t.Id == id, cancellationToken);
+        if (row.Revoked is null)
+        {
+            row.Revoked = now;
+            AdminAudit.Add(call, "apitoken.revoke", AdminAudit.Describe("API token", row.Id, row.Name) + (call.IsToken ? ", by itself" : string.Empty));
+            await call.Db.SaveChangesAsync(cancellationToken);
+        }
+
+        return null;
+    }
+
+    /// <summary>Deletes every revoked or expired token. People and the server only.</summary>
+    public static async Task<(int Cleared, AdminError? Error)> ClearEndedAsync(AdminCall call, CancellationToken cancellationToken)
+    {
+        if (call.IsToken || call.Caller is not { GroupId: GroupLevels.Admin, Id: not null })
+        {
+            return (0, new AdminError(StatusCodes.Status403Forbidden, call.IsToken ? "Only a person clears ended tokens." : ApiTokenRules.AdminOnly, Code: "token.clear-forbidden"));
+        }
+
+        var now = call.Now;
+        var cleared = await call.Db.ApiTokens.Where(t => t.Revoked != null || t.Expires <= now).ExecuteDeleteAsync(cancellationToken);
+        if (cleared > 0)
+        {
+            AdminAudit.Add(call, "apitoken.clear", string.Create(CultureInfo.InvariantCulture, $"{cleared} revoked or expired API token(s)"));
+            await call.Db.SaveChangesAsync(cancellationToken);
+        }
+
+        return (cleared, null);
+    }
+
+    /// <summary>The stored form of a network list (space separated, each normalized), "" for none, null when invalid.</summary>
+    internal static string? NormalizeNetworks(string? text)
+    {
+        var parts = (text ?? string.Empty).Split([' ', ',', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length > NetworkLimit)
+        {
+            return null;
+        }
+
+        var networks = new List<string>();
+        foreach (var part in parts)
+        {
+            if (IPNetwork.TryParse(part, out var network))
+            {
+                networks.Add(network.ToString());
+            }
+            else if (IPAddress.TryParse(part, out var single))
+            {
+                networks.Add(new IPNetwork(single, single.GetAddressBytes().Length * 8).ToString());
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        return string.Join(' ', networks.Distinct(StringComparer.Ordinal));
+    }
+
+    private static AdminError Invalid(string field, string message) =>
+        new(StatusCodes.Status422UnprocessableEntity, message, Code: "token.invalid-" + field.ToLowerInvariant());
+}

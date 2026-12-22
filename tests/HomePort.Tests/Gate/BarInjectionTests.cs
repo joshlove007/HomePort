@@ -782,7 +782,7 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
     private async Task<string> SessionCookieAsync(User user)
     {
         using var signIn = await fixture.Client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
-        return SigninFixture.SetCookies(signIn).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal));
+        return SigninFixture.OverHttps(SigninFixture.SetCookies(signIn).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal)));
     }
 
     private GateRoute Route(string host) =>
