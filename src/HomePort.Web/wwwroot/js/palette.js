@@ -147,6 +147,7 @@
     palette.hidden = false;
     input.value = '';
     filter();
+    announce();
     input.focus();
   };
 
@@ -155,6 +156,7 @@
       return;
     }
     palette.hidden = true;
+    document.dispatchEvent(new CustomEvent('hp:paletteclose'));
     if (refocus) {
       restoreFocus();
     }
@@ -170,7 +172,20 @@
     setActive(shown[(index + step + shown.length) % shown.length]);
   };
 
-  input.addEventListener('input', filter);
+  // Docked apps search too (dock-ui.js): it hears each query after the list is filtered, adds its own rows at the end
+  // of the list, and says so (hp:paletterows) so the selection and "Nothing matches" take them into account.
+  const announce = () => document.dispatchEvent(new CustomEvent('hp:palettequery', { detail: { query: input.value } }));
+  input.addEventListener('input', () => {
+    filter();
+    announce();
+  });
+  document.addEventListener('hp:paletterows', () => {
+    const shown = visible();
+    if (!active || !shown.includes(active)) {
+      setActive(shown[0] ?? null);
+    }
+    empty.hidden = shown.length > 0;
+  });
 
   palette.addEventListener('keydown', event => {
     // An input method is composing (Japanese, Chinese, ...): Enter, the arrows and Escape are its keys, not ours, and
@@ -227,7 +242,9 @@
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest('[data-hp-palette-close]')) {
       close(true);
-    } else if (target?.closest('[role="option"]')) {
+    } else if (target?.closest('[role="option"]') && !target.closest('[data-hp-dock-open]')) {
+      // A docked app's row (dock-ui.js) shows its tab first; hp:tabshown then closes the switcher, so focus doesn't go
+      // back to a frame that's about to be hidden.
       close(true);
     }
   });
@@ -267,6 +284,9 @@
       open();
     }
   });
+
+  // Ctrl+K pressed inside a docked app whose frame has focus (dock-ui.js); focus goes back to the frame on close.
+  document.addEventListener('hp:paletteopen', open);
 
   // A tab chosen here (or anywhere) has been shown: focus goes back to where it was, or near it if that's gone.
   document.addEventListener('hp:tabshown', () => close(true));

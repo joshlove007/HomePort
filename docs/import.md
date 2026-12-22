@@ -277,7 +277,8 @@ sign-on group mappings.
   same name never changes group and is never refused. A new directory account starts in its mapped group (an Admin
   mapping makes it an Admin right away, without a local password copy, as for every directory Admin).
 - **When.** Every directory sign-in (the `external` mode and the directory half of `both`) and the scheduled directory
-  refresh on *Profile pictures* (or *Refresh linked accounts now*). The refresh never refuses anyone, and looks each
+  refresh on *Profile pictures* (or *Refresh linked accounts now*, which warns when it stopped early on a failed lookup
+  bind or changed settings). The refresh never refuses anyone, and looks each
   account up by its whole user name (a directory link keeps only the first 200 characters, which could be another
   entry's name).
 - **Guard rails.** When the directory can't be reached (in `both` mode people then sign in with the local copy of their
@@ -312,10 +313,13 @@ sign-on group mappings.
   directory account's `user.create` ends in its group (`User 7 'carol' created at sign-in from the LDAP directory; in
   group 0`, `AdminAudit.CreatedAtSignIn`), so the security alerts raise "is now an Admin" for both. A refused sign-in is `signin.directory-denied`; a saved mapping
   `ldap.groups`; each "Test as user" lookup `ldap.groups-preview`.
-- **Test as user.** Type a user name and HomePort looks the person up with the lookup account (no password), lists their
+- **Test as user.** Type a user name (a principal name or address finds its account as at sign-in, and the directory is
+  then asked about that account's own user name) and HomePort looks the person up with the lookup account (no password), lists their
   directory groups (the first 50 by name) with the mapping that counts for each one (the most privileged one that matches,
   as at sign-in), and says which HomePort group they'd get, why, and what happens to their HomePort account, after the
-  exemptions (a local account with that name, the last active Admin). It uses the mapping on the page, saved or not. The same is
+  exemptions (a local account with that name, the last active Admin, a first sign-in refused because their groups can't
+  be read). It uses the mapping on the page, saved or not; with the mapping off it says what it would do switched on, and
+  the group and account it reports are what sign-in really does. The same is
   `POST /api/directory-groups/preview` with `{"username": "bob"}` (and optionally `"groups": {...}` to try a mapping),
   Admins only, from HomePort's own pages or a script (cross-site requests are refused), at most 10 lookups per admin in
   5 minutes.

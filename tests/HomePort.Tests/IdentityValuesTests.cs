@@ -14,6 +14,24 @@ public sealed class IdentityValuesTests
     private static readonly string[] AltMails = ["ann.alt@corp.example"];
 
     [Fact]
+    public void Preview_claims_older_than_a_day_are_dropped_by_the_timer_even_if_nobody_opens_the_preview()
+    {
+        var clock = new ManualTimers { StoppedAt = new DateTimeOffset(2026, 12, 22, 8, 0, 0, TimeSpan.Zero) };
+        using var previews = new IdentityPreviews(clock);
+        using var claims = JsonDocument.Parse("""{"name":"Ada Admin"}""");
+        previews.RememberClaims(1, "entra", claims.RootElement);
+        clock.Advance(TimeSpan.FromHours(12));
+        previews.RememberClaims(2, "entra", claims.RootElement);
+
+        clock.Advance(TimeSpan.FromHours(13));
+        clock.FireAll();
+
+        Assert.Equal(1, previews.KeptClaims);
+        Assert.Null(previews.LastClaims(1, "entra"));
+        Assert.NotNull(previews.LastClaims(2, "entra"));
+    }
+
+    [Fact]
     public void Proxy_addresses_give_only_their_smtp_entries_lower_case_and_once()
     {
         var mapping = new IdentityMapping { OtherEmails = ["proxyAddresses", "otherMailbox"] };

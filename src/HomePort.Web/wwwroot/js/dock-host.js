@@ -1,0 +1,487 @@
+// HomePort as a Dock host (docs/dock/protocol.md, wire version 1): the message channel with docked apps. Loaded before
+// the portal markup (PortalLayout) so an app that says hello early is still heard; panes are looked up when a message
+// arrives. Plain JavaScript, no build step, and no string-to-code sinks or HTML: everything an app sends is checked
+// (§6, §9) and handed on as plain data in "hp:dock" events, which dock-ui.js and portal.js draw with textContent only.
+//
+// Events (document), detail { tab, pane, kind, ... }:
+//   ready     the app's handshake for this document succeeded (granted: [token...]).
+//   location  { path, title }: the app's current page.          sections  { items: [{ id, label, path }], current }.
+//   badge     { badge: { count?, tone, label, reason? } | null }.  results   { requestId, query, items: [{ kind, label, detail?, path }], late? }.
+//   shortcut  Ctrl+K inside the app, while its frame has focus.  reset     a new document: forget sections and badge.
+//   nohello   no hello within 4 s of the frame's load.
+// API (window.HomePortDock): docked(pane), state(pane), granted(pane, token), navigate(pane, path), search(query),
+//   dropQueued(), cancelSearch(), searchPanes(), searchLimits(pane), cleanPath(path, origin), cleanText(text, limit).
+(() => {
+  'use strict';
+
+  if (window.HomePortDock) {
+    return;
+  }
+
+  const VERSIONS = [1];
+  const CAPABILITIES = ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts'];
+  const NEEDS = { 'dock:location': 'navigate', 'dock:sections': 'sections', 'dock:badge': 'badge', 'dock:results': 'search', 'dock:shortcut': 'shortcuts' };
+  const TOKEN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+  const REQUEST_ID = /^[A-Za-z0-9_-]{1,32}$/;
+  const TONES = ['info', 'warning', 'danger'];
+  const MAX_BYTES = 16 * 1024;
+  const NO_HELLO_MS = 4000;
+  const encoder = new TextEncoder();
+
+  // --- Values (§6, §9) -------------------------------------------------------------------------------------------
+  // Control characters, bidi overrides and isolates, and zero-width characters go; whitespace collapses. Null when
+  // nothing is left or it's longer than the limit (in characters, as [...text] counts them).
+  const REMOVED = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u200b-\u200f\ufeff]/g;
+  const cleanText = (value, limit) => {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const text = value.replace(REMOVED, '').replace(/\s+/g, ' ').trim();
+    return text && [...text].length <= limit ? text : null;
+  };
+
+  // A path on the app's own origin: the resolved path and query, without the fragment, or null.
+  const cleanPath = (path, origin) => {
+    if (typeof path !== 'string' || path.length < 1 || path.length > 2048 || path[0] !== '/' || path[1] === '/' || path[1] === '\\') {
+      return null;
+    }
+    for (let i = 0; i < path.length; i++) {
+      const code = path.charCodeAt(i);
+      if (code <= 0x20 || code === 0x7f || code === 0x5c) {
+        return null;
+      }
+    }
+    let url;
+    try {
+      url = new URL(path, origin);
+    } catch {
+      return null;
+    }
+    return url.origin === origin && !url.pathname.startsWith('//') ? url.pathname + url.search : null;
+  };
+
+  const isToken = value => typeof value === 'string' && TOKEN.test(value);
+  const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const tokens = list => (list || '').split(' ').filter(isToken);
+
+  // --- Rates (§6): a bucket refills `rate` a second up to `burst`; over the limit, messages are dropped. ----------
+  const bucket = (rate, burst) => ({ rate, burst, level: burst, at: performance.now() });
+  const take = b => {
+    const now = performance.now();
+    b.level = Math.min(b.burst, b.level + ((now - b.at) / 1000) * b.rate);
+    b.at = now;
+    if (b.level < 1) {
+      return false;
+    }
+    b.level -= 1;
+    return true;
+  };
+
+  // --- Panes ------------------------------------------------------------------------------------------------------
+  const states = new WeakMap();
+  // A search waiting for the one in flight, per pane.
+  const queued = new WeakMap();
+  const panes = () => [...document.querySelectorAll('.hp-pane[data-dock-origin]')];
+  const frameOf = pane => pane.querySelector('iframe.hp-frame');
+  const state = pane => {
+    let s = states.get(pane);
+    if (!s) {
+      s = {
+        origin: pane.dataset.dockOrigin,
+        allowed: tokens(pane.dataset.dockGrants).filter(token => CAPABILITIES.includes(token)),
+        version: 0,
+        granted: [],
+        welcomed: false,
+        loads: 0,
+        // Hellos since the frame's last load event.
+        hellos: 0,
+        all: bucket(20, 40),
+        badgeRate: bucket(1, 1),
+        locationRate: bucket(10, 10),
+        shortcutRate: bucket(2, 2),
+        navigateRate: bucket(4, 4),
+        searchRate: bucket(4, 4),
+        location: null,
+        // The last sections and badge, for scripts that start after the app sent them (dock-ui.js).
+        sections: null,
+        badge: null,
+        search: null,
+        noHello: 0,
+      };
+      states.set(pane, s);
+    }
+    return s;
+  };
+  const paneFor = source => panes().find(pane => frameOf(pane)?.contentWindow === source) || null;
+  const grantedTo = (pane, capability) => {
+    const s = state(pane);
+    return s.welcomed && s.granted.includes(capability);
+  };
+
+  const emit = (pane, kind, detail) => {
+    if (kind === 'reset') {
+      const s = state(pane);
+      s.sections = null;
+      s.badge = null;
+      // A search asked of the last page is never sent on, or answered by, the next one.
+      clearTimeout(s.search?.timer);
+      s.search = null;
+      queued.delete(pane);
+    }
+    document.dispatchEvent(new CustomEvent('hp:dock', { detail: { tab: pane.dataset.tab, pane, kind, ...detail } }));
+  };
+
+  // Never "*": a frame that went to another origin just stops receiving.
+  const post = (pane, message) => {
+    const s = state(pane);
+    frameOf(pane)?.contentWindow?.postMessage({ dock: s.version || VERSIONS[VERSIONS.length - 1], ...message }, s.origin);
+  };
+
+  // The theme as people see it: their choice, or the system's when they chose System.
+  const themeMode = () => {
+    const chosen = document.querySelector('.hp-portal')?.dataset.theme || document.documentElement.dataset.theme;
+    if (chosen === 'light' || chosen === 'dark') {
+      return chosen;
+    }
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  };
+
+  // --- Handshake (§7) ---------------------------------------------------------------------------------------------
+  const hello = (pane, data) => {
+    const s = state(pane);
+    const versions = data.supportedVersions;
+    const app = data.app;
+    const offered = data.capabilities;
+    if (!Array.isArray(versions) || versions.length < 1 || versions.length > 8 || !versions.every(Number.isInteger) ||
+        !plain(app) || !isToken(app.id) || typeof app.name !== 'string' || (app.version !== undefined && typeof app.version !== 'string') ||
+        !Array.isArray(offered) || offered.length > 16 || !offered.every(value => typeof value === 'string')) {
+      return;
+    }
+    const common = versions.filter(version => VERSIONS.includes(version));
+    if (common.length === 0) {
+      return;
+    }
+    // At most five between two loads (a document repeats its hello only until the welcome arrives).
+    if (++s.hellos > 5) {
+      return;
+    }
+    s.version = Math.max(...common);
+    s.granted = s.allowed.filter(token => offered.includes(token));
+    // Every hello may be a new document (it can come before or after its own load), so the tab forgets the last one's
+    // page, sections and badge; the app sends them again after each welcome (§7.4, §7.7).
+    s.welcomed = true;
+    s.location = null;
+    // The new page's first badge always gets through (the limit is for changes within a page).
+    s.badgeRate = bucket(1, 1);
+    emit(pane, 'reset', {});
+    const welcome = { type: 'dock:welcome', version: s.version, host: { name: 'HomePort' }, granted: [...s.granted] };
+    if (s.granted.includes('theme')) {
+      welcome.theme = { mode: themeMode() };
+    }
+    post(pane, welcome);
+    emit(pane, 'ready', { granted: [...s.granted] });
+  };
+
+  // --- App to host (§8.2) -----------------------------------------------------------------------------------------
+  const handlers = {
+    'dock:location': (pane, data, s) => {
+      if (data.title !== undefined && typeof data.title !== 'string') {
+        return;
+      }
+      const path = cleanPath(data.path, s.origin);
+      if (path === null || !take(s.locationRate)) {
+        return;
+      }
+      s.location = { path, title: cleanText(data.title, 120) };
+      emit(pane, 'location', { ...s.location });
+    },
+    'dock:sections': (pane, data, s) => {
+      if (!Array.isArray(data.items) || data.items.length > 8 ||
+          !data.items.every(item => plain(item) && typeof item.id === 'string' && typeof item.label === 'string' && typeof item.path === 'string') ||
+          (data.current !== null && data.current !== undefined && typeof data.current !== 'string')) {
+        return;
+      }
+      const items = [];
+      for (const item of data.items) {
+        const label = cleanText(item.label, 40);
+        const path = cleanPath(item.path, s.origin);
+        if (isToken(item.id) && label && path !== null) {
+          items.push({ id: item.id, label, path });
+        }
+      }
+      const current = items.some(item => item.id === data.current) ? data.current : null;
+      s.sections = { items, current };
+      emit(pane, 'sections', { items, current });
+    },
+    'dock:badge': (pane, data, s) => {
+      const badge = data.badge;
+      if (badge !== null && !plain(badge)) {
+        return;
+      }
+      if (badge !== null && ((badge.count !== undefined && (!Number.isInteger(badge.count) || badge.count < 0 || badge.count > 999)) ||
+          !TONES.includes(badge.tone) || (badge.reason !== undefined && !isToken(badge.reason)))) {
+        return;
+      }
+      const label = badge === null ? null : cleanText(badge.label, 60);
+      if ((badge !== null && !label) || !take(s.badgeRate)) {
+        return;
+      }
+      s.badge = badge === null ? null : { count: badge.count, tone: badge.tone, label, reason: badge.reason };
+      emit(pane, 'badge', { badge: s.badge });
+    },
+    'dock:results': (pane, data, s) => {
+      const pending = s.search;
+      if (!pending || data.requestId !== pending.requestId || !Array.isArray(data.items) || data.items.length > pending.max ||
+          !data.items.every(item => plain(item) && typeof item.kind === 'string' && typeof item.label === 'string' &&
+            typeof item.path === 'string' && (item.detail === undefined || typeof item.detail === 'string'))) {
+        return;
+      }
+      clearTimeout(pending.timer);
+      s.search = null;
+      const items = [];
+      for (const item of data.items) {
+        const label = cleanText(item.label, 40);
+        const detail = item.detail === undefined ? null : cleanText(item.detail, 80);
+        const path = cleanPath(item.path, s.origin);
+        // Navigation only: "action" is reserved and never shown.
+        if (isToken(item.kind) && item.kind !== 'action' && label && path !== null && (item.detail === undefined || detail)) {
+          items.push({ kind: item.kind, label, detail, path });
+        }
+      }
+      emit(pane, 'results', { requestId: data.requestId, query: pending.query, items });
+      sendQueued(pane);
+    },
+    'dock:shortcut': (pane, data, s) => {
+      // Only while that frame has focus: an app in the background can't open the palette.
+      if (data.name === 'search' && document.activeElement === frameOf(pane) && take(s.shortcutRate)) {
+        emit(pane, 'shortcut', {});
+      }
+    },
+  };
+
+  const size = data => {
+    try {
+      return encoder.encode(JSON.stringify(data)).length;
+    } catch {
+      return Infinity;
+    }
+  };
+
+  window.addEventListener('message', event => {
+    // Exactly the docked frame's window and exactly its origin: nested frames, other tabs and "null" never match.
+    const pane = paneFor(event.source);
+    if (!pane) {
+      return;
+    }
+    const s = state(pane);
+    const data = event.data;
+    if (!s.origin || event.origin === 'null' || event.origin !== s.origin || !plain(data) || !take(s.all) ||
+        !Number.isInteger(data.dock) || typeof data.type !== 'string' || !data.type.startsWith('dock:') || size(data) > MAX_BYTES) {
+      return;
+    }
+    if (data.type === 'dock:hello') {
+      if (VERSIONS.includes(data.dock)) {
+        hello(pane, data);
+      }
+      return;
+    }
+    const needs = NEEDS[data.type];
+    if (!needs || !s.welcomed || data.dock !== s.version || !s.granted.includes(needs)) {
+      return;
+    }
+    handlers[data.type](pane, data, s);
+  });
+
+  // A frame's load: count documents, and offer "Open in a new window" when no hello follows within 4 s (§7.6).
+  document.addEventListener('load', event => {
+    const frame = event.target;
+    const pane = frame instanceof HTMLIFrameElement ? frame.closest('.hp-pane[data-dock-origin]') : null;
+    if (!pane || frameOf(pane) !== frame) {
+      return;
+    }
+    const s = state(pane);
+    const between = s.hellos;
+    s.loads += 1;
+    s.hellos = 0;
+    clearTimeout(s.noHello);
+    const src = frame.getAttribute('src');
+    if (!src || src === 'about:blank') {
+      s.welcomed = false;
+      s.location = null;
+      emit(pane, 'reset', {});
+      return;
+    }
+    // A hello since the last load proves this document: a page says hello as its script runs, usually before its own
+    // load. It may instead have been the last page's hello, sent after its load; telling the two apart isn't possible,
+    // and wrongly dropping a working app's handshake costs more than a missing "Open in a new window".
+    if (between > 0) {
+      return;
+    }
+    // No hello within 4 s: no handshake for this document, so nothing more is sent to it or taken from it, and the
+    // tab offers "Open in a new window" (§7.6).
+    const loads = s.loads;
+    s.noHello = setTimeout(() => {
+      if (s.loads === loads && s.hellos === 0) {
+        s.welcomed = false;
+        s.location = null;
+        emit(pane, 'reset', {});
+        emit(pane, 'nohello', {});
+      }
+    }, NO_HELLO_MS);
+  }, true);
+
+  // --- Host to app (§8.1) -----------------------------------------------------------------------------------------
+  document.addEventListener('hp:themechange', () => {
+    const mode = themeMode();
+    panes().forEach(pane => {
+      if (grantedTo(pane, 'theme')) {
+        post(pane, { type: 'dock:theme', mode });
+      }
+    });
+  });
+
+  // Shows a page of the app in its pane: a dock:navigate when the app said hello and granted it, otherwise by loading
+  // the page. False when the path doesn't pass §9 or navigation is over its rate.
+  const navigate = (pane, rawPath) => {
+    const s = state(pane);
+    const path = cleanPath(rawPath, s.origin);
+    const frame = frameOf(pane);
+    if (path === null || !frame) {
+      return false;
+    }
+    if (grantedTo(pane, 'navigate')) {
+      if (!take(s.navigateRate)) {
+        return false;
+      }
+      post(pane, { type: 'dock:navigate', path });
+      return true;
+    }
+    frame.dataset.src = s.origin + path;
+    if (frame.dataset.loaded === 'true') {
+      frame.src = frame.dataset.src;
+    }
+    return true;
+  };
+
+  // --- Search (§8.1, §12.4) -----------------------------------------------------------------------------------------
+  // One request per app origin (the first docked tab of that origin that said hello), one in flight per app: a newer
+  // query waits for the answer or the time limit, and only the newest waits.
+  const searchLimits = pane => {
+    try {
+      const limits = JSON.parse(pane.dataset.dockSearch || '{}');
+      return {
+        max: Math.min(Number.isInteger(limits.max) ? limits.max : 10, 20),
+        timeout: Math.min(Number.isInteger(limits.timeout) ? limits.timeout : 1000, 1500),
+        min: Number.isInteger(limits.min) ? limits.min : 2,
+      };
+    } catch {
+      return { max: 10, timeout: 1000, min: 2 };
+    }
+  };
+  const requestId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join('');
+
+  const send = (pane, query) => {
+    const s = state(pane);
+    const limits = searchLimits(pane);
+    if (query.length < limits.min || !take(s.searchRate)) {
+      return;
+    }
+    const id = requestId();
+    s.search = {
+      requestId: id,
+      query,
+      max: limits.max,
+      timer: setTimeout(() => {
+        if (s.search?.requestId === id) {
+          s.search = null;
+          emit(pane, 'results', { requestId: id, query, items: [], late: true });
+          sendQueued(pane);
+        }
+      }, limits.timeout),
+    };
+    post(pane, { type: 'dock:search', requestId: id, query });
+  };
+  const sendQueued = pane => {
+    if (queued.has(pane)) {
+      const query = queued.get(pane);
+      queued.delete(pane);
+      send(pane, query);
+    }
+  };
+
+  // The panes a query goes to, at most one per origin.
+  const searchPanes = () => {
+    const seen = new Set();
+    return panes().filter(pane => {
+      const s = state(pane);
+      if (!grantedTo(pane, 'search') || seen.has(s.origin)) {
+        return false;
+      }
+      seen.add(s.origin);
+      return true;
+    });
+  };
+
+  const search = rawQuery => {
+    // Trimmed, cut to 100 characters and trimmed again, so cutting what's already cut changes nothing (dock-ui.js does the same).
+    const query = typeof rawQuery === 'string' ? [...rawQuery.trim()].slice(0, 100).join('').trim() : '';
+    const targets = [];
+    searchPanes().forEach(pane => {
+      const s = state(pane);
+      if (query.length < searchLimits(pane).min) {
+        // Taken back below the minimum: nothing waiting may go out after all.
+        queued.delete(pane);
+        return;
+      }
+      targets.push(pane);
+      if (s.search?.query === query) {
+        // Already asked (typed and taken back): its answer is the one wanted.
+        queued.delete(pane);
+      } else if (s.search) {
+        queued.set(pane, query);
+      } else {
+        send(pane, query);
+      }
+    });
+    return targets;
+  };
+
+  // The palette closed: nothing in flight is wanted any more, and late answers are dropped.
+  const cancelSearch = () => {
+    panes().forEach(pane => {
+      const s = state(pane);
+      if (s.search) {
+        clearTimeout(s.search.timer);
+        s.search = null;
+      }
+      queued.delete(pane);
+    });
+  };
+
+  // The box changed: a query still waiting its turn is no longer what the person wants.
+  const dropQueued = () => panes().forEach(pane => queued.delete(pane));
+
+  window.HomePortDock = {
+    docked: pane => Boolean(pane?.dataset.dockOrigin),
+    state: pane => {
+      const s = state(pane);
+      return {
+        welcomed: s.welcomed,
+        granted: [...s.granted],
+        location: s.location ? { ...s.location } : null,
+        sections: s.sections ? { items: s.sections.items.map(item => ({ ...item })), current: s.sections.current } : null,
+        badge: s.badge ? { ...s.badge } : null,
+        origin: s.origin,
+      };
+    },
+    granted: grantedTo,
+    navigate,
+    search,
+    searchPanes,
+    searchLimits,
+    cancelSearch,
+    dropQueued,
+    cleanPath,
+    cleanText,
+  };
+})();

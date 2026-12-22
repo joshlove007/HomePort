@@ -157,7 +157,7 @@ internal static class DockConnect
     }
 
     private static string? Labels(List<string> tokens) =>
-        tokens.Count == 0 ? null : string.Join(", ", DockGrants.Capabilities.Where(c => tokens.Contains(c.Token)).Select(c => c.Label.ToLowerInvariant()));
+        tokens.Count == 0 ? null : string.Join(", ", DockGrants.Capabilities.Where(c => tokens.Contains(c.Token)).Select(c => c.Label));
 
     /// <summary>
     /// Manual pairing (protocol §10.8): the app's admin already added HomePort by hand, so only the framing check runs.

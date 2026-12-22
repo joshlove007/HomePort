@@ -39,7 +39,7 @@
         <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync" Class="mt-1">Add mapping</MudButton>
     }
 
-    @if (GroupMappingRows.Stale(Effective, Groups) is { Count: > 0 } stale)
+    @if (GroupMappingRows.Stale(Effective, Groups, FirstKeyWins) is { Count: > 0 } stale)
     {
         <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
             @Join(stale) @(stale.Count == 1 ? "points" : "point") at a group that no longer exists, so sign-in gives
@@ -133,6 +133,13 @@
     /// <summary>Show the "Try someone's groups" box (a page with a real lookup instead turns it off).</summary>
     [Parameter]
     public bool ShowTry { get; set; } = true;
+
+    /// <summary>
+    /// Sign-in uses only the first of keys that differ in case or surrounding spaces (single sign-on). The directory
+    /// mapping turns it off: it checks every key, so each one's deleted group is warned about.
+    /// </summary>
+    [Parameter]
+    public bool FirstKeyWins { get; set; } = true;
 
     [Parameter]
     public bool ReadOnly { get; set; }
