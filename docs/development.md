@@ -1235,6 +1235,7 @@ For a body of unknown size, `CappedResponse.SendAsync(http, request, maxBytes, c
 client's timeout (the body included) and gives no body for anything too big, undecodable or cut off. `CappedJson.SendAsync` does the same for a JSON API and gives a `JsonAnswer` (status, parsed body or none, `IsRejected` for 401/403). A widget whose
 data every viewer asks for can share one reading with `UpstreamCache<T>` (a singleton per widget, see
 `Homepage/UpstreamCache.cs`): one fetch at a time, with its own timeout, cached for a few seconds, failures too.
+`PrometheusText.Parse` reads an app's Prometheus metrics page (Uptime Kuma, SHIP), skipping what it can't read.
 
 ### Homepage widgets
 
@@ -1260,7 +1261,8 @@ doesn't render its own title, loading state or error message.
 
 The attribute is the registration; widgets are found at startup. Its `Type` is the widget's id (`HomepageItem.Type`,
 lower case, the importer's names: `plex`, `emby`, `jellyfin`, `speedtest`, `unifi`, `qbittorrent`, `tautulli`, `bookmarks`). Optional
-properties: `Order` (position until an admin orders the homepage), `RefreshSeconds` (default interval, 0 = load once),
+properties: `Order` (position until an admin orders the homepage), `DefaultGroupId` (who sees the card until an admin
+picks a group, User by default; SHIP's card starts at Admin), `RefreshSeconds` (default interval, 0 = load once),
 `SettingsSection` (default `homepage.<type>`), `RefreshSetting` (the property in that section holding the interval in
 ms, default `refreshMs`), `EnabledKey` (Organizr's key named in "module is not enabled", for example
 `homepagePlexEnabled`), `SettingsPage` (the widget's admin page, linked from the card's "Fix in settings"), `Script`

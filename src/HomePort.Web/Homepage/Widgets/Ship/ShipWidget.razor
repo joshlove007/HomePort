@@ -1,0 +1,46 @@
+@attribute [HomepageWidget(TypeId, "SHIP", Order = 47, RefreshSeconds = 60, DefaultGroupId = GroupLevels.Admin, Icon = "/icons/ship.svg",
+    SettingsPage = "/admin/homepage/ship", Description = "Whether SHIP's broker is connected, active sessions, and today's sign-ins and password resets, from SHIP's metrics.")]
+@inherits HomepageWidgetComponent
+
+@* Filled in by homepage.js from LoadAsync's JSON (see ShipCard). The metrics token never leaves the server. The broker's
+   state has a symbol as well as its colour, so it doesn't rely on colour alone. *@
+<style>
+    .hp-widget-ship [hidden] { display: none !important; }
+    .hp-widget-ship .hp-ship-broker { display: flex; align-items: center; gap: .5rem; margin: 0 0 .5rem; font-weight: 600; }
+    .hp-widget-ship .hp-ship-dot { flex: none; display: inline-grid; place-items: center; width: 1.25rem; height: 1.25rem; border-radius: 999px;
+        background: var(--hp-muted); color: var(--hp-surface); font-size: .75rem; font-weight: 700; line-height: 1; }
+    .hp-widget-ship .hp-ship-up .hp-ship-dot { background: var(--hp-ok); }
+    .hp-widget-ship .hp-ship-down { color: var(--hp-error); }
+    .hp-widget-ship .hp-ship-down .hp-ship-dot { background: var(--hp-error); }
+    .hp-widget-ship .hp-ship-stats { margin: 0; display: grid; gap: .25rem; font-size: .9rem; }
+    .hp-widget-ship .hp-ship-stats > div { display: flex; justify-content: space-between; gap: .5rem; }
+    .hp-widget-ship .hp-ship-stats dt { color: var(--hp-muted); }
+    .hp-widget-ship .hp-ship-stats dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .hp-widget-ship .hp-ship-note { margin: .5rem 0 0; font-size: .8rem; }
+    .hp-widget-ship .hp-ship-foot { margin: .75rem 0 0; font-size: .8rem; }
+    .hp-widget-ship .hp-ship-state { margin: 0; padding: .75rem; border: 1px solid var(--hp-info); border-radius: 8px; background: var(--hp-info-bg); }
+    .hp-widget-ship .hp-ship-state.hp-ship-state-error { border-color: var(--hp-error); background: var(--hp-error-bg); }
+    .hp-widget-ship .hp-ship-state-title { margin: 0; font-weight: 600; color: var(--hp-info); }
+    .hp-widget-ship .hp-ship-state-error .hp-ship-state-title { color: var(--hp-error); }
+    .hp-widget-ship .hp-ship-state-hint { margin: .25rem 0 0; font-size: .85rem; overflow-wrap: anywhere; }
+</style>
+
+<p class="hp-ship-broker" data-hp-show="broker" data-hp-class="hp-ship-up:brokerUp; hp-ship-down:brokerDown" hidden>
+    <span class="hp-ship-dot" aria-hidden="true" data-hp-text="brokerSymbol"></span><span data-hp-text="broker"></span>
+</p>
+<div data-hp-show="ok" hidden>
+    <dl class="hp-ship-stats" data-hp-list="lines">
+        <template>
+            <div><dt data-hp-text="label"></dt><dd data-hp-text="value"></dd></div>
+        </template>
+    </dl>
+    <p class="hp-muted hp-ship-note" data-hp-text="restarted" data-hp-show="restarted" hidden></p>
+    <p class="hp-muted" data-hp-show="empty" hidden>SHIP didn't send any of the numbers this card shows.</p>
+</div>
+<div class="hp-ship-state" role="status" data-hp-show="stateTitle" data-hp-class="hp-ship-state-error:stateError" hidden>
+    <p class="hp-ship-state-title" data-hp-text="stateTitle"></p>
+    <p class="hp-ship-state-hint" data-hp-text="stateHint" data-hp-show="stateHint" hidden></p>
+</div>
+<p class="hp-ship-foot" data-hp-show="link" hidden>
+    <a class="hp-widget-link" data-hp-attr="href:link" target="_blank" rel="noopener noreferrer">Open SHIP</a>
+</p>
