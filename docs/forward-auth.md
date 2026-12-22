@@ -55,7 +55,7 @@ does. Blocked and disabled accounts have no valid session, so they only pass `99
 | Query | Meaning |
 | --- | --- |
 | `group` | The threshold above. Default `998`. |
-| `rd` | Optional page to return to after signing in. Otherwise HomePort builds it from `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Uri` (or `X-Original-URI`), only when the request comes from a trusted proxy. Either way it must be on a protected host. |
+| `rd` | Optional page to return to after signing in. Otherwise HomePort builds it from `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Uri` (or `X-Original-URI`), only when the request comes from a trusted proxy. Either way it must be on a protected host (or HomePort's public host); an `X-Forwarded-Host` that isn't one gives a link without `rd`. These endpoints are the only place HomePort reads `X-Forwarded-Host`. |
 | `redirect=1` | Answer a `302` to the sign-in page instead of the `401`, for proxies that pass the check's answer to the browser (Traefik, Caddy). |
 
 On `200` the response carries `Remote-User` (the short user name), `Remote-Email` (the primary address),

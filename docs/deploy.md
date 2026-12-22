@@ -111,11 +111,16 @@ What the compose file does, besides the settings above:
 
 ## 4. Trusted proxy network
 
-HomePort only believes `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` from addresses in
+HomePort only believes `X-Forwarded-For` and `X-Forwarded-Proto` from addresses in
 `HomePort__TrustedProxyNetworks`. Without that, anyone on the LAN could claim to be any IP address or claim https.
 Behind DSM's proxy the headers are what tell HomePort the visitor's real address and that the request came in over
 https (so cookies are marked `Secure`). If the proxy isn't trusted, HomePort ignores the headers and sign-in works
 oddly: every visitor seems to come from the same address, and cookies aren't marked secure.
+
+HomePort takes its host name from the `Host` header, not `X-Forwarded-Host`, so the proxy must pass the browser's
+`Host` on (DSM does). DSM's rules don't set `X-Forwarded-Host`; they pass on whatever the client sent, which is why
+HomePort doesn't apply it, even from a trusted proxy. Only the [forward-auth endpoints](forward-auth.md) read it, to
+build the return address of a sign-in link, and only for hosts HomePort protects.
 
 DSM's reverse proxy runs on the NAS itself and connects to `127.0.0.1:8090`. Docker passes that connection into the
 container from the **gateway address of the container's network**, so that address is what HomePort sees. The
@@ -173,6 +178,7 @@ are interactive and keep a WebSocket open; without these headers they load but n
 "reconnecting" message). The everyday pages (sign-in, tabs, homepage) don't need it.
 
 DSM already passes the original `Host` and sends `X-Forwarded-For` and `X-Forwarded-Proto`; nothing to add for those.
+Keep the `Host` as it is: HomePort goes by it (see [Trusted proxy network](#4-trusted-proxy-network)).
 
 Big headers: a browser signed in to several apps on one parent domain sends a large `Cookie` header. DSM's nginx
 accepts request lines and header lines up to 32 KB each (`large_client_header_buffers 8 32k`), and HomePort matches

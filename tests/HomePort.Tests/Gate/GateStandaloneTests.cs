@@ -37,9 +37,9 @@ public sealed class GateStandaloneTests
         var session = SigninFixture.OverHttps(SigninFixture.SetCookies(signIn).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal)));
         var socketUrl = new UriBuilder(address) { Scheme = "ws", Path = "/ws" }.Uri;
 
-        // HomePort is reached over loopback, a trusted proxy, so the forwarded host picks the gated app.
+        // The Host header picks the gated app.
         using var socket = new ClientWebSocket();
-        socket.Options.SetRequestHeader("X-Forwarded-Host", "ws.example.com");
+        socket.Options.SetRequestHeader("Host", "ws.example.com");
         socket.Options.SetRequestHeader("X-Forwarded-Proto", "https");
         socket.Options.SetRequestHeader("Cookie", session);
         await socket.ConnectAsync(socketUrl, Cancel);
@@ -49,7 +49,7 @@ public sealed class GateStandaloneTests
         await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, Cancel);
 
         using var guest = new ClientWebSocket();
-        guest.Options.SetRequestHeader("X-Forwarded-Host", "ws.example.com");
+        guest.Options.SetRequestHeader("Host", "ws.example.com");
         var refused = await Assert.ThrowsAsync<WebSocketException>(() => guest.ConnectAsync(socketUrl, Cancel));
 
         Assert.Equal("hello gate", Encoding.UTF8.GetString(buffer, 0, received.Count));
@@ -72,7 +72,7 @@ public sealed class GateStandaloneTests
         var session = SigninFixture.SetCookies(signIn).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal));
 
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/upload", UriKind.Relative)) { Content = new ZeroContent(size) };
-        request.Headers.Add("X-Forwarded-Host", "upload.example.com");
+        request.Headers.Host = "upload.example.com";
         request.Headers.Add("Cookie", session);
         using var response = await http.SendAsync(request, Cancel);
         var body = System.Text.Json.JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel));
@@ -100,7 +100,7 @@ public sealed class GateStandaloneTests
         var started = backend.NextUploadStarted();
         var content = new SignalledContent(started, half: 256 * 1024);
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/upload", UriKind.Relative)) { Content = content };
-        request.Headers.Add("X-Forwarded-Host", "stream.example.com");
+        request.Headers.Host = "stream.example.com";
         request.Headers.Add("Cookie", session);
         using var response = await http.SendAsync(request, Cancel).WaitAsync(TimeSpan.FromSeconds(30), Cancel);
         var body = System.Text.Json.JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel));
@@ -133,7 +133,7 @@ public sealed class GateStandaloneTests
             using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new ZeroContent(size, knownLength: true) };
             if (host is not null)
             {
-                request.Headers.Add("X-Forwarded-Host", host);
+                request.Headers.Host = host;
             }
 
             var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -168,7 +168,7 @@ public sealed class GateStandaloneTests
         async Task<HttpStatusCode> UploadAsync(long size, bool knownLength)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/upload", UriKind.Relative)) { Content = new ZeroContent(size, knownLength) };
-            request.Headers.Add("X-Forwarded-Host", "small.example.com");
+            request.Headers.Host = "small.example.com";
             using var response = await http.SendAsync(request, Cancel);
             return response.StatusCode;
         }

@@ -13,10 +13,12 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 - **`HomePort__PublicUrl`** must be set (`https://homepage.example.com`). The gate sends people to the sign-in page
   there; without it the gate stays off. HomePort's own host is never proxied, even if an app lists it.
 - **Trust the proxy.** Add your reverse proxy's network to `HomePort__TrustedProxyNetworks` so HomePort sees the real
-  client address (`X-Forwarded-For`), `https` and the public host name. LAN rules use that address, and only a trusted
+  client address (`X-Forwarded-For`) and `https` (`X-Forwarded-Proto`). LAN rules use that address, and only a trusted
   proxy can set it.
-- **The proxy must keep the host.** HomePort picks the app by the request's host (or a trusted proxy's
-  `X-Forwarded-Host`). In DSM, point each gated host at HomePort's port and keep the default headers.
+- **The proxy must keep the host.** HomePort picks the app by the request's `Host` header, the name the proxy routed
+  by. It doesn't use `X-Forwarded-Host` for that, even from a trusted proxy: many proxies (DSM's among them) pass on
+  whatever the client sent there. In DSM, point each gated host at HomePort's port and keep the default headers; in
+  nginx, `proxy_set_header Host $host;`.
 - **Pick how an app's host knows who you are.** HomePort's own session cookie never leaves HomePort's host (it's
   `__Host-homeport_session`, whatever the cookie domain). So an app on a host the shared Organizr-compatible cookie
   doesn't reach (no `HomePort__CookieDomain` over it, or *Keep the Organizr cookie on this host only*) always signs in
@@ -862,7 +864,8 @@ These work on any name, as before:
 - `/healthz`, for probes;
 - `/.homeport/probe/...`, the [wildcard test](#homeport-bar-and-app-addresses);
 - the [forward-auth endpoints](forward-auth.md) (`/auth/check`, `/api/v2/auth/...`): a proxy calls them by an internal
-  name (`homeport:8080`), or with the protected app's name in a trusted `X-Forwarded-Host`.
+  name (`homeport:8080`) and names the protected app in `X-Forwarded-Host`, which only these endpoints read (from a
+  trusted proxy, for the sign-in link's return address).
 
 `HomePort__UnknownHosts` picks the answer: `NotFound` (the default), `Redirect` (a `302` to `PublicUrl`'s start page,
 never to the path asked for) or `Allow` (HomePort answers on any name, as before this check existed; only for a
@@ -870,8 +873,10 @@ setup where nothing but your own names can reach it). Without `PublicUrl` every 
 without its port, ignoring case and a trailing dot. An entry in `HomePort__AdditionalHosts` that isn't a host name or
 an address (a scheme, a port, a wildcard) stops HomePort at start-up with a message saying so.
 
-The host is the request's `Host`, or a trusted proxy's `X-Forwarded-Host`; DSM's rules and the catch-all file in
-[Optional upgrade: subdomains](#optional-upgrade-subdomains) pass the name the browser used.
+The host is the request's `Host` header, never `X-Forwarded-Host`; DSM's rules and the catch-all file in
+[Optional upgrade: subdomains](#optional-upgrade-subdomains) pass the name the browser used. A proxy that rewrites
+`Host` and only names the browser's host in `X-Forwarded-Host` gets its requests refused as unknown hosts; HomePort
+logs a warning saying so once.
 
 ## Who can change it
 
