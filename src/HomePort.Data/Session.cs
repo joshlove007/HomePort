@@ -38,4 +38,10 @@ public sealed class Session
     /// <summary>How it was signed in (<c>local</c>, <c>ldap</c>, <c>oidc:entra</c>, ...). Null for older and imported sessions.</summary>
     [MaxLength(50)]
     public string? Method { get; set; }
+
+    /// <summary>
+    /// When the person's password expires, as Active Directory said while they signed in with it (UTC). Null for other
+    /// sign-ins, other directories and passwords that never expire. Only the portal's expiry banner reads it.
+    /// </summary>
+    public DateTime? PasswordExpires { get; set; }
 }

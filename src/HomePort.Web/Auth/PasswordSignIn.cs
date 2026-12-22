@@ -20,6 +20,9 @@ internal sealed record PasswordCheck(SignInStatus Status, User? User = null, str
     /// <summary>The account's security stamp when the password was checked; the sign-in only completes while it still holds.</summary>
     public string? Stamp { get; init; }
 
+    /// <summary>When an Active Directory sign-in said the password expires (UTC); the session keeps it for the portal's banner.</summary>
+    public DateTime? PasswordExpires { get; init; }
+
     public static PasswordCheck Failed { get; } = new(SignInStatus.Failed);
 
     public static PasswordCheck LockedOut { get; } = new(SignInStatus.LockedOut);
@@ -153,7 +156,8 @@ internal sealed partial class PasswordSignIn(
                         if (created is not null)
                         {
                             await SyncDirectoryAttributesAsync(created, issuer, subject, values, cancellationToken);
-                            return await AcceptAsync(new PasswordCheck(SignInStatus.Success, created, LdapMethod, Created: true), cancellationToken);
+                            return await AcceptAsync(
+                                new PasswordCheck(SignInStatus.Success, created, LdapMethod, Created: true) { PasswordExpires = directorySignIn.PasswordExpires }, cancellationToken);
                         }
 
                         if (outcome == CreateOutcome.Collision)
@@ -201,7 +205,7 @@ internal sealed partial class PasswordSignIn(
                                 await SyncDirectoryGroupsAsync(local, new IdentityLink(LdapMethod, issuer, subject), local.SecurityStamp, directory.Groups, groups, cancellationToken);
                             }
 
-                            return await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LdapMethod), cancellationToken);
+                            return await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LdapMethod) { PasswordExpires = directorySignIn.PasswordExpires }, cancellationToken);
                         case DirectoryOutcome.Blocked:
                             return await FailAsync(ip, account, local, settings, cancellationToken);
                     }
@@ -322,7 +326,7 @@ internal sealed partial class PasswordSignIn(
         var user = check.User ?? throw new InvalidOperationException("Only a successful check can complete a sign-in.");
         var method = check.Method ?? LocalMethod;
         var lifetime = remember || check.Created ? settings.RememberedLifetime : TimeSpan.FromDays(1);
-        var session = await Sessions.StartAsync(http, user, lifetime);
+        var session = await Sessions.StartAsync(http, user, lifetime, passwordExpires: check.PasswordExpires);
 
         // A password reset or "sign out everywhere" may have committed after the password or code was checked: re-read
         // the stamp now that the session exists, so whatever revoked sessions then can't have missed this one.
