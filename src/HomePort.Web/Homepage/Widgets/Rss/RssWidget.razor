@@ -1,0 +1,6 @@
+@attribute [HomepageWidget(TypeId, "RSS", Order = 63, RefreshSeconds = 900, SettingsPage = "/admin/homepage/rss",
+    Icon = "materialize::rss", Description = "The newest entries of a news feed or blog (RSS or Atom), each a link.")]
+@using HomePort.Web.Homepage.Widgets.AppCards
+@inherits AppCardWidget
+
+<AppCardMarkup Title="RSS" Empty="The feed has no entries yet." />
