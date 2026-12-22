@@ -1766,6 +1766,29 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
             await Factory.UpdateAsync(db => db.AuditLog.Where(a => a.Detail == "ip=198.18.12.1").ExecuteDeleteAsync(Ct));
         }
     }
+    [Fact]
+    public async Task A_held_back_restore_keeps_its_summary_urgent()
+    {
+        await UseWebhookAsync();
+        // Not started: nothing leaves the queue unless the test delivers it.
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        var full = Enumerable.Range(0, SecurityAlertSender.Capacity)
+            .Select(i => new SecurityAlert(SecurityEvent.ProtectionOff, $"Full queue check {i}", "Synthetic", Now, $"full-queue-check:{i}")).ToList();
+        Assert.All(full, alert => Assert.True(sender.TryQueue(alert)));
+        Assert.False(sender.TryQueue(new SecurityAlert(SecurityEvent.NewDevice, "Held device", "Synthetic", Now, "held-device")));
+        Assert.False(sender.TryQueue(new SecurityAlert(SecurityEvent.BackupRestore, "Held restore", "Synthetic", Now, "held-restore")));
+
+        // Room for ordinary alerts again: the summary goes in.
+        foreach (var alert in full.Take(SecurityAlertSender.Reserved + 1))
+        {
+            await sender.DeliverAsync(alert, Ct);
+        }
+
+        var summary = Assert.Single(sender.Pending(), a => a.ThrottleKey == "held-back");
+        Assert.Equal(SecurityEvent.BackupRestore, summary.Event);
+        Assert.True(SecurityAlertSender.IsUrgent(summary));
+    }
+
     private IServiceScopeFactory Scopes => Factory.Services.GetRequiredService<IServiceScopeFactory>();
 
     [Fact]

@@ -55,8 +55,9 @@ internal sealed partial class SecurityAlertSender(
     /// Alerts that must never wait behind a flood: a new admin, protection being turned off, a backup restore, and failed
     /// sign-ins or a lockout of an Admin or Co-Admin.
     /// </summary>
-    public static bool IsUrgent(SecurityAlert alert) =>
-        alert.Event is SecurityEvent.NewAdmin or SecurityEvent.ProtectionOff or SecurityEvent.BackupRestore || alert.Privileged;
+    public static bool IsUrgent(SecurityAlert alert) => IsUrgentKind(alert.Event) || alert.Privileged;
+
+    private static bool IsUrgentKind(SecurityEvent kind) => kind is SecurityEvent.NewAdmin or SecurityEvent.ProtectionOff or SecurityEvent.BackupRestore;
 
     /// <summary>
     /// Queues <paramref name="alert"/>. False when there's no place for it: it's then counted for the held-back summary
@@ -210,8 +211,8 @@ internal sealed partial class SecurityAlertSender(
 
         var total = _heldBack.Values.Sum();
         var kinds = string.Join(", ", _heldBack.OrderBy(pair => pair.Key).Select(pair => $"{pair.Value} {SecurityAlert.Words(pair.Key).ToLowerInvariant()}"));
-        var kind = _heldBack.Keys.Any(k => k is SecurityEvent.NewAdmin or SecurityEvent.ProtectionOff)
-            ? _heldBack.Keys.First(k => k is SecurityEvent.NewAdmin or SecurityEvent.ProtectionOff)
+        var kind = _heldBack.Keys.Any(IsUrgentKind)
+            ? _heldBack.Keys.First(IsUrgentKind)
             : _heldBack.Keys.Min();
         var summary = new SecurityAlert(kind, $"{total} security alerts held back",
             $"Too many alerts came at once, so these weren't sent one by one: {kinds}. The audit log has each event.",
