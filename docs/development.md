@@ -873,7 +873,7 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 
 ### Docked apps
 
-HomePort is a Dock host: wire version 1, document revision 1.1.0 (without status reads yet) of [the Dock protocol](dock/protocol.md) (the spec;
+HomePort is a Dock host: wire version 1, document revision 1.1.0 of [the Dock protocol](dock/protocol.md) (the spec;
 the admin guide is [docking.md](docking.md)). Everything is in `Dock/`, plus `Components/Admin/DockSection.razor` (the
 tab editor's part) and `DockReturnPage.razor` (`/admin/dock/return`). In the tab editor, `DockSection` (`Detect`) looks
 for a manifest once the address has settled for 600 ms (an Admin only; each look counts against the frame check's
@@ -950,6 +950,19 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   to 4,000 px, 10 a second), turns `dock:open` into `/tab/<name>?at=<path>` (2 a second per app), and sets the box's
   `data-state` (`ready`, or `nohello` after 4 s, which shows the link to the tab). Pages with a surface send COOP
   `same-origin-allow-popups`, as the portal does.
+- **Status reads** (§8.4; `DockStatus`, `js/dock-status.js`). The `status` capability is offered and granted only when
+  the app and HomePort are both on https (`DockStatus.Possible`), since the app requires `Sec-Fetch-Site`.
+  `DockStatus.FindAsync` finds the endpoint for a caller's group (an https app docked in a tab they see, granted
+  `status`, declaring `status.path`), and where its sign-in is (the `signin` link, else `embed.url`). Admin › Users adds
+  a column of `[data-hp-dock-status-id]` cells (the `objectGUID`, Active Directory only) and a
+  `[data-hp-dock-status-source]`; Account › Security adds a source with `data-self` when the app's card isn't there.
+  Only those pages' responses widen `connect-src` to the app's exact origin (`SecurityHeaders.BuildContentSecurityPolicy`'s
+  `connectSources`); an admin page reached without a full load reloads once on the CSP violation to get its own.
+  `dock-status.js` (loaded by `AdminLayout` and the Security page) fetches `?ids=` (100 a request, `credentials:
+  'include'`, `Dock-Request: 1`) or `?ids=self`, drops any object with a wrong type, draws chips and filters with
+  `textContent`, shows `self` only when its id is the person's, and shows the sign-in prompt on 401, reading again on
+  focus. Nothing it reads reaches the server (the Users page is server-interactive, but the cells are plain DOM the
+  circuit never reads). Tested in Node by `dock-status.test.mjs`.
 - **`js/dock-ui.js`** draws, with `textContent` only: the page's title after the header title (`.hp-header-crumb`,
   unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title (4
   inline at most, the rest and anything that doesn't fit under More; one Sections menu at 700px and below), the badge on

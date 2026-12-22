@@ -4,7 +4,7 @@ Some apps can **dock** into HomePort: they open in a tab like any other app, but
 first. The app's pages show up in HomePort's top bar, HomePort's light or dark mode applies inside it, the address bar
 follows the page you're on, the app can flag its tab ("Recovery not set up"), and Ctrl+K searches the app too.
 
-Docking uses the open [Dock protocol](dock/protocol.md). HomePort speaks wire version 1, document revision 1.1.0 (status reads are on their way).
+Docking uses the open [Dock protocol](dock/protocol.md). HomePort speaks wire version 1, document revision 1.1.0.
 
 ## Before you start
 
@@ -104,6 +104,21 @@ has a place for gets its own box; tick the ones you want:
 A card shows only to people who can open the app's tab, inside a HomePort card with HomePort's heading and "From SHIP".
 It's the app's own page in a frame, sized to fit, with HomePort's theme. If the app doesn't connect, the card gives way
 to a link to its tab. The app's admin approves each card too, and a card whose page doesn't allow HomePort is left out.
+
+## Account status
+
+With **Account status** granted (it needs https for both HomePort and the app, and the app's admin approves it too),
+HomePort shows what the app knows about directory accounts, read-only:
+
+- **Admin › Users** gets a column named after the tab, with what needs a look (locked, disabled, password expired or
+  expiring within two weeks, must change password, recovery not set, no second factor, protected), and filters for
+  Locked, Password expiring, Recovery not set and No MFA. It covers Active Directory accounts HomePort knows the object
+  ID of, and the app answers only for the accounts you manage there.
+- **Account › Security** shows each person their own status, when the app's password card isn't there to show it.
+
+Your browser reads it from the app with your own sign-in there; HomePort's server never sees it, and the page may
+connect only to that one app. If you're not signed in to the app, it says **Sign in to SHIP to see status**, and the
+page reads again when you come back to it.
 
 ## What it can and can't do
 

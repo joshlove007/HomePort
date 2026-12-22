@@ -405,6 +405,72 @@ h1:focus {
   margin-top: 8px;
 }
 
+/* A docked app's account status (js/dock-status.js): small chips in the status colours, filters as toggle buttons. */
+.hp-dock-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.hp-dock-status-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: .75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--hp-status, #64748b) 14%, transparent);
+  color: var(--hp-status-text, inherit);
+}
+
+.hp-dock-status-chip[data-tone="warning"] {
+  --hp-status: #d97706;
+}
+
+.hp-dock-status-chip[data-tone="danger"] {
+  --hp-status: #dc2626;
+}
+
+.hp-dock-status-chip[data-tone="info"] {
+  --hp-status: #2563eb;
+}
+
+.hp-dock-status-chip[data-tone="ok"] {
+  --hp-status: #16a34a;
+}
+
+.hp-dock-status-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.hp-dock-status-filters {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hp-dock-status-filter {
+  padding: 4px 10px;
+  border: 1px solid var(--hp-border);
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: .8125rem;
+  cursor: pointer;
+}
+
+.hp-dock-status-filter[aria-pressed="true"] {
+  border-color: var(--hp-blue);
+  background: color-mix(in srgb, var(--hp-blue) 12%, transparent);
+}
+
+.hp-dock-status-note {
+  margin: 0;
+}
+
 /* A docked app's page after its name (js/dock-ui.js): quieter than the name, cut first when room runs out. */
 .hp-header-crumb {
   font-weight: 400;

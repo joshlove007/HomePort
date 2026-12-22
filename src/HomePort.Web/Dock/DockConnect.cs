@@ -405,7 +405,7 @@ internal static class DockConnect
                 Manifest = manifest.Json,
                 ManifestFetched = now,
                 Grants = DockRules.Join(DockGrants.Known(request.Capabilities, DockGrants.Capabilities).Where(manifest.Capabilities.Contains)
-                    .Where(token => token != "surfaces" || surfaces.Count > 0)),
+                    .Where(token => token != "surfaces" || surfaces.Count > 0).Where(token => token != "status" || DockStatus.Possible(manifest, host))),
                 Surfaces = DockRules.Join(surfaces),
                 Permissions = DockRules.Join(DockGrants.Known(request.Permissions, DockGrants.Permissions).Where(manifest.Permissions.Contains)),
                 Sandbox = DockRules.Join(DockGrants.Known(request.Sandbox, DockGrants.Sandbox).Where(manifest.Sandbox.Contains)),
