@@ -10,6 +10,9 @@ internal enum GateIssue
 
     /// <summary>A <c>Content-Security-Policy</c> the framing rewrite couldn't read, left as it was.</summary>
     UnreadablePolicy,
+
+    /// <summary>Path mode: a <c>__Host-</c> cookie (it needs <c>Path=/</c>, all of HomePort's origin), dropped.</summary>
+    HostCookie,
 }
 
 /// <summary>
@@ -19,6 +22,10 @@ internal enum GateIssue
 internal sealed class GateResponseIssues(TimeProvider time)
 {
     private readonly ConcurrentDictionary<(int AppId, GateIssue Issue), Counter> _counters = new();
+    private readonly ConcurrentDictionary<(int AppId, GateIssue Issue), bool> _seen = new();
+
+    /// <summary>True only the first time ever (for this run) an app has this issue: for warnings logged once per app.</summary>
+    public bool First(int appId, GateIssue issue) => _seen.TryAdd((appId, issue), true);
 
     /// <summary>Counts one; true when it's the first this hour.</summary>
     public bool Count(int appId, GateIssue issue)

@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222032206_AddSessionPasswordExpires";
+    public override string LastMigrationId => "20261222043143_AddGatedAppBarAndAddresses";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -475,6 +475,12 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasMaxLength(2000)
                     .HasColumnType("TEXT");
 
+                b.Property<bool>("BarOverlapsPage")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("BarStyle")
+                    .HasColumnType("INTEGER");
+
                 b.PrimitiveCollection<string>("CookieAllowList")
                     .IsRequired()
                     .HasColumnType("TEXT");
@@ -528,11 +534,24 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<bool>("PassPortalCookies")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("PathPrefix")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
                 b.PrimitiveCollection<string>("PathPrefixes")
                     .IsRequired()
                     .HasColumnType("TEXT");
 
                 b.Property<bool>("PreserveHost")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("SameOriginConfirmed")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("StripPathPrefix")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("TabId")
                     .HasColumnType("INTEGER");
 
                 b.ComplexCollection(typeof(List<Dictionary<string, object>>), "PathRules", "HomePort.Data.GatedApp.PathRules#GatePathRule", b1 =>
@@ -555,7 +574,14 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.HasIndex("Host")
-                    .IsUnique();
+                    .IsUnique()
+                    .HasFilter("\"PathPrefix\" IS NULL");
+
+                b.HasIndex("PathPrefix")
+                    .IsUnique()
+                    .HasFilter("\"PathPrefix\" IS NOT NULL");
+
+                b.HasIndex("TabId");
 
                 b.ToTable("GatedApps");
             });

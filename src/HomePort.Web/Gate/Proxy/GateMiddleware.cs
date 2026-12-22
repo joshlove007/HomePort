@@ -32,7 +32,9 @@ internal static partial class GateMiddleware
         var options = app.Services.GetRequiredService<HomePortOptions>();
         app.Use(async (context, next) =>
         {
-            if (config.Match(context.Request.Host) is not { } route)
+            // An app with a host of its own, or a path-mode app under its prefix on any other host (HomePort's): such a
+            // request never reaches HomePort's own pages, so none of them is ever served under an app's prefix.
+            if ((config.Match(context.Request.Host) ?? config.MatchPath(context.Request.Path)) is not { } route)
             {
                 await next(context);
                 return;
@@ -57,21 +59,22 @@ internal static partial class GateMiddleware
 
             SetRoute(context, route);
 
-            // A LAN-only app or path has nothing for anyone else, the gate's own paths (handshake, button script) included.
-            var lanOnly = GatePathRules.Access(route, context.Request.Path).LanOnly;
+            // A LAN-only app or path has nothing for anyone else, the gate's own paths (handshake, bar script) included.
+            var appPath = route.AppPath(context.Request.Path);
+            var lanOnly = GatePathRules.Access(route, appPath).LanOnly;
             if (lanOnly && !GateRules.IsLan(route, context, options.GetTrustedProxyNetworks()))
             {
                 await RefuseOffLanAsync(context, route);
                 return;
             }
 
-            if (context.Request.Path.Equals(HandshakePath, StringComparison.OrdinalIgnoreCase))
+            if (route.PathPrefix is null && context.Request.Path.Equals(HandshakePath, StringComparison.OrdinalIgnoreCase))
             {
                 await GateHandshake.RedeemAsync(context, route);
                 return;
             }
 
-            if (BarScript.IsRequest(context.Request))
+            if (BarScript.IsRequest(appPath))
             {
                 await BarScript.ServeAsync(context, route, lanOnly);
                 return;
@@ -126,7 +129,7 @@ internal static partial class GateMiddleware
         var services = http.RequestServices;
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(GateMiddleware).FullName!);
         var trusted = services.GetRequiredService<HomePortOptions>().GetTrustedProxyNetworks();
-        var access = GatePathRules.Access(route, http.Request.Path);
+        var access = GatePathRules.Access(route, route.AppPath(http.Request.Path));
         var lan = (access.LanOnly || access.Need == GateNeed.SignInUnlessLan) && GateRules.IsLan(route, http, trusted);
 
         // LAN-only comes first: someone off the LAN learns nothing, not even that the app is in maintenance.
