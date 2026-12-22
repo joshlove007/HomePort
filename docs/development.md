@@ -674,8 +674,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   `--hp-error`). Widgets (a widget whose latest load since HomePort started failed is a Problem), single sign-on
   providers, gated apps and the custom CA use them; a state nobody knows yet (a gated app before its first health
   check) shows a dash, not a fifth word. A page may name a state more exactly with `Label` and keep its colour: single
-  sign-on cards say **Off**, **Needs a client ID**, **Ready** and **Error** (an expired client secret or certificate).
-  Each card is one link (its name, stretched over the card); "Link my account" sits above it.
+  sign-on cards say **Not set up** (with what it needs, such as "needs a tenant ID and a client ID"), **Off**,
+  **Needs a client ID** (or whatever else it lacks), **Ready** and **Error** (an expired client secret or certificate).
+  Each card is one link (its name, stretched over the card); "Link my account" or "Set up" sits above it.
 - **Logos.** Pages about one app give `[AdminNav(..., Logo = "plex")]` (a dashboard-icons name) and the drawer and
   the switcher show that logo instead of the Material icon (`Icon` is still required). Widget rows and gallery tiles
   show the widget's own logo (`TabIcons.Known(widget.Icon)`), single sign-on providers theirs (`ProviderLogo`, 32px
