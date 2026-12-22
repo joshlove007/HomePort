@@ -161,6 +161,13 @@ internal sealed partial class GateTransforms : ITransformProvider
             appCookies.Record(route.Id, SetCookieName(field ?? string.Empty));
         }
 
+        // Before the prefix rewrite, so an app's http:// redirect to the public host gets the prefix like an https one.
+        var status = http.Response.StatusCode;
+        if (route.FixHttpRedirects && http.Request.IsHttps && status != StatusCodes.Status101SwitchingProtocols)
+        {
+            GateFramingRewrite.FixHttpRedirect(headers, route.Host);
+        }
+
         foreach (var name in GatePathPrefix.Apply(http, route))
         {
             issues.Count(route.Id, GateIssue.HostCookie);
@@ -170,7 +177,6 @@ internal sealed partial class GateTransforms : ITransformProvider
             }
         }
 
-        var status = http.Response.StatusCode;
         if (status == StatusCodes.Status101SwitchingProtocols)
         {
             return;
@@ -178,10 +184,6 @@ internal sealed partial class GateTransforms : ITransformProvider
 
         Sso.Jellyfin.JellyfinHandoff.Apply(http, route);
         GateValidators.TagResponse(headers, route.ValidatorTag);
-        if (route.FixHttpRedirects && http.Request.IsHttps)
-        {
-            GateFramingRewrite.FixHttpRedirect(headers, route.Host);
-        }
 
         // Without a usable HomePort origin there's nothing to allow: the app's own headers stay.
         if (route.PortalOrigin is not { } portal)
