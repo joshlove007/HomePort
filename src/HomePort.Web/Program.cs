@@ -79,6 +79,7 @@ app.UseHomePortHosting(options);
 app.UseGate();
 app.UseForwardAuth();
 app.UseAuthentication();
+app.UseOidcRecheck();
 app.UseHomePortSso();
 app.UsePlexSso();
 app.UseAuthorization();

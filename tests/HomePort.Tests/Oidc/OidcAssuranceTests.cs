@@ -1,0 +1,280 @@
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Tokens;
+
+namespace HomePort.Tests.Oidc;
+
+/// <summary>Signing-key pins and two-factor from the provider (amr, acr), against the fake provider.</summary>
+public sealed class OidcAssuranceTests : IDisposable
+{
+    private readonly OidcTestApp _test = new();
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public void Dispose() => _test.Dispose();
+
+    // RFC 7638 §3.1's own example key and thumbprint.
+    [Fact]
+    public void A_thumbprint_matches_the_rfc_7638_example()
+    {
+        var key = new JsonWebKey("""
+            {"kty":"RSA","e":"AQAB","alg":"RS256","kid":"2011-04-29","n":"0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw"}
+            """);
+
+        Assert.Equal("NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs", OidcKeyPins.Thumbprint(key));
+    }
+
+    [Fact]
+    public async Task With_the_signing_key_pinned_the_sign_in_works()
+    {
+        await _test.ConfigureAsync(provider: p => p.PinnedKeys = [_test.Idp.Thumbprint()]);
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("http://localhost/", response.Headers.Location!.ToString());
+    }
+
+    [Fact]
+    public async Task A_key_the_provider_publishes_but_nobody_pinned_is_refused()
+    {
+        await _test.ConfigureAsync(provider: p => p.PinnedKeys = [_test.Idp.Thumbprint()]);
+        _test.Idp.PublishSecondKey = true;
+        _test.Idp.SignWithSecondKey = true;
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client);
+        var html = await response.Content.ReadAsStringAsync(Ct);
+
+        Assert.Contains("isn&#x27;t pinned in HomePort", html, StringComparison.Ordinal);
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task Pinning_both_keys_lets_the_provider_rotate()
+    {
+        await _test.ConfigureAsync(provider: p => p.PinnedKeys = [_test.Idp.Thumbprint(), _test.Idp.Thumbprint(second: true) + "="]);
+        _test.Idp.PublishSecondKey = true;
+        _test.Idp.SignWithSecondKey = true;
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.True(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task The_admin_page_lists_each_published_key_with_its_thumbprint()
+    {
+        _test.Idp.PublishSecondKey = true;
+
+        var keys = await _test.App.Services.GetRequiredService<OidcHttp>().GetPublishedKeysAsync(FakeIdp.Issuer + "/jwks", Ct);
+
+        Assert.Equal(new[] { ("test-key", "RS256", _test.Idp.Thumbprint()), ("test-key-2", "RS256", _test.Idp.Thumbprint(second: true)) }, keys.Select(k => (k.KeyId!, k.Algorithm!, k.Thumbprint!)));
+    }
+
+    [Fact]
+    public void Saving_refuses_a_pin_that_isnt_a_thumbprint()
+    {
+        Assert.True(OidcKeyPins.IsWellFormed("NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"));
+        Assert.False(OidcKeyPins.IsWellFormed("NzbLsXh8uDCcd+6MNwXF4W/7noWXFZAfHkxZsRGC9Xs"));
+        Assert.False(OidcKeyPins.IsWellFormed("too-short"));
+    }
+
+    [Theory]
+    [InlineData("mfa", null, null, true)]
+    [InlineData("pwd otp", null, null, true)]
+    [InlineData("pwd hwk", null, null, true)]
+    [InlineData("pwd swk", null, null, true)]
+    [InlineData("pwd fido", null, null, true)]
+    [InlineData("pwd sms", null, null, true)]
+    [InlineData("pwd", null, null, false)]
+    [InlineData("otp", null, null, false)]
+    [InlineData("pwd kba", null, null, false)]
+    [InlineData("", "urn:ship:acr:mfa", "urn:ship:acr:mfa", true)]
+    [InlineData("pwd", "urn:ship:acr:pwd", "urn:ship:acr:mfa", false)]
+    [InlineData("pwd", "urn:ship:acr:mfa", "", false)]
+    [InlineData("", null, "urn:ship:acr:mfa", false)]
+    public void Amr_and_acr_prove_a_second_step(string amr, string? acr, string? mfaAcr, bool proved) =>
+        Assert.Equal(proved, OidcAssurance.ProvesSecondFactor(amr.Split(' ', StringSplitOptions.RemoveEmptyEntries), acr, mfaAcr));
+
+    [Theory]
+    [InlineData(OidcProviderSettings.TwoFactorNone, GroupLevels.Admin, false)]
+    [InlineData(OidcProviderSettings.TwoFactorAdmins, GroupLevels.Admin, true)]
+    [InlineData(OidcProviderSettings.TwoFactorAdmins, GroupLevels.CoAdmin, true)]
+    [InlineData(OidcProviderSettings.TwoFactorAdmins, GroupLevels.PowerUser, false)]
+    [InlineData(OidcProviderSettings.TwoFactorAdmins, GroupLevels.User, false)]
+    [InlineData(OidcProviderSettings.TwoFactorEveryone, GroupLevels.User, true)]
+    [InlineData("nonsense", GroupLevels.Admin, false)]
+    public void Admins_or_everyone(string rule, int groupId, bool required) => Assert.Equal(required, OidcAssurance.Requires(rule, groupId));
+
+    // Columns: trust the provider, required, proved, already retried, can retry, has a HomePort code.
+    [Theory]
+    [InlineData(true, false, false, false, false, true, nameof(TwoFactorStep.Continue))]
+    [InlineData(true, true, true, false, true, true, nameof(TwoFactorStep.Continue))]
+    [InlineData(true, true, false, false, true, false, nameof(TwoFactorStep.RetryAtProvider))]
+    [InlineData(true, true, false, true, true, true, nameof(TwoFactorStep.AskHomePortCode))]
+    [InlineData(true, true, false, true, true, false, nameof(TwoFactorStep.Refuse))]
+    [InlineData(true, true, false, false, false, false, nameof(TwoFactorStep.Refuse))]
+    [InlineData(false, false, true, false, true, true, nameof(TwoFactorStep.AskHomePortCode))]
+    [InlineData(false, false, true, false, true, false, nameof(TwoFactorStep.Continue))]
+    [InlineData(false, true, true, false, true, false, nameof(TwoFactorStep.Refuse))]
+    public void What_a_sign_in_does_about_the_second_step(bool trust, bool required, bool proved, bool retried, bool canRetry, bool hasCode, string expected)
+    {
+        var provider = new OidcProviderSettings { TrustProviderTwoFactor = trust, TwoFactor = required ? OidcProviderSettings.TwoFactorEveryone : OidcProviderSettings.TwoFactorNone };
+
+        Assert.Equal(expected, OidcAssurance.Decide(provider, GroupLevels.User, proved, retried, canRetry, hasCode).ToString());
+    }
+
+    [Fact]
+    public async Task The_session_keeps_amr_acr_auth_time_and_sid()
+    {
+        await _test.ConfigureAsync();
+        var authTime = DateTimeOffset.UtcNow.AddMinutes(-3).ToUnixTimeSeconds();
+        _test.Idp.Claims["amr"] = new[] { "pwd", "mfa" };
+        _test.Idp.Claims["acr"] = "urn:example:acr:silver";
+        _test.Idp.Claims["auth_time"] = authTime;
+        _test.Idp.Claims["sid"] = "provider-session-1";
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client);
+
+        var session = await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct));
+        Assert.Equal("pwd mfa", session.Amr);
+        Assert.Equal("urn:example:acr:silver", session.Acr);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(authTime).UtcDateTime, session.AuthTime);
+        Assert.Equal("provider-session-1", session.ProviderSid);
+        Assert.Equal(OidcAssurance.ByProvider, session.SecondFactor);
+        // Only kept while "sign out at the provider too" is on.
+        Assert.Null(session.IdTokenHint);
+    }
+
+    [Fact]
+    public async Task An_admin_without_a_second_step_is_refused_and_gets_no_session()
+    {
+        await ConfigureAdminsRequiredAsync();
+        _test.Idp.Claims["amr"] = new[] { "pwd" };
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client);
+        var html = await response.Content.ReadAsStringAsync(Ct);
+
+        Assert.Contains("needs a second sign-in step", html, StringComparison.Ordinal);
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+        Assert.True(await _test.WithDbAsync(db => db.AuditLog.AnyAsync(a => a.Action == "signin.oidc-refused", Ct)));
+    }
+
+    [Fact]
+    public async Task An_admin_rule_leaves_people_mapped_elsewhere_alone_and_everyone_holds_them_too()
+    {
+        await ConfigureAdminsRequiredAsync();
+        _test.Idp.Claims["groups"] = new[] { "Staff" };
+        using (var client = _test.Client())
+        {
+            using var signedIn = await _test.SignInAsync(client);
+            Assert.Equal("http://localhost/", signedIn.Headers.Location!.ToString());
+        }
+
+        await _test.ConfigureAsync(provider: p => p.TwoFactor = OidcProviderSettings.TwoFactorEveryone);
+        using var again = _test.Client();
+        using var refused = await _test.SignInAsync(again);
+
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        Assert.Contains("needs a second sign-in step", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_a_second_step_it_asks_the_provider_once_more_then_refuses()
+    {
+        await ConfigureAdminsRequiredAsync(p => p.TwoFactorAcr = "urn:example:acr:mfa");
+        using var client = _test.Client();
+
+        using var first = await _test.SignInAsync(client);
+
+        Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+        var retry = first.Headers.Location!;
+        Assert.StartsWith(FakeIdp.Issuer + "/authorize?", retry.ToString(), StringComparison.Ordinal);
+        var query = QueryHelpers.ParseQuery(retry.Query);
+        Assert.Equal("urn:example:acr:mfa", query["acr_values"].ToString());
+        Assert.Equal("login", query["prompt"].ToString());
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+
+        // The provider still doesn't say so: no third round.
+        using var second = await CallbackAsync(client, retry);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Contains("needs a second sign-in step", await second.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+
+        // Asked again, the provider's acr says it did.
+        using var third = await _test.SignInAsync(client);
+        _test.Idp.Claims["acr"] = "urn:example:acr:mfa";
+        using var done = await CallbackAsync(client, third.Headers.Location!);
+        Assert.Equal("http://localhost/", done.Headers.Location!.ToString());
+        Assert.Equal(OidcAssurance.ByProvider, (await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).SecondFactor);
+    }
+
+    [Fact]
+    public async Task A_second_step_at_the_provider_skips_homeports_own_code()
+    {
+        await _test.ConfigureAsync();
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User, "alice@example.test");
+        await AddTotpAsync(alice);
+        _test.Idp.Claims["amr"] = new[] { "mfa" };
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client);
+
+        Assert.Equal("http://localhost/", response.Headers.Location!.ToString());
+        Assert.Equal(OidcAssurance.ByProvider, (await _test.WithDbAsync(db => db.Sessions.SingleAsync(s => s.UserId == alice.Id, Ct))).SecondFactor);
+        var page = await client.GetStringAsync(new Uri("/account/security", UriKind.Relative), Ct);
+        Assert.Contains("Two-step verification: done at Keycloak", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Not_trusting_the_provider_asks_for_homeports_code_before_any_session()
+    {
+        await _test.ConfigureAsync(provider: p => p.TrustProviderTwoFactor = false);
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User, "alice@example.test");
+        await AddTotpAsync(alice);
+        _test.Idp.Claims["amr"] = new[] { "mfa" };
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client);
+
+        Assert.Equal($"{AuthSetup.SignInPath}?{OidcTwoStep.QueryFlag}=1", response.Headers.Location!.ToString());
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+        var page = await client.GetStringAsync(response.Headers.Location, Ct);
+        Assert.Contains("You signed in with Keycloak. HomePort also needs the code from your authenticator app.", page, StringComparison.Ordinal);
+    }
+
+    private Task ConfigureAdminsRequiredAsync(Action<OidcProviderSettings>? more = null)
+    {
+        _test.Idp.Claims["groups"] = new[] { "Owners" };
+        return _test.ConfigureAsync(
+            global: g => g.GroupMappings = new() { ["Owners"] = GroupLevels.Admin, ["Staff"] = GroupLevels.User },
+            provider: p =>
+            {
+                p.TwoFactor = OidcProviderSettings.TwoFactorAdmins;
+                more?.Invoke(p);
+            });
+    }
+
+    private async Task<HttpResponseMessage> CallbackAsync(HttpClient client, Uri authorizeUrl)
+    {
+        var code = _test.Idp.Approve(authorizeUrl);
+        var state = QueryHelpers.ParseQuery(authorizeUrl.Query)["state"].ToString();
+        return await client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code={code}&state={state}", UriKind.Relative), Ct);
+    }
+
+    private async Task AddTotpAsync(User user)
+    {
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(user.Id), "JBSWY3DPEHPK3PXP", Ct);
+    }
+}

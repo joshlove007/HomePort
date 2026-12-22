@@ -30,6 +30,31 @@ internal static partial class OidcAccounts
             return true;
         }, cancellationToken);
 
+    /// <summary>
+    /// A re-check of a signed-in session: the identity must still be linked to <paramref name="userId"/>, the account may
+    /// still sign in, and the group mapping applies as at sign-in. Throws <see cref="OidcSignInException"/> otherwise.
+    /// </summary>
+    public static Task RefreshAsync(
+        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, int userId, DateTime now, ILogger logger, CancellationToken cancellationToken) =>
+        InWriteLockAsync(db, async () =>
+        {
+            var link = await db.ExternalLogins.Include(l => l.User)
+                .FirstOrDefaultAsync(l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
+            if (link?.User is not { } user || user.Id != userId)
+            {
+                throw new OidcSignInException($"{providerName} answered for a different account.");
+            }
+
+            CheckCanSignIn(user);
+            if (updateGroups && mappedGroup is { } group)
+            {
+                await ApplyMappedGroupAsync(db, user, await ExistingGroupAsync(db, group, settings, cancellationToken), providerId, providerName, now, logger, cancellationToken);
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            return true;
+        }, cancellationToken);
+
     // Serializable makes SQLite start with BEGIN IMMEDIATE, taking the write lock before the first read, so the "not
     // linked yet" checks and the insert that relies on them can't interleave with another sign-in doing the same.
     private static async Task<T> InWriteLockAsync<T>(HomePortDb db, Func<Task<T>> work, CancellationToken cancellationToken)

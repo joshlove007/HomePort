@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -16,6 +17,23 @@ internal sealed record OidcDiscovery(
     [property: JsonPropertyName("jwks_uri")] string? JwksUri,
     [property: JsonPropertyName("end_session_endpoint")] string? EndSessionEndpoint)
 {
+    /// <summary>The <c>acr</c> values the provider says it can be asked for; null when it doesn't say.</summary>
+    [JsonPropertyName("acr_values_supported")]
+    public IReadOnlyList<string>? AcrValuesSupported { get; init; }
+
+    /// <summary>The <c>prompt</c> values the provider accepts (OpenID Connect Prompt Create 1.0); null when it doesn't say.</summary>
+    [JsonPropertyName("prompt_values_supported")]
+    public IReadOnlyList<string>? PromptValuesSupported { get; init; }
+
+    /// <summary>Whether <c>prompt=<paramref name="value"/></c> may be sent: the provider lists it, or lists nothing.</summary>
+    public bool SupportsPrompt(string value) => PromptValuesSupported is null || PromptValuesSupported.Contains(value, StringComparer.Ordinal);
+
+    [JsonPropertyName("backchannel_logout_supported")]
+    public bool? BackChannelLogoutSupported { get; init; }
+
+    [JsonPropertyName("frontchannel_logout_supported")]
+    public bool? FrontChannelLogoutSupported { get; init; }
+
     /// <summary>The first field sign-in needs that the document lacks, or null when it has them all.</summary>
     public string? MissingField() =>
         string.IsNullOrWhiteSpace(AuthorizationEndpoint) ? "authorization_endpoint"
@@ -48,6 +66,7 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
 
     private static readonly TimeSpan CacheFor = TimeSpan.FromHours(1);
+    private static readonly TimeSpan MinRefreshInterval = TimeSpan.FromMinutes(1);
     private const string GraphBase = "https://graph.microsoft.com/";
     private const int MaxGraphPages = 10;
 
@@ -101,9 +120,22 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
     public async Task<IList<SecurityKey>> GetSigningKeysAsync(string jwksUri, bool fresh, CancellationToken cancellationToken)
     {
         var key = ("oidc-jwks", jwksUri);
+        // Reading the keys again (a token names a key HomePort hasn't seen) happens at most once a minute per key list:
+        // anyone can post a token to the logout endpoint, and the provider mustn't see HomePort hammering it.
+        var refreshed = ("oidc-jwks-refreshed", jwksUri);
+        if (fresh && cache.TryGetValue(refreshed, out _))
+        {
+            fresh = false;
+        }
+
         if (!fresh && cache.TryGetValue(key, out IList<SecurityKey>? cached) && cached is not null)
         {
             return cached;
+        }
+
+        if (fresh)
+        {
+            cache.Set(refreshed, true, MinRefreshInterval);
         }
 
         RequireSecure(jwksUri, "jwks_uri");
@@ -111,6 +143,13 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
         var keys = new JsonWebKeySet(json).GetSigningKeys();
         cache.Set(key, keys, CacheFor);
         return keys;
+    }
+
+    /// <summary>The keys the provider publishes right now, read fresh (for the admin page; sign-in keeps using its cache until it needs another key).</summary>
+    public async Task<IReadOnlyList<OidcPublishedKey>> GetPublishedKeysAsync(string jwksUri, CancellationToken cancellationToken)
+    {
+        RequireSecure(jwksUri, "jwks_uri");
+        return OidcKeyPins.Describe(await http.GetStringAsync(jwksUri, cancellationToken));
     }
 
     /// <summary>Redeems the authorization code. Failures become a readable <see cref="OidcSignInException"/>.</summary>
@@ -126,7 +165,7 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             LogUnreachable(logger, exception, "token endpoint");
-            throw new OidcSignInException("Failed to exchange authorization code. The identity provider couldn't be reached.");
+            throw new OidcProviderUnreachableException("Failed to exchange authorization code. The identity provider couldn't be reached.");
         }
 
         using (response)
@@ -135,11 +174,12 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
             if (!response.IsSuccessStatusCode || body is not { ValueKind: JsonValueKind.Object } json)
             {
                 var error = body is { ValueKind: JsonValueKind.Object } e ? e : default;
-                throw new OidcSignInException(OidcErrors.ForTokenError(
-                    StringOf(error, "error"),
-                    StringOf(error, "error_description"),
-                    CodesOf(error),
-                    usesCertificate));
+                var code = StringOf(error, "error");
+                var message = OidcErrors.ForTokenError(code, StringOf(error, "error_description"), CodesOf(error), usesCertificate);
+                // The provider having trouble is worth trying again later (a re-check keeps the session meanwhile).
+                var trouble = (int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests ||
+                              code is "server_error" or "temporarily_unavailable";
+                throw trouble ? new OidcProviderUnreachableException(message) : new OidcSignInException(message);
             }
 
             var idToken = StringOf(json, "id_token");

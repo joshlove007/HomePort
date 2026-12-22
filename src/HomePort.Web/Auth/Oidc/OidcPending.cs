@@ -20,6 +20,12 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
 
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
 
+    /// <summary>This attempt already asked the provider once more for a second step, so it isn't asked again.</summary>
+    public bool Retried { get; init; }
+
+    /// <summary>Set for a re-check (<c>prompt=none</c>) of the session with this handle (<c>SessionConsole.Handle</c>) rather than a sign-in.</summary>
+    public string? Recheck { get; init; }
+
     // Longer than Lifetime so a late callback hears "took longer than 10 minutes" rather than "already used".
     private static readonly TimeSpan KeepFor = TimeSpan.FromHours(1);
 

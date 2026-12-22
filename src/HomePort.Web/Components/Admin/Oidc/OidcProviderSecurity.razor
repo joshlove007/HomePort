@@ -1,0 +1,274 @@
+@* The provider page's assurance settings: signing-key pins, two-factor, signing out with the provider and the re-check.
+   Edits change the provider form the page saves; Changed tells the page so its unsaved-changes bar updates. *@
+@inject OidcHttp Oidc
+
+<MudCard Outlined="true" Class="mb-6">
+    <MudCardContent>
+        <MudText Typo="Typo.h6" HtmlTag="h2">Signing keys</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+            Pin the keys @Preset.NameFor(Settings) signs with, and HomePort refuses sign-ins signed by any other key, even one the
+            provider's own key list names. That protects you if the provider's website is taken over. Compare each thumbprint with
+            the one the provider shows in its own settings before you pin it. With nothing pinned, any key it publishes is accepted.
+        </MudText>
+
+        @if (_keysError is not null)
+        {
+            <MudAlert Severity="Severity.Warning" Class="mb-3">
+                @_keysError
+                <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="LoadAsync" Class="ml-2">Retry</MudButton>
+            </MudAlert>
+        }
+        else if (_keys is null)
+        {
+            <MudSkeleton Height="32px" Class="mb-2" />
+            <MudSkeleton Height="32px" Class="mb-2" />
+        }
+        else
+        {
+            @if (Pins.Count > 0 && _keys.Any(k => k.Thumbprint is not null && !IsPinned(k.Thumbprint)))
+            {
+                <MudAlert Severity="Severity.Warning" Class="mb-3">
+                    Your provider announced a new key: pin it before it starts signing, or sign-ins signed with it will be refused.
+                </MudAlert>
+            }
+            else if (Pins.Count == 0)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">No keys are pinned: HomePort accepts any key the provider publishes.</MudAlert>
+            }
+
+            @if (_keys.Count == 0)
+            {
+                <MudText Class="mud-text-secondary">The provider publishes no signing keys right now.</MudText>
+            }
+            else
+            {
+                @* A list rather than a table: key ids and thumbprints are long, and each key wraps onto lines of its own on a phone. *@
+                <div class="d-flex flex-column gap-2" role="list" aria-label="The provider's signing keys">
+                    @foreach (var key in _keys)
+                    {
+                        <MudPaper Outlined="true" Class="pa-3 d-flex flex-wrap align-center gap-3" role="listitem">
+                            <div style="flex: 1 1 18rem; min-width: 0">
+                                <MudText Typo="Typo.body2">
+                                    Key id <code style="word-break: break-all">@(key.KeyId ?? "–")</code> · @(key.Algorithm ?? key.KeyType ?? "–")
+                                </MudText>
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                                    Thumbprint (SHA-256) <code style="word-break: break-all">@(key.Thumbprint ?? "can't be pinned")</code>
+                                </MudText>
+                            </div>
+                            @if (key.Thumbprint is { } thumbprint)
+                            {
+                                <div class="d-flex align-center gap-2">
+                                    @if (IsPinned(thumbprint))
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined">Pinned</MudChip>
+                                        <MudButton Size="Size.Small" Disabled="ReadOnly" OnClick="@(() => UnpinAsync(thumbprint))" aria-label="@($"Unpin key {key.KeyId}")">Unpin</MudButton>
+                                    }
+                                    else
+                                    {
+                                        <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="ReadOnly" OnClick="@(() => PinAsync(thumbprint))" aria-label="@($"Pin key {key.KeyId}")">Pin</MudButton>
+                                    }
+                                </div>
+                            }
+                        </MudPaper>
+                    }
+                </div>
+            }
+        }
+
+        @foreach (var pin in Pins.Where(p => _keys?.Any(k => k.Thumbprint == p) != true))
+        {
+            <div class="d-flex align-center gap-2 mt-2">
+                <MudText Typo="Typo.body2">Pinned, not published right now: <code style="word-break: break-all">@pin</code></MudText>
+                <MudButton Size="Size.Small" Disabled="ReadOnly" OnClick="@(() => UnpinAsync(pin))" aria-label="@($"Remove the pin {pin}")">Remove</MudButton>
+            </div>
+        }
+
+        @if (!ReadOnly)
+        {
+            <div class="d-flex align-center gap-2 mt-4">
+                <MudTextField T="string" @bind-Value="_manualPin" Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" Label="Pin a thumbprint"
+                              Error="@(_manualPinError is not null)" ErrorText="@_manualPinError"
+                              HelperText="For a key the provider shows you before it publishes it. Base64url, as listed above." />
+                <MudButton Variant="Variant.Outlined" OnClick="AddManualPinAsync" Disabled="@string.IsNullOrWhiteSpace(_manualPin)">Pin</MudButton>
+            </div>
+        }
+        <div class="d-flex align-center gap-2 mt-2">
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">Pins take effect when you save.</MudText>
+            <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="LoadAsync">Read the keys again</MudButton>
+        </div>
+    </MudCardContent>
+</MudCard>
+
+<MudCard Outlined="true" Class="mb-6">
+    <MudCardContent>
+        <MudForm Disabled="ReadOnly">
+            <MudText Typo="Typo.h6" HtmlTag="h2">Two-factor sign-in</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                HomePort reads how @Preset.NameFor(Settings) says you signed in (its <code>amr</code> and <code>acr</code> claims). Multi-factor
+                means <code>amr</code> has <code>mfa</code>, or a password plus <code>otp</code>, <code>hwk</code>, <code>swk</code>, <code>fido</code>
+                or <code>sms</code>, or <code>acr</code> is the value below. @(Preset.IsEntra ? "Microsoft Entra puts mfa in amr once the person did multi-factor; add amr as an optional claim of the ID token if it's missing." : null)
+            </MudText>
+            <MudSelect T="string" Variant="Variant.Outlined" Margin="Margin.Dense" Value="Settings.TwoFactor" ValueChanged="@(value => SetAsync(() => Settings.TwoFactor = value))"
+                       Label="Two-factor from this provider">
+                <MudSelectItem Value="@OidcProviderSettings.TwoFactorNone">Not required</MudSelectItem>
+                <MudSelectItem Value="@OidcProviderSettings.TwoFactorAdmins">Required for Admins and Co-Admins</MudSelectItem>
+                <MudSelectItem Value="@OidcProviderSettings.TwoFactorEveryone">Required for everyone</MudSelectItem>
+            </MudSelect>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">
+                Judged on the HomePort group someone lands in after group mapping. Without it, HomePort asks once more with the value
+                below (when set), then for the person's HomePort code if they set one up, else refuses the sign-in.
+            </MudText>
+            <MudSwitch T="bool" Value="Settings.TrustProviderTwoFactor" ValueChanged="@(value => SetAsync(() => Settings.TrustProviderTwoFactor = value))" Color="Color.Primary" Class="mt-3"
+                       Label="Trust the provider's two-factor: skip HomePort's own code when the provider did one" />
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                On (the default): a second step the provider reports counts. Off: only HomePort's own code counts, and people who set it
+                up under Account › Security are asked for it after every sign-in with this provider.
+            </MudText>
+            <MudTextField T="string" Value="Settings.TwoFactorAcr" ValueChanged="@(value => SetAsync(() => Settings.TwoFactorAcr = value?.Trim() ?? string.Empty))" Immediate="true"
+                          Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-3" Label="acr value that means multi-factor (optional)"
+                          HelperText="@AcrHelp" />
+        </MudForm>
+    </MudCardContent>
+</MudCard>
+
+<MudCard Outlined="true" Class="mb-6">
+    <MudCardContent>
+        <MudForm Disabled="ReadOnly">
+            <MudText Typo="Typo.h6" HtmlTag="h2">Signing out</MudText>
+            <MudSwitch T="bool" Value="Settings.SignOutAtProvider" ValueChanged="@(value => SetAsync(() => Settings.SignOutAtProvider = value))" Color="Color.Primary"
+                       Label="Sign out at the provider too" />
+            @if (Settings.SignOutAtProvider)
+            {
+                @if (_discovery is { } discovery && string.IsNullOrWhiteSpace(discovery.EndSessionEndpoint))
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">The provider's discovery document has no end_session_endpoint, so HomePort can't sign out there.</MudAlert>
+                }
+                <MudTextField Immediate="true" T="string" Value="@OidcLogout.SignedOutUrl(BaseUrl)" ReadOnly="true" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-2"
+                              Label="Post-logout redirect URI to register at the provider" />
+            }
+
+            <MudSwitch T="bool" Value="Settings.BackChannelLogout" ValueChanged="@(value => SetAsync(() => Settings.BackChannelLogout = value))" Color="Color.Primary" Class="mt-4"
+                       Label="Accept back-channel logout (the provider tells HomePort when someone signs out there)" />
+            @if (Settings.BackChannelLogout)
+            {
+                <MudTextField Immediate="true" T="string" Value="@(BaseUrl.TrimEnd('/') + OidcLogout.BackChannelPath(Preset.Id))" ReadOnly="true" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-2"
+                              Label="Back-channel logout URI to register at the provider" />
+                @if (_discovery is { BackChannelLogoutSupported: false })
+                {
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">The provider's discovery document says it doesn't send back-channel logouts.</MudText>
+                }
+            }
+
+            <MudSwitch T="bool" Value="Settings.FrontChannelLogout" ValueChanged="@(value => SetAsync(() => Settings.FrontChannelLogout = value))" Color="Color.Primary" Class="mt-4"
+                       Label="Accept front-channel logout (the provider loads a HomePort page in a hidden frame; Microsoft Entra does this)" />
+            @if (Settings.FrontChannelLogout)
+            {
+                <MudTextField Immediate="true" T="string" Value="@(BaseUrl.TrimEnd('/') + OidcLogout.FrontChannelPath(Preset.Id))" ReadOnly="true" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-2"
+                              Label="Front-channel logout URL to register at the provider"
+                              HelperText="@(Preset.IsEntra ? "Also add sid as an optional claim of the ID token, so HomePort knows which session to end." : "The provider must send the session id (sid) it put in the ID token.")" />
+            }
+        </MudForm>
+    </MudCardContent>
+</MudCard>
+
+<MudCard Outlined="true" Class="mb-6">
+    <MudCardContent>
+        <MudForm Disabled="ReadOnly">
+            <MudText Typo="Typo.h6" HtmlTag="h2">Re-check sign-ins</MudText>
+            <MudNumericField Immediate="true" T="int" Value="Settings.RecheckHours" ValueChanged="@(value => SetAsync(() => Settings.RecheckHours = Math.Clamp(value, 0, OidcProviderSettings.MaxRecheckHours)))"
+                             Min="0" Max="OidcProviderSettings.MaxRecheckHours" Variant="Variant.Outlined" Margin="Margin.Dense" Label="Re-check sign-in every N hours"
+                             HelperText="0 is off. 4 is a good start: on the first page load after that, HomePort quietly asks the provider whether the person is still signed in there, and ends the HomePort session if not. While the provider can't be reached, sessions go on." />
+        </MudForm>
+    </MudCardContent>
+</MudCard>
+
+@code {
+    // Cascaded by the provider page: a component parameter must be public, and these types are internal.
+    [CascadingParameter]
+    private OidcPreset Preset { get; set; } = default!;
+
+    [CascadingParameter]
+    private OidcProviderSettings Settings { get; set; } = default!;
+
+    /// <summary>HomePort's base URL ending in <c>/</c>, for the addresses to register at the provider.</summary>
+    [Parameter, EditorRequired]
+    public string BaseUrl { get; set; } = "/";
+
+    [Parameter]
+    public bool ReadOnly { get; set; }
+
+    [Parameter]
+    public EventCallback Changed { get; set; }
+
+    private IReadOnlyList<OidcPublishedKey>? _keys;
+    private OidcDiscovery? _discovery;
+    private string? _keysError;
+    private string? _manualPin;
+    private string? _manualPinError;
+
+    private List<string> Pins => Settings.PinnedKeys;
+
+    private string AcrHelp =>
+        _discovery?.AcrValuesSupported is { Count: > 0 } supported
+            ? $"The provider supports: {string.Join(", ", supported)}. HomePort also asks for it once when a sign-in came back without a second step."
+            : "When set, it counts as multi-factor, and HomePort asks for it once when a sign-in came back without a second step.";
+
+    // Read once when the page opens (and on request), never while the discovery URL is being typed.
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _keysError = null;
+        _keys = null;
+        if (Preset.DiscoveryUrlFor(Settings) is not { } url)
+        {
+            _keysError = "Set the discovery URL first; the keys come from the provider's key list.";
+            return;
+        }
+
+        try
+        {
+            _discovery = await Oidc.GetDiscoveryAsync(url, fresh: false, CancellationToken.None);
+            _keys = string.IsNullOrWhiteSpace(_discovery.JwksUri) ? [] : await Oidc.GetPublishedKeysAsync(_discovery.JwksUri, CancellationToken.None);
+        }
+        catch (OidcConfigurationException exception)
+        {
+            _keysError = exception.Message;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException or ArgumentException or TaskCanceledException)
+        {
+            _keysError = "The provider's signing keys couldn't be read right now.";
+        }
+    }
+
+    private bool IsPinned(string thumbprint) => Pins.Contains(thumbprint, StringComparer.Ordinal);
+
+    private Task PinAsync(string thumbprint) => SetAsync(() => Settings.PinnedKeys = OidcKeyPins.Normalize([.. Pins, thumbprint]));
+
+    private Task UnpinAsync(string thumbprint) => SetAsync(() => Settings.PinnedKeys = [.. Pins.Where(p => p != thumbprint)]);
+
+    private async Task AddManualPinAsync()
+    {
+        var pin = (_manualPin ?? string.Empty).Trim().TrimEnd('=');
+        if (!OidcKeyPins.IsWellFormed(pin))
+        {
+            _manualPinError = "A thumbprint is 43 characters of base64url (A to Z, a to z, 0 to 9, - and _).";
+            return;
+        }
+
+        _manualPin = null;
+        _manualPinError = null;
+        await PinAsync(pin);
+    }
+
+    private async Task SetAsync(Action change)
+    {
+        if (ReadOnly)
+        {
+            return;
+        }
+
+        change();
+        await Changed.InvokeAsync();
+    }
+}
