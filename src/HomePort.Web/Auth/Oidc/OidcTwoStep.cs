@@ -4,7 +4,7 @@ using HomePort.Data;
 namespace HomePort.Web.Auth.Oidc;
 
 /// <summary>A single sign-on waiting for the person's HomePort two-factor code: everything needed to finish it.</summary>
-internal sealed record OidcTwoStepState(OidcSessionInfo Session, Dictionary<string, string> ProviderTokens, string ReturnUrl)
+internal sealed record OidcTwoStepState(OidcSessionInfo Session, Dictionary<string, string> ProviderTokens, string ReturnUrl, OidcAccountUpdate Account)
 {
     // The generated ToString would print the provider's tokens.
     public override string ToString() => $"OidcTwoStepState {{ Provider = {Session.ProviderId} }}";
@@ -43,9 +43,10 @@ internal static class OidcTwoStep
 
     /// <summary>
     /// Finishes the sign-in once the code checked out (<paramref name="payload"/> is what <see cref="Begin"/> parked).
-    /// False when the provider isn't usable any more.
+    /// False when the provider isn't usable any more, the account can't sign in now, or its security stamp is no longer
+    /// <paramref name="expectedStamp"/> (the challenge's) once the session exists.
     /// </summary>
-    public static async Task<bool> CompleteAsync(HttpContext http, User user, string payload, CancellationToken cancellationToken)
+    public static async Task<bool> CompleteAsync(HttpContext http, User user, string payload, string expectedStamp, CancellationToken cancellationToken)
     {
         http.Response.Cookies.Delete(Cookie, Options(http, null));
         var state = JsonSerializer.Deserialize<OidcTwoStepState>(payload);
@@ -60,8 +61,15 @@ internal static class OidcTwoStep
             return false;
         }
 
-        await OidcFlow.FinishSignInAsync(http, user, state.Session with { SecondFactor = OidcAssurance.ByHomePort }, state.ProviderTokens, cancellationToken);
-        return true;
+        try
+        {
+            return await OidcFlow.FinishSignInAsync(
+                http, user, state.Session with { SecondFactor = OidcAssurance.ByHomePort }, state.ProviderTokens, state.Account, expectedStamp, cancellationToken);
+        }
+        catch (OidcSignInException)
+        {
+            return false;
+        }
     }
 
     /// <summary>The provider's name for the code page ("Signed in with ...").</summary>

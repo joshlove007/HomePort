@@ -307,7 +307,7 @@
         switch (await PasswordSignIn.CheckTwoFactorAsync(HttpContext, _settings, user, Code, entry.SecurityStamp, Aborted))
         {
             case SignInStatus.Success when OidcTwoStep.IsSingleSignOn(entry) && Pending.Take(PendingKey!) is { } parked:
-                if (await OidcTwoStep.CompleteAsync(HttpContext, user, parked, Aborted))
+                if (await OidcTwoStep.CompleteAsync(HttpContext, user, parked, entry.SecurityStamp, Aborted))
                 {
                     Navigation.NavigateTo(SignInContinue.AfterPost(entry.ReturnUrl));
                     break;

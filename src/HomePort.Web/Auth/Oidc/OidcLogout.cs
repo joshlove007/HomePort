@@ -250,13 +250,14 @@ internal static partial class OidcLogout
     {
         var method = OidcSessionInfo.MethodFor(providerId);
         var sessions = db.Sessions.Where(s => s.Method == method && !s.Revoked);
+        int? subjectUserId = null;
         if (sub is not null)
         {
-            var userId = await db.ExternalLogins.AsNoTracking()
+            subjectUserId = await db.ExternalLogins.AsNoTracking()
                 .Where(l => l.Provider == providerId && l.Issuer == issuer && l.Subject == sub)
                 .Select(l => (int?)l.UserId)
                 .FirstOrDefaultAsync(cancellationToken);
-            sessions = userId is { } id ? sessions.Where(s => s.UserId == id) : sessions.Where(_ => false);
+            sessions = subjectUserId is { } id ? sessions.Where(s => s.UserId == id) : sessions.Where(_ => false);
         }
 
         if (sid is not null)
@@ -274,6 +275,12 @@ internal static partial class OidcLogout
 
         if (ended.Count == 0)
         {
+            // A sign-in still waiting for its two-factor code has no session yet; a new stamp ends that challenge too.
+            if (subjectUserId is { } waiting)
+            {
+                await NewStampAsync(db, waiting, cancellationToken);
+            }
+
             db.AuditLog.Add(new AuditEntry { Time = now, Action = action, Detail = $"{providerId} sent a {source} logout that matched no HomePort session" });
             await db.SaveChangesAsync(cancellationToken);
             return 0;
@@ -283,8 +290,7 @@ internal static partial class OidcLogout
         await db.Sessions.Where(s => ids.Contains(s.Id)).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
         foreach (var userId in ended.Select(e => e.UserId).Distinct())
         {
-            var stamp = User.NewSecurityStamp();
-            await db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, stamp), cancellationToken);
+            await NewStampAsync(db, userId, cancellationToken);
         }
 
         db.AccessChanged();
@@ -303,6 +309,12 @@ internal static partial class OidcLogout
 
         await db.SaveChangesAsync(cancellationToken);
         return ended.Count;
+    }
+
+    private static async Task NewStampAsync(HomePortDb db, int userId, CancellationToken cancellationToken)
+    {
+        var stamp = User.NewSecurityStamp();
+        await db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, stamp), cancellationToken);
     }
 
     /// <summary>The origin of the provider's pages (where its sign-out runs), for <c>frame-ancestors</c>; null when there isn't a usable one.</summary>

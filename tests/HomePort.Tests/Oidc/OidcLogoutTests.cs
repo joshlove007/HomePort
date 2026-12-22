@@ -42,6 +42,19 @@ public sealed partial class OidcLogoutTests : IDisposable
         Assert.True(await RevokedAsync());
     }
 
+    [Fact]
+    public async Task A_logout_token_naming_a_person_without_sessions_still_ends_their_waiting_two_factor_step()
+    {
+        await SignedInAsync(p => p.BackChannelLogout = true);
+        await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
+        var before = await _test.WithDbAsync(db => db.Users.Select(u => u.SecurityStamp).SingleAsync(Ct));
+
+        using var response = await PostLogoutAsync(_test.Idp.LogoutToken(new() { ["sub"] = "sub-alice" }));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.NotEqual(before, await _test.WithDbAsync(db => db.Users.Select(u => u.SecurityStamp).SingleAsync(Ct)));
+    }
+
     public static TheoryData<string, bool> BadTokens => new()
     {
         { "signed by a key the provider doesn't publish", true },

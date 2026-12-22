@@ -2,6 +2,7 @@ using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -202,6 +203,49 @@ public sealed class OidcAssuranceTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
         Assert.Contains("needs a second sign-in step", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_sign_in_refused_for_its_second_step_leaves_the_account_in_its_group()
+    {
+        await ConfigureAdminsRequiredAsync(p => p.UpdateGroupsOnLogin = OidcProviderSettings.UpdateOn);
+        _test.Idp.Claims["groups"] = new[] { "Staff" };
+        using (var client = _test.Client())
+        {
+            using var signedIn = await _test.SignInAsync(client);
+            Assert.Equal("http://localhost/", signedIn.Headers.Location!.ToString());
+        }
+
+        // Now in the provider's Owners group (Admin here), signed in with a password only.
+        _test.Idp.Claims["groups"] = new[] { "Owners" };
+        _test.Idp.Claims["amr"] = new[] { "pwd" };
+        using var again = _test.Client();
+        using var refused = await _test.SignInAsync(again);
+
+        Assert.Contains("needs a second sign-in step", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(GroupLevels.User, await _test.WithDbAsync(db => db.Users.Select(u => u.GroupId).SingleAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task A_stamp_changed_before_the_session_exists_revokes_it()
+    {
+        await _test.ConfigureAsync();
+        using (var client = _test.Client())
+        {
+            using var signedIn = await _test.SignInAsync(client);
+        }
+
+        var link = await _test.WithDbAsync(db => db.ExternalLogins.Include(l => l.User).SingleAsync(Ct));
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        var user = await scope.ServiceProvider.GetRequiredService<HomePortDb>().Users.SingleAsync(u => u.Id == link.UserId, Ct);
+        var info = new OidcSessionInfo("keycloak", null, null, null, null, null, null);
+
+        var finished = await OidcFlow.FinishSignInAsync(
+            http, user, info, [], new OidcAccountUpdate(link.Issuer, link.Subject, null, false), "an-older-stamp", Ct);
+
+        Assert.False(finished);
+        Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => !s.Revoked, Ct)));
     }
 
     [Fact]

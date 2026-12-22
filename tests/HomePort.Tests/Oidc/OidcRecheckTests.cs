@@ -187,6 +187,23 @@ public sealed class OidcRecheckTests : IDisposable
         Assert.Equal(proves ? OidcAssurance.ByProvider : null, session.SecondFactor);
     }
 
+    [Fact]
+    public async Task The_last_admin_kept_admin_by_the_mapping_still_needs_the_second_step()
+    {
+        using var client = await SignedInAsync(recheckHours: 4, provider: p => p.TwoFactor = OidcProviderSettings.TwoFactorAdmins);
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Username == "alice").ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.Admin), Ct));
+        _test.Time.Offset = TimeSpan.FromHours(5);
+
+        // Mapped to Users now, but as the only Admin she stays Admin, so the Admins' rule applies.
+        var authorize = await StartRecheckAsync(client, "/account/security");
+        _test.Idp.Claims["groups"] = new[] { "Staff" };
+        _test.Idp.Claims["amr"] = new[] { "pwd" };
+        using var back = await CallbackAsync(client, authorize, $"code={_test.Idp.Approve(authorize)}");
+
+        Assert.True((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).Revoked);
+        Assert.Equal(GroupLevels.Admin, await GroupAsync());
+    }
+
     // Alice signs in, mapped into Power Users by her Owners group, with group updates at sign-in on.
     private async Task<HttpClient> SignedInAsync(int recheckHours, Action<OidcProviderSettings>? provider = null)
     {

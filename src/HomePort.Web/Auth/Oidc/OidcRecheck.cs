@@ -174,23 +174,31 @@ internal static partial class OidcRecheck
         // Admins): unless this answer proves one, they sign in again, where the rule applies.
         var proved = provider.TrustProviderTwoFactor &&
             OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr);
-        var current = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => new { s.SecondFactor, s.User!.GroupId }).FirstOrDefaultAsync(cancellationToken);
-        var group = provider.ShouldUpdateGroups(config.Global) && redeemed.MappedGroup is { } mapped ? mapped : current?.GroupId;
+        var current = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => new { s.SecondFactor, s.User }).FirstOrDefaultAsync(cancellationToken);
+        var updateGroups = provider.ShouldUpdateGroups(config.Global);
         string? provedBy = proved ? OidcAssurance.ByProvider : null;
-        if (current is null || (group is { } landsIn && OidcAssurance.Requires(provider.TwoFactor, landsIn) && current.SecondFactor is null && !proved))
+        bool NeedsStep(int group) => OidcAssurance.Requires(provider.TwoFactor, group) && current!.SecondFactor is null && !proved;
+        if (current?.User is null || NeedsStep(await OidcAccounts.GroupAfterMappingAsync(db, config.Global, current.User, redeemed.MappedGroup, updateGroups, cancellationToken)))
         {
             return await EndAsync(http, providerId, sessionId, userId, "a second sign-in step is needed for this account", returnUrl);
         }
 
+        int landedIn;
         try
         {
-            await OidcAccounts.RefreshAsync(
-                db, config.Global, providerId, preset.NameFor(provider), redeemed.Identity, redeemed.MappedGroup, provider.ShouldUpdateGroups(config.Global), userId, now,
+            landedIn = await OidcAccounts.RefreshAsync(
+                db, config.Global, providerId, preset.NameFor(provider), redeemed.Identity.Issuer, redeemed.Identity.Subject, redeemed.MappedGroup, updateGroups, userId, now,
                 services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken);
         }
         catch (OidcSignInException exception)
         {
             return await EndAsync(http, providerId, sessionId, userId, exception.Message, returnUrl);
+        }
+
+        // The last-Admin rule may have decided differently by the time the mapping was saved.
+        if (NeedsStep(landedIn))
+        {
+            return await EndAsync(http, providerId, sessionId, userId, "a second sign-in step is needed for this account", returnUrl);
         }
 
         var info = OidcSessionInfo.From(providerId, redeemed.IdClaims, null,

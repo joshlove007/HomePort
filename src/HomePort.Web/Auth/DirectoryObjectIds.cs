@@ -44,7 +44,8 @@ internal static partial class DirectoryObjectIds
 
             await db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(u => u.SetProperty(x => x.DirectoryObjectId, id), cancellationToken);
         }
-        catch (DbUpdateException exception)
+        // ExecuteUpdate throws the provider's own exception (a unique index lost to a concurrent sign-in), not DbUpdateException.
+        catch (Exception exception) when (exception is DbUpdateException or System.Data.Common.DbException)
         {
             LogFailed(logger, exception, userId);
         }

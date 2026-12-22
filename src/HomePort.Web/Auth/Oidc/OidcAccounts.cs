@@ -6,6 +6,12 @@ using Microsoft.EntityFrameworkCore;
 namespace HomePort.Web.Auth.Oidc;
 
 /// <summary>
+/// What a single sign-on saves on the account just before its session starts: the group mapping for the identity
+/// <paramref name="Issuer"/>/<paramref name="Subject"/>, held back until any second step is done.
+/// </summary>
+internal sealed record OidcAccountUpdate(string Issuer, string Subject, int? MappedGroup, bool UpdateGroups);
+
+/// <summary>
 /// Finds, links or creates the HomePort user for an SSO identity. Follows docs/spec/auth-and-sso.md §6.2 step 7 with
 /// the hardening from §9 items 7 and 9: once linked, only <c>(provider, issuer, subject)</c> counts, so a renamed
 /// username or email at the identity provider never moves the link. Linking by username or email happens only on an
@@ -17,7 +23,6 @@ namespace HomePort.Web.Auth.Oidc;
 /// </summary>
 internal static partial class OidcAccounts
 {
-
     public static Task<User> FindOrCreateAsync(
         HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, DateTime now, ILogger logger, CancellationToken cancellationToken) =>
         InWriteLockAsync(db, () => FindOrCreateLockedAsync(db, settings, providerId, providerName, identity, mappedGroup, updateGroups, now, logger, cancellationToken), cancellationToken);
@@ -31,15 +36,16 @@ internal static partial class OidcAccounts
         }, cancellationToken);
 
     /// <summary>
-    /// A re-check of a signed-in session: the identity must still be linked to <paramref name="userId"/>, the account may
-    /// still sign in, and the group mapping applies as at sign-in. Throws <see cref="OidcSignInException"/> otherwise.
+    /// A re-check of a signed-in session, or a sign-in about to start its session: the identity must still be linked to
+    /// <paramref name="userId"/>, the account may still sign in, and the group mapping applies. Returns the account's
+    /// group afterwards. Throws <see cref="OidcSignInException"/> otherwise.
     /// </summary>
-    public static Task RefreshAsync(
-        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, int userId, DateTime now, ILogger logger, CancellationToken cancellationToken) =>
+    public static Task<int> RefreshAsync(
+        HomePortDb db, OidcSettings settings, string providerId, string providerName, string issuer, string subject, int? mappedGroup, bool updateGroups, int userId, DateTime now, ILogger logger, CancellationToken cancellationToken) =>
         InWriteLockAsync(db, async () =>
         {
             var link = await db.ExternalLogins.Include(l => l.User)
-                .FirstOrDefaultAsync(l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
+                .FirstOrDefaultAsync(l => l.Provider == providerId && l.Issuer == issuer && l.Subject == subject, cancellationToken);
             if (link?.User is not { } user || user.Id != userId)
             {
                 throw new OidcSignInException($"{providerName} answered for a different account.");
@@ -52,8 +58,23 @@ internal static partial class OidcAccounts
                 await db.SaveChangesAsync(cancellationToken);
             }
 
-            return true;
+            return user.GroupId;
         }, cancellationToken);
+
+    /// <summary>
+    /// The group <see cref="RefreshAsync"/> would leave <paramref name="user"/> in, last-Admin rule included, without
+    /// changing anything: the two-factor rules are judged on it before the mapping is saved.
+    /// </summary>
+    public static async Task<int> GroupAfterMappingAsync(HomePortDb db, OidcSettings settings, User user, int? mappedGroup, bool updateGroups, CancellationToken cancellationToken)
+    {
+        if (!updateGroups || mappedGroup is not { } mapped)
+        {
+            return user.GroupId;
+        }
+
+        var group = await ExistingGroupAsync(db, mapped, settings, cancellationToken);
+        return await KeepsLastAdminAsync(db, user, group, cancellationToken) ? user.GroupId : group;
+    }
 
     // Serializable makes SQLite start with BEGIN IMMEDIATE, taking the write lock before the first read, so the "not
     // linked yet" checks and the insert that relies on them can't interleave with another sign-in doing the same.
@@ -258,8 +279,7 @@ internal static partial class OidcAccounts
     private static async Task ApplyMappedGroupAsync(
         HomePortDb db, User user, int group, string providerId, string providerName, DateTime now, ILogger logger, CancellationToken cancellationToken)
     {
-        if (user.GroupId == GroupLevels.Admin && group != GroupLevels.Admin &&
-            !await db.Users.AnyAsync(u => u.Id != user.Id && u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked, cancellationToken))
+        if (await KeepsLastAdminAsync(db, user, group, cancellationToken))
         {
             LogKeptLastAdmin(logger, user.Username, providerName, group);
             db.AuditLog.Add(new AuditEntry
@@ -280,6 +300,11 @@ internal static partial class OidcAccounts
             user.GroupId = group;
         }
     }
+
+    // Moving the last active Admin out of Admin would leave nobody to run HomePort.
+    private static async Task<bool> KeepsLastAdminAsync(HomePortDb db, User user, int group, CancellationToken cancellationToken) =>
+        user.GroupId == GroupLevels.Admin && group != GroupLevels.Admin &&
+        !await db.Users.AnyAsync(u => u.Id != user.Id && u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked, cancellationToken);
 
     [LoggerMessage(EventId = 412, Level = LogLevel.Warning, Message = "OIDC: {Username} stays Admin although the {Provider} group mapping says group {Group}: they are the last active Admin. Make another account Admin or map their group to 0.")]
     private static partial void LogKeptLastAdmin(ILogger logger, string username, string provider, int group);

@@ -195,7 +195,9 @@ The second step counts as proved when `amr` contains `mfa`, or a password (`pwd`
 - **Required for everyone**.
 
 "Admins" means the HomePort group the person lands in after group mapping, so someone mapped into Admins by a group
-claim is held to the admin rule at that very sign-in. When the second step is required and wasn't proved:
+claim is held to the admin rule at that very sign-in (the last active Admin, whom a mapping never moves, stays an
+Admin for this too). The new group is only saved once the sign-in has passed its second step, so a refused sign-in
+leaves the account, and its other sessions, where they were. When the second step is required and wasn't proved:
 
 1. If an acr value is set (and the provider's discovery document doesn't rule it out), HomePort asks the provider once
    more with `acr_values` and `prompt=login` (left out when the provider's `prompt_values_supported` lacks `login`).
