@@ -128,7 +128,7 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
         Assert.Equal(oldCursor, SecurityAlertState.Load(setAside)!.AuditCursor);
         Assert.True(SecurityAlertState.Load(Path.Combine(data.Path, SecurityAlertState.FileName))!.AuditCursor < applied.Id);
 
-        // So a promotion after the restore still raises an alert.
+        // So the restore's own entry, and a promotion after it, still raise alerts.
         var promoted = await after.AddUserAsync("restore-promoted", GroupLevels.User);
         await after.UpdateAsync(async db =>
         {
@@ -144,6 +144,7 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
             await db.SaveChangesAsync(Ct);
         });
         var raised = await after.Services.GetRequiredService<SecurityAlertWatcher>().ScanAsync(Ct);
+        Assert.Contains(raised, alert => alert.Event == SecurityEvent.BackupRestore && alert.ThrottleKey == $"restore:applied:{applied.Id}");
         Assert.Contains(raised, alert => alert.Event == SecurityEvent.NewAdmin && alert.ThrottleKey == $"new-admin:{promoted.Id}");
     }
 

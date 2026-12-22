@@ -8,6 +8,7 @@ internal enum SecurityEvent
     NewDevice,
     ProtectionOff,
     ImportRun,
+    BackupRestore,
     Test,
 }
 
@@ -43,6 +44,7 @@ internal sealed record SecurityAlert(
         SecurityEvent.NewDevice => "new-device",
         SecurityEvent.ProtectionOff => "protection-off",
         SecurityEvent.ImportRun => "import",
+        SecurityEvent.BackupRestore => "restore",
         _ => "test",
     };
 
@@ -53,6 +55,7 @@ internal sealed record SecurityAlert(
         SecurityEvent.NewDevice => "New device",
         SecurityEvent.ProtectionOff => "Protection turned off",
         SecurityEvent.ImportRun => "Import",
+        SecurityEvent.BackupRestore => "Restore",
         _ => "Test",
     };
 }

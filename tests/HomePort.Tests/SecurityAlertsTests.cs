@@ -454,7 +454,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         var fresh = Status(_ => { });
         Assert.Equal("Not delivering: turn on email, a webhook or ntfy", fresh.Summary);
-        Assert.Equal((AdminStatus.NeedsSetup, false, "5 of 5 alerts on"), (fresh.Status, fresh.Delivering, fresh.EventsText));
+        Assert.Equal((AdminStatus.NeedsSetup, false, "6 of 6 alerts on"), (fresh.Status, fresh.Delivering, fresh.EventsText));
 
         Assert.Equal("Not delivering: webhook needs setup", Status(s => s.Webhook.Enabled = true, secret: false).Summary);
         // Chosen admins who can't get it (demoted, disabled, locked, no address) don't count.
@@ -472,7 +472,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal("Delivering to email and ntfy", working.Summary);
         Assert.Equal((AdminStatus.Ok, "Ready", null), (working.Status, working[AlertChannel.Email].Label, working[AlertChannel.Ntfy].Label));
 
-        var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.Ntfy.Enabled) = (false, false, false, false, false, true));
+        var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.BackupRestore, s.Ntfy.Enabled) =
+            (false, false, false, false, false, false, true));
         Assert.Equal((AdminStatus.Off, false, "Off: no alerts are switched on"), (quiet.Status, quiet.Delivering, quiet.Summary));
     }
 
@@ -1766,6 +1767,219 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         }
     }
     private IServiceScopeFactory Scopes => Factory.Services.GetRequiredService<IServiceScopeFactory>();
+
+    [Fact]
+    public async Task A_staged_and_an_applied_restore_alert_at_once_unless_switched_off()
+    {
+        await UseSettingsAsync();
+        var admin = await Factory.AddUserAsync("alerts-restore-admin", GroupLevels.Admin);
+        await ScanAsync();
+
+        await AuditAsync(AuditAlerts.RestoreStagedAction, "Archive made 2026-12-01 10:00 UTC, without the key ring; applies at the next start", admin);
+        await AuditAsync(AuditAlerts.RestoreAppliedAction, "Restore r1: archive made 2026-12-01 10:00 UTC, staged by alerts-restore-admin; ...", null);
+        // What an admin only looked at, or called off, doesn't alert.
+        await AuditAsync("database.restore.preview", "Archive made 2026-12-01 10:00 UTC", admin);
+        await AuditAsync("database.restore.cancel", "Staged restore removed", admin);
+
+        var raised = await ScanAsync();
+        Assert.Equal(["Backup restore staged", "Database restored from a backup"], raised.Select(a => a.Title));
+        Assert.All(raised, a => Assert.True(a.Event == SecurityEvent.BackupRestore && SecurityAlertSender.IsUrgent(a)));
+        Assert.StartsWith("alerts-restore-admin staged a restore", raised[0].Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("2026-12-01", string.Concat(raised.Select(a => a.Text)), StringComparison.Ordinal);
+
+        await UseSettingsAsync(s => s.BackupRestore = false);
+        await AuditAsync(AuditAlerts.RestoreStagedAction, "Archive made 2026-12-02 10:00 UTC, without the key ring; applies at the next start", admin);
+        Assert.Empty(await ScanAsync());
+    }
+
+    [Fact]
+    public async Task A_gate_with_a_null_network_list_counts_as_switched_off()
+    {
+        await UseSettingsAsync();
+        await StoreAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true });
+        // A window of its own: other tests switch the gate off too.
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+
+        // A hand-edited section the gate itself treats as off (GateConfig), with no entry saying so.
+        await Factory.UpdateAsync(async db =>
+        {
+            (await db.Settings.SingleAsync(s => s.Name == GateSettings.Section, Ct)).Json = """{"proxyEnabled":true,"lanNetworks":null}""";
+            await db.SaveChangesAsync(Ct);
+        });
+
+        Assert.Equal("Built-in gate switched off", Assert.Single(await ScanAsync()).Title);
+        await StoreAsync(GateSettings.Section, new GateSettings());
+    }
+
+    [Fact]
+    public async Task Email_settings_that_cannot_be_read_wait_and_use_up_no_tries()
+    {
+        await using var smtp = new SelfService.FakeSmtpServer();
+        var mail = new HomePort.Web.Mail.MailSettings
+        {
+            Host = "127.0.0.1",
+            Port = smtp.Port,
+            Security = HomePort.Web.Mail.MailSettings.SecurityNone,
+            FromAddress = "homeport@example.test",
+        };
+        await StoreAsync(HomePort.Web.Mail.MailSettings.Section, mail);
+        var admin = await Factory.AddUserAsync("alerts-mail-unreadable", GroupLevels.Admin);
+        await Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == admin.Id, Ct)).Email = "unreadable-admin@example.test";
+            (await db.Settings.SingleAsync(s => s.Name == HomePort.Web.Mail.MailSettings.Section, Ct)).Json = "{damaged";
+            await db.SaveChangesAsync(Ct);
+        });
+        await UseSettingsAsync(s => s.Email = new() { Enabled = true, UserIds = [admin.Id] });
+
+        var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(
+            Factory.Services, TimeProvider.System, new SecurityAlertRetry([TimeSpan.Zero]) { Recover = TimeSpan.FromMilliseconds(50) });
+        await sender.StartAsync(Ct);
+        var alert = new SecurityAlert(SecurityEvent.ImportRun, $"Mail read check {Guid.NewGuid():N}", "Synthetic", Now, "mail-read-check");
+        try
+        {
+            Assert.True(sender.TryQueue(alert));
+            // Longer than every try and its retry would take if a failed read counted as one.
+            await Task.Delay(300, Ct);
+            Assert.Contains(sender.Pending(), a => a.Id == alert.Id);
+
+            await StoreAsync(HomePort.Web.Mail.MailSettings.Section, mail);
+            await sender.FinishedAsync(alert.Id).WaitAsync(TimeSpan.FromMinutes(2), Ct);
+        }
+        finally
+        {
+            await StoreAsync(HomePort.Web.Mail.MailSettings.Section, mail);
+            await sender.StopAsync(Ct);
+            sender.Dispose();
+        }
+
+        var row = await ReadDbAsync(db => db.SecurityAlertDeliveries.SingleAsync(d => d.AlertId == alert.Id, Ct));
+        Assert.True(row.Delivered, row.Detail);
+        Assert.Equal(1, row.Attempts);
+    }
+
+    [Fact]
+    public async Task Email_signing_in_with_a_user_name_is_ready_only_with_a_readable_password()
+    {
+        await StoreAsync(HomePort.Web.Mail.MailSettings.Section, new HomePort.Web.Mail.MailSettings
+        {
+            Host = "smtp.example.test",
+            FromAddress = "homeport@example.test",
+            Username = "alerts-smtp-user",
+        });
+        var admin = await Factory.AddUserAsync("alerts-mail-ready", GroupLevels.Admin);
+        await Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == admin.Id, Ct)).Email = "ready-admin@example.test";
+            await db.SaveChangesAsync(Ct);
+        });
+        await UseSettingsAsync(s => s.Email = new() { Enabled = true, UserIds = [admin.Id] });
+
+        async Task<AdminStatus> EmailStatusAsync()
+        {
+            await using var scope = Factory.Services.CreateAsyncScope();
+            return (await SecurityAlertStatus.LoadAsync(scope.ServiceProvider, Ct))[AlertChannel.Email].Status;
+        }
+
+        try
+        {
+            await ClearSecretAsync(HomePort.Web.Mail.MailSettings.PasswordSecret);
+            Assert.Equal(AdminStatus.NeedsSetup, await EmailStatusAsync());
+
+            await SetSecretAsync(HomePort.Web.Mail.MailSettings.PasswordSecret, "synthetic-smtp-password");
+            Assert.NotEqual(AdminStatus.NeedsSetup, await EmailStatusAsync());
+        }
+        finally
+        {
+            await ClearSecretAsync(HomePort.Web.Mail.MailSettings.PasswordSecret);
+            await StoreAsync(HomePort.Web.Mail.MailSettings.Section, new HomePort.Web.Mail.MailSettings());
+        }
+    }
+
+    [Fact]
+    public async Task An_email_test_part_way_through_its_admins_does_not_hide_the_last_problem()
+    {
+        var first = await Factory.AddUserAsync("alerts-test-first", GroupLevels.Admin);
+        var second = await Factory.AddUserAsync("alerts-test-second", GroupLevels.Admin);
+        await Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == first.Id, Ct)).Email = "test-first@example.test";
+            (await db.Users.SingleAsync(u => u.Id == second.Id, Ct)).Email = "test-second@example.test";
+            await db.SaveChangesAsync(Ct);
+        });
+        await UseSettingsAsync(s => s.Email = new() { Enabled = true, UserIds = [first.Id, second.Id] });
+
+        // The newest email alert so far failed.
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await Factory.UpdateAsync(db =>
+        {
+            db.SecurityAlertDeliveries.Add(new()
+            {
+                Time = Now, Event = "import", Title = "Failed earlier", Channel = "email", Delivered = false, AlertId = Guid.NewGuid(), Target = $"email:{first.Id}",
+            });
+            return db.SaveChangesAsync(Ct);
+        });
+        _fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        var sender = await SignedInAdminAsync("alerts-test-sender", GroupLevels.Admin);
+
+        // Looked at while the test is with the second admin: the first one's row is in, the second's isn't yet.
+        AdminStatus? during = null;
+        await using var smtp = new SelfService.FakeSmtpServer
+        {
+            RefuseRecipient = to =>
+            {
+                if (to == "test-second@example.test")
+                {
+                    using var scope = Factory.Services.CreateScope();
+                    during = SecurityAlertStatus.LoadAsync(scope.ServiceProvider, Ct).GetAwaiter().GetResult()[AlertChannel.Email].Status;
+                }
+
+                return false;
+            },
+        };
+        await StoreAsync(HomePort.Web.Mail.MailSettings.Section, new HomePort.Web.Mail.MailSettings
+        {
+            Host = "127.0.0.1",
+            Port = smtp.Port,
+            Security = HomePort.Web.Mail.MailSettings.SecurityNone,
+            FromAddress = "homeport@example.test",
+        });
+
+        var (sent, message) = await SecurityAlertsAdmin.SendTestAsync(Scopes, sender, AlertChannel.Email, Ct);
+
+        Assert.True(sent, message);
+        Assert.Equal(AdminStatus.Problem, during);
+        await using var after = Factory.Services.CreateAsyncScope();
+        Assert.Equal(AdminStatus.Ok, (await SecurityAlertStatus.LoadAsync(after.ServiceProvider, Ct))[AlertChannel.Email].Status);
+    }
+
+    [Fact]
+    public async Task The_channel_status_reads_whole_alerts_however_many_rows_came_before()
+    {
+        // A channel of its own, so the other tests' deliveries don't count.
+        const string channel = "email-status-whole";
+        var failed = Guid.NewGuid();
+        var pending = Guid.NewGuid();
+        await Factory.UpdateAsync(db =>
+        {
+            SecurityAlertDelivery Row(Guid id, int second, bool delivered, int target) => new()
+            {
+                Time = Now.AddSeconds(second), Event = "test", Title = "Test alert", Channel = channel, Delivered = delivered, AlertId = id, Target = $"email:{target}",
+            };
+
+            // An alert whose one failure came first, then 600 admins it reached; then a newer one still being sent.
+            db.SecurityAlertDeliveries.Add(Row(failed, 0, false, 0));
+            db.SecurityAlertDeliveries.AddRange(Enumerable.Range(1, 600).Select(i => Row(failed, 1, true, i)));
+            db.SecurityAlertDeliveries.AddRange(Enumerable.Range(1, 600).Select(i => Row(pending, 2, true, i)));
+            return db.SaveChangesAsync(Ct);
+        });
+
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        Assert.False(await SecurityAlertStatus.LastDeliveredAsync(db, channel, new HashSet<Guid> { pending }, Ct));
+        Assert.True(await SecurityAlertStatus.LastDeliveredAsync(db, channel, new HashSet<Guid>(), Ct));
+    }
 
     private Task<IReadOnlyList<SecurityAlert>> ScanAsync() => Watcher.ScanAsync(Ct);
 

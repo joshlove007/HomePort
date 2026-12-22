@@ -46,15 +46,17 @@ internal sealed partial class SecurityAlertSender(
     private readonly SemaphoreSlim _running = new(Parallel, Parallel);
     private readonly Dictionary<Guid, Open> _open = [];
     private readonly Dictionary<SecurityEvent, int> _heldBack = [];
+    private readonly HashSet<Guid> _tests = [];
     private readonly Lock _lock = new();
     private long _version;
     private CancellationToken _stopping = CancellationToken.None;
 
     /// <summary>
-    /// Alerts that must never wait behind a flood: a new admin, protection being turned off, and failed sign-ins or a
-    /// lockout of an Admin or Co-Admin.
+    /// Alerts that must never wait behind a flood: a new admin, protection being turned off, a backup restore, and failed
+    /// sign-ins or a lockout of an Admin or Co-Admin.
     /// </summary>
-    public static bool IsUrgent(SecurityAlert alert) => alert.Event is SecurityEvent.NewAdmin or SecurityEvent.ProtectionOff || alert.Privileged;
+    public static bool IsUrgent(SecurityAlert alert) =>
+        alert.Event is SecurityEvent.NewAdmin or SecurityEvent.ProtectionOff or SecurityEvent.BackupRestore || alert.Privileged;
 
     /// <summary>
     /// Queues <paramref name="alert"/>. False when there's no place for it: it's then counted for the held-back summary
@@ -87,6 +89,35 @@ internal sealed partial class SecurityAlertSender(
         lock (_lock)
         {
             return [.. _open.Values.Select(open => open.Alert)];
+        }
+    }
+
+    /// <summary>
+    /// The ids of the alerts whose deliveries aren't all recorded yet: the pending ones and the tests being sent
+    /// (<see cref="TestStarted"/>), so the status doesn't judge one by the admins it reached first.
+    /// </summary>
+    public HashSet<Guid> Sending()
+    {
+        lock (_lock)
+        {
+            return [.. _open.Keys, .. _tests];
+        }
+    }
+
+    /// <summary>A test alert is being sent to its channel's recipients one by one, outside the queue, until <see cref="TestFinished"/>.</summary>
+    public void TestStarted(Guid id)
+    {
+        lock (_lock)
+        {
+            _tests.Add(id);
+        }
+    }
+
+    public void TestFinished(Guid id)
+    {
+        lock (_lock)
+        {
+            _tests.Remove(id);
         }
     }
 
@@ -307,8 +338,8 @@ internal sealed partial class SecurityAlertSender(
     }
 
     // One try of one job, then its outcome recorded; the job is done once that's recorded. A send that failed and may be
-    // retried waits for its backoff. A database read or write that failed (the recipient check, the record) is tried
-    // again later, and a delivery that already went out is then only recorded, never sent again.
+    // retried waits for its backoff. A database read or write that failed (the recipient check, the email settings, the
+    // record) is tried again later, and a delivery that already went out is then only recorded, never sent again.
     private async Task AttemptAsync(Job job, CancellationToken cancellationToken)
     {
         try
@@ -345,12 +376,15 @@ internal sealed partial class SecurityAlertSender(
             return null;
         }
 
+        // Reading the email settings and password isn't a try: when it fails, the job waits for Recover like a failed
+        // recipient check and keeps every try for sending.
+        var channels = scope.ServiceProvider.GetRequiredService<SecurityAlertChannels>();
+        var mail = job.Recipient is null ? null : await channels.ReadMailAsync(cancellationToken);
         job.Attempts++;
         ChannelResult result;
         try
         {
-            result = await scope.ServiceProvider.GetRequiredService<SecurityAlertChannels>()
-                .SendAsync(job.Channel, job.Open.Alert, job.Config, job.Recipient?.Address, cancellationToken);
+            result = await channels.SendAsync(job.Channel, job.Open.Alert, job.Config, job.Recipient?.Address, mail, cancellationToken);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
