@@ -12,6 +12,8 @@ internal static class GatePathPrefix
     /// <summary>The <c>__Host-</c> prefix: such a cookie must have <c>Path=/</c>, so it can't be kept under a prefix.</summary>
     public const string HostCookiePrefix = "__Host-";
 
+    private static readonly char[] ControlsAndSpace = [.. Enumerable.Range(0, 33).Select(c => (char)c)];
+
     /// <summary>Rewrites the headers; returns the names of the <c>__Host-</c> cookies it dropped (never their values).</summary>
     public static List<string> Apply(HttpContext http, GateRoute route)
     {
@@ -25,7 +27,8 @@ internal static class GatePathPrefix
         var publicOrigin = $"{http.Request.Scheme}://{http.Request.Host.ToUriComponent()}";
         if (headers.Location.ToString() is { Length: > 0 } location)
         {
-            headers.Location = Location(location, prefix, route.StripPathPrefix, publicOrigin, route.Backend);
+            var requestPath = http.Request.Path.ToUriComponent() + http.Request.QueryString.ToUriComponent();
+            headers.Location = Location(location, prefix, route.StripPathPrefix, publicOrigin, route.Backend, requestPath);
         }
 
         if (headers.SetCookie.Count > 0)
@@ -57,14 +60,29 @@ internal static class GatePathPrefix
     /// (the app knows its base URL) a path already under it stays as it is. A backend with a base path
     /// (<c>http://upstream/base/</c>) gets it back on every forwarded request, so a redirect under it loses it first
     /// (<c>http://upstream/base/login</c> is <c>/login</c> to the app); one on the backend outside it can't be reached
-    /// through the gate and is left alone. Anything else (another site, a relative path) is left alone.
+    /// through the gate and is left alone. A relative redirect (<c>../login</c>, <c>next</c>) and dot segments
+    /// (<c>/web/../../login</c>) are resolved against the address the app answered first, as the browser would, so
+    /// they can't climb out of the prefix. One that can't be read becomes the app's start page under the prefix.
+    /// Anything else (another site) is left alone.
     /// </summary>
-    internal static string Location(string location, string prefix, bool strip, string publicOrigin, Uri backend)
+    /// <param name="requestPath">The public path (and query) of the request the redirect answers, such as <c>/app/logout</c>.</param>
+    internal static string Location(string location, string prefix, bool strip, string publicOrigin, Uri backend, string requestPath)
     {
         var basePath = backend.AbsolutePath.TrimEnd('/');
-        if (Uri.TryCreate(location, UriKind.Absolute, out var absolute) && absolute.Scheme is "http" or "https")
+        // Read it as browsers do: tabs and newlines anywhere are dropped, spaces and control characters around it too.
+        var url = location.Replace("\t", "").Replace("\r", "").Replace("\n", "").Trim(ControlsAndSpace);
+        // Scheme-relative (//host/path, or /\host as browsers read it): resolve it as the browser would, so one pointing
+        // at the backend or the public host is rewritten like an absolute URL. Any other host is left alone.
+        var schemeRelative = url.Length > 1 && url[0] is '/' or '\\' && url[1] is '/' or '\\';
+        var resolved = schemeRelative
+            ? publicOrigin[..publicOrigin.IndexOf(':')] + "://" + url[2..].Replace('\\', '/')
+            : url;
+
+        if (Uri.TryCreate(resolved, UriKind.Absolute, out var absolute) && absolute.Scheme is "http" or "https")
         {
-            var onBackend = string.Equals(absolute.Authority, backend.Authority, StringComparison.OrdinalIgnoreCase);
+            // The same host and port, whatever the scheme: //upstream:80/ on an https page names http://upstream/ too.
+            var onBackend = string.Equals(absolute.Authority, backend.Authority, StringComparison.OrdinalIgnoreCase)
+                || (string.Equals(absolute.Host, backend.Host, StringComparison.OrdinalIgnoreCase) && absolute.Port == backend.Port);
             var onPublic = string.Equals(Hosting.SecurityHeaders.Origin(absolute), publicOrigin, StringComparison.OrdinalIgnoreCase);
             if (onBackend)
             {
@@ -76,9 +94,28 @@ internal static class GatePathPrefix
             return onPublic ? publicOrigin + UnderPrefix(absolute.PathAndQuery + absolute.Fragment, prefix, strip: false) : location;
         }
 
-        return location.StartsWith('/') && !location.StartsWith("//", StringComparison.Ordinal) && !location.StartsWith("/\\", StringComparison.Ordinal)
-            ? UnderPrefix(WithoutBase(location, basePath) ?? location, prefix, strip)
-            : location;
+        // The address the app answered, as it saw it (prefix stripped or not, under the backend's base path).
+        var backendOrigin = backend.GetLeftPart(UriPartial.Authority);
+        var appRequest = strip && IsUnder(requestPath, prefix) ? requestPath[prefix.Length..] : requestPath;
+        var answered = new Uri(backendOrigin + basePath + "/" + appRequest.TrimStart('/'));
+        // A path (/login, or \login as browsers read it) is built by hand: on Linux "/login" alone parses as a file path.
+        Uri? target = null;
+        var found = !schemeRelative && (url.StartsWith('/') || url.StartsWith('\\')
+            ? Uri.TryCreate(backendOrigin + "/" + url[1..], UriKind.Absolute, out target)
+            : Uri.TryCreate(answered, url, out target));
+        if (!found || target is null)
+        {
+            // Nothing a browser could be trusted to read the same way: the app's start page instead.
+            return prefix + "/";
+        }
+
+        if (target.Scheme is not ("http" or "https") || target.Authority != answered.Authority)
+        {
+            return location;
+        }
+
+        var path = target.PathAndQuery + target.Fragment;
+        return UnderPrefix(WithoutBase(path, basePath) ?? path, prefix, strip);
     }
 
     /// <summary>A backend path without the backend's base path (<c>/base/login</c> is <c>/login</c>); null when it isn't under it.</summary>
