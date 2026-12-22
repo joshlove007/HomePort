@@ -434,7 +434,7 @@ public sealed class GateImportTests
     }
 
     [Fact]
-    public async Task The_admin_form_writes_an_app_made_public_when_it_starts_or_switches_to_no_sign_in()
+    public async Task The_admin_form_writes_an_app_made_public_when_it_starts_or_becomes_reachable_without_sign_in()
     {
         using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com")] };
         var admin = await factory.AddUserAsync("public-admin", GroupLevels.Admin);
@@ -454,11 +454,17 @@ public sealed class GateImportTests
         Assert.Null(await Save(sonarr));
         sonarr.Mode = GateMode.Gate;
         Assert.Null(await Save(sonarr));
+        // Sign-in on some paths leaves the rest open: public too, unless "/" is one of them.
+        (sonarr.Mode, sonarr.PathPrefixes) = (GateMode.Paths, "/");
+        Assert.Null(await Save(sonarr));
+        sonarr.PathPrefixes = "/admin";
+        Assert.Null(await Save(sonarr));
 
         var made = await QueryAsync(factory, db => db.AuditLog.AsNoTracking().Where(a => a.Action == GateAdmin.PublicAction).OrderBy(a => a.Id).Select(a => a.Detail).ToListAsync(Cancel));
-        Assert.Equal(2, made.Count);
+        Assert.Equal(3, made.Count);
         Assert.StartsWith($"Gated app {jelly.Id} 'jelly.example.com':", made[0], StringComparison.Ordinal);
         Assert.StartsWith($"Gated app {sonarr.Id} 'sonarr.example.com':", made[1], StringComparison.Ordinal);
+        Assert.StartsWith($"Gated app {sonarr.Id} 'sonarr.example.com':", made[2], StringComparison.Ordinal);
     }
 
     [Fact]

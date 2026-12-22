@@ -292,16 +292,17 @@ internal static partial class AuditAlerts
             entry.Time, "protection-off:apikey", entry.Username));
 
     /// <summary>
-    /// An app switched to (or made in) No sign-in mode (<see cref="Gate.Proxy.GateAdmin.PublicAction"/>), whatever made the
-    /// change: the gate page, the tab editor, the admin API, an import or an approved plan. Each one alerts on its own.
+    /// An app made public (<see cref="Gate.Proxy.GateAdmin.PublicAction"/>: switched to, or made in, No sign-in or sign-in on some
+    /// paths only), whatever made the change: the gate page, the tab editor, the admin API, an import or an approved plan.
+    /// Each one alerts on its own.
     /// </summary>
     private static SecurityAlert AppMadePublic(AuditEntry entry)
     {
         var app = PublicAddress(entry.Detail) ?? "an app";
         return new SecurityAlert(SecurityEvent.AppPublic, $"An app was made public: {app}",
-            $"{By(entry)} set {app} to let the app sign people in itself. HomePort no longer asks anyone to sign in first: anyone who " +
-            "finds the address, from anywhere on the internet, can reach the app and try its own sign-in. If this wasn't planned, " +
-            "switch it back on Admin > Gate or in its tab's editor.",
+            $"{By(entry)} made {app} public: HomePort no longer asks people to sign in before they reach it (No sign-in, or sign-in " +
+            "on some paths only). Anyone who finds the address, from anywhere on the internet, can open it and try the app's own " +
+            "sign-in. If this wasn't planned, switch it back on Admin > Gate or in its tab's editor.",
             entry.Time, "app-public:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username);
     }
 

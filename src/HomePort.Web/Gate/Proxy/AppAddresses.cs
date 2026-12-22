@@ -507,14 +507,16 @@ internal static class AppAddresses
         var changed = created ? null : db.Entry(row).Properties.Where(p => p.IsModified)
             .Select(p => p.Metadata.Name == nameof(GatedApp.Mode) ? $"{p.Metadata.Name} ({p.OriginalValue} -> {p.CurrentValue})" : p.Metadata.Name).ToList();
         tab.Url = plan.Address;
+        var madePublic = GateAdmin.BecomesPublic(db, row);
         await db.SaveChangesAsync();
         if (created || changed!.Count > 0)
         {
             AdminAudit.Add(db, caller, time, created ? "gate.app.create" : "gate.app.update", Describe(row, tab, changed));
-            if (GateAdmin.MadePublic(row, changed) is { } madePublic)
-            {
-                AdminAudit.Add(db, caller, time, GateAdmin.PublicAction, madePublic);
-            }
+        }
+
+        if (madePublic)
+        {
+            AdminAudit.Add(db, caller, time, GateAdmin.PublicAction, GateAdmin.PublicDetail(row));
         }
 
         if (trusted)

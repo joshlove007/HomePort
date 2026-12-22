@@ -1256,8 +1256,9 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), the built-in gate switched
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`); an app made public (`gate.app.public`, written next to a gated app's create or update entry
-  whenever that save leaves it in No sign-in mode and it wasn't before, by the gate page, the tab editor, the admin API,
-  an import or a plan: `GateAdmin.MadePublic`; one alert per entry, naming the app's host); a backup restore staged (`database.restore.staged`) and applied (`database.restore`, written at the start that applied it, right after the watcher took its fresh baseline from the restored database). A feature whose change should alert writes an audit entry with one of these keys.
+  whenever that save leaves it public and it wasn't before, by the gate page, the tab editor, the admin API, an import
+  or a plan: `GateAdmin.IsPublic` is No sign-in, or sign-in on some paths unless `/` is one, and `BecomesPublic` compares
+  the tracked entry's original values; one alert per entry, naming the app's host); a backup restore staged (`database.restore.staged`) and applied (`database.restore`, written at the start that applied it, right after the watcher took its fresh baseline from the restored database). A feature whose change should alert writes an audit entry with one of these keys.
 - **Throttle**: one alert per event and account (or address, IPv6 by /64) per 10 minutes; what's held back follows as
   one summary with a count. Failed sign-ins and lockouts are capped across keys too: a look with 4 or more failing
   accounts or addresses raises one "N accounts or addresses" alert, and at most 5 such alerts go out per window; the

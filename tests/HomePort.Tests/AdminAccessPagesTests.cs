@@ -105,8 +105,8 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
     [InlineData("gate.app.create", "Gated app 3 'tv.example.com' (for tab \"True group 4\")", "Gated app 'tv.example.com' (for tab \"True group 4\")")]
     [InlineData("gate.app.trust", "Gated app 7 'portal.example.com/jelly' (for tab \"Bob's \"TV\")\"): trusted with HomePort sessions (path mode, shares HomePort's origin)",
         "Gated app 'portal.example.com/jelly' (for tab \"Bob's \"TV\")\"): trusted with HomePort sessions (path mode, shares HomePort's origin)")]
-    [InlineData("gate.app.public", "Gated app 3 'tv.example.com': no HomePort sign-in, anyone who finds it can reach it",
-        "Gated app 'tv.example.com': no HomePort sign-in, anyone who finds it can reach it")]
+    [InlineData("gate.app.public", "Gated app 3 'tv.example.com': anyone who finds it can reach it without signing in to HomePort",
+        "Gated app 'tv.example.com': anyone who finds it can reach it without signing in to HomePort")]
     [InlineData("homepage.update", "Homepage widget 'x': enabled True, group ３", "Homepage widget 'x': turned on, group ３")]
     [InlineData("homepage.update", "Homepage widget 'x': enabled True, group 99999999999", "Homepage widget 'x': turned on, group 99999999999")]
     [InlineData("tab.update", "Tab 3 'True group 4': enabled False", "Tab 'True group 4': turned off")]

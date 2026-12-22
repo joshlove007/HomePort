@@ -439,13 +439,17 @@
     private async Task SaveAppAsync()
     {
         var form = _form!;
-        // Asks before an app becomes public: switched to No sign-in, or added with it.
-        var wasOpen = _apps?.FirstOrDefault(a => a.Id == form.Id)?.Mode == GateMode.Open;
-        if (form.Mode == GateMode.Open && !wasOpen &&
+        // Asks before an app becomes public (GateAdmin.IsPublic): switched to it, or added that way.
+        var existing = _apps?.FirstOrDefault(a => a.Id == form.Id);
+        var opens = GateAdmin.IsPublic(form.Mode, GateRules.ParsePathPrefixes(form.PathPrefixes).Prefixes);
+        if (opens && (existing is null || !GateAdmin.IsPublic(existing.Mode, existing.PathPrefixes)) &&
             !await ConfirmAsync($"Make {form.Host} public?",
-                $"Anyone on the internet who finds {form.Host} can open the app without signing in to HomePort: the app's own sign-in page " +
-                "is the only door, and HomePort's groups and allow lists no longer decide who gets in. Path rules can still put some paths " +
-                "behind HomePort's sign-in.", "Make it public"))
+                form.Mode == GateMode.Open
+                    ? $"Anyone on the internet who finds {form.Host} can open the app without signing in to HomePort: the app's own sign-in page is the only door, " +
+                      "and HomePort's groups and allow lists no longer decide who gets in. Path rules can still put some paths behind HomePort's sign-in."
+                    : $"Anyone on the internet who finds {form.Host} can open the app without signing in to HomePort, everywhere but the paths you listed: " +
+                      "only on those do HomePort's groups and allow lists still decide who gets in.",
+                "Make it public"))
         {
             return;
         }

@@ -92,8 +92,9 @@ the panel closes it, asking first if something changed; focus goes back to the b
   (`/admin`), and on those paths the signed-in, allowed user is named to the app as in `gate` mode. The editor shows a
   warning under the mode, and the apps table marks it **no sign-in**, so it isn't picked by accident. Saving an app
   in this mode (new, or switched to it) asks you to confirm that anyone can reach it, and raises the "An app was made
-  public" [security alert](development.md#security-alerts), audited as `gate.app.public`. The admin API, an import and
-  an approved plan raise the alert too, without asking (an API has no dialog).
+  public" [security alert](development.md#security-alerts), audited as `gate.app.public`. So does **Sign-in on some
+  paths** (`paths`), which leaves everything but those paths open, unless one of them is `/`. The admin API, an import
+  and an approved plan raise the alert too, without asking (an API has no dialog).
 
 ### Path rules
 

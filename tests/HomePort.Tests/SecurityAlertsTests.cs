@@ -311,9 +311,9 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         await ScanAsync();
         var admin = await Factory.AddUserAsync("alerts-public-admin", GroupLevels.Admin);
 
-        await AuditAsync(GateAdmin.PublicAction, "Gated app 3 'tv.example.com': no HomePort sign-in, anyone who finds it can reach it", admin);
+        await AuditAsync(GateAdmin.PublicAction, "Gated app 3 'tv.example.com': anyone who finds it can reach it without signing in to HomePort", admin);
         // A plan's entry ends with the token that asked; the same app again isn't held back.
-        await AuditAsync(GateAdmin.PublicAction, "Gated app 3 'tv.example.com': no HomePort sign-in, anyone who finds it can reach it; asked for by token 'x'", admin);
+        await AuditAsync(GateAdmin.PublicAction, "Gated app 3 'tv.example.com': anyone who finds it can reach it without signing in to HomePort; asked for by token 'x'", admin);
         // Anything that doesn't read as a host isn't repeated.
         await AuditAsync(GateAdmin.PublicAction, "Gated app 4 'hp_secret value': no HomePort sign-in", admin);
 
@@ -321,7 +321,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal(3, alerts.Count);
         Assert.All(alerts, alert => Assert.Equal(SecurityEvent.AppPublic, alert.Event));
         Assert.Equal(["An app was made public: tv.example.com", "An app was made public: tv.example.com", "An app was made public: an app"], alerts.Select(a => a.Title));
-        Assert.StartsWith("alerts-public-admin set tv.example.com to let the app sign people in itself.", alerts[0].Text, StringComparison.Ordinal);
+        Assert.StartsWith("alerts-public-admin made tv.example.com public: HomePort no longer asks people to sign in", alerts[0].Text, StringComparison.Ordinal);
         Assert.DoesNotContain("hp_secret", string.Concat(alerts.Select(a => a.Text)), StringComparison.Ordinal);
 
         await UseSettingsAsync(s => (s.NewAdmin, s.AppPublic) = (false, false));
