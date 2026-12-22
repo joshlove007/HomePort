@@ -174,11 +174,13 @@ public sealed class SigninUnitTests
         {
             MaxLoginAttempts = 1000, LockoutMs = 0, RememberMeDays = 365, ReturnHosts = ["*.evil.example"], MatchUserIp = true,
             Title = "Welcome", Text = "Hi", Layout = SigninSettings.LayoutClassic, ResetUrl = "https://reset.example", NewTab = false,
+            ForgotUsernameUrl = "https://username.example", ForgotUsernameText = "Lost it?",
         };
 
         stored.CopyPageTextFrom(submitted);
 
         Assert.Equal(("Welcome", "Hi", SigninSettings.LayoutClassic, "https://reset.example", false), (stored.Title, stored.Text, stored.Layout, stored.ResetUrl, stored.NewTab));
+        Assert.Equal(("https://username.example", "Lost it?"), (stored.ForgotUsernameUrl, stored.ForgotUsernameText));
         Assert.Equal((5, 60000, 7, false), (stored.MaxLoginAttempts, stored.LockoutMs, stored.RememberMeDays, stored.MatchUserIp));
         Assert.Equal(["sonarr.example.com"], stored.ReturnHosts);
     }

@@ -196,6 +196,7 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
     [InlineData("speedtestURL", "https://speed.example.test")]
     [InlineData("loginResetUrl", "https://reset.example.test")]
     [InlineData("loginRegisterUrl", "https://register.example.test")]
+    [InlineData("loginForgotUsernameUrl", "https://username.example.test")]
     [InlineData("homepagePlexAuth", "999")]
     [InlineData("homepagePlexEnabled", "true")]
     [InlineData("SPEEDTEST-Auth-include", "999")]

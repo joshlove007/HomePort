@@ -36,7 +36,8 @@ internal static class ConfigUpdate
 
     private static readonly HashSet<string> CoAdminProperties = new(StringComparer.Ordinal)
     {
-        "signin.layout", "signin.resetUrl", "signin.resetText", "signin.registerUrl", "signin.registerText", "signin.newTab",
+        "signin.layout", "signin.resetUrl", "signin.resetText", "signin.forgotUsernameUrl", "signin.forgotUsernameText",
+        "signin.registerUrl", "signin.registerText", "signin.newTab",
         "oidc.autoRedirect", "oidc.autoRedirectProvider",
         "homepage.pihole.combine", "homepage.pihole.headerToggle", "homepage.pihole.refreshMs",
         "homepage.adguard.queriesToggle", "homepage.adguard.queriesBlockedToggle", "homepage.adguard.percentToggle",
@@ -82,7 +83,7 @@ internal static class ConfigUpdate
     {
         "oidc.entra.clientSecretExpires",
         "portal.title", "portal.unsortedTabs", "portal.expandCategoriesByDefault", "portal.autoCollapseCategories", "portal.autoExpandNavBar",
-        "signin.layout", "signin.resetText", "signin.registerText", "signin.newTab",
+        "signin.layout", "signin.resetText", "signin.forgotUsernameText", "signin.registerText", "signin.newTab",
         "bookmarks.header", "bookmarks.headerToggle", "bookmarks.refreshMs",
         "homepage.speedtest.header", "homepage.speedtest.headerToggle", "homepage.speedtest.refreshMs",
         "homepage.pihole.combine", "homepage.pihole.headerToggle", "homepage.pihole.refreshMs",

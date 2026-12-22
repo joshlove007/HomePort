@@ -112,6 +112,8 @@ public static partial class SettingsMap
         new("signin", "layout", "oidcLoginLayout", Text, "classic"),
         new("signin", "resetUrl", "loginResetUrl", Text, ""),
         new("signin", "resetText", "loginResetText", Text, ""),
+        new("signin", "forgotUsernameUrl", "loginForgotUsernameUrl", Text, ""),
+        new("signin", "forgotUsernameText", "loginForgotUsernameText", Text, ""),
         new("signin", "registerUrl", "loginRegisterUrl", Text, ""),
         new("signin", "registerText", "loginRegisterText", Text, ""),
         new("signin", "newTab", "loginLinksNewTab", Flag, true),
