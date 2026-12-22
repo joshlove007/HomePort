@@ -24,6 +24,7 @@ internal sealed record GateAccessEntry(
 internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvider time, ILogger<GateAccessLog> logger) : BackgroundService
 {
     public const int MaxQueued = 10_000;
+    private const int BatchSize = 1_000;
     public const string Guest = "guest";
 
     private const string LoggedItem = "homeport:gate-access-logged";
@@ -154,8 +155,9 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
         {
             while (await reader.WaitToReadAsync(stoppingToken))
             {
+                // A batch at a time, so a queue that never empties still gets flushed and its drops reported.
                 var output = Output;
-                while (reader.TryRead(out var entry))
+                for (var written = 0; written < BatchSize && reader.TryRead(out var entry); written++)
                 {
                     await output.WriteLineAsync(Format(entry).AsMemory(), stoppingToken);
                 }
