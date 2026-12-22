@@ -452,10 +452,13 @@
       fitHeight(target, 'min-height');
     }
     // A drawer as high as the window (top 0, height 100vh) that moved down would end below it: it ends at the bottom.
+    // Fixed elements only: a sticky one's place depends on the scrolling, and it stays in the page's flow.
     const fitDrawer = target => {
+      const style = getComputedStyle(target);
+      const top = parseFloat(style.top);
       const box = target.getBoundingClientRect();
-      if (!ours(target, 'height') && box.top < windowHeight && box.bottom > windowHeight + 1) {
-        override(target, 'height', `calc(100vh - ${Math.round(box.top)}px)`);
+      if (style.position === 'fixed' && !Number.isNaN(top) && !ours(target, 'height') && top < windowHeight && box.bottom > windowHeight + 1) {
+        override(target, 'height', `calc(100vh - ${Math.round(top)}px)`);
       }
     };
     for (const target of document.body.getElementsByTagName('*')) {
