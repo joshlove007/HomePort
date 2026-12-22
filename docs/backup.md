@@ -47,9 +47,11 @@ reach it, and delete exports you no longer need. HomePort can't recover a forgot
   never deleted by the retention and doesn't count towards *N*, since it's the way back from the last restore. The
   page labels it *Safety copy from before the restore on &lt;date&gt;, kept until the next restore*. The next
   restore's safety copy takes its place, and from then on the older one follows the retention like any other. An
-  admin can still delete it by hand. The copy is recognised by its note, so a restore whose safety copy's note can't
-  be written isn't applied, and a backup whose note can't be read is left alone by the retention (the page says so)
-  until an admin deletes it. Every backup gets its own name: one made in the same second as another
+  admin can still delete it by hand. A restore that isn't applied after all gives that place back: its safety copy is
+  relabelled *Before a restore that wasn't applied* and follows the retention. The copy is recognised by its note, so
+  a restore whose safety copy's note can't be written isn't applied, and a backup whose note can't be read is left
+  alone by the retention (the page says so) until an admin deletes it. Every backup gets its own name: one made in the
+  same second as another
   gets `-2`, `-3`, ... after the highest number that second already has (never a gap a deleted one left) and never
   replaces it (a restore's safety copy and the copy before the restored database's migrations, say).
 - The same copies are behind the Organizr-compatible routes (`/api/v2/backup`), see [deploy.md](deploy.md#10-backups);

@@ -678,6 +678,36 @@ public sealed class RestoreApplyTests
         Assert.False(File.Exists(Path.Combine(data.Path, DatabaseSetup.BackupFolderName, "homeport-20310203040506.db")));
     }
 
+    [Fact]
+    public async Task A_restore_that_is_not_applied_gives_up_the_kept_place_its_safety_copy_took()
+    {
+        using var data = new TempDirectory();
+        await StageExportAsync(data, "failed-swap-admin", () => Task.CompletedTask);
+        SqliteConnection.ClearAllPools();
+
+        // The way back from the last restore that was applied, and the copy this one took before its swap failed.
+        var backups = Directory.CreateDirectory(Path.Combine(data.Path, DatabaseSetup.BackupFolderName)).FullName;
+        var applied = Path.Combine(backups, "homeport-20200101000000.db");
+        var thisOne = Path.Combine(backups, "homeport-20200102000000.db");
+        foreach (var path in new[] { applied, thisOne })
+        {
+            await File.WriteAllTextAsync(path, "synthetic backup", Ct);
+            new BackupNote(BackupNote.BeforeRestore, "test", null).Write(path);
+        }
+
+        var marker = PendingRestore.Read(data.Path)! with { Step = RestoreStep.Copied, Previous = "failed", SafetyBackup = Path.GetFileName(thisOne) };
+        await File.WriteAllTextAsync(Path.Combine(PendingRestore.Folder(data.Path), PendingRestore.MarkerName), JsonSerializer.Serialize(marker, WebJson), Ct);
+
+        // Something sits where the database would be set aside, so the swap fails and nothing changes.
+        Directory.CreateDirectory(Path.Combine(data.Path, BackupFolders.PreviousFolderName, "failed", DatabaseSetup.DatabaseFileName));
+        var outcome = await PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance, protection: null);
+
+        Assert.True(outcome is { Applied: false });
+        Assert.Equal(BackupNote.BeforeFailedRestore, BackupNote.Read(thisOne).Kind);
+        Assert.Equal(BackupNote.BeforeRestore, BackupNote.Read(applied).Kind);
+        Assert.True(File.Exists(thisOne));
+    }
+
     private sealed class FixedTime(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
