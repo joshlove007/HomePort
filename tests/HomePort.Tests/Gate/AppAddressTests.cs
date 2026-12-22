@@ -975,6 +975,16 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
         Assert.Null(plan.Host);
         Assert.Contains("uses port 8443", plan.Problem, StringComparison.Ordinal);
         Assert.Contains("default port (443)", plan.Problem, StringComparison.Ordinal);
+
+        // A full-page tab still gets HomePort's own address, which needs no handshake.
+        tab.SameWindow = true;
+        await using (var scope = odd.Services.CreateAsyncScope())
+        {
+            plan = await AppAddresses.PlanAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider, tab, new AppAddressRequest(), Cancel);
+        }
+
+        Assert.Equal("/odd-port", plan.Prefix);
+        Assert.False(plan.Subdomains);
     }
 
     [Fact]

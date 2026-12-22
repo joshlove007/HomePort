@@ -516,7 +516,7 @@ Then **Save**. HomePort (only for an Admin, since it changes the gate):
   through), and the bar is the one chosen in the editor (it starts at the default on **Admin > Gate > App addresses**,
   the pill unless you change it). A subdomain signs people in with the [host-only cookie](#host-only-cookie) handshake,
   since HomePort's session cookie stays on HomePort's own host; that handshake comes back on the default port, so with a
-  `HomePort__PublicUrl` that names another port (`:8443`) the editor doesn't offer subdomains and says why. A backend on this computer or a link-local address
+  `HomePort__PublicUrl` that names another port (`:8443`) apps get a path instead, and a new-window tab's editor says why. A backend on this computer or a link-local address
   (HomePort's own container) needs **Allow a local backend**, which the editor offers right under the message.
 - **Keeps it in step with the tab**: change the tab's group and the app's follows; switch between **New window** and
   **This window** and the app stays; choose **Inside HomePort** or **HomePort page** (or give the address back) and the

@@ -159,7 +159,9 @@ internal static class AppAddresses
         var portalHost = GateSettings.NormalizeHostName(portal.IdnHost);
         var domain = WildcardProbe.AppDomain(settings, options.PublicUrl);
         var wildcard = settings.Wildcard is { } check && check.Domain == domain ? check : null;
-        var subdomains = wildcard is { Works: true } && domain is not null;
+        // A subdomain signs people in through the host cookie handshake, which always comes back on the scheme's default
+        // port (GateHandshake): behind a port only HomePort's own address has, apps get a path instead.
+        var subdomains = wildcard is { Works: true } && domain is not null && portal.IsDefaultPort;
         var plan = new AppAddressPlan
         {
             Wanted = true,
@@ -241,18 +243,6 @@ internal static class AppAddresses
             }
         }
 
-        if (subdomains && !portal.IsDefaultPort)
-        {
-            // A subdomain signs people in through the host cookie handshake, which always comes back on the scheme's
-            // default port (GateHandshake), so it would fail behind a port that only HomePort's own address has.
-            return plan with
-            {
-                Problem = $"HomePort's address uses port {portal.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}, but apps on " +
-                          $"subdomains sign people in on the default port ({(portal.Scheme == "https" ? 443 : 80).ToString(System.Globalization.CultureInfo.InvariantCulture)}). " +
-                          "Send that port to HomePort too and set HomePort__PublicUrl without a port, then try again.",
-            };
-        }
-
         if (subdomains)
         {
             var hosts = await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null && a.Id != (existing == null ? 0 : existing.Id))
@@ -313,9 +303,13 @@ internal static class AppAddresses
             // A path on HomePort's own address shares its origin, too much to take on just to open a new window.
             return plan with
             {
-                Problem = "Subdomains don't work yet, so this tab keeps opening the address above. " +
-                          (wildcard?.Detail ?? $"The wildcard for {domain} hasn't been tested yet.") +
-                          $" Once *.{domain} reaches HomePort, test again and the tab can have an address of its own.",
+                Problem = wildcard is { Works: true } && !portal.IsDefaultPort
+                    ? $"HomePort's address uses port {portal.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}, but apps on subdomains " +
+                      $"sign people in on the default port ({(portal.Scheme == "https" ? 443 : 80).ToString(System.Globalization.CultureInfo.InvariantCulture)}), " +
+                      "so this tab keeps opening the address above. Send that port to HomePort too and set HomePort__PublicUrl without a port."
+                    : "Subdomains don't work yet, so this tab keeps opening the address above. " +
+                      (wildcard?.Detail ?? $"The wildcard for {domain} hasn't been tested yet.") +
+                      $" Once *.{domain} reaches HomePort, test again and the tab can have an address of its own.",
             };
         }
 
