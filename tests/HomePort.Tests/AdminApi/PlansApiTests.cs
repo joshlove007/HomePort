@@ -476,6 +476,26 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     }
 
     [Fact]
+    public async Task A_docked_tabs_frame_reads_as_the_portal_gives_it()
+    {
+        var tab = await TabAsync();
+        await Factory.UpdateAsync(async db =>
+        {
+            await db.Tabs.Where(t => t.Id == tab).ExecuteUpdateAsync(s => s.SetProperty(t => t.Url, Dock.FakeDockApp.Origin + "/"), Cancel);
+            var store = new SettingsStore(db, TimeProvider.System);
+            var docks = await HomePort.Web.Dock.DockApps.LoadAsync(store, Cancel);
+            docks.Apps[tab] = new HomePort.Web.Dock.DockApp { Origin = Dock.FakeDockApp.Origin, Manifest = Dock.FakeDockApp.DefaultManifest, Grants = "search" };
+            await store.SaveAsync(HomePort.Web.Dock.DockApps.Section, docks, Cancel);
+        });
+        var (admin, _) = await AdminAsync(withTwoFactor: false);
+        await using var scope = Factory.Services.CreateAsyncScope();
+
+        var snapshot = Assert.Single(await PlanSnapshots.ReadAsync(AdminCall.ForPage(scope.ServiceProvider, admin), [new ItemRef(ItemRef.Tab, tab)], new HashSet<int>(), Cancel));
+
+        Assert.Contains(("Referrer policy in effect", "no-referrer"), snapshot.Fields);
+    }
+
+    [Fact]
     public void A_change_underneath_the_same_words_still_shows_as_a_change()
     {
         var key = new ItemRef(ItemRef.TabOrder, 0);

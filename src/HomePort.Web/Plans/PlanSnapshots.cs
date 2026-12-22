@@ -161,8 +161,9 @@ internal static class PlanSnapshots
                     var inCategory = home is null ? "none" : created.Contains(home.Value) ? "new:" + names.Categories[tab.CategoryId] : "row:" + home;
                     // The frame it gets in effect too (Compatible follows the portal-wide settings), and its Dock pairing, kept or in
                     // use: what the docked app may ask of HomePort.
-                    var frame = FramePolicy.For(await db.Tabs.AsNoTracking().FirstAsync(t => t.Id == item.Id, cancellationToken), names.Portal);
+                    var row = await db.Tabs.AsNoTracking().FirstAsync(t => t.Id == item.Id, cancellationToken);
                     var paired = names.Docks.Apps.GetValueOrDefault(item.Id);
+                    var frame = FrameInEffect(row, paired, names.Portal);
                     var dock = paired is null ? null : new
                     {
                         paired.Origin, paired.Grants, paired.Permissions, paired.Sandbox, paired.ManifestBase, paired.WeakerIsolationAccepted,
@@ -230,6 +231,16 @@ internal static class PlanSnapshots
 
     /// <summary>A gated app's LAN networks in effect, shown with any change to the app, as who gets in may depend on them.</summary>
     private const string LanInEffect = "LAN networks in effect";
+
+    /// <summary>
+    /// The frame a tab gets in the portal, worked out as the portal does (PortalMenu.FrameFor): a docked tab's comes from
+    /// its Dock grants, any other from its preset (Compatible from the portal-wide settings).
+    /// </summary>
+    private static FramePolicy FrameInEffect(Tab tab, Dock.DockApp? paired, PortalSettings portal) =>
+        tab.Type == TabType.Iframe && paired is not null && Dock.DockApps.Applies(tab, paired) &&
+        Dock.DockManifest.FromSnapshot(paired.Manifest, paired.Origin) is { } manifest
+            ? new Dock.DockedTab(paired, manifest).Frame
+            : FramePolicy.For(tab, portal);
 
     private const string FrameSandbox = "Sandbox in effect";
     private const string FrameAllow = "Allowed features in effect";
