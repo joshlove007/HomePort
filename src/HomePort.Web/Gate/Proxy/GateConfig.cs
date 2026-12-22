@@ -99,6 +99,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     private readonly SemaphoreSlim _reloading = new(1, 1);
     private long _revision;
     private Snapshot _current = Snapshot.Off;
+    private string? _sharedCookieDomain;
     private EndpointDataSource? _endpoints;
     private EndpointIndex? _index;
 
@@ -148,6 +149,24 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 
     public GateRoute? Find(int id) => Routes.FirstOrDefault(route => route.Id == id);
 
+    /// <summary>
+    /// The domain the Organizr-compatible cookie is shared on (<c>HomePort__CookieDomain</c>), or null when it stays on
+    /// HomePort's host (no cookie domain, or <c>signin.organizrCookieHostOnly</c>). As of the last reload.
+    /// </summary>
+    public string? SharedCookieDomain => Volatile.Read(ref _sharedCookieDomain);
+
+    /// <summary>
+    /// Whether an app on <paramref name="host"/> signs people in with the handshake (<see cref="GateHandshake"/>): when
+    /// it asks to, and always when no HomePort cookie reaches its host. HomePort's own session cookie never leaves
+    /// HomePort's host, so without the shared Organizr cookie the app would send the browser to sign in forever.
+    /// Path-mode apps live on HomePort's host and never need it.
+    /// </summary>
+    public static bool UsesHandshake(string host, string? pathPrefix, bool hostOnlyCookie, string? sharedCookieDomain) =>
+        pathPrefix is null && (hostOnlyCookie || !AppAddresses.CookieReaches(sharedCookieDomain, GateSettings.NormalizeHostName(host).Split(':')[0]));
+
+    /// <inheritdoc cref="UsesHandshake(string, string?, bool, string?)"/>
+    public bool UsesHandshake(GatedApp app) => UsesHandshake(app.Host, app.PathPrefix, app.HostOnlyCookie, SharedCookieDomain);
+
     /// <summary>Reads the apps and settings again and hands YARP the new routes and clusters.</summary>
     public async Task ReloadAsync(CancellationToken cancellationToken = default)
     {
@@ -164,6 +183,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
                 gate = new GateSettings();
             }
             var enabled = gate.ProxyEnabled && PortalHost is not null;
+            var signin = await ReadAsync<Auth.SigninSettings>(scope.ServiceProvider, Auth.SigninSettings.Section, cancellationToken);
+            var sharedCookieDomain = signin.OrganizrCookieHostOnly || string.IsNullOrWhiteSpace(options.CookieDomain) ? null : options.CookieDomain.Trim();
+            Volatile.Write(ref _sharedCookieDomain, sharedCookieDomain);
             var apps = enabled
                 ? await db.GatedApps.AsNoTracking().Where(a => a.Enabled).OrderBy(a => a.Id).ToListAsync(cancellationToken)
                 : [];
@@ -198,6 +220,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 
                 if (ToRoute(app, globalLan, PortalOrigin, HomePortFrameAncestors, revision) is { } route && route.Host != PortalHost)
                 {
+                    route = route with { HostOnlyCookie = UsesHandshake(route.Host, null, route.HostOnlyCookie, sharedCookieDomain) };
                     byHost.TryAdd(route.Host, route.Host == jellyfinHost ? route with { JellyfinHost = true, JellyfinSsoEnabled = jellyfinEnabled } : route);
                 }
                 else

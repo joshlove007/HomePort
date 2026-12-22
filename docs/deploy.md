@@ -293,7 +293,12 @@ commands and details: [admin-cli.md](admin-cli.md).
 
 ### A fresh install without Organizr
 
-With nothing to import, create the first Admin with `create-admin` (a local account in the Admin group; the password
+The easiest way: open HomePort in a browser on your home network. With no accounts yet, it shows **Finish setting up
+HomePort** instead of a sign-in form. Paste the [setup token](#ai-agents) from the container log (the card shows the
+`docker logs` line to copy), pick a user name and password, and you're signed in as the first Admin. The card only
+takes the token from this machine or a private network address, and never makes an Admin without it.
+
+Or create the first Admin on the server with `create-admin` (a local account in the Admin group; the password
 is asked twice and not echoed, never put it on the command line):
 
 ```bash

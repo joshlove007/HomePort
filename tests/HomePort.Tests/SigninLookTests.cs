@@ -40,6 +40,7 @@ public sealed partial class SigninLookTests
     public async Task The_password_form_is_the_only_primary_action_and_the_only_sign_in_button()
     {
         using var factory = new HomePortFactory();
+        await factory.AddUserAsync("someone", GroupLevels.User);
         using var client = factory.AnonymousClient();
 
         var page = await client.GetStringAsync(new Uri("/signin", UriKind.Relative), Cancel);

@@ -49,31 +49,59 @@ internal static partial class SetupEndpoints
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
-    private static async Task<IResult> SetupAsync(HttpContext http, SetupRequest? request, SetupToken token, SetupOptions setup, HomePortOptions options,
-        HomePortDb db, ILogger<SetupToken> logger, CancellationToken cancellationToken)
+    private static async Task<IResult> SetupAsync(HttpContext http, SetupRequest? request, CancellationToken cancellationToken)
     {
         http.Response.Headers.CacheControl = "no-store";
+        var (result, error) = await TrySetupAsync(http, AgentAuth.Bearer(http.Request), request, cancellationToken);
+        if (error is not null)
+        {
+            if (error.Code == TokenRefused)
+            {
+                http.Response.Headers.WWWAuthenticate = "Bearer";
+            }
+
+            return error.ToProblem();
+        }
+
+        return TypedResults.Created("/api/admin/v1/overview", result);
+    }
+
+    /// <summary>The code of a wrong, used or missing setup token, which callers word their own way.</summary>
+    internal const string TokenRefused = "setup.token-refused";
+
+    /// <summary>
+    /// The setup call, for the API and the first-run form on the sign-in page: only from an address HomePort can vouch
+    /// for, only while no Admin exists, only with the setup token (claimed for this call; released if the setup is
+    /// refused, so a weak password can be tried again). Once it worked, the token is dead.
+    /// </summary>
+    internal static async Task<(SetupResult? Result, AdminError? Error)> TrySetupAsync(
+        HttpContext http, string? presentedToken, SetupRequest? request, CancellationToken cancellationToken)
+    {
+        var services = http.RequestServices;
+        var token = services.GetRequiredService<SetupToken>();
+        var setup = services.GetRequiredService<SetupOptions>();
+        var db = services.GetRequiredService<HomePortDb>();
         // Only an address HomePort can vouch for: behind a proxy it doesn't trust, or one that didn't name its client,
         // the address is the proxy's, which says nothing about where the caller is (it may be the internet).
         var address = ClientAddress.Verified(http);
         if (!setup.Accepts(address))
         {
-            return AdminProblem.Result(StatusCodes.Status403Forbidden, "setup.address",
-                "Setup is only accepted from this machine or the local network (HomePort__Setup__AllowFrom adds networks).");
+            return (null, new AdminError(StatusCodes.Status403Forbidden,
+                "Setup is only accepted from this machine or the local network (HomePort__Setup__AllowFrom adds networks).", Code: "setup.address"));
         }
 
         if (token.Expires is null || await db.Users.AnyAsync(u => u.GroupId == GroupLevels.Admin, cancellationToken))
         {
-            return AdminProblem.Result(StatusCodes.Status403Forbidden, "setup.closed",
-                "Setup is closed: HomePort has an Admin, or the setup token ended (restart HomePort for a new one while there's no Admin). Use an API token instead.");
+            return (null, new AdminError(StatusCodes.Status403Forbidden,
+                "Setup is closed: HomePort has an Admin, or the setup token ended (restart HomePort for a new one while there's no Admin). Use an API token instead.",
+                Code: "setup.closed"));
         }
 
-        if (!token.TryClaim(AgentAuth.Bearer(http.Request)))
+        if (!token.TryClaim(presentedToken))
         {
-            LogRefused(logger, address?.ToString() ?? "an unknown address");
-            http.Response.Headers.WWWAuthenticate = "Bearer";
-            return AdminProblem.Result(StatusCodes.Status401Unauthorized, "setup.token-refused",
-                "Send the setup token (hps_...) from the container log or the setup-token file as Authorization: Bearer.");
+            LogRefused(services.GetRequiredService<ILogger<SetupToken>>(), address?.ToString() ?? "an unknown address");
+            return (null, new AdminError(StatusCodes.Status401Unauthorized,
+                "Send the setup token (hps_...) from the container log or the setup-token file as Authorization: Bearer.", Code: TokenRefused));
         }
 
         var completed = false;
@@ -82,13 +110,13 @@ internal static partial class SetupEndpoints
             var (result, error) = await RunAsync(http, request, setup, db, cancellationToken);
             if (error is not null)
             {
-                return error.ToProblem();
+                return (null, error);
             }
 
             completed = true;
             token.Complete();
-            SetupTokenStartup.Forget(options);
-            return TypedResults.Created("/api/admin/v1/overview", result);
+            SetupTokenStartup.Forget(services.GetRequiredService<HomePortOptions>());
+            return (result, null);
         }
         finally
         {

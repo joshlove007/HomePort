@@ -18,6 +18,7 @@ internal static class GateProxySetup
         services.AddSingleton<IForwarderHttpClientFactory, GateHttpClientFactory>();
         services.AddSingleton<GateConfig>();
         services.AddSingleton<GateDenials>();
+        services.AddSingleton<GateSignInLoops>();
         services.AddSingleton<GateResponseIssues>();
         services.AddSingleton<GateAppCookies>();
         services.AddSingleton<GateFrameHints>();

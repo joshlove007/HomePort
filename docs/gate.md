@@ -18,9 +18,11 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 - **The proxy must keep the host.** HomePort picks the app by the request's host (or a trusted proxy's
   `X-Forwarded-Host`). In DSM, point each gated host at HomePort's port and keep the default headers.
 - **Pick how an app's host knows who you are.** HomePort's own session cookie never leaves HomePort's host (it's
-  `__Host-homeport_session`, whatever the cookie domain). The recommended way is the [host-only cookie](#host-only-cookie):
-  a short hand-shake per app host, no shared cookie domain needed. Without it, the gate reads the Organizr-compatible
-  `organizr_token_<uuid>` cookie, which only reaches `sonarr.example.com` with `HomePort__CookieDomain=.example.com`.
+  `__Host-homeport_session`, whatever the cookie domain). So an app on a host the shared Organizr-compatible cookie
+  doesn't reach (no `HomePort__CookieDomain` over it, or *Keep the Organizr cookie on this host only*) always signs in
+  with the [host-only cookie](#host-only-cookie) handshake, whatever the app's own setting says. That's the
+  recommended way anyway: a short hand-shake per app host, no shared cookie domain needed. Otherwise the gate reads the
+  `organizr_token_<uuid>` cookie, which reaches `sonarr.example.com` with `HomePort__CookieDomain=.example.com`.
   A shared domain also sends every app's parent-domain cookies to every gated app; see
   [which cookies an app sees](#headers-and-cookies).
 
@@ -278,8 +280,9 @@ the gated page's (an http page's also allows https). Guests, redirects, errors a
 
 ## Host-only cookie
 
-With **Host-only cookie** on, the app's host doesn't read the shared Organizr cookie at all. A browser without the
-app's own cookie goes through a short handshake:
+With **Host-only cookie** on, the app's host doesn't read the shared Organizr cookie at all. It's on, and can't be
+switched off, for every app on a host the shared cookie doesn't reach: without a cookie domain over the host, nothing
+else could tell the app's host who you are. A browser without the app's own cookie goes through a short handshake:
 
 1. The gate redirects to `<PublicUrl>/gate/handshake?app=<id>&state=..&rd=<page>` and sets a short-lived state cookie on
    the app's host.
@@ -583,6 +586,10 @@ HomePort (without a session, unless `HomePort__CookieDomain` covers them).
   "up"; a refused connection or a timeout is "down". The status shows on Admin > Gate while the gate is on; while
   **Proxy the hosts below** is off, one note above the table says the hosts aren't proxied yet (with **Turn on**) and the
   Status column stays empty.
+- The backend check can't see sign-in, so the gate watches for it too: a signed-in browser that an app sends back to
+  sign in 4 times within 30 seconds is in a **sign-in loop**. Instead of another round (and the browser's "too many
+  redirects"), HomePort's sign-in page shows a card saying the app didn't get the sign-in and what to change, and the
+  app's Status reads **Sign-in loops** for an hour, or until the app is saved again.
 - When the app can't be reached, people see a HomePort "App unavailable" page (503) instead of an error; with
   Maintenance on, the maintenance page. These pages (and the 403 page) may be framed by HomePort's own origin from
   `PublicUrl`, so they show inside iframe tabs, and by no other site.

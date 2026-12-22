@@ -11,6 +11,7 @@
 @inject GateConfig Config
 @inject GateHealth Health
 @inject GateDenials Denials
+@inject GateSignInLoops Loops
 @inject GateResponseIssues Issues
 
 <PageTitle>Gate · Admin · HomePort</PageTitle>
@@ -67,7 +68,7 @@
                     }
                 </MudStack>
 
-                @foreach (var warning in _apps.SelectMany(app => new[] { GateAdmin.PortWarning(app.Host, app.HostOnlyCookie), GateAdmin.CrossSiteWarning(app.Host, app.HostOnlyCookie, Config.PortalHost, _framedTabs) }).OfType<string>())
+                @foreach (var warning in _apps.SelectMany(app => new[] { GateAdmin.PortWarning(app.Host, Config.UsesHandshake(app)), GateAdmin.CrossSiteWarning(app.Host, Config.UsesHandshake(app), Config.PortalHost, _framedTabs) }).OfType<string>())
                 {
                     <MudAlert Severity="Severity.Warning" Dense="true">@warning</MudAlert>
                 }
@@ -137,6 +138,10 @@
                                 @if (!Config.Enabled)
                                 {
                                     @* The note above the table says why. *@
+                                }
+                                else if (Loops.LastLoop(context.Id) is { } loopedAt)
+                                {
+                                    <StatusBadge Status="AdminStatus.Problem" Label="Sign-in loops" Title="@LoopTitle(context, loopedAt)" />
                                 }
                                 else if (GateStatus(context) is { } status)
                                 {
@@ -312,6 +317,13 @@
         id == GroupLevels.AnySignedIn ? "Group 998: any signed-in user except the Guest group" : $"Group {id.ToString(System.Globalization.CultureInfo.InvariantCulture)} and every group with a lower number";
 
     // The admin status words; null until the first health check (once a minute) has run. Only asked while the gate runs.
+    // GateSignInLoops: a signed-in browser kept being sent back to sign in, which the backend check can't see.
+    private string LoopTitle(GatedApp app, DateTimeOffset loopedAt) =>
+        $"A signed-in browser kept being sent back to sign in ({HomePort.Web.Admin.Overview.HumanText.Ago(loopedAt.UtcDateTime, Time.GetUtcNow().UtcDateTime)}). " +
+        (Config.UsesHandshake(app)
+            ? "Its handshake cookie didn't stick: open it in its own window, not in a HomePort tab on another site, at an address without a port."
+            : "HomePort's shared cookie didn't arrive: turn on \"Use a cookie of this host only\" under Advanced.");
+
     private (AdminStatus Status, string? Detail)? GateStatus(GatedApp app)
     {
         if (!app.Enabled)
@@ -429,6 +441,11 @@
                 GateAdmin.SaveAppAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, form), $"Saved {form.Host}");
             if (error is null)
             {
+                if (form.Id is { } savedId)
+                {
+                    Loops.Forget(savedId);
+                }
+
                 CloseEditor();
             }
 

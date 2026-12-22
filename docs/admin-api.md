@@ -202,8 +202,10 @@ Use it with POST /api/admin/v1/setup (see docs/admin-api.md), or run: docker exe
 - It works **once**: the first successful setup ends it for good. A refused setup (a weak password, say) leaves it for
   the next try.
 - It works for **60 minutes**. A restart while there's still no Admin makes a new one (and replaces the file).
-- It only works on `POST /api/admin/v1/setup`, and only **while no Admin exists**: once there is one, however it was made
-  (`admin create-admin`, an import), setup is closed.
+- It only works on `POST /api/admin/v1/setup` and on the first-run card of a fresh install's sign-in page (which makes
+  the first Admin with it and signs them in; same checks, and wrong tokens there count towards the sign-in lockout for
+  that address), and only **while no Admin exists**: once there is one, however it was made (`admin create-admin`, an
+  import), setup is closed.
 - Only from **loopback and private addresses** (10/8, 172.16/12, 192.168/16, fc00::/7, link-local) by default, so an
   install reachable from the internet can't be claimed from outside. `HomePort__Setup__AllowFrom__0=100.64.0.0/10`
   adds a network. Through a reverse proxy, HomePort judges the client's address, so the proxy must be in
@@ -214,7 +216,8 @@ Use it with POST /api/admin/v1/setup (see docs/admin-api.md), or run: docker exe
   the address it arrives from (on a Docker host, a call to `localhost` arrives from the container network's gateway),
   so a proxy that sends none of them would pass as that address. The same goes for a token's *Only from* networks.
 - At most 5 setup calls per address in 15 minutes.
-- Only its hash is kept, in memory. The file (mode 600) is deleted once setup is done.
+- Only its hash is kept, in memory. The file (mode 600) is deleted once there's an Admin (setup, `admin create-admin`,
+  or the next start).
 
 | Setting | Default | |
 | --- | --- | --- |
