@@ -154,10 +154,11 @@ Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail
 Every single resource answers with an `ETag`. Send it back in `If-Match` with `PUT`, `PATCH` or `DELETE`; if the
 resource changed meanwhile, the answer is `412` with code `precondition-failed`, and the current ETag in the `ETag`
 header and the body's `etag`. Read it again, check your change still makes sense, and retry with the new ETag.
-`If-Match` is optional, but agents should always send it.
+`If-Match` is optional (a missing or empty one means "no check"), but agents should always send it.
 
 ```bash
-etag=$(hp_curl -sI https://homeport.example.com/api/admin/v1/tokens/12 | sed -n 's/^etag: //Ip' | tr -d '\r')
+# A GET that prints only the headers (the API answers GET, not HEAD).
+etag=$(hp_curl -s -D - -o /dev/null https://homeport.example.com/api/admin/v1/tokens/12 | sed -n 's/^etag: //Ip' | tr -d '\r')
 hp_curl -X DELETE -H "If-Match: $etag" https://homeport.example.com/api/admin/v1/tokens/12
 ```
 
