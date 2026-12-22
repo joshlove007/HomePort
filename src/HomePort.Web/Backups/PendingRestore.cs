@@ -61,8 +61,10 @@ internal static partial class PendingRestore
     private static readonly string[] DatabaseFiles = ["", "-wal", "-shm", "-journal"];
     private static readonly string[] AlertStateFiles = [SecurityAlertState.FileName, SecurityAlertState.FileName + ".tmp"];
 
-    // Sign-ins don't survive a restore: an old copy would bring back sessions and links that were ended since.
-    private static readonly string[] ClearedTables = ["Sessions", "AccountTokens", "GateHandshakeCodes"];
+    // Sign-ins don't survive a restore: an old copy would bring back sessions and links that were ended since. Neither do
+    // config plans (an old copy could turn an applied plan back into an approved one and apply it twice, against a
+    // state it wasn't approved for) or stored idempotent answers (they describe changes the restore undid).
+    private static readonly string[] ClearedTables = ["Sessions", "AccountTokens", "GateHandshakeCodes", "AgentPlans", "IdempotencyKeys"];
 
     public static string Folder(string dataPath) => Path.Combine(dataPath, BackupFolders.PendingFolderName);
 
@@ -406,7 +408,24 @@ internal static partial class PendingRestore
             }
         }
 
+        ClearHighRiskTokens(connection, objects);
         return ClearRecoveryCodes(connection, objects);
+    }
+
+    /// <summary>
+    /// Deletes the archive's API tokens with <c>admin:high</c>: one revoked after the export would otherwise work again
+    /// for what's left of its 24 hours. They're short-lived anyway; the Admin makes a new one with their code.
+    /// </summary>
+    private static void ClearHighRiskTokens(SqliteConnection connection, List<(string Type, string Name)> objects)
+    {
+        if (objects.FirstOrDefault(o => o.Type == "table" && string.Equals(o.Name, "ApiTokens", StringComparison.OrdinalIgnoreCase)) is not { Name: { } tokens })
+        {
+            return;
+        }
+
+        using var command = connection.CreateCommand();
+        command.CommandText = $"DELETE FROM {Quote(tokens)} WHERE ' ' || Scopes || ' ' LIKE '% admin:high %'";
+        command.ExecuteNonQuery();
     }
 
     /// <summary>What to tell admins after <paramref name="accounts"/> accounts lost their recovery codes in a restore.</summary>

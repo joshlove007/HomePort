@@ -1,0 +1,68 @@
+namespace HomePort.Web.AdminApi;
+
+/// <summary>
+/// Scopes for HomePort's own admin API (<c>/api/admin/v1</c>, later <c>/mcp</c>). The Organizr-compatible scopes for
+/// <c>/api/v2</c> stay in <see cref="ApiTokens.ApiTokenScopes"/>; a token may hold both kinds, an agent token only these.
+/// Nothing here lets a token make or change tokens, read a secret's value or the Organizr API key.
+/// See docs/admin-api.md#scopes.
+/// </summary>
+internal static class AgentScopes
+{
+    /// <summary>Every read: the overview, diagnostics, tabs, categories, groups, settings and the other resources.</summary>
+    public const string Read = "read";
+    public const string AuditRead = "audit:read";
+    /// <summary>
+    /// Create and read plans, never apply them. A plan made by a token without <see cref="ConfigApply"/> always needs a
+    /// person's approval (<see cref="PlanRules"/>); no scope can approve.
+    /// </summary>
+    public const string ConfigPlan = "config:plan";
+    public const string ConfigApply = "config:apply";
+    public const string Users = "users";
+    public const string GateRead = "gate:read";
+    public const string GateWrite = "gate:write";
+    public const string SecretsWrite = "secrets:write";
+    public const string Backups = "backups";
+
+    /// <summary>
+    /// The interim scope for High-risk changes until plans can be approved: only an Admin confirming with a two-factor
+    /// code can put it on a token, for at most <see cref="HighMaxLifetime"/>, and never a token or the setup call.
+    /// </summary>
+    public const string AdminHigh = "admin:high";
+
+    public static readonly TimeSpan HighMaxLifetime = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// Not a scope: an endpoint any token may call whatever its scopes, because it only ever acts on the token itself
+    /// (revoking itself). No token can hold it.
+    /// </summary>
+    public const string AnyToken = "(any token)";
+
+    /// <summary>Every scope with what it allows, in the order the admin page lists them.</summary>
+    public static IReadOnlyList<(string Name, string Description)> All { get; } =
+    [
+        (Read, "Read the admin API: overview, diagnostics, tabs, categories, groups, settings and other resources, never a secret's value."),
+        (AuditRead, "Read the audit log (names, addresses, actions)."),
+        (ConfigPlan, "Make and read config plans, never apply them. Without config:apply, every plan it makes waits for your approval, Normal-risk ones too."),
+        (ConfigApply, "Make Normal-risk changes: tabs, categories, widgets, portal, announcements, plugins."),
+        (Users, "People and groups: create, edit, lock, sessions, links. Making someone an Admin is High risk anyway."),
+        (GateRead, "Read the built-in gate and forward auth."),
+        (GateWrite, "Change the built-in gate and forward auth. Letting more people in is High risk."),
+        (SecretsWrite, "Set secret values (passwords, keys). They can never be read back."),
+        (Backups, "Make, list and download database backups and exports."),
+        (AdminHigh, "High-risk changes (sign-in, Admins, the gate's doors) without a plan approval. At most 24 hours; needs your two-factor code."),
+    ];
+
+    /// <summary>What the "For an AI agent" preset ticks: read, plan and Normal-risk changes.</summary>
+    public static IReadOnlyList<string> AgentDefaults { get; } = [Read, ConfigPlan, ConfigApply];
+
+    public static IEnumerable<string> Names => All.Select(scope => scope.Name);
+
+    public static bool IsKnown(string scope) => All.Any(s => s.Name == scope);
+}
+
+/// <summary>How much harm an admin API call can do. High ones need <see cref="AgentScopes.AdminHigh"/> from a token.</summary>
+internal enum AdminRisk
+{
+    Normal,
+    High,
+}

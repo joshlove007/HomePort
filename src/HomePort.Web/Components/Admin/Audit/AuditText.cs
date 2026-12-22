@@ -25,6 +25,8 @@ internal static partial class AuditText
         new("oidc.", "Single sign-on", MudBlazor.Icons.Material.Outlined.Key),
         new("sso.", "App sign-on", MudBlazor.Icons.Material.Outlined.VpnKey),
         new("apitoken.", "API tokens", MudBlazor.Icons.Material.Outlined.Token),
+        new("api.", "Admin API", MudBlazor.Icons.Material.Outlined.SmartToy),
+        new("setup.", "Setup", MudBlazor.Icons.Material.Outlined.RocketLaunch),
         new("tab.", "Tabs", MudBlazor.Icons.Material.Outlined.Tab),
         new("category.", "Categories", MudBlazor.Icons.Material.Outlined.Category),
         new("group.", "Groups", MudBlazor.Icons.Material.Outlined.Groups),
@@ -178,6 +180,10 @@ internal static partial class AuditText
         ["apitoken.revoke"] = "Revoked an API token",
         ["apitoken.clear"] = "Cleared ended API tokens",
         ["apitoken.refused"] = "API token refused",
+        ["apitoken.create-high"] = "Made a HIGH-RISK API token (admin:high)",
+        ["api.refused"] = "Admin API call refused",
+        ["api.reads"] = "Read through the admin API",
+        ["setup.complete"] = "Set up HomePort with the setup token",
     };
 
     // Media requests from the homepage widgets: homepage.request.<verb>.
@@ -215,6 +221,21 @@ internal static partial class AuditText
         var rest = parts.Length > 1 ? string.Join(' ', parts.Skip(1).Select(Words)) : Words(action);
         return known == Other ? Capitalise(rest) : $"{known.Label}: {rest}";
     }
+
+    /// <summary>
+    /// Through what a change came in (<see cref="AuditEntry.Via"/>), in words: "with API token 12", "on the command
+    /// line". Null for an admin page (the usual way, so it isn't said) and for entries that don't record it.
+    /// </summary>
+    public static string? Via(string? via) => via?.Split(':', 2) switch
+    {
+        ["api", var id] => $"with API token {id}",
+        ["api"] => "through the admin API",
+        ["mcp", var id] => $"through MCP with API token {id}",
+        ["cli"] => "on the command line",
+        ["setup"] => "with the setup token",
+        ["plan", var id] => $"in plan {id}",
+        _ => null,
+    };
 
     /// <summary>
     /// Who did it: the (redacted) username; "HomePort" for the jobs HomePort runs by itself (<see cref="SystemActions"/>);

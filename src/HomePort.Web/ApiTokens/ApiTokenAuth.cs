@@ -7,7 +7,8 @@ namespace HomePort.Web.ApiTokens;
 
 /// <summary>
 /// Reads an API token from <c>Authorization: Bearer hp_...</c> or the <c>Token</c> header, once per request, and only
-/// on a route under <c>/api/v2</c>, the only place a token can act. A token works while it isn't expired or revoked
+/// on a route under <c>/api/v2</c> (the admin API, <c>/api/admin/v1</c>, checks its bearer token through
+/// <see cref="CheckAsync"/> from <c>AdminApi.AgentAuth</c>). A token works while it isn't expired or revoked
 /// and its owner is still an Admin who is neither locked nor disabled (as sessions require). Failed attempts are
 /// counted per client address; past
 /// <see cref="FailureLimit"/> in <see cref="FailureWindow"/>, every token from that address is refused for a while.
@@ -29,6 +30,17 @@ internal static partial class ApiTokenAuth
     /// <summary>A valid token as the request presented it.</summary>
     internal sealed record Caller(int Id, string Name, IReadOnlyList<string> Scopes)
     {
+        /// <summary>The Admin who made it, whose rights it acts with.</summary>
+        public int OwnerId { get; init; }
+
+        public string OwnerName { get; init; } = string.Empty;
+
+        /// <summary><see cref="ApiToken.KindScript"/> or <see cref="ApiToken.KindAgent"/>.</summary>
+        public string Kind { get; init; } = ApiToken.KindScript;
+
+        /// <summary>The only owner whose items it may change (<see cref="ApiToken.OwnerScope"/>); null for no limit.</summary>
+        public string? OwnerScope { get; init; }
+
         /// <summary>How the audit log and forward auth name the caller.</summary>
         public string Username => "API token: " + Name;
     }
@@ -74,7 +86,11 @@ internal static partial class ApiTokenAuth
     private static readonly System.Buffers.SearchValues<char> Base64UrlCharacters =
         System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
 
-    private static async Task<Caller?> CheckAsync(HttpContext http, string token, CancellationToken cancellationToken)
+    /// <summary>
+    /// Checks <paramref name="token"/> as presented by this request: counts and throttles failures per address, audits a
+    /// known token that stopped working, notes the use. Null when it doesn't work (whatever the reason).
+    /// </summary>
+    internal static async Task<Caller?> CheckAsync(HttpContext http, string token, CancellationToken cancellationToken)
     {
         var services = http.RequestServices;
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ApiTokenAuth).FullName!);
@@ -93,7 +109,11 @@ internal static partial class ApiTokenAuth
         var db = services.GetRequiredService<HomePortDb>();
         var row = hash is null ? null : await db.ApiTokens.AsNoTracking()
             .Where(t => t.TokenHash == hash)
-            .Select(t => new { t.Id, t.Name, t.Scopes, t.Expires, t.Revoked, t.LastUsed, t.User!.GroupId, t.User.Locked, t.User.Disabled })
+            .Select(t => new
+            {
+                t.Id, t.Name, t.Scopes, t.Kind, t.OwnerScope, t.Expires, t.Revoked, t.LastUsed, t.AllowedNetworks, t.UserId,
+                t.User!.Username, t.User.GroupId, t.User.Locked, t.User.Disabled,
+            })
             .FirstOrDefaultAsync(cancellationToken);
 
         var refusal = row switch
@@ -102,6 +122,9 @@ internal static partial class ApiTokenAuth
             { Revoked: not null } => "revoked",
             { } expired when expired.Expires <= now => "expired",
             { } owner when owner.GroupId != GroupLevels.Admin || owner.Locked || owner.Disabled => "owner is locked, disabled or no longer an admin",
+            { } fenced when !string.IsNullOrWhiteSpace(fenced.AllowedNetworks) && !AllowedFrom(fenced.AllowedNetworks, AdminApi.ClientAddress.Verified(http)) =>
+                "not allowed from this address",
+            { OwnerScope: { } limit } when ItemOwners.Parse(limit) is null => "its owner limit isn't one HomePort knows",
             _ => null,
         };
 
@@ -124,8 +147,26 @@ internal static partial class ApiTokenAuth
             return null;
         }
 
-        services.GetRequiredService<ApiTokenUsage>().Note(row!.Id, row.LastUsed, now);
-        return new Caller(row.Id, row.Name, ApiTokenScopes.Parse(row.Scopes));
+        services.GetRequiredService<ApiTokenUsage>().Note(row!.Id, row.LastUsed, now, address?.ToString());
+        return new Caller(row.Id, row.Name, ApiTokenScopes.Parse(row.Scopes)) { OwnerId = row.UserId, OwnerName = row.Username, Kind = row.Kind, OwnerScope = row.OwnerScope };
+    }
+
+    /// <summary>Whether <paramref name="address"/> is in one of the token's networks (any address when it has none).</summary>
+    internal static bool AllowedFrom(string? networks, IPAddress? address)
+    {
+        if (string.IsNullOrWhiteSpace(networks))
+        {
+            return true;
+        }
+
+        if (address is null)
+        {
+            return false;
+        }
+
+        address = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+        return networks.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Any(text => IPNetwork.TryParse(text, out var network) && network.Contains(address));
     }
 
     private static string Describe(IPAddress? address) => address?.ToString() ?? "an unknown address";

@@ -18,6 +18,21 @@ internal static class AdminAudit
         });
 
     /// <summary>
+    /// Adds the entry for a change made through <paramref name="call"/>: who (the token's owner for a token) and through
+    /// what (<see cref="AdminVia.Stamp"/>, so the log says which token, plan or channel made it).
+    /// </summary>
+    public static void Add(AdminCall call, string action, string detail) =>
+        call.Db.AuditLog.Add(new AuditEntry
+        {
+            Time = call.Now,
+            UserId = call.Caller.Id,
+            Username = call.Caller.Username,
+            Action = action,
+            Detail = detail.Length > 2000 ? detail[..2000] : detail,
+            Via = call.Via.Stamp,
+        });
+
+    /// <summary>
     /// "; in group 4", after a new account's description: the group it starts in, so the Overview can tell a new Admin
     /// from an ordinary account (<c>ActivityText.StandsAlone</c>).
     /// </summary>

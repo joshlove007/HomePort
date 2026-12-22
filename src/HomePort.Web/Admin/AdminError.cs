@@ -4,8 +4,24 @@ namespace HomePort.Web.Admin;
 /// Why an admin change was refused. <see cref="Status"/> is what the Organizr-compatible routes answer with,
 /// <see cref="Message"/> is shown to people as well. <see cref="Data"/> is the optional compat payload.
 /// </summary>
-internal sealed record AdminError(int Status, string Message, object? Data = null)
+/// <param name="Code">
+/// A stable, lower-case dotted code for the admin API's problem details (<c>token.scope-not-allowed</c>), which agents
+/// may match on; null uses one from the status (<see cref="AdminApi.AdminProblem.CodeFor"/>).
+/// </param>
+internal sealed record AdminError(int Status, string Message, object? Data = null, string? Code = null)
 {
+    /// <summary>
+    /// This refusal as RFC 9457 problem details for <c>/api/admin/v1</c>. <see cref="Data"/> (the compat payload) is never
+    /// included, and neither is anything the caller sent.
+    /// </summary>
+    public IResult ToProblem()
+    {
+        var code = Code ?? AdminApi.AdminProblem.CodeFor(Status);
+        return Data is AdminApi.ETags.CurrentETag current
+            ? AdminApi.ETags.With(AdminApi.AdminProblem.Result(Status, code, Message, extra: new Dictionary<string, object?> { ["etag"] = current.Value }), current.Value)
+            : AdminApi.AdminProblem.Result(Status, code, Message);
+    }
+
     public static AdminError NotSupplied(string what) => new(StatusCodes.Status422UnprocessableEntity, $"{what} was not supplied");
 
     public static AdminError OverLimit(int limit) => new(StatusCodes.Status409Conflict, $"String is over limit of: {limit}");
