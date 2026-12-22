@@ -210,6 +210,8 @@ Use it with POST /api/admin/v1/setup (see docs/admin-api.md), or run: docker exe
   `HomePort__TrustedProxyNetworks` ([development.md](development.md#bootstrap-settings)) and send
   `X-Forwarded-For`; a request forwarded by a proxy it doesn't trust, or by a trusted one that didn't name its client,
   is refused (`setup.address`), since its address is only the proxy's. The same goes for a token's *Only from* networks.
+  A proxy on the same machine as HomePort (outside Docker) **must** send `X-Forwarded-For`: a loopback call without it
+  and without any other proxy header can't be told from the server itself, and counts as local.
 - At most 5 setup calls per address in 15 minutes.
 - Only its hash is kept, in memory. The file (mode 600) is deleted once setup is done.
 

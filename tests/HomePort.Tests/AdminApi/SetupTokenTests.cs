@@ -180,6 +180,16 @@ public sealed class SetupTokenTests
             Assert.Equal("setup.address", (await AdminApiTests.ProblemAsync(unnamed)).GetProperty("code").GetString());
         }
 
+        using (var loopbackProxy = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/admin/v1/setup", UriKind.Relative)) { Content = JsonContent.Create(Body()) })
+        {
+            loopbackProxy.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            loopbackProxy.Headers.Add(HomePortFactory.RemoteAddressHeader, "127.0.0.1");
+            loopbackProxy.Headers.Add("X-Real-IP", "8.8.8.8");
+            using var client = factory.AnonymousClient();
+            using var response = await client.SendAsync(loopbackProxy, Cancel);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        }
+
         using (var internet = await SetupAsync(factory, token, Body(), address: "10.9.0.2", forwardedFor: "8.8.8.8"))
         {
             Assert.Equal(HttpStatusCode.Forbidden, internet.StatusCode);

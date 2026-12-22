@@ -19,16 +19,24 @@ internal static class ClientAddress
             return null;
         }
 
+        // A peer HomePort doesn't trust as a proxy counts as the caller, unless it says it's a proxy after all.
         if (!TrustedProxy.IsDirectPeer(http))
         {
-            return Normal(remote);
+            return Proxied(http.Request.Headers) ? null : Normal(remote);
         }
 
         var peer = TrustedProxy.OriginalPeer(http);
         return !Equals(remote, peer) ? Normal(remote)
-            : peer is not null && IPAddress.IsLoopback(peer) ? Normal(peer)
+            : peer is not null && IPAddress.IsLoopback(peer) && !Proxied(http.Request.Headers) ? Normal(peer)
             : null;
     }
+
+    // A peer carrying any of these is a proxy that didn't say (in a way HomePort believes) who its client was. One that
+    // sends none can't be told from the server itself, which is why a proxy must send X-Forwarded-For (docs/admin-api.md).
+    private static readonly string[] ProxyHeaders =
+        ["Forwarded", "Via", "X-Real-IP", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Original-Proto", "X-Original-Host"];
+
+    private static bool Proxied(IHeaderDictionary headers) => ProxyHeaders.Any(headers.ContainsKey);
 
     private static IPAddress Normal(IPAddress address) => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
 }
