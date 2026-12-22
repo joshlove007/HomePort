@@ -27,6 +27,8 @@ services:
       # HomePort__AdditionalHosts__0: homeport-test.example.com
       # One JSON line per request through the built-in gate, in `docker logs` (docs/gate.md "Access log").
       # HomePort__GateAccessLog: "true"
+      # HomePort's own time zone (calendar days, cron schedules); UTC when empty. The image ships the zone data.
+      TZ: ${HOMEPORT_TZ:-}
     volumes:
       - ${HOMEPORT_CONFIG:-/volume1/docker/homeport/config}:/config
       # Only while importing from Organizr (docs/deploy.md, "Import from Organizr"). Remove it again afterwards.

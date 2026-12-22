@@ -62,6 +62,7 @@ Edit `.env`:
 | `HOMEPORT_SUBNET` | `10.250.80.0/24` | The subnet of the `homeport` Docker network. |
 | `HOMEPORT_TRUSTED_PROXY` | `10.250.80.1/32` | Required. The network's gateway, the only address whose `X-Forwarded-*` headers count: `HomePort__TrustedProxyNetworks__0`. Change it together with `HOMEPORT_SUBNET`. See [Trusted proxy network](#4-trusted-proxy-network). |
 | `HOMEPORT_PORT` | `8090` | Port on `127.0.0.1` that DSM's reverse proxy forwards to. Any free port. |
+| `HOMEPORT_TZ` | `America/Chicago` | Becomes `TZ`: HomePort's own time zone, an IANA name. The days and times on the homepage widgets (calendars, upcoming, Live TV, JellyStat, SHIP) are in this zone, and cron schedules (profile picture refresh, health checks) run by it. The container doesn't take the NAS's zone, so leaving it empty means UTC. The admin pages (audit log, announcements, account times) use each viewer's browser zone instead. |
 | `HOMEPORT_CONFIG` | `/volume1/docker/homeport/config` | The `/config` folder on the NAS. |
 | `HOMEPORT_IMPORT` | `/volume1/docker/homeport/import` | Only for the import, see [Import from Organizr](#7-import-from-organizr). |
 
