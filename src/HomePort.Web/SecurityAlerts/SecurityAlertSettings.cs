@@ -40,6 +40,9 @@ internal sealed class SecurityAlertSettings
     /// <summary>An app was made public (No sign-in, sign-in on some paths only) or a path rule made one of its paths public.</summary>
     public bool AppPublic { get; set; } = true;
 
+    /// <summary>An API token is about to expire, or a stored key or password hasn't changed in a year (Health.CredentialReminders).</summary>
+    public bool CredentialDue { get; set; } = true;
+
     public EmailChannel Email { get; set; } = new();
 
     public WebhookChannel Webhook { get; set; } = new();
@@ -58,6 +61,7 @@ internal sealed class SecurityAlertSettings
         SecurityEvent.BackupRestore => BackupRestore,
         SecurityEvent.AgentPlan => AgentPlan,
         SecurityEvent.AppPublic => AppPublic,
+        SecurityEvent.CredentialDue => CredentialDue,
         _ => true,
     };
 

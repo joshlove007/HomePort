@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.ResponseCompression;
 using MudBlazor.Services;
 
 namespace HomePort.Web.Components;
@@ -35,10 +36,21 @@ internal static class UiSetup
         // Outlined, dense inputs on every admin form (see MudInputDefaults).
         builder.Services.AddScoped<Microsoft.AspNetCore.Components.IComponentActivator, MudInputDefaults>();
         builder.Services.AddScoped<Admin.AdminChanges>();
+        builder.Services.AddResponseCompression(options =>
+        {
+            // Only package files (see MapHomePortUi): static CSS and scripts, never a page or anything with a secret in it.
+            options.EnableForHttps = true;
+            options.Providers.Add<GzipCompressionProvider>();
+        });
+        builder.Services.Configure<GzipCompressionProviderOptions>(options => options.Level = System.IO.Compression.CompressionLevel.Optimal);
     }
 
     public static void MapHomePortUi(this WebApplication app)
     {
+        // The build compresses HomePort's own files ahead of time, but a package's fingerprinted file (MudBlazor.min.css,
+        // 640 KB, the one the pages link) has no compressed copy. Compressed on the fly instead: browsers keep it a year.
+        app.UseWhen(http => http.Request.Path.StartsWithSegments("/_content", StringComparison.OrdinalIgnoreCase),
+            content => content.UseResponseCompression());
         app.MapStaticAssets();
         app.MapRazorComponents<App>()
             .AddInteractiveServerRenderMode(options => options.ContentSecurityFrameAncestorsPolicy = null);

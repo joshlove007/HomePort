@@ -211,12 +211,14 @@
   }
 
   // A 200 answer whose "failure" field says the card has nothing to show (HomepageCardFailure.cs); "failureNames" can
-  // name the parts of a card that failed (the calendar's sources), by the names HomePort gave them.
+  // name the parts of a card that failed (the calendar's sources), by the names HomePort gave them. "explained": the
+  // card's own fields say what's wrong, so they show instead of the problem panel.
   class CardFailure extends Error {
-    constructor(kind, names) {
+    constructor(kind, names, explained = false) {
       super(`Card failure ${kind}`);
       this.kind = kind;
       this.names = names;
+      this.explained = explained;
     }
   }
 
@@ -593,9 +595,15 @@
       setStatus(card, 'ok');
       showProblem(card, null);
     } else if (good.length === 0) {
+      const shown = blocking ?? bad[0];
       card.dataset.hpState = 'error';
       setStatus(card, blocking ? 'error' : 'warn');
-      showProblem(card, (blocking ?? bad[0]).problem);
+      if (shown.explained) {
+        // The card's own fields say what's wrong (HomepageCardFailure.cs, failureExplained).
+        card.setAttribute('data-hp-loaded', '');
+      }
+
+      showProblem(card, shown.explained ? null : shown.problem);
     } else {
       // Some of it worked: the regions that failed say so in their own line, the card's own failure in its panel.
       const own = state.get(card).result;
@@ -694,7 +702,12 @@
         throw error?.name === 'AbortError' ? error : new UnreadableError();
       });
       if (data && typeof data === 'object' && typeof data.failure === 'string' && data.failure !== '') {
-        throw new CardFailure(data.failure, data.failureNames);
+        const explained = card && data.failureExplained === true;
+        if (explained) {
+          bind(region, data);
+        }
+
+        throw new CardFailure(data.failure, data.failureNames, explained);
       }
 
       entry.blocked = false;
@@ -710,10 +723,12 @@
       region.dispatchEvent(new CustomEvent('hp:data', { bubbles: true, detail: data }));
     } catch (error) {
       const problem = problemOf(error, titleOf(region));
-      entry.blocked = problem.severity === 'error';
-      entry.failures = entry.blocked ? 0 : Math.min(entry.failures + 1, 32);
+      // A card that explains its own problem still shows live parts (SHIP's broker line): it keeps its own interval.
+      const explained = error instanceof CardFailure && error.explained;
+      entry.blocked = problem.severity === 'error' && !explained;
+      entry.failures = entry.blocked || explained ? 0 : Math.min(entry.failures + 1, 32);
       entry.since = entry.failures === 0 ? 0 : entry.failures === 1 || !entry.since ? Date.now() : entry.since;
-      entry.result = { ok: false, problem };
+      entry.result = { ok: false, problem, explained };
       if (!card) {
         showError(region, problem.text);
       }

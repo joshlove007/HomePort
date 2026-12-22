@@ -113,14 +113,12 @@ public sealed partial class OrganizrImport
         }
     }
 
+    // Each address is one URL (or host) as the client calls it: lists were split where they're read (ServerAddresses).
     private static void WarnAboutLoopback(Run run, string what, string address, HashSet<(string, string)> warned, string advice)
     {
-        foreach (var host in address.Split(',').Select(HostOf).OfType<string>().Where(IsLoopback))
+        if (HostOf(address) is { } host && IsLoopback(host) && warned.Add((what, host.ToLowerInvariant())))
         {
-            if (warned.Add((what, host.ToLowerInvariant())))
-            {
-                run.Report.Warn($"{what} points at {host}. Inside a container this points at HomePort itself, not the app; {advice}");
-            }
+            run.Report.Warn($"{what} points at {host}. Inside a container this points at HomePort itself, not the app; {advice}");
         }
     }
 

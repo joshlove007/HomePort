@@ -135,6 +135,26 @@
                 </MudCard>
 
                 <MudCard Outlined="true">
+                    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Search</MudText></MudCardHeader>
+                    <MudCardContent>
+                        <MudText Class="mud-text-secondary mb-2">A search box on the card, for finding a film, a show or an album in your libraries.</MudText>
+                        <MudGrid>
+                            <MudItem xs="12" md="6">
+                                <MudSwitch T="bool" @bind-Value="_searchOn" Color="Color.Primary" Disabled="!_isAdmin" Label="Search box" />
+                            </MudItem>
+                            <MudItem xs="12" md="6">
+                                <MudSelect T="int" Label="Who can search" @bind-Value="_searchGroupId" Dense="true" Disabled="!_isAdmin || !_searchOn">
+                                    @foreach (var (id, name) in GroupChoices().Where(choice => choice.Id != GroupLevels.Guest))
+                                    {
+                                        <MudSelectItem T="int" Value="id">@name</MudSelectItem>
+                                    }
+                                </MudSelect>
+                            </MudItem>
+                        </MudGrid>
+                    </MudCardContent>
+                </MudCard>
+
+                <MudCard Outlined="true">
                     <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Who is watching</MudText></MudCardHeader>
                     <MudCardContent>
                         <MudText Class="mud-text-secondary mb-2">Off by default: nobody sees other people's names or addresses on now playing.</MudText>
@@ -182,7 +202,7 @@
     private readonly FormSnapshot _saved = new();
 
     // What the unsaved-changes bar compares; Discard reads the saved settings again.
-    private object Snapshot => new { _form, _token, _machineId, _streamRefreshSeconds, _recentRefreshSeconds, _streamsExcluded, _recentExcluded };
+    private object Snapshot => new { _form, _token, _machineId, _streamRefreshSeconds, _recentRefreshSeconds, _streamsExcluded, _recentExcluded, _searchOn, _searchGroupId };
 
     private Task DiscardAsync() => LoadAsync();
 
@@ -193,6 +213,8 @@
     private int _recentRefreshSeconds;
     private IReadOnlyCollection<string> _streamsExcluded = [];
     private IReadOnlyCollection<string> _recentExcluded = [];
+    private bool _searchOn;
+    private int _searchGroupId;
     private IReadOnlyList<PlexLibrarySection>? _sections;
     private List<Group> _groups = [];
     private bool _isAdmin;
@@ -212,6 +234,11 @@
         _streamsExcluded = PlexSettings.SectionIds(_form.StreamsExclude);
         _recentExcluded = PlexSettings.SectionIds(_form.RecentExclude);
         _groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
+        // A group that can't be read lets nobody search: shown as off (with Organizr's default group, Co-Admin), so saving
+        // the page never opens it up unless an admin switches it on.
+        var (searchOn, searchLevel) = await PlexEndpoints.ReadMediaSearchAsync(db, CancellationToken.None);
+        _searchOn = searchOn && searchLevel >= 0;
+        _searchGroupId = searchLevel < 0 ? GroupLevels.CoAdmin : searchLevel;
         _isAdmin = await AdminPage.ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is { GroupId: GroupLevels.Admin };
         _saved.Take(Snapshot);
     }
@@ -258,7 +285,7 @@
             AdminError? error;
             await using (var scope = Scopes.CreateAsyncScope())
             {
-                error = await PlexAdmin.SaveAsync(scope.ServiceProvider, Caller, new PlexForm(_form, _token, _machineId), CancellationToken.None);
+                error = await PlexAdmin.SaveAsync(scope.ServiceProvider, Caller, new PlexForm(_form, _token, _machineId, _isAdmin ? new PlexSearch(_searchOn, _searchGroupId) : null), CancellationToken.None);
             }
 
             if (error is null)

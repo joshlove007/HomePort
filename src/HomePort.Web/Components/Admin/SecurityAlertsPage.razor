@@ -181,6 +181,7 @@
                         <MudSwitch T="bool" @bind-Value="_settings.BackupRestore" Color="Color.Primary" Label="A backup restore is staged or applied" />
                         <MudSwitch T="bool" @bind-Value="_settings.AgentPlan" Color="Color.Primary" Label="An AI agent or service asked for a change (a plan waits for approval)" />
                         <MudSwitch T="bool" @bind-Value="_settings.AppPublic" Color="Color.Primary" Label="An app or a path of one was made public (anyone can reach it without signing in to HomePort)" />
+                        <MudSwitch T="bool" @bind-Value="_settings.CredentialDue" Color="Color.Primary" Label="An API token is about to expire, or a stored key or password is a year old (with a reminder to replace it)" />
                         <MudText Typo="Typo.body2" Class="mud-text-secondary">A restore puts accounts, groups, passwords and settings back to the archive's at the next start.</MudText>
                     </MudCardContent>
                 </MudCard>

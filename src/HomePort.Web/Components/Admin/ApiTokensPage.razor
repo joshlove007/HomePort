@@ -117,6 +117,13 @@
                             @ScopeBox(scope)
                         }
                     </fieldset>
+                    <fieldset class="hp-frame-choices hp-scope-choices">
+                        <legend>HomePort itself</legend>
+                        @foreach (var scope in ApiTokenScopes.Own)
+                        {
+                            @ScopeBox(scope)
+                        }
+                    </fieldset>
                 }
                 <fieldset class="hp-frame-choices hp-scope-choices">
                     <legend>HomePort admin API (/api/admin/v1)</legend>

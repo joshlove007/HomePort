@@ -10,7 +10,7 @@ namespace HomePort.Web.Gate.Proxy;
 /// loopback. Behind a wildcard proxy rule every name under the domain reaches HomePort; one that is none of these and no
 /// gated app's gets a plain 404 (or a redirect to <c>PublicUrl</c>), never HomePort's portal, sign-in page or cookies,
 /// which on a foreign name would look like phishing and leave host-only cookies there. Requests that must work whatever
-/// the host stay open: <c>/healthz</c>, the wildcard probe and forward auth (a proxy calls it by an internal name, and
+/// the host stay open: <c>/healthz</c>, <c>/healthz/ready</c>, <c>/metrics</c>, the wildcard probe and forward auth (a proxy calls it by an internal name, and
 /// names the protected app in <c>X-Forwarded-Host</c>). Without a <c>PublicUrl</c> every host is HomePort's. The host is
 /// always the request's <c>Host</c> header, never <c>X-Forwarded-Host</c> (see <see cref="TrustedProxy"/>).
 /// </summary>
@@ -104,9 +104,12 @@ internal sealed partial class UnknownHosts
 
     private static bool WorksOnAnyHost(HttpContext http)
     {
-        // Exactly the health check and a probe (one nonce segment), not paths under them that no endpoint answers.
+        // Exactly the health checks, the metrics (behind their token) and a probe (one nonce segment), not paths under
+        // them that no endpoint answers. A monitor in the same Docker network calls these by an internal name.
         var path = http.Request.Path;
-        return path.Equals("/healthz", StringComparison.OrdinalIgnoreCase) ||
+        return path.Equals(Health.HealthSetup.LivePath, StringComparison.OrdinalIgnoreCase) ||
+               path.Equals(Health.HealthSetup.ReadyPath, StringComparison.OrdinalIgnoreCase) ||
+               path.Equals(Health.HomePortMetrics.Path, StringComparison.OrdinalIgnoreCase) ||
                (path.StartsWithSegments(WildcardProbe.PathPrefix.TrimEnd('/'), StringComparison.OrdinalIgnoreCase, out var nonce) &&
                 nonce.Value is { Length: > 1 } rest && rest.IndexOf('/', 1) < 0) ||
                ForwardAuthSetup.IsForwardAuth(http.GetEndpoint());

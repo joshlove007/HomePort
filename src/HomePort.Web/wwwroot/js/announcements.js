@@ -26,6 +26,15 @@
     return !!element && (element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1);
   }
 
+  // The open stack scrolls once it's taller than its cap: only then is the bar a stop for the keyboard, to scroll it.
+  function reachable() {
+    if (section.scrollHeight > section.clientHeight + 1) {
+      section.tabIndex = 0;
+    } else {
+      section.removeAttribute('tabindex');
+    }
+  }
+
   // Whether the one-line view hides anything: other announcements, or part of this one.
   function hidesSomething(list) {
     if (list.length > 1) {
@@ -45,6 +54,7 @@
 
   // The chip's words follow how many are left and whether the stack is open (as AnnouncementBanner first renders them).
   function refresh() {
+    reachable();
     var button = toggle();
     var list = banners();
     if (!button || list.length === 0) {

@@ -1,0 +1,49 @@
+using HomePort.Data;
+using HomePort.Web.Tabs;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Dock;
+
+/// <summary>
+/// Where a page's script reads account status from a docked app (protocol §8.4): the app's origin (for the page's
+/// <c>connect-src</c>), the endpoint, and where its sign-in is, for the "Sign in to see status" prompt.
+/// </summary>
+public sealed record DockStatusSource(string TabName, string Origin, string Url, string SignInUrl);
+
+internal static class DockStatus
+{
+    /// <summary>
+    /// Whether <paramref name="manifest"/>'s status reads can work with HomePort on <paramref name="host"/>: browsers send
+    /// <c>Sec-Fetch-Site</c>, which the app requires, only over https (protocol §8.4), so both sides need it.
+    /// </summary>
+    public static bool Possible(DockManifest manifest, Uri host) =>
+        manifest.StatusPath is not null && manifest.Origin.StartsWith("https://", StringComparison.Ordinal) && host.Scheme == Uri.UriSchemeHttps;
+
+    /// <summary>
+    /// The status source for <paramref name="group"/>: an https app docked in an enabled tab they can see, granted
+    /// <c>status</c>, whose manifest snapshot declares it; otherwise null. One app per origin, so at most one per app.
+    /// </summary>
+    public static async Task<DockStatusSource?> FindAsync(HomePortDb db, SettingsStore settings, int group, CancellationToken cancellationToken)
+    {
+        var apps = await DockApps.LoadAsync(settings, cancellationToken);
+        var granted = apps.Apps.Where(entry => DockRules.Tokens(entry.Value.Grants).Contains("status")).Select(entry => entry.Key).ToList();
+        if (granted.Count == 0)
+        {
+            return null;
+        }
+
+        var tabs = await db.Tabs.AsNoTracking().Where(t => t.Enabled && granted.Contains(t.Id)).ToListAsync(cancellationToken);
+        foreach (var tab in TabVisibility.Visible(tabs, group).OrderBy(t => t.Id))
+        {
+            var app = apps.Apps[tab.Id];
+            if (DockApps.Applies(tab, app) && app.Origin.StartsWith("https://", StringComparison.Ordinal) &&
+                DockManifest.FromSnapshot(app.Manifest, app.Origin) is { StatusPath: { } path } manifest)
+            {
+                var signIn = manifest.Links.FirstOrDefault(link => link.Rel == "signin")?.Path ?? manifest.EmbedPath;
+                return new DockStatusSource(tab.Name, app.Origin, app.Origin + path, app.Origin + signIn);
+            }
+        }
+
+        return null;
+    }
+}
