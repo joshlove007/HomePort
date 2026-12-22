@@ -260,13 +260,13 @@ internal static class PasswordRecovery
 
     /// <summary>
     /// What the page a reset link opens shows: the account while the link works, or null. Nothing is used up (mail scanners
-    /// open links too), but a link that doesn't work counts toward the address's bad links and is audited, as on the form,
-    /// when the page itself was opened (<see cref="IsPageLoad"/>);
-    /// past <see cref="BadLinksPerAddress"/>, <c>Limited</c> is true and nothing is looked up.
+    /// open links too), but a link that doesn't work counts toward the address's bad links and is audited, as on the form;
+    /// past <see cref="BadLinksPerAddress"/>, <c>Limited</c> is true and nothing is looked up. Only a page load
+    /// (<see cref="IsPageLoad"/>) looks the link up at all, so nothing can test links without being counted.
     /// </summary>
     public static async Task<(User? User, bool Limited)> OpenLinkAsync(HttpContext http, string? token)
     {
-        if (string.IsNullOrEmpty(token))
+        if (string.IsNullOrEmpty(token) || !IsPageLoad(http.Request))
         {
             return (null, false);
         }
@@ -284,11 +284,7 @@ internal static class PasswordRecovery
             return (user, false);
         }
 
-        if (IsPageLoad(http.Request))
-        {
-            await RejectLinkAsync(services, limits, ip, ResetAction + ".rejected", "reset link expired, used or unknown (opened)", http.RequestAborted);
-        }
-
+        await RejectLinkAsync(services, limits, ip, ResetAction + ".rejected", "reset link expired, used or unknown (opened)", http.RequestAborted);
         return (null, false);
     }
 

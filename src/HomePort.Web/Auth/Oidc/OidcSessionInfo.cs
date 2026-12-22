@@ -79,14 +79,22 @@ internal sealed record OidcSessionInfo(string ProviderId, string? Amr, string? A
     private const string HashedSidPrefix = "sha256:";
 
     /// <summary>
-    /// The provider's <c>sid</c> as <see cref="Session.ProviderSid"/> keeps it: as it is when it fits, else
-    /// <c>sha256:</c> and its SHA-256 (hex), so two long ids that start the same never stand for each other. Logout
-    /// requests are matched through this too.
+    /// The provider's <c>sid</c> as <see cref="Session.ProviderSid"/> keeps it: as it is when shorter than 200 characters,
+    /// else (or when it starts with <c>sha256:</c> itself) <c>sha256:</c> and its SHA-256 (hex), so two long ids that
+    /// start the same never stand for each other. Logout requests are matched through this too. A stored value of exactly
+    /// 200 characters is therefore always one from before (<see cref="LegacySid"/>).
     /// </summary>
     internal static string? StoredSid(string? sid) =>
         sid is null ? null
-        : sid.Length <= MaxClaimLength && !sid.StartsWith(HashedSidPrefix, StringComparison.Ordinal) ? sid
+        : sid.Length < MaxClaimLength && !sid.StartsWith(HashedSidPrefix, StringComparison.Ordinal) ? sid
         : HashedSidPrefix + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sid)));
+
+    /// <summary>
+    /// How a session from before sids were hashed holds this one, when that differs from <see cref="StoredSid"/>: its first
+    /// 200 characters (no new session stores 200 raw characters), or a short one starting with <c>sha256:</c> as it is.
+    /// The latter could only match a new session's hash by someone sending that hash, which takes knowing its sid.
+    /// </summary>
+    internal static string? LegacySid(string? sid) => Cut(sid) is { } cut && cut != StoredSid(sid) ? cut : null;
 
     private static IDataProtector Protector(IServiceProvider services) =>
         services.GetRequiredService<IDataProtectionProvider>().CreateProtector("HomePort.Oidc.IdTokenHint");

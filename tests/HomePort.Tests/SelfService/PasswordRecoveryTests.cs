@@ -228,6 +228,17 @@ public sealed class PasswordRecoveryTests : IClassFixture<SelfServiceFixture>
         Assert.Contains("This link doesn't work", await SelfServiceFixture.GetPageAsync(client, ip, $"{PasswordRecovery.ResetPath}?token=opened"), StringComparison.Ordinal);
         Assert.DoesNotContain(await _fixture.AuditAsync(PasswordRecovery.ResetAction + ".rejected"), a => a.Detail!.EndsWith($"ip={ip}", StringComparison.Ordinal) && a.Detail.Contains("img", StringComparison.Ordinal));
         Assert.Single(await _fixture.AuditAsync(PasswordRecovery.ResetAction + ".rejected"), a => a.Detail!.EndsWith($"ip={ip}", StringComparison.Ordinal));
+
+        // Nor can such a request tell a good link from a bad one without being counted: it isn't looked up at all.
+        await _fixture.AddUserAsync("reset-probe", Password, email: "reset-probe@example.test");
+        await RequestAsync("reset-probe@example.test", SigninFixture.NewIp());
+        var token = SelfServiceFixture.TokenIn((await _fixture.Smtp.WaitForAsync(m => m.To == "reset-probe@example.test")).Body);
+        using var probe = new HttpRequestMessage(HttpMethod.Get, new Uri($"{PasswordRecovery.ResetPath}?token={token}", UriKind.Relative));
+        probe.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+        probe.Headers.Add("Sec-Fetch-Dest", "image");
+        using var probed = await client.SendAsync(probe, Cancel);
+        Assert.DoesNotContain("reset-probe", await probed.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Contains("reset-probe", await SelfServiceFixture.GetPageAsync(client, ip, $"{PasswordRecovery.ResetPath}?token={token}"), StringComparison.Ordinal);
     }
 
     [Fact]

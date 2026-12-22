@@ -321,17 +321,33 @@ public sealed partial class OidcLogoutTests : IDisposable
         Assert.Single(sessions, s => s.Revoked);
     }
 
-    [Fact]
-    public async Task A_session_from_before_long_sids_were_hashed_still_ends_by_its_sid()
+    [Theory]
+    [InlineData(250)]
+    [InlineData(200)]
+    [InlineData(0)]
+    public async Task A_session_from_before_sids_were_hashed_still_ends_by_its_sid(int length)
     {
-        var sid = new string('t', 250);
+        // Before, a sid was kept as it was, cut at 200 characters, even one that starts like a hashed one.
+        var sid = length == 0 ? "sha256:legacy-session" : new string('t', length);
         await SignedInAsync(p => p.BackChannelLogout = true);
-        await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.ProviderSid, sid[..200]), Ct));
+        await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.ProviderSid, OidcSessionInfo.Cut(sid)), Ct));
 
         using var response = await PostLogoutAsync(_test.Idp.LogoutToken(new() { ["sid"] = sid }));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(await RevokedAsync());
+    }
+
+    [Fact]
+    public async Task A_new_session_whose_sid_is_the_start_of_a_longer_one_isnt_ended_with_it()
+    {
+        var shorter = new string('v', 200);
+        await SignedInAsync(p => p.BackChannelLogout = true);
+        await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.ProviderSid, OidcSessionInfo.StoredSid(shorter)), Ct));
+
+        using var response = await PostLogoutAsync(_test.Idp.LogoutToken(new() { ["sid"] = shorter + "-longer" }));
+
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(s => s.Revoked, Ct)));
     }
 
     [Theory]
