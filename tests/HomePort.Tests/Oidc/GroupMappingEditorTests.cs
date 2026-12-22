@@ -180,6 +180,8 @@ public sealed class GroupMappingEditorTests
         // Sign-in takes the first of keys that differ only in case or spaces: a later twin's deleted group never counts.
         Assert.Empty(GroupMappingRows.Stale(new Dictionary<string, int> { ["Family"] = 7, [" family "] = 42 }, groups));
         Assert.Equal(["Gone"], GroupMappingRows.Stale(new Dictionary<string, int> { [" Gone"] = 42, ["gone"] = 7 }, groups));
+        // The directory mapping checks every key, so there a twin's deleted group still counts.
+        Assert.Equal(["family"], GroupMappingRows.Stale(new Dictionary<string, int> { ["Family"] = 7, [" family "] = 42 }, groups, firstKeyWins: false));
         Assert.Equal("new accounts join the default group, Kin, and people who already have an account keep their group.", GroupMappingRows.Fallback(43, groups));
     }
 

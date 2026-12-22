@@ -134,18 +134,19 @@ internal static class GroupMappingRows
     }
 
     /// <summary>
-    /// The stored keys (trimmed, blank ones left out) whose group no longer exists, in order. Keys are taken the way
-    /// sign-in takes them (<c>GroupMapper.Map</c>): trimmed, without case, the first one winning, so a later twin that
-    /// sign-in ignores never counts.
+    /// The stored keys (trimmed, blank ones left out) whose group no longer exists, in order. With
+    /// <paramref name="firstKeyWins"/> (single sign-on, <c>GroupMapper.Map</c>) keys are taken the way sign-in takes them:
+    /// trimmed, without case, the first one winning, so a later twin that sign-in ignores never counts. The directory
+    /// mapping checks every key (<c>DirectoryGroupMapper.Decide</c>), so there every key counts.
     /// </summary>
-    public static List<string> Stale(IReadOnlyDictionary<string, int> mappings, IReadOnlyList<Group> groups)
+    public static List<string> Stale(IReadOnlyDictionary<string, int> mappings, IReadOnlyList<Group> groups, bool firstKeyWins = true)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var stale = new List<string>();
         foreach (var (key, id) in mappings)
         {
             var source = key.Trim();
-            if (source.Length > 0 && seen.Add(source) && groups.All(g => g.Id != id))
+            if (source.Length > 0 && (seen.Add(source) || !firstKeyWins) && groups.All(g => g.Id != id))
             {
                 stale.Add(source);
             }
