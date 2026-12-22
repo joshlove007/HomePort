@@ -93,6 +93,16 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
     [InlineData(ApiTokenScopes.Admin, "GET /api/v2/auth/0", true)]
     [InlineData(ApiTokenScopes.Admin, "GET " + HomepageAdminRead, true)]
     [InlineData(ApiTokenScopes.Admin, "GET /api/v2/tabs", true)]
+    [InlineData(ApiTokenScopes.Admin, "GET /api/v2/gate/apps", true)]
+    [InlineData(ApiTokenScopes.GateRead, "GET /api/v2/gate/apps", true)]
+    [InlineData(ApiTokenScopes.GateRead, "GET /api/v2/gate/settings", true)]
+    [InlineData(ApiTokenScopes.GateRead, "PUT /api/v2/gate/settings", false)]
+    [InlineData(ApiTokenScopes.GateRead, "GET /api/v2/config", false)]
+    [InlineData(ApiTokenScopes.GateWrite, "PUT /api/v2/gate/settings", true)]
+    [InlineData(ApiTokenScopes.GateWrite, "POST /api/v2/gate/import", true)]
+    [InlineData(ApiTokenScopes.GateWrite, "GET /api/v2/tabs", false)]
+    [InlineData(ApiTokenScopes.GateWrite, "PUT /api/v2/config", false)]
+    [InlineData(ApiTokenScopes.ConfigWrite, "GET /api/v2/gate/apps", false)]
     public async Task A_token_acts_only_on_the_routes_its_scope_covers(string scope, string route, bool allowed)
     {
         var (token, _, _) = await CreateAsync(scope);

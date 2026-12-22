@@ -28,6 +28,8 @@ revoking and clearing are in the audit log (`apitoken.create`, `apitoken.revoke`
 | `config:write` | `PUT /api/v2/config`, for the keys listed under [What `config:write` may change](#what-configwrite-may-change). Doesn't include reading; add `config:read` when the script reads too. |
 | `homepage:read` | `GET` on the homepage widget routes, `/api/v2/homepage/...`, except the donation routes (they start a payment). |
 | `forward-auth` | The Organizr-compatible forward-auth check, `/api/v2/auth/{group}` and its aliases, passes as an admin. |
+| `gate:read` | Read the built-in gate: `GET /api/v2/gate/apps`, `/apps/{id}`, `/health` and `/settings` ([gate.md](gate.md#automating-the-gate)). |
+| `gate:write` | Manage the built-in gate: everything `gate:read` allows, plus `PATCH /api/v2/gate/apps/{id}`, `PUT /api/v2/gate/settings` and `POST /api/v2/gate/import`. Never path-mode apps, which need an Admin signed in to HomePort. |
 | `admin` | Everything the Organizr API key can do, on every `/api/v2` route. |
 
 Where a scope applies, the token is level 0 with no account of its own, like the API key without a session.
@@ -134,5 +136,6 @@ log: a script to update, or a token someone else has. Unknown tokens are only lo
 ## What a token never does
 
 - Sign anyone in. It sets no cookie, starts no session and grants nothing on HomePort's own pages or the native
-  forward-auth check (`/auth/check`), nor on the built-in gate.
+  forward-auth check (`/auth/check`), nor as a visitor of the built-in gate's apps (managing the gate is
+  `gate:read` and `gate:write`).
 - Get stored, logged or audited. Only its fingerprint and its first 6 characters are in the database.
