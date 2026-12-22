@@ -167,7 +167,9 @@ internal static class PlanSnapshots
         return (kind, field, value.ValueKind) switch
         {
             (_, _, JsonValueKind.Null) => None,
-            ("Tab", "group" or "groupMax", JsonValueKind.Number) or ("Gated app", "group", JsonValueKind.Number) => Group(value),
+            // A tab's group is the least privileged one that sees it: that group and every more privileged one.
+            ("Tab", "group", JsonValueKind.Number) => Group(value) + " and up",
+            ("Tab", "groupMax", JsonValueKind.Number) or ("Gated app", "group", JsonValueKind.Number) => Group(value),
             ("Gated app", "allowGroups", JsonValueKind.Array) => value.GetArrayLength() == 0 ? None : string.Join(", ", value.EnumerateArray().Select(Group)),
             ("Tab", "categoryId", JsonValueKind.Number) => value.GetInt32() == 0
                 ? CategoryRules.UnsortedName

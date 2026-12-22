@@ -339,7 +339,7 @@
 
 /* A count beside a menu entry (plans waiting for approval, beside API tokens). */
 .hp-nav-badge {
-  margin-left: auto;
+  margin-left: 8px;
   padding: 0 7px;
   border-radius: 999px;
   background: var(--hp-error);
