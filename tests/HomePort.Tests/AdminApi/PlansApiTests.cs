@@ -414,6 +414,8 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         using var again = await PostAsync(token, Body(clientRef));
         using var othersOwn = await PostAsync(other, Body(clientRef));
         using var hidden = await PostAsync(token, Body("wire\u202Esonarr"));
+        using var joined = await PostAsync(token, Body($"wire-\u034F{clientRef}"));
+        using var accented = await PostAsync(token, Body(Unique("caf\u00E9-e\u0301")));
         using var empty = await PostAsync(token, Body("   "));
         using var tooLong = await PostAsync(token, Body(new string('r', 101)));
 
@@ -426,6 +428,8 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         Assert.Equal(("plan.client-ref-exists", id), (conflict.GetProperty("code").GetString(), conflict.GetProperty("planId").GetString()));
         Assert.Equal(HttpStatusCode.Created, othersOwn.StatusCode);
         Assert.Equal(("validation", "validation", "validation"), (await CodeAsync(hidden), await CodeAsync(empty), await CodeAsync(tooLong)));
+        Assert.Equal("validation", await CodeAsync(joined));
+        Assert.Equal(HttpStatusCode.Created, accented.StatusCode);
 
         // Long finished: older than any list's window, its status and reference are still there.
         await Factory.UpdateAsync(db => db.AgentPlans.Where(p => p.Id == id)
