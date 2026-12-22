@@ -3,6 +3,8 @@
 @attribute [AccountLink("Profile", "Your name, picture and how you sign in", Order = 0, Icon = Icons.Material.Outlined.AccountCircle)]
 @using HomePort.Web.Admin
 @using HomePort.Web.Components.Layout
+@using HomePort.Web.Dock
+@using HomePort.Web.Hosting
 @using HomePort.Web.Users
 @using HomePort.Web.Users.Avatars
 @using HomePort.Web.Users.Identity
@@ -49,6 +51,21 @@
             </div>
         </section>
 
+        @if (_surface is { } surface)
+        {
+            @* A docked app's profile card (docs/dock/protocol.md §8.3): where the directory's details live and can be
+               changed. It takes the place of HomePort's own details when none of them is HomePort's to edit. *@
+            <section class="hp-account-card" aria-labelledby="profile-directory">
+                <div class="hp-account-card-head">
+                    <h2 id="profile-directory">@(CanEditAny ? "Directory details" : "Your details")</h2>
+                    <span class="hp-pill">From @surface.TabName</span>
+                </div>
+                <DockSurfaceFrame View="surface" Title="@($"{surface.TabName}: your details")" />
+            </section>
+        }
+
+        @if (_surface is null || CanEditAny)
+        {
         @* Posted as a normal form and answered with a redirect, so the header shows a changed name at once. Fields a
            directory or single sign-on provider manages, and the user name and email (an admin's), are read-only and
            not posted. *@
@@ -95,6 +112,7 @@
                 }
             </div>
         </form>
+        }
 
         <section class="hp-account-card" aria-labelledby="profile-account">
             <h2 id="profile-account">Account</h2>
@@ -154,6 +172,9 @@
     private string? _otherEmails;
     private string? _error;
 
+    // A docked app's account.profile surface.
+    private DockSurfaceView? _surface;
+
     private DateTime Now => Time.GetUtcNow().UtcDateTime;
 
     private bool CanEditAny => Editable.Any(editable => !_managed.ContainsKey(editable));
@@ -175,6 +196,16 @@
             ?? $"Group {_user.GroupId.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
         var ldap = await Settings.GetAsync<LdapSettings>(LdapSettings.Section, aborted);
         _methods = await AccountSignIns.ListAsync(HttpContext.RequestServices, _user, ldap, aborted);
+
+        // Only for directory accounts: the app's card shows the directory's side of them.
+        if (_user.DirectoryObjectId is not null)
+        {
+            _surface = await DockSurfaces.FindAsync(Db, Settings, CurrentUser.From(HttpContext).GroupId, "account.profile", aborted);
+            if (_surface is not null)
+            {
+                HttpContext.Response.Headers[SecurityHeaders.OpenerPolicyHeader] = SecurityHeaders.FramingPageOpenerPolicy;
+            }
+        }
     }
 
     /// <summary>

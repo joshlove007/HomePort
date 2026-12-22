@@ -370,6 +370,34 @@ h1:focus {
   display: none;
 }
 
+/* A docked app's surface in a HomePort card (DockSurfaceFrame.razor, js/dock-host.js): borderless, as wide as the
+   card, as tall as the app asks within HomePort's clamp. Hidden until the app says hello; a link to its tab if it never
+   does. */
+.hp-dock-surface-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+}
+
+.hp-dock-surface:not([data-state="ready"]) .hp-dock-surface-frame {
+  visibility: hidden;
+}
+
+.hp-dock-surface[data-state="nohello"] .hp-dock-surface-frame,
+.hp-dock-surface-fallback {
+  display: none;
+}
+
+.hp-dock-surface[data-state="nohello"] .hp-dock-surface-fallback {
+  display: block;
+  margin: 0;
+}
+
+.hp-dialog-surface {
+  margin-top: 8px;
+}
+
 /* A docked app's page after its name (js/dock-ui.js): quieter than the name, cut first when room runs out. */
 .hp-header-crumb {
   font-weight: 400;

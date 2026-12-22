@@ -17,6 +17,8 @@
     <link rel="stylesheet" href="@Assets["css/admin-lists.css"]" />
     <script src="@Assets["js/header.js"]" defer></script>
     <script src="@Assets["js/admin-focus.js"]" defer></script>
+    @* For a docked app's card in the user editor (docs/dock/protocol.md §8.3). *@
+    <script src="@Assets["js/dock-host.js"]" defer></script>
 </HeadContent>
 <MudThemeProvider @ref="_themeProvider" Theme="HomePortTheme.Theme" IsDarkMode="_isDarkMode" ObserveSystemDarkModeChange="false" />
 @((MarkupString)ThemeStyle)

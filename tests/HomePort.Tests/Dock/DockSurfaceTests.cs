@@ -1,0 +1,143 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Dock;
+
+namespace HomePort.Tests.Dock;
+
+/// <summary>Surfaces (protocol §8.3) on HomePort's own pages: who gets them, and what the frame carries.</summary>
+public sealed class DockSurfaceTests : IClassFixture<HomePortFactory>
+{
+    private const string Guid = "04030201-0605-0807-090a-0b0c0d0e0f10";
+
+    private readonly HomePortFactory _factory;
+
+    public DockSurfaceTests(HomePortFactory factory) => _factory = factory;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static string ManifestWithSurfaces()
+    {
+        var node = JsonNode.Parse(FakeDockApp.DefaultManifest)!.AsObject();
+        node["capabilities"]!.AsArray().Add("surfaces");
+        node["surfaces"] = JsonNode.Parse("""
+            { "account.profile": { "path": "/dock/surface/profile" },
+              "account.security": { "path": "/dock/surface/security", "minHeight": 160 },
+              "admin.user": { "path": "/dock/surface/user", "minHeight": 200 } }
+            """);
+        return node.ToJsonString();
+    }
+
+    /// <summary>A tab docked with the fake app, seen by <paramref name="group"/> and up, granted <paramref name="surfaces"/>.</summary>
+    private async Task DockAsync(int group, string surfaces, string grants = "theme navigate surfaces")
+    {
+        await _factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            await settings.SaveAsync(LdapSettings.Section, new LdapSettings { Mode = LdapSettings.External, DirectoryType = "activeDirectory" }, Ct);
+            var stale = db.Tabs.Where(t => t.Name.StartsWith("Surface SHIP"));
+            db.Tabs.RemoveRange(stale);
+            var tab = new Tab { Name = "Surface SHIP", Url = FakeDockApp.Origin + "/", Image = "dashboard-icons::ship", Enabled = true, GroupId = group, Type = TabType.Iframe };
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Ct);
+            var apps = new DockApps();
+            apps.Apps[tab.Id] = new DockApp
+            {
+                Origin = FakeDockApp.Origin,
+                Manifest = ManifestWithSurfaces(),
+                Grants = grants,
+                Surfaces = surfaces,
+                Sandbox = "allow-downloads",
+                Permissions = "clipboard-write",
+            };
+            await settings.SaveAsync(DockApps.Section, apps, Ct);
+        });
+    }
+
+    private async Task<HttpClient> SignedInAsync(int group, Guid? directoryId = null)
+    {
+        var user = await _factory.AddUserAsync("surface-" + System.Guid.NewGuid().ToString("N")[..6], group);
+        if (directoryId is not null)
+        {
+            await _factory.UpdateAsync(async db =>
+            {
+                (await db.Users.FindAsync([user.Id], Ct))!.DirectoryObjectId = directoryId;
+                await db.SaveChangesAsync(Ct);
+            });
+        }
+
+        return await _factory.SignedInClientAsync(user);
+    }
+
+    [Fact]
+    public async Task The_password_card_comes_from_the_docked_app_when_the_directory_owns_the_password()
+    {
+        await DockAsync(GroupLevels.User, "account.security");
+        using var client = await SignedInAsync(GroupLevels.User);
+
+        using var response = await client.GetAsync(new Uri("/account/security", UriKind.Relative), Ct);
+        var html = await response.Content.ReadAsStringAsync(Ct);
+
+        Assert.Contains("data-dock-surface=\"account.security\"", html, StringComparison.Ordinal);
+        Assert.Contains("src=\"https://ship.example.test/dock/surface/security\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-dock-grants=\"theme surfaces\"", html, StringComparison.Ordinal);
+        Assert.Contains("sandbox=\"allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads\"", html, StringComparison.Ordinal);
+        Assert.Contains("name=\"dock-v1\"", html, StringComparison.Ordinal);
+        Assert.Contains("height: 160px", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Managed by your directory", html, StringComparison.Ordinal);
+        Assert.Equal("same-origin-allow-popups", response.Headers.GetValues("Cross-Origin-Opener-Policy").Single());
+    }
+
+    [Fact]
+    public async Task People_who_cant_open_the_tab_get_HomePorts_own_card()
+    {
+        await DockAsync(GroupLevels.CoAdmin, "account.security");
+        using var client = await SignedInAsync(GroupLevels.User);
+
+        var html = await client.GetStringAsync(new Uri("/account/security", UriKind.Relative), Ct);
+
+        Assert.DoesNotContain("data-dock-surface", html, StringComparison.Ordinal);
+        Assert.Contains("Managed by your directory", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_surface_the_pairing_didnt_grant_never_shows()
+    {
+        await DockAsync(GroupLevels.User, "account.profile");
+        using var client = await SignedInAsync(GroupLevels.User, System.Guid.Parse(Guid));
+
+        var security = await client.GetStringAsync(new Uri("/account/security", UriKind.Relative), Ct);
+        var profile = await client.GetStringAsync(new Uri("/account", UriKind.Relative), Ct);
+
+        Assert.DoesNotContain("data-dock-surface", security, StringComparison.Ordinal);
+        Assert.Contains("data-dock-surface=\"account.profile\"", profile, StringComparison.Ordinal);
+        // The profile card never names anyone: the app shows whoever is signed in to it.
+        Assert.DoesNotContain(Guid, profile, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_the_surfaces_capability_no_surface_shows()
+    {
+        await DockAsync(GroupLevels.User, "account.security", grants: "theme navigate");
+        using var client = await SignedInAsync(GroupLevels.User);
+
+        Assert.DoesNotContain("data-dock-surface", await client.GetStringAsync(new Uri("/account/security", UriKind.Relative), Ct), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("activeDirectory", Guid)]
+    [InlineData("openLdap", null)]
+    public async Task Only_an_Active_Directory_objectGUID_is_a_subject(string directory, string? expected)
+    {
+        string? subject = null;
+        await _factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            await settings.SaveAsync(LdapSettings.Section, new LdapSettings { DirectoryType = directory }, Ct);
+            subject = await DockSurfaces.SubjectAsync(settings, System.Guid.Parse(Guid), Ct);
+        });
+
+        Assert.Equal(expected, subject);
+    }
+}
