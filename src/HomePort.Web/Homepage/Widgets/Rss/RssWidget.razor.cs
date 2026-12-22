@@ -27,7 +27,8 @@ public partial class RssWidget
 
     private static async Task<AppCardReading> FetchAsync(AppCardFetch fetch)
     {
-        var target = Feed(fetch.Settings)!.PathAndQuery.TrimStart('/');
+        // Relative to the feed's site, and starting with ./ so a colon in the first segment (/tag:news/) isn't read as a scheme.
+        var target = "./" + Feed(fetch.Settings)!.PathAndQuery.TrimStart('/');
         var answer = await fetch.Client<RssClient>(TypeId).GetAsync(target, fetch.Cancel);
         if (answer.Items is not { } items)
         {

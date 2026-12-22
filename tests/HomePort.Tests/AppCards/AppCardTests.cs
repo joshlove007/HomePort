@@ -156,12 +156,13 @@ public sealed class AppCardTests
     {
         using var app = new MonitorTestApp(RssWidget.TypeId);
         var items = string.Concat(Enumerable.Range(1, 8).Select(n => $"<item><title>Entry {n}</title><link>https://news.example/{n}</link></item>"));
-        app.Upstream.Respond = request => request.RequestUri!.PathAndQuery == "/feeds/videos.xml?channel_id=abc"
+        app.Upstream.Respond = request => request.RequestUri!.PathAndQuery == "/tag:video/feeds/videos.xml?channel_id=abc"
             ? FakeUpstream.Text($"<rss version=\"2.0\"><channel><title>Synthetic channel</title>{items}</channel></rss>", "application/rss+xml")
             : FakeUpstream.Status(HttpStatusCode.NotFound);
         await SetUpAsync(app, RssWidget.App, settings =>
         {
-            settings.Url = "https://video.example/feeds/videos.xml?channel_id=abc";
+            // A colon in the first segment is part of the path, not a scheme.
+            settings.Url = "https://video.example/tag:video/feeds/videos.xml?channel_id=abc";
             settings.Limit = 3;
         });
 
