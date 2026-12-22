@@ -25,8 +25,6 @@ internal static class BarInjection
     private const string CandidateItem = "homeport:bar-candidate";
     private const string NoTransformItem = "homeport:bar-no-transform";
 
-    // A backend that sends nothing for this long ends the page (as YARP's activity timeout does for proxied bodies).
-    private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(100);
 
     // Headers describing the backend's exact bytes, which no longer match once the tag is added.
     private static readonly string[] BodyHeaders =
@@ -137,7 +135,7 @@ internal static class BarInjection
         var route = GateMiddleware.Route(http)!;
         context.SuppressResponseBody = true;
         // A path-mode app's script sits under its prefix, like the rest of the app.
-        await CopyWithTagAsync(http, upstream, encoding, Encoding.UTF8.GetBytes(Tag(nonce, origin + route.PathPrefix, BarScript.Version(route), launcher)), launcher ? "injected" : "injected-no-launcher");
+        await CopyWithTagAsync(http, upstream, encoding, Encoding.UTF8.GetBytes(Tag(nonce, origin + route.PathPrefix, BarScript.Version(route), launcher)), launcher ? "injected" : "injected-no-launcher", route.ActivityTimeout);
     }
 
     /// <summary>
@@ -149,10 +147,11 @@ internal static class BarInjection
         start.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF]) ||
         start.StartsWith((ReadOnlySpan<byte>)[0x00, 0x00, 0xFE, 0xFF]);
 
-    private static async Task CopyWithTagAsync(HttpContext http, HttpResponseMessage upstream, string encoding, byte[] tag, string status)
+    // A backend that sends nothing for the app's idle timeout ends the page, as YARP's activity timeout does for proxied bodies.
+    private static async Task CopyWithTagAsync(HttpContext http, HttpResponseMessage upstream, string encoding, byte[] tag, string status, TimeSpan idleTimeout)
     {
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
-        idle.CancelAfter(IdleTimeout);
+        idle.CancelAfter(idleTimeout);
         var output = http.Response.Body;
         try
         {
@@ -180,7 +179,7 @@ internal static class BarInjection
             {
                 await output.WriteAsync(buffer.AsMemory(0, read), idle.Token);
                 await output.FlushAsync(idle.Token);
-                idle.CancelAfter(IdleTimeout);
+                idle.CancelAfter(idleTimeout);
                 read = await body.ReadAsync(buffer, idle.Token);
             }
 

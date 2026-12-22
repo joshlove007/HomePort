@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222075820_AddAdminApiFoundation";
+    public override string LastMigrationId => "20261222084638_AddGateEdgeSettings";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -553,6 +553,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<bool>("AcceptAnyCertificate")
                     .HasColumnType("INTEGER");
 
+                b.Property<int>("ActivityTimeoutSeconds")
+                    .HasColumnType("INTEGER");
+
                 b.Property<bool>("AllowLocalBackend")
                     .HasColumnType("INTEGER");
 
@@ -573,6 +576,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.Property<int>("BarStyle")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("ConnectTimeoutSeconds")
                     .HasColumnType("INTEGER");
 
                 b.PrimitiveCollection<string>("CookieAllowList")
@@ -616,6 +622,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<string>("MaintenanceMessage")
                     .HasMaxLength(500)
                     .HasColumnType("TEXT");
+
+                b.Property<int?>("MaxRequestBodyMegabytes")
+                    .HasColumnType("INTEGER");
 
                 b.Property<int>("MinGroupId")
                     .HasColumnType("INTEGER");
