@@ -6,6 +6,7 @@ using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Gate;
@@ -61,6 +62,26 @@ public sealed class GateSignInTests
         Assert.Contains("Use a cookie of this host only", page, StringComparison.Ordinal);
         Assert.True(redirects < 20, $"{redirects} redirects");
         Assert.NotNull(factory.Services.GetRequiredService<GateSignInLoops>().LastLoop(appId));
+
+        // "Try again" gets a fresh run of trips, not the card straight away...
+        var (again, retryRedirects) = await browser.FollowAsync(new Uri("https://shared.example.com/"));
+        using (again)
+        {
+            Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+            Assert.True(retryRedirects > 2, $"{retryRedirects} redirects");
+        }
+
+        // ...and once the app is set to sign in with the handshake, the loop is forgotten and the browser gets in.
+        await factory.UpdateAsync(db => db.GatedApps.Where(a => a.Id == appId).ExecuteUpdateAsync(a => a.SetProperty(x => x.HostOnlyCookie, true), Cancel));
+        await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
+        var (fixedResponse, _) = await browser.FollowAsync(new Uri("https://shared.example.com/"));
+        using (fixedResponse)
+        {
+            Assert.Equal(HttpStatusCode.OK, fixedResponse.StatusCode);
+            Assert.Equal(admin.Username, JsonElement.Parse(await fixedResponse.Content.ReadAsStringAsync(Cancel)).GetProperty("headers").GetProperty("remote-user").GetString());
+        }
+
+        Assert.Null(factory.Services.GetRequiredService<GateSignInLoops>().LastLoop(appId));
     }
 
     [Fact]

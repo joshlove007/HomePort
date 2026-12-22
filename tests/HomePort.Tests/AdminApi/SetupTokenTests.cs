@@ -284,6 +284,29 @@ public sealed class SetupTokenTests
     }
 
     [Fact]
+    public async Task A_setup_token_that_ran_out_while_the_card_was_open_says_so_after_the_post()
+    {
+        using var factory = new HomePortFactory { Settings = [SetupOn] };
+        var token = await TokenFileAsync(factory);
+        using var client = factory.AnonymousClient();
+        const string ip = "192.168.1.21";
+        using var get = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin", UriKind.Relative));
+        get.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+        using var page = await client.SendAsync(get, Cancel);
+        var html = await page.Content.ReadAsStringAsync(Cancel);
+        factory.Services.GetRequiredService<SetupToken>().Close();
+
+        using var posted = await SigninFixture.PostFormAsync(client, ip, new Uri("/signin", UriKind.Relative), html, "setup",
+            ("SetupToken", token), ("Username", "josh"), ("Password", Password), ("Confirm", Password));
+        var answer = await posted.Content.ReadAsStringAsync(Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
+        Assert.Contains("Setup is closed", answer, StringComparison.Ordinal);
+        Assert.Contains("docker restart homeport", answer, StringComparison.Ordinal);
+        Assert.False(await factory.QueryAsync(db => db.Users.AnyAsync(Cancel)));
+    }
+
+    [Fact]
     public async Task With_the_setup_token_off_a_fresh_install_shows_the_sign_in_form()
     {
         using var factory = new HomePortFactory { Settings = [("HomePort:Setup:Enabled", "false")] };

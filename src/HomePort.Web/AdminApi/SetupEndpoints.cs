@@ -162,7 +162,7 @@ internal static partial class SetupEndpoints
                 // UserRules' messages can quote what was sent; the API never echoes it.
                 return refused.Message.Contains("already taken", StringComparison.Ordinal)
                     ? new AdminError(StatusCodes.Status409Conflict, "That user name or email is already used by another account.", Code: "setup.name-taken")
-                    : new AdminError(StatusCodes.Status422UnprocessableEntity, "Check the user name and email: a user name of at most 100 characters, a valid email or none.", Code: "setup.invalid-admin");
+                    : new AdminError(StatusCodes.Status422UnprocessableEntity, $"Check the user name and email: a user name of at most {UserRules.UsernameLimit} characters, a valid email of at most {UserRules.EmailLimit} or none.", Code: "setup.invalid-admin");
             }
 
             user!.GroupId = GroupLevels.Admin;

@@ -600,7 +600,7 @@ HomePort (without a session, unless `HomePort__CookieDomain` covers them).
 - The backend check can't see sign-in, so the gate watches for it too: a signed-in browser that an app sends back to
   sign in 4 times within 30 seconds is in a **sign-in loop**. Instead of another round (and the browser's "too many
   redirects"), HomePort's sign-in page shows a card saying the app didn't get the sign-in and what to change, and the
-  app's Status reads **Sign-in loops** for an hour, or until the app is saved again.
+  app's Status reads **Sign-in loops** for an hour, or until an app or the gate's settings change.
 - When the app can't be reached, people see a HomePort "App unavailable" page (503) instead of an error; with
   Maintenance on, the maintenance page. These pages (and the 403 page) may be framed by HomePort's own origin from
   `PublicUrl`, so they show inside iframe tabs, and by no other site.

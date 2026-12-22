@@ -445,11 +445,6 @@
                 GateAdmin.SaveAppAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, form), $"Saved {form.Host}");
             if (error is null)
             {
-                if (form.Id is { } savedId)
-                {
-                    Loops.Forget(savedId);
-                }
-
                 CloseEditor();
             }
 

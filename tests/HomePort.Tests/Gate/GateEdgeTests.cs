@@ -35,7 +35,7 @@ public sealed class GateEdgeFixture : IAsyncLifetime
         Backend = await GateBackend.StartAsync();
         Factory = new HomePortFactory
         {
-            Settings = [("HomePort:PublicUrl", PublicUrl), ("HomePort:AdditionalHosts:0", Alias.ToUpperInvariant() + "."), ("HomePort:GateAccessLog", "true")],
+            Settings = [("HomePort:PublicUrl", PublicUrl), (SharedCookie.Setting, SharedCookie.Domain), ("HomePort:AdditionalHosts:0", Alias.ToUpperInvariant() + "."), ("HomePort:GateAccessLog", "true")],
         };
         Client = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
         Factory.Services.GetRequiredService<GateAccessLog>().Output = TextWriter.Synchronized(AccessLog);

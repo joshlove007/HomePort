@@ -174,9 +174,16 @@
   // left selected for Ctrl+C.
   function copyText(source) {
     if (navigator.clipboard && window.isSecureContext) {
-      return navigator.clipboard.writeText(source.textContent);
+      // The browser may still refuse (a permission prompt said no): then the older way, as over http.
+      return navigator.clipboard.writeText(source.textContent).catch(function () {
+        return copyBySelection(source);
+      });
     }
 
+    return copyBySelection(source);
+  }
+
+  function copyBySelection(source) {
     var range = document.createRange();
     range.selectNodeContents(source);
     var selection = window.getSelection();

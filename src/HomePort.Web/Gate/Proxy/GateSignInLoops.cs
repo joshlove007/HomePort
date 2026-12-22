@@ -8,7 +8,7 @@ namespace HomePort.Web.Gate.Proxy;
 /// of another site, a port the handshake doesn't return to). The sign-in page notes every signed-in trip back from an
 /// app, and the handshake every code asked for within a minute of redeeming one; the <see cref="LoopAfter"/>th within
 /// <see cref="Window"/> for one session is a loop. They then show a card instead of sending the browser round again, and
-/// Admin > Gate shows "Sign-in loops" on the app for <see cref="ShownFor"/>.
+/// Admin > Gate shows "Sign-in loops" on the app for <see cref="ShownFor"/>, or until the gate's settings change.
 /// </summary>
 internal sealed class GateSignInLoops(TimeProvider time)
 {
@@ -22,16 +22,25 @@ internal sealed class GateSignInLoops(TimeProvider time)
 
     private readonly ConcurrentDictionary<(int AppId, string SessionId), Trips> _trips = new();
     private readonly ConcurrentDictionary<int, DateTimeOffset> _loops = new();
+    private readonly ConcurrentDictionary<(int AppId, string SessionId), DateTimeOffset> _cards = new();
 
-    /// <summary>Notes one trip to sign in for the app; true when it makes a loop.</summary>
+    /// <summary>
+    /// Notes one trip to sign in for the app; true when it makes a loop. The count then starts again, so "Try again"
+    /// (after fixing what the card says) gets a fair run rather than the card straight away.
+    /// </summary>
     public bool Note(int appId, string sessionId)
     {
         var now = time.GetUtcNow();
-        if (_trips.Count >= MaxTracked)
+        if (_trips.Count + _cards.Count >= MaxTracked)
         {
             foreach (var old in _trips.Where(pair => now - pair.Value.Since >= Window))
             {
                 _trips.TryRemove(old.Key, out _);
+            }
+
+            foreach (var old in _cards.Where(pair => now - pair.Value >= Window))
+            {
+                _cards.TryRemove(old.Key, out _);
             }
         }
 
@@ -42,26 +51,26 @@ internal sealed class GateSignInLoops(TimeProvider time)
             return false;
         }
 
+        _trips.TryRemove((appId, sessionId), out _);
+        _cards[(appId, sessionId)] = now;
         _loops[appId] = now;
         return true;
     }
 
-    /// <summary>Whether this session's trips to sign in for the app make a loop right now.</summary>
+    /// <summary>Whether this session just looped on the app (the handshake sends it to the sign-in page's card).</summary>
     public bool IsLooping(int appId, string sessionId) =>
-        _trips.TryGetValue((appId, sessionId), out var trips) && trips.Count >= LoopAfter && time.GetUtcNow() - trips.Since < Window;
+        _cards.TryGetValue((appId, sessionId), out var at) && time.GetUtcNow() - at < Window;
 
     /// <summary>When the app last looped, within the last <see cref="ShownFor"/>; else null.</summary>
     public DateTimeOffset? LastLoop(int appId) =>
         _loops.TryGetValue(appId, out var at) && time.GetUtcNow() - at < ShownFor ? at : null;
 
-    /// <summary>The app's settings changed: an old loop says nothing about them.</summary>
-    public void Forget(int appId)
+    /// <summary>The gate's settings changed (<see cref="GateConfig.ReloadAsync"/>): an old loop says nothing about them.</summary>
+    public void ForgetAll()
     {
-        _loops.TryRemove(appId, out _);
-        foreach (var key in _trips.Keys.Where(key => key.AppId == appId))
-        {
-            _trips.TryRemove(key, out _);
-        }
+        _loops.Clear();
+        _trips.Clear();
+        _cards.Clear();
     }
 
     private sealed record Trips(DateTimeOffset Since, int Count);

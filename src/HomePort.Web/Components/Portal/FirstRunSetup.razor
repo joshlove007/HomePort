@@ -20,7 +20,7 @@
         <p class="hp-signin-error" role="alert">@_error</p>
     }
 
-    @if (!_addressAccepted)
+    @if (!_addressAccepted && !_posting)
     {
         <p class="hp-signin-hint">
             For safety, HomePort can only be set up from the computer it runs on or from your home network. Open HomePort at
@@ -29,7 +29,7 @@
         </p>
         @CopyLine("firstrun-cli", CreateAdminCommand)
     }
-    else if (_minutesLeft is null)
+    else if (_minutesLeft is null && !_posting)
     {
         <p class="hp-signin-hint">
             The setup token ran out: it works for @((int)AdminApi.SetupToken.Lifetime.TotalMinutes) minutes after HomePort starts.
@@ -64,12 +64,12 @@
                     <label for="firstrun-token">Setup token</label>
                     <input id="firstrun-token" name="SetupToken" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="hps_…" />
                     <label for="firstrun-username">User name</label>
-                    <input id="firstrun-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="100" />
+                    <input id="firstrun-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="@HomePort.Web.Users.UserRules.UsernameLimit" />
                     <label for="firstrun-email">Email (optional)</label>
-                    <input id="firstrun-email" name="Email" type="email" value="@Email" autocomplete="email" />
+                    <input id="firstrun-email" name="Email" type="email" value="@Email" autocomplete="email" maxlength="@HomePort.Web.Users.UserRules.EmailLimit" />
                     <label for="firstrun-password">Password</label>
                     <div class="hp-signin-password">
-                        <input id="firstrun-password" name="Password" type="password" autocomplete="new-password" required minlength="@PasswordDialog.MinimumLength" aria-describedby="firstrun-password-hint" />
+                        <input id="firstrun-password" name="Password" type="password" autocomplete="new-password" required minlength="@PasswordDialog.MinimumLength" maxlength="@HomePort.Web.Users.UserRules.PasswordLimit" aria-describedby="firstrun-password-hint" />
                         <button type="button" class="hp-signin-reveal" data-hp-reveal="firstrun-password" aria-label="Show password" aria-pressed="false" hidden>
                             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">@((MarkupString)Icons.Material.Outlined.Visibility)</svg>
                         </button>
@@ -125,12 +125,20 @@
     private string? Confirm { get; set; }
 
     private bool _addressAccepted;
+
+    // Blazor only runs a form's handler if that form is on the page, so a post always renders it first (the token may
+    // have run out, or the address changed, since the page was loaded); the handler's checks decide.
+    private bool _posting;
     private int? _minutesLeft;
     private string? _error;
 
-    private string MinutesText => _minutesLeft == 1 ? "1 minute" : $"{_minutesLeft} minutes";
+    private string MinutesText => _minutesLeft is null ? "a moment" : _minutesLeft == 1 ? "1 minute" : $"{_minutesLeft} minutes";
 
-    protected override void OnInitialized() => Refresh();
+    protected override void OnInitialized()
+    {
+        _posting = HttpMethods.IsPost(HttpContext.Request.Method);
+        Refresh();
+    }
 
     private void Refresh()
     {
@@ -167,6 +175,7 @@
             }
 
             _error = Message(error);
+            _posting = false;
             Refresh();
             return;
         }

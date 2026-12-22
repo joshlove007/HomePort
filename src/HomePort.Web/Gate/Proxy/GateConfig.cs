@@ -97,7 +97,7 @@ internal sealed record GateRoute(
 /// config provider (one route and one cluster per app) and keeps the same apps by host for <see cref="GateMiddleware"/>.
 /// Admin changes call <see cref="ReloadAsync"/>; nothing is read from appsettings.
 /// </summary>
-internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryConfigProvider proxy, HomePortOptions options, ILogger<GateConfig> logger) : IDisposable
+internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryConfigProvider proxy, HomePortOptions options, GateSignInLoops loops, ILogger<GateConfig> logger) : IDisposable
 {
     public const string RoutePrefix = "homeport-gate-";
     public const string AppIdMetadata = "homeport.gateAppId";
@@ -245,6 +245,8 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             proxy.Update([.. routes.Select(ToRouteConfig)], [.. routes.Select(ToClusterConfig)]);
             // Longest prefix first, so /apps/x wins over a (never reserved, but possible) /apps.
             Volatile.Write(ref _current, new Snapshot(enabled, byHost.ToFrozenDictionary(StringComparer.Ordinal), [.. byPrefix.OrderByDescending(route => route.PathPrefix!.Length)]));
+            // Whatever changed (an app, the gate, where the shared cookie goes) may have fixed a loop: count afresh.
+            loops.ForgetAll();
             LogReloaded(logger, enabled ? "on" : "off", routes.Count);
         }
         finally

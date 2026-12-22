@@ -85,7 +85,7 @@ public sealed class GateStandaloneTests
     public async Task An_upload_reaches_the_app_while_the_browser_is_still_sending_it()
     {
         await using var backend = await GateBackend.StartAsync();
-        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl), (SharedCookie.Setting, SharedCookie.Domain)] };
         factory.UseKestrel(0);
         factory.StartServer();
         var user = await factory.AddUserAsync("st-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
