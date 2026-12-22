@@ -129,11 +129,7 @@
 
 
   // --- Tab shell ------------------------------------------------------------------------------------------------
-  const hashName = () => {
-    const raw = location.hash.slice(1);
-    if (!raw) {
-      return '';
-    }
+  const decode = raw => {
     try {
       return decodeURIComponent(raw);
     } catch {
@@ -141,20 +137,32 @@
     }
   };
 
+  // The hash is the tab's name, percent-encoded, then for a docked app the page in it: #SHIP/people?q=ann. The name's
+  // first literal "/" starts the page; a whole hash that is a tab's name (an old #AC/DC link) is just the name.
+  const hashTarget = (isName = () => false) => {
+    const raw = location.hash.slice(1);
+    const whole = decode(raw);
+    const slash = raw.indexOf('/');
+    return !raw || slash < 0 || isName(whole) ? { name: whole, path: null } : { name: decode(raw.slice(0, slash)), path: raw.slice(slash) };
+  };
+  const hashName = () => hashTarget().name;
+
   // A #<name> this page has no pane for (a new-window tab, one that needs signing in, or no tabs shown here at all):
-  // /tab/<name> knows what to do with it. Only on the portal start page, so other pages keep ordinary #anchors.
+  // /tab/<name> knows what to do with it, and ?at= keeps a docked app's page. Only on the portal start page, so other
+  // pages keep ordinary #anchors.
   const onPortalPage = location.pathname === '/' || location.pathname.startsWith('/tab/');
-  const openOnServer = name => {
+  const openOnServer = (name, path) => {
     if (onPortalPage) {
-      location.assign('/tab/' + encodeURIComponent(name));
+      location.assign('/tab/' + encodeURIComponent(name) + (path ? '?at=' + encodeURIComponent(path) : ''));
     }
   };
 
   const shell = document.querySelector('[data-hp-shell]');
   if (!shell) {
     const openFromHash = () => {
-      if (hashName()) {
-        openOnServer(hashName());
+      const { name, path } = hashTarget();
+      if (name) {
+        openOnServer(name, path);
       }
     };
     window.addEventListener('hashchange', openFromHash);
@@ -412,6 +420,20 @@
     if (pane.dataset.state === 'failed') {
       return;
     }
+    // A docked app needs no question to the server: its hello proves it loaded. It stays covered until it says which
+    // page it's on, for 1.5 seconds at most, so neither the wrong theme nor its own menu flashes (protocol §7.6).
+    if (pane.dataset.dockOrigin && pane.dataset.state !== 'loaded') {
+      if (window.HomePortDock?.state(pane).location) {
+        pane.dataset.state = 'loaded';
+        return;
+      }
+      watches.set(pane, [setTimeout(() => {
+        if (navigations.get(pane) === navigation && pane.dataset.state !== 'failed') {
+          pane.dataset.state = 'loaded';
+        }
+      }, askGrace)]);
+      return;
+    }
     // Later loads are the app's own navigation; a page from this site has already been looked into. A slow app the
     // server has called up and that got there in the end no longer needs the "Not loading?" bar.
     if (pane.dataset.state === 'loaded' || !pane.dataset.tabId || !crossOrigin(frame)) {
@@ -650,19 +672,92 @@
     }
     current = pane;
     markLinks(pane.dataset.tab);
-    document.title = `${pane.dataset.tab} \u00b7 ${baseTitle}`;
+    setTitle(pane);
     setMenuOpen(false);
-    document.dispatchEvent(new CustomEvent('hp:tabshown', { detail: { name: pane.dataset.tab, url: frameOf(pane)?.dataset.src ?? null } }));
+    document.dispatchEvent(new CustomEvent('hp:tabshown', { detail: { name: pane.dataset.tab, url: frameUrl(pane) } }));
   };
 
-  const showFromLocation = () => {
-    const name = hashName();
-    const pane = findPane(name);
-    if (name && !pane) {
-      openOnServer(name);
+  // --- Docked apps (dock-host.js) ------------------------------------------------------------------------------------
+  // The address shows the app's page (#SHIP/people), always by replacing the current entry: the frame's own navigation
+  // already added one to the browser's history. The window title and Open in a new window follow the page too.
+  const dockPage = pane => (pane.dataset.dockOrigin && window.HomePortDock?.state(pane).location) || null;
+  const frameUrl = pane => {
+    const page = dockPage(pane);
+    return page ? pane.dataset.dockOrigin + page.path : frameOf(pane)?.dataset.src ?? null;
+  };
+  const setTitle = pane => {
+    const page = dockPage(pane);
+    document.title = [page?.title, pane.dataset.tab, baseTitle].filter(Boolean).join(' \u00b7 ');
+  };
+  const tabHash = pane => '/#' + encodeURIComponent(pane.dataset.tab) + (dockPage(pane)?.path ?? '');
+
+  // A docked app's page from the address: loaded with the pane when it hasn't loaded yet, otherwise asked for.
+  const openAt = (pane, path) => {
+    const dock = window.HomePortDock;
+    const frame = frameOf(pane);
+    const clean = dock?.cleanPath(path, pane.dataset.dockOrigin);
+    if (!frame || clean === null || clean === undefined || dockPage(pane)?.path === clean) {
       return;
     }
-    show(pane || panes.get((initialName || '').toLowerCase()));
+    if (frame.dataset.loaded === 'true') {
+      dock.navigate(pane, clean);
+    } else {
+      frame.dataset.src = pane.dataset.dockOrigin + clean;
+    }
+  };
+
+  document.addEventListener('hp:dock', event => {
+    const { pane, kind } = event.detail;
+    if (!pane || !frameOf(pane)) {
+      return;
+    }
+    if (kind === 'location') {
+      if (pane.dataset.state === 'pending' || pane.dataset.state === 'loading') {
+        stopWatch(pane);
+        pane.dataset.state = 'loaded';
+      }
+      if (pane === current) {
+        history.replaceState(history.state, '', tabHash(pane));
+        setTitle(pane);
+        document.querySelectorAll('[data-hp-tab-newwindow]').forEach(link => {
+          link.href = frameUrl(pane);
+        });
+      }
+    } else if (kind === 'ready') {
+      if (pane.dataset.hint === 'dock') {
+        delete pane.dataset.hint;
+      }
+    } else if (kind === 'nohello' && pane.dataset.state === 'loaded' && !pane.dataset.hint) {
+      pane.dataset.hint = 'dock';
+    }
+  });
+
+  // A row in Ctrl+K for a page of a docked app (dock-ui.js): its tab, at that page.
+  document.addEventListener('hp:dockopen', event => {
+    const pane = findPane(event.detail?.tab);
+    const path = pane?.dataset.dockOrigin ? window.HomePortDock?.cleanPath(event.detail.path, pane.dataset.dockOrigin) : null;
+    if (!pane || path === null || path === undefined) {
+      return;
+    }
+    openAt(pane, path);
+    if (pane !== current) {
+      history.pushState(null, '', '/#' + encodeURIComponent(pane.dataset.tab) + path);
+    }
+    show(pane);
+  });
+
+  const showFromLocation = () => {
+    const { name, path } = hashTarget(value => panes.has(value.toLowerCase()) || visibleNames.has(value.toLowerCase()));
+    const pane = findPane(name);
+    if (name && !pane) {
+      openOnServer(name, path);
+      return;
+    }
+    const target = pane || panes.get((initialName || '').toLowerCase());
+    if (target && path && target.dataset.dockOrigin) {
+      openAt(target, path);
+    }
+    show(target);
   };
 
   document.querySelectorAll('a[data-hp-tab]').forEach(link => {
@@ -676,7 +771,7 @@
       }
       event.preventDefault();
       if (pane !== current) {
-        history.pushState(null, '', '/#' + encodeURIComponent(link.dataset.hpTab));
+        history.pushState(null, '', tabHash(pane));
       }
       show(pane);
     });

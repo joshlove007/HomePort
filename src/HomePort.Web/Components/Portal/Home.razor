@@ -47,8 +47,11 @@ else
             // A frame check found the app refuses to be shown here: portal.js shows the failure panel instead of loading it.
             // For co-admins it also runs the check again, since the app may allow HomePort by now.
             var refuses = tab.Kind == TabKind.Iframe && _hints.IsBlocked(tab.Tab, _portal);
+            // A docked app (docs/dock/protocol.md): js/dock-host.js talks to it, only from this origin and this frame.
+            var dock = _menu.DockFor(tab);
             <section class="hp-pane" data-tab="@tab.Name" hidden="@(!isSelected)" aria-label="@tab.Name" data-frame-hint="@(refuses ? "blocked" : null)"
                      data-frame-recheck="@(refuses && canEdit ? "true" : null)"
+                     data-dock-origin="@dock?.App.Origin" data-dock-grants="@dock?.App.Grants" data-dock-search="@dock?.SearchJson" data-dock-sections="@dock?.SectionsJson"
                      data-tab-id="@(tab.Kind == TabKind.Iframe ? (int?)tab.Tab.Id : null)"
                      data-state="@(isSelected && tab.Kind == TabKind.Iframe ? "pending" : null)"
                      data-preload="@(tab.Tab.Preload && tab.Kind == TabKind.Iframe ? "true" : null)"
@@ -58,7 +61,8 @@ else
                     case TabKind.Iframe:
                         var frame = _menu.FrameFor(tab);
                         var loadNow = isSelected && !refuses;
-                        <iframe class="hp-frame" title="@tab.Name" data-src="@tab.Url" src="@(loadNow ? tab.Url : null)"
+                        var start = dock is not null && isSelected ? dock.Start(tab.Url!, At) : tab.Url;
+                        <iframe class="hp-frame" title="@tab.Name" data-src="@start" src="@(loadNow ? start : null)" name="@(dock is null ? null : "dock-v1")"
                                 data-loaded="@(loadNow ? "true" : null)" sandbox="@frame.Sandbox" allow="@frame.AllowAttribute" referrerpolicy="@frame.ReferrerPolicy"></iframe>
                         <FramePaneStatus Tab="tab" CanEdit="canEdit" />
                         break;
@@ -89,6 +93,10 @@ else
 
     [Parameter]
     public string? Name { get; set; }
+
+    /// <summary>A docked app's page to open (<c>/tab/SHIP?at=/people</c>), checked against the app's origin (protocol §9).</summary>
+    [SupplyParameterFromQuery(Name = "at")]
+    public string? At { get; set; }
 
     private PortalMenu _menu = default!;
     private MenuTab? _selected;
@@ -147,7 +155,7 @@ else
         else if (!_menu.Caller.IsSignedIn)
         {
             // Maybe a tab for signed-in users only: sign in and come back.
-            Navigation.NavigateTo($"{AuthSetup.SignInPath}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(TabLink.Href(name))}", forceLoad: true);
+            Navigation.NavigateTo($"{AuthSetup.SignInPath}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(TabLink.Href(name) + AtQuery)}", forceLoad: true);
         }
         else
         {
@@ -156,6 +164,9 @@ else
 
         return null;
     }
+
+    // Kept through sign-in; checked against the app's origin only once the tab is known.
+    private string AtQuery => string.IsNullOrEmpty(At) || At.Length > Dock.DockRules.PathLimit ? string.Empty : "?at=" + Uri.EscapeDataString(At);
 
     // Timeouts only apply to iframes; under a second is ignored rather than reloading constantly.
     private static string? TimeoutMode(MenuTab tab) =>

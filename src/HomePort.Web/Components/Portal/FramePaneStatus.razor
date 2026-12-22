@@ -43,7 +43,10 @@
    without covering it (portal.js sets data-hint="unknown" on the pane). An app that is still loading after 8 seconds
    and isn't down gets the same bar, which goes once it has loaded and the server has said it's up. *@
 <div class="hp-pane-hint" role="status">
-    <span>Not loading?</span>
+    <span data-hp-hint-text="unknown">Not loading?</span>
+    @* A docked app that sent no hello within 4 seconds of loading (js/dock-host.js): framing refused, pairing removed,
+       or it doesn't dock any more (docs/dock/protocol.md §7.6, §10.7). *@
+    <span data-hp-hint-text="dock">@Tab.Name didn't connect. It may no longer allow being shown here.</span>
     <a href="@Tab.Url" target="_blank" rel="noopener">Open @Tab.Name in a new window</a>
     <span class="hp-pane-hint-dot" aria-hidden="true">·</span>
     <button type="button" data-hp-retry>Try again</button>
