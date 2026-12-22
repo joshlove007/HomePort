@@ -867,9 +867,9 @@ Surface frames (§8.3) use the same attributes as the docked tab of their app.
 ### 13.5 Cookies
 - **Session cookies SHOULD be host-only** (no `Domain` attribute), and MUST be `HttpOnly`, `Secure` and
   `SameSite=Lax` or, since 1.2, `SameSite=Strict`. A host session cookie with a `Domain` attribute MUST NOT reach a
-  docked app's host (for example
-  `Domain=.homepage.example.com` while the app is `ship.example.com`), unless the host's weaker-isolation exception
-  below applies, which an admin must accept explicitly.
+  docked app's host (for example `Domain=.homepage.example.com` while the app is `ship.example.com`), unless the
+  host's weaker-isolation exception below applies, which an admin must accept explicitly, or the docking is gated and
+  the host's gate strips that cookie both ways (the "Gated docking" bullet below, §13.7).
   - They SHOULD use the `__Host-` prefix (which also requires `Path=/`). A sibling subdomain can't set or overwrite a
     `__Host-` cookie, so this also stops cookie tossing and session fixation by a compromised neighbour.
   - `SameSite=Lax` works in same-site frames. So does `Strict`, as long as every frame ancestor and every redirect
@@ -910,7 +910,7 @@ Surface frames (§8.3) use the same attributes as the docked tab of their app.
 | **The host** (server or scripts) | <ul><li>Point the frame at any app page by setting its `src` directly. The §8.1 denylist only governs `dock:navigate` messages. Pairing and approval pages stay safe because the app makes them unframeable. Password pages do too, unless the app's admin enabled the §12.2 exception for this host: then they can be framed, and the click guard, step-up and second factor stand between steered clicks and a change. Sign-out and other actions are safe only if the app requires a POST with CSRF protection or a confirmation (§12.3).</li><li>Send any `subject` to an `admin.user` surface. The app resolves it with the signed-in admin's own rights, so it learns nothing the admin couldn't see in the app.</li><li>With `status` granted, read the §8.4 facts about the person in front of it, and about the accounts they may manage in the app where the app allows its admin areas for this host, while they have an app session.</li><li>Run `search` as the signed-in user, within the coverage the app's admin approved at pairing.</li><li>Cover the frame and steer clicks on non-sensitive pages.</li><li>Swap the pane for a look-alike of the app. Without the §12.2 exception, a password prompt there stands out. With it, a look-alike password form in the pane is believable, and what's typed into it goes to the host, not the app: the exception trades that cue away, which is why it's per host and the app's admin decides.</li></ul> | <ul><li>Read the app's pages, cookies or storage.</li><li>Receive the app's session (§13.5 no cross-delivery, which has no exception for apps; host-only `__Host-` recommended).</li><li>Make the app take a password in a frame, or run sensitive actions there, unless the app's admin enabled the §12.2 exception for it.</li><li>Even with the exception: read what's typed in the frame, or get past the app's click guard, step-up and second factor.</li><li>Pair with the app by itself (top-level approval by the app's admin).</li><li>Change the app's pairing list.</li></ul> |
 | **The pairing return** (forged) | Narrow grants, or start a check | Widen grants, or dock without the app's `frame-ancestors` |
 | **The host, in a gated docking** (§13.7, since 1.2) | <ul><li>Everything in the host row above.</li><li>Everything its gate could already do as the app's proxy, before any docking: read and change every page, request and response of the app, see the app's cookies and whatever is typed into its pages, in the frame or at the top level, and act as anyone who uses the app through it.</li><li>That includes the app's own approval page, which also passes through it: a compromised host server can hide the gated notice there, or approve a pairing as an app admin who uses the app through it.</li></ul> Gated docking adds nothing to that. | <ul><li>Get anything from docking it didn't already have as the proxy.</li><li>From its page scripts alone (a script injected into the host's pages, not its server): pair with the app, hide the trust level from an app's admin when the app knows which gate serves it (§10.3), or steer the app's top-level-only actions. A script that runs with an admin's host session and changes the gate's settings (to make the app framable, say) is as good as the host's server; the host stops docking the app when those settings change (§13.7), but the gate then serves it as configured.</li></ul> |
-| **The app, in a gated docking** | Everything in the app row above. | <ul><li>Receive the host's session or gate cookies, or plant them from its server: the gate strips them both ways (§13.5). Its scripts can still toss a cookie under the name of a host sign-in cookie that has no `__Host-` prefix, as any sibling host can; that's harmless only where nothing of the host accepts such a cookie as a sign-in (§13.5).</li><li>Learn who's signed in from the gate, unless that gate app's identity headers are on, as before docking.</li><li>Get past the gate's access rule, which still applies to every request, or get anonymous requests through it.</li></ul> |
+| **The app, in a gated docking** | Everything in the app row above. | <ul><li>Receive the host's session or gate cookies, or plant them from its server: the gate strips them both ways (§13.5). That holds while the gate is really in its path; an app the outside proxy reaches directly gets the browser's cookies anyway, and could relay the gate proof (§13.7) to hide it. Its scripts can still toss a cookie under the name of a host sign-in cookie that has no `__Host-` prefix, as any sibling host can; that's harmless only where nothing of the host accepts such a cookie as a sign-in (§13.5).</li><li>Learn who's signed in from the gate, unless that gate app's identity headers are on, as before docking.</li><li>Get past the gate's access rule, which still applies to every request, or get anonymous requests through it.</li></ul> |
 | **The gate's pages inside a gated frame** | Show the host's handshake, refusal, maintenance and error pages inside the host's own pages | <ul><li>Be framed by any other origin, so another site can't steer clicks on the handshake.</li><li>Ask for a credential inside the frame: without a host session they show "Sign in to <host>", which signs in at the top level.</li></ul> |
 | **An admin's reading of a gated pairing** | The new risk gated docking brings: an admin may read "docked" as "kept apart from the host", and trust the app's pages as if the host couldn't see them | Go unnoticed: the host admin acknowledges the plain words at pairing (§13.7), the app's admin sees the same fact on its approval page, and the app may show "Docked in <host> (proxied)" |
 
@@ -931,10 +931,17 @@ this document applies to a gated docking, except where this section says otherwi
 **Proof that the gate is in the path.** Configuration alone doesn't show that browsers reach the app through the
 gate: the outside reverse proxy might send that name straight to the app. So at pairing, and on every re-check, the
 host's server sends a request to the app's public address, through the network as a browser would, for a path only
-its gate answers, carrying a fresh random value only the host knows, and expects its gate's own answer with that value
-(HomePort's `/.homeport/probe/` wildcard test). It sends no cookies or credentials, and the gate needs no exception
-for it. If the answer isn't the gate's, the host refuses the gated docking and tells its admin that its gate doesn't
-serve that address; it never falls back to an ordinary docking on its own.
+its gate answers, carrying a fresh random value. The proof passes only if the answer carries a separate value the
+host derives from that one with a secret it holds (never an echo), and the gate itself saw that request under the
+app's host name (HomePort's `/.homeport/probe/` wildcard test works this way). It sends no cookies or credentials,
+and the gate needs no exception for it.
+- A different answer (someone else answers that name) means the gate doesn't serve the address: the host refuses the
+  gated docking, or for a docked tab treats it as a change of gated status (below), and tells its admin. It never
+  falls back to an ordinary docking on its own.
+- A timeout or network error proves nothing either way: the host pauses docking that tab, offering "Open in a new
+  window", until the proof passes again.
+- The proof catches a misrouted proxy, not a hostile app: an app the outside proxy already reaches directly could
+  relay the probe to the gate. That's covered in §13.6.
 
 **Who allows it.**
 - **The app, in its manifest.** `embed.hostGate: "allowed"` (§11.2). Without it, or with `"refused"`, a host whose
@@ -953,8 +960,8 @@ error (§10.4). Both sides store `gated: true` with the pairing.
 - The app MAY show "Docked in <host> (proxied)" wherever it shows the pairing, including its docked layout.
 - The host SHOULD mark the tab as gated in its own admin pages.
 - If the host's gate starts or stops serving a docked origin (the gate app is added, removed, enabled or disabled,
-  the gate as a whole is turned on or off, or the proof above stops passing), that's a new trust level: the host
-  doesn't dock the tab until it has paired again (§10.9), and offers "Open in a new window" meanwhile.
+  the gate as a whole is turned on or off, or the proof above gets a different answer), that's a new trust level: the
+  host doesn't dock the tab until it has paired again (§10.9), and offers "Open in a new window" meanwhile.
 
 **The gate changes nothing in the app's responses.** For a gated docked app's host, the gate:
 - injects nothing: no bar or other script (the host keeps its bar off for that host), and no body rewriting of any
@@ -1167,7 +1174,8 @@ dock.badge({ tone: 'info', label: 'Recovery not set up', reason: 'recovery-missi
 - H8. Sends no user identity or other tabs' data to apps, apart from the `subject`s and `status` reads §12.1 allows.
   Search queries go only to granted apps (§12.4).
 - H9. Its session cookie is `HttpOnly`, `Secure` and `SameSite=Lax` or `Strict`, and never reaches the app's host (§13.5), or the
-  admin accepted the weaker-isolation exception explicitly at connect and the pairing is shown as "weaker isolation".
+  admin accepted the weaker-isolation exception explicitly at connect and the pairing is shown as "weaker isolation",
+  or the docking is gated and its gate strips the cookie both ways (§13.5, §13.7).
 - H10. Sends the §13.3 headers. Never asks for its own password inside a pane.
 - H11. "Open in a new window" is always available for a docked tab.
 - H12. With `surfaces`: shows only granted surfaces, only to people who can open the docked tab, with the §13.4

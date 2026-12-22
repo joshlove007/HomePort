@@ -179,6 +179,8 @@ see everything Rigging shows. Docking adds no separation between them." Rigging 
   **Let the app decide**, and **Fix http:// redirects** and **Pass the Organizr cookie** off (picking a framing choice
   once may have ticked the redirect fix for you). HomePort won't pair, and stops docking the app, while one of them
   differs.
+- Turning the gate off, or disabling or removing the app's gate entry, undocks the tab until you pair it again. So
+  does HomePort finding that something other than its gate answers the app's address.
 - With a shared cookie domain, set **Cookies the app gets** to only the app's own cookies, so its server doesn't get
   the ones HomePort sets for other apps. Its pages can still read the Plex and Jellyfin sign-in cookies HomePort puts
   on the shared domain; only no shared cookie domain keeps those from it entirely.
