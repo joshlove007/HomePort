@@ -128,8 +128,15 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
         // after a read that worked, and FetchAsync's backoff spaces out reads that fail: anyone can post a token to the
         // logout endpoint, and the provider mustn't see HomePort hammering it.
         var refreshed = ("oidc-jwks-refreshed", jwksUri);
-        if (fresh && cache.TryGetValue(refreshed, out _))
+        if (fresh && cache.TryGetValue(refreshed, out bool worked))
         {
+            // A read that worked moments ago is the provider's current list; one still running or just failed is an
+            // outage for now (so a re-check keeps its session rather than judging the token by the old list).
+            if (!worked)
+            {
+                throw new HttpRequestException($"Reading {jwksUri} again is under way or failed moments ago; HomePort tries again shortly.");
+            }
+
             fresh = false;
         }
 
@@ -139,9 +146,13 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
         }
 
         RequireSecure(jwksUri, "jwks_uri");
+        if (fresh)
+        {
+            cache.Set(refreshed, false, RetryAfterFailure);
+        }
+
         var keys = await FetchAsync(jwksUri, false, async () => new JsonWebKeySet(await http.GetStringAsync(jwksUri, cancellationToken)).GetSigningKeys(), cancellationToken);
         cache.Set(key, keys, CacheFor);
-        // Only a read that worked counts: after a failed one, the failure backoff decides when to try again.
         if (fresh)
         {
             cache.Set(refreshed, true, MinRefreshInterval);
