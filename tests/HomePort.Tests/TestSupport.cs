@@ -70,8 +70,9 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
             builder.UseSetting(key, value);
         }
 
-        CreateDatabaseFromModelIfAheadOfMigrations();
-        builder.ConfigureLogging(logging => logging.AddProvider(Logs));
+        CopyTemplateDatabase();
+        // Only the in-memory log: the default console, debug and event log providers cost every host time and say nothing.
+        builder.ConfigureLogging(logging => logging.ClearProviders().AddProvider(Logs));
         builder.ConfigureTestServices(services =>
         {
             services.AddTransient<IStartupFilter, TestHooksStartupFilter>();
@@ -87,21 +88,39 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
     public Action<IServiceCollection>? ConfigureServices { get; init; }
 
     /// <summary>
-    /// Feature branches change entities without adding migrations (the coordinator adds them after merging). Until then
-    /// a fresh test database is created from the model and marked as migrated, so tests see the new columns. Once the
-    /// migration exists this does nothing.
+    /// Start without a database file, so startup creates and migrates it as on a real first run. Otherwise the app starts
+    /// on a copy of an up-to-date database made once per test run (<see cref="Template"/>): migrating from scratch was
+    /// most of what starting each of the suite's hosts cost.
     /// </summary>
-    private void CreateDatabaseFromModelIfAheadOfMigrations()
+    public bool FirstRun { get; init; }
+
+    private static readonly Lazy<(string Path, bool FromModel)> Template = new(CreateTemplate);
+
+    /// <summary>Copies the template into the data folder unless a test put a database there already.</summary>
+    private void CopyTemplateDatabase()
     {
-        if (File.Exists(DatabasePath))
+        if (File.Exists(DatabasePath) || (FirstRun && !Template.Value.FromModel))
         {
             return;
         }
 
-        using var db = new HomePortDb(new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={DatabasePath};Pooling=False").Options);
+        File.Copy(Template.Value.Path, DatabasePath);
+    }
+
+    /// <summary>
+    /// The migrated database every host starts from. Feature branches change entities without adding migrations (the
+    /// coordinator adds them after merging); until then it's created from the model and marked as migrated, so tests see
+    /// the new columns.
+    /// </summary>
+    private static (string Path, bool FromModel) CreateTemplate()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"homeport-tests-template-{Guid.NewGuid():N}.db");
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => File.Delete(path);
+        using var db = new HomePortDb(new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={path};Pooling=False").Options);
         if (!db.Database.HasPendingModelChanges())
         {
-            return;
+            db.Database.Migrate();
+            return (path, false);
         }
 
         db.Database.EnsureCreated();
@@ -111,6 +130,8 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
         {
             db.Database.ExecuteSqlRaw(history.GetInsertScript(new HistoryRow(migration, ProductInfo.GetVersion())));
         }
+
+        return (path, true);
     }
 
     public async Task<User> AddUserAsync(string username, int groupId)
