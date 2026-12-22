@@ -87,7 +87,7 @@ internal static class JellyfinSso
         await SsoCookies.SetAsync(http, CredentialsCookie, credentials, scriptReadable: true,
             settings.CookieMinutes > 0 ? TimeSpan.FromMinutes(Math.Min(settings.CookieMinutes, JellyfinSsoSettings.MaxCookieMinutes)) : null, cancellationToken);
         // And for Jellyfin behind the built-in gate, now or later: kept encrypted on HomePort's host for the hand-off.
-        await JellyfinHandoff.SetAsync(http, credentials, cancellationToken);
+        await JellyfinHandoff.SetAsync(http, settings.BrowserUrl, credentials, cancellationToken);
         return how;
     }
 

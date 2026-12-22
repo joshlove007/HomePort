@@ -216,7 +216,8 @@ internal static partial class GateMiddleware
         // no shared cache serves it to others.
         // So is the guest answer to a rejected Organizr cookie (stale, or from another address under matchUserIP): the
         // same cookie may be good elsewhere or later, and a cache must not replay that answer then.
-        if (!access.IsPublic || needsSignIn || caller.UserId is not null || caller.StaleCookie)
+        // So is one carrying a Jellyfin hand-off's binding, which the gate checks on every request (JellyfinHandoff).
+        if (!access.IsPublic || needsSignIn || caller.UserId is not null || caller.StaleCookie || Sso.Jellyfin.JellyfinHandoff.MustRevalidate(http))
         {
             http.Items[PrivateItem] = true;
         }

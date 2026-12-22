@@ -324,12 +324,15 @@ host, so behind the gate Jellyfin's host gets that cookie through a round trip l
 (the usual choice: phones and TVs sign in to Jellyfin themselves) sign HomePort users in to the web page.
 
 1. A browser opens Jellyfin's web page (`/web`, `/web/` or `/web/index.html`, a page navigation) and sends no
-   `jellyfin_credentials` at all. The gate sets a state cookie on Jellyfin's host (`__Host-homeport_jellyfin_state`,
+   `jellyfin_credentials`, or only the one an earlier round trip set (someone else may have signed in to HomePort in
+   this browser since, so its owner is checked again). The gate sets a state cookie on Jellyfin's host (`__Host-homeport_jellyfin_state`,
    HttpOnly, 2 minutes) and redirects to `<PublicUrl>/gate/jellyfin?app=<id>&state=..&rd=<page>`.
 2. On HomePort's host, someone signed in whose sign-in signed them in to Jellyfin gets a code that is good once, for
    60 seconds, for Jellyfin's app, that session and that state; the Jellyfin credentials travel inside it, encrypted.
-   Anyone else (not signed in, or their sign-in didn't reach Jellyfin) goes back without a code. HomePort never asks
-   anyone to sign in here.
+   The credentials are the ones that sign-in kept for Jellyfin's host as it was then; after Jellyfin's address changes
+   they aren't sent anywhere until the next sign-in. Anyone else (not signed in, or their sign-in didn't reach
+   Jellyfin) goes back without a code, and a copy an earlier round trip set is deleted. HomePort never asks anyone to
+   sign in here.
 3. Back on Jellyfin's host, `/.homeport/jellyfin?code=..&rd=<path>` (always on HomePort's scheme and default port)
    redeems the code, checks the state cookie, sets a host-only `jellyfin_credentials` (script-readable, `SameSite=Lax`,
    `Secure` on https, ending with the session) and `__Host-homeport_jellyfin` (HttpOnly, naming the session it came
@@ -340,13 +343,15 @@ What never starts one:
 - **Apps.** Phones, TVs and other clients call the API with their own token (`X-Emby-Authorization`, `Authorization`,
   `X-Emby-Token`, `X-MediaBrowser-Token`) and don't navigate to the web page, and an Android app's web view
   (`X-Requested-With`, `; wv)` in its user agent) is left alone too. Open mode stays routing only for them.
-- **A browser that already has a `jellyfin_credentials`**, whoever wrote it: the gate passes it on and starts nothing.
+- **A browser that already has another `jellyfin_credentials`** (the parent-domain one a sign-in wrote, say): the gate
+  passes it on and starts nothing.
   The only copy it ever deletes is a host-only one on Jellyfin's host: the one a hand-off set, once its HomePort
   session ends (signed out, revoked, expired, blocked), Jellyfin SSO is turned off, or a newer HomePort sign-in put
   another `jellyfin_credentials` in the browser (the handed-over copy would shadow the newer one); and, when the web
   page loads, one without the `__Host-homeport_jellyfin` binding, which only an older HomePort version's gate set and
   whose session can't be checked. A host-only deletion never touches the parent-domain copy. The plugin then drops the
-  session it handed over.
+  session it handed over. Requests carrying the binding get `Cache-Control: private, no-cache`, so a cached page can't
+  skip these checks.
 - **A second try within 2 minutes.** While the state cookie is there no new round trip starts, whatever the first one
   brought back, so a browser makes at most one per 2 minutes. A browser that stored no state cookie comes back to the
   page with `?homeport-sso=off`, which stops it the same way. Someone not signed in to HomePort therefore sees Jellyfin's

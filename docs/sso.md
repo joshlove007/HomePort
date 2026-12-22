@@ -103,7 +103,8 @@ plugin needs a script-readable value; the cookie can't be HttpOnly). Like every 
   person's sign-in (kept encrypted on HomePort's own host) as a host-only `jellyfin_credentials` on Jellyfin's host.
   Someone not signed in to HomePort comes straight back to Jellyfin's own sign-in, apps are never redirected, and a
   `jellyfin_credentials` the browser already has is kept. The gate takes the handed-over copy back once that HomePort
-  session ends or SSO is turned off ([gate.md](gate.md#jellyfins-hand-off)). Saving the Jellyfin settings reloads the
+  session ends, someone else signs in to HomePort in that browser, or SSO is turned off
+  ([gate.md](gate.md#jellyfins-hand-off)). Saving the Jellyfin settings reloads the
   gate, which needs to know Jellyfin's host.
 - **Jellyfin reached directly** (no gate in front of it, or a gate app that isn't routed to yet): `jellyfin_credentials`
   is written on the cookie domain and HomePort's host at every sign-in, as Organizr does, whether or not Jellyfin also

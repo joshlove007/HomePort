@@ -240,6 +240,61 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
     }
 
     [Fact]
+    public async Task When_someone_else_signs_in_to_homeport_the_next_page_load_checks_whose_copy_it_is()
+    {
+        var (_, credentials, binding) = await HandOverAsync();
+        var handedOver = $"{Credentials}={credentials}; {Binding}={binding}";
+
+        // The page with only a handed-over copy goes round once more: its owner may have changed meanwhile.
+        using var start = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/web/", handedOver, Navigation);
+        Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
+        Assert.Equal(JellyfinHandshake.PortalPath, start.Headers.Location!.AbsolutePath);
+        Assert.DoesNotContain(SigninFixture.SetCookies(start), c => c.StartsWith(Credentials + "=", StringComparison.Ordinal));
+        var stateCookie = $"{State}={ValueOf(SetCookie(start, State))}";
+
+        // Bob signed in since (Alice's session is still active) and Jellyfin took his sign-in: his credentials replace hers.
+        var bob = await SignInAsync();
+        using var bobIssued = await PortalAsync(start.Headers.Location.PathAndQuery, $"{bob.Session}; {bob.Handoff}");
+        using var bobRedeemed = await SendAsync(JellyfinHandoffFixture.JellyfinHost, bobIssued.Headers.Location!.PathAndQuery, $"{handedOver}; {stateCookie}", Navigation);
+        Assert.NotEqual(credentials, ValueOf(SetCookie(bobRedeemed, Credentials)));
+
+        // Carol signed in since without a Jellyfin hand-off: Alice's copy goes, and nothing replaces it.
+        var carol = await SignInAsync();
+        using var carolIssued = await PortalAsync(start.Headers.Location.PathAndQuery, carol.Session);
+        Assert.False(QueryHelpers.ParseQuery(carolIssued.Headers.Location!.Query).ContainsKey("code"));
+        using var carolBack = await SendAsync(JellyfinHandoffFixture.JellyfinHost, carolIssued.Headers.Location.PathAndQuery, $"{handedOver}; {stateCookie}", Navigation);
+        Assert.Equal(HttpStatusCode.Redirect, carolBack.StatusCode);
+        AssertHostOnlyCopyDeleted(carolBack);
+
+        // A link someone else made (no matching state) deletes nothing.
+        using var forgedBack = await SendAsync(JellyfinHandoffFixture.JellyfinHost, $"{JellyfinHandshake.CallbackPath}?rd=/web/&state={new string('b', 43)}", $"{handedOver}; {stateCookie}", Navigation);
+        Assert.Empty(SigninFixture.SetCookies(forgedBack));
+
+        // Requests carrying a binding are never served from a cache, which would skip these checks.
+        using var call = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/Users/Me", handedOver);
+        Assert.Contains("private", call.Headers.CacheControl?.ToString() ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_hand_off_saved_for_one_jellyfin_address_is_never_sent_to_another()
+    {
+        var signIn = await SignInAsync();
+        await SaveJellyfinAsync(enabled: true, host: JellyfinHandoffFixture.OtherHost);
+        try
+        {
+            using var issued = await PortalAsync($"{JellyfinHandshake.PortalPath}?app={await AppIdAsync(JellyfinHandoffFixture.OtherHost)}&state={new string('a', 43)}",
+                $"{signIn.Session}; {signIn.Handoff}");
+
+            Assert.Equal($"https://{JellyfinHandoffFixture.OtherHost}{JellyfinHandshake.CallbackPath}", issued.Headers.Location!.GetLeftPart(UriPartial.Path));
+            Assert.False(QueryHelpers.ParseQuery(issued.Headers.Location.Query).ContainsKey("code"));
+        }
+        finally
+        {
+            await SaveJellyfinAsync(enabled: true);
+        }
+    }
+
+    [Fact]
     public async Task Turning_jellyfin_sso_off_takes_a_handed_over_cookie_back_and_starts_nothing()
     {
         var (_, credentials, binding) = await HandOverAsync();

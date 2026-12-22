@@ -15,8 +15,9 @@ namespace HomePort.Web.Sso.Jellyfin;
 /// HttpOnly, encrypted and bound to the HomePort session. When Jellyfin sits behind the gate and its web page opens
 /// without credentials, <see cref="JellyfinHandshake"/> carries that copy over to Jellyfin's host, where it becomes a
 /// host-only <c>jellyfin_credentials</c> for the plugin, with <see cref="BindingCookie"/> next to it naming the session
-/// it came from. The gate takes that host-only copy back once its session ends, SSO is off, or a newer sign-in put
-/// another <c>jellyfin_credentials</c> in the browser. Any other <c>jellyfin_credentials</c> on Jellyfin's host (the
+/// it came from. The gate takes that host-only copy back once its session ends, SSO is off, a newer sign-in put
+/// another <c>jellyfin_credentials</c> in the browser, or a later round trip finds the browser's HomePort user has no
+/// hand-off any more (someone else signed in there). Any other <c>jellyfin_credentials</c> on Jellyfin's host (the
 /// parent-domain one a sign-in writes for Jellyfin's direct route) is left alone: HomePort's own host removes that one
 /// at sign-out.
 /// </summary>
@@ -33,6 +34,7 @@ internal static class JellyfinHandoff
 
     private const string HandoffPurpose = "HomePort.Sso.JellyfinHandoff.v2";
     private const string BindingPurpose = "HomePort.Sso.JellyfinBinding";
+    private const string OursItem = "homeport:jellyfin-ours";
     private const string DropItem = "homeport:jellyfin-drop";
 
     /// <summary>
@@ -50,27 +52,30 @@ internal static class JellyfinHandoff
             ? GateSettings.NormalizeHostName(url.IdnHost)
             : null;
 
-    /// <summary>At sign-in, on HomePort's host: keeps the credentials for a later hand-off, until the session ends.</summary>
-    public static async Task SetAsync(HttpContext http, string credentialsJson, CancellationToken cancellationToken)
+    /// <summary>
+    /// At sign-in, on HomePort's host: keeps the credentials for a later hand-off to Jellyfin's host (the one its browser
+    /// address names now), until the session ends.
+    /// </summary>
+    public static async Task SetAsync(HttpContext http, string? browserUrl, string credentialsJson, CancellationToken cancellationToken)
     {
-        if (CurrentUser.From(http).SessionId is not { } sessionId)
+        if (CurrentUser.From(http).SessionId is not { } sessionId || HostOf(browserUrl) is not { } host)
         {
             return;
         }
 
         var expires = await SsoCookies.ExpiresAsync(http, cancellationToken);
-        var payload = JsonSerializer.Serialize(new Handoff(sessionId, expires.ToUnixTimeSeconds(), credentialsJson));
+        var payload = JsonSerializer.Serialize(new Handoff(sessionId, host, expires.ToUnixTimeSeconds(), credentialsJson));
         http.Response.Cookies.Append(GateHandshake.CookieName(http, HandoffCookie), Protector(http, HandoffPurpose).Protect(payload),
             GateHandshake.Options(http, expires: expires));
     }
 
-    /// <summary>The credentials <paramref name="sessionId"/>'s sign-in kept on HomePort's host, or null.</summary>
-    public static Handoff? Read(HttpContext http, string sessionId)
+    /// <summary>The credentials <paramref name="sessionId"/>'s sign-in kept on HomePort's host for <paramref name="host"/>, or null.</summary>
+    public static Handoff? Read(HttpContext http, string sessionId, string host)
     {
         var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds();
         return GateHandshake.ReadCookie(http, GateHandshake.CookieName(http, HandoffCookie)) is { } raw &&
                Unprotect<Handoff>(http, HandoffPurpose, raw) is { Credentials.Length: > 0 } handoff &&
-               handoff.SessionId == sessionId && handoff.Expires > now
+               handoff.SessionId == sessionId && handoff.Host == host && handoff.Expires > now
             ? handoff
             : null;
     }
@@ -118,22 +123,50 @@ internal static class JellyfinHandoff
         }
 
         var binding = Unprotect<Binding>(http, BindingPurpose, raw);
+        if (binding is not null)
+        {
+            http.Items[OursItem] = binding.Hash;
+        }
+
         var keep = binding is not null && route.JellyfinSsoEnabled &&
                    values.Count > 0 && values.All(value => Hash(value) == binding.Hash) &&
                    await ForwardAuthCaller.FromSessionIdAsync(http, binding.SessionId, DateTimeOffset.FromUnixTimeSeconds(binding.Expires), http.RequestAborted) is not null;
         if (!keep)
         {
-            http.Items[DropItem] = binding?.Hash ?? string.Empty;
+            http.Items[DropItem] = true;
         }
     }
 
-    /// <summary>Whether the browser still has a <c>jellyfin_credentials</c> on Jellyfin's host once <see cref="Apply"/> has run.</summary>
-    public static bool HasCredentials(HttpContext http)
+    /// <summary>
+    /// Whether the browser sent Jellyfin's host a <c>jellyfin_credentials</c> other than the one a hand-off set (the
+    /// parent-domain one, say). The handed-over copy doesn't count: whether it is still this browser's HomePort user's
+    /// can only be checked with a round trip.
+    /// </summary>
+    public static bool HasOtherCredentials(HttpContext http)
     {
-        var values = CredentialValues(http.Request.Headers.Cookie);
-        return http.Items.TryGetValue(DropItem, out var dropped) && dropped is string hash
-            ? values.Any(value => Hash(value) != hash)
-            : values.Count > 0;
+        var ours = http.Items.TryGetValue(OursItem, out var value) ? value as string : null;
+        return CredentialValues(http.Request.Headers.Cookie).Any(credentials => Hash(credentials) != ours);
+    }
+
+    /// <summary>
+    /// The answer must not come from a cache: it carries a hand-off's binding (valid or not), or deletes a Jellyfin
+    /// cookie. A cached page would skip the checks above.
+    /// </summary>
+    public static bool MustRevalidate(HttpContext http) =>
+        http.Items.ContainsKey(DropItem) || http.Request.Cookies.ContainsKey(GateHandshake.CookieName(http, BindingCookie));
+
+    /// <summary>
+    /// After a round trip that brought nothing back (signed out of HomePort, or another person signed in there without a
+    /// Jellyfin hand-off): deletes the handed-over copy and its binding, if the browser has one.
+    /// </summary>
+    public static void DropHandedOver(HttpContext http)
+    {
+        var binding = GateHandshake.CookieName(http, BindingCookie);
+        if (http.Request.Cookies.ContainsKey(binding))
+        {
+            http.Response.Cookies.Append(JellyfinSso.CredentialsCookie, string.Empty, Readable(http, DateTimeOffset.UnixEpoch));
+            http.Response.Cookies.Delete(binding, GateHandshake.Options(http));
+        }
     }
 
     /// <summary>
@@ -221,8 +254,8 @@ internal static class JellyfinHandoff
         }
     }
 
-    /// <summary>What a sign-in keeps for the hand-off: its session, when that ends (Unix seconds) and the credentials.</summary>
-    internal sealed record Handoff(string SessionId, long Expires, string Credentials);
+    /// <summary>What a sign-in keeps for the hand-off: its session, Jellyfin's host then, when the session ends (Unix seconds) and the credentials.</summary>
+    internal sealed record Handoff(string SessionId, string Host, long Expires, string Credentials);
 
     private sealed record Binding(string SessionId, string Hash, long Expires);
 }

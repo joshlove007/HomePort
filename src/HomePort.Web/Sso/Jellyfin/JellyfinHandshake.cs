@@ -14,11 +14,13 @@ namespace HomePort.Web.Sso.Jellyfin;
 /// Signs a HomePort user in to Jellyfin's web page when Jellyfin is behind the built-in gate, without HomePort's session
 /// ever reaching Jellyfin's host. It works like the host-only cookie handshake (<see cref="GateHandshake"/>):
 /// <list type="number">
-/// <item>A browser opens Jellyfin's web page (<c>/web/</c>) with no <c>jellyfin_credentials</c>. The gate sets a state
-/// cookie on Jellyfin's host and redirects to HomePort's <see cref="PortalPath"/>.</item>
+/// <item>A browser opens Jellyfin's web page (<c>/web/</c>) with no <c>jellyfin_credentials</c>, or only the one an earlier
+/// hand-off set (whose owner may have changed: someone else may have signed in to HomePort since). The gate sets a
+/// state cookie on Jellyfin's host and redirects to HomePort's <see cref="PortalPath"/>.</item>
 /// <item>On HomePort's host, someone signed in whose sign-in kept Jellyfin credentials
 /// (<see cref="JellyfinHandoff.HandoffCookie"/>) gets a one-time code, good for 60 seconds, carrying those credentials
-/// encrypted. Anyone else goes back without a code (it's never a reason to sign in to HomePort).</item>
+/// encrypted. Anyone else goes back without a code (it's never a reason to sign in to HomePort), and a copy handed over
+/// earlier is deleted.</item>
 /// <item>On Jellyfin's host, <see cref="CallbackPath"/> redeems the code once, checks the state cookie, sets the
 /// host-only <c>jellyfin_credentials</c> for the plugin and returns to the page.</item>
 /// </list>
@@ -41,7 +43,7 @@ internal static class JellyfinHandshake
 
     /// <summary>
     /// Whether this request should start a hand-off: a browser navigating to Jellyfin's web page on its gated host, with
-    /// SSO on, no <c>jellyfin_credentials</c> left, no hand-off in the last <see cref="RetryAfter"/>, and nothing that
+    /// SSO on, no <c>jellyfin_credentials</c> but a handed-over one, no hand-off in the last <see cref="RetryAfter"/>, and nothing that
     /// marks a Jellyfin app (an authorization header, an Android app's web view).
     /// </summary>
     public static bool ShouldStart(HttpContext http, GateRoute route)
@@ -62,7 +64,7 @@ internal static class JellyfinHandshake
                !request.Query.ContainsKey(NoRetryParameter) &&
                // Any spelling counts here, so a cookie planted under another case can't make the gate start over and over.
                !request.Cookies.ContainsKey(GateHandshake.CookieName(http, StateCookie)) &&
-               !JellyfinHandoff.HasCredentials(http);
+               !JellyfinHandoff.HasOtherCredentials(http);
     }
 
     /// <summary>Answers with the redirect to HomePort's <see cref="PortalPath"/> and sets the state cookie.</summary>
@@ -97,9 +99,10 @@ internal static class JellyfinHandshake
 
         http.Response.Headers.CacheControl = "no-store";
         var back = $"{portal.Scheme}://{route.Host}{CallbackPath}?rd={Uri.EscapeDataString(GateHandshake.CallbackPath(route, query["rd"].ToString()))}";
-        if (CurrentUser.From(http) is not { IsSignedIn: true, SessionId: { } sessionId } || JellyfinHandoff.Read(http, sessionId) is not { } handoff)
+        if (CurrentUser.From(http) is not { IsSignedIn: true, SessionId: { } sessionId } || JellyfinHandoff.Read(http, sessionId, route.Host) is not { } handoff)
         {
-            return Results.Redirect(back);
+            // The state lets Jellyfin's host tell this answer from a link someone else made: then it drops a handed-over copy.
+            return Results.Redirect($"{back}&state={state}");
         }
 
         var (nonce, expires) = await GateHandshake.AddCodeAsync(http, route.Id, sessionId, cancellationToken);
@@ -125,6 +128,14 @@ internal static class JellyfinHandshake
         if (state is null)
         {
             rd = QueryHelpers.AddQueryString(rd, NoRetryParameter, "off");
+        }
+        else if (!http.Request.Query.ContainsKey("code"))
+        {
+            // HomePort had nothing for this browser's current sign-in, so a copy handed over earlier isn't theirs any more.
+            if (http.Request.Query["state"].ToString() == state)
+            {
+                JellyfinHandoff.DropHandedOver(http);
+            }
         }
         else if (await RedeemCodeAsync(http, route, state) is { } redeemed)
         {
