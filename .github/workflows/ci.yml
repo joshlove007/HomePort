@@ -53,8 +53,10 @@ jobs:
           echo "Code changed: $code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
-  build:
-    name: Build
+  # The whole solution with the analyzers, so a warning fails the build, and the parity project's tests that run
+  # without Docker.
+  compile:
+    name: Compile
     needs: changes
     # Fail safe: build unless the Changes job positively reported a docs-only change.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
@@ -69,9 +71,51 @@ jobs:
           global-json-file: global.json
       - name: Build
         run: dotnet build HomePort.slnx -c Release
-      # A hung test fails the run after 20 minutes instead of holding the runner until the job limit.
+      - name: Parity tests
+        run: dotnet test --project tests/HomePort.Parity -c Release --no-build --timeout 10m
+
+  # HomePort.Tests in four parts on four runners, each building it without the analyzers (Compile runs those). Every
+  # test class goes to one part by a hash of its name; the script checks that the parts cover every test exactly once.
+  test:
+    name: Test (${{ matrix.shard }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Build
+        run: dotnet build tests/HomePort.Tests -c Release -p:RunAnalyzers=false
+      # A hung test fails the job after 20 minutes instead of holding the runner until the job limit.
       - name: Test
-        run: dotnet test --solution HomePort.slnx -c Release --no-build --timeout 20m
+        timeout-minutes: 20
+        run: .github/scripts/test-shard.sh ${{ matrix.shard }} 4
+
+  # The required check: passes only when Compile and every test part passed. It runs even when one of them failed, was
+  # skipped or was cancelled, because a skipped required check would count as passed. Docs-only pull requests skip it,
+  # as before.
+  build:
+    name: Build
+    needs: [changes, compile, test]
+    if: ${{ always() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Compile and the tests
+        env:
+          COMPILE: ${{ needs.compile.result }}
+          TEST: ${{ needs.test.result }}
+        run: |
+          echo "Compile: $COMPILE, tests: $TEST"
+          [ "$COMPILE" = "success" ] && [ "$TEST" = "success" ]
 
   # Runs alongside Build: the image is built from source in its own job, so it doesn't need Build's output. Only
   # publishing waits for both (Publish image below).
