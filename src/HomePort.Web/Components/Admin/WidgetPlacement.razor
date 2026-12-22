@@ -21,6 +21,7 @@
                 </div>
                 <WidgetRowControls Title="@row.Title" Enabled="row.Enabled" GroupId="row.GroupId" RefreshSeconds="row.RefreshSeconds"
                                    DefaultRefreshSeconds="row.Widget?.Attribute.RefreshSeconds" ShowRefresh="ShowRefresh" GroupChoices="_groupChoices"
+                                   SwitchLabel="Shown on the homepage"
                                    EnabledChanged="enabled => SetEnabledAsync(row, enabled)" GroupChanged="groupId => SetGroupAsync(row, groupId)"
                                    RefreshChanged="seconds => SetRefreshAsync(row, seconds)" />
             </div>

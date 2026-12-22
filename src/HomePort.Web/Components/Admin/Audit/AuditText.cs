@@ -278,13 +278,14 @@ internal static partial class AuditText
         }
 
         var visibility = VisibilityAreas.Any(area => action.StartsWith(area, StringComparison.Ordinal));
+        var gateApp = action.StartsWith("gate.app.", StringComparison.Ordinal);
 
         // Quoted parts are names ('True story', 'Bob's group 4'), which come from people, directories and identity
         // providers: they stay exactly as written.
         var parts = Quoted().Split(IdBeforeName().Replace(detail, "$1 $2"));
         for (var i = 0; i < parts.Length; i += 2)
         {
-            var text = EnabledFlag().Replace(parts[i], m => m.Groups[1].Value == "True" ? "turned on" : "turned off");
+            var text = EnabledFlag().Replace(gateApp ? AuditGateFields.Words(parts[i]) : parts[i], m => m.Groups[1].Value == "True" ? "turned on" : "turned off");
             text = Flag().Replace(text, m => m.Groups[1].Value == "True" ? "on" : "off");
             text = GroupChange().Replace(text, m => Level(m.Groups[1].Value) is { } from && Level(m.Groups[2].Value) is { } to
                 ? $"group: {ShortGroupName(from, groupNames)} → {ShortGroupName(to, groupNames)}"

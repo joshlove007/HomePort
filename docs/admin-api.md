@@ -69,7 +69,9 @@ users of the machine could read it. The examples below write this as `hp_curl`:
 | `backups` | Backups and exports. |
 | `admin:high` | High-risk changes without a plan approval. See [below](#adminhigh). |
 
-The "For an AI agent" preset ticks `read`, `config:plan` and `config:apply`. An agent token only gets these scopes,
+The "For an AI agent" form ticks `read` and `config:plan`: the agent proposes, and you approve every change.
+`config:apply` is one more tick there. `admin create-token` and the setup call still default to `read`, `config:plan`
+and `config:apply` when no scopes are named. An agent token only gets the scopes above,
 never `/api/v2`'s (`admin`, `config:write`, ...). A script token may have both kinds.
 
 No scope lets a token make or change tokens (except revoking itself), read a secret's value or the Organizr API key, or
