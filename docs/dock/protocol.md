@@ -884,7 +884,8 @@ Surface frames (§8.3) use the same attributes as the docked tab of their app.
     Both are `HttpOnly`, and both authenticate only to the gate there: the gate removes them from every request before
     the app and drops any `Set-Cookie` the app sends for them, so neither the app's server nor its scripts get them.
     That's how this rule and §12.1's read for a gated pairing, and such a pairing isn't "weaker isolation". A host
-    credential that isn't `HttpOnly`, or that the gate would forward (§13.7), still is. The gate can't stop the app's
+    credential the gate would forward isn't a weaker-isolation case: the host refuses the gated pairing (§13.7). A
+    host credential that isn't `HttpOnly` reaching the app's host still needs the weaker-isolation acceptance. The gate can't stop the app's
     scripts from writing a parent-domain cookie under the name of a host sign-in cookie (cookie tossing), and the
     host's own cookie scope doesn't change that. It's harmless only where nothing of the host accepts a sign-in
     cookie without the `__Host-` prefix: not its own pages, not its gate's handshake, and not its gate apps. A host
@@ -933,8 +934,10 @@ gate: the outside reverse proxy might send that name straight to the app. So at 
 host's server sends a request to the app's public address, through the network as a browser would, for a path only
 its gate answers, carrying a fresh random value. The proof passes only if the answer carries a separate value the
 host derives from that one with a secret it holds (never an echo), and the gate itself saw that request under the
-app's host name (HomePort's `/.homeport/probe/` wildcard test works this way). It sends no cookies or credentials,
-and the gate needs no exception for it.
+app's host name. It sends no cookies or credentials, and the gate needs no exception for it. HomePort's
+`/.homeport/probe/` wildcard test is a starting point, not this proof: today it answers on any name, with a random
+secret, and doesn't note the host name, so HomePort needs a variant that only the gate's handler for that app answers,
+binding the host name into the derived value.
 - A different answer (someone else answers that name) means the gate doesn't serve the address: the host refuses the
   gated docking, or for a docked tab treats it as a change of gated status (below), and tells its admin. It never
   falls back to an ordinary docking on its own.
