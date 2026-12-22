@@ -20,9 +20,10 @@ internal enum Reachability
 /// sends (Host, cookies, the query) picks what is contacted. One HEAD, then a GET when HEAD isn't allowed or a proxy in
 /// front says the app is down, <see cref="Timeout"/> in all, through the frame check's handler: no cookies, no proxy, no
 /// redirects followed, never to loopback, link-local or metadata addresses. Any answer counts as up except a proxy's
-/// 502, 503 or 504; no answer in time, a refusal or an unknown name is down. An address it won't contact is unknown
+/// 502, 503 or 504; a refusal or an unknown name is down. No answer in time is unknown, not down: a busy app may still
+/// be on its way. An address it won't contact is unknown
 /// (portal.js then offers a way out after a while); a certificate it doesn't trust still answered, so that's up.
-/// Gated apps use the gate's own health check instead (unknown until its first check).
+/// Gated apps use the gate's own health check instead (unknown until its first check, and when it timed out).
 /// Answers are kept <see cref="CacheFor"/> per tab, a tab is never probed more than once per <see cref="MinGap"/>
 /// (Try again included), and each caller may start <see cref="ChecksPerMinute"/> checks a minute, counted in a window
 /// shared by everyone that starts afresh each minute, for at most <see cref="MaxCallers"/> callers. Only up, down or
@@ -86,7 +87,13 @@ internal sealed class TabReachability(FrameCheckSettings settings, GateConfig ga
     {
         if (gate.Match(new HostString(app.IdnHost)) is { } route)
         {
-            return gateHealth.Status(route.Id) is { } health ? (health.Up ? Reachability.Up : Reachability.Down) : Reachability.Unknown;
+            return gateHealth.Status(route.Id) switch
+            {
+                { Up: true } => Reachability.Up,
+                { Problem: GateHealth.TimedOut } => Reachability.Unknown,
+                { } => Reachability.Down,
+                null => Reachability.Unknown,
+            };
         }
 
         var url = app.AbsoluteUri;
@@ -137,7 +144,12 @@ internal sealed class TabReachability(FrameCheckSettings settings, GateConfig ga
         {
             return Reachability.Up;
         }
-        catch (Exception exception) when (exception is HttpRequestException or IOException or OperationCanceledException)
+        // No answer within the time allowed isn't proof the app is gone: a busy one may still be on its way.
+        catch (OperationCanceledException)
+        {
+            return Reachability.Unknown;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException)
         {
             return Reachability.Down;
         }

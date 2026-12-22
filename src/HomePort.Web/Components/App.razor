@@ -33,6 +33,19 @@
             <HomePort.Web.Components.Portal.QuickSwitcher Entries="_adminSwitcher" />
         </div>
     }
+    @if (PageRenderMode is not null)
+    {
+        @* What a live page shows when its connection drops (js/reconnect.js): Blazor uses this element instead of its own
+           modal, so the page stays readable and nothing typed is lost. *@
+        <div id="components-reconnect-modal" class="hp-reconnect" role="status" aria-live="polite">
+            <span data-hp-when="lost">Connection to HomePort lost. Reconnecting…</span>
+            <span data-hp-when="stuck">HomePort restarted or the connection is blocked. Reload to carry on (changes you haven't saved on this page will be lost).</span>
+            <span data-hp-when="paused">This page was paused.</span>
+            <button type="button" data-hp-when="paused" data-hp-resume>Resume</button>
+            <button type="button" data-hp-reload>Reload</button>
+        </div>
+        <script src="@Assets["js/reconnect.js"]"></script>
+    }
     <script src="@Assets["_framework/blazor.web.js"]"></script>
     <script src="@Assets["_content/MudBlazor/MudBlazor.min.js"]"></script>
     @if (!_failed)

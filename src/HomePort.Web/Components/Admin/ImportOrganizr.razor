@@ -10,6 +10,7 @@
 @inject IServiceScopeFactory ScopeFactory
 @inject HomePortOptions Options
 @inject TimeProvider Time
+@inject NavigationManager Navigation
 
 <PageTitle>Import from Organizr · HomePort</PageTitle>
 
@@ -328,6 +329,11 @@
 
             var (report, error) = await ImportRunner.RunAsync(ScopeFactory, apply, _uploads.DatabasePath, _uploads.ConfigPath, Options.ResolvedDataPath, options);
             _report = report;
+            if (report?.Applied == true)
+            {
+                // Imported tabs whose apps refuse framing get their card, not the browser's error page.
+                Tabs.TabFrameSweep.Start(ScopeFactory, user, new Uri(Navigation.BaseUri), tabIds: null, "the Organizr import");
+            }
             _error = error is ImportRunner.UnexpectedError ? error + " The details are in HomePort's log." : error;
         }
         finally

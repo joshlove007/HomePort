@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Web.Auth;
 using HomePort.Web.Tabs;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -327,6 +328,21 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
         Assert.Empty(_factory.App.Requests);
     }
 
+    [Theory]
+    [InlineData("http://localhost:8123/")]
+    [InlineData("http://ha.localhost/")]
+    public async Task An_http_app_on_this_computer_is_not_mixed_content_under_an_https_portal(string url)
+    {
+        using var client = await HttpsCoAdminAsync();
+
+        var result = await FrameCheckEndpointTests.CheckAsync(client, url);
+
+        // Browsers allow it there. (This class's stand-in app answers for every host; for real, HomePort doesn't contact
+        // this computer's addresses, see Loopback_apps_are_not_contacted.)
+        Assert.NotEqual(FrameCheck.MixedContent.Message, result.GetProperty("message").GetString());
+        Assert.NotEqual("blocked", result.GetProperty("verdict").GetString());
+    }
+
     [Fact]
     public async Task A_blocked_saved_tab_is_remembered_for_the_portal_until_it_checks_out()
     {
@@ -546,6 +562,44 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
 
         Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
         Assert.Equal(FrameCheckGate.ChecksPerMinute + 1, _factory.App.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Saved_and_imported_tabs_are_checked_without_anyone_pressing_check()
+    {
+        var refusing = new Tab { Name = "Sweep Refuses", Url = "https://sweep-refuses.example.test/", Type = TabType.Iframe, Enabled = true };
+        var fine = new Tab { Name = "Sweep Fine", Url = "https://sweep-fine.example.test/", Type = TabType.Iframe, Enabled = true };
+        var personal = new Tab { Name = "Sweep Personal", Url = "https://sweep-refuses.example.test/{username}/", Type = TabType.Iframe, Enabled = true };
+        var local = new Tab { Name = "Sweep Local", Url = "http://localhost:8123/", Type = TabType.Iframe, Enabled = true };
+        await _factory.Host.UpdateAsync(async db =>
+        {
+            db.Tabs.AddRange(refusing, fine, personal, local);
+            await db.SaveChangesAsync(Ct);
+        });
+        _factory.App.Respond = (request, _) =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            if (request.RequestUri!.Host == "sweep-refuses.example.test")
+            {
+                response.Headers.TryAddWithoutValidation("X-Frame-Options", "DENY");
+            }
+
+            return Task.FromResult(response);
+        };
+        var admin = await _factory.Host.AddUserAsync("sweep-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
+
+        await TabFrameSweep.RunAsync(_factory.Host.Services.GetRequiredService<IServiceScopeFactory>(), new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null),
+            new Uri("https://homeport.example.test"), [refusing.Id, fine.Id, personal.Id, local.Id], "a test", Ct);
+
+        Assert.True(await HintAsync(refusing, new Uri("https://homeport.example.test")));
+        Assert.False(await AnyHintAsync(fine));
+        // An app on this computer would read as http:// under https:// (mixed content), which browsers allow for it.
+        Assert.False(await AnyHintAsync(local));
+        // Neither it nor an address with variables (somewhere else for each person) is contacted.
+        Assert.Equal(2, _factory.App.Requests.Count);
+        await using var scope = _factory.Host.Services.CreateAsyncScope();
+        var entry = Assert.Single(scope.ServiceProvider.GetRequiredService<HomePortDb>().AuditLog.Where(e => e.Action == "tab.framecheck" && e.UserId == admin.Id));
+        Assert.Equal("Frame check after a test: 2 tab(s), 1 can't be shown inside HomePort", entry.Detail);
     }
 
     [Fact]
