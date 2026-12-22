@@ -367,7 +367,8 @@ How it works:
   policy wouldn't run a script from the app's own origin (`'strict-dynamic'` without a nonce, hash-only lists, no
   `'self'`, two policies with different nonces), the page is left alone and the answer says
   `X-HomePort-Bar: skipped-csp`. If it would run the script but its `connect-src` (or `default-src`) wouldn't let the
-  page fetch from HomePort's address, the bar comes without its launcher, a plain "Open HomePort" link instead, and the
+  page fetch from HomePort's address (HomePort reads `*`, schemes, hosts, `*.domain` and a scheme-qualified `https://*`,
+  which allows that scheme only), the bar comes without its launcher, a plain "Open HomePort" link instead, and the
   answer says `X-HomePort-Bar: injected-no-launcher` (the tag carries `data-homeport-launcher="off"`). Changed pages
   otherwise say `X-HomePort-Bar: injected`.
 - `/.homeport/bar.js` is the same for everyone: HomePort's address, the app's host and name and its bar settings,

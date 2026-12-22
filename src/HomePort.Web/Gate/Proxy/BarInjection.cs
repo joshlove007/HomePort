@@ -299,7 +299,14 @@ internal static class BarInjection
         var port = colon < 0 ? null : authority[(colon + 1)..];
         var target = url.IdnHost.ToLowerInvariant();
 
-        var hostMatches = host.StartsWith("*.", StringComparison.Ordinal) ? target.EndsWith(host[1..], StringComparison.Ordinal) : host == target;
+        // A bare "*" host only with a scheme ("https://*"), and then only that very scheme: never read more into it.
+        var anyHost = host == "*";
+        if (anyHost && (schemeEnd < 0 || !scheme.Equals(url.Scheme, StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        var hostMatches = anyHost || (host.StartsWith("*.", StringComparison.Ordinal) ? target.EndsWith(host[1..], StringComparison.Ordinal) : host == target);
         var portMatches = port switch
         {
             null => url.IsDefaultPort,

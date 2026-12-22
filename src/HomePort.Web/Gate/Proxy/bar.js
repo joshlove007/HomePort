@@ -698,6 +698,10 @@
     const style = host.style;
     // Inline and important, so the app's own CSS (a "* { ... }" reset, say) can't move or restyle it by accident.
     style.setProperty('all', 'initial', 'important');
+    // "all" doesn't take away the edges set by the last layout (they're later declarations): clear them first.
+    for (const edge of ['top', 'right', 'bottom', 'left']) {
+      style.removeProperty(edge);
+    }
     style.setProperty('position', 'fixed', 'important');
     style.setProperty('z-index', '2147483647', 'important');
     style.setProperty('display', 'block', 'important');
