@@ -10,8 +10,9 @@ namespace HomePort.Web.Gate.Proxy;
 
 /// <summary>
 /// What the gate changes on the way to and from an app, for every gate route: drops HomePort's own credential cookies and any
-/// identity headers the browser sent, names the allowed user in <c>Remote-User</c>, <c>Remote-Email</c>,
-/// <c>Remote-Groups</c> and <c>Remote-Name</c> (the display name; encoded like forward auth), passes the real client address, keeps gated responses out of
+/// identity headers the browser sent (always), names the allowed user in <c>Remote-User</c>, <c>Remote-Email</c>,
+/// <c>Remote-Groups</c> and <c>Remote-Name</c> (the display name; encoded like forward auth) unless the app's "send who's
+/// signed in" switch is off, passes the real client address, keeps gated responses out of
 /// shared caches and makes caches keep a guest's open-path answers apart from signed-in browsers' (<c>Vary: Cookie,
 /// Sec-Fetch-Site</c>).
 /// On the way back it also drops <c>Set-Cookie</c> fields for HomePort's credential cookies (always) and applies the app's
@@ -91,7 +92,7 @@ internal sealed partial class GateTransforms : ITransformProvider
 
         GateValidators.CleanRequest(headers, route?.ValidatorTag, http.Request.Method);
 
-        if (GateMiddleware.Identity(http) is { } identity)
+        if (GateMiddleware.Identity(http) is { } identity && route is { SendIdentityHeaders: true })
         {
             headers.TryAddWithoutValidation("Remote-User", ForwardAuthEndpoints.HeaderValue(identity.Username));
             headers.TryAddWithoutValidation("Remote-Email", ForwardAuthEndpoints.HeaderValue(identity.Email));

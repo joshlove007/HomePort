@@ -32,6 +32,7 @@ internal static partial class AuditGateFields
         [nameof(GatedApp.Framing)] = "Showing the app in a HomePort tab",
         [nameof(GatedApp.ExtraFrameAncestors)] = "Other sites allowed to embed it",
         [nameof(GatedApp.FixHttpRedirects)] = "Fix http:// redirects to https",
+        [nameof(GatedApp.SendIdentityHeaders)] = "Send who's signed in to the app",
         [nameof(GatedApp.InjectBar)] = "Show the HomePort bar",
         [nameof(GatedApp.BarStyle)] = "HomePort bar",
         [nameof(GatedApp.BarOverlapsPage)] = "Make room for it",

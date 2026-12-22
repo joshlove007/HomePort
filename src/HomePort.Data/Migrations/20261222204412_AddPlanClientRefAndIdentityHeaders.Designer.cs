@@ -12,8 +12,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261222202346_AddPlanClientRef")]
-partial class _20261222202346_AddPlanClientRef
+[Migration("20261222204412_AddPlanClientRefAndIdentityHeaders")]
+partial class _20261222204412_AddPlanClientRefAndIdentityHeaders
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -683,6 +683,9 @@ partial class _20261222202346_AddPlanClientRef
                     .HasColumnType("INTEGER");
 
                 b.Property<bool>("SameOriginConfirmed")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("SendIdentityHeaders")
                     .HasColumnType("INTEGER");
 
                 b.Property<bool>("StripPathPrefix")

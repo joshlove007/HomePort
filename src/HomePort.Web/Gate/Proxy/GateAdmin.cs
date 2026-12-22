@@ -56,6 +56,8 @@ public sealed class GateAppForm
 
     public bool FixHttpRedirects { get; set; }
 
+    public bool SendIdentityHeaders { get; set; } = true;
+
     /// <summary>The HomePort bar is on; <see cref="BarStyle"/> says how it looks. <see cref="Bar"/> is both as one choice.</summary>
     public bool InjectBar { get; set; }
 
@@ -488,6 +490,7 @@ internal static class GateAdmin
         app.Framing = Enum.IsDefined(form.Framing) ? form.Framing : GateFraming.AppDecides;
         app.ExtraFrameAncestors = ancestors;
         app.FixHttpRedirects = form.FixHttpRedirects;
+        app.SendIdentityHeaders = form.SendIdentityHeaders;
         app.InjectBar = form.InjectBar;
         app.BarStyle = Enum.IsDefined(form.BarStyle) ? form.BarStyle : GateBarStyle.Pill;
         app.BarOverlapsPage = !form.BarPushDown;
@@ -575,6 +578,7 @@ internal static class GateAdmin
         Framing = app.Framing,
         ExtraFrameAncestors = string.Join(", ", app.ExtraFrameAncestors),
         FixHttpRedirects = app.FixHttpRedirects,
+        SendIdentityHeaders = app.SendIdentityHeaders,
         InjectBar = app.InjectBar,
         BarStyle = Enum.IsDefined(app.BarStyle) ? app.BarStyle : GateBarStyle.Pill,
         BarPushDown = !app.BarOverlapsPage,

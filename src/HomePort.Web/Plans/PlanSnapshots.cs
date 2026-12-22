@@ -67,6 +67,7 @@ internal static class PlanSnapshots
         ["allowLocalBackend"] = "Allow a local backend (loopback or link-local)", ["preserveHost"] = "Send the public host name to the app",
         ["passPortalCookies"] = "Pass the Organizr-compatible cookie to the app", ["hostOnlyCookie"] = "Use a cookie of this host only",
         ["framing"] = "Framing", ["extraFrameAncestors"] = "Other sites allowed to embed it", ["fixHttpRedirects"] = "Fix http:// redirects to https",
+        ["identityHeaders"] = "Send who's signed in to the app (Remote-User headers)",
         ["injectBar"] = "HomePort bar", ["barStyle"] = "Bar style", ["forwardCookies"] = "Cookies the app gets", ["cookieAllowList"] = "Cookie names the app gets",
         ["activityTimeoutSeconds"] = "Idle timeout (seconds)", ["connectTimeoutSeconds"] = "Connect timeout (seconds)",
         ["maxRequestBodyMegabytes"] = "Upload limit (MB)", ["enabled"] = "Enabled", ["maintenance"] = "Maintenance (show a maintenance page)",

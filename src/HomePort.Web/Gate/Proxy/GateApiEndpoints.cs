@@ -43,7 +43,7 @@ internal static class GateApiEndpoints
         int Id, string Host, string? PathPrefix, int? TabId, string Owner, string? OwnerRef, string Upstream, string Mode, int Group,
         IReadOnlyList<string> AllowUsers, IReadOnlyList<int> AllowGroups, IReadOnlyList<string> LanNetworks, IReadOnlyList<string> SignInPaths,
         IReadOnlyList<GatePathView> Paths, bool AcceptAnyCertificate, bool AllowLocalBackend, bool PreserveHost, bool PassPortalCookies,
-        bool HostOnlyCookie, string Framing, IReadOnlyList<string> ExtraFrameAncestors, bool FixHttpRedirects, bool InjectBar, string BarStyle,
+        bool HostOnlyCookie, string Framing, IReadOnlyList<string> ExtraFrameAncestors, bool FixHttpRedirects, bool IdentityHeaders, bool InjectBar, string BarStyle,
         string ForwardCookies, IReadOnlyList<string> CookieAllowList, int ActivityTimeoutSeconds, int? ConnectTimeoutSeconds,
         int? MaxRequestBodyMegabytes, bool SameOriginConfirmed, bool Enabled, bool Maintenance, string? MaintenanceMessage, string WhoGetsIn,
         GateHealthView? Health)
@@ -300,6 +300,11 @@ internal static class GateApiEndpoints
             return new(null, null, high);
         }
 
+        if (GateImport.TurnsOnIdentityHeaders(changed, app!) && HighRisk(call, IdentityHeadersRisk) is { } trusted)
+        {
+            return new(null, null, trusted);
+        }
+
         var opening = await GateAdmin.OpeningAsync(db, app!);
         await db.SaveChangesAsync(cancellationToken);
         AdminAudit.Add(call, "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
@@ -450,7 +455,7 @@ internal static class GateApiEndpoints
             error = await AdminWrite.RunAsync(db, async () =>
             {
                 (applied, var importError) = await GateImport.ImportAsync(db, call.Caller, call.Time, options, text, call);
-                return importError ?? (IsHighRisk(applied) ? HighRisk(call, "Adding apps or changing who gets in") : null);
+                return importError ?? (IsHighRisk(applied) ? HighRisk(call, ImportRisk) : null);
             }, cancellationToken);
             db.ChangeTracker.Clear();
             plan = applied!;
@@ -503,6 +508,7 @@ internal static class GateApiEndpoints
         GateImport.FramingName(app.Framing),
         app.ExtraFrameAncestors,
         app.FixHttpRedirects,
+        app.SendIdentityHeaders,
         app.InjectBar,
         app.BarStyle == GateBarStyle.TopBar ? "top-bar" : "pill",
         app.ForwardCookies == GateCookieForwarding.OnlyNamed ? "only-named" : "all",
@@ -563,7 +569,14 @@ internal static class GateApiEndpoints
     internal static AdminError? HighRisk(AdminCall call, string what) =>
         call.HighRisk(what, $"{what} is High risk: it needs a token with admin:high, or an Admin on the gate page.");
 
-    /// <summary>An import that adds apps, changes who gets into one or replaces the gate's LAN networks.</summary>
+    /// <summary>Why turning on an app's identity headers needs an Admin: the approval page's and a token's refusal's words.</summary>
+    internal const string IdentityHeadersRisk =
+        "Sending the app who's signed in (Remote-User headers), which widens what it trusts: it must be reachable only through HomePort";
+
+    /// <summary>The import's High-risk part, as a token's refusal and a plan's reason say it.</summary>
+    internal const string ImportRisk = "Adding apps, changing who gets in, or sending an app who's signed in";
+
+    /// <summary>An import that adds apps, changes who gets into one, turns on an app's identity headers or replaces the gate's LAN networks.</summary>
     internal static bool IsHighRisk(GateImportPlan? plan) => plan is not null && (plan.LanChange is not null || plan.Changes.Any(change => change.ChangesAccess));
 
     /// <summary>Loads the gate's saved apps and settings into the running gate, then checks the backends again.</summary>

@@ -260,7 +260,7 @@ internal static class PlanRunner
                 var (imported, error) = await GateImport.ImportAsync(call.Db, call.Caller, call.Time, options, step.BodyText, call);
                 error ??= imported.Errors.Count > 0
                     ? new AdminError(StatusCodes.Status422UnprocessableEntity, string.Join(" ", imported.Errors), Code: "validation")
-                    : GateApiEndpoints.IsHighRisk(imported) ? GateApiEndpoints.HighRisk(call, "Adding apps or changing who gets in") : null;
+                    : GateApiEndpoints.IsHighRisk(imported) ? GateApiEndpoints.HighRisk(call, GateApiEndpoints.ImportRisk) : null;
                 return (error, null, error is null);
             }
         }
