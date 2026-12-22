@@ -6,8 +6,9 @@ namespace HomePort.Web.AdminApi;
 /// <summary>
 /// The caller's address when HomePort can vouch for it, for decisions that depend on where a call comes from (the setup
 /// call, a token's allowed networks). Null when it can't: forwarding headers a proxy HomePort doesn't trust left behind,
-/// or a trusted proxy that didn't say who its client was (its own address says nothing about the caller). A direct
-/// connection, a trusted proxy's forwarded client, and a direct call over loopback all count.
+/// or a proxy that says it is one (<see cref="ProxyHeaders"/>) without a client HomePort believes. A trusted proxy's
+/// forwarded client counts, and so does a direct connection's own address. A proxy that sends no proxy header at all
+/// can't be told from a direct caller, which is why proxies must send X-Forwarded-For (docs/admin-api.md).
 /// </summary>
 internal static class ClientAddress
 {
@@ -19,20 +20,19 @@ internal static class ClientAddress
             return null;
         }
 
-        // A peer HomePort doesn't trust as a proxy counts as the caller, unless it says it's a proxy after all.
-        if (!TrustedProxy.IsDirectPeer(http))
+        // A trusted proxy that named its client: that client.
+        var peer = TrustedProxy.OriginalPeer(http);
+        if (TrustedProxy.IsDirectPeer(http) && !Equals(remote, peer))
         {
-            return Proxied(http.Request.Headers) ? null : Normal(remote);
+            return Normal(remote);
         }
 
-        var peer = TrustedProxy.OriginalPeer(http);
-        return !Equals(remote, peer) ? Normal(remote)
-            : peer is not null && IPAddress.IsLoopback(peer) && !Proxied(http.Request.Headers) ? Normal(peer)
-            : null;
+        // Otherwise the connection's own end is the caller (the Docker host's gateway for a call made on the server),
+        // unless it says it's a proxy after all.
+        return Proxied(http.Request.Headers) ? null : Normal(remote);
     }
 
-    // A peer carrying any of these is a proxy that didn't say (in a way HomePort believes) who its client was. One that
-    // sends none can't be told from the server itself, which is why a proxy must send X-Forwarded-For (docs/admin-api.md).
+    // A peer carrying any of these is a proxy that didn't say (in a way HomePort believes) who its client was.
     private static readonly string[] ProxyHeaders =
         ["Forwarded", "Via", "X-Real-IP", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Original-Proto", "X-Original-Host"];
 

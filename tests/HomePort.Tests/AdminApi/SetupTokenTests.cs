@@ -169,25 +169,22 @@ public sealed class SetupTokenTests
     }
 
     [Fact]
-    public async Task A_trusted_proxy_that_does_not_name_its_client_is_not_nearby()
+    public async Task A_proxy_that_does_not_name_its_client_is_not_nearby()
     {
         using var factory = new HomePortFactory { Settings = [("HomePort:TrustedProxyNetworks:0", "10.9.0.0/16")] };
         var token = await TokenFileAsync(factory);
 
-        using (var unnamed = await SetupAsync(factory, token, Body(), address: "10.9.0.2"))
+        // A proxy that says it's one (here X-Real-IP) without a client HomePort believes, trusted or not.
+        foreach (var address in new[] { "10.9.0.2", "127.0.0.1" })
         {
-            Assert.Equal(HttpStatusCode.Forbidden, unnamed.StatusCode);
-            Assert.Equal("setup.address", (await AdminApiTests.ProblemAsync(unnamed)).GetProperty("code").GetString());
-        }
-
-        using (var loopbackProxy = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/admin/v1/setup", UriKind.Relative)) { Content = JsonContent.Create(Body()) })
-        {
-            loopbackProxy.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            loopbackProxy.Headers.Add(HomePortFactory.RemoteAddressHeader, "127.0.0.1");
-            loopbackProxy.Headers.Add("X-Real-IP", "8.8.8.8");
+            using var proxied = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/admin/v1/setup", UriKind.Relative)) { Content = JsonContent.Create(Body()) };
+            proxied.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            proxied.Headers.Add(HomePortFactory.RemoteAddressHeader, address);
+            proxied.Headers.Add("X-Real-IP", "8.8.8.8");
             using var client = factory.AnonymousClient();
-            using var response = await client.SendAsync(loopbackProxy, Cancel);
+            using var response = await client.SendAsync(proxied, Cancel);
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Equal("setup.address", (await AdminApiTests.ProblemAsync(response)).GetProperty("code").GetString());
         }
 
         using (var internet = await SetupAsync(factory, token, Body(), address: "10.9.0.2", forwardedFor: "8.8.8.8"))
@@ -195,8 +192,9 @@ public sealed class SetupTokenTests
             Assert.Equal(HttpStatusCode.Forbidden, internet.StatusCode);
         }
 
-        using var nearby = await SetupAsync(factory, token, Body(), address: "10.9.0.2", forwardedFor: "192.168.1.30");
-        Assert.Equal(HttpStatusCode.Created, nearby.StatusCode);
+        // A call made on the Docker host arrives from the trusted gateway with no proxy header: that address is the caller.
+        using var onTheHost = await SetupAsync(factory, token, Body(), address: "10.9.0.1");
+        Assert.Equal(HttpStatusCode.Created, onTheHost.StatusCode);
     }
 
     [Fact]
