@@ -236,7 +236,8 @@ internal static partial class OidcFlow
         }
 
         var providerTokens = new Dictionary<string, string>();
-        if (preset.IsEntra && !string.IsNullOrEmpty(tokens.AccessToken))
+        // Hooks reach Graph with it (the profile picture); a provider set to use only the ID token never does.
+        if (preset.IsEntra && !provider.IdTokenOnly && !string.IsNullOrEmpty(tokens.AccessToken))
         {
             providerTokens["graph"] = tokens.AccessToken;
         }

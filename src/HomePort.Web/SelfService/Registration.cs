@@ -199,7 +199,8 @@ internal static partial class Registration
     /// <summary>
     /// What the page a confirmation link opens shows: the user name while the link works and registration is open, or
     /// null. Nothing is created or used up (mail scanners open links too), but a link that doesn't work counts toward the
-    /// address's bad links and is audited, as on the form; past the limit, <c>Limited</c> is true.
+    /// address's bad links and is audited, as on the form, when the page itself was opened
+    /// (<see cref="PasswordRecovery.IsPageLoad"/>); past the limit, <c>Limited</c> is true.
     /// </summary>
     public static async Task<(string? Username, bool Limited)> OpenLinkAsync(HttpContext http, string? token)
     {
@@ -226,7 +227,11 @@ internal static partial class Registration
             return (username, false);
         }
 
-        await PasswordRecovery.RejectLinkAsync(services, limits, ip, Action + ".rejected", "confirmation link expired, used or unknown (opened)", http.RequestAborted);
+        if (PasswordRecovery.IsPageLoad(http.Request))
+        {
+            await PasswordRecovery.RejectLinkAsync(services, limits, ip, Action + ".rejected", "confirmation link expired, used or unknown (opened)", http.RequestAborted);
+        }
+
         return (null, false);
     }
 

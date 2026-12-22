@@ -260,7 +260,8 @@ internal static class PasswordRecovery
 
     /// <summary>
     /// What the page a reset link opens shows: the account while the link works, or null. Nothing is used up (mail scanners
-    /// open links too), but a link that doesn't work counts toward the address's bad links and is audited, as on the form;
+    /// open links too), but a link that doesn't work counts toward the address's bad links and is audited, as on the form,
+    /// when the page itself was opened (<see cref="IsPageLoad"/>);
     /// past <see cref="BadLinksPerAddress"/>, <c>Limited</c> is true and nothing is looked up.
     /// </summary>
     public static async Task<(User? User, bool Limited)> OpenLinkAsync(HttpContext http, string? token)
@@ -283,9 +284,21 @@ internal static class PasswordRecovery
             return (user, false);
         }
 
-        await RejectLinkAsync(services, limits, ip, ResetAction + ".rejected", "reset link expired, used or unknown (opened)", http.RequestAborted);
+        if (IsPageLoad(http.Request))
+        {
+            await RejectLinkAsync(services, limits, ip, ResetAction + ".rejected", "reset link expired, used or unknown (opened)", http.RequestAborted);
+        }
+
         return (null, false);
     }
+
+    /// <summary>
+    /// Whether a GET is someone opening the page, not another site's image or frame pointed at it: those load from the
+    /// visitor's own address, so counting them would let any website use up a visitor's bad links. Requests without fetch
+    /// metadata (scripts, older browsers) count.
+    /// </summary>
+    internal static bool IsPageLoad(HttpRequest request) =>
+        request.Headers["Sec-Fetch-Dest"].ToString() is "" or "document";
 
     /// <summary>The key every emailed link (reset and registration) counts its failures under.</summary>
     internal static string LinkLimitKey(string? ip) => $"link-ip:{ip}";

@@ -194,6 +194,8 @@ public sealed class OidcAttributeTests : IDisposable
 
         Assert.Empty(_test.Idp.GraphRequests);
         Assert.Null(await OtherEmailsAsync(_test.SignIns[^1].User.Id));
+        // Nor do sign-in hooks get a token for Graph (the picture sync would use it).
+        Assert.DoesNotContain("graph", _test.SignIns[^1].ProviderTokens.Keys);
     }
 
     [Fact]

@@ -334,6 +334,20 @@ public sealed partial class OidcLogoutTests : IDisposable
         Assert.True(await RevokedAsync());
     }
 
+    [Theory]
+    [InlineData(300)]
+    [InlineData(0)]
+    public void A_logout_noted_before_the_session_exists_is_found_by_the_sid_the_sign_in_stores(int length)
+    {
+        var sid = length == 0 ? "sha256:not-really-a-hash" : new string('u', length);
+        var logouts = new OidcRecentLogouts(TimeProvider.System);
+
+        logouts.Note("keycloak", sid, signed: true);
+
+        Assert.True(logouts.Has("keycloak", OidcSessionInfo.StoredSid(sid)));
+        Assert.False(logouts.Has("keycloak", OidcSessionInfo.StoredSid(sid + "x")));
+    }
+
     // Alice signs in with the fake provider, which names its session sid-1.
     private async Task<HttpClient> SignedInAsync(Action<OidcProviderSettings>? provider = null)
     {

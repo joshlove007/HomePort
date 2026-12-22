@@ -211,6 +211,26 @@ public sealed class PasswordRecoveryTests : IClassFixture<SelfServiceFixture>
     }
 
     [Fact]
+    public async Task Another_sites_images_pointing_at_bad_links_dont_use_up_the_visitors_limit()
+    {
+        await UseDefaultsAsync();
+        using var client = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+        for (var i = 0; i <= PasswordRecovery.BadLinksPerAddress; i++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"{PasswordRecovery.ResetPath}?token=img-{i}", UriKind.Relative));
+            request.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+            request.Headers.Add("Sec-Fetch-Dest", "image");
+            request.Headers.Add("Sec-Fetch-Site", "cross-site");
+            using var response = await client.SendAsync(request, Cancel);
+        }
+
+        Assert.Contains("This link doesn't work", await SelfServiceFixture.GetPageAsync(client, ip, $"{PasswordRecovery.ResetPath}?token=opened"), StringComparison.Ordinal);
+        Assert.DoesNotContain(await _fixture.AuditAsync(PasswordRecovery.ResetAction + ".rejected"), a => a.Detail!.EndsWith($"ip={ip}", StringComparison.Ordinal) && a.Detail.Contains("img", StringComparison.Ordinal));
+        Assert.Single(await _fixture.AuditAsync(PasswordRecovery.ResetAction + ".rejected"), a => a.Detail!.EndsWith($"ip={ip}", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Changing_the_email_away_and_back_does_not_revive_a_link()
     {
         await UseDefaultsAsync();
