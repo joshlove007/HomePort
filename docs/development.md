@@ -68,6 +68,12 @@ edited in the UI and stored in the database.
 | `CookieDomain` | empty (host-only) | Set `.example.com` to share the Organizr-compatible `organizr_token_<uuid>` cookie the nginx gate reads, and the single sign-on cookies (`jellyfin_credentials`, `mpt`, `connect.sid`), with sibling subdomains. HomePort's own session cookie is always host-only, whatever this says (see [Sign-in hooks](#sign-in-hooks)). Never derived automatically; the sign-in settings page suggests a value. |
 | `FrameAncestors__0..n` | empty (HomePort only) | Origins allowed to frame HomePort. |
 | `ImageCacheMaxMegabytes` | `500` | Total size of the homepage artwork cache in `<DataPath>/cache/images`; least recently used images go first. |
+| `AdditionalHosts__0..n` | empty | Other host names HomePort answers to besides `PublicUrl`'s (and loopback), such as a test name. See [gate.md](gate.md#unknown-hosts). |
+| `UnknownHosts` | `NotFound` | What any other name that isn't a gated app gets (only with `PublicUrl` set): `NotFound` (plain 404), `Redirect` (to `PublicUrl`) or `Allow` (HomePort on any name). |
+| `GateAccessLog` | `false` | One JSON line per request through the built-in gate on standard output ([gate.md](gate.md#access-log)). |
+
+Kestrel takes request lines up to 32 KB and 64 KB of request headers in all (DSM's nginx limits), so a browser with
+many parent-domain cookies isn't refused before the gate sees it.
 
 **Behind a reverse proxy**, tell HomePort the proxy's network, or it ignores the proxy's `X-Forwarded-*` headers (client
 IPs, https and the public host name) and logs one warning naming the address it didn't trust. Only loopback is trusted

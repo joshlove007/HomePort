@@ -69,6 +69,14 @@
                                 "Only on the local network" page (403), even when signed in.
                             </MudText>
                         }
+                        @if (Form.Mode == GateMode.Open)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2 hp-gate-warn">
+                                No sign-in: anyone who reaches this address opens the app, from anywhere. HomePort only routes and never tells the app
+                                who someone is. Only for apps with a sign-in of their own (Jellyfin, Immich, Plex); path rules can still put paths
+                                behind HomePort's sign-in.
+                            </MudAlert>
+                        }
                         @if (Form.Mode == GateMode.Paths)
                         {
                             <MudTextField T="string" Immediate="true" Label="Paths that need sign-in" @bind-Value="Form.PathPrefixes" HelperText="For example /admin, /settings. Every other path is open." />
@@ -203,6 +211,15 @@
                             does, other apps' sessions (Seerr's connect.sid) included; naming the cookies keeps those out. Safest is no shared
                             cookie domain, with a host-only cookie for each app (see docs/gate.md).
                         </MudText>
+                        <MudNumericField T="int" Immediate="true" Label="Idle timeout (seconds)" @bind-Value="Form.ActivityTimeoutSeconds" Class="mt-2"
+                                         Min="GateRules.MinActivityTimeoutSeconds" Max="GateRules.MaxActivityTimeoutSeconds"
+                                         HelperText="How long the app may send nothing before the gate gives up: 100 by default; more for long polling, quiet WebSockets or slow exports (up to 86400)." />
+                        <MudNumericField T="int?" Immediate="true" Label="Connect timeout (seconds)" @bind-Value="Form.ConnectTimeoutSeconds" Clearable="true"
+                                         Min="GateRules.MinConnectTimeoutSeconds" Max="GateRules.MaxConnectTimeoutSeconds"
+                                         HelperText="How long connecting to the app may take, 1 to 300. Empty: 5 seconds." />
+                        <MudNumericField T="int?" Immediate="true" Label="Upload limit (MB)" @bind-Value="Form.MaxRequestBodyMegabytes" Clearable="true"
+                                         Min="1" Max="GateRules.MaxRequestBodyMegabytes"
+                                         HelperText="The largest upload the gate passes on; bigger ones get a 413. Empty: no limit (Immich, Nextcloud and other upload apps)." />
                         <MudSwitch T="bool" @bind-Value="Form.Enabled" Color="Color.Primary" Label="Enabled" />
                         <MudSwitch T="bool" @bind-Value="Form.Maintenance" Color="Color.Warning" Label="Maintenance (show a maintenance page)" />
                         @if (Form.Maintenance)
@@ -223,7 +240,7 @@
 </MudFocusTrap>
 
 @code {
-    private static readonly GateMode[] Modes = [GateMode.Gate, GateMode.Lan, GateMode.LanOnly, GateMode.Paths];
+    private static readonly GateMode[] Modes = [GateMode.Gate, GateMode.Lan, GateMode.LanOnly, GateMode.Paths, GateMode.Open];
 
     /// <summary>The app as edited; the page saves it.</summary>
     [Parameter, EditorRequired]
@@ -390,7 +407,17 @@
                 notes.Add("Named cookies only");
             }
 
-            return notes.Count == 0 ? "Host name, cookies, maintenance" : string.Join(" · ", notes);
+            if (Form.ActivityTimeoutSeconds != GateRules.DefaultActivityTimeoutSeconds || Form.ConnectTimeoutSeconds is not null)
+            {
+                notes.Add("Own timeouts");
+            }
+
+            if (Form.MaxRequestBodyMegabytes is { } limit)
+            {
+                notes.Add($"Uploads up to {limit} MB");
+            }
+
+            return notes.Count == 0 ? "Host name, cookies, timeouts, maintenance" : string.Join(" · ", notes);
         }
     }
 

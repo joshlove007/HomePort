@@ -96,6 +96,7 @@ internal static class AdminApiEndpoints
         api.MapSetupEndpoint();
         api.MapOverviewEndpoints();
         api.MapTokensEndpoints();
+        Gate.Proxy.GateApiEndpoints.MapGateAdminApi(api);
 
         // Anything else under the group is a problem-details 404, never a page.
         api.MapFallback(() => AdminProblem.Result(StatusCodes.Status404NotFound, "not-found",
