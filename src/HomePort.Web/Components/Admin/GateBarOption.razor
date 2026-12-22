@@ -1,10 +1,10 @@
-@* Admin > Gate > app: the experimental HomePort bar (Gate/Proxy/BarInjection.cs, docs/gate.md "HomePort bar"): off, the
-   pill or the top bar, and for the top bar whether it pushes the page down. *@
+@* Admin > Gate > app: the HomePort bar (Gate/Proxy/BarInjection.cs, docs/gate.md "HomePort bar"): off, the pill or the
+   top bar, and for the top bar whether it makes room for itself. Apps made for tabs are set up in the tab editor too. *@
 @using HomePort.Web.Gate.Proxy
 @inject HomePort.Web.Hosting.HomePortOptions Options
 
 <div class="my-2">
-    <MudText Typo="Typo.subtitle2" id="gate-bar-label">HomePort bar (experimental)</MudText>
+    <MudText Typo="Typo.subtitle2" id="gate-bar-label">HomePort bar</MudText>
     <MudRadioGroup T="GateBarChoice" Value="Form.Bar" ValueChanged="SetBarAsync" aria-labelledby="gate-bar-label">
         <MudRadio T="GateBarChoice" Value="GateBarChoice.Off" Color="Color.Primary">Off (default)</MudRadio>
         <MudRadio T="GateBarChoice" Value="GateBarChoice.Pill" Color="Color.Primary">Pill: a small button in a bottom corner</MudRadio>
@@ -16,10 +16,10 @@
     </MudText>
     @if (Form.Bar == GateBarChoice.TopBar)
     {
-        <MudSwitch T="bool" @bind-Value="Form.BarPushDown" Color="Color.Primary" Label="Push the page down" Class="mt-2" />
+        <MudSwitch T="bool" @bind-Value="Form.BarPushDown" Color="Color.Primary" Label="Make room for it" Class="mt-2" />
         <MudText Typo="Typo.body2" Class="mud-text-secondary ms-1">
             @(Form.BarPushDown
-                ? "Moves the page down by the bar's height. Parts the app pins to the top of the window (Jellyfin's own header, for one) stay where they are, under the bar: there, turn this off and let people fold the bar into the pill, or use the pill."
+                ? "Moves the app's page down by the bar's height, with what the app pins to the top of the window (Jellyfin's own header, for one), and fits pages sized to the window into what's left."
                 : "The bar lies over the top of the page and covers what's there; people can fold it into the pill.")
         </MudText>
     }

@@ -51,7 +51,7 @@ public sealed class TabEditorTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
-    public async Task The_experimental_this_window_mode_shows_as_its_own_value()
+    public async Task The_this_window_mode_shows_as_its_own_value()
     {
         await _factory.UpdateAsync(async db =>
         {
@@ -62,8 +62,8 @@ public sealed class TabEditorTests : IClassFixture<HomePortFactory>
 
         var tabs = await client.GetStringAsync(new Uri("/admin/tabs", UriKind.Relative), Ct);
 
-        Assert.Matches("(?s)class=\"hp-tab-opens-lab\".*?This window.*?\\(experimental\\)", tabs);
-        Assert.Contains("This window (experimental)", tabs, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"hp-list-col\">This window</span>", tabs, StringComparison.Ordinal);
+        Assert.DoesNotContain("experimental", tabs, StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]

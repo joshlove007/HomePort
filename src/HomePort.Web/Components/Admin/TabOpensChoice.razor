@@ -1,14 +1,28 @@
 @using HomePort.Web.Gate
 @using HomePort.Web.Gate.Proxy
 
-@* The tab editor's "Opens" choice. Besides the tab types it offers the experimental "this window, with a HomePort
-   bar" (a new-window tab with Tab.SameWindow); TabAppAddress, under it, says where such a tab opens. *@
-<MudSelect T="string" Value="Current" ValueChanged="SetAsync" Label="Opens" Variant="Variant.Outlined" Margin="Margin.Dense">
-    <MudSelectItem Value="@InsideHomePort">@TabsPage.TypeName(TabType.Iframe)</MudSelectItem>
-    <MudSelectItem Value="@NewWindow">@TabsPage.TypeName(TabType.NewWindow)</MudSelectItem>
-    <MudSelectItem Value="@ThisWindow">This window, with a HomePort bar (experimental)</MudSelectItem>
-    <MudSelectItem Value="@HomePortPage">@TabsPage.TypeName(TabType.Internal)</MudSelectItem>
-</MudSelect>
+@* The tab editor's first question, "How should people open it?", as cards (native radio buttons, so the arrow keys
+   work): inside HomePort (an iframe tab), full page with the HomePort bar (a new-window tab with Tab.SameWindow), in a new
+   window, and quietly, a HomePort page. MoreChoices is a slot for answers other features add (Docked, from the dock
+   host), drawn as more cards in the same group: give them the hp-open-card class and the name "tab-opens". *@
+<fieldset class="hp-open-choice">
+    <legend class="hp-dialog-section-title">How should people open it?</legend>
+    <div class="hp-open-cards">
+        @foreach (var (value, title, hint) in Cards)
+        {
+            <label class="@($"hp-open-card{(Current == value ? " hp-open-card-on" : null)}")">
+                <input type="radio" name="tab-opens" value="@value" checked="@(Current == value)" @onchange="() => SetAsync(value)" />
+                <span class="hp-open-card-title">@title</span>
+                <span class="hp-open-card-hint">@hint</span>
+            </label>
+        }
+        @MoreChoices
+    </div>
+    <label class="hp-open-quiet">
+        <input type="radio" name="tab-opens" value="@HomePortPage" checked="@(Current == HomePortPage)" @onchange="() => SetAsync(HomePortPage)" />
+        Or a HomePort page (the homepage, bookmarks)
+    </label>
+</fieldset>
 
 @code {
     private const string InsideHomePort = "iframe";
@@ -16,12 +30,23 @@
     private const string ThisWindow = "this-window";
     private const string HomePortPage = "internal";
 
+    private static readonly (string Value, string Title, string Hint)[] Cards =
+    [
+        (InsideHomePort, "Inside HomePort", "In a HomePort tab, next to the other apps. For apps that let HomePort show them."),
+        (ThisWindow, "Full page with the HomePort bar", "The app fills the window, with HomePort's pill or top bar to switch apps and get back."),
+        (NewWindow, "In a new window", "A browser tab of its own. It can still get an address of its own and the HomePort bar."),
+    ];
+
     [Parameter, EditorRequired]
     public Tab Tab { get; set; } = default!;
 
     /// <summary>Called after the choice changed, so the editor can update what depends on the type.</summary>
     [Parameter]
     public EventCallback Changed { get; set; }
+
+    /// <summary>More answers from other features (the dock host's "Docked"), shown as cards after these.</summary>
+    [Parameter]
+    public RenderFragment? MoreChoices { get; set; }
 
     private string Current => Tab.Type switch
     {
@@ -67,8 +92,8 @@
 
         return gate.Routes.FirstOrDefault(route => route.PathPrefix is null && route.Host == host && route.InjectBar) is { } route
             ? (Severity.Success, route.BarStyle == GateBarStyle.TopBar
-                ? $"{host} shows the HomePort bar across the top, with the app launcher, so people can get back here. Admin > Gate changes its style."
-                : $"{host} shows the HomePort bar as a pill in a bottom corner, with the app launcher, so people can get back here. Admin > Gate changes its style.")
+                ? $"{host} shows the HomePort bar across the top, with the app launcher, so people can get back here. It was added by hand on Admin > Gate, which sets its style."
+                : $"{host} shows the HomePort bar as a pill in a bottom corner, with the app launcher, so people can get back here. It was added by hand on Admin > Gate, which sets its style.")
             : (Severity.Warning, $"{host} doesn't have the HomePort bar on, so people get no way back here. Turn it on for this app on Admin > Gate (pill or top bar).");
     }
 }

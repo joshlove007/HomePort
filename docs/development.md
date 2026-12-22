@@ -529,8 +529,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   makes it keyboard reachable), one line of `.hp-list-sub` cut with an ellipsis (full text in `title`), at most one
   visible action (a switch), everything else in a kebab `MudMenu` with Delete last as `.hp-menu-danger` (grey until
   pointed at, always confirmed). Below 600px rows drop the columns and show `.hp-list-sub-mobile` instead. The Tabs
-  list's Opens column shows the experimental "this window, with a HomePort bar" mode as "This window" with a flask
-  and a tooltip, and its search matches how a tab opens ("this window", "experimental"). A list or table with nothing
+  list's Opens column shows the "this window, with the HomePort bar" mode as "This window", and its search matches how
+  a tab opens ("this window"). A list or table with nothing
   in it shows the `EmptyState` alone, not column headings over nothing (the gate's apps).
 - The tab editor (`Components/Admin/TabDialog.razor`) has Basics, Who sees it and Advanced; fields only say what's
   missing once typed in and left, or on Add/Save. New tabs from the admin page start enabled
@@ -809,33 +809,46 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Scrollbars.** The sidebar, launcher and quick switcher share thin overlay-style scrollbars (`app.css`): 8px with a
   kept gutter (`scrollbar-gutter: stable`, no shift when scrolling starts), a rounded thumb in the text colour at low
   opacity, no track or arrows; `scrollbar-width`/`scrollbar-color` for Firefox only.
-- **Same-window tabs (experimental).** `Tab.SameWindow` only counts for new-window tabs (`MenuTab.SameWindow`):
+- **Same-window tabs.** `Tab.SameWindow` only counts for new-window tabs (`MenuTab.SameWindow`):
   `TabLink` renders a plain link (no `target`, `rel="noopener noreferrer"`, no new-window arrow) and the quick switcher
-  opens it in place. The tab editor's "Opens" choice is `Components/Admin/TabDisplaySelect.razor`, which also says
+  opens it in place. The tab editor's first question, "How should people open it?", is `Components/Admin/TabOpensChoice.razor` (cards
+  with native radio buttons; its `MoreChoices` slot is where other features add answers such as Docked), which also says
   whether the address's host is a gated app with the HomePort bar on, and in which style (`GateConfig.Routes`,
   `GateRoute.InjectBar`, `GateRoute.BarStyle`).
   Organizr-compatible rows (`CompatRows.Tab`) never show `SameWindow`.
-- **HomePort bar (experimental, docs/gate.md).** `Gate/Proxy/BarInjection.cs` holds the gate's request and
+- **HomePort bar (docs/gate.md).** `Gate/Proxy/BarInjection.cs` holds the gate's request and
   response transforms (registered last in `GateTransforms.Apply`, because writing the body sends the headers; any
   transform that changes headers must run before it), `ScriptAllowed` (can the page run the script) and
   `ConnectAllowed` (can it fetch the app list; if not, the tag gets `data-homeport-launcher="off"`). The style is
   `GatedApp.InjectBar` (on/off, kept from the first version) plus `GatedApp.BarStyle` (`Pill` 0, `TopBar` 1) and
-  `GatedApp.BarOverlapsPage` (false: the top bar pushes the page down); the editor shows them as one choice,
-  `GateAppForm.Bar` (`Components/Admin/GateBarOption.razor`). `Gate/Proxy/BarScript.cs` serves `/.homeport/bar.js` from
+  `GatedApp.BarOverlapsPage` (false: the top bar makes room for itself); the gate editor shows them as one choice,
+  `GateAppForm.Bar` (`Components/Admin/GateBarOption.razor`), the tab editor as `AppAddressRequest.Bar` and
+  `BarMakesRoom` (`Components/Admin/TabAppAddress.razor`). `Gate/Proxy/BarScript.cs` serves `/.homeport/bar.js` from
   `UseGate`; the script itself is `Gate/Proxy/bar.js`, embedded as the `GateBar.js` resource, with
-  `__HOMEPORT_BAR_CONFIG__` replaced by JSON (`portal`, `app`, `name`, `style`, `pushDown`, `apps`, `account`), and the
-  tag's `?v=` (`BarScript.Version`) changes with all of it. The launcher's tiles come from `Gate/Proxy/BarApps.cs`
-  (`GET /api/bar/apps?host=`), built from `PortalMenu.LauncherGroups` so the rules are the portal's, with CORS only for
-  the exact origins of bar-enabled gated apps. Its addresses come from the stored tab (`BarApps.StoredAddress`), never
-  from `MenuTab.Url`, which has the caller's URL variables filled in; a tab with variables links to `/tab/<name>`. Keep bar.js to DOM calls and CSSOM (no `innerHTML`, no inline `style`
-  attributes) so strict CSP and Trusted Types pages run it, and to that one `fetch` with `credentials: 'include'` and
-  no headers of its own (a simple request, no preflight); it never touches `document.cookie`. Tests check that.
-- **App addresses (docs/gate.md "HomePort bar and app addresses").** Saving a "this window" tab runs
+  `__HOMEPORT_BAR_CONFIG__` replaced by JSON (`portal`, `app`, `name`, `style`, `pushDown`, `apps`, `account`, `theme`),
+  and the tag's `?v=` (`BarScript.Version`) changes with all of it. The launcher's tiles, HomePort's theme choice, the
+  profile picture and the settings link (Co-Admins and up) come from `Gate/Proxy/BarApps.cs` (`GET /api/bar/apps?host=`,
+  on every page), built from `PortalMenu.LauncherGroups` so the rules are the portal's, with CORS only for the exact
+  origins of bar-enabled gated apps; `POST /api/bar/theme` (same origins) sets HomePort's `homeport_theme` cookie. Its
+  addresses come from the stored tab (`BarApps.StoredAddress`), never from `MenuTab.Url`, which has the caller's URL
+  variables filled in; a tab with variables links to `/tab/<name>`. A font-icon tab comes as its outline
+  (`Icons/IconGlyphPaths.cs`, read from `Icons/Fonts/glyphs/*.txt.gz`, which `Icons/Fonts/export-glyph-paths.py` makes
+  from the bundled fonts; run it after `update-icon-fonts.py`), so the bar never loads a font. Keep bar.js to DOM calls
+  and CSSOM (no `innerHTML`, no inline `style` attributes on its own markup) so strict CSP and Trusted Types pages run
+  it, and to its two `fetch`es with `credentials: 'include'` and no headers of their own (simple requests, no
+  preflight); it never touches `document.cookie`, and only the theme goes into the app's `localStorage`. Tests check
+  that. With the top bar making room, bar.js sets `!important` inline styles on the page's own elements (a margin and
+  height on `<html>`, `top` on fixed and sticky elements held from the top, the height of shells as high as the window)
+  and gives each its old value back when the bar folds.
+- **App addresses (docs/gate.md "HomePort bar and app addresses").** Saving a tab that opens in a window of its own
+  ("this window" always, a new window when `AppAddressRequest.OwnAddress`) runs
   `Gate/Proxy/AppAddresses.SyncAsync` inside the Tabs page's transaction (`TabsPage.SaveTabAsync`): it makes, updates or
   removes the tab's own gated app (`GatedApp.TabId` marks it; nothing else is ever touched), and `PlanAsync` is the same
   decision without saving, for the editor (`Components/Admin/TabAppAddress.razor`). The compat tab routes use
   `SyncFromApiAsync` and `RemoveForDeletedTabAsync`, so the same Admin rule holds there. Subdomain or path comes from the
-  last `WildcardProbe` result (`gate.wildcard`, probe answered by `WildcardProbes` at `/.homeport/probe/{nonce}`);
+  last `WildcardProbe` result (`gate.wildcard`, probe answered by `WildcardProbes` at `/.homeport/probe/{nonce}`, also
+  on gated hosts, by `UseGate`); a subdomain the app doesn't have yet is asked for itself first
+  (`WildcardProbe.TestHostAsync`), since a name with a reverse proxy rule of its own never reaches HomePort;
   slugs and HomePort's reserved first segments (a fixed list, every endpoint's first literal segment, wwwroot's top
   level) are `AppSlugs`. Path-mode apps (`GatedApp.PathPrefix`, host = HomePort's) are matched by `GateConfig.MatchPath`
   in `UseGate` on any host that isn't a gated app's, only once `SameOriginConfirmed` and only off reserved paths
@@ -1023,6 +1036,9 @@ publish):
 | `themify` | Themify Icons | SIL OFL 1.1 (code MIT) | `home`, `ti-home` |
 | `weathericon` | Weather Icons 2 | SIL OFL 1.1 (code MIT) | `day-sunny`, `wi wi-day-sunny` |
 
+- The HomePort bar can't load fonts on an app's page, so it gets a glyph's outline instead: `Icons/IconGlyphPaths.cs`
+  reads `Icons/Fonts/glyphs/<font>.txt.gz` (codepoint and SVG path, fitted to a 48-unit box), made from the font files
+  by `export-glyph-paths.py` (needs `fonttools` and `brotli`); run it after `update-icon-fonts.py`.
 - `Icons/IconFonts.cs` resolves a reference to a glyph: case doesn't matter, class-style names and modifiers
   (`fa-fw`, `mdi-24px`) are fine, and Font Awesome 4/5 names and renamed Material Design icons find today's icon (`cog`
   is `gear`, `home` is `house`, `envelope-o` the regular envelope). A name a set doesn't have shows the generic icon.

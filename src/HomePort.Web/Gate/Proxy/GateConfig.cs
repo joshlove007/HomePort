@@ -39,7 +39,7 @@ internal sealed record GateRoute(
 {
     public string RouteId => string.Create(CultureInfo.InvariantCulture, $"{GateConfig.RoutePrefix}{Id}-r{Revision}");
 
-    /// <summary>Experimental HomePort bar on the app's pages (<see cref="BarInjection"/>).</summary>
+    /// <summary>The HomePort bar on the app's pages (<see cref="BarInjection"/>).</summary>
     public bool InjectBar { get; init; }
 
     /// <summary>How the bar looks while <see cref="InjectBar"/> is on.</summary>
