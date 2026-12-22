@@ -165,7 +165,10 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
         modelBuilder.Entity<GatedApp>(app =>
         {
-            app.HasIndex(a => a.Host).IsUnique();
+            // A host is one app; path-mode apps all sit on HomePort's host, one per prefix.
+            app.HasIndex(a => a.Host).IsUnique().HasFilter("\"PathPrefix\" IS NULL");
+            app.HasIndex(a => a.PathPrefix).IsUnique().HasFilter("\"PathPrefix\" IS NOT NULL");
+            app.HasIndex(a => a.TabId);
             OwnedBy(app);
             app.Property(a => a.Mode).HasConversion<string>().HasMaxLength(10);
             app.ComplexCollection(a => a.PathRules, rules =>

@@ -1,23 +1,51 @@
-@* Admin > Gate > app: the experimental HomePort button (Gate/Proxy/BarInjection.cs, docs/gate.md). *@
+@* Admin > Gate > app: the experimental HomePort bar (Gate/Proxy/BarInjection.cs, docs/gate.md "HomePort bar"): off, the
+   pill or the top bar, and for the top bar whether it pushes the page down. *@
+@using HomePort.Web.Gate.Proxy
 @inject HomePort.Web.Hosting.HomePortOptions Options
 
 <div class="my-2">
-    <MudSwitch T="bool" Value="Value" ValueChanged="ValueChanged" Label="Show the HomePort button (experimental)" />
+    <MudText Typo="Typo.subtitle2" id="gate-bar-label">HomePort bar (experimental)</MudText>
+    <MudRadioGroup T="GateBarChoice" Value="Form.Bar" ValueChanged="SetBarAsync" aria-labelledby="gate-bar-label">
+        <MudRadio T="GateBarChoice" Value="GateBarChoice.Off" Color="Color.Primary">Off (default)</MudRadio>
+        <MudRadio T="GateBarChoice" Value="GateBarChoice.Pill" Color="Color.Primary">Pill: a small button in a bottom corner</MudRadio>
+        <MudRadio T="GateBarChoice" Value="GateBarChoice.TopBar" Color="Color.Primary">Top bar: HomePort's header across the top</MudRadio>
+    </MudRadioGroup>
     <MudText Typo="Typo.body2" Class="mud-text-secondary ms-1">
-        Adds a small "HomePort" button to every page of this app when it's opened in a window of its own.
+        Shown on the app's pages when they're opened in a window of their own, with HomePort's app launcher. People can
+        move the pill, shrink it, or fold the top bar into the pill.
     </MudText>
-    <MudAlert Severity="@(Value ? Severity.Warning : Severity.Normal)" Dense="true" Class="mt-2">
-        The button runs inside the app's pages. A misbehaving app can hide it or change where it points, so it's only a
-        shortcut: HomePort's sign-in page is always at @Portal. Turn it off if the app misbehaves.
-    </MudAlert>
+    @if (Form.Bar == GateBarChoice.TopBar)
+    {
+        <MudSwitch T="bool" @bind-Value="Form.BarPushDown" Color="Color.Primary" Label="Push the page down" Class="mt-2" />
+        <MudText Typo="Typo.body2" Class="mud-text-secondary ms-1">
+            @(Form.BarPushDown
+                ? "Moves the page down by the bar's height. Parts the app pins to the top of the window (Jellyfin's own header, for one) stay where they are, under the bar: there, turn this off and let people fold the bar into the pill, or use the pill."
+                : "The bar lies over the top of the page and covers what's there; people can fold it into the pill.")
+        </MudText>
+    }
+    @if (Form.Bar != GateBarChoice.Off)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
+            The bar runs inside the app's pages, and its launcher asks HomePort for the signed-in person's tabs, so the app's
+            own scripts can read that list. Only turn it on for apps you trust. A misbehaving app can also hide the bar or
+            change where it points: HomePort's sign-in page is always at @Portal.
+        </MudAlert>
+    }
 </div>
 
 @code {
-    [Parameter]
-    public bool Value { get; set; }
+    [Parameter, EditorRequired]
+    public GateAppForm Form { get; set; } = default!;
 
+    /// <summary>Called after the choice changed, so the editor can update its section summary.</summary>
     [Parameter]
-    public EventCallback<bool> ValueChanged { get; set; }
+    public EventCallback Changed { get; set; }
+
+    private async Task SetBarAsync(GateBarChoice choice)
+    {
+        Form.Bar = choice;
+        await Changed.InvokeAsync();
+    }
 
     private string Portal => string.IsNullOrWhiteSpace(Options.PublicUrl) ? "HomePort's public address" : Options.PublicUrl.TrimEnd('/');
 }
