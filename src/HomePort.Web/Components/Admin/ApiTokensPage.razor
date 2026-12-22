@@ -114,7 +114,7 @@
                         {
                             @ScopeBox(scope)
                         }
-                        <details class="hp-more-scopes" open="@MoreScopesTicked">
+                        <details class="hp-more-scopes">
                             <summary>More permissions</summary>
                             @foreach (var scope in AdminApiScopes.Where(s => !MainAgentScopes.Contains(s.Name)))
                             {
@@ -217,9 +217,6 @@
                                        !(_agent && _kind == ApiToken.KindService && scope.Name == AgentScopes.AdminHigh));
 
     private static readonly string[] MainAgentScopes = [AgentScopes.Read, AgentScopes.ConfigPlan, AgentScopes.ConfigApply];
-
-    // "More permissions" stays open while one of them is ticked, so nothing ticked is ever out of sight.
-    private bool MoreScopesTicked => _form.Scopes.Any(scope => !MainAgentScopes.Contains(scope));
 
     /// <summary>One scope's checkbox: what it lets the token do in plain words, its name small, and what it covers.</summary>
     private RenderFragment ScopeBox((string Name, string Description) scope) => __builder =>
