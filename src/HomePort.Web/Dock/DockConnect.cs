@@ -105,6 +105,11 @@ internal static class DockConnect
             return (null, refusal);
         }
 
+        if (await DockApps.ConflictAsync(db, services.GetRequiredService<SettingsStore>(), manifest, draft.Id, cancellationToken) is { } conflict)
+        {
+            return (null, conflict);
+        }
+
         if ((await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).IdnHost, cancellationToken)).Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
         {
             return (null, "Tick the box accepting that the app receives HomePort's sign-in first.");
@@ -265,6 +270,12 @@ internal static class DockConnect
                     return false;
                 }
 
+                if (new DockUpdate(old, fresh).DifferentApp)
+                {
+                    error = new AdminError(StatusCodes.Status409Conflict, "This address now serves another app (its id changed). Undock the tab first, then dock it again.");
+                    return false;
+                }
+
                 if (new DockUpdate(old, fresh).NeedsApproval)
                 {
                     error = new AdminError(StatusCodes.Status409Conflict, "The new manifest asks for more, so it needs pairing again.");
@@ -325,6 +336,12 @@ internal static class DockConnect
         var tabId = 0;
         var error = await AdminWrite.RunAsync(db, async () =>
         {
+            // Checked again inside the write, so two pairings finishing together can't both dock one origin.
+            if (await DockApps.ConflictAsync(db, settings, manifest, draft.Id, cancellationToken) is { } conflict)
+            {
+                return new AdminError(StatusCodes.Status409Conflict, conflict);
+            }
+
             draft.Name = draft.Name.Trim();
             draft.Type = TabType.Iframe;
             draft.SameWindow = false;
@@ -374,6 +391,13 @@ internal static class DockConnect
             };
             await DockApps.UpdateAsync(db, settings, apps =>
             {
+                // Another tab's dormant entry for this origin (its tab opens elsewhere now) goes, so turning that tab
+                // back into an iframe on the app can't bring a second docking back.
+                foreach (var other in apps.Apps.Where(entry => entry.Key != tab.Id && entry.Value.Origin == manifest.Origin).Select(entry => entry.Key).ToList())
+                {
+                    apps.Apps.Remove(other);
+                }
+
                 apps.Apps[tab.Id] = dock;
                 return Task.FromResult(true);
             }, cancellationToken);

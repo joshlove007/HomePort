@@ -18,12 +18,16 @@ internal sealed class DockUpdate(DockManifest old, DockManifest fresh)
 
     public bool NeedsApproval => NewCapabilities.Count > 0 || NewPermissions.Count > 0 || NewSandbox.Count > 0;
 
+    /// <summary>Another app id: not an update of this app at all (protocol 1.1 §11.4), so it's never taken.</summary>
+    public bool DifferentApp => old.Id != fresh.Id;
+
     /// <summary>Every difference, one plain sentence each; empty when the manifest is the same.</summary>
     public IReadOnlyList<string> Changes
     {
         get
         {
             var changes = new List<string>();
+            Compare(changes, "App id", old.Id, fresh.Id);
             Compare(changes, "Name", old.Name, fresh.Name);
             Compare(changes, "Version", old.Version, fresh.Version);
             Compare(changes, "Description", old.Description, fresh.Description);
@@ -39,6 +43,10 @@ internal sealed class DockUpdate(DockManifest old, DockManifest fresh)
                 changes.Add("Sections reordered.");
             }
             Compare(changes, "Search limits", Describe(old.Search), Describe(fresh.Search));
+            Lists(changes, "Surfaces", old.Surfaces.Select(Describe), fresh.Surfaces.Select(Describe));
+            Compare(changes, "Account status", old.StatusPath, fresh.StatusPath);
+            Compare(changes, "Automation (MCP)", old.Agent?.Mcp, fresh.Agent?.Mcp);
+            Compare(changes, "Automation (OpenAPI)", old.Agent?.OpenApi, fresh.Agent?.OpenApi);
             if (old.SameSiteRequired != fresh.SameSiteRequired)
             {
                 changes.Add(fresh.SameSiteRequired ? "It now needs to be on the same site as HomePort." : "It no longer needs to be on the same site as HomePort.");
@@ -80,6 +88,8 @@ internal sealed class DockUpdate(DockManifest old, DockManifest fresh)
 
     private static string Describe(DockSection section) =>
         $"{section.Label} ({section.Id}) at {section.Path}{(section.Requires is { } requires ? $", for {requires}" : null)}";
+
+    private static string Describe(DockSurface surface) => $"{surface.Name} at {surface.Path}, at least {DockRules.Number(surface.MinHeight)} px high";
 
     private static string Describe(DockSearch search) =>
         $"{DockRules.Number(search.MaxResults)} results, {DockRules.Number(search.TimeoutMs)} ms, from {DockRules.Number(search.MinQueryLength)} characters";

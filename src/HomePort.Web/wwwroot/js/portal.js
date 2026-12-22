@@ -273,14 +273,15 @@
     hints.delete(pane);
     delete pane.dataset.hint;
   };
+  // Never after a docked app's hello: that proves it's working (protocol §7.6).
   const offerHint = pane => {
     const navigation = navigations.get(pane);
-    if (!navigation || navigation.touched || hints.has(pane) || pane.dataset.hint) {
+    if (!navigation || navigation.touched || navigation.hello || hints.has(pane) || pane.dataset.hint) {
       return;
     }
     hints.set(pane, setTimeout(() => {
       hints.delete(pane);
-      if (navigations.get(pane) === navigation && !navigation.touched && pane.dataset.state === 'loaded') {
+      if (navigations.get(pane) === navigation && !navigation.touched && !navigation.hello && pane.dataset.state === 'loaded') {
         pane.dataset.hint = 'unknown';
       }
     }, Math.max(0, navigation.started + loadTimeout - Date.now())));

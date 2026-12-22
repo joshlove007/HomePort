@@ -9,7 +9,7 @@
    words, then pairing with it. For a docked tab: what it was granted, Check again, Check for updates and Undock.
    The tab editor uses it with Detect: it looks on its own and shows the app's part once the answer is "Docked". *@
 <div class="hp-dock mt-2" data-hp-dock>
-    @if (_dock is { } dock)
+    @if (_dock is { } dock && !_reapproving)
     {
         <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Dense="true" Icon="@Icons.Material.Filled.Link">
             <div><strong>Docked with @(_snapshot?.Name ?? dock.Origin)</strong> at <span class="hp-dock-origin">@dock.Origin</span>@(dock.Manual ? " (paired by hand)" : null).</div>
@@ -28,6 +28,7 @@
             <div class="hp-dock-actions mt-1">
                 <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" Disabled="_busy" OnClick="CheckAgainAsync">Check again</MudButton>
                 <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" Disabled="_busy" OnClick="CheckUpdatesAsync">Check for updates</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" Disabled="_busy" OnClick="() => ReapproveAsync(null)">Change what it may do</MudButton>
                 <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" Disabled="_busy" OnClick="UndockAsync">Undock</MudButton>
             </div>
         }
@@ -47,9 +48,14 @@
                             <li>@change</li>
                         }
                     </ul>
-                    @if (update.NeedsApproval)
+                    @if (update.DifferentApp)
                     {
-                        <div>It asks for more than before, so it needs approving again: undock it, then dock it again.</div>
+                        <div>That's another app now (its id changed). To dock it, undock this tab first.</div>
+                    }
+                    else if (update.NeedsApproval)
+                    {
+                        <div>It asks for more than before, so both admins approve it again. The tab keeps what it has until then.</div>
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" Class="mt-1" Disabled="_busy" OnClick="() => ReapproveAsync(_fresh)">Approve again</MudButton>
                     }
                     else
                     {
@@ -75,7 +81,16 @@
                 {
                     <div class="mud-text-secondary">Project: @homepage</div>
                 }
+                @if (manifest.Agent is { } agent)
+                {
+                    @* Discovery only (protocol §11.2): shown, never used. *@
+                    <div class="mud-text-secondary">For automation: @string.Join(", ", new[] { agent.Mcp is { } mcp ? $"MCP at {mcp}" : null, agent.OpenApi is { } api ? $"OpenAPI at {api}" : null }.OfType<string>())</div>
+                }
             </div>
+            @if (_reapproving)
+            {
+                <p class="mt-2 mb-0">Tick what @manifest.Name may do from now on. Pairing again opens its own page for its admin, and the tab keeps what it has now until that's done.</p>
+            }
             @if (manifest.Sections.Count > 0)
             {
                 <p class="mt-2 mb-0">Its sections, shown in HomePort's menu: @string.Join(", ", manifest.Sections.Select(s => s.Label)). Each person only sees the ones @manifest.Name shows them.</p>
@@ -153,7 +168,7 @@
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="!Ready" OnClick="PairAsync">Pair with @manifest.Name</MudButton>
                 }
                 <MudButton Variant="Variant.Text" Color="Color.Primary" Disabled="!Ready" OnClick="ConnectManuallyAsync">@manifest.Name already allows HomePort</MudButton>
-                @if (!Detect)
+                @if (!Detect || _reapproving)
                 {
                     <MudButton Variant="Variant.Text" OnClick="Forget">Cancel</MudButton>
                 }
@@ -181,6 +196,10 @@
             @FrameCheckGate.LimitMessage
             <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" Disabled="_busy" OnClick="LookAgainAsync">Look for Dock support again</MudButton>
         </div>
+    }
+    @if (Detect && _conflict is { } taken && _manifest is null && _dock is null && IsAdmin)
+    {
+        <div class="hp-choice-hint mt-1" role="status">@taken</div>
     }
     @if (_message is { } message && (_dock is not null || !Detect || Show || _undocked))    {
         <MudAlert Severity="@(_failed ? Severity.Warning : Severity.Success)" Variant="Variant.Text" Dense="true" Class="mt-1" role="status">@message</MudAlert>
@@ -274,6 +293,12 @@
 
     // Undocked here: its confirmation stays in sight although the Dock part is otherwise quiet.
     private bool _undocked;
+
+    // Another tab already docks the app at this address (one app per origin), so it isn't offered here.
+    private string? _conflict;
+
+    // A docked tab's pairing screen is open again, to change what it may do (re-approval in place).
+    private bool _reapproving;
     private CancellationTokenSource? _detecting;
 
     // The address the manifest on show was found at: another address (or tab type) means another app, so it goes.
@@ -304,6 +329,7 @@
         _detecting?.Cancel();
         _busy = false;
         _limited = false;
+        _conflict = null;
         if (!Lookable)
         {
             return;
@@ -381,6 +407,7 @@
     {
         _busy = true;
         _limited = false;
+        _conflict = null;
         if (!quiet)
         {
             _message = null;
@@ -409,8 +436,27 @@
                 return;
             }
 
-            _manifest = manifest;
-            _manifestFor = address;
+            // One app per origin (protocol §10): another tab may already dock it.
+            var conflict = await DockApps.ConflictAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider.GetRequiredService<SettingsStore>(),
+                manifest, Tab.Id, CancellationToken.None);
+            if (superseded.IsCancellationRequested || Tab.Url != address)
+            {
+                return;
+            }
+
+            if (conflict is not null)
+            {
+                _manifest = null;
+                _conflict = conflict;
+                if (!quiet)
+                {
+                    Say(conflict, failed: true);
+                }
+
+                return;
+            }
+
+            await AdoptAsync(scope.ServiceProvider, manifest, address);
             // Consent is for this app only: never carried over from one looked up before.
             _sameSiteConfirmed = false;
             _acceptCookies = false;
@@ -421,12 +467,6 @@
             _permissions.UnionWith(DockGrants.Known(manifest.Permissions, DockGrants.Permissions));
             _sandbox.Clear();
             _sandbox.UnionWith(DockGrants.Known(manifest.Sandbox, DockGrants.Sandbox));
-            _sameSite = DockSites.SameSite(AppHost, HostName);
-            _cookies = await DockSites.ReachingCookiesAsync(scope.ServiceProvider, AppHost, CancellationToken.None);
-            _hostProblem = Uri.TryCreate(Options.PublicUrl, UriKind.Absolute, out var configured) &&
-                           DockRules.Origin(configured) != DockRules.Origin(new Uri(Navigation.BaseUri))
-                ? $"You're using HomePort at {DockRules.Origin(new Uri(Navigation.BaseUri))}, but its public address is {DockRules.Origin(configured)}. Open HomePort there to dock apps, so {manifest.Name} sends you back to the same place."
-                : null;
             if (string.IsNullOrWhiteSpace(Tab.Name))
             {
                 Tab.Name = manifest.Name.Length > TabRules.NameLimit ? manifest.Name[..TabRules.NameLimit] : manifest.Name;
@@ -456,6 +496,82 @@
                 _busy = false;
             }
         }
+    }
+
+    /// <summary>Shows <paramref name="manifest"/> as the app on offer for <paramref name="address"/>, with what HomePort knows about its site.</summary>
+    private async Task AdoptAsync(IServiceProvider services, DockManifest manifest, string? address)
+    {
+        _manifest = manifest;
+        _manifestFor = address;
+        _sameSite = DockSites.SameSite(AppHost, HostName);
+        _cookies = await DockSites.ReachingCookiesAsync(services, AppHost, CancellationToken.None);
+        _hostProblem = Uri.TryCreate(Options.PublicUrl, UriKind.Absolute, out var configured) &&
+                       DockRules.Origin(configured) != DockRules.Origin(new Uri(Navigation.BaseUri))
+            ? $"You're using HomePort at {DockRules.Origin(new Uri(Navigation.BaseUri))}, but its public address is {DockRules.Origin(configured)}. Open HomePort there to dock apps, so {manifest.Name} sends you back to the same place."
+            : null;
+    }
+
+    /// <summary>
+    /// Re-approval in place (protocol §10.9): the pairing screen again for a docked tab, from the app's current manifest
+    /// (<paramref name="fresh"/>, or fetched now), starting from what the tab has. Something new the app asks for starts
+    /// ticked as it would at a first docking; the tab keeps its grants until the new pairing finishes.
+    /// </summary>
+    private async Task ReapproveAsync(DockManifest? fresh)
+    {
+        _busy = true;
+        _message = null;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var manifest = fresh;
+            if (manifest is null)
+            {
+                var found = await DockConnect.FindAsync(scope.ServiceProvider, await CallerAsync(), _dock!.ManifestBase ?? _dock.Origin + "/", Host, CancellationToken.None);
+                if (found.Value is null)
+                {
+                    Say(found.Error!, failed: true);
+                    return;
+                }
+
+                manifest = found.Value;
+            }
+
+            if (_dock is not { } dock)
+            {
+                Say("This tab isn't docked any more.", failed: true);
+                return;
+            }
+
+            if (await DockApps.ConflictAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider.GetRequiredService<SettingsStore>(),
+                    manifest, Tab.Id, CancellationToken.None) is { } conflict)
+            {
+                Say(conflict, failed: true);
+                return;
+            }
+
+            await AdoptAsync(scope.ServiceProvider, manifest, Tab.Url);
+            var before = _snapshot;
+            Reset(_capabilities, DockRules.Tokens(dock.Grants), manifest.Capabilities, before?.Capabilities, DockGrants.Capabilities, token => token != "search");
+            Reset(_permissions, DockRules.Tokens(dock.Permissions), manifest.Permissions, before?.Permissions, DockGrants.Permissions, _ => true);
+            Reset(_sandbox, DockRules.Tokens(dock.Sandbox), manifest.Sandbox, before?.Sandbox, DockGrants.Sandbox, _ => true);
+            _sameSiteConfirmed = true;
+            _acceptCookies = dock.WeakerIsolationAccepted;
+            _update = null;
+            _reapproving = true;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // What the tab has, plus what the app newly asks for (ticked as at a first docking), all limited to what HomePort grants.
+    private static void Reset(HashSet<string> ticked, IEnumerable<string> granted, IReadOnlyList<string> offered, IReadOnlyList<string>? offeredBefore,
+        DockChoice[] choices, Func<string, bool> tickedByDefault)
+    {
+        ticked.Clear();
+        ticked.UnionWith(DockGrants.Known(granted, choices).Where(offered.Contains));
+        ticked.UnionWith(DockGrants.Known(offered, choices).Where(token => offeredBefore?.Contains(token) != true && tickedByDefault(token)));
     }
 
     private DockRequest Request => new([.. _capabilities], [.. _permissions], [.. _sandbox], _acceptCookies);
@@ -594,6 +710,7 @@
 
     private void Forget()
     {
+        _reapproving = false;
         _manifest = null;
         _message = null;
     }
