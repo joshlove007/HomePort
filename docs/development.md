@@ -456,7 +456,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   the next render (`AdminPage.OnAfterRenderAsync`; a page overriding it calls the base).
 - **Destructive actions** look the same everywhere: a grey outline icon (`Class="hp-danger-icon"` on a
   `MudIconButton`, or `hp-menu-danger` on a kebab menu's Delete) that turns red only when pointed at or focused, and
-  a confirm dialog whose button is the one red thing (`AdminPage.ConfirmAsync`, `UserConfirmDialog`, `hp-danger-button`).
+  a confirm dialog whose button is the one red thing (`AdminPage.ConfirmAsync`, `UserConfirmDialog`: a filled
+  `Color.Error` button, which takes its colours from the theme the dialog is drawn in).
 - **Add a section to the account area the same way**: `@attribute [AccountLink("Sessions", "Where you're signed in",
   Order = 20, Icon = Icons.Material.Outlined.Devices)]` on a `Components/Portal/` page, and wrap the page in
   `<AccountShell Section="/account/sessions" Title="Sessions">`. The shell draws the section menu (left on wide screens,
@@ -470,9 +471,13 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   `js/dropzone.js` (chosen file chip, picture preview with `PreviewId`, and a hint for a file that's too big or of the
   wrong type); on an interactive page give it `OnChange` (Blazor's `InputFile`; files over `MaxBytes` are stopped
   before upload). The server still checks every file.
-- Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor. The font is
+- Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor. Both follow
+  the design tokens shared with SHIP ([branding/tokens.md](branding/tokens.md)): links, selected items and the focus
+  ring in the primary colour (`#1d4ed8` light, `#60a5fa` dark), field outlines `--hp-input-border` (3:1), corners 12px
+  on cards and 8px on buttons and fields, monospace text in `--hp-font-mono`. The font is
   Inter, self-hosted (`wwwroot/fonts/InterVariable.woff2`, SIL OFL 1.1, license beside it); there is no second heading
-  font. `.hp-stack` spaces its direct children evenly (`--hp-stack-space`, default 1rem).
+  font. In `HomePortTheme.cs` write font names without quotes: MudBlazor quotes the ones with a space itself.
+  `.hp-stack` spaces its direct children evenly (`--hp-stack-space`, default 1rem).
 - **Empty states** look the same everywhere: `<EmptyState Icon="@Icons.Material.Outlined.Bookmarks" Text="No bookmarks
   yet. …" />` (`Components/Layout/EmptyState.razor`, plain HTML so static and MudBlazor pages can both use it) draws a
   48px muted icon, one sentence and an optional primary action (`<Action>`, a filled button). Leave the action out when
@@ -1091,8 +1096,9 @@ own `-bg` in its theme, so status *text* can use them directly; a test (`Homepag
   in `--hp-surface`.
 - Red is for blocking errors and destructive actions only; something that will probably fix itself is amber.
 - Change a value in all four theme blocks of `app.css` (`:root`, the dark media query, `[data-theme="light"]`,
-  `[data-theme="dark"]`), and in the two `:root:has(.hp-admin[data-theme=...])` blocks that carry them into admin
-  dialogs, and keep the ratios.
+  `[data-theme="dark"]`), in the two `:root:has(.hp-admin[data-theme=...])` blocks that carry them into admin
+  dialogs, and in `HomePortTheme.cs` (MudBlazor's `Success`, `Warning`, `Error` and `Info`, with their `...Darken`
+  strong shade and `...ContrastText`), and keep the ratios.
 ### Icon fonts
 
 Organizr data names icons as `<set>::<name>` (docs/spec/api/tabs.md "Icon references"). HomePort bundles these fonts

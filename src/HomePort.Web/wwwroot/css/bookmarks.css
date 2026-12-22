@@ -74,7 +74,7 @@ a.hp-bookmark:hover {
 }
 
 a.hp-bookmark:focus-visible {
-  outline: 2px solid var(--hp-blue);
+  outline: 2px solid var(--hp-focus);
   outline-offset: 2px;
 }
 
@@ -101,10 +101,15 @@ span.hp-bookmark {
   display: none;
 }
 
+/* Up to two lines, so a two-column card at desktop widths still shows whole names. */
 .hp-bookmark-name {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 @media (prefers-reduced-motion: reduce) {

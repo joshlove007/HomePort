@@ -308,16 +308,20 @@
 
   const fullTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 
-  // "Updated 2m ago", the exact local time shown on hover and focus (homepage.css) and read out with it.
+  // "Updated 2m ago", the exact local time shown on hover and focus (homepage.css) and read out with it. In a narrow card
+  // only "2m ago" shows; the word stays for screen readers.
   const showUpdated = card => {
     const element = part(card, 'updated');
     const at = Number(card.dataset.hpUpdatedAt);
     if (element && at > 0) {
       const full = fullTime.format(new Date(at));
+      const word = document.createElement('span');
+      word.className = 'hp-widget-updated-word';
+      word.textContent = 'Updated ';
       const exact = document.createElement('span');
       exact.className = 'hp-visually-hidden';
       exact.textContent = ` (${full})`;
-      element.replaceChildren(`Updated ${relative(Date.now() - at)}`, exact);
+      element.replaceChildren(word, relative(Date.now() - at), exact);
       element.dataset.hpFull = full;
       element.setAttribute('datetime', new Date(at).toISOString());
     }
