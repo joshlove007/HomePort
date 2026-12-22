@@ -3,22 +3,28 @@ using System.Diagnostics;
 namespace HomePort.Tests.Dock;
 
 /// <summary>
-/// The host script's own rules (origins, sources, envelope, text, paths, rates, grants, each capability), run in Node
-/// by <c>dock-host.test.mjs</c>. Skipped where Node isn't installed (it is on CI); <c>HOMEPORT_NODE</c> can name it.
+/// The host scripts' own rules (origins, sources, envelope, text, paths, rates, grants, each capability; status reads),
+/// run in Node by <c>dock-host.test.mjs</c> and <c>dock-status.test.mjs</c>. Skipped where Node isn't installed (it is on
+/// CI); <c>HOMEPORT_NODE</c> can name it.
 /// </summary>
 public sealed class DockHostScriptTests
 {
     [Fact]
-    public async Task The_host_script_passes_its_tests()
+    public Task The_host_script_passes_its_tests() => RunAsync("dock-host.test.mjs", "DOCK_HOST_JS", "dock-host.js");
+
+    [Fact]
+    public Task The_status_script_passes_its_tests() => RunAsync("dock-status.test.mjs", "DOCK_STATUS_JS", "dock-status.js");
+
+    private static async Task RunAsync(string tests, string variable, string script)
     {
         var node = Node();
         Assert.SkipWhen(node is null, "Node isn't installed here.");
         var start = new ProcessStartInfo(node!)
         {
-            ArgumentList = { "--test", Path.Combine(AppContext.BaseDirectory, "Dock", "dock-host.test.mjs") },
+            ArgumentList = { "--test", Path.Combine(AppContext.BaseDirectory, "Dock", tests) },
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            Environment = { ["DOCK_HOST_JS"] = Script() },
+            Environment = { [variable] = Script(script) },
         };
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
@@ -42,17 +48,17 @@ public sealed class DockHostScriptTests
             .FirstOrDefault(File.Exists);
     }
 
-    private static string Script()
+    private static string Script(string name)
     {
         for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
         {
-            var path = Path.Combine(folder.FullName, "src", "HomePort.Web", "wwwroot", "js", "dock-host.js");
+            var path = Path.Combine(folder.FullName, "src", "HomePort.Web", "wwwroot", "js", name);
             if (File.Exists(path))
             {
                 return path;
             }
         }
 
-        throw new FileNotFoundException("dock-host.js");
+        throw new FileNotFoundException(name);
     }
 }
