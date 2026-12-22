@@ -444,6 +444,57 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     }
 
     [Fact]
+    public async Task A_replacement_rigging_token_finds_and_cancels_its_predecessors_plan()
+    {
+        var tab = await TabAsync(ItemOwner.Rigging);
+        var (first, firstId, firstName) = await ServiceTokenAsync(AgentScopes.ConfigPlan);
+        var clientRef = Unique("wire-radarr");
+        var body = JsonSerializer.Serialize(new { clientRef, steps = new[] { new { op = "tab.update", id = tab, body = new { ping = true } } } });
+        using var created = await PostAsync(first, body);
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        await Factory.UpdateAsync(db => db.ApiTokens.Where(t => t.Id == firstId).ExecuteUpdateAsync(s => s.SetProperty(t => t.Revoked, DateTime.UtcNow), Cancel));
+
+        var (second, _, secondName) = await ServiceTokenAsync(AgentScopes.ConfigPlan);
+        var (agent, _) = await AgentAsync(AgentScopes.ConfigPlan);
+        using var found = await SendAsync(HttpMethod.Get, $"/plans?clientRef={Uri.EscapeDataString(clientRef)}", second);
+        using var again = await PostAsync(second, body);
+        using var byAgent = await SendAsync(HttpMethod.Get, $"/plans/{id}", agent);
+        using var cancel = await SendAsync(HttpMethod.Post, $"/plans/{id}/cancel", second);
+
+        var item = Assert.Single(JsonElement.Parse(await found.Content.ReadAsStringAsync(Cancel)).GetProperty("items").EnumerateArray());
+        Assert.Equal((id, firstId, firstName), (item.GetProperty("id").GetString(),
+            item.GetProperty("createdByToken").GetProperty("id").GetInt32(), item.GetProperty("createdByToken").GetProperty("name").GetString()));
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        Assert.Equal(id, (await ProblemAsync(again)).GetProperty("planId").GetString());
+        Assert.Equal(HttpStatusCode.NotFound, byAgent.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, cancel.StatusCode);
+        var cancelled = await GetAsync(second, id);
+        Assert.Equal(PlansAdmin.Cancelled, cancelled.GetProperty("status").GetString());
+        Assert.Contains(secondName, cancelled.GetProperty("reason").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task External_tokens_keep_their_plans_to_themselves()
+    {
+        var tab = await TabAsync(ItemOwner.External);
+        var (maker, _, _) = await OwnerTokenAsync("external", AgentScopes.ConfigPlan);
+        var (stranger, _, _) = await OwnerTokenAsync("external", AgentScopes.ConfigPlan);
+        var clientRef = Unique("sync-job");
+        var body = JsonSerializer.Serialize(new { clientRef, steps = new[] { new { op = "tab.update", id = tab, body = new { ping = true } } } });
+        using var created = await PostAsync(maker, body);
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+
+        using var found = await SendAsync(HttpMethod.Get, $"/plans?clientRef={Uri.EscapeDataString(clientRef)}", stranger);
+        using var read = await SendAsync(HttpMethod.Get, $"/plans/{id}", stranger);
+        using var cancel = await SendAsync(HttpMethod.Post, $"/plans/{id}/cancel", stranger);
+        using var sameRef = await PostAsync(stranger, body);
+
+        Assert.Empty(JsonElement.Parse(await found.Content.ReadAsStringAsync(Cancel)).GetProperty("items").EnumerateArray());
+        Assert.Equal((HttpStatusCode.NotFound, HttpStatusCode.NotFound, HttpStatusCode.Created), (read.StatusCode, cancel.StatusCode, sameRef.StatusCode));
+        Assert.Equal(PlansAdmin.Pending, (await GetAsync(maker, id)).GetProperty("status").GetString());
+    }
+
+    [Fact]
     public async Task A_step_whose_item_changed_since_the_plan_blocks_the_whole_plan()
     {
         var first = await TabAsync();
@@ -1096,7 +1147,9 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         return (token, row.Id);
     }
 
-    private async Task<(string Token, int Id, string Name)> ServiceTokenAsync(params string[] scopes)
+    private Task<(string Token, int Id, string Name)> ServiceTokenAsync(params string[] scopes) => OwnerTokenAsync("rigging", scopes);
+
+    private async Task<(string Token, int Id, string Name)> OwnerTokenAsync(string ownerScope, params string[] scopes)
     {
         var owner = await Factory.AddUserAsync(Unique("plans-admin"), GroupLevels.Admin);
         await using var scope = Factory.Services.CreateAsyncScope();
@@ -1105,7 +1158,7 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         {
             Kind = ApiToken.KindService,
             AgentName = "Rigging on nas",
-            OwnerScope = "rigging",
+            OwnerScope = ownerScope,
         }, Cancel);
         Assert.Null(error);
         return (created!.Token, created.Id, created.Name);

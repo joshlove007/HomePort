@@ -191,7 +191,7 @@ internal static class PlansAdmin
         _ => false,
     };
 
-    /// <summary>The refusal when the maker (the token, or the person without one) already has a plan with <paramref name="clientRef"/>.</summary>
+    /// <summary>The refusal when the maker (<see cref="SameMakerAsync"/>) already has a plan with <paramref name="clientRef"/>.</summary>
     private static async Task<AdminError?> ClientRefTakenAsync(AdminCall call, string? clientRef, CancellationToken cancellationToken)
     {
         if (clientRef is null)
@@ -199,10 +199,8 @@ internal static class PlansAdmin
             return null;
         }
 
-        var tokenId = call.Via.TokenId;
-        var userId = call.Caller.Id;
-        var existing = await call.Db.AgentPlans.AsNoTracking()
-            .Where(p => p.ClientRef == clientRef && (tokenId != null ? p.CreatedByTokenId == tokenId : p.CreatedByTokenId == null && p.CreatedByUserId == userId))
+        var existing = await (await SameMakerAsync(call, cancellationToken)).AsNoTracking()
+            .Where(p => p.ClientRef == clientRef)
             .Select(p => p.Id).FirstOrDefaultAsync(cancellationToken);
         return existing is null
             ? null
@@ -210,9 +208,35 @@ internal static class PlansAdmin
                 "plan.client-ref-exists");
     }
 
-    /// <summary>The plan, or null. <paramref name="tokenId"/>: only that token's own plans.</summary>
-    public static async Task<AgentPlan?> FindAsync(HomePortDb db, string id, int? tokenId, CancellationToken cancellationToken) =>
-        await db.AgentPlans.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id && (tokenId == null || p.CreatedByTokenId == tokenId), cancellationToken);
+    /// <summary>
+    /// The plans made by the same maker as <paramref name="call"/>: its token's, or the person's made without one. Rigging's
+    /// tokens (owner <c>rigging</c>, not agent tokens) share theirs, revoked and expired ones' too, so a replacement token
+    /// finds its predecessor's plans. Every other token keeps its own, <c>external</c> ones too: unrelated tools may share
+    /// that owner.
+    /// </summary>
+    public static async Task<IQueryable<AgentPlan>> SameMakerAsync(AdminCall call, CancellationToken cancellationToken)
+    {
+        var db = call.Db;
+        if (call.Via.TokenId is not { } tokenId)
+        {
+            var userId = call.Caller.Id;
+            return db.AgentPlans.Where(p => p.CreatedByTokenId == null && p.CreatedByUserId == userId);
+        }
+
+        var rigging = ItemOwners.Name(ItemOwner.Rigging);
+        var shared = await db.ApiTokens.AnyAsync(t => t.Id == tokenId && t.OwnerScope == rigging && t.Kind != ApiToken.KindAgent, cancellationToken);
+        return shared
+            ? db.AgentPlans.Where(p => db.ApiTokens.Any(t => t.Id == p.CreatedByTokenId && t.OwnerScope == rigging && t.Kind != ApiToken.KindAgent))
+            : db.AgentPlans.Where(p => p.CreatedByTokenId == tokenId);
+    }
+
+    /// <summary>The plans <paramref name="call"/> may read: an Admin's session, everyone's; a token, its maker's (<see cref="SameMakerAsync"/>).</summary>
+    public static async Task<IQueryable<AgentPlan>> VisibleAsync(AdminCall call, CancellationToken cancellationToken) =>
+        call.Via.TokenId is null ? call.Db.AgentPlans.AsNoTracking() : (await SameMakerAsync(call, cancellationToken)).AsNoTracking();
+
+    /// <summary>The plan, or null.</summary>
+    public static async Task<AgentPlan?> FindAsync(HomePortDb db, string id, CancellationToken cancellationToken) =>
+        await db.AgentPlans.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
 
     /// <summary>Its status as it is now: a pending plan past its expiry is <c>expired</c>.</summary>
     public static string StatusOf(AgentPlan plan, DateTime now) => plan.Status == Pending && now >= plan.Expires ? Expired : plan.Status;
@@ -233,27 +257,26 @@ internal static class PlansAdmin
             ? new Maker(t.Id, t.Name, t.Owner, t.Kind, ApiTokens.ApiTokenScopes.Parse(t.Scopes).Order(StringComparer.Ordinal).ToList(), t.Expires, t.Revoked, t.OwnerScope)
             : null;
 
-    /// <summary>The creating token (or person, through the API) withdraws its own pending plan.</summary>
+    /// <summary>The maker (<see cref="SameMakerAsync"/>: for Rigging, any of its tokens) withdraws its own pending plan.</summary>
     public static async Task<AdminError?> CancelAsync(AdminCall call, string id, CancellationToken cancellationToken)
     {
         var db = call.Db;
         return await AdminWrite.RunAsync(db, async () =>
         {
-            var plan = await db.AgentPlans.FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
-            var mine = plan is not null && (call.Via.TokenId is { } tokenId
-                ? plan.CreatedByTokenId == tokenId
-                : plan.CreatedByTokenId is null && plan.CreatedByUserId == call.Caller.Id);
-            if (!mine)
+            var plan = await (await SameMakerAsync(call, cancellationToken)).FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
+            if (plan is null)
             {
                 return NotFound;
             }
 
-            if (StatusOf(plan!, call.Now) != Pending)
+            if (StatusOf(plan, call.Now) != Pending)
             {
-                return NotPending(plan!, call.Now);
+                return NotPending(plan, call.Now);
             }
 
-            (plan!.Status, plan.Reason) = (Cancelled, "Cancelled by the token that made it.");
+            (plan.Status, plan.Reason) = (Cancelled, plan.CreatedByTokenId == call.Via.TokenId
+                ? "Cancelled by the token that made it."
+                : $"Cancelled by another token of the same owner: {call.Via.TokenName}.");
             AdminAudit.Add(call, "plan.cancel", $"Plan {plan.Id}");
             await db.SaveChangesAsync(cancellationToken);
             return null;
