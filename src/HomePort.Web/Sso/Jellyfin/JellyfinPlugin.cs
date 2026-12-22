@@ -6,13 +6,14 @@ using HomePort.Integrations.Jellyfin;
 namespace HomePort.Web.Sso.Jellyfin;
 
 /// <summary>
-/// Checks for and installs Josh's "Organizr SSO" Jellyfin plugin, which reads the <c>jellyfin_credentials</c> cookie on
-/// Jellyfin's own subdomain (docs/spec/api/settings.md, "Jellyfin SSO plugin management"). Used by the compat routes
-/// and the Jellyfin admin page. Results carry the status and message the compat routes answer with.
+/// Checks for and installs Josh's "HomePort SSO" Jellyfin plugin (called "Organizr SSO" before 1.1.0.0), which reads the
+/// <c>jellyfin_credentials</c> cookie on Jellyfin's own subdomain (docs/spec/api/settings.md, "Jellyfin SSO plugin
+/// management"). It is found by its GUID, which the rename kept, so installs under either name count. Used by the compat
+/// routes and the Jellyfin admin page. Results carry the status and message the compat routes answer with.
 /// </summary>
 internal static class JellyfinPlugin
 {
-    public const string Name = "Organizr SSO";
+    public const string Name = "HomePort SSO";
     public static readonly Guid Id = Guid.Parse("00f007bb-3e0e-4c7b-a3b1-b7f1dd19e0c0", CultureInfo.InvariantCulture);
 
     public const string NotConfigured = "Set the Jellyfin API URL and API key first";
@@ -59,7 +60,8 @@ internal static class JellyfinPlugin
             ? new Result(StatusCodes.Status200OK, $"{Name} is not installed", new Dictionary<string, object> { ["installed"] = false })
             : new Result(
                 StatusCodes.Status200OK,
-                $"{Name} {plugin.Version} is installed ({plugin.Status})",
+                // The name Jellyfin shows, so an install that hasn't updated yet still says Organizr SSO.
+                $"{(string.IsNullOrWhiteSpace(plugin.Name) ? Name : plugin.Name)} {plugin.Version} is installed ({plugin.Status})",
                 new Dictionary<string, object?> { ["installed"] = true, ["version"] = plugin.Version, ["status"] = plugin.Status });
     }
 

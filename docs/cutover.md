@@ -248,9 +248,11 @@ should see it. Widgets reach apps from inside the HomePort container: an app add
 worked for Organizr's container may need the host's LAN address now.
 
 **Single sign-on into apps** (`/admin/sso/apps`): Jellyfin, Seerr and Plex settings are there and their tests pass.
-For the Jellyfin "Organizr SSO" plugin, open `https://homeport-test.example.com/api/v2/sso/jellyfin/plugin` as an
-Admin: `installed` should be `true`. The cookies themselves (`jellyfin_credentials`, `connect.sid`) can only be checked
-after the switch, because the test host's cookies are host-only.
+For the Jellyfin "HomePort SSO" plugin (called "Organizr SSO" before 1.1.0.0; either name counts), open
+`https://homeport-test.example.com/api/v2/sso/jellyfin/plugin` as an Admin: `installed` should be `true`. If Jellyfin's
+plugin repositories still list the old `jellyfin-plugin-organizr-sso` manifest, switch it to the new one
+([sso.md](sso.md#the-homeport-sso-plugin)). The cookies themselves (`jellyfin_credentials`, `connect.sid`) can only be
+checked after the switch, because the test host's cookies are host-only.
 
 **Forward auth answers.** In the browser signed in on the test host, open
 `https://homeport-test.example.com/api/v2/auth/4`: `200` with your user in the JSON. As a user in group 4, `/api/v2/auth/0`

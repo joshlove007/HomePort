@@ -209,7 +209,7 @@ to its config:
 ### Jellyfin's cookie without the built-in gate
 
 With an nginx gate (or no gate) in front of Jellyfin, HomePort hands Jellyfin's session over the way Organizr did:
-`jellyfin_credentials` on the shared cookie domain, readable by scripts because the Organizr SSO plugin reads it with
+`jellyfin_credentials` on the shared cookie domain, readable by scripts because the HomePort SSO plugin reads it with
 `document.cookie` ([sso.md](sso.md#jellyfins-cookie)). Every host under that domain gets it, so the scripts of every
 app there, and any XSS in any of them, can read a working Jellyfin access token. The gate doesn't help: it only
 decides who reaches an app, while the cookie sits in the browser for every sibling host. HomePort can't make it
