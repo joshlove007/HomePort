@@ -63,7 +63,7 @@ users of the machine could read it. The examples below write this as `hp_curl`:
 | `config:plan` | Make and read config plans, never apply them. A plan made by a token without `config:apply` always waits for a person's approval, even when every step is Normal risk. |
 | `config:apply` | Normal-risk changes: tabs, categories, homepage widgets, portal, announcements, plugins. |
 | `users` | People and groups: create, edit, lock, sessions, links. |
-| `gate:read`, `gate:write` | The built-in gate and forward auth (the same names as on `/api/v2/gate`). |
+| `gate:read`, `gate:write` | The built-in gate: its apps, health, settings and import ([below](#gate)). Changing who gets in is High risk. |
 | `secrets:write` | Set secret values directly. They can never be read back. |
 | `backups` | Backups and exports. |
 | `admin:high` | High-risk changes without a plan approval. See [below](#adminhigh). |
@@ -285,6 +285,21 @@ A token as listed:
   "lastUsed": "2026-12-22T06:05:00Z", "lastUsedFrom": "192.168.1.20", "revoked": null, "allowedNetworks": null, "status": "active"
 }
 ```
+
+## Gate
+
+The built-in gate's apps, health, settings and import; details and examples in
+[gate.md](gate.md#automating-the-gate).
+
+| Route | Scope | |
+| --- | --- | --- |
+| `GET /gate/apps` | `gate:read` (Admins) | Every app: its settings in the import file's words, `whoGetsIn`, `health` and `owner`/`ownerRef`. |
+| `GET /gate/apps/{id}` | `gate:read` (Admins) | One app, with its `ETag`. |
+| `PATCH /gate/apps/{id}` | `gate:write` (Admins) | Change the fields the body gives. Takes `If-Match`. Changing who gets in needs `admin:high`. |
+| `GET /gate/health` | `gate:read` (Admins) | Each app's backend: `up`, `down` or `unknown`, and the status code. |
+| `GET /gate/settings` | `gate:read` (Admins) | On or off, LAN networks, and the read-only environment settings, with an `ETag`. |
+| `PUT /gate/settings` | `gate:write`, High (Admins) | Turn the gate on or off, set the LAN networks. Takes `If-Match`. |
+| `POST /gate/import?preview=` | `gate:write` (Admins) | The import, previewed by default. Takes `Idempotency-Key`. Applying new apps or access changes needs `admin:high`. |
 
 ## Overview and diagnostics
 

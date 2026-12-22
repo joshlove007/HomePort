@@ -3,27 +3,23 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Admin;
-using HomePort.Web.Auth;
-using HomePort.Web.Compat;
+using HomePort.Web.AdminApi;
 using HomePort.Web.Hosting;
-using HomePort.Web.SelfService;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Gate.Proxy;
 
 /// <summary>
-/// The built-in gate for scripts and agents (docs/gate.md "Automating the gate"), under <c>/api/v2/gate</c> in the
-/// Organizr-style envelope: the apps, their health, the gate-wide settings and the import, with the same checks,
-/// audit entries and reload as Admin > Gate. Admins only: an Admin's session (changes from HomePort's own origin only),
-/// the install API key, or an API token with <c>gate:read</c>, <c>gate:write</c> or <c>admin</c>. Path-mode apps are
-/// read-only here: they share HomePort's origin, so only an Admin in the tab editor changes them. Each caller gets
-/// <see cref="ReadsPerMinute"/> reads and <see cref="WritesPerMinute"/> changes a minute.
+/// <c>/api/admin/v1/gate</c> (docs/gate.md "Automating the gate"): the gate's apps with their health, one app's change,
+/// the gate-wide settings and the import, with the same checks, audit entries and reload as Admin > Gate. Reads need
+/// <c>gate:read</c>, changes <c>gate:write</c> (Admins only for sessions). Changing who gets in (a new app, a mode, a
+/// group, allow lists, LAN networks, path rules, the gate on or off) is High risk and needs <c>admin:high</c> from a
+/// token. A token limited to one owner only changes that owner's apps. Path-mode apps are read-only here: they share
+/// HomePort's origin, so only an Admin signed in to HomePort changes them.
 /// </summary>
 internal static class GateApiEndpoints
 {
-    public const int ReadsPerMinute = 120;
-    public const int WritesPerMinute = 30;
-
     /// <summary>The largest PATCH or PUT body.</summary>
     public const int MaxBodyLength = 64_000;
 
@@ -35,68 +31,134 @@ internal static class GateApiEndpoints
         MaxDepth = 8,
     };
 
-    public static RouteGroupBuilder MapGateApi(this RouteGroupBuilder api)
+    internal sealed record GatePathView(string Prefix, string Access, int? Group);
+
+    internal sealed record GateHealthView(string Status, int? StatusCode, string? Problem, DateTimeOffset? Checked, bool Served);
+
+    /// <summary>
+    /// An app with every setting in the import file's words (so it can be sent back), who gets in, its health and its
+    /// owner. The ETag covers everything but <see cref="Health"/>.
+    /// </summary>
+    internal sealed record GateAppView(
+        int Id, string Host, string? PathPrefix, int? TabId, string Owner, string? OwnerRef, string Upstream, string Mode, int Group,
+        IReadOnlyList<string> AllowUsers, IReadOnlyList<int> AllowGroups, IReadOnlyList<string> LanNetworks, IReadOnlyList<string> SignInPaths,
+        IReadOnlyList<GatePathView> Paths, bool AcceptAnyCertificate, bool AllowLocalBackend, bool PreserveHost, bool PassPortalCookies,
+        bool HostOnlyCookie, string Framing, IReadOnlyList<string> ExtraFrameAncestors, bool FixHttpRedirects, bool InjectBar, string BarStyle,
+        string ForwardCookies, IReadOnlyList<string> CookieAllowList, int ActivityTimeoutSeconds, int? ConnectTimeoutSeconds,
+        int? MaxRequestBodyMegabytes, bool SameOriginConfirmed, bool Enabled, bool Maintenance, string? MaintenanceMessage, string WhoGetsIn,
+        GateHealthView? Health)
     {
-        var gate = api.MapGroup("/gate");
-        gate.RequireCompatGroup(GroupLevels.Admin);
-        gate.AddEndpointFilter(LimitAsync);
-        gate.MapGet("/apps", ListAsync);
-        gate.MapGet("/apps/{id:int}", GetAsync);
-        gate.MapPatch("/apps/{id:int}", PatchAsync).RequireCompatFormKey();
-        gate.MapGet("/health", HealthAsync);
-        gate.MapGet("/settings", GetSettingsAsync);
-        gate.MapPut("/settings", PutSettingsAsync).RequireCompatFormKey();
-        gate.MapPost("/import", ImportAsync).RequireCompatFormKey();
-        return api;
+        [JsonIgnore]
+        public string ETag => ETags.For(this with { Health = null });
     }
 
-    /// <summary>The body of <c>PUT /api/v2/gate/settings</c>; a field left out stays as it is.</summary>
+    internal sealed record GateAppList(IReadOnlyList<GateAppView> Items);
+
+    internal sealed record GateAppChange(string Message, GateAppView App);
+
+    internal sealed record GateHealthEntry(int Id, string Host, string? PathPrefix, bool Enabled, bool Maintenance, GateHealthView Health);
+
+    internal sealed record GateHealthList(bool GateOn, IReadOnlyList<GateHealthEntry> Items);
+
+    /// <summary>The gate-wide settings; those from <c>HomePort__</c> environment variables are read-only here.</summary>
+    internal sealed record GateSettingsView(
+        bool ProxyEnabled, bool Active, IReadOnlyList<string> LanNetworks, string? AppDomain, string? PortalHost, IReadOnlyList<string> AdditionalHosts,
+        string UnknownHosts, bool AccessLog);
+
+    /// <summary>The body of <c>PUT /gate/settings</c>; a field left out stays as it is.</summary>
     internal sealed class SettingsBody
     {
         public bool? ProxyEnabled { get; set; }
         public List<string>? LanNetworks { get; set; }
     }
 
-    private static async ValueTask<object?> LimitAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
-    {
-        var http = context.HttpContext;
-        var read = HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsHead(http.Request.Method);
-        var token = ApiTokens.ApiTokenAuth.Covering(http);
-        var caller = CompatCaller.From(http);
-        var who = token is not null ? $"token:{token.Id}" : caller.Id is { } id ? $"user:{id}" : "api-key";
-        var limits = http.RequestServices.GetRequiredService<RequestLimits>();
-        if (!limits.TryHit($"gate-api-{(read ? "read" : "write")}:{who}", read ? ReadsPerMinute : WritesPerMinute, TimeSpan.FromMinutes(1)))
-        {
-            http.Response.Headers.RetryAfter = "60";
-            return OrganizrResponse.Error("Too many requests; try again in a minute", StatusCodes.Status429TooManyRequests);
-        }
+    internal sealed record ImportChangeView(string Host, string Action, string Details, bool ChangesAccess);
 
-        return await next(context);
+    internal sealed record ImportResult(bool Preview, bool Applied, bool HighRisk, IReadOnlyList<ImportChangeView> Changes, string? LanChange, IReadOnlyList<string> Errors);
+
+    public static void MapGateAdminApi(this RouteGroupBuilder api)
+    {
+        var gate = api.MapGroup("/gate").WithTags("Gate");
+
+        gate.MapGet("/apps", ListAsync)
+            .RequireAdminApi(AgentScopes.GateRead, GroupLevels.Admin)
+            .WithName("gate.apps.list")
+            .WithSummary("Every gated app with its settings, who gets in, its health and its owner")
+            .Produces<GateAppList>();
+
+        gate.MapGet("/apps/{id:int}", GetAsync)
+            .RequireAdminApi(AgentScopes.GateRead, GroupLevels.Admin)
+            .WithName("gate.apps.get")
+            .WithSummary("One gated app, with its ETag")
+            .Produces<GateAppView>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        gate.MapPatch("/apps/{id:int}", PatchAsync)
+            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin)
+            .WithName("gate.apps.update")
+            .WithSummary("Change the fields the body gives, in the import file's words. Changing who gets in needs admin:high")
+            .Accepts<GateImportApp>("application/json")
+            .Produces<GateAppChange>()
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+
+        gate.MapGet("/health", HealthAsync)
+            .RequireAdminApi(AgentScopes.GateRead, GroupLevels.Admin)
+            .WithName("gate.health")
+            .WithSummary("Each app's backend: up, down or unknown, with the status code it answered")
+            .Produces<GateHealthList>();
+
+        gate.MapGet("/settings", GetSettingsAsync)
+            .RequireAdminApi(AgentScopes.GateRead, GroupLevels.Admin)
+            .WithName("gate.settings.get")
+            .WithSummary("The gate-wide settings, with their ETag")
+            .Produces<GateSettingsView>();
+
+        gate.MapPut("/settings", PutSettingsAsync)
+            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin, AdminRisk.High)
+            .WithName("gate.settings.update")
+            .WithSummary("Turn the gate on or off and set its LAN networks")
+            .Accepts<SettingsBody>("application/json")
+            .Produces<GateSettingsView>()
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+
+        gate.MapPost("/import", ImportAsync)
+            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin)
+            .WithIdempotency()
+            .WithName("gate.import")
+            .WithSummary("Import gate rules (homeport-gate/1 or /1.1). ?preview=true (the default) changes nothing; ?preview=false applies")
+            .Produces<ImportResult>()
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
     }
 
-    private static async Task<IResult> ListAsync(HttpContext http, HomePortDb db, CancellationToken cancellationToken)
+    private static async Task<IResult> ListAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var apps = await db.GatedApps.AsNoTracking().OrderBy(a => a.Id).ToListAsync(cancellationToken);
-        var names = await NamesAsync(http, db, cancellationToken);
-        return OrganizrResponse.Success(new { apps = apps.Select(app => View(app, names)) });
+        var apps = await call.Db.GatedApps.AsNoTracking().OrderBy(a => a.Id).ToListAsync(cancellationToken);
+        var context = await ContextAsync(call, cancellationToken);
+        return TypedResults.Ok(new GateAppList([.. apps.Select(app => View(app, context))]));
     }
 
-    private static async Task<IResult> GetAsync(int id, HttpContext http, HomePortDb db, CancellationToken cancellationToken)
+    private static async Task<IResult> GetAsync(AdminCall call, int id, CancellationToken cancellationToken)
     {
-        if (await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, cancellationToken) is not { } app)
+        if (await call.Db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, cancellationToken) is not { } app)
         {
             return NotFound();
         }
 
-        return OrganizrResponse.Success(View(app, await NamesAsync(http, db, cancellationToken)));
+        var view = View(app, await ContextAsync(call, cancellationToken));
+        return ETags.With(TypedResults.Ok(view), view.ETag);
     }
 
     private static async Task<IResult> PatchAsync(
-        int id, HttpContext http, HomePortDb db, TimeProvider time, HomePortOptions options, GateConfig config, GateHealth health, CancellationToken cancellationToken)
+        AdminCall call, int id, HttpRequest request, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
     {
-        if (await ReadTextAsync(http.Request, MaxBodyLength, cancellationToken) is not { } text)
+        if (await ReadTextAsync(request, MaxBodyLength, cancellationToken) is not { } text)
         {
-            return OrganizrResponse.Error("Request body is too large", StatusCodes.Status413PayloadTooLarge);
+            return AdminProblem.Result(StatusCodes.Status413PayloadTooLarge, "request.too-large", "The body is larger than 64,000 characters.");
         }
 
         var (patch, readError) = GateImport.ReadApp(text);
@@ -105,19 +167,32 @@ internal static class GateApiEndpoints
             return Invalid(readError!);
         }
 
-        var caller = CompatCaller.From(http);
+        var db = call.Db;
+        var options = call.Services.GetRequiredService<HomePortOptions>();
         string? outcome = null;
+        List<string>? problems = null;
         var error = await AdminWrite.RunAsync(db, async () =>
         {
             if (await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, cancellationToken) is not { } existing)
             {
-                return new AdminError(StatusCodes.Status404NotFound, "There is no gated app with that id.");
+                return new AdminError(StatusCodes.Status404NotFound, "There's no gated app with that id.", Code: "gate.app-not-found");
+            }
+
+            var context = await ContextAsync(call, cancellationToken);
+            if (ETags.Mismatch(View(existing, context).ETag, ifMatch) is { } changedSince)
+            {
+                return changedSince;
+            }
+
+            if (call.MayChange(existing.Owner) is { } notYours)
+            {
+                return notYours;
             }
 
             if (existing.PathPrefix is not null)
             {
                 return new AdminError(StatusCodes.Status403Forbidden,
-                    "This is a path-mode app: it shares HomePort's origin, so only an Admin signed in to HomePort changes it, in Admin > Tabs (the tab editor).");
+                    "This is a path-mode app: it shares HomePort's origin, so only an Admin signed in to HomePort changes it, in the tab editor.", Code: "gate.path-mode");
             }
 
             if (existing.TabId is not null && (patch.Host is not null || patch.Group is not null))
@@ -125,18 +200,17 @@ internal static class GateApiEndpoints
                 return Problem("This app follows its tab: change its host and group in the tab editor.");
             }
 
-            var users = await db.Users.AsNoTracking().Select(u => new { u.Id, u.Username }).ToListAsync(cancellationToken);
-            var groups = await db.Groups.AsNoTracking().Select(g => new { g.Id, g.Name }).ToListAsync(cancellationToken);
-            var form = GateAdmin.ToForm(existing, users.Select(u => u.Id).ToHashSet(), groups.Select(g => g.Id).ToHashSet());
+            var users = context.Names.Users.Select(pair => (pair.Key, pair.Value)).ToList();
+            var form = GateAdmin.ToForm(existing, context.Names.Users.Keys.ToHashSet(), context.Names.Groups.Select(g => g.Id).ToHashSet());
             form.Host = patch.Host ?? form.Host;
-            var problems = new List<string>();
-            GateImport.ApplyFields(patch, form, [.. users.Select(u => (u.Id, u.Username))], [.. groups.Select(g => (g.Id, g.Name))], problems);
+            problems = [];
+            GateImport.ApplyFields(patch, form, users, context.Names.Groups, problems);
             if (problems.Count > 0)
             {
-                return Problem(string.Join(" ", problems.Select(Sentence)));
+                return Problem("Some fields can't be read; see errors.");
             }
 
-            var (app, changed, stageError) = await GateAdmin.StageAppAsync(db, time, options, form);
+            var (app, changed, stageError) = await GateAdmin.StageAppAsync(db, call.Time, options, form);
             if (stageError is not null)
             {
                 return stageError;
@@ -148,59 +222,56 @@ internal static class GateApiEndpoints
                 return null;
             }
 
+            if (GateImport.TouchesAccess(changed) && NeedsHighRisk(call))
+            {
+                return HighRisk("Changing who gets into an app");
+            }
+
             await db.SaveChangesAsync(cancellationToken);
-            AdminAudit.Add(db, caller, time, "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
+            AdminAudit.Add(call, "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
             await db.SaveChangesAsync(cancellationToken);
-            var names = new GateNames([.. groups.OrderBy(g => g.Id).Select(g => (g.Id, g.Name))], users.ToDictionary(u => u.Id, u => u.Username));
-            outcome = GateImport.Changes(changed, app, names, await GateLanAsync(db, time, cancellationToken));
+            outcome = "Updated: " + GateImport.Changes(changed, app, context.Names, context.GateLan);
             return null;
         }, cancellationToken);
         if (error is not null)
         {
-            return error.ToCompatResult();
+            return problems is { Count: > 0 }
+                ? AdminProblem.Result(error.Status, "validation", error.Message, new Dictionary<string, string[]> { ["body"] = [.. problems.Select(Sentence)] })
+                : error.ToProblem();
         }
 
         if (outcome != "No change")
         {
-            await ReloadAsync(config, health);
+            await ReloadAsync(call);
         }
 
         db.ChangeTracker.Clear();
-        var saved = await db.GatedApps.AsNoTracking().FirstAsync(a => a.Id == id, cancellationToken);
-        return OrganizrResponse.Success(View(saved, await NamesAsync(http, db, cancellationToken)), outcome == "No change" ? "No change" : $"Updated: {outcome}");
+        var saved = View(await db.GatedApps.AsNoTracking().FirstAsync(a => a.Id == id, cancellationToken), await ContextAsync(call, cancellationToken));
+        return ETags.With(TypedResults.Ok(new GateAppChange(outcome!, saved)), saved.ETag);
     }
 
-    private static async Task<IResult> HealthAsync(HomePortDb db, GateConfig config, GateHealth health, CancellationToken cancellationToken)
+    private static async Task<IResult> HealthAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var apps = await db.GatedApps.AsNoTracking().OrderBy(a => a.Id)
+        var apps = await call.Db.GatedApps.AsNoTracking().OrderBy(a => a.Id)
             .Select(a => new { a.Id, a.Host, a.PathPrefix, a.Enabled, a.Maintenance }).ToListAsync(cancellationToken);
-        return OrganizrResponse.Success(new
-        {
-            gateOn = config.Enabled,
-            apps = apps.Select(app => new
-            {
-                id = app.Id,
-                host = app.Host,
-                pathPrefix = app.PathPrefix,
-                enabled = app.Enabled,
-                maintenance = app.Maintenance,
-                health = HealthView(app.Id, health, config),
-            }),
-        });
+        var health = call.Services.GetRequiredService<GateHealth>();
+        var config = call.Services.GetRequiredService<GateConfig>();
+        return TypedResults.Ok(new GateHealthList(config.Enabled,
+            [.. apps.Select(app => new GateHealthEntry(app.Id, app.Host, app.PathPrefix, app.Enabled, app.Maintenance, HealthView(app.Id, health, config)))]));
     }
 
-    private static async Task<IResult> GetSettingsAsync(HomePortDb db, TimeProvider time, HomePortOptions options, GateConfig config, CancellationToken cancellationToken)
+    private static async Task<IResult> GetSettingsAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var gate = await new SettingsStore(db, time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
-        return OrganizrResponse.Success(SettingsView(gate, options, config));
+        var view = await SettingsViewAsync(call, cancellationToken);
+        return ETags.With(TypedResults.Ok(view), ETags.For(view));
     }
 
     private static async Task<IResult> PutSettingsAsync(
-        HttpContext http, HomePortDb db, TimeProvider time, HomePortOptions options, GateConfig config, GateHealth health, CancellationToken cancellationToken)
+        AdminCall call, HttpRequest request, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
     {
-        if (await ReadTextAsync(http.Request, MaxBodyLength, cancellationToken) is not { } text)
+        if (await ReadTextAsync(request, MaxBodyLength, cancellationToken) is not { } text)
         {
-            return OrganizrResponse.Error("Request body is too large", StatusCodes.Status413PayloadTooLarge);
+            return AdminProblem.Result(StatusCodes.Status413PayloadTooLarge, "request.too-large", "The body is larger than 64,000 characters.");
         }
 
         SettingsBody? body;
@@ -215,158 +286,145 @@ internal static class GateApiEndpoints
 
         if (body is null || body.LanNetworks?.Any(network => network is null) == true)
         {
-            return Invalid("Send a JSON object with proxyEnabled (true or false) and/or lanNetworks (a list of CIDRs); nothing else.");
+            return Invalid("Send a JSON object with proxyEnabled (true or false) and/or lanNetworks (a list of networks); nothing else.");
         }
 
-        if (body.LanNetworks?.FirstOrDefault(network => network.Trim().Any(c => c == ',' || char.IsWhiteSpace(c))) is { } bad)
+        if (body.LanNetworks?.Any(network => network.Trim().Any(c => c == ',' || char.IsWhiteSpace(c))) == true)
         {
-            return Invalid($"lanNetworks: one network per entry, not \"{bad}\".");
+            return Invalid("lanNetworks takes one network per entry.");
         }
 
-        var caller = CompatCaller.From(http);
-        var error = await AdminWrite.RunAsync(db, async () =>
+        var options = call.Services.GetRequiredService<HomePortOptions>();
+        var error = await AdminWrite.RunAsync(call.Db, async () =>
         {
-            var gate = await new SettingsStore(db, time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
-            return await GateAdmin.SaveSettingsAsync(db, caller, time, options, body.ProxyEnabled ?? gate.ProxyEnabled, string.Join(", ", body.LanNetworks ?? gate.LanNetworks));
+            if (ETags.Mismatch(ETags.For(await SettingsViewAsync(call, cancellationToken)), ifMatch) is { } changedSince)
+            {
+                return changedSince;
+            }
+
+            var gate = await new SettingsStore(call.Db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
+            return await GateAdmin.SaveSettingsAsync(call.Db, call.Caller, call.Time, options, body.ProxyEnabled ?? gate.ProxyEnabled,
+                string.Join(", ", body.LanNetworks ?? gate.LanNetworks), call);
         }, cancellationToken);
         if (error is not null)
         {
-            return error.ToCompatResult();
+            return error.ToProblem();
         }
 
-        await ReloadAsync(config, health);
-        var saved = await new SettingsStore(db, time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
-        return OrganizrResponse.Success(SettingsView(saved, options, config), "Gate settings saved");
+        await ReloadAsync(call);
+        var view = await SettingsViewAsync(call, cancellationToken);
+        return ETags.With(TypedResults.Ok(view), ETags.For(view));
     }
 
-    private static async Task<IResult> ImportAsync(
-        HttpContext http, HomePortDb db, TimeProvider time, HomePortOptions options, GateConfig config, GateHealth health, CancellationToken cancellationToken)
+    private static async Task<IResult> ImportAsync(AdminCall call, HttpRequest request, bool? preview, CancellationToken cancellationToken)
     {
-        var previewText = http.Request.Query["preview"].ToString();
-        if (!bool.TryParse(previewText.Length == 0 ? "true" : previewText, out var preview))
+        var previewOnly = preview ?? true;
+        if (await ReadTextAsync(request, GateImport.MaxLength, cancellationToken) is not { } text)
         {
-            return Invalid("preview must be true (the default: nothing changes) or false (apply).");
+            return AdminProblem.Result(StatusCodes.Status413PayloadTooLarge, "request.too-large", "The file is larger than 1 MB.");
         }
 
-        if (await ReadTextAsync(http.Request, GateImport.MaxLength, cancellationToken) is not { } text)
-        {
-            return OrganizrResponse.Error("The file is larger than 1 MB.", StatusCodes.Status413PayloadTooLarge);
-        }
-
-        var caller = CompatCaller.From(http);
+        var db = call.Db;
+        var options = call.Services.GetRequiredService<HomePortOptions>();
         GateImportPlan plan;
-        if (preview)
+        AdminError? error = null;
+        if (previewOnly)
         {
-            plan = await GateImport.PreviewAsync(db, caller, time, options, text);
+            (plan, error) = await GateImport.PreviewAsync(db, call.Caller, call.Time, options, text, call);
         }
         else
         {
             GateImportPlan? applied = null;
-            await AdminWrite.RunAsync(db, async () =>
+            error = await AdminWrite.RunAsync(db, async () =>
             {
-                (applied, var importError) = await GateImport.ImportAsync(db, caller, time, options, text);
-                return importError;
+                (applied, var importError) = await GateImport.ImportAsync(db, call.Caller, call.Time, options, text, call);
+                return importError ?? (IsHighRisk(applied) && NeedsHighRisk(call) ? HighRisk("Adding apps or changing who gets in") : null);
             }, cancellationToken);
             db.ChangeTracker.Clear();
             plan = applied!;
-            if (plan.Errors.Count == 0)
+            if (error is null)
             {
-                await ReloadAsync(config, health);
+                await ReloadAsync(call);
             }
         }
 
-        var data = new
+        var result = new ImportResult(previewOnly, !previewOnly && error is null, IsHighRisk(plan),
+            [.. plan.Changes.Select(change => new ImportChangeView(change.Host, change.Action, change.Details, change.ChangesAccess))], plan.LanChange, plan.Errors);
+        if (error is not null && plan.Errors.Count == 0)
         {
-            preview,
-            applied = !preview && plan.Errors.Count == 0,
-            changes = plan.Changes.Select(change => new { host = change.Host, action = change.Action, details = change.Details }),
-            lanChange = plan.LanChange,
-            errors = plan.Errors,
-        };
-        return plan.Errors.Count == 0
-            ? OrganizrResponse.Success(data, preview ? "Preview: nothing was changed" : "Imported")
-            : OrganizrResponse.Error(plan.Errors.Count == 1 ? plan.Errors[0] : $"{plan.Errors.Count} problems; nothing was imported", StatusCodes.Status422UnprocessableEntity, data);
-    }
+            return error.ToProblem();
+        }
 
+        if (plan.Errors.Count > 0)
+        {
+            var refusal = error ?? new AdminError(StatusCodes.Status422UnprocessableEntity, plan.Errors.Count == 1 ? plan.Errors[0] : $"{plan.Errors.Count} problems; nothing was imported.");
+            return AdminProblem.Result(refusal.Status, refusal.Code ?? AdminProblem.CodeFor(refusal.Status), refusal.Message,
+                extra: new Dictionary<string, object?> { ["errors"] = plan.Errors, ["changes"] = result.Changes });
+        }
+
+        return TypedResults.Ok(result);
+    }
 
     /// <summary>What <see cref="View"/> needs besides the app: names for the summary, the gate's LAN, health and the running gate.</summary>
     internal sealed record ViewContext(GateNames Names, IReadOnlyList<System.Net.IPNetwork> GateLan, GateHealth Health, GateConfig Config);
 
-    /// <summary>
-    /// An app with every setting, in the import file's words (so it can be sent back), plus who gets in and its health.
-    /// <c>owner</c> and <c>ownerRef</c> are reserved for who manages the app (HomePort, Rigging or something external):
-    /// null until HomePort records that.
-    /// </summary>
-    internal static object View(GatedApp app, ViewContext context) => new
-    {
-        id = app.Id,
-        host = app.Host,
-        pathPrefix = app.PathPrefix,
-        tabId = app.TabId,
-        upstream = app.BackendUrl,
-        mode = GateImport.ModeName(app.Mode),
-        group = app.MinGroupId,
-        allowUsers = app.AllowedUserIds.Select(id => context.Names.Users.GetValueOrDefault(id)).OfType<string>(),
-        allowGroups = app.AllowedGroupIds,
-        lanNetworks = app.LanCidrs,
-        signInPaths = app.PathPrefixes,
-        paths = app.PathRules.Select(rule => new { prefix = rule.Prefix, access = AccessName(rule.Access), group = rule.MinGroupId }),
-        acceptAnyCertificate = app.AcceptAnyCertificate,
-        allowLocalBackend = app.AllowLocalBackend,
-        preserveHost = app.PreserveHost,
-        passPortalCookies = app.PassPortalCookies,
-        hostOnlyCookie = app.HostOnlyCookie,
-        framing = GateImport.FramingName(app.Framing),
-        extraFrameAncestors = app.ExtraFrameAncestors,
-        fixHttpRedirects = app.FixHttpRedirects,
-        injectBar = app.InjectBar,
-        barStyle = app.BarStyle == GateBarStyle.TopBar ? "top-bar" : "pill",
-        forwardCookies = app.ForwardCookies == GateCookieForwarding.OnlyNamed ? "only-named" : "all",
-        cookieAllowList = app.CookieAllowList,
-        activityTimeoutSeconds = GateRules.IsActivityTimeout(app.ActivityTimeoutSeconds) ? app.ActivityTimeoutSeconds : GateRules.DefaultActivityTimeoutSeconds,
-        connectTimeoutSeconds = app.ConnectTimeoutSeconds,
-        maxRequestBodyMegabytes = app.MaxRequestBodyMegabytes,
-        sameOriginConfirmed = app.SameOriginConfirmed,
-        enabled = app.Enabled,
-        maintenance = app.Maintenance,
-        maintenanceMessage = app.MaintenanceMessage,
-        whoGetsIn = GateSummary.For(app, context.GateLan, context.Names).Text,
-        health = HealthView(app.Id, context.Health, context.Config),
-        owner = (string?)null,
-        ownerRef = (string?)null,
-    };
+    internal static GateAppView View(GatedApp app, ViewContext context) => new(
+        app.Id,
+        app.Host,
+        app.PathPrefix,
+        app.TabId,
+        ItemOwners.Name(app.Owner),
+        app.OwnerRef,
+        app.BackendUrl,
+        GateImport.ModeName(app.Mode),
+        app.MinGroupId,
+        [.. app.AllowedUserIds.Select(id => context.Names.Users.GetValueOrDefault(id)).OfType<string>()],
+        app.AllowedGroupIds,
+        app.LanCidrs,
+        app.PathPrefixes,
+        [.. app.PathRules.Select(rule => new GatePathView(rule.Prefix, AccessName(rule.Access), rule.MinGroupId))],
+        app.AcceptAnyCertificate,
+        app.AllowLocalBackend,
+        app.PreserveHost,
+        app.PassPortalCookies,
+        app.HostOnlyCookie,
+        GateImport.FramingName(app.Framing),
+        app.ExtraFrameAncestors,
+        app.FixHttpRedirects,
+        app.InjectBar,
+        app.BarStyle == GateBarStyle.TopBar ? "top-bar" : "pill",
+        app.ForwardCookies == GateCookieForwarding.OnlyNamed ? "only-named" : "all",
+        app.CookieAllowList,
+        GateRules.IsActivityTimeout(app.ActivityTimeoutSeconds) ? app.ActivityTimeoutSeconds : GateRules.DefaultActivityTimeoutSeconds,
+        app.ConnectTimeoutSeconds,
+        app.MaxRequestBodyMegabytes,
+        app.SameOriginConfirmed,
+        app.Enabled,
+        app.Maintenance,
+        app.MaintenanceMessage,
+        GateSummary.For(app, context.GateLan, context.Names).Text,
+        HealthView(app.Id, context.Health, context.Config));
 
-    private static object HealthView(int id, GateHealth health, GateConfig config)
+    private static GateHealthView HealthView(int id, GateHealth health, GateConfig config)
     {
         var status = health.Status(id);
-        return new
-        {
-            status = status is null ? "unknown" : status.Up ? "up" : "down",
-            statusCode = status?.StatusCode,
-            problem = status?.Problem,
-            @checked = status?.Checked,
-            served = config.Find(id) is not null,
-        };
+        return new GateHealthView(status is null ? "unknown" : status.Up ? "up" : "down", status?.StatusCode, status?.Problem, status?.Checked, config.Find(id) is not null);
     }
 
-    private static object SettingsView(GateSettings gate, HomePortOptions options, GateConfig config) => new
+    private static async Task<GateSettingsView> SettingsViewAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        proxyEnabled = gate.ProxyEnabled,
-        // On and with a public URL: what the gate really does now.
-        active = config.Enabled,
-        lanNetworks = gate.LanNetworks,
-        appDomain = gate.AppDomain,
-        // Set by HomePort__ environment variables; read-only here.
-        portalHost = config.PortalHost,
-        additionalHosts = options.AdditionalHosts,
-        unknownHosts = options.UnknownHosts switch
-        {
-            UnknownHostAnswer.Redirect => "redirect",
-            UnknownHostAnswer.Allow => "allow",
-            _ => "not-found",
-        },
-        accessLog = options.GateAccessLog,
-    };
+        var gate = await new SettingsStore(call.Db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
+        var options = call.Services.GetRequiredService<HomePortOptions>();
+        var config = call.Services.GetRequiredService<GateConfig>();
+        return new GateSettingsView(gate.ProxyEnabled, config.Enabled, gate.LanNetworks, gate.AppDomain, config.PortalHost, [.. options.AdditionalHosts],
+            options.UnknownHosts switch
+            {
+                UnknownHostAnswer.Redirect => "redirect",
+                UnknownHostAnswer.Allow => "allow",
+                _ => "not-found",
+            },
+            options.GateAccessLog);
+    }
 
     private static string AccessName(GatePathAccess access) => access switch
     {
@@ -376,31 +434,37 @@ internal static class GateApiEndpoints
         _ => "app",
     };
 
-    private static async Task<ViewContext> NamesAsync(HttpContext http, HomePortDb db, CancellationToken cancellationToken)
+    private static async Task<ViewContext> ContextAsync(AdminCall call, CancellationToken cancellationToken)
     {
+        var db = call.Db;
         var users = await db.Users.AsNoTracking().Select(u => new { u.Id, u.Username }).ToDictionaryAsync(u => u.Id, u => u.Username, cancellationToken);
         var groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).Select(g => new { g.Id, g.Name }).ToListAsync(cancellationToken);
-        var services = http.RequestServices;
+        var settings = await new SettingsStore(db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
         return new ViewContext(
             new GateNames([.. groups.Select(g => (g.Id, g.Name))], users),
-            await GateLanAsync(db, services.GetRequiredService<TimeProvider>(), cancellationToken),
-            services.GetRequiredService<GateHealth>(),
-            services.GetRequiredService<GateConfig>());
+            GateRules.ParseNetworks(settings.LanNetworks?.OfType<string>() ?? []).Networks,
+            call.Services.GetRequiredService<GateHealth>(),
+            call.Services.GetRequiredService<GateConfig>());
     }
 
-    private static async Task<IReadOnlyList<System.Net.IPNetwork>> GateLanAsync(HomePortDb db, TimeProvider time, CancellationToken cancellationToken) =>
-        GateRules.ParseNetworks((await new SettingsStore(db, time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken)).LanNetworks?.OfType<string>() ?? []).Networks;
+    /// <summary>A token without <c>admin:high</c>; people (sessions) decide by their level, as on the gate page.</summary>
+    private static bool NeedsHighRisk(AdminCall call) => call.IsToken && !call.Allows(AgentScopes.AdminHigh);
 
-    private static async Task ReloadAsync(GateConfig config, GateHealth health)
+    private static bool IsHighRisk(GateImportPlan? plan) => plan is not null && (plan.LanChange is not null || plan.Changes.Any(change => change.ChangesAccess));
+
+    private static AdminError HighRisk(string what) =>
+        new(StatusCodes.Status403Forbidden, $"{what} is High risk: it needs a token with admin:high, or an Admin on the gate page.", Code: "auth.high-risk");
+
+    private static async Task ReloadAsync(AdminCall call)
     {
-        await config.ReloadAsync();
-        _ = health.CheckAllAsync(CancellationToken.None);
+        await call.Services.GetRequiredService<GateConfig>().ReloadAsync();
+        _ = call.Services.GetRequiredService<GateHealth>().CheckAllAsync(CancellationToken.None);
     }
 
     /// <summary>The body as text, or null when it's longer than <paramref name="max"/> characters.</summary>
     private static async Task<string?> ReadTextAsync(HttpRequest request, int max, CancellationToken cancellationToken)
     {
-        using var reader = new StreamReader(request.Body, Encoding.UTF8);
+        using var reader = new StreamReader(request.Body, Encoding.UTF8, leaveOpen: true);
         var buffer = new char[16 * 1024];
         var text = new StringBuilder();
         int read;
@@ -421,7 +485,7 @@ internal static class GateApiEndpoints
 
     private static AdminError Problem(string message) => new(StatusCodes.Status422UnprocessableEntity, message);
 
-    private static IResult Invalid(string message) => OrganizrResponse.Error(message, StatusCodes.Status422UnprocessableEntity);
+    private static IResult Invalid(string message) => AdminProblem.Result(StatusCodes.Status422UnprocessableEntity, "validation", message);
 
-    private static IResult NotFound() => OrganizrResponse.Error("There is no gated app with that id.", StatusCodes.Status404NotFound);
+    private static IResult NotFound() => AdminProblem.Result(StatusCodes.Status404NotFound, "gate.app-not-found", "There's no gated app with that id.");
 }

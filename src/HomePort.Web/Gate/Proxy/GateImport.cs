@@ -72,7 +72,8 @@ internal sealed class GateImportFile
 }
 
 /// <summary>What an import does (or did) to one app: <c>Add</c>, <c>Update</c> or <c>No change</c>.</summary>
-public sealed record GateImportChange(string Host, string Action, string Details);
+/// <param name="ChangesAccess">The change decides who gets in: a new app, or an update to its mode, groups, allow lists, LAN networks or path rules.</param>
+public sealed record GateImportChange(string Host, string Action, string Details, bool ChangesAccess = false);
 
 /// <summary>The outcome of an import, previewed or applied. Nothing is applied while <see cref="Errors"/> has any.</summary>
 public sealed record GateImportPlan(IReadOnlyList<GateImportChange> Changes, string? LanChange, IReadOnlyList<string> Errors);
@@ -113,12 +114,17 @@ internal static class GateImport
     /// What importing <paramref name="text"/> would do, worked out by importing it inside a transaction that is always
     /// rolled back, so the preview runs exactly the checks the real import does.
     /// </summary>
-    public static async Task<GateImportPlan> PreviewAsync(HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, string? text)
+    public static async Task<GateImportPlan> PreviewAsync(HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, string? text) =>
+        (await PreviewAsync(db, caller, time, options, text, call: null)).Plan;
+
+    /// <summary><see cref="PreviewAsync(HomePortDb, CurrentUser, TimeProvider, HomePortOptions, string?)"/> through the admin API, with the refusal the import would answer.</summary>
+    public static async Task<(GateImportPlan Plan, AdminError? Error)> PreviewAsync(
+        HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, string? text, AdminCall? call)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
         try
         {
-            return (await ImportAsync(db, caller, time, options, text)).Plan;
+            return await ImportAsync(db, caller, time, options, text, call);
         }
         finally
         {
@@ -129,10 +135,26 @@ internal static class GateImport
 
     /// <summary>
     /// Imports <paramref name="text"/>. Run it in one transaction (<see cref="AdminWrite"/>): on any error the caller rolls
-    /// everything back. Returns the plan and, when nothing may be applied, the error.
+    /// everything back. Returns the plan and, when nothing may be applied, the error. Through the admin API
+    /// (<paramref name="call"/>), an app the call may not change (<see cref="AdminCall.MayChange"/>) refuses the whole file,
+    /// new apps belong to <see cref="AdminCall.OwnerForNew"/> and the audit entries say which token made them.
     /// </summary>
-    public static async Task<(GateImportPlan Plan, AdminError? Error)> ImportAsync(HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, string? text)
+    public static async Task<(GateImportPlan Plan, AdminError? Error)> ImportAsync(
+        HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, string? text, AdminCall? call = null)
     {
+        void Audit(string action, string detail)
+        {
+            if (call is null)
+            {
+                AdminAudit.Add(db, caller, time, action, detail);
+            }
+            else
+            {
+                AdminAudit.Add(call, action, detail);
+            }
+        }
+
+        AdminError? ownerRefusal = null;
         if (caller.GroupId != GroupLevels.Admin)
         {
             return (new GateImportPlan([], null, ["Only an Admin can import gate rules."]), AdminError.NotAuthorized);
@@ -201,6 +223,13 @@ internal static class GateImport
 
             // Only an app with a host of its own: path-mode apps share HomePort's host and are the tab editor's.
             var existing = await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Host == host && a.PathPrefix == null);
+            if (existing is not null && call?.MayChange(existing.Owner) is { } refusal)
+            {
+                ownerRefusal ??= refusal;
+                errors.Add($"{host}: {refusal.Message}");
+                continue;
+            }
+
             var form = existing is null
                 ? new GateAppForm { Host = host, MinGroupId = GroupLevels.Admin }
                 : GateAdmin.ToForm(existing, userIds, groupIds);
@@ -229,21 +258,27 @@ internal static class GateImport
                 continue;
             }
 
+            if (changed is null && call is not null)
+            {
+                app!.Owner = call.OwnerForNew;
+            }
+
             await db.SaveChangesAsync();
-            AdminAudit.Add(db, caller, time, changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
+            Audit(changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
             changes.Add(changed is null
-                ? new GateImportChange(host, "Add", Summary(app, gateNames, gateLan))
-                : new GateImportChange(host, "Update", Changes(changed, app, gateNames, gateLan)));
+                ? new GateImportChange(host, "Add", Summary(app, gateNames, gateLan), ChangesAccess: true)
+                : new GateImportChange(host, "Update", Changes(changed, app, gateNames, gateLan), ChangesAccess: TouchesAccess(changed)));
         }
 
         if (errors.Count > 0)
         {
-            return Failed(changes, lanChange, errors);
+            var failed = Failed(changes, lanChange, errors);
+            return ownerRefusal is null ? failed : (failed.Item1, ownerRefusal);
         }
 
         var added = changes.Count(c => c.Action == "Add");
         var updated = changes.Count(c => c.Action == "Update");
-        AdminAudit.Add(db, caller, time, "gate.import", string.Create(CultureInfo.InvariantCulture,
+        Audit("gate.import", string.Create(CultureInfo.InvariantCulture,
             $"Imported gate rules: {added} added, {updated} updated, {changes.Count - added - updated} unchanged{(lanChange is null ? string.Empty : ", LAN networks replaced")}"));
         await db.SaveChangesAsync();
         return (new GateImportPlan(changes, lanChange, []), null);
@@ -625,6 +660,9 @@ internal static class GateImport
     /// </summary>
     private static string Summary(GatedApp app, GateNames names, IReadOnlyList<System.Net.IPNetwork> gateLan) =>
         $"{GateSummary.ModeLabel(app.Mode)} · {app.BackendUrl} · {GateSummary.For(app, gateLan, names).Text}";
+
+    /// <summary>Whether a change to an app (its changed field names, as <see cref="GateAdmin.StageAppAsync"/> lists them) decides who gets in.</summary>
+    internal static bool TouchesAccess(IEnumerable<string> changed) => changed.Any(field => AccessFields.Contains(field.Split(' ')[0]));
 
     // The fields that change who gets in; an update that touches any of them says who gets in now.
     private static readonly HashSet<string> AccessFields =

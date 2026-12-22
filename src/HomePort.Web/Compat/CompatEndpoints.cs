@@ -1,5 +1,3 @@
-using HomePort.Web.Gate.Proxy;
-
 namespace HomePort.Web.Compat;
 
 /// <summary>
@@ -50,7 +48,6 @@ internal static class CompatEndpoints
         api.MapPluginsCompat();
         api.MapHomepageCompat();
         api.MapOpsCompat();
-        api.MapGateApi();
 
         // Anything under /api/v2 that no compat route matched, any method. Fallbacks run after every other route.
         api.MapFallback("{**path}", (HttpContext context) =>

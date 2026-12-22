@@ -13,8 +13,6 @@ internal static class ApiTokenScopes
     public const string ConfigWrite = "config:write";
     public const string HomepageRead = "homepage:read";
     public const string ForwardAuth = "forward-auth";
-    public const string GateRead = "gate:read";
-    public const string GateWrite = "gate:write";
     public const string Admin = "admin";
 
     /// <summary>Every scope with what it allows, in the order the admin page lists them.</summary>
@@ -24,8 +22,6 @@ internal static class ApiTokenScopes
         (ConfigWrite, "Rotate credentials: PUT /api/v2/config with widget, app sign-on and client secret keys. Never sign-in or trust settings, addresses or the API key."),
         (HomepageRead, "Read homepage widget data: GET /api/v2/homepage/... (not donations)."),
         (ForwardAuth, "Pass the Organizr-compatible forward-auth check, /api/v2/auth/{group}, as an admin."),
-        (GateRead, "Read the built-in gate: GET /api/v2/gate/apps, /apps/{id}, /health and /settings."),
-        (GateWrite, "Change the built-in gate: everything gate:read allows, plus PATCH /api/v2/gate/apps/{id}, PUT /api/v2/gate/settings and POST /api/v2/gate/import. Never path-mode apps."),
         (Admin, "Everything the Organizr API key can do, on every /api/v2 route."),
     ];
 
@@ -69,9 +65,7 @@ internal static class ApiTokenScopes
         return (scopes.Contains(ConfigRead) && read && IsConfig(pattern)) ||
                (scopes.Contains(ConfigWrite) && HttpMethods.IsPut(method) && Same(pattern, ConfigPath)) ||
                (scopes.Contains(HomepageRead) && read && IsHomepageRead(pattern)) ||
-               (scopes.Contains(ForwardAuth) && forwardAuth) ||
-               (scopes.Contains(GateRead) && read && IsGate(pattern)) ||
-               (scopes.Contains(GateWrite) && IsGate(pattern));
+               (scopes.Contains(ForwardAuth) && forwardAuth);
     }
 
     /// <summary>Whether the request matched a route where a token could act at all (checked before looking one up).</summary>
@@ -80,7 +74,6 @@ internal static class ApiTokenScopes
     private const string ConfigPath = "/api/v2/config";
     private const string HomepagePath = "/api/v2/homepage/";
     private const string DonatePath = "/api/v2/homepage/donate";
-    private const string GatePath = "/api/v2/gate";
 
     private static (string Pattern, bool ForwardAuth)? Route(HttpContext http)
     {
@@ -94,8 +87,6 @@ internal static class ApiTokenScopes
     }
 
     private static bool IsApiRoute(string pattern) => pattern.StartsWith(ApiPrefix, StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsGate(string pattern) => pattern.StartsWith(GatePath + "/", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsConfig(string pattern) =>
         Same(pattern, ConfigPath) || pattern.StartsWith(ConfigPath + "/", StringComparison.OrdinalIgnoreCase);

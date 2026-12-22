@@ -110,7 +110,8 @@ internal static class GateAdmin
 {
     public const int MaxFrameAncestors = 20;
 
-    public static async Task<AdminError?> SaveSettingsAsync(HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, bool proxyEnabled, string? lanText)
+    public static async Task<AdminError?> SaveSettingsAsync(
+        HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, bool proxyEnabled, string? lanText, AdminCall? call = null)
     {
         if (caller.GroupId != GroupLevels.Admin)
         {
@@ -132,7 +133,15 @@ internal static class GateAdmin
         var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
         gate.ProxyEnabled = proxyEnabled;
         gate.LanNetworks = lan;
-        AdminAudit.Add(db, caller, time, "gate.proxy", $"Built-in gate {(proxyEnabled ? "on" : "off")}, {lan.Count} LAN network(s)");
+        var detail = $"Built-in gate {(proxyEnabled ? "on" : "off")}, {lan.Count} LAN network(s)";
+        if (call is null)
+        {
+            AdminAudit.Add(db, caller, time, "gate.proxy", detail);
+        }
+        else
+        {
+            AdminAudit.Add(call, "gate.proxy", detail);
+        }
         await settings.SaveAsync(GateSettings.Section, gate);
         return null;
     }

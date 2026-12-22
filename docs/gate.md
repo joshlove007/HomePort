@@ -599,7 +599,7 @@ HomePort (without a session, unless `HomePort__CookieDomain` covers them).
   and the Overview read that as "imported gate rules: 3 apps added, LAN networks replaced", and the Overview folds the
   import's per-app entries into that one line. `ActivityTimeoutSeconds (100 -> 1200)` and `ConnectTimeoutSeconds` say
   the old and new timeouts. A change through the [API](#automating-the-gate) is written the same way, under the
-  token's name (`API token: <name>`).
+  token's owner and marked with the token (`api:<id>`).
 
 ### Uploads
 
@@ -670,7 +670,7 @@ The host is the request's `Host`, or a trusted proxy's `X-Forwarded-Host`; DSM's
 ## Who can change it
 
 Only Admins change the gate (it decides who reaches other apps); Co-Admins can see the page. Scripts can do the same
-through the [API](#automating-the-gate) with an Admin's token. The settings are
+through the [admin API](#automating-the-gate) with an Admin's token. The settings are
 `gate.proxyEnabled`, `gate.lanNetworks`, `gate.appDomain`, `gate.barStyle` and `gate.wildcard` (the last wildcard test)
 in the `gate` section; apps are rows in `GatedApps`, each with its path rules as JSON in `PathRules` (apps made for a
 tab have its id in `TabId`, path-mode ones their prefix in `PathPrefix`).
@@ -845,55 +845,52 @@ Paste it, **Preview**, check the table, **Apply import**. Then point the hosts a
 
 ## Automating the gate
 
-Everything on Admin > Gate that a script or an AI agent needs is under `/api/v2/gate`, in the same envelope as the
-rest of `/api/v2` (`{"response": {"result": "success", "message": ..., "data": ...}}`, the status code mirroring it).
-Create an [API token](api-tokens.md) on **Admin > API tokens** with one of these scopes:
+Scripts, AI agents and Rigging (the suite's wiring service) manage the gate through HomePort's
+[admin API](admin-api.md), under `/api/admin/v1/gate`, with an API token from **Admin > API tokens** (or an Admin's
+session). Answers are JSON; errors are problem details with a stable `code`; each app and the settings carry an
+`ETag` to send back in `If-Match`.
 
-| Scope | Allows |
-| --- | --- |
-| `gate:read` | `GET /api/v2/gate/apps`, `/apps/{id}`, `/health` and `/settings` |
-| `gate:write` | All of `gate:read`, plus `PATCH /apps/{id}`, `PUT /settings` and `POST /import` |
-| `admin` | Everything, as on every `/api/v2` route |
+| Route | Scope | Does |
+| --- | --- | --- |
+| `GET /api/admin/v1/gate/apps` | `gate:read` | Every app (`items`): its settings in the [import file's](#importing-gate-rules) words (`host`, `upstream`, `mode`, `group`, `enabled`, the timeouts, ...), plus `id`, `pathPrefix`, `tabId`, `owner` and `ownerRef` (who manages it: `homeport`, `rigging` or `external`, and their id for it), `sameOriginConfirmed`, `maintenance`, `whoGetsIn` (the summary sentence) and `health`. No secrets: the gate holds none. |
+| `GET /api/admin/v1/gate/apps/{id}` | `gate:read` | One app, the same way, with its `ETag`. |
+| `PATCH /api/admin/v1/gate/apps/{id}` | `gate:write` | Changes the fields the body gives, in the import file's words; the others stay. Answers `message` (the change in words, or `No change`) and the `app` as saved. |
+| `GET /api/admin/v1/gate/health` | `gate:read` | `gateOn`, and per app `health`: `status` (`up`, `down`, or `unknown` before the first check), `statusCode`, `problem`, `checked`, and `served` (the gate routes it now). |
+| `GET /api/admin/v1/gate/settings` | `gate:read` | `proxyEnabled`, `active` (on and usable), `lanNetworks`, `appDomain`, and, read-only from the environment, `portalHost`, `additionalHosts`, `unknownHosts` and `accessLog`. |
+| `PUT /api/admin/v1/gate/settings` | `gate:write`, High risk | `proxyEnabled` and/or `lanNetworks` (the whole list); a field left out stays. |
+| `POST /api/admin/v1/gate/import?preview=true` | `gate:write` | The [import](#importing-gate-rules), body = the file (either format). `preview=true` (the default) changes nothing; `preview=false` applies it and takes an `Idempotency-Key`. Answers `changes` (`host`, `action` `Add`, `Update` or `No change`, `details`, `changesAccess`), `lanChange`, `highRisk` and `errors`; any error and nothing is imported. |
 
-A gate token counts on these routes only: anywhere else it's a guest, so it can't read the config or manage users.
-An Admin's browser session works too (changes only from HomePort's own pages), and so does the install API key. Every
-change goes through the same checks as the editor and is in the audit log under the token's name, exactly like a change
-on the page; the gate applies it at once.
+What the API refuses, as the editor does:
 
-| Route | Does |
-| --- | --- |
-| `GET /api/v2/gate/apps` | Every app (`data.apps`), each with all its settings in the import file's words (`host`, `upstream`, `mode`, `enabled`, ...), plus `id`, `pathPrefix`, `tabId`, `sameOriginConfirmed`, `maintenance`, `whoGetsIn` (the summary sentence), `health` (as below) and `owner`/`ownerRef` (reserved for who manages the app; `null` for now). No secrets: the gate holds none. |
-| `GET /api/v2/gate/apps/{id}` | One app, the same way. |
-| `PATCH /api/v2/gate/apps/{id}` | Changes the fields the body gives, in the [import file's](#importing-gate-rules) words (`mode`, `group`, `upstream`, `activityTimeoutSeconds`, `connectTimeoutSeconds`, `hostOnlyCookie`, `framing`, `extraFrameAncestors`, `fixHttpRedirects`, `injectBar`, `forwardCookies`, `cookieAllowList`, `enabled`, and the rest of an app's fields); others stay. Answers the app as saved, with the change in words in `message` (or `No change`). |
-| `GET /api/v2/gate/health` | `data.gateOn`, and per app (`id`, `host`, `pathPrefix`, `enabled`, `maintenance`) a `health` object: `status` (`up`, `down` or `unknown` before the first check), `statusCode`, `problem`, `checked`, and `served` (the gate routes it now). |
-| `GET /api/v2/gate/settings` | `proxyEnabled`, `active` (on and usable), `lanNetworks`, `appDomain`, and, read-only from the environment, `portalHost`, `additionalHosts`, `unknownHosts` and `accessLog`. |
-| `PUT /api/v2/gate/settings` | `proxyEnabled` and/or `lanNetworks` (the whole list); a field left out stays. |
-| `POST /api/v2/gate/import?preview=true` | The [import](#importing-gate-rules), body = the file (either format). `preview=true` (the default) changes nothing; `preview=false` applies it. `data` has `preview`, `applied`, `changes` (`host`, `action` `Add`, `Update` or `No change`, `details`), `lanChange` and `errors`; any error is a `422` and nothing is imported. |
+- Anything the form refuses (`422`, with the same words), unknown fields, and the host or group of an app made for a
+  tab (the tab editor's).
+- **Path-mode apps** can be read but not changed (`403` `gate.path-mode`): they share HomePort's origin, so only an
+  Admin signed in to HomePort confirms and edits them, in the tab editor.
+- **Who gets in is High risk.** A new app, or a change to an app's mode, group, allow lists, LAN networks or path
+  rules, and the gate's own settings, need a token with `admin:high` (`403` `auth.high-risk` otherwise). An Admin's
+  session decides by level, as on the page. Everything else (upstream, timeouts, upload limit, framing, cookies, the
+  bar, enabled) only needs `gate:write`. A preview tells you up front: `highRisk: true`.
+- **Owners.** A token limited to one owner (Rigging's) only changes that owner's apps (`403` `owner.not-yours`), and
+  apps it imports belong to that owner.
 
-What the API refuses, as the editor does: anything the form refuses (`422` with the same message, such as HomePort's own
-host or a timeout out of range), unknown fields, and the host or group of an app made for a tab (the tab editor's). A
-**path-mode app** can be read but not changed (`403`): it shares HomePort's origin, so only an Admin signed in to
-HomePort confirms and edits it, in the tab editor. Each caller has 120 reads and 30 changes a minute (`429` with
-`Retry-After: 60` past that), on top of the API token limits.
+Every change goes through the same checks as the editor, is in the audit log like a change on the page (under the
+token's owner, through `api:<token id>`), and applies at once. The admin API's rate limits apply.
 
 ```bash
-TOKEN=hp_...                                   # a gate:write token; keep it out of shell history
-H="Authorization: Bearer $TOKEN"
-curl -fsS -H "$H" https://homepage.example.com/api/v2/gate/apps
-curl -fsS -H "$H" https://homepage.example.com/api/v2/gate/health
+H="Authorization: Bearer $TOKEN"                 # a gate:write token; keep it out of shell history
+B=https://homepage.example.com/api/admin/v1/gate
+curl -fsS -H "$H" $B/apps
+curl -fsS -H "$H" $B/health
 
-# Jellyfin: no sign-in, a long idle timeout
-curl -fsS -X PATCH -H "$H" -H 'Content-Type: application/json' \
-  -d '{"mode": "open", "activityTimeoutSeconds": 3600}' https://homepage.example.com/api/v2/gate/apps/7
+# Raise Jellyfin's idle timeout, but only if nobody changed the app since you read it
+etag=$(curl -fsS -D - -o /dev/null -H "$H" $B/apps/7 | sed -n 's/^etag: //Ip' | tr -d '\r')
+curl -fsS -X PATCH -H "$H" -H "If-Match: $etag" -H 'Content-Type: application/json' \
+  -d '{"activityTimeoutSeconds": 3600}' $B/apps/7
 
 # Preview a file, then apply it
-curl -sS -X POST -H "$H" -H 'Content-Type: application/json' --data-binary @gate.json \
-  'https://homepage.example.com/api/v2/gate/import?preview=true'
-curl -fsS -X POST -H "$H" -H 'Content-Type: application/json' --data-binary @gate.json \
-  'https://homepage.example.com/api/v2/gate/import?preview=false'
-
-curl -fsS -X PUT -H "$H" -H 'Content-Type: application/json' \
-  -d '{"lanNetworks": ["192.168.0.0/24"]}' https://homepage.example.com/api/v2/gate/settings
+curl -sS -X POST -H "$H" -H 'Content-Type: application/json' --data-binary @gate.json "$B/import?preview=true"
+curl -fsS -X POST -H "$H" -H "Idempotency-Key: gate-$(date +%s)" -H 'Content-Type: application/json' \
+  --data-binary @gate.json "$B/import?preview=false"
 ```
 
-HomePort publishes no OpenAPI document; this section and [api-tokens.md](api-tokens.md) are the reference.
+The routes are in the OpenAPI document, `/openapi/v1.json`.
