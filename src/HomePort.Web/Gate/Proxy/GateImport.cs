@@ -646,7 +646,7 @@ internal static class GateImport
     };
 
     /// <summary>A group as a number (0 to 998), a group's name (ignoring case), or <c>"anyone signed in"</c> (998).</summary>
-    private static int? GroupId(JsonElement value, IEnumerable<(int Id, string Name)> groups) => value.ValueKind switch
+    internal static int? GroupId(JsonElement value, IEnumerable<(int Id, string Name)> groups) => value.ValueKind switch
     {
         JsonValueKind.Number when value.TryGetInt32(out var number) => number,
         JsonValueKind.String when value.GetString()!.Trim().Equals("anyone signed in", StringComparison.OrdinalIgnoreCase) => GroupLevels.AnySignedIn,
