@@ -1,0 +1,111 @@
+using System.Data;
+using HomePort.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Dock;
+
+/// <summary>
+/// A tab docked with a Dock app: what the admin granted at pairing and the manifest snapshot taken then. The tab keeps
+/// its own name, icon and visibility; this only adds the Dock side.
+/// </summary>
+public sealed class DockApp
+{
+    /// <summary>The app's origin (<c>https://ship.example.com</c>), lowercase, default port left out.</summary>
+    public string Origin { get; set; } = string.Empty;
+
+    /// <summary>Granted capabilities, space-separated tokens (<c>theme navigate sections</c>).</summary>
+    public string Grants { get; set; } = string.Empty;
+
+    /// <summary>Granted browser features for the iframe's <c>allow</c>, space-separated.</summary>
+    public string Permissions { get; set; } = string.Empty;
+
+    /// <summary>Granted extra sandbox tokens (<c>allow-downloads allow-modals</c>), space-separated.</summary>
+    public string Sandbox { get; set; } = string.Empty;
+
+    /// <summary>The app's base address its manifest is under, for "Check for updates".</summary>
+    public string? ManifestBase { get; set; }
+
+    /// <summary>The manifest as fetched at pairing (at most 64 KiB). HomePort uses only this, never a fresh copy.</summary>
+    public string Manifest { get; set; } = string.Empty;
+
+    public DateTime ManifestFetched { get; set; }
+
+    public DateTime Paired { get; set; }
+
+    public string? PairedBy { get; set; }
+
+    /// <summary>Paired without the app's pairing page: its admin added HomePort by hand (protocol §10.8).</summary>
+    public bool Manual { get; set; }
+
+    /// <summary>The admin accepted at pairing that a HomePort sign-in cookie reaches the app's host (protocol §13.5).</summary>
+    public bool WeakerIsolationAccepted { get; set; }
+
+    /// <summary>The last framing check, and whether the app allowed HomePort then.</summary>
+    public DateTime? LastCheck { get; set; }
+
+    public bool LastCheckAllowed { get; set; }
+}
+
+/// <summary>
+/// The docked tabs, by tab id, in the settings section <see cref="Section"/> (a handful of apps, so no table of their
+/// own). An entry only counts while its tab exists and still opens the entry's origin; every change drops entries whose
+/// tab is gone, so one can't outlive its tab.
+/// </summary>
+public sealed class DockApps
+{
+    public const string Section = "tabs.dock";
+
+    public Dictionary<int, DockApp> Apps { get; set; } = [];
+
+    public static Task<DockApps> LoadAsync(SettingsStore settings, CancellationToken cancellationToken) =>
+        settings.GetAsync<DockApps>(Section, cancellationToken);
+
+    public static async Task<DockApp?> FindAsync(SettingsStore settings, int tabId, CancellationToken cancellationToken) =>
+        (await LoadAsync(settings, cancellationToken)).Apps.GetValueOrDefault(tabId);
+
+    /// <summary>
+    /// Whether <paramref name="app"/> still applies to <paramref name="tab"/>: an iframe tab whose stored address has no
+    /// URL variables and opens the entry's origin. Anything else (an address changed elsewhere, say) isn't docked, in
+    /// the portal, the editor and the list alike.
+    /// </summary>
+    public static bool Applies(Data.Tab tab, DockApp app) =>
+        tab.Type == Data.TabType.Iframe && tab.Url is { } url && !url.Contains('{', StringComparison.Ordinal) &&
+        Uri.TryCreate(url.Trim(), UriKind.Absolute, out var address) && DockRules.Origin(address) == app.Origin;
+
+    /// <summary>Drops a deleted tab's entry.</summary>
+    internal static Task ForgetAsync(HomePortDb db, SettingsStore settings, int tabId, CancellationToken cancellationToken) =>
+        UpdateAsync(db, settings, apps => Task.FromResult(apps.Apps.Remove(tabId)), cancellationToken);
+
+    /// <summary>
+    /// Reads the section, applies <paramref name="change"/> (true when it changed something), drops entries of tabs that
+    /// no longer exist and saves, in a write transaction taken before the read (as <c>TabFrameHints</c> does), or in the
+    /// caller's when there is one.
+    /// </summary>
+    internal static async Task UpdateAsync(HomePortDb db, SettingsStore settings, Func<DockApps, Task<bool>> change, CancellationToken cancellationToken)
+    {
+        var own = db.Database.CurrentTransaction is null
+            ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken)
+            : null;
+        await using (own)
+        {
+            var apps = await LoadAsync(settings, cancellationToken);
+            var changed = await change(apps);
+            var ids = apps.Apps.Keys.ToList();
+            var existing = await db.Tabs.Where(t => ids.Contains(t.Id)).Select(t => t.Id).ToListAsync(cancellationToken);
+            foreach (var gone in ids.Except(existing))
+            {
+                changed |= apps.Apps.Remove(gone);
+            }
+
+            if (changed)
+            {
+                await settings.SaveAsync(Section, apps, cancellationToken);
+            }
+
+            if (own is not null)
+            {
+                await own.CommitAsync(cancellationToken);
+            }
+        }
+    }
+}

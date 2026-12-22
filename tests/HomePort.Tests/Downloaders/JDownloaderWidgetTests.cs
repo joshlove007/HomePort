@@ -2,6 +2,8 @@ using System.Net;
 using System.Text.Json;
 using HomePort.Integrations.JDownloader;
 using HomePort.Web.Homepage;
+using HomePort.Web.Homepage.Widgets.Downloaders;
+using HomePort.Web.Homepage.Widgets.JDownloader;
 
 namespace HomePort.Tests.Downloaders;
 
@@ -44,6 +46,8 @@ public sealed class JDownloaderWidgetTests : IDisposable
         Assert.Equal(["Gentoo stage3"], Names("encryptedItems"));
         Assert.Empty(Names("offlineItems"));
         Assert.False(content.GetProperty("historyItems").GetBoolean());
+        // The bridge's state, LinkGrabber collecting and update ready, in that order.
+        Assert.Equal("""["RUNNING",true,false]""", content.GetProperty("$status").GetRawText());
         var package = content.GetProperty("queueItems")[0];
         Assert.Equal(("Debian netinst", "1.5 GB", 50, "1700000000123"), (package.GetProperty("name").GetString(),
             package.GetProperty("size").GetString(), package.GetProperty("percentage").GetInt32(), package.GetProperty("uuid").GetRawText()));
@@ -100,6 +104,40 @@ public sealed class JDownloaderWidgetTests : IDisposable
         (await CompatCalls.GetAsync(user, QueuePath)).AssertSuccess(null);
     }
 
+    [Theory]
+    [InlineData("/api/myjd")]
+    [InlineData("/api/myjd/")]
+    public async Task The_bridge_is_asked_at_its_address_as_typed(string path)
+    {
+        _app.JDownloader.Path = path;
+        await _app.SetUpAsync("jdownloader", new JDownloaderSettings { Url = FakeJDownloader.BaseUrl + path, Username = FakeJDownloader.Username },
+            JDownloaderSettings.PasswordSecret, FakeJDownloader.Password);
+        using var user = await _app.UserAsync();
+
+        (await CompatCalls.GetAsync(user, QueuePath)).AssertSuccess(null);
+
+        Assert.Equal([$"GET {path}"], _app.JDownloader.Requests);
+    }
+
+    [Fact]
+    public void Adding_or_dropping_the_trailing_slash_needs_the_password_again()
+    {
+        var saved = new JDownloaderSettings { Url = FakeJDownloader.BaseUrl + "/api/myjd" };
+
+        Assert.False(DownloaderAdmin.MayKeepSecret(saved, new JDownloaderSettings { Url = FakeJDownloader.BaseUrl + "/api/myjd/" }));
+        Assert.True(DownloaderAdmin.MayKeepSecret(saved, new JDownloaderSettings { Url = " " + FakeJDownloader.BaseUrl + "/api/myjd " }));
+        Assert.True(DownloaderAdmin.MayKeepSecret(new JDownloaderSettings { Url = FakeJDownloader.BaseUrl }, new JDownloaderSettings { Url = FakeJDownloader.BaseUrl + "/" }));
+    }
+
+    [Fact]
+    public void A_bridge_url_the_card_couldnt_call_isnt_saved()
+    {
+        var spaced = DownloaderAdmin.Validate(JDownloaderWidget.App, new JDownloaderSettings { Url = FakeJDownloader.BaseUrl + "/api/ myjd" });
+
+        Assert.Equal("The JDownloader URL must be one http or https address.", spaced?.Message);
+        Assert.Null(DownloaderAdmin.Validate(JDownloaderWidget.App, new JDownloaderSettings { Url = FakeJDownloader.BaseUrl + "/api/myjd" }));
+    }
+
     [Fact]
     public async Task A_bridge_that_cant_reach_my_jdownloader_or_cant_be_reached_is_a_502()
     {
@@ -121,6 +159,7 @@ public sealed class JDownloaderWidgetTests : IDisposable
     [InlineData("<html>not json</html>")]
     [InlineData("""{"packages":false}""")]
     [InlineData("""{"packages":{"downloader":[{"name":"a","name":"b"}]}}""")]
+    [InlineData("""{"packages":{"downloader":[{"name":"bad \uD800 surrogate"}]}}""")]
     public async Task An_unreadable_bridge_answer_is_a_502(string answer)
     {
         await SetUpAsync();
