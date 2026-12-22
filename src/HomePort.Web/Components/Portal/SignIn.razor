@@ -249,8 +249,13 @@ else
 
         // A fresh install, no accounts at all: nobody could set HomePort up from a sign-in form, so the setup token's
         // first-run card takes its place (HomePort__Setup__Enabled=false turns both off). ?local=1 still shows the form.
-        _firstRun = Local != "1" && Setup.Enabled && !await Db.Users.AnyAsync(Aborted);
+        // A setup post always gets the card, so its handler runs and says so even if someone finished setup meanwhile.
+        _firstRun = Local != "1" && Setup.Enabled && (await IsSetupPostAsync() || !await Db.Users.AnyAsync(Aborted));
     }
+
+    private async Task<bool> IsSetupPostAsync() =>
+        HttpMethods.IsPost(HttpContext.Request.Method) && HttpContext.Request.HasFormContentType &&
+        (await HttpContext.Request.ReadFormAsync(Aborted))["_handler"] == "setup";
 
     /// <summary>
     /// The gated app this signed-in session keeps being sent back here from, if it's a loop (<see cref="HomePort.Web.Gate.Proxy.GateSignInLoops"/>):

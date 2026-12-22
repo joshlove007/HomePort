@@ -1,5 +1,6 @@
 @using HomePort.Web.AdminApi
 @using HomePort.Web.Admin.Overview
+@using Microsoft.EntityFrameworkCore
 @inject SetupToken Token
 @inject SetupOptions Setup
 @inject HomePort.Web.Hosting.HomePortOptions Options
@@ -7,6 +8,7 @@
 @inject SignInThrottle Throttle
 @inject TimeProvider Time
 @inject NavigationManager Navigation
+@inject HomePortDb Db
 
 @* A fresh install with no Admin yet (docs/deploy.md, "A fresh install"): what's going on, where the setup token is, and
    a form that makes the first Admin with it. The form goes through the same checks as POST /api/admin/v1/setup: the
@@ -20,7 +22,12 @@
         <p class="hp-signin-error" role="alert">@_error</p>
     }
 
-    @if (!_addressAccepted && !_posting)
+    @if (_setUpMeanwhile)
+    {
+        <p class="hp-signin-hint">Someone finished setting up HomePort meanwhile, in another tab or on the server. Sign in with that account.</p>
+        <a class="hp-button" href="/signin">Sign in</a>
+    }
+    else if (!_addressAccepted && !_posting)
     {
         <p class="hp-signin-hint">
             For safety, HomePort can only be set up from the computer it runs on or from your home network. Open HomePort at
@@ -129,6 +136,7 @@
     // Blazor only runs a form's handler if that form is on the page, so a post always renders it first (the token may
     // have run out, or the address changed, since the page was loaded); the handler's checks decide.
     private bool _posting;
+    private bool _setUpMeanwhile;
     private int? _minutesLeft;
     private string? _error;
 
@@ -174,7 +182,9 @@
                 Throttle.RecordFailure(ip, account, await PasswordSignIn.GetSettingsAsync(aborted));
             }
 
-            _error = Message(error);
+            // An Admin made in another tab or on the server since this page was loaded: nothing left to set up here.
+            _setUpMeanwhile = error.Code == "setup.closed" && await Db.Users.AnyAsync(u => u.GroupId == GroupLevels.Admin, aborted);
+            _error = _setUpMeanwhile ? null : Message(error);
             _posting = false;
             Refresh();
             return;

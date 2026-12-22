@@ -307,6 +307,27 @@ public sealed class SetupTokenTests
     }
 
     [Fact]
+    public async Task A_setup_post_after_someone_else_finished_setup_says_so()
+    {
+        using var factory = new HomePortFactory { Settings = [SetupOn] };
+        var token = await TokenFileAsync(factory);
+        using var client = factory.AnonymousClient();
+        const string ip = "192.168.1.22";
+        using var get = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin", UriKind.Relative));
+        get.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+        using var page = await client.SendAsync(get, Cancel);
+        var html = await page.Content.ReadAsStringAsync(Cancel);
+        await factory.AddUserAsync("made-on-the-server", GroupLevels.Admin);
+
+        using var posted = await SigninFixture.PostFormAsync(client, ip, new Uri("/signin", UriKind.Relative), html, "setup",
+            ("SetupToken", token), ("Username", "josh"), ("Password", Password), ("Confirm", Password));
+
+        Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
+        Assert.Contains("Someone finished setting up HomePort meanwhile", await posted.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.False(await factory.QueryAsync(db => db.Users.AnyAsync(u => u.Username == "josh", Cancel)));
+    }
+
+    [Fact]
     public async Task With_the_setup_token_off_a_fresh_install_shows_the_sign_in_form()
     {
         using var factory = new HomePortFactory { Settings = [("HomePort:Setup:Enabled", "false")] };
