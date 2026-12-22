@@ -28,5 +28,6 @@ HomePort an original work, we follow a simple clean-room process. **Please read 
 
 ## Pull requests
 
-All changes go through pull requests to `main`. CI must pass and the PR needs an approving review. Never commit
-secrets, tokens or real user data (including from an Organizr database).
+All changes go through pull requests to `main`. CI must pass and the PR needs an approving review. Pull requests that
+only change documentation (`*.md`, `docs/`, `LICENSE`, `NOTICE`) skip the build and image jobs, and those checks
+still count as passed. Never commit secrets, tokens or real user data (including from an Organizr database).
