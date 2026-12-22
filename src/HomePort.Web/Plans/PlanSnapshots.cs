@@ -172,7 +172,9 @@ internal static class PlanSnapshots
                     found.Add(Read(item, "Tab", tab.Name, tab, new { tab = tab with { Id = 0, Order = 0, CategoryId = 0 }, inCategory, frame, dock }, TabLabels, names,
                         [
                             // What the app may really do in its frame: Compatible's comes from the portal-wide settings.
-                            (FrameSandbox, frame.Sandbox ?? None), (FrameAllow, frame.Allow ?? None), (FrameReferrer, frame.ReferrerPolicy ?? None),
+                            (FrameSandbox, frame.Sandbox switch { null => "Not sandboxed: the app may do anything", "" => "Sandboxed: nothing allowed", var tokens => tokens }),
+                            (FrameAllow, string.IsNullOrEmpty(frame.Allow) ? "No extra features" : frame.Allow),
+                            (FrameReferrer, frame.ReferrerPolicy ?? "Browser default (sends HomePort's address)"),
                             .. grants is null ? [] : new[] { (DockGrants, grants.Length > 0 ? grants : None) },
                         ]));
                     break;
