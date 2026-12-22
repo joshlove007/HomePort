@@ -4,6 +4,7 @@
 @implements IDisposable
 @inject IServiceScopeFactory Scopes
 @inject GateConfig Gate
+@inject GateSignInLoops Loops
 @inject TimeProvider Time
 @inject HomePort.Web.Hosting.HomePortOptions Options
 
@@ -33,6 +34,7 @@
                 }
                 <div class="mt-1"><MudLink Href="@AppAddressTest.HelpUrl" Target="_blank">How app addresses work</MudLink></div>
             </MudAlert>
+            @SignInCheck(outcome)
         }
         else
         {
@@ -191,6 +193,37 @@
             }
         </div>
 
+        @if (plan.Prefix is null && (plan.Existing is null || AppAddresses.CanChooseSignIn(plan.Existing)))
+        {
+            <fieldset class="hp-bar-choice">
+                <legend>Who can reach it</legend>
+                <MudRadioGroup T="bool" Value="@(State.Request.AppSignsIn ?? false)" ValueChanged="on => State.Request.AppSignsIn = on">
+                    <MudRadio T="bool" Value="false" Color="Color.Primary">
+                        <span>
+                            <span class="hp-choice-name">People who see the tab, signed in to HomePort (recommended)</span>
+                            <span class="hp-choice-hint">HomePort signs people in before they reach the app.</span>
+                        </span>
+                    </MudRadio>
+                    <MudRadio T="bool" Value="true" Color="Color.Primary">
+                        <span>
+                            <span class="hp-choice-name">Let the app sign people in itself</span>
+                            <span class="hp-choice-hint">No HomePort sign-in: the app's own sign-in page is the only door.</span>
+                        </span>
+                    </MudRadio>
+                </MudRadioGroup>
+                @if (State.Request.AppSignsIn == true)
+                {
+                    <div class="hp-public-warning">
+                        <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Filled" Icon="@Icons.Material.Filled.Public">Public</MudChip>
+                        <MudText Typo="Typo.body2">
+                            Anyone on the internet can reach @Tab.Name and try its sign-in. Only for apps with a strong sign-in of their own
+                            (two-factor, no default admin account), such as Jellyfin or Immich.
+                        </MudText>
+                    </div>
+                }
+            </fieldset>
+        }
+
         <fieldset class="hp-bar-choice">
             <legend>HomePort bar on its pages</legend>
             <MudRadioGroup T="GateBarChoice" Value="@(State.Request.Bar ?? GateBarChoice.Pill)" ValueChanged="SetBar">
@@ -281,6 +314,14 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        if (!ReferenceEquals(State.Outcome, _outcomeSeen))
+        {
+            // Another save: its app gets a fresh sign-in check.
+            _outcomeSeen = State.Outcome;
+            _signInCancel?.Cancel();
+            (_signIn, _signInWaited) = (null, false);
+        }
+
         // Worked out again only when something it depends on changed, not on every keystroke elsewhere.
         var key = (Tab.Type, Tab.SameWindow, Tab.Name, Tab.Url, Tab.LocalUrl, Tab.GroupId, State.Request.Backend, State.Request.ConfirmTrust,
             State.Request.Name, State.Request.OwnAddress);
@@ -523,5 +564,123 @@
     {
         _reachCancel?.Cancel();
         _reachCancel?.Dispose();
+        _disposed = true;
+        _signInCancel?.Cancel();
+        _signInCancel?.Dispose();
+    }
+
+    private bool _disposed;
+
+    // The sign-in check after a save (AppSignInCheck): started by opening the app from here, then watched for a while.
+    private AppSignInState? _signIn;
+    private bool _signInWaited;
+    private CancellationTokenSource? _signInCancel;
+    private AppAddressOutcome? _outcomeSeen;
+
+    /// <summary>The app a save made or changed, when it has an address of its own that signs in with the handshake.</summary>
+    private GateRoute? CheckableApp(AppAddressOutcome outcome) =>
+        outcome is { PathMode: false, AppId: { } appId } && Gate.Find(appId) is { PathPrefix: null, HostOnlyCookie: true } route ? route : null;
+
+    private RenderFragment SignInCheck(AppAddressOutcome outcome) => __builder =>
+    {
+        if (CheckableApp(outcome) is not { } app)
+        {
+            return;
+        }
+
+        <div class="hp-signin-check mt-2" role="status">
+            <MudText Typo="Typo.subtitle2" HtmlTag="h3">Sign-in check</MudText>
+            @if (app.Mode == GateMode.Open)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">It signs people in itself, so there's no HomePort sign-in to check.</MudText>
+            }
+            else
+            {
+                @switch (_signIn)
+                {
+                    case null:
+                        <MudText Typo="Typo.body2">Open it once to check that HomePort signs you in there.</MudText>
+                        break;
+                    case AppSignInState.SignedIn:
+                        <MudText Typo="Typo.body2" Class="hp-address-ok">✓ Signed in OK at @app.Host.</MudText>
+                        break;
+                    case AppSignInState.Loops:
+                        <MudAlert Severity="Severity.Error" Dense="true">
+                            Sign-in loops: @app.Host kept sending you back to sign in. @HomePort.Web.Components.Portal.SignInLoopCard.AdminHintFor(app.Host, usesHandshake: true)
+                        </MudAlert>
+                        break;
+                    case AppSignInState.HandedOver:
+                        <MudAlert Severity="Severity.Warning" Dense="true">
+                            HomePort sent the sign-in to @app.Host, but it never arrived there. Something other than HomePort may answer
+                            https://@app.Host/ (another reverse proxy rule), or the address has a port number.
+                        </MudAlert>
+                        break;
+                    case AppSignInState.Waiting when _signInWaited:
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                            @Tab.Name didn't ask HomePort to sign you in. If it opened and you're in, you were already signed in there, so
+                            that's fine. If no new tab opened, allow it in your browser or open the address yourself.
+                        </MudText>
+                        break;
+                    default:
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="hp-signin-check-spinner" /> Waiting for @app.Host to sign you in…
+                        </MudText>
+                        break;
+                }
+                <MudButton Href="@outcome.Address" Target="_blank" Rel="noopener" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                           StartIcon="@Icons.Material.Filled.OpenInNew" Class="mt-1" OnClick="() => StartSignInCheckAsync(app.Id)">
+                    @(_signIn is null ? "Open it and check sign-in" : "Open it again")
+                </MudButton>
+            }
+        </div>
+    };
+
+    /// <summary>The app is opening in a new browser tab: watch what the handshake records for this session.</summary>
+    private async Task StartSignInCheckAsync(int appId)
+    {
+        _signInCancel?.Cancel();
+        _signInCancel?.Dispose();
+        var cancel = _signInCancel = new CancellationTokenSource(AppSignInCheck.WatchFor);
+        (_signIn, _signInWaited) = (AppSignInState.Waiting, false);
+        if (CurrentUser.From((await AuthenticationState).User).SessionId is not { } sessionId)
+        {
+            return;
+        }
+
+        // A little earlier than the click: the new tab's first request can reach HomePort before the click does.
+        var check = new AppSignInCheck(appId, sessionId, Time.GetUtcNow() - TimeSpan.FromSeconds(5));
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1), Time, cancel.Token);
+                    await using var scope = Scopes.CreateAsyncScope();
+                    var state = await check.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), Loops, Time.GetUtcNow(), cancel.Token);
+                    await InvokeAsync(() =>
+                    {
+                        _signIn = state;
+                        StateHasChanged();
+                    });
+                    if (state is AppSignInState.SignedIn or AppSignInState.Loops)
+                    {
+                        return;
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (!_disposed)
+            {
+                await InvokeAsync(() =>
+                {
+                    _signInWaited = _signInCancel == cancel;
+                    StateHasChanged();
+                });
+            }
+            catch (OperationCanceledException)
+            {
+                // The editor closed.
+            }
+        });
     }
 }

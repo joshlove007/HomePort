@@ -79,7 +79,8 @@ internal static class BarScript
             !route.BarOverlapsPage,
             $"{portalBase}{BarApps.Path}?{app}",
             portalBase + "/account",
-            $"{portalBase}{BarApps.ThemePath}?{app}"));
+            $"{portalBase}{BarApps.ThemePath}?{app}",
+            portalBase + Auth.SignOutEndpoints.SignOutPath));
     }
 
     /// <summary>Every value is JSON-encoded, which also escapes <c>&lt;</c>, quotes and line separators.</summary>
@@ -112,5 +113,6 @@ internal static class BarScript
         [property: JsonPropertyName("pushDown")] bool PushDown,
         [property: JsonPropertyName("apps")] string Apps,
         [property: JsonPropertyName("account")] string Account,
-        [property: JsonPropertyName("theme")] string Theme);
+        [property: JsonPropertyName("theme")] string Theme,
+        [property: JsonPropertyName("signOut")] string SignOut);
 }

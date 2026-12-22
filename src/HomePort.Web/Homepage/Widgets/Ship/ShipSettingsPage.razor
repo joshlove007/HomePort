@@ -13,16 +13,20 @@
 
 <PageTitle>SHIP · Homepage · Admin · HomePort</PageTitle>
 
-<AdminPageShell Title="SHIP">
-    <DescriptionContent>
-        Shows whether SHIP's broker is connected, how many sessions are active, and today's sign-ins and password resets,
-        read from SHIP's Prometheus metrics (<code>/metrics</code>). Turn them on in SHIP with
-        <code>Ship__Metrics__Enabled=true</code> and a metrics token (the <code>ship_metrics_token</code> Docker secret or
-        <code>Ship__Metrics__TokenFile</code>), then give HomePort the same token. HomePort sends it from the server, so it
-        never reaches anyone's browser. Without metrics, the card still shows whether SHIP's broker is connected, from
-        SHIP's open <code>/healthz/ready</code> (SHIP's
-        <a href="https://github.com/joshlove007/SHIP/blob/main/docs/integration-contract.md" target="_blank" rel="noopener noreferrer">integration contract</a>, version 1).
-    </DescriptionContent>
+<AdminPageShell Title="SHIP" Description="Shows SHIP on the homepage: whether its broker is connected, active sessions, and today's sign-ins and password resets.">
+    <Help>
+        <p>
+            HomePort reads SHIP's metrics (<code>/metrics</code>) from the server, with a metrics token that never reaches anyone's
+            browser. To turn them on in SHIP, set <code>Ship__Metrics__Enabled=true</code> and give SHIP a token (the
+            <code>ship_metrics_token</code> Docker secret or <code>Ship__Metrics__TokenFile</code>), restart SHIP, then enter the
+            same token here.
+        </p>
+        <p>
+            Without metrics, the card still shows whether SHIP's broker is connected, from SHIP's open <code>/healthz/ready</code>.
+            See SHIP's <a href="https://github.com/joshlove007/SHIP/blob/main/docs/integration-contract.md" target="_blank" rel="noopener noreferrer">integration contract</a>
+            (version 1) and <a href="@HomePort.Web.Components.Admin.Oidc.ShipSignOnCard.WithShipUrl" target="_blank" rel="noopener noreferrer">Using HomePort with SHIP</a>.
+        </p>
+    </Help>
     <ChildContent>
         @if (_form is null)
         {
@@ -33,6 +37,14 @@
             <MudCard Outlined="true" Class="mb-4">
                 <MudCardContent>
                     <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+                    @if (_test is { } test)
+                    {
+                        <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Warning)" Dense="true" Class="mt-2" role="status">@test.Message</MudAlert>
+                    }
+                    else if (_busy && !string.IsNullOrWhiteSpace(_form.Url))
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2" role="status">Checking SHIP…</MudText>
+                    }
                     <MudTextField Immediate="true" @bind-Value="_form.Url" Label="SHIP URL" Placeholder="https://ship.example.com" Class="mt-2" Disabled="!_isAdmin"
                                   MaxLength="ShipAdmin.MaxUrlLength"
                                   HelperText="The address HomePort's server uses to reach SHIP. https, or plain http on your local network only." />
@@ -45,8 +57,8 @@
                     @if (string.IsNullOrWhiteSpace(_token) && string.IsNullOrWhiteSpace(_form.TokenFile))
                     {
                         <MudAlert Severity="Severity.Info" Dense="true" Class="mt-4">
-                            SHIP needs this token in practice. Without one, SHIP only answers requests that come straight from one of its
-                            <code>Ship__Metrics__AllowedNetworks</code>, never through a reverse proxy.
+                            SHIP needs this token in practice. Without one, SHIP only answers HomePort when it comes straight from one of
+                            SHIP's allowed networks, never through a reverse proxy.
                         </MudAlert>
                     }
 
@@ -65,14 +77,9 @@
                     <RefreshField @bind-Seconds="_refreshSeconds" DefaultSeconds="new ShipSettings().RefreshMs / 1000" Class="mt-4" />
                 </MudCardContent>
                 <MudCardActions>
-                    <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
                 </MudCardActions>
             </MudCard>
-
-            @if (_test is { } test)
-            {
-                <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
-            }
         }
 
         <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
@@ -103,6 +110,23 @@
         _refreshSeconds = _form.RefreshMs / 1000;
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
         _saved.Take(Snapshot);
+    }
+
+    // With a saved address, the page says straight away whether SHIP answers, and what failed if it doesn't.
+    private bool _checkedOnLoad;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await base.OnAfterRenderAsync(firstRender);
+        if (!_checkedOnLoad && _form is { } form)
+        {
+            _checkedOnLoad = true;
+            if (!string.IsNullOrWhiteSpace(form.Url))
+            {
+                await TestAsync();
+                StateHasChanged();
+            }
+        }
     }
 
     private SecretStore Secrets(HomePortDb db) => new(db, Protection, Time, SecretLogger);

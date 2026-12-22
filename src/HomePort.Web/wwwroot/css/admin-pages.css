@@ -150,6 +150,12 @@
   display: none;
 }
 
+/* Above a widget's settings page the switch says what it does ("Shown on the homepage"), so it takes the room it needs. */
+.hp-admin-placement .hp-widget-switch {
+  width: auto;
+  white-space: nowrap;
+}
+
 /* The list: handle, logo, name, the three cells and a Settings slot kept even when a widget has no settings page. The
    grid needs about 1010px (its columns, gaps, padding and border), so it's measured on the list itself, not the
    window: with the drawer open, a 1100px window leaves the list far less. Narrower, the cells wrap. */

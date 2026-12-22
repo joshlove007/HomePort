@@ -27,7 +27,7 @@
     @if (DefaultRefreshSeconds is not null)
     {
         <MudSwitch T="bool" Value="Enabled" ValueChanged="EnabledChanged" Color="Color.Primary" aria-label="@($"Show {Title} on the homepage")">
-            @(Enabled ? "Shown" : "Hidden")
+            @(SwitchLabel ?? (Enabled ? "Shown" : "Hidden"))
         </MudSwitch>
     }
 </div>
@@ -52,6 +52,10 @@
     /// <summary>False where the page has its own refresh field, so there is only one.</summary>
     [Parameter]
     public bool ShowRefresh { get; set; } = true;
+
+    /// <summary>The switch's words; by default "Shown" or "Hidden", as it is.</summary>
+    [Parameter]
+    public string? SwitchLabel { get; set; }
 
     [Parameter, EditorRequired]
     public IReadOnlyList<(int Id, string Name)> GroupChoices { get; set; } = [];

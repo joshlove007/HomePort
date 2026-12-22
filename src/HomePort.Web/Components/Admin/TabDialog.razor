@@ -448,6 +448,7 @@
                 Address.Request.StripPrefix = app.StripPathPrefix;
                 Address.Request.Bar = !app.InjectBar ? GateBarChoice.Off : app.BarStyle == GateBarStyle.TopBar ? GateBarChoice.TopBar : GateBarChoice.Pill;
                 Address.Request.BarMakesRoom = !app.BarOverlapsPage;
+                Address.Request.AppSignsIn = AppAddresses.CanChooseSignIn(app) ? app.Mode == GateMode.Open : null;
             }
         }
 

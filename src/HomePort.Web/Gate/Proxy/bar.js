@@ -147,6 +147,7 @@
     }
     .tile-icon img { width: 36px; height: 36px; object-fit: contain; }
     .tile-icon .glyph { width: 28px; height: 28px; fill: currentColor; }
+    .tile-icon .mark { width: 32px; height: 32px; }
     .footer {
       display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px;
       border-top: 1px solid var(--border); color: var(--muted); font-size: 13px;
@@ -172,6 +173,20 @@
     .action {
       padding: 8px 16px; border-radius: 999px; background: var(--action); color: #fff; font-weight: 600;
     }
+    /* The top bar's account menu: the person's HomePort links, the theme and signing out. */
+    .menu {
+      position: absolute; top: calc(100% + 4px); right: 8px; z-index: 1; display: flex; flex-direction: column; width: 264px;
+      max-width: calc(100vw - 16px); padding: 6px 0; border: 1px solid var(--border); border-radius: 16px;
+      background: var(--surface); color: var(--text); box-shadow: var(--shadow); font-weight: 400; font-size: 14px; line-height: 1.4;
+      transform-origin: top right; animation: open .14s ease-out;
+    }
+    .menu[hidden] { display: none; }
+    .menu > a { gap: 12px; min-height: 40px; padding: 8px 16px; color: var(--text); }
+    .menu > a:hover { background: var(--hover); }
+    .menu > a:focus-visible { outline-offset: -2px; }
+    .menu .icon { width: 20px; height: 20px; color: var(--muted); }
+    .menu .theme { justify-content: space-between; margin: 0; padding: 8px 16px; }
+    .menu hr { width: 100%; margin: 6px 0; border: 0; border-top: 1px solid var(--border); }
     .secondary { padding: 8px 16px; border: 1px solid var(--border); border-radius: 999px; font-weight: 600; color: var(--text); }
     .secondary:hover { background: var(--hover); }
     .skeleton { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; padding: 16px; }
@@ -181,7 +196,7 @@
       ul, .skeleton { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
     @media (prefers-reduced-motion: reduce) {
-      a, button, .icon, .panel, .skeleton span { transition: none; animation: none; }
+      a, button, .icon, .panel, .menu, .skeleton span { transition: none; animation: none; }
     }
     @media print {
       .root { display: none; }
@@ -209,6 +224,8 @@
     collapse: 'M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z',
     search: 'M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
     external: 'M9 5v2h6.59L4 18.59 5.41 20 17 8.41V15h2V5z',
+    home: 'M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z',
+    signOut: 'M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z',
     settings: 'M19.43 12.98c.04-.32.07-.64.07-.98 0-.34-.03-.66-.07-.98l2.11-1.65c.19-.15.24-.42.12-.64l-2-3.46c-.09-.16-.26-.25-.44-.25-.06 0-.12.01-.17.03l-2.49 1c-.52-.4-1.08-.73-1.69-.98l-.38-2.65C14.46 2.18 14.25 2 14 2h-4c-.25 0-.46.18-.49.42l-.38 2.65c-.61.25-1.17.59-1.69.98l-2.49-1c-.06-.02-.12-.03-.18-.03-.17 0-.34.09-.43.25l-2 3.46c-.13.22-.07.49.12.64l2.11 1.65c-.04.32-.07.65-.07.98 0 .33.03.66.07.98l-2.11 1.65c-.19.15-.24.42-.12.64l2 3.46c.09.16.26.25.44.25.06 0 .12-.01.17-.03l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.03.24.24.42.49.42h4c.25 0 .46-.18.49-.42l.38-2.65c.61-.25 1.17-.59 1.69-.98l2.49 1c.06.02.12.03.18.03.17 0 .34-.09.43-.25l2-3.46c.12-.22.07-.49-.12-.64l-2.11-1.65zm-1.98-1.71c.04.31.05.52.05.73 0 .21-.02.43-.05.73l-.14 1.13.89.7 1.08.84-.7 1.21-1.27-.51-1.04-.42-.9.68c-.43.32-.84.56-1.25.73l-1.06.43-.16 1.13-.2 1.35h-1.4l-.19-1.35-.16-1.13-1.06-.43c-.43-.18-.83-.41-1.23-.71l-.91-.7-1.06.43-1.27.51-.7-1.21 1.08-.84.89-.7-.14-1.13c-.03-.31-.05-.54-.05-.74s.02-.43.05-.73l.14-1.13-.89-.7-1.08-.84.7-1.21 1.27.51 1.04.42.9-.68c.43-.32.84-.56 1.25-.73l1.06-.43.16-1.13.2-1.35h1.39l.19 1.35.16 1.13 1.06.43c.43.18.83.41 1.23.71l.91.7 1.06-.43 1.27-.51.7 1.21-1.07.85-.89.7.14 1.13zM12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm0 6c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z',
   };
 
@@ -582,7 +599,7 @@
       row.append(...actions);
       box.append(row);
     }
-    panel.replaceChildren(box, footer());
+    panel.replaceChildren(...[box, footer()].filter(Boolean));
   };
 
   const link = (className, href, text) => {
@@ -591,21 +608,25 @@
     return created;
   };
 
-  // The account button: the person's picture when HomePort has one, else the generic icon (also if it can't load).
+  // The person's picture when HomePort has one, else the generic icon (also if it can't load).
+  const avatar = () => {
+    if (!profile.avatar) {
+      return icon(paths.account);
+    }
+    const picture = element('img', 'avatar');
+    picture.alt = '';
+    picture.decoding = 'async';
+    picture.referrerPolicy = 'no-referrer';
+    picture.addEventListener('error', () => picture.replaceWith(icon(paths.account)), { once: true });
+    picture.src = profile.avatar;
+    return picture;
+  };
+
+  // The account page, as a link in the pill's launcher footer.
   const accountLink = (className, text) => {
     const created = element('a', className);
     created.href = safeUrl(config.account) || config.portal;
-    if (profile.avatar) {
-      const picture = element('img', 'avatar');
-      picture.alt = '';
-      picture.decoding = 'async';
-      picture.referrerPolicy = 'no-referrer';
-      picture.addEventListener('error', () => picture.replaceWith(icon(paths.account)), { once: true });
-      picture.src = profile.avatar;
-      created.append(picture);
-    } else {
-      created.append(icon(paths.account));
-    }
+    created.append(avatar());
     if (text) {
       created.append(element('span', '', text));
     }
@@ -628,10 +649,25 @@
     return created;
   };
 
+  // HomePort's sign-out page: it asks once and signs out with the portal's own form, then shows HomePort's sign-in page.
+  // Left out when HomePort said the person isn't signed in.
+  const signOutLink = (className, withIcon) => {
+    if (answer?.signedIn === false) {
+      return null;
+    }
+    const created = element('a', className);
+    created.href = safeUrl(config.signOut) || config.portal;
+    if (withIcon) {
+      created.append(icon(paths.signOut));
+    }
+    created.append(element('span', '', 'Sign out'));
+    return created;
+  };
+
   const applyTheme = () => {
     container.classList.remove(...themes);
     container.classList.add(profile.theme);
-    panel.querySelectorAll('[data-theme]').forEach(choice => choice.setAttribute('aria-pressed', String(choice.dataset.theme === profile.theme)));
+    root.querySelectorAll('[data-theme]').forEach(choice => choice.setAttribute('aria-pressed', String(choice.dataset.theme === profile.theme)));
   };
 
   // The choice is HomePort's own (its theme cookie, through HomePort), so HomePort and every app's bar follow it. An
@@ -651,12 +687,8 @@
         }));
   };
 
-  // Under the tiles: light or dark, and (in the pill, which has no room for them) the account and settings links.
-  const footer = () => {
-    const box = element('div', 'footer');
-    if ((!topStyle || state.mini || fallback) && answer?.signedIn === true) {
-      box.append(...[accountLink('', 'Account'), settingsLink('', 'Settings')].filter(Boolean));
-    }
+  // Light or dark: three buttons, in the launcher's footer (pill) or the account menu (top bar).
+  const themeChoice = () => {
     const group = element('div', 'theme');
     group.setAttribute('role', 'group');
     label(group, 'Theme');
@@ -671,7 +703,21 @@
       choices.append(choice);
     }
     group.append(element('span', '', 'Theme'), choices);
-    box.append(group);
+    return group;
+  };
+
+  // In the pill, which has no room for an account menu, the launcher's footer holds what the menu would: the account,
+  // settings and sign-out links and the theme. The top bar has its account menu instead, so no footer.
+  const inPill = () => !topStyle || state.mini || fallback;
+  const footer = () => {
+    if (!inPill()) {
+      return null;
+    }
+    const box = element('div', 'footer');
+    if (answer?.signedIn === true) {
+      box.append(...[accountLink('', 'Account'), settingsLink('', 'Settings'), signOutLink('', true)].filter(Boolean));
+    }
+    box.append(themeChoice());
     return box;
   };
 
@@ -761,6 +807,20 @@
     return item;
   };
 
+  // The first tile: back to HomePort itself.
+  const homeTile = () => {
+    const item = element('li');
+    const anchor = element('a', 'tile');
+    anchor.href = config.portal;
+    anchor.title = 'HomePort';
+    const box = element('span', 'tile-icon');
+    box.setAttribute('aria-hidden', 'true');
+    box.append(mark());
+    anchor.append(box, element('span', 'name', 'HomePort'));
+    item.append(anchor);
+    return item;
+  };
+
   const showApps = data => {
     if (data.signedIn !== true) {
       const signIn = safeUrl(data.signInUrl) || config.portal;
@@ -793,6 +853,16 @@
       showState('', 'No apps to show yet.', [link('action', config.portal, 'Open HomePort')]);
       return;
     }
+    // HomePort comes first: in the first group, or in a group of its own when that one has a heading.
+    const first = body.querySelector('.group');
+    if (first.dataset.heading) {
+      const own = element('section', 'group');
+      label(own, 'HomePort');
+      own.removeAttribute('title');
+      own.append(element('ul'));
+      first.before(own);
+    }
+    body.querySelector('.group ul').prepend(homeTile());
     const empty = element('p', 'state');
     empty.setAttribute('role', 'status');
     empty.hidden = true;
@@ -828,7 +898,7 @@
       box.append(icon(paths.search), field);
       parts.push(box);
     }
-    parts.push(body, footer());
+    parts.push(...[body, footer()].filter(Boolean));
     panel.replaceChildren(...parts);
   };
 
@@ -891,6 +961,9 @@
   const setOpen = (open, returnFocus) => {
     if (!launcherButton || isOpen() === open) {
       return;
+    }
+    if (open) {
+      setMenuOpen(false, false);
     }
     panel.hidden = !open;
     launcherButton.setAttribute('aria-expanded', String(open));
@@ -965,6 +1038,64 @@
     next?.focus();
   };
 
+  // --- The account menu (top bar) ------------------------------------------------------------------------------------
+  const menu = element('div', 'menu');
+  menu.id = 'homeport-account';
+  menu.hidden = true;
+  let accountButton = null;
+  const isMenuOpen = () => !menu.hidden;
+
+  const menuLink = (href, path, text) => {
+    const created = element('a');
+    created.href = href;
+    created.append(icon(path), element('span', '', text));
+    return created;
+  };
+
+  // Filled when it opens, so it says what HomePort said last (signed in or not, the settings link).
+  const fillMenu = () => {
+    const items = [];
+    if (answer?.signedIn === false) {
+      items.push(menuLink(safeUrl(answer.signInUrl) || config.portal, paths.account, 'Sign in to HomePort'));
+    } else {
+      items.push(menuLink(safeUrl(config.account) || config.portal, paths.account, 'Account'));
+      if (profile.admin) {
+        items.push(menuLink(profile.admin, paths.settings, 'Settings'));
+      }
+    }
+    items.push(element('hr'), themeChoice(), element('hr'), menuLink(config.portal, paths.home, 'Back to HomePort'));
+    items.push(...[signOutLink('', true)].filter(Boolean));
+    menu.replaceChildren(...items);
+  };
+
+  const setMenuOpen = (open, returnFocus) => {
+    if (!accountButton || isMenuOpen() === open) {
+      return;
+    }
+    if (open) {
+      setOpen(false, false);
+      fillMenu();
+    }
+    menu.hidden = !open;
+    accountButton.setAttribute('aria-expanded', String(open));
+    if (open) {
+      menu.querySelector('a, button')?.focus();
+    } else if (returnFocus) {
+      accountButton.focus();
+    }
+  };
+
+  const makeAccountButton = () => {
+    const created = element('button', 'account');
+    created.type = 'button';
+    created.append(avatar());
+    label(created, 'Your HomePort account');
+    created.setAttribute('aria-controls', menu.id);
+    created.setAttribute('aria-expanded', String(isMenuOpen()));
+    created.addEventListener('click', () => setMenuOpen(!isMenuOpen(), true));
+    return created;
+  };
+
   // --- The bar itself ------------------------------------------------------------------------------------------------
   const makeLauncherButton = () => {
     const created = button('launch', paths.apps, 'Apps');
@@ -1014,10 +1145,15 @@
       toggleState('mini');
       render(true);
     });
-    bar.append(...[homeLink('brand', true), name, element('span', 'spacer'), settingsLink('settings'), accountLink('account'), shrink].filter(Boolean));
+    accountButton = makeAccountButton();
+    bar.append(...[homeLink('brand', true), name, element('span', 'spacer'), settingsLink('settings'), accountButton, shrink].filter(Boolean));
     if (launcherOn) {
       bar.append(panel);
     }
+    if (isMenuOpen()) {
+      fillMenu();
+    }
+    bar.append(menu);
     return bar;
   };
 
@@ -1101,6 +1237,11 @@
   const render = keepFocus => {
     const active = keepFocus ? root.activeElement?.className : null;
     const asTop = topStyle && !state.mini && !fallback;
+    if (!asTop) {
+      // The pill has no account menu: its launcher's footer holds those links.
+      menu.hidden = true;
+      accountButton = null;
+    }
     place(asTop);
     container.replaceChildren(asTop ? buildTop() : buildPill());
     setRoom(asTop && config.pushDown === true);
@@ -1119,20 +1260,27 @@
       setOpen(false, true);
       return;
     }
+    if (event.key === 'Escape' && isMenuOpen()) {
+      event.stopPropagation();
+      setMenuOpen(false, true);
+      return;
+    }
     if (isOpen() && panel.contains(root.activeElement)) {
       move(event);
     }
   });
 
-  // Focus leaving the bar (Tab past the last tile) and a click anywhere else close the launcher.
+  // Focus leaving the bar (Tab past the last tile) and a click anywhere else close the launcher and the account menu.
   root.addEventListener('focusout', event => {
-    if (isOpen() && event.relatedTarget && !root.contains(event.relatedTarget)) {
+    if (event.relatedTarget && !root.contains(event.relatedTarget)) {
       setOpen(false, false);
+      setMenuOpen(false, false);
     }
   });
   document.addEventListener('pointerdown', event => {
-    if (isOpen() && !event.composedPath().includes(host)) {
+    if ((isOpen() || isMenuOpen()) && !event.composedPath().includes(host)) {
       setOpen(false, false);
+      setMenuOpen(false, false);
     }
   }, true);
   // A tile that opens a new window closes the launcher; focus waits on the Apps button.

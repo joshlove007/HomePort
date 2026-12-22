@@ -1,4 +1,7 @@
 using System.Globalization;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.SelfService;
 
@@ -73,4 +76,48 @@ internal static class PasswordExpiry
     /// </summary>
     public static string DismissValue(string sessionId) =>
         Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"homeport-password-notice:{sessionId}")))[..16];
+
+    /// <summary>
+    /// The reminder for the signed-in session of <paramref name="http"/>, or null: not an Active Directory sign-in, not
+    /// due yet, or closed for this session (the dismiss cookie). Read for the portal's announcement bar.
+    /// </summary>
+    public static async Task<PasswordReminder?> ReminderAsync(HttpContext http, DateTime now)
+    {
+        if (CurrentUser.From(http).SessionId is not { } sessionId)
+        {
+            return null;
+        }
+
+        var dismissValue = DismissValue(sessionId);
+        if (http.Request.Cookies[DismissCookie] == dismissValue)
+        {
+            return null;
+        }
+
+        var services = http.RequestServices;
+        // Only sessions an Active Directory sign-in started have an expiry; everyone else stops at this one lookup.
+        var expires = await services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
+            .Where(s => s.Id == sessionId)
+            .Select(s => s.PasswordExpires)
+            .FirstOrDefaultAsync(http.RequestAborted);
+        if (expires is null)
+        {
+            return null;
+        }
+
+        var settings = await services.GetRequiredService<SettingsStore>().GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, http.RequestAborted);
+        return Notice(expires, now, settings.PasswordExpiryNoticeDays) is { } notice
+            ? new PasswordReminder(notice, settings.PasswordPortal.ChangeLink, settings.PasswordPortal.DisplayName, dismissValue)
+            : null;
+    }
+}
+
+/// <summary>
+/// The password reminder as the announcement bar shows it: the <see cref="Notice"/>, where to change the password (null
+/// without a password portal), the portal's name, and the value the dismiss cookie gets when it's closed.
+/// </summary>
+internal sealed record PasswordReminder(PasswordExpiryNotice Notice, string? ChangeLink, string PortalName, string DismissValue)
+{
+    /// <summary>Its place among the announcements: an expired password is Critical, one about to expire a Warning.</summary>
+    public AnnouncementSeverity Severity => Notice.Expired ? AnnouncementSeverity.Critical : AnnouncementSeverity.Warning;
 }

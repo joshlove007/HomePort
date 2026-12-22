@@ -250,6 +250,45 @@ public sealed class PasswordPortalTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task The_reminder_is_one_of_the_announcements_in_its_place_by_severity()
+    {
+        await UseAsync(Directory(), Ship());
+        AddDirectoryPerson("expiring-stacked", DateTime.UtcNow.AddDays(4.5));
+        var now = DateTime.UtcNow;
+        Announcement[] added =
+        [
+            new() { Title = "Stacked outage", Severity = AnnouncementSeverity.Critical, Created = now, Updated = now },
+            new() { Title = "Stacked note", Severity = AnnouncementSeverity.Info, Created = now, Updated = now },
+        ];
+        await _fixture.Factory.UpdateAsync(async db =>
+        {
+            db.Announcements.AddRange(added);
+            await db.SaveChangesAsync(Cancel);
+        });
+        try
+        {
+            using var client = _fixture.Factory.AnonymousClient();
+            using var signIn = await SigninFixture.CompatLoginAsync(client, SigninFixture.NewIp(), ("username", "expiring-stacked"), ("password", DirectoryPassword));
+            var page = await GetAsync(client, "/account");
+
+            // One stack, the outage first, the reminder before the note, and the chip counts all of them.
+            var (outage, reminder, note) = (page.IndexOf("Stacked outage", StringComparison.Ordinal),
+                page.IndexOf("Your password expires in 4 days.", StringComparison.Ordinal), page.IndexOf("Stacked note", StringComparison.Ordinal));
+            Assert.True(outage >= 0 && outage < reminder && reminder < note, $"{outage}, {reminder}, {note}");
+            Assert.Single(System.Text.RegularExpressions.Regex.Matches(page, "aria-label=\"Announcements\""));
+            Assert.Contains(">2 more<", page, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await _fixture.Factory.UpdateAsync(async db =>
+            {
+                db.Announcements.RemoveRange(added);
+                await db.SaveChangesAsync(Cancel);
+            });
+        }
+    }
+
+    [Fact]
     public async Task Without_a_portal_the_banner_says_where_to_change_it_and_its_off_at_zero_days()
     {
         await UseAsync(Directory(), new PasswordPortalSettings());

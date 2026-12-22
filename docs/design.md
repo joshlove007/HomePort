@@ -181,7 +181,9 @@ off by default. The user guide is the wiki page
 - **SHIP is not an identity provider.** It signs people in to SHIP only (a directory password checked by its broker
   on a domain controller or, in its direct LDAP mode, by SHIP itself, or Entra ID for AD accounts) and serves no
   OpenID Connect endpoints to other apps. HomePort keeps its own sign-in.
-  If SHIP ever adds OIDC provider support, HomePort's generic OIDC preset would work with it unchanged.
+  If SHIP ever adds OIDC provider support, HomePort's generic OIDC preset would work with it unchanged. Until then,
+  *Admin > Single sign-on* shows a SHIP card first that says so, links to SHIP's docs, and shows "Set up" when one of
+  the providers there points at SHIP (its discovery URL is on SHIP's address as HomePort knows it, or it's named SHIP).
 - **Shared directory.** HomePort's LDAP sign-in can point at the same AD domain SHIP manages, binding as the user, and
   its directory group mapping turns AD groups into HomePort groups. A password changed in SHIP works in HomePort at
   the next sign-in. With `both`, the old one also keeps working until then (the local copy), unless "Refuse sign-in
