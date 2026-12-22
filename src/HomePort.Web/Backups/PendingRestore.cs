@@ -408,7 +408,24 @@ internal static partial class PendingRestore
             }
         }
 
+        ClearHighRiskTokens(connection, objects);
         return ClearRecoveryCodes(connection, objects);
+    }
+
+    /// <summary>
+    /// Deletes the archive's API tokens with <c>admin:high</c>: one revoked after the export would otherwise work again
+    /// for what's left of its 24 hours. They're short-lived anyway; the Admin makes a new one with their code.
+    /// </summary>
+    private static void ClearHighRiskTokens(SqliteConnection connection, List<(string Type, string Name)> objects)
+    {
+        if (objects.FirstOrDefault(o => o.Type == "table" && string.Equals(o.Name, "ApiTokens", StringComparison.OrdinalIgnoreCase)) is not { Name: { } tokens })
+        {
+            return;
+        }
+
+        using var command = connection.CreateCommand();
+        command.CommandText = $"DELETE FROM {Quote(tokens)} WHERE ' ' || Scopes || ' ' LIKE '% admin:high %'";
+        command.ExecuteNonQuery();
     }
 
     /// <summary>What to tell admins after <paramref name="accounts"/> accounts lost their recovery codes in a restore.</summary>

@@ -1,0 +1,34 @@
+using System.Net;
+using HomePort.Web.Hosting;
+
+namespace HomePort.Web.AdminApi;
+
+/// <summary>
+/// The caller's address when HomePort can vouch for it, for decisions that depend on where a call comes from (the setup
+/// call, a token's allowed networks). Null when it can't: forwarding headers a proxy HomePort doesn't trust left behind,
+/// or a trusted proxy that didn't say who its client was (its own address says nothing about the caller). A direct
+/// connection, a trusted proxy's forwarded client, and a direct call over loopback all count.
+/// </summary>
+internal static class ClientAddress
+{
+    public static IPAddress? Verified(HttpContext http)
+    {
+        var remote = http.Connection.RemoteIpAddress;
+        if (remote is null || http.Request.Headers.ContainsKey("X-Forwarded-For"))
+        {
+            return null;
+        }
+
+        if (!TrustedProxy.IsDirectPeer(http))
+        {
+            return Normal(remote);
+        }
+
+        var peer = TrustedProxy.OriginalPeer(http);
+        return !Equals(remote, peer) ? Normal(remote)
+            : peer is not null && IPAddress.IsLoopback(peer) ? Normal(peer)
+            : null;
+    }
+
+    private static IPAddress Normal(IPAddress address) => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+}

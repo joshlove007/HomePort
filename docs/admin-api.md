@@ -207,8 +207,9 @@ Use it with POST /api/admin/v1/setup (see docs/admin-api.md), or run: docker exe
 - Only from **loopback and private addresses** (10/8, 172.16/12, 192.168/16, fc00::/7, link-local) by default, so an
   install reachable from the internet can't be claimed from outside. `HomePort__Setup__AllowFrom__0=100.64.0.0/10`
   adds a network. Through a reverse proxy, HomePort judges the client's address, so the proxy must be in
-  `HomePort__TrustedProxyNetworks` ([development.md](development.md#bootstrap-settings)); a request forwarded by a
-  proxy it doesn't trust is refused (`setup.address`), since its address is only the proxy's.
+  `HomePort__TrustedProxyNetworks` ([development.md](development.md#bootstrap-settings)) and send
+  `X-Forwarded-For`; a request forwarded by a proxy it doesn't trust, or by a trusted one that didn't name its client,
+  is refused (`setup.address`), since its address is only the proxy's. The same goes for a token's *Only from* networks.
 - At most 5 setup calls per address in 15 minutes.
 - Only its hash is kept, in memory. The file (mode 600) is deleted once setup is done.
 
@@ -220,11 +221,13 @@ Use it with POST /api/admin/v1/setup (see docs/admin-api.md), or run: docker exe
 | `HomePort__Setup__AllowFrom__0..n` | none | More networks the setup call is accepted from. |
 | `HomePort__Setup__PasswordFileFolder` | `/run/secrets` | Where `passwordFile` may point. |
 
-One call makes the first Admin and, if you like, an agent token:
+One call makes the first Admin and, if you like, an agent token. The request carries the setup token and the answer
+the new agent token, so send it over HTTPS (through your reverse proxy), or plain HTTP only from the server itself
+(`http://localhost:8080` on the Docker host), never across the network in clear:
 
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "$SETUP_TOKEN" |
-  curl --config - -X POST http://nas.local:8080/api/admin/v1/setup \
+  curl --config - -X POST https://homeport.example.com/api/admin/v1/setup \
     -H "Content-Type: application/json" \
     --data '{
       "admin": { "username": "josh", "email": "josh@example.com", "passwordFile": "/run/secrets/homeport_admin_pw" },

@@ -91,6 +91,11 @@ internal static class AdminTokenCommand
                 "admin:high can't be made on the command line: make it on the API tokens page with your two-factor code.");
         }
 
+        if (options.Out is { } target && (File.Exists(target) || Directory.Exists(target)))
+        {
+            return await AdminCommands.RefuseAsync(services, command, output, "That file exists already; name a new one for the token.");
+        }
+
         ApiTokenRules.NewApiToken? created = null;
         AdminError? error = null;
         await AdminCommands.InScopeAsync(services, (scope, db) => AdminWrite.RunAsync(db, async () =>
@@ -125,7 +130,9 @@ internal static class AdminTokenCommand
                 await AdminCommands.InScopeAsync(services, (scope, db) => AdminWrite.RunAsync(db, () =>
                     ApiTokensAdmin.RevokeAsync(AdminCall.ForCommandLine(scope), created.Id, null, CancellationToken.None), CancellationToken.None));
                 return await AdminCommands.RefuseAsync(services, command, output,
-                    $"Couldn't write the token to that file ({exception.GetType().Name}); it was revoked again.");
+                    File.Exists(path)
+                        ? "That file exists already; nothing was written to it and the token was revoked again. Name a new file."
+                        : $"Couldn't write the token to that file ({exception.GetType().Name}); it was revoked again.");
             }
 
             await output.WriteLineAsync($"Made API token {created.Id.ToString(CultureInfo.InvariantCulture)} '{created.Name}', ending {ends} UTC. It's in {path} (only you can read it).");

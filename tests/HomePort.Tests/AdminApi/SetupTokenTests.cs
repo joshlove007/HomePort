@@ -169,6 +169,51 @@ public sealed class SetupTokenTests
     }
 
     [Fact]
+    public async Task A_trusted_proxy_that_does_not_name_its_client_is_not_nearby()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:TrustedProxyNetworks:0", "10.9.0.0/16")] };
+        var token = await TokenFileAsync(factory);
+
+        using (var unnamed = await SetupAsync(factory, token, Body(), address: "10.9.0.2"))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, unnamed.StatusCode);
+            Assert.Equal("setup.address", (await AdminApiTests.ProblemAsync(unnamed)).GetProperty("code").GetString());
+        }
+
+        using (var internet = await SetupAsync(factory, token, Body(), address: "10.9.0.2", forwardedFor: "8.8.8.8"))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, internet.StatusCode);
+        }
+
+        using var nearby = await SetupAsync(factory, token, Body(), address: "10.9.0.2", forwardedFor: "192.168.1.30");
+        Assert.Equal(HttpStatusCode.Created, nearby.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_password_file_must_be_a_small_regular_file_reached_without_links()
+    {
+        using var folder = new TempDirectory();
+        using var outside = new TempDirectory();
+        await File.WriteAllTextAsync(Path.Combine(folder.Path, "big"), new string('x', 2000), Cancel);
+        await File.WriteAllTextAsync(Path.Combine(outside.Path, "elsewhere"), Password, Cancel);
+
+        Assert.Null(await SetupEndpoints.ReadPasswordFileAsync(folder.Path, Path.Combine(folder.Path, "big"), Cancel));
+        Assert.Null(await SetupEndpoints.ReadPasswordFileAsync(folder.Path, folder.Path, Cancel));
+        try
+        {
+            File.CreateSymbolicLink(Path.Combine(folder.Path, "link"), Path.Combine(outside.Path, "elsewhere"));
+            Directory.CreateSymbolicLink(Path.Combine(folder.Path, "dir"), outside.Path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Assert.Skip("This machine doesn't let the tests make symbolic links.");
+        }
+
+        Assert.Null(await SetupEndpoints.ReadPasswordFileAsync(folder.Path, Path.Combine(folder.Path, "link"), Cancel));
+        Assert.Null(await SetupEndpoints.ReadPasswordFileAsync(folder.Path, Path.Combine(folder.Path, "dir", "elsewhere"), Cancel));
+    }
+
+    [Fact]
     public void A_setup_token_expires_and_works_only_once()
     {
         var clock = new StoppedClock(new DateTimeOffset(2026, 12, 22, 6, 0, 0, TimeSpan.Zero));

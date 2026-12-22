@@ -140,6 +140,11 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
         {
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
         }
+
+        // An existing file is never overwritten.
+        using var again = new StringWriter();
+        Assert.Equal(1, await AdminCommands.RunAsync(command, _factory.Services, TextReader.Null, again));
+        Assert.Equal(token, (await File.ReadAllTextAsync(path, Cancel)).Trim());
     }
 
     [Fact]

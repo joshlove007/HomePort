@@ -109,7 +109,7 @@ internal static class OverviewEndpoints
             new VersionInfo(HomePortVersion.Text, HomePortVersion.Commit, RuntimeInformation.FrameworkDescription, started, (long)(now - started).TotalSeconds),
             new StorageInfo(AdminOverview.DatabaseBytes(databasePath), migration, Writable(options.ResolvedDataPath),
                 Directory.Exists(Path.Combine(options.ResolvedDataPath, "keys")) && Directory.EnumerateFiles(Path.Combine(options.ResolvedDataPath, "keys"), "*.xml").Any()),
-            new TrustInfo(!string.IsNullOrWhiteSpace(options.PublicUrl), string.IsNullOrWhiteSpace(options.PublicUrl) ? null : options.PublicUrl,
+            new TrustInfo(!string.IsNullOrWhiteSpace(options.PublicUrl), Origin(options.PublicUrl),
                 string.IsNullOrWhiteSpace(options.CookieDomain) ? null : options.CookieDomain, options.GetTrustedProxyNetworks().Count,
                 options.TrustedProxyNetworks.Count == 0, options.FrameAncestors.Count),
             ldap.UsedForSignIn ? $"directory ({ldap.Mode})" : ldap.Mode == LdapSettings.External ? "directory only, not set up" : "HomePort passwords",
@@ -120,6 +120,10 @@ internal static class OverviewEndpoints
             services.GetRequiredService<RecentProblems>().Snapshot(),
             refusals);
     }
+
+    /// <summary>Scheme, host and port of the public URL: never user info, a path or a query it may carry.</summary>
+    private static string? Origin(string? url) =>
+        Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var parsed) ? parsed.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped) : null;
 
     private static bool Writable(string folder)
     {

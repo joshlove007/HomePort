@@ -94,10 +94,11 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
     public bool IsPlanOnly => IsToken && !Allows(AdminApi.AgentScopes.ConfigApply);
 
     /// <summary>
-    /// Whether this call may approve a plan: an Admin on a page or the server, never a token, whatever its scopes
-    /// (<c>admin:high</c> included).
+    /// Whether this call may approve a plan: an Admin on an admin page, or the <c>admin</c> command on the server. Never a
+    /// token whatever its scopes (<c>admin:high</c> included), the setup call, or a session through the API.
     /// </summary>
-    public bool MayApprove => !IsToken && !Caller.IsScopedToken && Caller.GroupId == GroupLevels.Admin;
+    public bool MayApprove =>
+        !IsToken && !Caller.IsScopedToken && Caller.GroupId == GroupLevels.Admin && Via.Kind is AdminVia.Ui or AdminVia.Cli;
 
     /// <summary>An admin page's change, by the caller the page re-read (<c>AdminPage.RunAsCallerAsync</c>).</summary>
     public static AdminCall ForPage(IServiceProvider scope, CurrentUser caller) => new(scope, caller, AdminVia.Page);

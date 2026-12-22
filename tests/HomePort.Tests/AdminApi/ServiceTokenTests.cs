@@ -95,6 +95,8 @@ public sealed class ServiceTokenTests : IClassFixture<HomePortFactory>
         Assert.False(applier.MayApprove);
         Assert.True(person.MayApprove);
         Assert.True(AdminCall.ForCommandLine(scope.ServiceProvider).MayApprove);
+        Assert.False(new AdminCall(scope.ServiceProvider, new CurrentUser(1, "josh", GroupLevels.Admin, null), AdminVia.SetupToken).MayApprove);
+        Assert.False(new AdminCall(scope.ServiceProvider, new CurrentUser(1, "josh", GroupLevels.Admin, "s"), new AdminVia(AdminVia.Api)).MayApprove);
     }
 
     [Fact]

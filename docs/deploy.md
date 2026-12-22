@@ -318,8 +318,9 @@ It's `hps_` and 43 more characters, works for 60 minutes, and only once: the age
 `POST /api/admin/v1/setup` with it to create your Admin account and, if asked, an agent token for itself. Put your
 password in a Docker secret (`passwordFile: /run/secrets/...`) so it never passes through the agent. Only calls from
 this machine or the local network are accepted, and as soon as any Admin exists the token is dead. A restart while there's
-still no Admin makes a new one. Then tell the agent something like: "HomePort is at http://nas.local:8080; the setup
-token is in the log. Set it up with docs/admin-api.md, make me the Admin from /run/secrets/homeport_admin_pw, and keep
+still no Admin makes a new one. The setup call carries the token and its answer the agent's new token, so let the agent
+use HTTPS through your reverse proxy, or run it on the NAS itself against `http://localhost:8080`. Then tell the agent
+something like: "HomePort is at https://homeport.example.com; the setup token is in the log. Set it up with docs/admin-api.md, make me the Admin from /run/secrets/homeport_admin_pw, and keep
 the agent token in ~/.homeport/token."
 
 Already set up? Make a token on *Admin > API tokens > For an AI agent*, or on the server with
