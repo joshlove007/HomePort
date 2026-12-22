@@ -255,7 +255,7 @@ public sealed class OidcAssuranceTests : IDisposable
     {
         var (scope, http, user, account) = await FinishingAsync();
         await using var _ = scope;
-        _test.App.Services.GetRequiredService<OidcEndedSids>().Note("keycloak", "sid-waiting");
+        _test.App.Services.GetRequiredService<OidcEndedSids>().Note("keycloak", "sid-waiting", signed: true);
 
         var finished = await OidcFlow.FinishSignInAsync(
             http, user, new OidcSessionInfo("keycloak", null, null, null, "sid-waiting", OidcAssurance.ByHomePort, null), [], account, user.SecurityStamp, Ct);

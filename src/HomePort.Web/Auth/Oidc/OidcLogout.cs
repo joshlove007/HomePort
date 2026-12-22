@@ -171,7 +171,7 @@ internal static partial class OidcLogout
 
         if (request.Sid is { } endedSid)
         {
-            services.GetRequiredService<OidcEndedSids>().Note(provider, endedSid);
+            services.GetRequiredService<OidcEndedSids>().Note(provider, endedSid, signed: true);
         }
 
         await RevokeAsync(services.GetRequiredService<HomePortDb>(), provider, discovery.Issuer!, request.Sid, request.Sub, "signout.oidc-backchannel", Now(services).UtcDateTime, cancellationToken);
@@ -236,7 +236,7 @@ internal static partial class OidcLogout
 
         // Nothing proves a front-channel request came from the provider, so one that ends nothing is counted as noise
         // (and not written to the audit log).
-        services.GetRequiredService<OidcEndedSids>().Note(provider, sid);
+        services.GetRequiredService<OidcEndedSids>().Note(provider, sid, signed: false);
         if (await RevokeAsync(services.GetRequiredService<HomePortDb>(), provider, issuer, sid, null, "signout.oidc-frontchannel", Now(services).UtcDateTime, cancellationToken) == 0)
         {
             services.GetRequiredService<OidcLogoutLimiter>().RecordFailure(http.Connection.RemoteIpAddress);
@@ -398,11 +398,16 @@ internal sealed class OidcEndedSids(TimeProvider time)
     // Longer than a sign-in waits for its two-factor code (five minutes).
     private static readonly TimeSpan Keep = TimeSpan.FromMinutes(15);
 
-    private readonly OidcConsumedStates _ended = new(time, 20_000);
+    // Signed (back-channel) logouts are kept apart: anyone can send front-channel ones, and filling that list mustn't
+    // push the provider's real logouts out.
+    private readonly OidcConsumedStates _signed = new(time, 20_000);
+    private readonly OidcConsumedStates _unsigned = new(time, 20_000);
 
-    public void Note(string providerId, string sid) => _ended.TryConsume(Key(providerId, sid), time.GetUtcNow() + Keep);
+    public void Note(string providerId, string sid, bool signed) =>
+        (signed ? _signed : _unsigned).TryConsume(Key(providerId, sid), time.GetUtcNow() + Keep);
 
-    public bool Has(string providerId, string? sid) => sid is not null && _ended.Contains(Key(providerId, sid));
+    public bool Has(string providerId, string? sid) =>
+        sid is not null && (_signed.Contains(Key(providerId, sid)) || _unsigned.Contains(Key(providerId, sid)));
 
     private static string Key(string providerId, string sid) => providerId + "\n" + OidcSessionInfo.Cut(sid);
 }
