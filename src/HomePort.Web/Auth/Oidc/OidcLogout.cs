@@ -180,7 +180,8 @@ internal static partial class OidcLogout
 
     /// <summary>
     /// Both logout endpoints: answers <c>no-store</c>, turns away an address that sent too many refused or unmatched
-    /// requests (<see cref="OidcLogoutLimiter"/>), and counts this request when it's refused or names nothing here.
+    /// requests (<see cref="OidcLogoutLimiter"/>), and counts this request when it's refused, names nothing here, or
+    /// found the provider unreachable.
     /// </summary>
     private static async Task<IResult> LimitedAsync(HttpContext http, Func<Task<IResult>> handle)
     {
@@ -193,7 +194,7 @@ internal static partial class OidcLogout
         }
 
         var result = await handle();
-        if (result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status400BadRequest or StatusCodes.Status404NotFound })
+        if (result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status400BadRequest or StatusCodes.Status404NotFound or StatusCodes.Status503ServiceUnavailable })
         {
             limiter.RecordFailure(address);
         }

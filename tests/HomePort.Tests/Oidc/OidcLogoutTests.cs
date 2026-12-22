@@ -116,6 +116,19 @@ public sealed partial class OidcLogoutTests : IDisposable
     }
 
     [Fact]
+    public async Task While_the_key_list_is_down_logout_tokens_dont_each_ask_the_provider_again()
+    {
+        await _test.ConfigureAsync(provider: p => p.BackChannelLogout = true);
+        _test.Idp.JwksDown = true;
+
+        using var first = await PostLogoutAsync(_test.Idp.LogoutToken(new() { ["sid"] = "sid-1" }));
+        using var second = await PostLogoutAsync(_test.Idp.LogoutToken(new() { ["sid"] = "sid-2" }));
+
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, HttpStatusCode.ServiceUnavailable), (first.StatusCode, second.StatusCode));
+        Assert.Equal(1, _test.Idp.JwksRequests);
+    }
+
+    [Fact]
     public async Task Logout_endpoints_are_not_there_while_switched_off()
     {
         await SignedInAsync();

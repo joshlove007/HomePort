@@ -37,13 +37,22 @@ internal static partial class OidcAccounts
 
     /// <summary>
     /// A re-check of a signed-in session, or a sign-in about to start its session: the identity must still be linked to
-    /// <paramref name="userId"/>, the account may still sign in, and the group mapping applies. Returns the account's
-    /// group afterwards. Throws <see cref="OidcSignInException"/> otherwise.
+    /// <paramref name="userId"/>, the account may still sign in (with <paramref name="expectedStamp"/>, its security stamp
+    /// must still be that one), and the group mapping applies. Returns the account's group afterwards. Throws
+    /// <see cref="OidcSignInException"/> otherwise, having changed nothing.
     /// </summary>
     public static Task<int> RefreshAsync(
-        HomePortDb db, OidcSettings settings, string providerId, string providerName, string issuer, string subject, int? mappedGroup, bool updateGroups, int userId, DateTime now, ILogger logger, CancellationToken cancellationToken) =>
+        HomePortDb db, OidcSettings settings, string providerId, string providerName, string issuer, string subject, int? mappedGroup, bool updateGroups, int userId, DateTime now, ILogger logger, CancellationToken cancellationToken,
+        string? expectedStamp = null) =>
         InWriteLockAsync(db, async () =>
         {
+            // Inside the write lock, so a password reset or "sign out everywhere" committed meanwhile can't be undone by the mapping.
+            if (expectedStamp is not null &&
+                await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) != expectedStamp)
+            {
+                throw new OidcSignInException(OidcFlow.EndedWhileFinishing);
+            }
+
             var link = await db.ExternalLogins.Include(l => l.User)
                 .FirstOrDefaultAsync(l => l.Provider == providerId && l.Issuer == issuer && l.Subject == subject, cancellationToken);
             if (link?.User is not { } user || user.Id != userId)

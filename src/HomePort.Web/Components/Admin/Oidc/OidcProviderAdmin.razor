@@ -145,7 +145,7 @@ else if (_provider is not null)
 
     <CascadingValue Value="_preset">
         <CascadingValue Value="_provider">
-            <OidcProviderSecurity @key="_preset.Id" BaseUrl="@BaseUrl" ReadOnly="@(!_isAdmin)" Changed="StateHasChanged" />
+            <OidcProviderSecurity @key="_provider" BaseUrl="@BaseUrl" ReadOnly="@(!_isAdmin)" Changed="StateHasChanged" />
         </CascadingValue>
     </CascadingValue>
 

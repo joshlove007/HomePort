@@ -67,6 +67,10 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
 
     private static readonly TimeSpan CacheFor = TimeSpan.FromHours(1);
     private static readonly TimeSpan MinRefreshInterval = TimeSpan.FromMinutes(1);
+
+    // After a failed read the same address isn't asked again for this long: anyone can post to the logout endpoint, and
+    // a provider that's down mustn't get a request from HomePort for each one.
+    private static readonly TimeSpan RetryAfterFailure = TimeSpan.FromSeconds(15);
     private const string GraphBase = "https://graph.microsoft.com/";
     private const int MaxGraphPages = 10;
 
@@ -97,7 +101,7 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
             return cached;
         }
 
-        var discovery = await http.GetFromJsonAsync<OidcDiscovery>(url, cancellationToken)
+        var discovery = await FetchAsync(url, fresh, () => http.GetFromJsonAsync<OidcDiscovery>(url, cancellationToken), cancellationToken)
             ?? throw new JsonException("The discovery document is empty.");
         if (discovery.InsecureField() is { } insecure)
         {
@@ -139,10 +143,34 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
         }
 
         RequireSecure(jwksUri, "jwks_uri");
-        var json = await http.GetStringAsync(jwksUri, cancellationToken);
+        var json = await FetchAsync(jwksUri, false, () => http.GetStringAsync(jwksUri, cancellationToken), cancellationToken);
         var keys = new JsonWebKeySet(json).GetSigningKeys();
         cache.Set(key, keys, CacheFor);
         return keys;
+    }
+
+    /// <summary>
+    /// Runs <paramref name="fetch"/> for <paramref name="url"/> unless a read of it failed within <see cref="RetryAfterFailure"/>
+    /// (then throws <see cref="HttpRequestException"/> at once), and remembers a failure. <paramref name="always"/> (an
+    /// admin's explicit test) skips the wait.
+    /// </summary>
+    private async Task<T> FetchAsync<T>(string url, bool always, Func<Task<T>> fetch, CancellationToken cancellationToken)
+    {
+        var failed = ("oidc-fetch-failed", url);
+        if (!always && cache.TryGetValue(failed, out _))
+        {
+            throw new HttpRequestException($"Reading {url} failed moments ago; HomePort tries again shortly.");
+        }
+
+        try
+        {
+            return await fetch();
+        }
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            cache.Set(failed, true, RetryAfterFailure);
+            throw;
+        }
     }
 
     /// <summary>The keys the provider publishes right now, read fresh (for the admin page; sign-in keeps using its cache until it needs another key).</summary>

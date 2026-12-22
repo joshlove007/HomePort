@@ -85,6 +85,11 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>The client is registered as public: PKCE alone, and a client secret or assertion is refused.</summary>
     public bool PublicClient { get; set; }
 
+    /// <summary>The key list answers 503 (the provider is down).</summary>
+    public bool JwksDown { get; set; }
+
+    public int JwksRequests { get; private set; }
+
     public Dictionary<string, string> LastTokenForm { get; private set; } = [];
 
     public bool GraphCalled { get; private set; }
@@ -130,11 +135,19 @@ internal sealed class FakeIdp : HttpMessageHandler
                 ["userinfo_endpoint"] = Issuer + "/userinfo",
                 ["jwks_uri"] = Issuer + "/jwks",
             }),
-            "/jwks" => Json(new { keys = PublishSecondKey ? new[] { PublicJwk(_key, KeyId), PublicJwk(_secondKey, SecondKeyId) } : new[] { PublicJwk(_key, KeyId) } }),
+            "/jwks" => Jwks(),
             "/token" => Token(await request.Content!.ReadAsStringAsync(cancellationToken)),
             "/userinfo" when UserInfo is not null => Json(UserInfo),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };
+    }
+
+    private HttpResponseMessage Jwks()
+    {
+        JwksRequests++;
+        return JwksDown
+            ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            : Json(new { keys = PublishSecondKey ? new[] { PublicJwk(_key, KeyId), PublicJwk(_secondKey, SecondKeyId) } : new[] { PublicJwk(_key, KeyId) } });
     }
 
     private HttpResponseMessage GraphPage(HttpRequestMessage request)

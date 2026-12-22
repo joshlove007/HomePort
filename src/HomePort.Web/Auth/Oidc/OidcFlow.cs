@@ -269,11 +269,13 @@ internal static partial class OidcFlow
 
         if (!await FinishSignInAsync(http, user, info, providerTokens, account, stamp, cancellationToken))
         {
-            throw new OidcSignInException("Your sign-in was ended while it was being finished (signed out at the provider, or your account changed). Please sign in again.");
+            throw new OidcSignInException(EndedWhileFinishing);
         }
 
         return Results.Redirect(pending.ReturnUrl ?? BaseUrl(http));
     }
+
+    internal const string EndedWhileFinishing = "Your sign-in was ended while it was being finished (signed out at the provider, or your account changed). Please sign in again.";
 
     /// <summary>
     /// Saves the group mapping (<paramref name="account"/>), starts the session (with what the provider said about the
@@ -296,7 +298,7 @@ internal static partial class OidcFlow
         var name = OidcPresets.Find(info.ProviderId)?.NameFor(provider) ?? info.ProviderId;
         var group = await OidcAccounts.RefreshAsync(
             db, config.Global, info.ProviderId, name, account.Issuer, account.Subject, account.MappedGroup, account.UpdateGroups, user.Id, now,
-            services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken);
+            services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp);
         // The last-Admin rule may have decided differently by the time the mapping was saved.
         if (info.SecondFactor is null && OidcAssurance.Requires(provider.TwoFactor, group))
         {

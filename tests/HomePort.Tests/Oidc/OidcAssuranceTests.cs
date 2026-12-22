@@ -239,15 +239,15 @@ public sealed class OidcAssuranceTests : IDisposable
     }
 
     [Fact]
-    public async Task A_stamp_changed_before_the_session_exists_revokes_it()
+    public async Task A_stamp_changed_before_finishing_starts_no_session()
     {
         var (scope, http, user, account) = await FinishingAsync();
         await using var _ = scope;
 
-        var finished = await OidcFlow.FinishSignInAsync(http, user, new OidcSessionInfo("keycloak", null, null, null, null, null, null), [], account, "an-older-stamp", Ct);
+        await Assert.ThrowsAsync<OidcSignInException>(() =>
+            OidcFlow.FinishSignInAsync(http, user, new OidcSessionInfo("keycloak", null, null, null, null, null, null), [], account, "an-older-stamp", Ct));
 
-        Assert.False(finished);
-        Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => !s.Revoked, Ct)));
+        Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(Ct)));
     }
 
     [Fact]
