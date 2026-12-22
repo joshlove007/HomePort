@@ -47,11 +47,12 @@ reach it, and delete exports you no longer need. HomePort can't recover a forgot
   never deleted by the retention and doesn't count towards *N*, since it's the way back from the last restore. The
   page labels it *Safety copy from before the restore on &lt;date&gt;, kept until the next restore*. The next
   restore's safety copy takes its place, and from then on the older one follows the retention like any other. An
-  admin can still delete it by hand. A restore that isn't applied after all gives that place back: its safety copy is
-  relabelled *Before a restore that wasn't applied* and follows the retention. The copy is recognised by its note, so
-  a restore whose safety copy's note can't be written isn't applied, and a backup whose note can't be read is left
-  alone by the retention (the page says so) until an admin deletes it. Every backup gets its own name: one made in the
-  same second as another
+  admin can still delete it by hand. The copy is only noted *before a restore* once the restore's database swap is
+  done; until then, and for good if the restore isn't applied, it's an ordinary backup (*Before a restore that wasn't
+  applied*), so a failed restore never takes the place of the last one that happened. If that note can't be written,
+  HomePort stops like for the other steps after the swap, and the next start tries again. A backup whose note can't be
+  read is left alone by the retention (the page says so) until an admin deletes it. Every backup gets its own name: one
+  made in the same second as another
   gets `-2`, `-3`, ... after the highest number that second already has (never a gap a deleted one left) and never
   replaces it (a restore's safety copy and the copy before the restored database's migrations, say).
 - The same copies are behind the Organizr-compatible routes (`/api/v2/backup`), see [deploy.md](deploy.md#10-backups);
@@ -106,7 +107,7 @@ Restoring takes three steps on the page and a restart:
 
 At the next start, before anything opens the database:
 
-- the current database is copied to `backups/` (its note says *before a restore*);
+- the current database is copied to `backups/` (its note says *before a restore* once the swap below is done);
 - the current database (with its `-wal`/`-shm` files), `images/` and `certs/` move to
   `<data>/restore-previous/<time>/` (the newest three are kept);
 - the archive's database and files take their place, with its sessions, password reset links and sign-in codes
@@ -148,8 +149,9 @@ Each of these steps is recorded in `restore.json` (written to a temporary file a
 done, together with the warnings so far (names of secrets that couldn't be read, never values), and the marker only
 goes once the restore is in the audit log. A start after a crash carries on from the last recorded step (no second
 safety copy, which would be of the restored database; no second audit entry, found by the restore's id), and only a
-restore whose database swap never happened is reported as failed. If a step after the swap fails (moving the images
-into place, protecting the secrets again, moving the alerts checkpoint aside), HomePort **stops instead of starting**: the step isn't recorded and the
+restore whose database swap never happened is reported as failed. If a step after the swap fails (noting the safety
+copy as the one to keep, moving the images into place, protecting the secrets again, moving the alerts checkpoint
+aside), HomePort **stops instead of starting**: the step isn't recorded and the
 staged files stay, so fixing the cause (the log says what failed) and starting again finishes the restore. Only a
 value that can't be read is a warning rather than a stop.
 

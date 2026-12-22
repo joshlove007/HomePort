@@ -408,6 +408,9 @@ public sealed class RestoreApplyTests
         Assert.Null(await PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance, protection: null, stopAfter: RestoreStep.Swapped));
         var marker = PendingRestore.Read(data.Path)!;
         Assert.Equal(RestoreStep.Swapped, marker.Step);
+
+        // Its safety copy is an ordinary backup until a start after the swap notes it as the one to keep.
+        Assert.Equal(BackupNote.BeforeFailedRestore, BackupNote.Read(Path.Combine(data.Path, DatabaseSetup.BackupFolderName, marker.SafetyBackup!)).Kind);
         Assert.True(File.Exists(Path.Combine(tabs, "upload-later.png")));
         Assert.True(File.Exists(Path.Combine(data.Path, SecurityAlertState.FileName)));
         SqliteConnection.ClearAllPools();
@@ -657,29 +660,32 @@ public sealed class RestoreApplyTests
     }
 
     [Fact]
-    public async Task A_restore_whose_safety_copy_cannot_be_marked_is_not_applied()
+    public async Task A_safety_copy_that_cannot_be_noted_after_the_swap_stops_startup_and_the_next_start_notes_it()
     {
         using var data = new TempDirectory();
-        var tabs = Directory.CreateDirectory(Path.Combine(data.Path, "images", "tabs")).FullName;
-        await StageExportAsync(data, "unmarked-copy-admin", () => File.WriteAllTextAsync(Path.Combine(tabs, "upload-kept.png"), "synthetic image", Ct));
-        File.Delete(Path.Combine(tabs, "upload-kept.png"));
+        await StageExportAsync(data, "unmarked-copy-admin", () => Task.CompletedTask);
         SqliteConnection.ClearAllPools();
 
         // The safety copy's note has nowhere to go, so the retention wouldn't know to spare the copy.
         var clock = new FixedTime(new DateTimeOffset(2031, 2, 3, 4, 5, 6, TimeSpan.Zero));
-        var blocked = Directory.CreateDirectory(Path.Combine(data.Path, DatabaseSetup.BackupFolderName, "homeport-20310203040506.db.json")).FullName;
-        var outcome = await PendingRestore.ApplyAsync(data.Path, clock, NullLogger.Instance, protection: null);
+        var copy = Path.Combine(data.Path, DatabaseSetup.BackupFolderName, "homeport-20310203040506.db");
+        var blocked = Directory.CreateDirectory(BackupNote.PathFor(copy)).FullName;
+        var stopped = await Assert.ThrowsAsync<InvalidOperationException>(() => PendingRestore.ApplyAsync(data.Path, clock, NullLogger.Instance, protection: null));
 
-        Assert.True(outcome is { Applied: false, Problem: not null });
-        Assert.True(File.Exists(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName)));
-        Assert.False(File.Exists(Path.Combine(tabs, "upload-kept.png")));
-        Assert.True(File.Exists(Path.Combine(PendingRestore.Folder(data.Path), PendingRestore.FailedMarkerName)));
-        Assert.True(Directory.Exists(blocked));
-        Assert.False(File.Exists(Path.Combine(data.Path, DatabaseSetup.BackupFolderName, "homeport-20310203040506.db")));
+        Assert.Contains("noting homeport-20310203040506.db as the safety copy to keep", stopped.Message, StringComparison.Ordinal);
+        Assert.Equal(RestoreStep.Swapped, PendingRestore.Read(data.Path)!.Step);
+        Assert.True(File.Exists(copy));
+
+        Directory.Delete(blocked);
+        SqliteConnection.ClearAllPools();
+        var outcome = await PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance, protection: null);
+
+        Assert.True(outcome is { Applied: true });
+        Assert.Equal(BackupNote.BeforeRestore, BackupNote.Read(copy).Kind);
     }
 
     [Fact]
-    public async Task A_restore_that_is_not_applied_gives_up_the_kept_place_its_safety_copy_took()
+    public async Task A_restore_that_is_not_applied_leaves_the_last_applied_restores_copy_as_the_one_kept()
     {
         using var data = new TempDirectory();
         await StageExportAsync(data, "failed-swap-admin", () => Task.CompletedTask);
@@ -689,11 +695,10 @@ public sealed class RestoreApplyTests
         var backups = Directory.CreateDirectory(Path.Combine(data.Path, DatabaseSetup.BackupFolderName)).FullName;
         var applied = Path.Combine(backups, "homeport-20200101000000.db");
         var thisOne = Path.Combine(backups, "homeport-20200102000000.db");
-        foreach (var path in new[] { applied, thisOne })
-        {
-            await File.WriteAllTextAsync(path, "synthetic backup", Ct);
-            new BackupNote(BackupNote.BeforeRestore, "test", null).Write(path);
-        }
+        await File.WriteAllTextAsync(applied, "synthetic backup", Ct);
+        new BackupNote(BackupNote.BeforeRestore, "test", null).Write(applied);
+        await File.WriteAllTextAsync(thisOne, "synthetic backup", Ct);
+        new BackupNote(BackupNote.BeforeFailedRestore, "test", null).Write(thisOne);
 
         var marker = PendingRestore.Read(data.Path)! with { Step = RestoreStep.Copied, Previous = "failed", SafetyBackup = Path.GetFileName(thisOne) };
         await File.WriteAllTextAsync(Path.Combine(PendingRestore.Folder(data.Path), PendingRestore.MarkerName), JsonSerializer.Serialize(marker, WebJson), Ct);
