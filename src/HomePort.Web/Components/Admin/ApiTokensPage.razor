@@ -25,7 +25,7 @@
     <p>
         <strong>For an AI agent</strong> makes a short-lived token (@ApiTokensAdmin.AgentDefaultDays days by default, at most @ApiTokensAdmin.AgentMaxDays) for
         HomePort's admin API, <code>/api/admin/v1</code>, named after the agent and you. It starts able to read and to propose changes, which wait
-        for your approval; tick "Make everyday changes without asking" only for an agent you trust with that. Give it only the scopes the job needs. A token never makes
+        for your approval on <MudLink Href="@Plans.PlansAdmin.ApprovalPath">Agent plans</MudLink>; tick "Make everyday changes without asking" only for an agent you trust with that. Give it only the scopes the job needs. A token never makes
         another token; <code>admin:high</code> (High-risk changes) needs your two-factor code and ends after 24 hours.
     </p>
     <p>
@@ -222,7 +222,7 @@
         // A service reads and proposes; applying without a person's approval is an explicit choice.
         _form = kind == ApiToken.KindService
             ? new ApiTokenForm(ApiTokensAdmin.ServiceDefaultDays, AdminTokenCommand.ServiceDefaults)
-            : new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentPreset);
+            : new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentDefaults);
     }
 
     // A scope both APIs share (once the gate's land in /api/v2) is listed once, under the Organizr-compatible API.
@@ -246,6 +246,12 @@
         {
             <MudText Typo="Typo.body2" Class="hp-choice-note">
                 Needs two-factor sign-in on your account. <MudLink Href="/account/security">Set it up</MudLink>
+            </MudText>
+        }
+        @if (scope.Name == AgentScopes.ConfigPlan)
+        {
+            <MudText Typo="Typo.body2" Class="hp-choice-note">
+                You approve or decline them in Admin &gt; Access &gt; <MudLink Href="@Plans.PlansAdmin.ApprovalPath" Typo="Typo.body2">Agent plans</MudLink>.
             </MudText>
         }
     };
@@ -309,7 +315,7 @@
         _agentName = null;
         _networks = null;
         _code = null;
-        _form = agent ? new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentPreset) : new ApiTokenForm(ApiTokenRules.DefaultDays, []);
+        _form = agent ? new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentDefaults) : new ApiTokenForm(ApiTokenRules.DefaultDays, []);
         _showForm = true;
         Focus.Open("#hp-token-form");
     }

@@ -8,6 +8,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Auth.DirectoryGroups;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Gate;
+using HomePort.Web.Gate.Proxy;
 using HomePort.Web.SecurityAlerts;
 using HomePort.Web.Sso;
 using HomePort.Web.Sso.Jellyfin;
@@ -303,6 +304,32 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task An_app_made_public_alerts_with_its_host_each_time_and_has_its_own_switch()
+    {
+        await UseSettingsAsync(s => s.NewAdmin = false);
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+        var admin = await Factory.AddUserAsync("alerts-public-admin", GroupLevels.Admin);
+
+        await AuditAsync(GateAdmin.PublicAction, "Gated app 3 'tv.example.com': anyone who finds it can reach it without signing in to HomePort", admin);
+        // A plan's entry ends with the token that asked; the same app again isn't held back.
+        await AuditAsync(GateAdmin.PublicAction, "Gated app 3 'tv.example.com': anyone who finds it can reach it without signing in to HomePort; asked for by token 'x'", admin);
+        // Anything that doesn't read as a host isn't repeated.
+        await AuditAsync(GateAdmin.PublicAction, "Gated app 4 'hp_secret value': no HomePort sign-in", admin);
+
+        var alerts = await ScanAsync();
+        Assert.Equal(3, alerts.Count);
+        Assert.All(alerts, alert => Assert.Equal(SecurityEvent.AppPublic, alert.Event));
+        Assert.Equal(["An app was made public: tv.example.com", "An app was made public: tv.example.com", "An app was made public: an app"], alerts.Select(a => a.Title));
+        Assert.StartsWith("alerts-public-admin made tv.example.com public: HomePort no longer asks people to sign in", alerts[0].Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("hp_secret", string.Concat(alerts.Select(a => a.Text)), StringComparison.Ordinal);
+
+        await UseSettingsAsync(s => (s.NewAdmin, s.AppPublic) = (false, false));
+        await AuditAsync(GateAdmin.PublicAction, "Gated app 5 'quiet.example.com': no HomePort sign-in", admin);
+        Assert.Empty(await ScanAsync());
+    }
+
+    [Fact]
     public async Task A_restart_carries_on_from_where_the_last_look_stopped()
     {
         await UseSettingsAsync();
@@ -474,7 +501,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         var fresh = Status(_ => { });
         Assert.Equal("Not delivering: turn on email, a webhook or ntfy", fresh.Summary);
-        Assert.Equal((AdminStatus.NeedsSetup, false, "7 of 7 alerts on"), (fresh.Status, fresh.Delivering, fresh.EventsText));
+        Assert.Equal((AdminStatus.NeedsSetup, false, "8 of 8 alerts on"), (fresh.Status, fresh.Delivering, fresh.EventsText));
 
         Assert.Equal("Not delivering: webhook needs setup", Status(s => s.Webhook.Enabled = true, secret: false).Summary);
         // Chosen admins who can't get it (demoted, disabled, locked, no address) don't count.
@@ -492,8 +519,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal("Delivering to email and ntfy", working.Summary);
         Assert.Equal((AdminStatus.Ok, "Ready", null), (working.Status, working[AlertChannel.Email].Label, working[AlertChannel.Ntfy].Label));
 
-        var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.BackupRestore, s.AgentPlan, s.Ntfy.Enabled) =
-            (false, false, false, false, false, false, false, true));
+        var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.BackupRestore, s.AgentPlan, s.AppPublic, s.Ntfy.Enabled) =
+            (false, false, false, false, false, false, false, false, true));
         Assert.Equal((AdminStatus.Off, false, "Off: no alerts are switched on"), (quiet.Status, quiet.Delivering, quiet.Summary));
     }
 

@@ -173,7 +173,9 @@ internal static partial class OidcLogout
             return Error("invalid_request", exception.Message);
         }
 
-        if (services.GetRequiredService<OidcLogoutReplay>().TryUse(provider, request.Jti, request.KeepUntil) != StateUse.Consumed)
+        // Taken now, so the same token sent twice at once ends sessions once; given back below unless the logout is saved.
+        var replay = services.GetRequiredService<OidcLogoutReplay>();
+        if (replay.TryUse(provider, request.Jti, request.KeepUntil) != StateUse.Consumed)
         {
             LogRefused(Logger(http), provider, "a logout token was sent again (same jti)");
             return Error("invalid_request", "This logout token was already used.");
@@ -188,7 +190,18 @@ internal static partial class OidcLogout
             services.GetRequiredService<OidcRecentLogouts>().NoteSubject(provider, endedSubject);
         }
 
-        await RevokeAsync(services.GetRequiredService<HomePortDb>(), provider, discovery.Issuer!, request.Sid, request.Sub, "signout.oidc-backchannel", Now(services).UtcDateTime, cancellationToken);
+        try
+        {
+            await RevokeAsync(services.GetRequiredService<HomePortDb>(), provider, discovery.Issuer!, request.Sid, request.Sub, "signout.oidc-backchannel", Now(services).UtcDateTime, cancellationToken);
+        }
+        catch
+        {
+            // Nothing was saved (the database was busy, the request ended): the provider retries with the same token,
+            // and that try must count.
+            replay.Release(provider, request.Jti);
+            throw;
+        }
+
         return Results.Ok();
     }
 
@@ -407,7 +420,12 @@ internal sealed class OidcLogoutReplay(TimeProvider time)
 {
     private readonly OidcConsumedStates _used = new(time, 20_000);
 
-    public StateUse TryUse(string providerId, string jti, DateTimeOffset keepUntil) => _used.TryConsume(providerId + "\n" + jti, keepUntil);
+    public StateUse TryUse(string providerId, string jti, DateTimeOffset keepUntil) => _used.TryConsume(Key(providerId, jti), keepUntil);
+
+    /// <summary>Gives a token back after its logout couldn't be saved, so the provider's retry is taken.</summary>
+    public void Release(string providerId, string jti) => _used.Forget(Key(providerId, jti));
+
+    private static string Key(string providerId, string jti) => providerId + "\n" + jti;
 }
 
 /// <summary>

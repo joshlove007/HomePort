@@ -104,10 +104,10 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
-    public async Task Create_token_prints_only_the_token_and_audits_the_command_line()
+    public async Task Create_token_prints_only_the_token_defaults_to_plan_only_and_audits_the_command_line()
     {
         var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
-        var command = AdminCommands.Parse(["create-token", "--for", owner.Username, "--agent", "Claude Code on nas", "--scopes", "read,config:plan", "--days", "1"]);
+        var command = AdminCommands.Parse(["create-token", "--for", owner.Username, "--agent", "Claude Code on nas", "--days", "1"]);
         Assert.NotNull(command);
 
         using var output = new StringWriter();

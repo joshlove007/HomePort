@@ -207,17 +207,30 @@ internal static partial class OidcFlow
         // The group mapping is saved only once the sign-in has passed its second step (FinishSignInAsync), so a sign-in
         // refused here can't move the account (and its other sessions) into a group that needs one.
         var updateGroups = provider.ShouldUpdateGroups(settings);
-        var user = await OidcAccounts.FindOrCreateAsync(
-            db, settings, providerId, name, avatars.Sync ? forAccount with { Picture = null } : forAccount, redeemed.MappedGroup, updateGroups: false, now,
-            services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken);
-        var stamp = user.SecurityStamp;
-        var group = await OidcAccounts.GroupAfterMappingAsync(db, settings, user, redeemed.MappedGroup, updateGroups, cancellationToken);
+        var accountsLogger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts));
+        var accountIdentity = avatars.Sync ? forAccount with { Picture = null } : forAccount;
+        var user = await OidcAccounts.FindOrLinkAsync(
+            db, settings, providerId, name, accountIdentity, redeemed.MappedGroup, updateGroups: false, now, accountsLogger, cancellationToken);
+        var stamp = user?.SecurityStamp;
+        // A first sign-in makes its account only once it has passed its second step; until then this is what it would make.
+        var newAccount = user is null ? await OidcAccounts.NewAccountAsync(db, settings, name, accountIdentity, redeemed.MappedGroup, now, cancellationToken) : null;
+        var group = user is null
+            ? newAccount!.GroupId
+            : await OidcAccounts.GroupAfterMappingAsync(db, settings, user, redeemed.MappedGroup, updateGroups, cancellationToken);
         var account = new OidcAccountUpdate(
             identity.Issuer, identity.Subject, redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), attributes);
 
-        if (group == GroupLevels.Admin)
+        void RememberClaims(User signingIn)
         {
-            services.GetService<IdentityPreviews>()?.RememberClaims(user.Id, providerId, claims);
+            if (group == GroupLevels.Admin)
+            {
+                services.GetService<IdentityPreviews>()?.RememberClaims(signingIn.Id, providerId, claims);
+            }
+        }
+
+        if (user is not null)
+        {
+            RememberClaims(user);
         }
 
         var providerTokens = new Dictionary<string, string>();
@@ -246,7 +259,7 @@ internal static partial class OidcFlow
         var proved = OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr);
         var retryAcr = OidcAssurance.RetryAcr(provider, redeemed.Discovery);
         var needsCodeAnswer = !(provider.TrustProviderTwoFactor && proved) && (!provider.TrustProviderTwoFactor || OidcAssurance.Requires(provider.TwoFactor, group));
-        var hasCode = needsCodeAnswer && await services.GetRequiredService<PasswordSignIn>().HasTwoFactorAsync(user, cancellationToken);
+        var hasCode = needsCodeAnswer && user is not null && await services.GetRequiredService<PasswordSignIn>().HasTwoFactorAsync(user, cancellationToken);
         var step = OidcAssurance.Decide(provider, group, proved, pending.Retried, retryAcr is not null, hasCode);
         var info = OidcSessionInfo.From(
             providerId, redeemed.IdClaims, step == TwoFactorStep.Continue && provider.TrustProviderTwoFactor && proved ? OidcAssurance.ByProvider : null,
@@ -256,18 +269,38 @@ internal static partial class OidcFlow
             case TwoFactorStep.RetryAtProvider:
                 return Results.Redirect(await StartAsync(http, preset, provider, pending.ReturnUrl, null, new OidcStartOptions(Prompt: redeemed.Discovery.SupportsPrompt("login") ? "login" : null, AcrValues: retryAcr, Retried: true)));
             case TwoFactorStep.Refuse:
-                await AuditAsync(db, now, user.Id, user.Username, "signin.oidc-refused", $"{providerId} didn't confirm a second sign-in step", cancellationToken);
+                await AuditAsync(db, now, user?.Id, user?.Username ?? newAccount!.Username, "signin.oidc-refused",
+                    $"{providerId} didn't confirm a second sign-in step{(user is null ? "; no account was made" : null)}", cancellationToken);
                 throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name));
             case TwoFactorStep.AskHomePortCode:
-                return Results.Redirect(OidcTwoStep.Begin(http, user, new OidcTwoStepState(info, providerTokens, pending.ReturnUrl ?? (http.Request.PathBase + "/").ToString(), account)));
+                // Only an account with a code gets here, so never a new one.
+                return Results.Redirect(OidcTwoStep.Begin(http, user!, new OidcTwoStepState(info, providerTokens, pending.ReturnUrl ?? (http.Request.PathBase + "/").ToString(), account)));
         }
 
-        if (!await FinishSignInAsync(http, user, info, providerTokens, account, stamp, cancellationToken))
+        if (user is null)
+        {
+            user = await OidcAccounts.CreateAsync(
+                db, settings, providerId, name, accountIdentity, redeemed.MappedGroup, newAccount!, now, LoggedOut(services, info, account), cancellationToken);
+            stamp = user.SecurityStamp;
+            RememberClaims(user);
+        }
+
+        if (!await FinishSignInAsync(http, user, info, providerTokens, account, stamp!, cancellationToken))
         {
             throw new OidcSignInException(EndedWhileFinishing);
         }
 
         return Results.Redirect(pending.ReturnUrl ?? BaseUrl(http));
+    }
+
+    /// <summary>
+    /// Whether the provider logged this sign-in out since it began (<see cref="OidcRecentLogouts"/>: its sid, or the person
+    /// named after it started); a sign-in checks it before it saves anything and again once its session exists.
+    /// </summary>
+    private static Func<bool> LoggedOut(IServiceProvider services, OidcSessionInfo info, OidcAccountUpdate account)
+    {
+        var logouts = services.GetRequiredService<OidcRecentLogouts>();
+        return () => logouts.Has(info.ProviderId, info.Sid) || logouts.SubjectEndedSince(info.ProviderId, account.Subject, account.Started);
     }
 
     internal const string EndedWhileFinishing = "Your sign-in was ended while it was being finished (signed out at the provider, or your account changed). Please sign in again.";
@@ -292,11 +325,10 @@ internal static partial class OidcFlow
         var config = await OidcConfig.LoadAsync(store, cancellationToken);
         var provider = config.GetProvider(info.ProviderId);
         var name = OidcPresets.Find(info.ProviderId)?.NameFor(provider) ?? info.ProviderId;
-        var logouts = services.GetRequiredService<OidcRecentLogouts>();
-        bool LoggedOut() => logouts.Has(info.ProviderId, info.Sid) || logouts.SubjectEndedSince(info.ProviderId, account.Subject, account.Started);
+        var loggedOut = LoggedOut(services, info, account);
         var group = await OidcAccounts.RefreshAsync(
             db, config.Global, info.ProviderId, name, account.Issuer, account.Subject, account.MappedGroup, account.UpdateGroups, user.Id, now,
-            services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp, loggedOut: LoggedOut);
+            services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp, loggedOut: loggedOut);
         // The last-Admin rule may have decided differently by the time the mapping was saved.
         if (info.SecondFactor is null && OidcAssurance.Requires(provider.TwoFactor, group))
         {
@@ -311,7 +343,7 @@ internal static partial class OidcFlow
             describe: session => info.ApplyTo(session, now));
         // Read again now the session exists: a logout or "sign out everywhere" that ran meanwhile can't have missed it.
         var stampNow = await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken);
-        if (stampNow != expectedStamp || LoggedOut())
+        if (stampNow != expectedStamp || loggedOut())
         {
             await db.Sessions.Where(s => s.Id == session.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
             await http.SignOutAsync(AuthSetup.Scheme);

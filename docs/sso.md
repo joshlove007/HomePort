@@ -214,7 +214,9 @@ The second step counts as proved when `amr` contains `mfa`, or a password (`pwd`
 "Admins" means the HomePort group the person lands in after group mapping, so someone mapped into Admins by a group
 claim is held to the admin rule at that very sign-in (the last active Admin, whom a mapping never moves, stays an
 Admin for this too). The new group is only saved once the sign-in has passed its second step, so a refused sign-in
-leaves the account, and its other sessions, where they were. When the second step is required and wasn't proved:
+leaves the account, and its other sessions, where they were. Likewise a first sign-in makes its new account only once
+it has passed its second step: one refused or sent back to the provider leaves no account behind (the audit log's
+`signin.oidc-refused` then says no account was made). When the second step is required and wasn't proved:
 
 1. If an acr value is set (and the provider's discovery document doesn't rule it out), HomePort asks the provider once
    more with `acr_values` and `prompt=login` (left out when the provider's `prompt_values_supported` lacks `login`).
@@ -230,6 +232,11 @@ single sign-on; with the defaults it still doesn't.
 
 When the provider did the second step, **Account › Security** says *Two-step verification: done at {provider}* for
 that session.
+
+A link to a provider only counts as a way into the account (when removing another link, a password or the directory
+link would leave none) while its two-factor rule can be met for the account's group: nothing is required, the person
+has a HomePort two-factor code, or the provider's own second step is trusted and it has proved one for this person
+before (a session of theirs says so).
 
 Provider notes:
 
@@ -266,7 +273,8 @@ checks:
 - `events` holds `http://schemas.openid.net/event/backchannel-logout`;
 - there's no `nonce`, so an ID token can't be passed off as a logout token;
 - `sid` and/or `sub` are present;
-- the `jti` hasn't been used before (remembered for as long as the token could be accepted).
+- the `jti` hasn't been used before (remembered for as long as the token could be accepted). A token whose logout
+  couldn't be saved (the database was busy) isn't counted as used, so the provider's retry still works.
 
 It then ends this provider's sessions with that `sid`, or all of that person's sessions from this provider when only
 `sub` is sent, or the one session that matches both. It answers `200` (also when no session matched), `400` with an
@@ -330,4 +338,5 @@ person, so no extra traffic and no lookup account) also reads the entry's own id
 OpenLDAP's and FreeIPA's `entryUUID`. HomePort stores it on the account (`DirectoryObjectId`, unique), and shows it
 read-only as **Directory object ID** in the account's details on **Admin → Users**. It survives renames and moves, so a
 later link to an identity provider that uses it as `sub` can be certain. An id another account already holds isn't
-stored again; the log says so.
+stored again; the log says so. Nor is one from a sign-in during which the account changed (a password reset or "sign
+out everywhere" took effect meanwhile, giving it a new security stamp).

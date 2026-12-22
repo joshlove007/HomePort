@@ -142,6 +142,7 @@ internal static partial class AuditText
         ["gate.app.create"] = "Added gated app",
         ["gate.app.update"] = "Changed gated app",
         ["gate.app.delete"] = "Deleted gated app",
+        ["gate.app.public"] = "Made gated app public",
         ["gate.import"] = "Imported gate rules",
         ["config.update"] = "Changed settings",
         ["config.apikey"] = "Generated a new API key",
@@ -285,6 +286,14 @@ internal static partial class AuditText
         var visibility = VisibilityAreas.Any(area => action.StartsWith(area, StringComparison.Ordinal));
         var gateApp = action.StartsWith("gate.app.", StringComparison.Ordinal);
 
+        // A gated app made for a tab names the tab after the app (AppAddresses: "Gated app 3 'tv.example.com' (for tab
+        // "TV")", maybe then ": trusted …"). The tab's name is a name too and stays exactly as written; the rest either
+        // side of it reads as usual.
+        if (gateApp && TabNote(detail) is { } tab)
+        {
+            return Detail(action, detail[..tab.Start], groupNames, widgetTitles) + detail[tab.Start..tab.End] + Detail(action, detail[tab.End..], groupNames, widgetTitles);
+        }
+
         // Quoted parts are names ('True story', 'Bob's group 4'), which come from people, directories and identity
         // providers: they stay exactly as written.
         var parts = Quoted().Split(IdBeforeName().Replace(detail, "$1 $2"));
@@ -391,6 +400,17 @@ internal static partial class AuditText
     // Split keeps the captured names, so they're the odd parts.
     [GeneratedRegex(@"('.*?'(?=:|; in group [0-9]+$| created with invite [0-9]+ \([0-9]+ of [0-9]+ used\)(?:; in group [0-9]+)?; ip=[^\s']*$|$))")]
     private static partial Regex Quoted();
+
+    /// <summary>
+    /// Where the tab's name after a gated app made for it is (" (for tab "TV")"), or null. It runs to the last quote and
+    /// parenthesis, which HomePort's own text after it (": trusted with …") never holds.
+    /// </summary>
+    private static (int Start, int End)? TabNote(string detail)
+    {
+        var start = detail.IndexOf(" (for tab \"", StringComparison.Ordinal);
+        var end = start < 0 ? -1 : detail.LastIndexOf("\")", StringComparison.Ordinal);
+        return end > start ? (start, end + 2) : null;
+    }
 
     [GeneratedRegex(@"\benabled (True|False)\b")]
     private static partial Regex EnabledFlag();

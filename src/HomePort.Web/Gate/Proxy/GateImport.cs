@@ -288,8 +288,14 @@ internal static class GateImport
                 app!.Owner = call.OwnerForNew;
             }
 
+            var madePublic = GateAdmin.BecomesPublic(db, app!);
             await db.SaveChangesAsync();
             Audit(changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
+            if (madePublic)
+            {
+                Audit(GateAdmin.PublicAction, GateAdmin.PublicDetail(app));
+            }
+
             changes.Add(changed is null
                 ? new GateImportChange(host, "Add", Summary(app, gateNames, gateLan), ChangesAccess: true)
                 : new GateImportChange(host, "Update", Changes(changed, app, gateNames, gateLan), ChangesAccess: TouchesAccess(changed, app)));

@@ -652,26 +652,39 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
     public async Task The_app_may_sign_people_in_itself_and_a_mode_set_on_the_gate_page_is_left_alone()
     {
         var (admin, tab) = await SetUpAsync("Self Sign " + Suffix(), gateOn: true, lan: false, wildcard: true);
+        var signsIn = new AppAddressRequest { AppSignsIn = true };
 
-        Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest { AppSignsIn = true })).Error);
+        // The editor asks before a new app starts public.
+        Assert.True(AppAddresses.MakesPublic(await PlanAsync(await TabAsync(tab.Id), signsIn), signsIn));
+        Assert.Null((await SyncAsync(admin, tab.Id, signsIn)).Error);
         Assert.Equal(GateMode.Open, (await AppForAsync(tab.Id))!.Mode);
+        var appId = (await AppForAsync(tab.Id))!.Id;
+        // Saved as made public, for the security alert; asking again for what it already is changes nothing.
+        Assert.False(AppAddresses.MakesPublic(await PlanAsync(await TabAsync(tab.Id), signsIn), signsIn));
+        Task<int> MadePublicAsync() => ReadAsync(db => db.AuditLog.CountAsync(a => a.Action == GateAdmin.PublicAction && a.Detail!.StartsWith($"Gated app {appId} '"), Cancel));
+        Assert.Equal(1, await MadePublicAsync());
 
         var back = await SyncAsync(admin, tab.Id, new AppAddressRequest { AppSignsIn = false });
         Assert.Equal("Updated", back.Outcome?.Action);
         Assert.Equal(GateMode.Gate, (await AppForAsync(tab.Id))!.Mode);
+        Assert.True(AppAddresses.MakesPublic(await PlanAsync(await TabAsync(tab.Id), signsIn), signsIn));
 
         // LAN skips sign-in, chosen on Admin > Gate: the tab editor doesn't offer the choice, and doesn't change it.
-        var appId = (await AppForAsync(tab.Id))!.Id;
         await Factory.UpdateAsync(db => db.GatedApps.Where(a => a.Id == appId).ExecuteUpdateAsync(a => a.SetProperty(x => x.Mode, GateMode.Lan), Cancel));
-        Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest { AppSignsIn = true })).Error);
+        Assert.False(AppAddresses.MakesPublic(await PlanAsync(await TabAsync(tab.Id), signsIn), signsIn));
+        Assert.Null((await SyncAsync(admin, tab.Id, signsIn)).Error);
         Assert.Equal(GateMode.Lan, (await AppForAsync(tab.Id))!.Mode);
 
         // Opening an app to everyone takes an Admin.
         await Factory.UpdateAsync(db => db.GatedApps.Where(a => a.Id == appId).ExecuteUpdateAsync(a => a.SetProperty(x => x.Mode, GateMode.Gate), Cancel));
         var coAdmin = await Factory.AddUserAsync("co-open-" + Suffix(), GroupLevels.CoAdmin);
-        var refused = await SyncAsync(new CurrentUser(coAdmin.Id, coAdmin.Username, GroupLevels.CoAdmin, null), tab.Id, new AppAddressRequest { AppSignsIn = true });
+        var refused = await SyncAsync(new CurrentUser(coAdmin.Id, coAdmin.Username, GroupLevels.CoAdmin, null), tab.Id, signsIn);
         Assert.Equal(StatusCodes.Status403Forbidden, refused.Error?.Status);
         Assert.Equal(GateMode.Gate, (await AppForAsync(tab.Id))!.Mode);
+
+        // Switched to it again by an Admin: another entry.
+        Assert.Null((await SyncAsync(admin, tab.Id, signsIn)).Error);
+        Assert.Equal(2, await MadePublicAsync());
     }
 
     [Fact]

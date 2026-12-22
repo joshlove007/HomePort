@@ -507,10 +507,16 @@ internal static class AppAddresses
         var changed = created ? null : db.Entry(row).Properties.Where(p => p.IsModified)
             .Select(p => p.Metadata.Name == nameof(GatedApp.Mode) ? $"{p.Metadata.Name} ({p.OriginalValue} -> {p.CurrentValue})" : p.Metadata.Name).ToList();
         tab.Url = plan.Address;
+        var madePublic = GateAdmin.BecomesPublic(db, row);
         await db.SaveChangesAsync();
         if (created || changed!.Count > 0)
         {
             AdminAudit.Add(db, caller, time, created ? "gate.app.create" : "gate.app.update", Describe(row, tab, changed));
+        }
+
+        if (madePublic)
+        {
+            AdminAudit.Add(db, caller, time, GateAdmin.PublicAction, GateAdmin.PublicDetail(row));
         }
 
         if (trusted)
@@ -614,6 +620,22 @@ internal static class AppAddresses
     /// <summary>Whether the editor's "Let the app sign people in itself" differs from what <paramref name="app"/> has.</summary>
     private static bool ChangesSignIn(AppAddressRequest request, GatedApp app) =>
         CanChooseSignIn(app) && request.AppSignsIn is { } appSignsIn && appSignsIn != (app.Mode == GateMode.Open);
+
+    /// <summary>
+    /// Saving would make the tab's app public: "Let the app sign people in itself" is chosen for an app with a subdomain
+    /// that has HomePort's sign-in now, or that's new. The tab editor asks before it (an API has no dialog, so it doesn't).
+    /// </summary>
+    public static bool MakesPublic(AppAddressPlan plan, AppAddressRequest request)
+    {
+        if (request.AppSignsIn != true || plan is not { Wanted: true, Manual: null, Problem: null })
+        {
+            return false;
+        }
+
+        // A new app starts with HomePort's sign-in; one that moves from a path to a subdomain keeps its mode.
+        var prefix = plan.Existing is null || plan.Moves ? plan.Prefix : plan.Existing.PathPrefix;
+        return prefix is null && (plan.Existing?.Mode ?? GateMode.Gate) == GateMode.Gate;
+    }
 
     /// <summary>
     /// The tab editor offers "Let the app sign people in itself" for an app with a subdomain whose mode is HomePort's

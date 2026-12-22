@@ -25,7 +25,7 @@ internal sealed record ScanContext(HomePortDb Db, SecurityAlertSettings Settings
 
 /// <summary>
 /// Turns audit entries into alerts. It reads only the action, who did it, the time and HomePort's own parts of the detail
-/// (an id, <c>ip=</c>, "on"/"off"); the detail itself never goes into an alert, since it can hold names people typed.
+/// (an id, <c>ip=</c>, "on"/"off", a gated app's host as the gate checked it); the detail itself never goes into an alert, since it can hold names people typed.
 /// Whether an account is an Admin or Co-Admin is read from <see cref="SecurityAlertState.Admins"/> as the entries
 /// before it left it, so a lockout or two-factor change is judged by the account's role at that moment.
 /// </summary>
@@ -98,6 +98,9 @@ internal static partial class AuditAlerts
                     $"An API token of {Name(entry.Username)} made a plan. Nothing changes until an Admin approves it: review it on " +
                     "Admin > API tokens > Agent plans, and reject it if you didn't expect it.",
                     entry.Time, "agent-plan:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
+                break;
+            case Gate.Proxy.GateAdmin.PublicAction:
+                scan.Raise(AppMadePublic(entry));
                 break;
             case "import.organizr":
                 scan.Raise(new SecurityAlert(SecurityEvent.ImportRun, "Organizr import run",
@@ -289,6 +292,28 @@ internal static partial class AuditAlerts
             entry.Time, "protection-off:apikey", entry.Username));
 
     /// <summary>
+    /// An app made public (<see cref="Gate.Proxy.GateAdmin.PublicAction"/>: switched to, or made in, No sign-in or sign-in on some
+    /// paths only), whatever made the change: the gate page, the tab editor, the admin API, an import or an approved plan.
+    /// Each one alerts on its own.
+    /// </summary>
+    private static SecurityAlert AppMadePublic(AuditEntry entry)
+    {
+        var app = PublicAddress(entry.Detail) ?? "an app";
+        return new SecurityAlert(SecurityEvent.AppPublic, $"An app was made public: {app}",
+            $"{By(entry)} made {app} public: HomePort no longer asks people to sign in before they reach it (No sign-in, or sign-in " +
+            "on some paths only). Anyone who finds the address, from anywhere on the internet, can open it and try the app's own " +
+            "sign-in. If this wasn't planned, switch it back on Admin > Gate or in its tab's editor.",
+            entry.Time, "app-public:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username);
+    }
+
+    /// <summary>
+    /// The app's address in a <see cref="Gate.Proxy.GateAdmin.PublicAction"/> entry ("Gated app 3 'tv.example.com': …"),
+    /// only when it reads as a host name with an optional path, as the gate saves them; null otherwise.
+    /// </summary>
+    internal static string? PublicAddress(string? detail) =>
+        detail is not null && PublicApp().Match(detail) is { Success: true } match ? match.Groups[1].Value : null;
+
+    /// <summary>
     /// An account created in, moved into or out of, or deleted from the Admin or Co-Admin group, as the entry says, in
     /// the order it happened, so promoting someone and demoting (or deleting) them again before the next look still
     /// alerts. What <see cref="ScanContext.State"/> remembers follows, and the watcher's snapshot of the group stays the
@@ -441,6 +466,9 @@ internal static partial class AuditAlerts
 
     [GeneratedRegex(@"^User ([0-9]+) '")]
     private static partial Regex DescribedUser();
+
+    [GeneratedRegex(@"^Gated app [0-9]+ '([a-z0-9.-]{1,253}(?:/[a-z0-9-]{1,40}){0,2})'")]
+    private static partial Regex PublicApp();
 
     /// <summary>
     /// "User 5 'bob': group 4 to 0", "User 5 'bob': username; in group 1", "User 5 'bob': Admin" (the command line),

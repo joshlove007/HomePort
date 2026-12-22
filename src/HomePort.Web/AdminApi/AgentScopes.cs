@@ -53,16 +53,11 @@ internal static class AgentScopes
     ];
 
     /// <summary>
-    /// What <c>admin create-token</c> and the setup call give an agent token when no scopes are named: read, plan and
-    /// Normal-risk changes.
+    /// What an agent token gets when no scopes are named (<c>admin create-token</c>, the setup call) and what the API
+    /// tokens page's "For an AI agent" form ticks: read and propose, so every change waits for a person's approval.
+    /// Making changes without asking (<see cref="ConfigApply"/>) has to be asked for.
     /// </summary>
-    public static IReadOnlyList<string> AgentDefaults { get; } = [Read, ConfigPlan, ConfigApply];
-
-    /// <summary>
-    /// What the API tokens page's "For an AI agent" form ticks: read and propose, so every change waits for a person's
-    /// approval. Making changes without asking (<see cref="ConfigApply"/>) is one more tick.
-    /// </summary>
-    public static IReadOnlyList<string> AgentPreset { get; } = [Read, ConfigPlan];
+    public static IReadOnlyList<string> AgentDefaults { get; } = [Read, ConfigPlan];
 
     public static IEnumerable<string> Names => All.Select(scope => scope.Name);
 

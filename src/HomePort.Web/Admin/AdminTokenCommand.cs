@@ -18,11 +18,12 @@ internal static class AdminTokenCommand
           create-token --for <user> (--agent <what runs it> | --service <what runs it> --owns <owner> | --name <name>)
                        [--scopes <a,b>] [--days <n>] [--from <networks>] [--out <file>]
                                              Make an API token for an Admin: --agent for an AI agent ("Claude Code
-                                             on nas"; admin API scopes, default read,config:plan,config:apply, 7
-                                             days, at most 30), --service for an integration that may only change
-                                             its own items (--owns rigging or external; default read,config:plan,
-                                             90 days), --name for a script (--scopes required). Prints only the
-                                             token, or writes it to --out (mode 600)
+                                             on nas"; admin API scopes, default read,config:plan so every change
+                                             waits for an Admin's approval, 7 days, at most 30), --service for an
+                                             integration that may only change its own items (--owns rigging or
+                                             external; default read,config:plan, 90 days), --name for a script
+                                             (--scopes required). Prints only the token, or writes it to --out
+                                             (mode 600)
         """;
 
     internal sealed record Options(string For, string? Agent, string? Name, IReadOnlyList<string>? Scopes, int? Days, string? From, string? Out)

@@ -206,11 +206,47 @@ internal static class GateAdmin
             return error;
         }
 
+        var madePublic = BecomesPublic(db, app!);
         await db.SaveChangesAsync();
         AdminAudit.Add(db, caller, time, changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
+        if (madePublic)
+        {
+            AdminAudit.Add(db, caller, time, PublicAction, PublicDetail(app));
+        }
+
         await db.SaveChangesAsync();
         return null;
     }
+
+    /// <summary>
+    /// Written next to an app's <c>gate.app.create</c> or <c>gate.app.update</c> entry when that save made it public; the
+    /// security alerts raise "An app was made public" from it (<c>AuditAlerts</c>).
+    /// </summary>
+    public const string PublicAction = "gate.app.public";
+
+    /// <summary>
+    /// Whether an app in <paramref name="mode"/> lets anyone open its front page without signing in to HomePort: No
+    /// sign-in mode, or sign-in on some paths unless one of them is <c>/</c> (which covers every path).
+    /// </summary>
+    public static bool IsPublic(GateMode mode, IReadOnlyCollection<string> pathPrefixes) =>
+        mode == GateMode.Open || (mode == GateMode.Paths && !pathPrefixes.Contains("/"));
+
+    /// <summary>
+    /// Whether saving the tracked <paramref name="app"/> makes it public (<see cref="IsPublic"/>) when it wasn't: a new app
+    /// that is, or a change of mode or paths that makes it so. Call it before the save, while the entry still knows what
+    /// the app was; then add <see cref="PublicAction"/> with <see cref="PublicDetail"/>.
+    /// </summary>
+    internal static bool BecomesPublic(HomePortDb db, GatedApp app)
+    {
+        var entry = db.Entry(app);
+        return IsPublic(app.Mode, app.PathPrefixes) &&
+               (entry.State == EntityState.Added ||
+                !IsPublic(entry.Property(a => a.Mode).OriginalValue, entry.Property(a => a.PathPrefixes).OriginalValue));
+    }
+
+    /// <summary>The <see cref="PublicAction"/> entry's detail: the app by id and address (the alert reads the address).</summary>
+    internal static string PublicDetail(GatedApp app) =>
+        AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix) + ": anyone who finds it can reach it without signing in to HomePort";
 
     /// <summary>
     /// Checks <paramref name="form"/> and puts it on a tracked app (new or existing) without saving. Returns the app and

@@ -11,10 +11,12 @@ namespace HomePort.Web.Auth;
 internal static partial class DirectoryObjectIds
 {
     /// <summary>
-    /// Stores <paramref name="objectId"/> on the account that just signed in with it, in a scope of its own. Never takes
-    /// an id another account already has. Failures are logged and never affect the sign-in.
+    /// Stores <paramref name="objectId"/> on the account that just signed in with it, in a scope of its own, only while its
+    /// security stamp is still <paramref name="expectedStamp"/> (the one the sign-in checked the password under): a password
+    /// reset or "sign out everywhere" committed meanwhile wins, and nothing is changed. Never takes an id another account
+    /// already has. Failures are logged and never affect the sign-in.
     /// </summary>
-    public static async Task RecordAsync(IServiceScopeFactory scopes, int userId, Guid? objectId, ILogger logger, CancellationToken cancellationToken)
+    public static async Task RecordAsync(IServiceScopeFactory scopes, int userId, string expectedStamp, Guid? objectId, ILogger logger, CancellationToken cancellationToken)
     {
         if (objectId is not { } id)
         {
@@ -27,6 +29,12 @@ internal static partial class DirectoryObjectIds
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
             // One write lock from the ownership check to the change, so two sign-ins can't both take the same id.
             await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+            if (await db.Users.Where(u => u.Id == userId).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) != expectedStamp)
+            {
+                LogStale(logger, userId);
+                return;
+            }
+
             if (await db.Users.AnyAsync(u => u.Id != userId && u.DirectoryObjectId == id, cancellationToken))
             {
                 // Whatever id this account had is no longer the entry it signs in as, so it mustn't keep it either.
@@ -63,6 +71,9 @@ internal static partial class DirectoryObjectIds
 
     [LoggerMessage(EventId = 431, Level = LogLevel.Warning, Message = "Directory: user {UserId} now signs in as a different directory entry (its objectGUID or entryUUID changed); the new id is stored")]
     private static partial void LogChanged(ILogger logger, int userId);
+
+    [LoggerMessage(EventId = 433, Level = LogLevel.Information, Message = "Directory: user {UserId}'s account changed while they signed in (a password reset or sign-out everywhere); the directory entry's id isn't stored this time")]
+    private static partial void LogStale(ILogger logger, int userId);
 
     [LoggerMessage(EventId = 432, Level = LogLevel.Warning, Message = "Directory: couldn't store the directory entry's id for user {UserId}")]
     private static partial void LogFailed(ILogger logger, Exception exception, int userId);

@@ -436,10 +436,26 @@
             GateAdmin.SaveSettingsAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, true, lan), "The gate is on"));
     }
 
-    private Task SaveAppAsync()
+    private async Task SaveAppAsync()
     {
         var form = _form!;
-        return RunAsync(async () =>
+        // Asks before an app becomes public (GateAdmin.IsPublic): switched to it, or added that way. Judged on the app as
+        // saved now, not as this page loaded it: someone may have protected it meanwhile.
+        var existing = form.Id is { } id ? await ReadAsync(db => db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id)) : null;
+        var opens = GateAdmin.IsPublic(form.Mode, GateRules.ParsePathPrefixes(form.PathPrefixes).Prefixes);
+        if (opens && (existing is null || !GateAdmin.IsPublic(existing.Mode, existing.PathPrefixes)) &&
+            !await ConfirmAsync($"Make {form.Host} public?",
+                form.Mode == GateMode.Open
+                    ? $"Anyone on the internet who finds {form.Host} can open the app without signing in to HomePort: the app's own sign-in page is the only door, " +
+                      "and HomePort's groups and allow lists no longer decide who gets in. Path rules can still put some paths behind HomePort's sign-in."
+                    : $"Anyone on the internet who finds {form.Host} can open the app without signing in to HomePort, everywhere but the paths you listed: " +
+                      "only on those do HomePort's groups and allow lists still decide who gets in.",
+                "Make it public"))
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
         {
             var error = await ChangeInScopeAsync((services, caller) =>
                 GateAdmin.SaveAppAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, form), $"Saved {form.Host}");

@@ -5,6 +5,7 @@ using HomePort.Web.Auth;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace HomePort.Tests;
 
@@ -363,6 +364,23 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
             .Where(u => u.Username == "guid.person" || u.Username == "guid.copycat").ToDictionaryAsync(u => u.Username, u => u.DirectoryObjectId, Cancel));
         Assert.Equal(objectId, ids["guid.person"]);
         Assert.Null(ids["guid.copycat"]);
+    }
+
+    [Fact]
+    public async Task The_entrys_object_id_isnt_stored_once_the_account_changed_during_the_sign_in()
+    {
+        var user = await _fixture.AddUserAsync("guid.stale", "Old-pass-1");
+        var scopes = _fixture.Factory.Services.GetRequiredService<IServiceScopeFactory>();
+        var stamp = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).SingleAsync(Cancel));
+        Task<Guid?> StoredAsync() => _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.Where(u => u.Id == user.Id).Select(u => u.DirectoryObjectId).SingleAsync(Cancel));
+
+        // A password reset (a new stamp) committed while the sign-in ran: it wins, and nothing is stored.
+        await DirectoryObjectIds.RecordAsync(scopes, user.Id, "an-older-stamp", Guid.NewGuid(), NullLogger.Instance, Cancel);
+        Assert.Null(await StoredAsync());
+
+        var objectId = Guid.NewGuid();
+        await DirectoryObjectIds.RecordAsync(scopes, user.Id, stamp, objectId, NullLogger.Instance, Cancel);
+        Assert.Equal(objectId, await StoredAsync());
     }
 
     [Fact]
