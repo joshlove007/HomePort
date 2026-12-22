@@ -323,7 +323,7 @@
     /// <summary>An http:// app inside an https:// HomePort: browsers refuse it (this computer's own addresses excepted, as in portal.js).</summary>
     private bool MixedContent =>
         Tab.Type == TabType.Iframe && Navigation.BaseUri.StartsWith("https:", StringComparison.OrdinalIgnoreCase) &&
-        Uri.TryCreate(Tab.Url?.Trim(), UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttp && !url.IsLoopback;
+        Uri.TryCreate(Tab.Url?.Trim(), UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttp && !FrameCheck.IsLoopbackHost(url);
 
     private string? SandboxWarning(string token) => token switch
     {

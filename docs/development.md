@@ -566,7 +566,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   pane is opened on a page; when the app now allows HomePort the hint is gone for everyone and the app loads.
 - Nobody has to press Check: after the tab editor saves an iframe tab with a new or changed plain http(s) address it
   didn't check, and after an Organizr import applied from the admin page, `Tabs/TabFrameSweep.cs` runs the same check
-  in the background (one tab at a time, enabled iframe tabs without URL variables, against the admin page's origin),
+  in the background (one tab at a time, enabled iframe tabs without URL variables and not on this computer:
+  localhost, `*.localhost`, 127.0.0.0/8 and `[::1]`; against the admin page's origin),
   records each verdict like the editor does and writes one `tab.framecheck` audit entry for the run ("Frame check
   after a tab was saved: 1 tab(s), 0 can't be shown inside HomePort"). It doesn't count against the editor's limit.
 - The tab editor's Advanced section also has **Security inside HomePort** for iframe tabs (see

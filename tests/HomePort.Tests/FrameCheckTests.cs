@@ -326,6 +326,21 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
         Assert.Empty(_factory.App.Requests);
     }
 
+    [Theory]
+    [InlineData("http://localhost:8123/")]
+    [InlineData("http://ha.localhost/")]
+    public async Task An_http_app_on_this_computer_is_not_mixed_content_under_an_https_portal(string url)
+    {
+        using var client = await HttpsCoAdminAsync();
+
+        var result = await FrameCheckEndpointTests.CheckAsync(client, url);
+
+        // Browsers allow it there. (This class's stand-in app answers for every host; for real, HomePort doesn't contact
+        // this computer's addresses, see Loopback_apps_are_not_contacted.)
+        Assert.NotEqual(FrameCheck.MixedContent.Message, result.GetProperty("message").GetString());
+        Assert.NotEqual("blocked", result.GetProperty("verdict").GetString());
+    }
+
     [Fact]
     public async Task A_blocked_saved_tab_is_remembered_for_the_portal_until_it_checks_out()
     {

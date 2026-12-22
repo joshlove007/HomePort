@@ -8,8 +8,8 @@ namespace HomePort.Web.Tabs;
 /// <summary>
 /// Runs the frame check (<see cref="FrameCheck"/>) on saved iframe tabs after an admin added or changed one, or after an
 /// import, so a tab whose app refuses to be framed gets its hint (<see cref="TabFrameHints"/>) and its card without
-/// anyone pressing Check. One tab at a time, only enabled iframe tabs with a plain http(s) address (no URL variables;
-/// the check itself never contacts loopback or metadata addresses), and one audit entry for the run.
+/// anyone pressing Check. One tab at a time, only enabled iframe tabs with a plain http(s) address (no URL variables,
+/// not on this computer; the check itself never contacts loopback or metadata addresses), and one audit entry for the run.
 /// </summary>
 internal static partial class TabFrameSweep
 {
@@ -50,9 +50,8 @@ internal static partial class TabFrameSweep
         var refusing = 0;
         foreach (var tab in tabs)
         {
-            // An app on the viewer's own computer is never contacted, and an http:// one there isn't mixed content for
-            // browsers (portal.js lets people show it), so a check could only record a wrong "blocked".
-            if (!TabFrameHints.Rememberable(tab.Url) || !FrameCheck.IsCheckableUrl(tab.Url, out var address) || IsLoopback(address))
+            // An app on the viewer's own computer is never contacted, so checking it would only count it.
+            if (!TabFrameHints.Rememberable(tab.Url) || !FrameCheck.IsCheckableUrl(tab.Url, out var address) || FrameCheck.IsLoopbackHost(address))
             {
                 continue;
             }
@@ -70,10 +69,6 @@ internal static partial class TabFrameSweep
             await db.SaveChangesAsync(cancellationToken);
         }
     }
-
-    /// <summary>The hosts browsers treat as this computer: localhost, *.localhost and loopback addresses (portal.js's list).</summary>
-    internal static bool IsLoopback(Uri address) =>
-        address.IsLoopback || address.IdnHost.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
 
     [LoggerMessage(EventId = 1401, Level = LogLevel.Warning, Message = "Frame check after {After} stopped ({Error})")]
     private static partial void LogFailed(ILogger logger, string after, string error);
