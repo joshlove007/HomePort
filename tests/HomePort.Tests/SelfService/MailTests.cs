@@ -184,17 +184,22 @@ public sealed class MailTests : IClassFixture<SelfServiceFixture>
     [Fact]
     public async Task An_accepted_email_counts_as_sent_even_when_the_server_never_says_goodbye()
     {
-        await _fixture.UseMailAsync();
-        var admin = await SignedInAdminAsync("mail-quit");
+        // The goodbye's own deadline runs on this clock and is the only timer the connection makes, so the test decides
+        // when it passes instead of waiting it out.
+        var timers = new ManualTimers();
+        var target = new SmtpTarget("127.0.0.1", _fixture.Smtp.Port, MailSettings.SecurityNone, null, null, "homeport@example.test", "HomePort");
         _fixture.Smtp.SilentQuit = true;
         try
         {
-            var started = DateTime.UtcNow;
-            var (sent, message) = await SendTestAsync(admin, "slow-goodbye@example.test");
-
-            Assert.True(sent, message);
-            Assert.True(DateTime.UtcNow - started < Mailer.Timeout);
+            var sending = SmtpConnection.SendAsync(target, new OutgoingMail("slow-goodbye@example.test", "Hello", "Body"), timers, Cancel);
             await _fixture.Smtp.WaitForAsync(m => m.To == "slow-goodbye@example.test");
+            await timers.WaitForTimersAsync(1, Cancel);
+
+            // The server took the email and never answers QUIT: still waiting for the goodbye, until its deadline passes.
+            Assert.False(sending.IsCompleted);
+            timers.FireAll();
+            // Completing without an exception is what counts as sent. The limit only turns a hang into a failure.
+            await sending.WaitAsync(TimeSpan.FromMinutes(2), Cancel);
         }
         finally
         {

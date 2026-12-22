@@ -36,12 +36,13 @@ internal sealed class SmtpConnection : IAsyncDisposable
     private bool _certificateRefused;
 
     /// <summary>Sends <paramref name="mail"/>. Throws <see cref="MailException"/>; cancelling throws <see cref="OperationCanceledException"/>.</summary>
-    public static async Task SendAsync(SmtpTarget target, OutgoingMail mail, DateTimeOffset now, CancellationToken cancellationToken)
+    public static async Task SendAsync(SmtpTarget target, OutgoingMail mail, TimeProvider time, CancellationToken cancellationToken)
     {
+        var now = time.GetUtcNow();
         await using var connection = new SmtpConnection();
         try
         {
-            await connection.RunAsync(target, mail, now, cancellationToken);
+            await connection.RunAsync(target, mail, now, time, cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException && !cancellationToken.IsCancellationRequested)
         {
@@ -55,7 +56,7 @@ internal sealed class SmtpConnection : IAsyncDisposable
         _tcp.Dispose();
     }
 
-    private async Task RunAsync(SmtpTarget target, OutgoingMail mail, DateTimeOffset now, CancellationToken cancellationToken)
+    private async Task RunAsync(SmtpTarget target, OutgoingMail mail, DateTimeOffset now, TimeProvider time, CancellationToken cancellationToken)
     {
         var signIn = !string.IsNullOrEmpty(target.Username);
         if (signIn && target.Security == MailSettings.SecurityNone)
@@ -105,8 +106,8 @@ internal sealed class SmtpConnection : IAsyncDisposable
         // takes until the deadline) makes it a failure.
         try
         {
-            using var goodbye = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            goodbye.CancelAfter(QuitTimeout);
+            using var quitTimeout = new CancellationTokenSource(QuitTimeout, time);
+            using var goodbye = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quitTimeout.Token);
             await WriteAsync("QUIT\r\n", goodbye.Token);
             await ReadReplyAsync(goodbye.Token);
         }
