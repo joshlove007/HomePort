@@ -1023,6 +1023,22 @@ publish):
   linked Plex token, else the Plex settings' token, without tokens or addresses; `POST /plex/register` and
   `POST /emby/register` answer 501 (they'd create third-party accounts for anonymous callers).
 
+### Admin API
+
+HomePort's own API for admins, scripts and AI agents lives under `/api/admin/v1` (`AdminApi/`, reference in
+[admin-api.md](admin-api.md)). New admin features get a route there, never under `/api/v2`.
+
+- Every change happens in one `<Area>Admin` class that takes an `AdminCall` (`Admin/AdminCall.cs`: the scope's
+  services, the caller, `AdminVia` and a token's scopes). Pages build it with `AdminCall.ForPage`, the CLI with
+  `AdminCall.ForCommandLine`, API handlers take it as a parameter. See [admin-api.md](admin-api.md#one-code-path).
+- Every route calls `.RequireAdminApi(scope, level, risk)` once (`AdminApiTests` checks it): the token scope
+  (`AgentScopes`), the lowest session group, and `AdminRisk.High` for changes that need `admin:high` from a token.
+- Errors are problem details: return `AdminError` with a `Code` and answer `error.ToProblem()`. Single resources answer
+  an `ETag` (`ETags.For`, `ETags.With`) and check `If-Match` with `ETags.Mismatch`. `POST`s that are safe to replay add
+  `.WithIdempotency()`; never on an answer that carries a secret, since answers are stored.
+- With a token, `call.Caller` is the token's Admin marked `IsScopedToken`, so level checks never take it for a full
+  Admin. A token can never make tokens (`ApiTokensAdmin` refuses any call that came with one).
+
 ### Settings
 
 Each feature owns a plain settings class (for example `LdapSettings`) and stores it as one JSON section through
@@ -1041,7 +1057,9 @@ the naming rule under [Secrets](#secrets).
 Record who did what in `AuditLog` (`AuditEntry`), in the same `SaveChanges` (and transaction) as the change itself:
 
 - Changes made by a signed-in caller or the API key: `AdminAudit.Add(db, caller, time, action, detail)`
-  (`Admin/AdminAudit.cs`). It stamps the time and caller and caps the detail at 2000 characters. Other writers (sign-in,
+  (`Admin/AdminAudit.cs`). It stamps the time and caller and caps the detail at 2000 characters. Changes made through an
+  `AdminCall` use `AdminAudit.Add(call, action, detail)`, which also stamps `Via`: `ui`, `api:<token id>` (`api` for a
+  session), `cli`, `setup`, later `mcp:<token id>` and `plan:<id>`. Other writers (sign-in,
   the importer, background jobs) add an `AuditEntry` with the same fields; `UserId` and `Username` are null for
   anonymous or system actions.
 - `Action` is a short lower-case dotted key, `<area>.<verb>`: `signin.ok`, `user.update`, `tab.reorder`, `oidc.link`,

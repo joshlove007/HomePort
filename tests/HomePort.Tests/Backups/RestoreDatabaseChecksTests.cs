@@ -20,14 +20,31 @@ public sealed class RestoreDatabaseChecksTests
             CREATE TABLE sessions (Id TEXT); INSERT INTO sessions VALUES ('old session');
             CREATE TABLE ACCOUNTTOKENS (Id TEXT); INSERT INTO ACCOUNTTOKENS VALUES ('old link');
             CREATE TABLE GateHandshakeCodes (Id TEXT); INSERT INTO GateHandshakeCodes VALUES ('old code');
+            CREATE TABLE AgentPlans (Id TEXT); INSERT INTO AgentPlans VALUES ('pl_approved');
+            CREATE TABLE IdempotencyKeys (Id TEXT); INSERT INTO IdempotencyKeys VALUES ('old answer');
             """);
 
         PendingRestore.ClearSignIns(path);
 
-        foreach (var table in new[] { "Sessions", "AccountTokens", "GateHandshakeCodes" })
+        foreach (var table in new[] { "Sessions", "AccountTokens", "GateHandshakeCodes", "AgentPlans", "IdempotencyKeys" })
         {
             Assert.Equal(0L, Scalar(path, $"SELECT COUNT(*) FROM \"{table}\""));
         }
+    }
+
+    [Fact]
+    public void Admin_high_tokens_do_not_come_back_from_an_archive()
+    {
+        using var temp = new TempDirectory();
+        var path = Database(temp, """
+            CREATE TABLE ApiTokens (Id INTEGER, Scopes TEXT);
+            INSERT INTO ApiTokens VALUES (1, 'read admin:high'), (2, 'admin:high'), (3, 'read config:plan'), (4, 'admin');
+            """);
+
+        PendingRestore.ClearSignIns(path);
+
+        Assert.Equal(2L, Scalar(path, "SELECT COUNT(*) FROM ApiTokens"));
+        Assert.Equal(0L, Scalar(path, "SELECT COUNT(*) FROM ApiTokens WHERE Id IN (1, 2)"));
     }
 
     [Fact]

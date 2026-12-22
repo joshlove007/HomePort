@@ -30,7 +30,7 @@ internal static class AdminCli
           set-ldap-ca <file>                 Install the directory's CA certificate (PEM or DER, root and
                                              intermediates, no private key), as Upload CA certificate on
                                              /admin/signin does; <file> - reads PEM from standard input
-
+        """ + "\n" + AdminTokenCommand.Usage + "\n\n" + """
         <user> is the HomePort user name. Every command is recorded in the audit log as "command line".
         HomePort's data folder comes from HomePort__DataPath, as for the web app. See docs/admin-cli.md.
         """;

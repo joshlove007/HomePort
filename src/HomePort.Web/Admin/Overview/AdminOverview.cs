@@ -405,13 +405,13 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         };
     }
 
-    private static DateTime Started()
+    internal static DateTime Started()
     {
         using var process = Process.GetCurrentProcess();
         return process.StartTime.ToUniversalTime();
     }
 
-    private static long DatabaseBytes(string path) =>
+    internal static long DatabaseBytes(string path) =>
         new[] { path, path + "-wal" }.Where(File.Exists).Sum(file => new FileInfo(file).Length);
 
     // DatabaseSetup names its copies homeport-<yyyyMMddHHmmss>.db (UTC); a copy keeps the original's write time.
