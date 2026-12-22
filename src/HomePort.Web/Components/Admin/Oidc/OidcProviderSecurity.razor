@@ -9,7 +9,8 @@
             Pin the keys @Preset.NameFor(Settings) signs with, and HomePort refuses sign-ins signed by any other key, even one the
             provider's own key list names. That protects you if the provider's website is taken over. Compare each thumbprint with
             the one the provider shows in its own settings before you pin it. With nothing pinned, any key it publishes is accepted.
-            With keys pinned, names, email and groups come from the signed ID token only (userinfo isn't asked, as it isn't signed).
+            With keys pinned, names, email and groups come from the signed ID token only (userinfo isn't asked, as it isn't signed;
+            Entra's group overage still comes from Microsoft Graph at its fixed address).
         </MudText>
 
         @if (_keysError is not null)
