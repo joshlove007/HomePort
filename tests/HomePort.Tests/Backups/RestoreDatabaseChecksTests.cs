@@ -20,11 +20,13 @@ public sealed class RestoreDatabaseChecksTests
             CREATE TABLE sessions (Id TEXT); INSERT INTO sessions VALUES ('old session');
             CREATE TABLE ACCOUNTTOKENS (Id TEXT); INSERT INTO ACCOUNTTOKENS VALUES ('old link');
             CREATE TABLE GateHandshakeCodes (Id TEXT); INSERT INTO GateHandshakeCodes VALUES ('old code');
+            CREATE TABLE AgentPlans (Id TEXT); INSERT INTO AgentPlans VALUES ('pl_approved');
+            CREATE TABLE IdempotencyKeys (Id TEXT); INSERT INTO IdempotencyKeys VALUES ('old answer');
             """);
 
         PendingRestore.ClearSignIns(path);
 
-        foreach (var table in new[] { "Sessions", "AccountTokens", "GateHandshakeCodes" })
+        foreach (var table in new[] { "Sessions", "AccountTokens", "GateHandshakeCodes", "AgentPlans", "IdempotencyKeys" })
         {
             Assert.Equal(0L, Scalar(path, $"SELECT COUNT(*) FROM \"{table}\""));
         }
