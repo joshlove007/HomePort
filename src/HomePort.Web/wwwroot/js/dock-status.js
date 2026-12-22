@@ -19,9 +19,21 @@
   const BATCH = 100;
   const SOON_DAYS = 14;
 
-  // What the app said, by objectGUID, for this page only.
+  // What the app said, by objectGUID, for this page only, and for the one source it came from: another source (a
+  // different app now docked, after in-app navigation) starts afresh, and late answers to the old one are dropped.
   const facts = new Map();
   const asked = new Set();
+  let current = null;
+  let generation = 0;
+  const forget = () => {
+    facts.clear();
+    asked.clear();
+    generation += 1;
+    cells().forEach(cell => {
+      cell.replaceChildren();
+      cell.removeAttribute('title');
+    });
+  };
   let signedOut = false;
   // The person's own status is read once a page, and again only after signing in to the app.
   let selfAsked = false;
@@ -63,6 +75,8 @@
   const read = async (url, ids) => {
     try {
       const response = await fetch(`${url}?ids=${ids.map(encodeURIComponent).join(',')}`, { credentials: 'include', headers: { 'Dock-Request': '1' } });
+      // An answer at all proves this page's policy reaches the app: a later arrival on it may reload again for its own.
+      sessionStorage.removeItem(`hp-dock-status-reload:${location.pathname}`);
       if (response.status === 401) {
         return 'signed-out';
       }
@@ -247,15 +261,24 @@
       }
 
       drawFilters(source);
+      if (url !== current) {
+        current = url;
+        forget();
+      }
+      const round = generation;
       const wanted = [...new Set(cells().map(cell => cell.dataset.hpDockStatusId).filter(id => GUID.test(id || '') && !asked.has(id)))];
       // Marked before asking, so a second refresh while this one waits doesn't ask again.
       wanted.forEach(id => asked.add(id));
       for (let start = 0; start < wanted.length; start += BATCH) {
         const ids = wanted.slice(start, start + BATCH);
         const answer = await read(url, ids);
+        if (round !== generation) {
+          return;
+        }
         if (answer === 'signed-out') {
           signedOut = true;
-          wanted.slice(start).forEach(id => asked.delete(id));
+          // Whatever an earlier session could see isn't what the next sign-in may see.
+          forget();
           // The page may have been redrawn while the request was out: the prompt goes on the source shown now.
           sources().forEach(signInPrompt);
           break;
@@ -275,7 +298,7 @@
     if (signedOut && document.visibilityState === 'visible') {
       signedOut = false;
       selfAsked = false;
-      asked.clear();
+      forget();
       refresh();
     }
   };
@@ -306,8 +329,18 @@
     }, 150);
   }).observe(document.body, { childList: true, subtree: true });
 
-  // An admin page reached without a full load keeps the first page's Content-Security-Policy, which doesn't let it
-  // connect to the app; loading the page once more gets this page's own.
+  // Blazor keeps the document, and its Content-Security-Policy, across admin pages, so the policy boundary is crossed by
+  // loading the page: leaving a page that was loaded to read status (its policy reaches the app) for one that doesn't,
+  // and below, arriving at it from a page whose policy doesn't.
+  const startPath = location.pathname;
+  const widened = sources().length > 0;
+
+  new MutationObserver(() => {
+    if (widened && location.pathname !== startPath && sources().length === 0) {
+      location.reload();
+    }
+  }).observe(document.body, { childList: true, subtree: true });
+
   document.addEventListener('securitypolicyviolation', event => {
     const source = sources()[0];
     const key = `hp-dock-status-reload:${location.pathname}`;
@@ -319,7 +352,9 @@
     }
     // Once a minute at most, so a page whose own policy still refuses never reloads in a loop.
     const last = Number(sessionStorage.getItem(key) || 0);
-    if (origin && event.violatedDirective.startsWith('connect-src') && (event.blockedURI || '').startsWith(origin) && Date.now() - last > 60000) {
+    // Only an enforced policy blocked the read; a report-only one just reports it.
+    if (origin && event.disposition === 'enforce' && event.violatedDirective.startsWith('connect-src') && (event.blockedURI || '').startsWith(origin) &&
+        Date.now() - last > 60000) {
       sessionStorage.setItem(key, String(Date.now()));
       location.reload();
     }

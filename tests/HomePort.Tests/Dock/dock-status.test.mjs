@@ -44,6 +44,13 @@ class FakeElement {
     this.attributes[name] = value;
   }
 
+  removeAttribute(name) {
+    delete this.attributes[name];
+    if (name === 'title') {
+      delete this.title;
+    }
+  }
+
   addEventListener(type, listener) {
     this.listener = listener;
   }
@@ -84,14 +91,15 @@ const pageWith = ({ self, ids = [], answers }) => {
     return { status: answer.status ?? 200, ok: (answer.status ?? 200) === 200, json: async () => answer.body };
   };
   const context = vm.createContext({
-    window, document, fetch, URL, Date, Number, Math, String, Array, Set, Map, Boolean, sessionStorage: { getItem: () => null, setItem() {} },
+    window, document, fetch, URL, Date, Number, Math, String, Array, Set, Map, Boolean, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     location: { pathname: '/admin/users', reload() {} }, setTimeout, clearTimeout, encodeURIComponent, Element: FakeElement,
     MutationObserver: class { constructor(callback) { observers.push(callback); } observe() {} },
   });
   vm.runInContext(source, context);
   // An unrelated change elsewhere on the page.
   const elsewhere = () => observers.forEach(callback => callback([{ target: {} }]));
-  return { sourceElement, cells, requests, elsewhere };
+  const addCell = id => cells.push(new FakeElement({ hpDockStatusId: id }, { hidden: false }));
+  return { sourceElement, cells, requests, elsewhere, addCell };
 };
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
@@ -163,4 +171,18 @@ test('other changes on the page don\'t ask again, signed in or out', async () =>
 
   assert.equal(self.requests.length, 1);
   assert.equal(out.requests.length, 1);
+});
+test('a later 401 forgets what the earlier session could see', async () => {
+  const page = pageWith({ ids: [ME], answers: [{ body: { users: [{ id: ME, locked: true, lastSignIn: '2026-12-01' }] } }, { status: 401 }] });
+  await settle();
+  const before = page.cells[0].text;
+
+  page.addCell(ANN);
+  page.elsewhere();
+  await new Promise(resolve => setTimeout(resolve, 250));
+
+  assert.match(before, /Locked/);
+  assert.equal(page.cells[0].text, '');
+  assert.equal(page.cells[0].title, undefined);
+  assert.match(page.sourceElement.text, /Sign in to SHIP/);
 });
