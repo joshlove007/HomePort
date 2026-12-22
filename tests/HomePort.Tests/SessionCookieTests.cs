@@ -111,6 +111,20 @@ public sealed class SessionCookieTests(SharedDomainFixture fixture) : IClassFixt
         Assert.False(await SignedInAsync(miscased));
     }
 
+    [Theory]
+    [InlineData("__Host-homeport_session={value}; __HOST-homeport_session=planted")]
+    [InlineData("__host-homeport_session=planted; __Host-homeport_session={value}")]
+    [InlineData("__HOST-homeport_session=chunks-2; __Host-homeport_session={value}")]
+    public async Task A_planted_copy_in_another_case_never_locks_out_the_real_cookie(string cookie)
+    {
+        var user = await Factory.AddUserAsync("case-copy-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
+        var current = await SignInAsync(user);
+
+        using var response = await SendAsync("/api/v2/token/me", cookie.Replace("{value}", current, StringComparison.Ordinal));
+
+        Assert.True(await SignedInAsync(response));
+    }
+
     [Fact]
     public async Task With_a_cookie_domain_the_organizr_cookie_only_counts_for_forward_auth()
     {

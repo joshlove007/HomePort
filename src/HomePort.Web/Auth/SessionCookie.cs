@@ -131,14 +131,10 @@ internal sealed class SessionCookieManager : ICookieManager
             return _inner.GetRequestCookie(context, name);
         }
 
-        // Request.Cookies ignores case, so __HOST-homeport_session (which a browser checking the prefix case-sensitively
-        // would let a sibling set) would pass for ours: then neither it nor the old cookie counts.
-        if (HasMiscasedSecureCookie(context))
-        {
-            return null;
-        }
-
-        if (_inner.GetRequestCookie(context, name) is { Length: > 0 } value)
+        // Request.Cookies ignores case, so a __HOST-homeport_session (which a browser checking the prefix case-sensitively
+        // would let a sibling set) could pass for ours. Only cookies spelled with the exact prefix count, and any other
+        // spelling is ignored rather than locking the real cookie out.
+        if (_inner.GetRequestCookie(WithExactPrefixOnly(context), name) is { Length: > 0 } value)
         {
             return value;
         }
@@ -218,21 +214,17 @@ internal sealed class SessionCookieManager : ICookieManager
     private static CookieOptions LegacyOptions(string? domain) =>
         new() { Domain = domain, Path = "/", HttpOnly = true, SameSite = SameSiteMode.Lax };
 
-    // Read from the raw header: Request.Cookies keeps one spelling per name.
-    private static bool HasMiscasedSecureCookie(HttpContext context)
+    /// <summary>
+    /// A stand-in request with only the cookies whose name starts with exactly <c>__Host-</c>, read from the raw header.
+    /// The rest of the name may differ in case: the chunking cookie manager reads <c>nameC2</c> back ignoring case.
+    /// </summary>
+    private static DefaultHttpContext WithExactPrefixOnly(HttpContext context)
     {
-        foreach (var header in context.Request.Headers.Cookie)
-        {
-            foreach (var pair in (header ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                var name = pair.Split('=', 2)[0].Trim();
-                if (name.StartsWith(SessionCookie.SecureName, StringComparison.OrdinalIgnoreCase) && !name.StartsWith(SessionCookie.SecurePrefix, StringComparison.Ordinal))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        var pairs = context.Request.Headers.Cookie
+            .SelectMany(header => (header ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Where(pair => pair.StartsWith(SessionCookie.SecurePrefix, StringComparison.Ordinal));
+        var filtered = new DefaultHttpContext();
+        filtered.Request.Headers.Cookie = string.Join("; ", pairs);
+        return filtered;
     }
 }
