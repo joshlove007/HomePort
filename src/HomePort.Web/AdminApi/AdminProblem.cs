@@ -19,6 +19,8 @@ internal static class AdminProblem
         StatusCodes.Status404NotFound => "not-found",
         StatusCodes.Status409Conflict => "conflict",
         StatusCodes.Status412PreconditionFailed => "precondition-failed",
+        StatusCodes.Status413PayloadTooLarge => "request.too-large",
+        StatusCodes.Status415UnsupportedMediaType => "request.media-type",
         StatusCodes.Status422UnprocessableEntity => "validation",
         StatusCodes.Status428PreconditionRequired => "precondition-required",
         StatusCodes.Status429TooManyRequests => "rate-limited",

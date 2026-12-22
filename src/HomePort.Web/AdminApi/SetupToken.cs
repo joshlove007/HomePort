@@ -33,6 +33,18 @@ internal sealed class SetupToken(TimeProvider time)
         }
     }
 
+    /// <summary>Whether there's a token that hasn't run out: when false, setup is closed until a restart makes a new one.</summary>
+    public bool IsOpen
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _hash is not null && time.GetUtcNow().UtcDateTime < _expires;
+            }
+        }
+    }
+
     /// <summary>Makes a new token (replacing any earlier one) and returns it: the only time it exists in clear.</summary>
     public string Issue()
     {

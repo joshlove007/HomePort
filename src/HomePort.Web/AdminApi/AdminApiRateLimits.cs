@@ -7,7 +7,8 @@ namespace HomePort.Web.AdminApi;
 /// <summary>
 /// The admin API's rate limits, per token (or per person for a session; per address otherwise): reads and writes in
 /// separate buckets, and the setup call per address. Over the limit is <c>429</c> with <c>Retry-After</c> and a problem
-/// body. Failed tokens are limited before this, per address (<see cref="ApiTokens.ApiTokenAuth.FailureLimit"/>).
+/// body. They run before authorization (<see cref="AdminApiSetup.UseHomePortAdminApiLimits"/>), so a call refused for a
+/// scope or level counts too. Failed tokens are limited before this, per address (<see cref="ApiTokens.ApiTokenAuth.FailureLimit"/>).
 /// </summary>
 internal static class AdminApiRateLimits
 {

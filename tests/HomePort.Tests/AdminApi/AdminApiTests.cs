@@ -210,9 +210,129 @@ public sealed class AdminApiTests : IClassFixture<HomePortFactory>
         Assert.Equal("auth.token-refused", problem.GetProperty("code").GetString());
         Assert.DoesNotContain("CANARY", problem.ToString(), StringComparison.Ordinal);
 
-        using var missing = await SendAsync(HttpMethod.Get, "/api/admin/v1/no-such-thing", null);
-        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
-        Assert.Equal("not-found", (await ProblemAsync(missing)).GetProperty("code").GetString());
+        foreach (var path in new[] { "/api/admin/v1/no-such-thing", "/api/admin/v1/x.json", "/api/admin/v1/gate/apps.json", "/api/admin/v1/tabs/1/x.txt" })
+        {
+            using var missing = await SendAsync(HttpMethod.Get, path, null);
+            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+            Assert.Equal("not-found", (await ProblemAsync(missing)).GetProperty("code").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task Unreadable_requests_get_problem_details()
+    {
+        var (token, _, _) = await AgentAsync(AgentScopes.Read);
+        using var client = _factory.AnonymousClient();
+
+        using var malformed = Request(HttpMethod.Post, "/api/admin/v1/setup", null);
+        malformed.Content = new StringContent("{\"admin\": ", System.Text.Encoding.UTF8, "application/json");
+        using (var response = await client.SendAsync(malformed, Cancel))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal("request.invalid", (await ProblemAsync(response)).GetProperty("code").GetString());
+        }
+
+        foreach (var type in new[] { "text/plain", null })
+        {
+            using var wrongType = Request(HttpMethod.Post, "/api/admin/v1/setup", null);
+            wrongType.Content = new ByteArrayContent("{}"u8.ToArray());
+            if (type is not null)
+            {
+                wrongType.Content.Headers.ContentType = new MediaTypeHeaderValue(type);
+            }
+
+            using var response = await client.SendAsync(wrongType, Cancel);
+            Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+            Assert.Equal("request.media-type", (await ProblemAsync(response)).GetProperty("code").GetString());
+        }
+
+        using (var response = await SendAsync(HttpMethod.Get, "/api/admin/v1/tokens?limit=lots", token))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var problem = await ProblemAsync(response);
+            Assert.Equal("request.invalid", problem.GetProperty("code").GetString());
+            Assert.DoesNotContain("lots", problem.ToString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Scope_refusals_count_against_the_tokens_rate_limit()
+    {
+        var (token, _, _) = await AgentAsync(AgentScopes.Read);
+        using var client = _factory.AnonymousClient();
+
+        HttpStatusCode last = default;
+        for (var i = 0; i <= AdminApiRateLimits.WritesPerMinute; i++)
+        {
+            using var request = Request(HttpMethod.Post, "/api/admin/v1/tabs", token);
+            request.Content = JsonContent.Create(new { name = "x" });
+            using var response = await client.SendAsync(request, Cancel);
+            last = response.StatusCode;
+            Assert.True(last is HttpStatusCode.Forbidden || i == AdminApiRateLimits.WritesPerMinute, $"call {i} got {last}");
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, last);
+    }
+
+    /// <summary>Fails the bearer checks' database queries while <see cref="Failing"/> is set.</summary>
+    private sealed class FailingTokenQueries : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public bool Failing { get; set; }
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result, CancellationToken cancellationToken = default) =>
+            Failing && command.CommandText.Contains("\"ApiTokens\"", StringComparison.Ordinal)
+                ? throw new InvalidOperationException("The database is gone")
+                : base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+    }
+
+    [Fact]
+    public async Task Failures_before_the_endpoint_still_answer_problem_details()
+    {
+        var queries = new FailingTokenQueries();
+        using var factory = new HomePortFactory
+        {
+            TestServices = services =>
+            {
+                services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(queries));
+                // As in production: a request that can't be bound is an empty 400 or 415, not an exception.
+                services.Configure<Microsoft.AspNetCore.Routing.RouteHandlerOptions>(options => options.ThrowOnBadRequest = false);
+            },
+        };
+        using var client = factory.AnonymousClient();
+
+        using var malformed = Request(HttpMethod.Post, "/api/admin/v1/setup", null);
+        malformed.Content = new StringContent("{\"admin\": ", System.Text.Encoding.UTF8, "application/json");
+        using (var response = await client.SendAsync(malformed, Cancel))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal("request.invalid", (await ProblemAsync(response)).GetProperty("code").GetString());
+        }
+
+        foreach (var type in new[] { "text/plain", null })
+        {
+            using var wrongType = Request(HttpMethod.Post, "/api/admin/v1/setup", null);
+            wrongType.Content = new ByteArrayContent("{}"u8.ToArray());
+            if (type is not null)
+            {
+                wrongType.Content.Headers.ContentType = new MediaTypeHeaderValue(type);
+            }
+
+            using var response = await client.SendAsync(wrongType, Cancel);
+            Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+            Assert.Equal("request.media-type", (await ProblemAsync(response)).GetProperty("code").GetString());
+        }
+
+        // The bearer check runs before any endpoint: when the database fails there, the answer is still a problem.
+        queries.Failing = true;
+        using (var response = await client.SendAsync(Request(HttpMethod.Get, "/api/admin/v1/overview", "hp_" + new string('x', 43)), Cancel))
+        {
+            Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+            var problem = await ProblemAsync(response);
+            Assert.Equal("server-error", problem.GetProperty("code").GetString());
+            Assert.DoesNotContain("gone", problem.ToString(), StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -317,8 +437,11 @@ public sealed class AdminApiTests : IClassFixture<HomePortFactory>
         Assert.Equal(HttpStatusCode.OK, read.StatusCode);
         var etag = read.Headers.ETag!.ToString();
         var view = JsonElement.Parse(await read.Content.ReadAsStringAsync(Cancel));
-        Assert.Equal("active", view.GetProperty("status").GetString());
+        Assert.Equal("Test agent on ci for " + owner.Username, view.GetProperty("name").GetString());
         Assert.DoesNotContain(target, view.ToString(), StringComparison.Ordinal);
+        // What moves while the token is used isn't part of the resource its ETag stands for...
+        Assert.False(view.TryGetProperty("lastUsed", out _));
+        Assert.False(view.TryGetProperty("status", out _));
 
         using var client = _factory.AnonymousClient();
         using var stale = Request(HttpMethod.Delete, $"/api/admin/v1/tokens/{targetId}", target);
@@ -340,6 +463,20 @@ public sealed class AdminApiTests : IClassFixture<HomePortFactory>
 
         await _factory.Services.GetRequiredService<ApiTokenUsage>().FlushAsync(Cancel);
 
+        // ...it has a route of its own, without an ETag.
+        using (var use = await SendAsync(HttpMethod.Get, $"/api/admin/v1/tokens/{targetId}/use", token))
+        {
+            Assert.Equal(HttpStatusCode.OK, use.StatusCode);
+            Assert.Null(use.Headers.ETag);
+            var body = JsonElement.Parse(await use.Content.ReadAsStringAsync(Cancel));
+            Assert.Equal("active", body.GetProperty("status").GetString());
+            Assert.NotEqual(JsonValueKind.Null, body.GetProperty("lastUsed").ValueKind);
+        }
+
+        using (var again = await SendAsync(HttpMethod.Get, $"/api/admin/v1/tokens/{targetId}", token))
+        {
+            Assert.Equal(etag, again.Headers.ETag!.ToString());
+        }
         using var fresh = Request(HttpMethod.Delete, $"/api/admin/v1/tokens/{targetId}", target);
         fresh.Headers.TryAddWithoutValidation("If-Match", etag);
         using (var response = await client.SendAsync(fresh, Cancel))
@@ -404,6 +541,10 @@ public sealed class AdminApiTests : IClassFixture<HomePortFactory>
         Assert.All(paths, path => Assert.StartsWith("/api/admin/v1/", path, StringComparison.Ordinal));
         Assert.Equal("read", document.GetProperty("paths").GetProperty("/api/admin/v1/overview").GetProperty("get").GetProperty("x-homeport-scope").GetString());
         Assert.Equal("bearer", document.GetProperty("components").GetProperty("securitySchemes").GetProperty("bearer").GetProperty("scheme").GetString());
+        // The setup call takes its own kind of bearer token, which clients must still send.
+        var setupSecurity = document.GetProperty("paths").GetProperty("/api/admin/v1/setup").GetProperty("post").GetProperty("security");
+        Assert.True(setupSecurity.EnumerateArray().Single().TryGetProperty("setupToken", out _));
+        Assert.Equal("bearer", document.GetProperty("components").GetProperty("securitySchemes").GetProperty("setupToken").GetProperty("scheme").GetString());
         Assert.DoesNotContain(token, text, StringComparison.Ordinal);
     }
 
