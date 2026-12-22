@@ -804,10 +804,10 @@ Surface frames (§8.3) use the same attributes as the docked tab of their app.
     but out of scope.
 - **Pairing storage.** The app keeps paired hosts behind its own admin authorization and audit (§10.6). The pairing
   pages are never framed, and password pages only for a host the app's admin enabled the §12.2 exception for.
-- **Signing out together.** Once the app is the host's OpenID Connect provider, the host's sign-out ends the app's
-  session through back-channel logout, and the app's sign-out ends the host's through RP-initiated logout. Until
-  then, a docked app keeps its own "Sign out of <app>" inside its account page, and the host's sign-out leaves the
-  app's session alone.
+- **Signing out together.** Once the app is the host's OpenID Connect provider, the host (the relying party) ends the
+  app's session on sign-out through RP-initiated logout at the app, and the app (the provider) ends the host's through
+  back-channel logout when someone signs out of the app. Until then, a docked app keeps its own "Sign out of <app>"
+  inside its account page, and the host's sign-out leaves the app's session alone.
 - **Framed passwords.** Turn the §12.2 exception on only for a same-site https host you run yourself, and plan to
   move the host's own sign-in to the app as its identity provider, so the host holds no directory password at all.
 
