@@ -463,7 +463,7 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
         Assert.Contains(
             "{\"portal\":\"https://portal.example.com/\",\"app\":\"bar.example.com\",\"name\":\"Bar\",\"style\":\"pill\",\"pushDown\":true," +
             "\"apps\":\"https://portal.example.com/api/bar/apps?host=bar.example.com\",\"account\":\"https://portal.example.com/account\"," +
-            "\"theme\":\"https://portal.example.com/api/bar/theme?host=bar.example.com\"}",
+            "\"theme\":\"https://portal.example.com/api/bar/theme?host=bar.example.com\",\"signOut\":\"https://portal.example.com/signout\"}",
             script, StringComparison.Ordinal);
         Assert.Equal(script, await signedIn.Content.ReadAsStringAsync(Cancel));
         Assert.DoesNotContain(user.Username, script, StringComparison.Ordinal);
@@ -530,7 +530,8 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
     public void The_script_reads_no_cookies_and_only_talks_to_homeports_bar_api()
     {
         var script = BarScript.Build(new BarScript.BarConfig("https://portal.example.com/", "a.example.com", "A", "pill", true,
-            "https://portal.example.com/api/bar/apps?host=a.example.com", "https://portal.example.com/account", "https://portal.example.com/api/bar/theme?host=a.example.com"));
+            "https://portal.example.com/api/bar/apps?host=a.example.com", "https://portal.example.com/account", "https://portal.example.com/api/bar/theme?host=a.example.com",
+            "https://portal.example.com/signout"));
 
         Assert.DoesNotMatch(@"\.cookie\b|cookieStore", script);
         Assert.DoesNotContain("XMLHttpRequest", script, StringComparison.Ordinal);
@@ -554,7 +555,7 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
     public void The_scripts_configuration_is_json_encoded()
     {
         const string hostile = "</script><script>alert(1)</script>'\u2028";
-        var script = BarScript.Build(new BarScript.BarConfig("https://portal.example.com/", hostile, hostile, "pill", true, hostile, hostile, hostile));
+        var script = BarScript.Build(new BarScript.BarConfig("https://portal.example.com/", hostile, hostile, "pill", true, hostile, hostile, hostile, hostile));
 
         Assert.DoesNotContain("</script>", script, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("\\u003C/script\\u003E", script, StringComparison.Ordinal);
