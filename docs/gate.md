@@ -742,6 +742,7 @@ their own reach HomePort.
            proxy_pass http://127.0.0.1:8090;
            proxy_http_version 1.1;
            proxy_set_header Host              $host;
+           proxy_set_header X-Forwarded-Host  $host;          # replace whatever the client sent
            proxy_set_header X-Real-IP         $remote_addr;
            proxy_set_header X-Forwarded-For   $remote_addr;   # one hop: replace, don't append
            proxy_set_header X-Forwarded-Proto $scheme;
