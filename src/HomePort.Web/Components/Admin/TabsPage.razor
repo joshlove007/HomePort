@@ -376,7 +376,9 @@ else
     private async Task<AdminError?> SaveAsync(Tab tab, bool isNew, AppAddressState address)
     {
         address.Outcome = null;
-        // A new subdomain is asked over the network first, outside the save's transaction (it holds the database).
+        // A new subdomain is asked over the network first, outside the save's transaction (it holds the database), and
+        // again on every attempt: what answers for a name can change while the form is corrected.
+        address.Request.CheckedHost = null;
         if (Caller.GroupId == GroupLevels.Admin && AppAddresses.WantsAddress(tab, address.Request))
         {
             await using var check = Scopes.CreateAsyncScope();
