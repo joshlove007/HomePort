@@ -279,8 +279,9 @@ internal static class AppAddresses
 
         if (!admin)
         {
-            // A co-admin can still save a tab whose app needs nothing new; anything for the gate needs an Admin.
-            return plan.Existing is { } same && plan.Backend == same.BackendUrl && same.MinGroupId == GroupFor(tab)
+            // A co-admin can still save a tab whose app needs nothing new; anything for the gate needs an Admin. That
+            // includes the tab's address, which is the app's (flipping "Opens" back and forth unlocks it in the editor).
+            return plan.Existing is { } same && plan.Backend == same.BackendUrl && same.MinGroupId == GroupFor(tab) && PointsAt(tab.Url, same)
                 ? (null, null)
                 : (null, plan.Existing is null ? null : OnlyAdmins);
         }

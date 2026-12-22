@@ -643,6 +643,40 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
     }
 
     [Fact]
+    public async Task A_co_admin_cant_move_a_managed_tab_by_flipping_how_it_opens()
+    {
+        var (admin, tab) = await SetUpAsync("Flip " + Suffix(), gateOn: true, lan: false, wildcard: true);
+        Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest())).Error);
+        var address = (await TabAsync(tab.Id)).Url;
+        var coAdmin = await Factory.AddUserAsync("flip-" + Suffix(), GroupLevels.CoAdmin);
+        var asCoAdmin = new CurrentUser(coAdmin.Id, coAdmin.Username, GroupLevels.CoAdmin, null);
+
+        // In the editor: "New window" unlocks the address, which gets changed, then "This window" again, and Save.
+        var edited = await TabAsync(tab.Id);
+        edited.SameWindow = false;
+        edited.Url = "https://elsewhere.example.net/";
+        edited.SameWindow = true;
+        AdminError? error = null;
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            await AdminWrite.RunAsync(db, async () =>
+            {
+                // As the Tabs page saves it: the edit onto the stored row, then the app address, in one transaction.
+                var stored = await db.Tabs.SingleAsync(t => t.Id == tab.Id, Cancel);
+                HomePort.Web.Tabs.TabRules.ApplyEdit(db, stored, edited);
+                await db.SaveChangesAsync(Cancel);
+                error = (await AppAddresses.SyncAsync(db, scope.ServiceProvider, asCoAdmin, TimeProvider.System, stored, new AppAddressRequest())).Error;
+                return error;
+            }, Cancel);
+        }
+
+        Assert.Equal(StatusCodes.Status403Forbidden, error?.Status);
+        Assert.Equal(address, (await TabAsync(tab.Id)).Url);
+        Assert.NotNull(await AppForAsync(tab.Id));
+    }
+
+    [Fact]
     public async Task The_compat_api_keeps_a_tabs_app_address_in_step_and_only_admins_change_it()
     {
         var (admin, tab) = await SetUpAsync("Api Tab " + Suffix(), gateOn: true, lan: false, wildcard: true);
