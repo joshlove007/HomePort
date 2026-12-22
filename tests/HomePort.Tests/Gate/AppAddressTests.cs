@@ -388,6 +388,7 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
     [InlineData("/login", true, "/app/login")]
     [InlineData("http://upstream/elsewhere", true, "http://upstream/elsewhere")]
     [InlineData("//upstream/base/login", true, "https://portal.example.com/app/login")]
+    [InlineData("//upstream:80/base/login", true, "https://portal.example.com/app/login")]
     [InlineData("../login", true, "/app/login")]
     [InlineData("../../../login", true, "/app/login")]
     public void Redirects_lose_the_backends_base_path_before_getting_the_prefix(string location, bool strip, string expected) =>

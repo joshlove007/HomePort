@@ -80,7 +80,9 @@ internal static class GatePathPrefix
 
         if (Uri.TryCreate(resolved, UriKind.Absolute, out var absolute) && absolute.Scheme is "http" or "https")
         {
-            var onBackend = string.Equals(absolute.Authority, backend.Authority, StringComparison.OrdinalIgnoreCase);
+            // The same host and port, whatever the scheme: //upstream:80/ on an https page names http://upstream/ too.
+            var onBackend = string.Equals(absolute.Authority, backend.Authority, StringComparison.OrdinalIgnoreCase)
+                || (string.Equals(absolute.Host, backend.Host, StringComparison.OrdinalIgnoreCase) && absolute.Port == backend.Port);
             var onPublic = string.Equals(Hosting.SecurityHeaders.Origin(absolute), publicOrigin, StringComparison.OrdinalIgnoreCase);
             if (onBackend)
             {
