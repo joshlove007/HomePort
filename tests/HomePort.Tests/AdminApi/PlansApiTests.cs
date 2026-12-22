@@ -336,6 +336,47 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     }
 
     [Fact]
+    public async Task Turning_identity_headers_on_is_high_and_off_is_normal()
+    {
+        var (token, _) = await AgentAsync(AgentScopes.GateRead, AgentScopes.GateWrite, AgentScopes.ConfigPlan);
+        var appId = await Factory.QueryAsync(async db =>
+        {
+            var app = new GatedApp { Host = Unique("ids") + ".example.com", BackendUrl = "http://192.168.0.63/", MinGroupId = GroupLevels.Admin };
+            db.GatedApps.Add(app);
+            await db.SaveChangesAsync(Cancel);
+            return app.Id;
+        });
+
+        using var off = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", token, """{ "identityHeaders": false }""");
+        using var onDirect = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", token, """{ "identityHeaders": true }""");
+        using var onPlanned = await PostAsync(token, Steps(new { op = "gate.app.update", id = appId, body = new { identityHeaders = true } }));
+        using var oldFormat = await PostAsync(token, Steps(new
+        {
+            op = "gate.import",
+            body = new { format = "homeport-gate/1", apps = new[] { new { host = Unique("old") + ".example.com", upstream = "http://192.168.0.64", identityHeaders = false } } },
+        }));
+
+        Assert.Equal(HttpStatusCode.OK, off.StatusCode);
+        Assert.False(JsonElement.Parse(await off.Content.ReadAsStringAsync(Cancel)).GetProperty("app").GetProperty("identityHeaders").GetBoolean());
+        Assert.Equal("auth.high-risk", await CodeAsync(onDirect));
+        var step = JsonElement.Parse(await onPlanned.Content.ReadAsStringAsync(Cancel)).GetProperty("steps")[0];
+        Assert.Equal("High", step.GetProperty("risk").GetString());
+        Assert.Contains(step.GetProperty("reasons").EnumerateArray(), r => r.GetString()!.Contains("Remote-User", StringComparison.Ordinal));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, oldFormat.StatusCode);
+        Assert.False(await Factory.QueryAsync(db => db.GatedApps.Where(a => a.Id == appId).Select(a => a.SendIdentityHeaders).SingleAsync(Cancel)));
+
+        var (admin, secret) = await AdminAsync(withTwoFactor: true);
+        var id = JsonElement.Parse(await onPlanned.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        var field = Assert.Single(Assert.Single(await PreviewAsync(admin, id)).Changes).Fields
+            .Single(f => f.Label == "Send who's signed in to the app (Remote-User headers)");
+        var outcome = await ApproveAsync(admin, id, Totp.Code(secret!, Totp.StepAt(DateTimeOffset.UtcNow)));
+
+        Assert.Equal(("Off", "On"), (field.Before, field.After));
+        Assert.True(outcome.Applied, outcome.Message);
+        Assert.True(await Factory.QueryAsync(db => db.GatedApps.Where(a => a.Id == appId).Select(a => a.SendIdentityHeaders).SingleAsync(Cancel)));
+    }
+
+    [Fact]
     public async Task A_gated_app_is_deleted_directly_with_gate_write_and_if_match()
     {
         var (token, _) = await AgentAsync(AgentScopes.GateRead, AgentScopes.GateWrite);

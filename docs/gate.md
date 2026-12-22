@@ -53,6 +53,7 @@ the panel closes it, asking first if something changed; focus goes back to the b
 | Send the public host name | On by default (`Host: sonarr.example.com`); off sends the backend's own. |
 | Host-only cookie | On for new apps: HomePort's session cookie stays on HomePort's own host, so another host signs people in with a quick handshake. See [below](#host-only-cookie). |
 | Pass the Organizr cookie | Off by default; see [Headers and cookies](#headers-and-cookies). |
+| Send who's signed in to the app (Remote-User headers) | On by default (how the gate always worked). Off sends the app no `Remote-*` headers at all. Under **Advanced**; see [Headers and cookies](#headers-and-cookies). |
 | Cookies the app gets | All the browser sends (default), or only the cookies you name; see [Headers and cookies](#headers-and-cookies). |
 | Showing inside HomePort | Let the app decide (default), Allow HomePort to show it, or Only HomePort may show it; see [below](#showing-inside-homeport). |
 | Other sites allowed to embed it | Extra origins for the two framing choices, such as `https://dash.example.com`. |
@@ -190,7 +191,11 @@ On the way to the app HomePort:
   `Forwarded`, `X-Real-IP`, `X-Original-*`, and every header whose name contains an underscore (as nginx does by
   default: CGI and WSGI apps read `Remote_User` and `Remote-User` as the same `HTTP_REMOTE_USER`);
 - sets `Remote-User`, `Remote-Email`, `Remote-Groups` (the group's name) and `Remote-Name` (the display name) for an allowed, signed-in person, encoded as
-  in [forward auth](forward-auth.md); guests let in by `lan` or `paths` get none;
+  in [forward auth](forward-auth.md); guests let in by `lan` or `paths` get none, and so does everyone in `open` mode
+  unless a path rule makes them sign in. **Send who's signed in to the app** (on by default; `identityHeaders` in an
+  import or the admin API) turns these headers off for one app: with it off the app gets none, whoever is signed in.
+  Turning it on is High risk, because an app that trusts these headers signs in whoever they name: such an app must
+  not be reachable except through HomePort, or anyone could send the headers themselves;
 - sets `X-Forwarded-For` (the client), `-Proto`, `-Host` and `X-Real-IP`, replacing whatever came in;
 - drops HomePort's own credentials: the HomePort session cookie (`__Host-homeport_session`, or `homeport_session`
   over http and from older versions), the gate's handshake and
@@ -993,7 +998,8 @@ Instead you (or a script you trust) write the few facts the gate needs in this f
       "cookieAllowList": ["SonarrAuth", "app_*"],
       "activityTimeoutSeconds": 1200,     // idle timeout, 10-86400
       "connectTimeoutSeconds": 10,        // 1-300; 0 puts back the default (5)
-      "maxRequestBodyMegabytes": 4096     // upload limit in MB; 0 means no limit (the default)
+      "maxRequestBodyMegabytes": 4096,    // upload limit in MB; 0 means no limit (the default)
+      "identityHeaders": true             // send Remote-User and friends (the default); false sends none
     }
   ]
 }

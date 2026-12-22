@@ -55,6 +55,7 @@ public sealed class GateEdgeFixture : IAsyncLifetime
                 },
                 new GatedApp { Host = "slow.example.com", BackendUrl = Backend.Url, AllowLocalBackend = true, ActivityTimeoutSeconds = 1200, ConnectTimeoutSeconds = 30 },
                 new GatedApp { Host = "plain.example.com", BackendUrl = Backend.Url, AllowLocalBackend = true, ActivityTimeoutSeconds = 0 },
+                new GatedApp { Host = "quiet.example.com", BackendUrl = Backend.Url, AllowLocalBackend = true, SendIdentityHeaders = false },
                 new GatedApp
                 {
                     Host = "portal.example.com", PathPrefix = "/edgeapp", BackendUrl = Backend.Url, AllowLocalBackend = true, Mode = GateMode.Open,
@@ -103,6 +104,26 @@ public sealed class GateEdgeTests(GateEdgeFixture fixture) : IClassFixture<GateE
         Assert.Equal("app_cookie=keep", Header(signedInEcho, "cookie"));
         var setCookies = signedIn.Headers.TryGetValues("Set-Cookie", out var values) ? values.ToList() : [];
         Assert.Equal(["app=1"], setCookies);
+    }
+
+    [Fact]
+    public async Task The_identity_switch_decides_whether_the_app_is_told_who_is_signed_in_and_a_browsers_own_never_passes()
+    {
+        var admin = await Factory.AddUserAsync("quiet-admin-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
+        var session = await SessionCookieAsync(admin);
+        (string, string)[] spoofed = [("Remote-User", "evil"), ("Remote-Groups", "Admin")];
+
+        using var told = await SendAsync("plain.example.com", "/", cookie: session, headers: spoofed);
+        using var quiet = await SendAsync("quiet.example.com", "/", cookie: session, headers: spoofed);
+        var toldEcho = await EchoAsync(told);
+        var quietEcho = await EchoAsync(quiet);
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (told.StatusCode, quiet.StatusCode));
+        Assert.Equal(admin.Username, Header(toldEcho, "remote-user"));
+        Assert.Null(Header(quietEcho, "remote-user"));
+        Assert.Null(Header(quietEcho, "remote-groups"));
+        Assert.Null(Header(quietEcho, "remote-email"));
+        Assert.Null(Header(quietEcho, "remote-name"));
     }
 
     [Fact]

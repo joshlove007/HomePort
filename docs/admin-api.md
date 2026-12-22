@@ -335,12 +335,12 @@ The built-in gate's apps, health, settings and import; details and examples in
 | --- | --- | --- |
 | `GET /gate/apps` | `gate:read` (Admins) | Every app: its settings in the import file's words, `whoGetsIn`, `health` and `owner`/`ownerRef`. |
 | `GET /gate/apps/{id}` | `gate:read` (Admins) | One app, with its `ETag`. |
-| `PATCH /gate/apps/{id}` | `gate:write` (Admins) | Change the fields the body gives. Takes `If-Match`. Changing who gets in needs `admin:high`. Making an app public (`"mode": "open"`, or `"paths"` without `/`; here, in an import or through a plan) raises the "An app was made public" security alert; opening only some paths (a public path rule, say) raises "A path on … was made public" ([Security alerts](gate.md#security-alerts)). LAN networks are checked as on the gate page ([LAN networks](gate.md#lan-networks)). |
+| `PATCH /gate/apps/{id}` | `gate:write` (Admins) | Change the fields the body gives. Takes `If-Match`. Changing who gets in needs `admin:high`, and so does turning `identityHeaders` on (sending the app who's signed in; turning it off is Normal). Making an app public (`"mode": "open"`, or `"paths"` without `/`; here, in an import or through a plan) raises the "An app was made public" security alert; opening only some paths (a public path rule, say) raises "A path on … was made public" ([Security alerts](gate.md#security-alerts)). LAN networks are checked as on the gate page ([LAN networks](gate.md#lan-networks)). |
 | `DELETE /gate/apps/{id}` | `gate:write` (Admins) | Delete an app, as the gate page does: one made for a tab gives that tab its own address back, opening in a new window. Takes `If-Match`. `204`. A token limited to an owner deletes only that owner's apps (and the tab must be its too). Path-mode apps are the tab editor's. |
 | `GET /gate/health` | `gate:read` (Admins) | Each app's backend: `up`, `down` or `unknown`, and the status code. |
 | `GET /gate/settings` | `gate:read` (Admins) | On or off, LAN networks, and the read-only environment settings, with an `ETag`. |
 | `PUT /gate/settings` | `gate:write`, High (Admins) | Turn the gate on or off, set the LAN networks (only your own networks: see [LAN networks](gate.md#lan-networks)). Takes `If-Match`. |
-| `POST /gate/import?preview=` | `gate:write` (Admins) | The import, previewed by default. Takes `Idempotency-Key`. Applying new apps or access changes needs `admin:high`. |
+| `POST /gate/import?preview=` | `gate:write` (Admins) | The import, previewed by default. Takes `Idempotency-Key`. Applying new apps, access changes or `identityHeaders` turned on needs `admin:high`. |
 
 ## Tabs, categories and groups
 
