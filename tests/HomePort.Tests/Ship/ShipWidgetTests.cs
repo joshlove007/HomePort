@@ -27,6 +27,8 @@ public sealed class ShipWidgetTests : IDisposable
 
     private (double SignIns, double Resets) _counters = (17, 2);
 
+    private readonly UpstreamCache<ShipReading> _cache;
+
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
     private static ManualTimers NoonClock()
@@ -43,10 +45,11 @@ public sealed class ShipWidgetTests : IDisposable
             request.RequestUri!.AbsolutePath == "/ship/metrics" && request.Headers.Authorization?.ToString() == "Bearer " + Token
                 ? FakeUpstream.Text(Metrics(_counters.SignIns, _counters.Resets))
                 : FakeUpstream.Status(HttpStatusCode.Unauthorized);
+        _cache = new UpstreamCache<ShipReading>(_clock);
         _app.Configure = services =>
         {
             services.AddSingleton<TimeProvider>(_clock);
-            services.AddSingleton(new UpstreamCache<ShipReading>(_clock));
+            services.AddSingleton(_cache);
             services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(_reads));
         };
     }
@@ -321,6 +324,9 @@ public sealed class ShipWidgetTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.False(data.GetProperty("ok").GetBoolean());
+        // Nothing to show is a failure for the header and the Overview, explained by the card's own fields.
+        Assert.Equal(error ? HomepageCardFailure.Credentials : HomepageCardFailure.Settings, data.GetProperty("failure").GetString());
+        Assert.True(data.GetProperty("failureExplained").GetBoolean());
         Assert.Equal(title, data.GetProperty("stateTitle").GetString());
         Assert.Equal(error, data.GetProperty("stateError").GetBoolean());
         Assert.False(string.IsNullOrEmpty(data.GetProperty("stateHint").GetString()));
@@ -338,6 +344,43 @@ public sealed class ShipWidgetTests : IDisposable
         using var admin = await _app.UserAsync(GroupLevels.Admin);
 
         Assert.Contains("Ship__Metrics__Enabled=true", (await CardAsync(admin)).Data.GetProperty("stateHint").GetString(), StringComparison.Ordinal);
+        Assert.True(_app.Factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[Type].Failing);
+    }
+
+    [Fact]
+    public async Task A_readiness_check_that_stalls_keeps_the_metrics_off_message()
+    {
+        _app.Upstream.Respond = _ => FakeUpstream.Status(HttpStatusCode.NotFound);
+        _app.Upstream.StallWhen = request => request.RequestUri!.AbsolutePath == "/ship/healthz/ready";
+        _cache.FetchTimeout = TimeSpan.FromMilliseconds(300);
+        await SetUpAsync();
+        using var admin = await _app.UserAsync(GroupLevels.Admin);
+
+        var (status, data, _) = await CardAsync(admin);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("Turn on metrics in SHIP", data.GetProperty("stateTitle").GetString());
+        Assert.Equal(JsonValueKind.Null, data.GetProperty("broker").ValueKind);
+    }
+
+    [Fact]
+    public async Task A_reading_from_just_before_midnight_is_not_shown_as_today_after_it()
+    {
+        var local = TimeZoneInfo.ConvertTime(_clock.GetUtcNow(), _clock.LocalTimeZone);
+        _clock.Advance(local.Date.AddDays(1).AddSeconds(-3) - local.DateTime);
+        await SetUpAsync();
+        using var admin = await _app.UserAsync(GroupLevels.Admin);
+
+        var before = (await CardAsync(admin)).Data;
+        _counters = (21, 3);
+        _clock.Advance(TimeSpan.FromSeconds(5));
+        var after = (await CardAsync(admin)).Data;
+
+        // Still within the reading's few seconds, but a new day: SHIP is read again, and the counter keeps its baseline
+        // (taken just before midnight, so the new day's count is whole).
+        Assert.Equal(2, _app.Upstream.Requests.Count);
+        Assert.Contains(Lines(before).Keys, label => label.StartsWith("Sign-ins since", StringComparison.Ordinal));
+        Assert.Equal("4", Lines(after)["Sign-ins today"]);
     }
 
     [Fact]

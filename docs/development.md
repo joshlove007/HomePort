@@ -71,6 +71,7 @@ edited in the UI and stored in the database.
 | `AdditionalHosts__0..n` | empty | Other host names HomePort answers to besides `PublicUrl`'s (and loopback), such as a test name. See [gate.md](gate.md#unknown-hosts). |
 | `UnknownHosts` | `NotFound` | What any other name that isn't a gated app gets (only with `PublicUrl` set): `NotFound` (plain 404), `Redirect` (to `PublicUrl`) or `Allow` (HomePort on any name). |
 | `GateAccessLog` | `false` | One JSON line per request through the built-in gate on standard output ([gate.md](gate.md#access-log)). |
+| `UpdateCheck` | `true` | Ask Docker Hub once a day whether a newer image is published ([deploy.md](deploy.md#update-notices)). Tests turn it off. |
 
 Kestrel takes request lines up to 32 KB and 64 KB of request headers in all (DSM's nginx limits), so a browser with
 many parent-domain cookies isn't refused before the gate sees it.
@@ -872,7 +873,7 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 
 ### Docked apps
 
-HomePort is a Dock host: wire version 1, document revision 1.1.0 (without status reads yet) of [the Dock protocol](dock/protocol.md) (the spec;
+HomePort is a Dock host: wire version 1, document revision 1.1.0 of [the Dock protocol](dock/protocol.md) (the spec;
 the admin guide is [docking.md](docking.md)). Everything is in `Dock/`, plus `Components/Admin/DockSection.razor` (the
 tab editor's part) and `DockReturnPage.razor` (`/admin/dock/return`). In the tab editor, `DockSection` (`Detect`) looks
 for a manifest once the address has settled for 600 ms (an Admin only; each look counts against the frame check's
@@ -949,6 +950,19 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   to 4,000 px, 10 a second), turns `dock:open` into `/tab/<name>?at=<path>` (2 a second per app), and sets the box's
   `data-state` (`ready`, or `nohello` after 4 s, which shows the link to the tab). Pages with a surface send COOP
   `same-origin-allow-popups`, as the portal does.
+- **Status reads** (§8.4; `DockStatus`, `js/dock-status.js`). The `status` capability is offered and granted only when
+  the app and HomePort are both on https (`DockStatus.Possible`), since the app requires `Sec-Fetch-Site`.
+  `DockStatus.FindAsync` finds the endpoint for a caller's group (an https app docked in a tab they see, granted
+  `status`, declaring `status.path`), and where its sign-in is (the `signin` link, else `embed.url`). Admin › Users adds
+  a column of `[data-hp-dock-status-id]` cells (the `objectGUID`, Active Directory only) and a
+  `[data-hp-dock-status-source]`; Account › Security adds a source with `data-self` when the app's card isn't there.
+  Only those pages' responses widen `connect-src` to the app's exact origin (`SecurityHeaders.BuildContentSecurityPolicy`'s
+  `connectSources`); an admin page reached without a full load reloads once on the CSP violation to get its own.
+  `dock-status.js` (loaded by `AdminLayout` and the Security page) fetches `?ids=` (100 a request, `credentials:
+  'include'`, `Dock-Request: 1`) or `?ids=self`, drops any object with a wrong type, draws chips and filters with
+  `textContent`, shows `self` only when its id is the person's, and shows the sign-in prompt on 401, reading again on
+  focus. Nothing it reads reaches the server (the Users page is server-interactive, but the cells are plain DOM the
+  circuit never reads). Tested in Node by `dock-status.test.mjs`.
 - **`js/dock-ui.js`** draws, with `textContent` only: the page's title after the header title (`.hp-header-crumb`,
   unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title (4
   inline at most, the rest and anything that doesn't fit under More; one Sections menu at 700px and below), the badge on
@@ -1332,8 +1346,28 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
 - Alert text is built from account names (through `AuditRedaction`), addresses, counts and HomePort's own words; never
   an audit detail, password, token or key.
 
-### Announcements
+### HomePort's own operations
 
+`Health/` ([deploy.md](deploy.md#12-monitoring-and-reminders)): `/healthz` is liveness only (no checks run, so a
+slow database never gets the container restarted), `/healthz/ready` runs the checks tagged `ready`
+(`DatabaseReadyCheck`, a query on `Users`), and both answer only `Healthy` or `Unhealthy`. `/metrics`
+(`HomePortMetrics`) checks the bearer token with `ApiTokenAuth.CheckAsync` (failures throttled and audited like
+everywhere else) and needs `metrics:read`, one of `ApiTokenScopes.Own`: scopes for HomePort's own endpoints, which
+cover no `/api/v2` route. All three work on any host (`UnknownHosts`).
+
+`UpdateCheck` (a hosted service, typed client `homeport-update-check`) compares Docker Hub's `sha-<commit>` tag of the
+running build with `latest` once a day and keeps the answer in memory for the Overview's *Version* line and the
+metrics; builds without a published tag skip it. `CredentialReminders` lists API tokens ending within 14 days (script and service tokens made to last longer) and
+stored secrets that are credentials for something else and a year old (`Describe` decides which: never people's own
+secrets, single sign-on secrets, the install secret or addresses kept as secrets). `CredentialReminderWorker` writes
+each one once to the audit log as `credential.due` (the text is the memory: a new expiry date or a changed secret
+makes new text), and `AuditAlerts` turns that into a *Credential due* alert through `CredentialReminders.AlertText`: a
+token's name was typed by someone, so the alert gives only its date; a stored credential is named in `Describe`'s words.
+
+MudBlazor's stylesheet is linked by its fingerprinted name, which the SDK doesn't precompress for package assets, so
+`UiSetup` runs response compression (gzip) for `/_content/...` only.
+
+### Announcements
 `Announcements/` puts banners at the top of the portal (*Admin > Portal > Announcements*, `/admin/announcements`,
 **Admins only**: an announcement speaks to everyone, the sign-in page included, so Co-Admins can't manage them).
 Tables `Announcements` and `AnnouncementDismissals`.
@@ -1532,8 +1566,11 @@ How it fits together:
   red and not retried, `unavailable` (try again later) is amber and retried. homepage.js words the panel itself; keep a
   `problem` line for the widget's own markup if you like. A card made of several sources may add `failureNames`, the
   names HomePort gives the ones that failed (app names, an admin's labels; never an address, a key or an app's text),
-  and the panel names them instead of the card: "Sonarr and Holidays didn't answer." A card that shows some data with a note (one of two servers
-  down) has no `failure`.
+  and the panel names them instead of the card: "Sonarr and Holidays didn't answer." A card whose own fields explain the
+  problem in HomePort's words (SHIP's setup steps) adds `failureExplained: true`: homepage.js fills those fields in and
+  shows them instead of the panel; the card still counts as failed (red or amber dot, widget health) but keeps
+  refreshing on its own interval, since some of those fields stay live (SHIP's broker line). A card that shows some data
+  with a note (one of two servers down) has no `failure`.
 - **Markup.** Mark elements with `data-hp-*` and `homepage.js` fills them in from the JSON (text and checked attribute
   values only, never HTML): `data-hp-text="path"`, `data-hp-datetime`, `data-hp-attr="href:url; title:name"`
   (http(s) URLs only, no `on*` or `style`), `data-hp-show`/`data-hp-hide` (truthiness, an empty list is false),
@@ -1623,7 +1660,11 @@ How it fits together:
   them for the search box): `409 mediaSearch module is not enabled` when off, `401` below the group (or when the group
   isn't a number). Then the caller needs at least one Plex block, and nothing comes from libraries excluded from now
   playing, recently added or search (`homepage.plex` `searchExclude`). A query is 1 to 100 characters without control
-  characters, sent to Plex escaped in the query string and never logged. There's no search box on the card yet.
+  characters, sent to Plex escaped in the query string and never logged. ASP.NET Core leaves an encoded slash (`%2F`)
+  in a route value, so the query is the raw target's last segment decoded exactly once ("AC/DC" works, a typed "%2F"
+  stays as typed). The card shows a search box (`js/widgets/plex.js`) to exactly those the route lets in; an Admin
+  switches it on and picks the group under *Search* on the Plex page, which writes those same keys (and
+  `mediaSearchType` `plex` when none is set).
   `HomepageCompatRouteTests` calls the media server, PVR, download client, request, indexer and Donate routes as a guest,
   a user, an admin and the API key and checks the gate's envelopes (409 off, 401 below the item's group, 422 not set up)
   before anything reaches the app; each widget's own tests cover its answers. Routing ignores a trailing slash, so

@@ -80,6 +80,9 @@ internal sealed partial class HealthCheckItem
     public IEnumerable<string> Urls() =>
         new[] { InternalUrl, ExternalUrl }.Where(url => !string.IsNullOrWhiteSpace(url)).Select(url => url!.Trim());
 
+    /// <summary>Whether a run requests this item: switched on and nothing wrong with it.</summary>
+    public bool Runs => Enabled && Problem() is null;
+
     /// <summary>A check id the ping URL can carry: a UUID, or a project ping key and a slug (<c>key/slug</c>).</summary>
     public static bool IsValidUuid(string? uuid) => uuid is not null && UuidPattern().IsMatch(uuid);
 

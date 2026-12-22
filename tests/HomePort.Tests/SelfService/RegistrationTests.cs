@@ -125,6 +125,22 @@ public sealed class RegistrationTests : IClassFixture<SelfServiceFixture>
     }
 
     [Fact]
+    public async Task Opening_bad_confirmation_links_is_limited_and_audited()
+    {
+        await UseAsync(new SelfServiceSettings { Registration = SelfServiceSettings.RegistrationOpen, RegistrationVerifyEmail = false });
+        using var client = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+        for (var i = 0; i < PasswordRecovery.BadLinksPerAddress; i++)
+        {
+            Assert.Contains("This link doesn't work", await SelfServiceFixture.GetPageAsync(client, ip, $"{Registration.ConfirmPath}?token=opened-{i}"), StringComparison.Ordinal);
+        }
+
+        Assert.Contains("That's a lot of attempts", await SelfServiceFixture.GetPageAsync(client, ip, $"{Registration.ConfirmPath}?token=opened-x"), StringComparison.Ordinal);
+        Assert.Equal(PasswordRecovery.BadLinksPerAddress,
+            (await _fixture.AuditAsync(Registration.Action + ".rejected")).Count(a => a.Detail!.Contains("(opened)", StringComparison.Ordinal) && a.Detail.EndsWith($"ip={ip}", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task The_registration_password_must_match()
     {
         await UseAsync(new SelfServiceSettings { Registration = SelfServiceSettings.RegistrationPassword, RegistrationVerifyEmail = false });

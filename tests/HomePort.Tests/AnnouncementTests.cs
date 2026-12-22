@@ -297,6 +297,8 @@ public sealed partial class AnnouncementTests(HomePortFactory factory) : IClassF
 
         Assert.Contains("Audiobookshelf next week", adminPage, StringComparison.Ordinal);
         Assert.Contains("Scheduled", adminPage, StringComparison.Ordinal);
+        // The column headings are hidden from screen readers, so the count says what it is.
+        Assert.Contains("<span class=\"hp-visually-hidden\">Closed by </span>0 people", adminPage, StringComparison.Ordinal);
         // The status badge, not the Ctrl K entry "Showing apps inside HomePort".
         Assert.DoesNotMatch(@">\s*Showing\s*<", adminPage);
         Assert.DoesNotContain("Audiobookshelf next week", portal, StringComparison.Ordinal);
@@ -381,6 +383,11 @@ public sealed partial class AnnouncementTests(HomePortFactory factory) : IClassF
         Assert.Equal(new DateTime(2026, 10, 25, 1, 30, 0, DateTimeKind.Utc), other.Utc);
         Assert.Equal(TimeSpan.Zero, other.Offset);
         Assert.Equal(first, same.Utc);
+
+        // Stored with seconds (the field only shows minutes): the other occurrence keeps them.
+        var withSeconds = first.AddSeconds(45);
+        Assert.Equal(new DateTime(2026, 10, 25, 1, 30, 45, DateTimeKind.Utc), AnnouncementTimes.Read("2026-10-25T01:30", london, TimeSpan.Zero, withSeconds).Utc);
+        Assert.Equal(withSeconds, AnnouncementTimes.Read("2026-10-25T01:30", london, TimeSpan.FromHours(1), withSeconds.AddHours(1)).Utc);
     }
 
     [Fact]
@@ -429,6 +436,8 @@ public sealed partial class AnnouncementTests(HomePortFactory factory) : IClassF
         Assert.True(column >= 0 && column < bar && bar < main);
         Assert.Contains("aria-label=\"2 more announcements\"", html, StringComparison.Ordinal);
         Assert.Single(ToggleChip().Matches(html));
+        // It scrolls once open, so the keyboard can reach it (the script drops the stop while it doesn't scroll).
+        Assert.Contains("aria-label=\"Announcements\" data-hp-announcements=\"bar\" tabindex=\"0\"", html, StringComparison.Ordinal);
     }
 
     [Theory]

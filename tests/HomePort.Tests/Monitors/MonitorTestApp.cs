@@ -22,6 +22,9 @@ internal sealed class FakeUpstream : HttpMessageHandler
     /// <summary>Answer 200 with headers, then never finish the body.</summary>
     public bool StallBody { get; set; }
 
+    /// <summary>Requests that get no answer at all until whoever sent them gives up.</summary>
+    public Func<HttpRequestMessage, bool>? StallWhen { get; set; }
+
     private int _stalledReadsCancelled;
 
     /// <summary>Reads of a stalled body (<see cref="StallBody"/>) that the reader gave up on.</summary>
@@ -57,7 +60,18 @@ internal sealed class FakeUpstream : HttpMessageHandler
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream(() => Interlocked.Increment(ref _stalledReadsCancelled))) });
         }
 
+        if (StallWhen?.Invoke(request) == true)
+        {
+            return NeverAsync(cancellationToken);
+        }
+
         return Task.FromResult(Respond(request));
+    }
+
+    private static async Task<HttpResponseMessage> NeverAsync(CancellationToken cancellationToken)
+    {
+        await Task.Delay(Timeout.Infinite, cancellationToken);
+        throw new InvalidOperationException("Never reached.");
     }
 
     public static HttpResponseMessage Text(string body, string mediaType = "text/plain") =>

@@ -50,6 +50,11 @@ internal sealed class HomePortOptions
     /// <summary>One JSON line per request through the built-in gate on standard output (docs/gate.md "Access log"). Off by default.</summary>
     public bool GateAccessLog { get; set; }
 
+    /// <summary>
+    /// Once a day, ask Docker Hub whether a newer HomePort image is published (docs/deploy.md "Upgrades"). Nothing but
+    /// the image's tag names is sent. <c>HomePort__UpdateCheck=false</c> turns it off.
+    /// </summary>
+    public bool UpdateCheck { get; set; } = true;
 
     internal static readonly string[] DefaultTrustedProxyNetworks =
     [

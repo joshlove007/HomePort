@@ -9,11 +9,17 @@
   box-sizing: border-box;
 }
 
-/* The portal's bar: in the content column only (not over the sidebar). Open, it scrolls rather than push the app away. */
+/* The portal's bar: in the content column only (not over the sidebar). Open, it scrolls rather than push the app away,
+   and while it scrolls it takes keyboard focus (AnnouncementBanner, js/announcements.js). */
 .hp-announcements-bar {
   max-height: 50vh;
   padding: 8px 16px;
   overflow-y: auto;
+}
+
+.hp-announcements-bar:focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: -2px;
 }
 
 .hp-announcements-signin {

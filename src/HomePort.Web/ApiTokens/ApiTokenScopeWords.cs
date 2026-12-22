@@ -26,6 +26,7 @@ internal static class ApiTokenScopeWords
         ApiTokenScopes.HomepageRead => "Read the homepage's widget data",
         ApiTokenScopes.ForwardAuth => "Pass a reverse proxy's sign-in check",
         ApiTokenScopes.Admin => "Everything the Organizr API key can do",
+        ApiTokenScopes.MetricsRead => "Read HomePort's metrics (for Prometheus)",
         _ => scope,
     };
 }

@@ -1604,16 +1604,21 @@ public sealed class OrganizrImportTests
             'tautulliURL' => 'http://tautulli.example.test:8181, http://localhost:8181',
             'sabnzbdURL' => 'http://127.0.0.1:8080, http://localhost:9090',
             'healthChecksURL' => 'http://hc1.example.test,http://hc2.example.test,http://hc3.example.test,http://hc4.example.test,http://hc5.example.test,http://localhost:8000',
-            'HEALTHCHECKS-all-items' => '[{"name":"NAS","uuid":"synthetic-check","internalURL":"http://localhost:5000","externalURL":"https://nas.example.test"},{"name":"Off","uuid":"other-check","internalURL":"http://127.0.0.9","enabled":false}]',
+            'HEALTHCHECKS-all-items' => '[{"name":"NAS","uuid":"synthetic-check","internalURL":"http://localhost:5000","externalURL":"https://nas.example.test"},{"name":"Off","uuid":"other-check","internalURL":"http://127.0.0.9","enabled":false},{"name":"Comma","uuid":"third-check","internalURL":"https://status.example.test/health,127.0.0.5"},{"name":"Broken","uuid":"not a check id","internalURL":"http://127.0.0.7"}]',
+            'piholeURL' => 'http://pihole.example.test, http://127.0.0.3',
             'calendariCal' => 'https://calendar.example.test/private-feed-a.ics,webcal://localhost:5232/u/private-key-xyz.ics',
             """);
 
         var report = await RunAsync(factory, organizr, apply: false);
 
-        // Tautulli and SABnzbd only call their first URL, HealthChecks its first five; a switched-off health check isn't requested.
+        // Tautulli and SABnzbd only call their first URL, HealthChecks its first five, Pi-hole every one. A health check
+        // that's switched off or can't run isn't requested, and its address is one URL even with a comma in it.
         Assert.Equal(
-            ["healthchecks: HEALTHCHECKS-all-items points at localhost.", "homepage.calendar.ical: calendariCal points at localhost.", "homepage.sabnzbd: sabnzbdURL points at 127.0.0.1."],
+            ["healthchecks: HEALTHCHECKS-all-items points at localhost.", "homepage.calendar.ical: calendariCal points at localhost.",
+             "homepage.pihole: piholeURL points at 127.0.0.3.", "homepage.sabnzbd: sabnzbdURL points at 127.0.0.1."],
             Loopback(report).Order(StringComparer.Ordinal));
+        Assert.DoesNotContain("points at 127.0.0.7", report.ToText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("points at 127.0.0.5", report.ToText(), StringComparison.Ordinal);
         // Only the feed's host is named: the rest of an iCal address can be a private key.
         Assert.DoesNotContain("private-", report.ToText(), StringComparison.Ordinal);
 
