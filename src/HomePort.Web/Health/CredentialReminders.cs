@@ -19,7 +19,7 @@ internal sealed record CredentialDue(string Text, string Href);
 /// in <see cref="RotateAfterDays"/> days. Single sign-on client secrets and certificates have their own expiry warnings
 /// (<see cref="Auth.Oidc.OidcExpiry"/>); people's own secrets (two-factor, Plex links) aren't HomePort's to rotate.
 /// </summary>
-internal static class CredentialReminders
+internal static partial class CredentialReminders
 {
     public const int TokenWarnDays = 14;
     public const int RotateAfterDays = 365;
@@ -81,6 +81,33 @@ internal static class CredentialReminders
         await db.SaveChangesAsync(cancellationToken);
         return fresh.Count;
     }
+
+    /// <summary>
+    /// What the security alert says about a reminder's audit detail, in HomePort's own words only: a token's name was
+    /// typed by someone, so the alert gives just its date; a stored credential's words come from <see cref="Describe"/>.
+    /// Null for a detail HomePort didn't write.
+    /// </summary>
+    public static string? AlertText(string? detail)
+    {
+        if (detail is null)
+        {
+            return null;
+        }
+
+        if (TokenDue().Match(detail) is { Success: true } token)
+        {
+            return $"An API token expires on {token.Groups[1].Value}";
+        }
+
+        return SecretDue().IsMatch(detail) ? detail : null;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^API token "".*"" expires on ([0-9]{4}-[0-9]{2}-[0-9]{2})$", System.Text.RegularExpressions.RegexOptions.Singleline)]
+    private static partial System.Text.RegularExpressions.Regex TokenDue();
+
+    // Describe's phrasing: "The <words> unchanged since <date>", words from HomePort's code and its widget titles.
+    [System.Text.RegularExpressions.GeneratedRegex(@"^The [A-Za-z0-9 ().'-]{1,80} unchanged since [0-9]{4}-[0-9]{2}-[0-9]{2}$")]
+    private static partial System.Text.RegularExpressions.Regex SecretDue();
 
     /// <summary>
     /// The stored secrets that are credentials for something else, in words, with the page that replaces them. Null for

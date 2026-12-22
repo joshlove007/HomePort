@@ -105,8 +105,7 @@ internal static partial class AuditAlerts
             case Gate.Proxy.GateAdmin.PublicPathsAction:
                 scan.Raise(PathsMadePublic(entry));
                 break;
-            case Health.CredentialReminders.Action when entry.Detail is { Length: > 0 } due:
-                // Written by HomePort itself once per credential and date; the text names it, never its value.
+            case Health.CredentialReminders.Action when Health.CredentialReminders.AlertText(entry.Detail) is { } due:
                 scan.Raise(new SecurityAlert(SecurityEvent.CredentialDue, "A credential is due for renewal",
                     $"{due}. Make a new one where it comes from (the app, your mail provider, the directory), enter it in HomePort, then " +
                     "revoke or delete the old one. For an API token, make a new token on the API tokens page and update the script that " +

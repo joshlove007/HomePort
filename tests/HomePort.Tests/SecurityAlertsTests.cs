@@ -376,8 +376,14 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.StartsWith("The email (SMTP) password unchanged since 2025-01-02. Make a new one", alert.Text, StringComparison.Ordinal);
         Assert.Empty(await ScanAsync());
 
+        // A token's name was typed by someone, so it stays in HomePort: the alert gives only the date.
+        await AuditAsync(HomePort.Web.Health.CredentialReminders.Action, "API token \"Hunter2 backup\" expires on 2030-01-01", null);
+        var token = Assert.Single(await ScanAsync());
+        Assert.StartsWith("An API token expires on 2030-01-01. ", token.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Hunter2", token.Text, StringComparison.Ordinal);
+
         await UseSettingsAsync(s => s.CredentialDue = false);
-        await AuditAsync(HomePort.Web.Health.CredentialReminders.Action, "API token \"backup\" expires on 2030-01-01", null);
+        await AuditAsync(HomePort.Web.Health.CredentialReminders.Action, "API token \"backup\" expires on 2030-02-01", null);
         Assert.Empty(await ScanAsync());
     }
 
