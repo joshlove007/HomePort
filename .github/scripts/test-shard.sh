@@ -9,13 +9,14 @@ work="${RUNNER_TEMP:-.}/test-shards"
 rm -rf "$work"
 mkdir -p "$work"
 
+# The runner's JSON listings: every class and test, whatever its namespace or display name.
 count_tests() {
-  "$exe" -list tests -noColor "$@" | grep -c '^HomePort\.' || true
+  "$exe" -list tests/json "$@" | jq length
 }
 
 # The same stable hash on every runner, so each class belongs to exactly one shard.
 for ((s = 0; s < shards; s++)); do : > "$work/shard-$s"; done
-"$exe" -list classes -noColor | grep '^HomePort\.' | sort | while read -r class; do
+"$exe" -list classes/json | jq -r '.[]' | sort | while read -r class; do
   echo "$class" >> "$work/shard-$(( $(printf '%s' "$class" | cksum | cut -d' ' -f1) % shards ))"
 done
 
