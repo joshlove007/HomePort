@@ -13,6 +13,7 @@ class FakeFrame {
   constructor(pane) {
     this.pane = pane;
     this.dataset = { loaded: 'true' };
+    this.style = {};
     this.attributes = { src: APP + '/' };
     this.contentWindow = { sent: [], postMessage(message, targetOrigin) { this.sent.push({ message, targetOrigin }); } };
   }
@@ -35,10 +36,31 @@ class FakePane {
     this.dataset = { tab, dockOrigin: origin, dockGrants: grants, dockSearch: search };
     this.hidden = false;
     this.frame = new FakeFrame(this);
+    this.classList = { contains: name => name === this.kind };
+  }
+
+  get kind() {
+    return 'hp-pane';
   }
 
   querySelector(selector) {
     return selector === 'iframe.hp-frame' ? this.frame : null;
+  }
+}
+
+// A surface's box on an account or admin page (DockSurfaceFrame.razor).
+class FakeSurface extends FakePane {
+  constructor(surface, grants = 'theme surfaces', subject = undefined) {
+    super('SHIP', APP, grants);
+    Object.assign(this.dataset, { dockSurface: surface, dockMinHeight: '160', dockSubject: subject, state: 'pending' });
+  }
+
+  get kind() {
+    return 'hp-dock-surface';
+  }
+
+  querySelector(selector) {
+    return selector === 'iframe.hp-dock-surface-frame' ? this.frame : null;
   }
 }
 
@@ -51,8 +73,11 @@ const pageWith = ({ accent = '' }, ...panes) => {
   const document = new EventTarget();
   const events = [];
   document.addEventListener('hp:dock', event => events.push(event.detail));
-  document.querySelectorAll = selector => (selector === '.hp-pane[data-dock-origin]' ? panes : []);
-  document.querySelector = selector => (selector === '.hp-portal' ? { dataset: { theme: 'dark' } } : null);
+  document.querySelectorAll = selector => panes.filter(pane =>
+    (selector === '.hp-pane[data-dock-origin]' && pane.kind === 'hp-pane') || (selector === '.hp-dock-surface[data-dock-origin]' && pane.kind === 'hp-dock-surface'));
+  document.querySelector = selector => (selector.includes('.hp-portal') ? { dataset: { theme: 'dark' } } : null);
+  const assigned = [];
+  window.location = { assign: url => assigned.push(url) };
   document.documentElement = { dataset: {} };
   document.activeElement = null;
   window.matchMedia = () => ({ matches: false });
@@ -83,7 +108,7 @@ const pageWith = ({ accent = '' }, ...panes) => {
     document.dispatchEvent(event);
   };
   const runTimers = () => timers.splice(0).forEach(callback => callback?.());
-  return { window, document, events, dock, receive, load, runTimers, of: kind => events.filter(e => e.kind === kind) };
+  return { window, document, events, dock, receive, load, runTimers, assigned, of: kind => events.filter(e => e.kind === kind) };
 };
 
 const hello = (extra = {}) => ({
@@ -528,4 +553,82 @@ test('the theme carries HomePort\'s accent, normalised, and leaves out one that 
     assert.equal(sent(pane)[0].message.theme.accent, expected, value);
     assert.equal(sent(pane).at(-1).message.accent, expected, value);
   }
+});
+const GUID = '04030201-0605-0807-090a-0b0c0d0e0f10';
+const surfaceHello = () => hello({ capabilities: ['theme', 'navigate', 'surfaces'] });
+
+test('a surface frame gets its own welcome, only theme and surfaces, then its context', () => {
+  const pane = new FakePane('SHIP', APP, ALL + ' surfaces');
+  const surface = new FakeSurface('account.security', 'theme navigate surfaces');
+  const host = page(pane, surface);
+
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+
+  same(sent(surface).map(s => s.message.type), ['dock:welcome', 'dock:context']);
+  same(sent(surface)[0].message.granted, ['theme', 'surfaces']);
+  same(sent(surface)[1].message, { dock: 1, type: 'dock:context', surface: 'account.security' });
+  assert.equal(surface.dataset.state, 'ready');
+  assert.equal(sent(pane).length, 0);
+});
+
+test('only admin.user gets a subject, and only a well-formed objectGUID', () => {
+  for (const [name, subject, expected] of [['admin.user', GUID, GUID], ['admin.user', 'Not-A-Guid', undefined], ['account.profile', GUID, undefined]]) {
+    const surface = new FakeSurface(name, 'theme surfaces', subject);
+    const host = page(surface);
+    host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+
+    assert.equal(sent(surface).at(-1).message.subject?.id, expected, `${name} ${subject}`);
+  }
+});
+
+test('resize sets the height only, clamped, and only from a surface frame', () => {
+  const pane = new FakePane('SHIP', APP, ALL + ' surfaces');
+  const surface = new FakeSurface('account.security');
+  const host = page(pane, surface);
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+  host.receive(hello({ capabilities: ['theme', 'surfaces'] }));
+
+  host.receive({ dock: 1, type: 'dock:resize', height: 12 }, { source: surface.frame.contentWindow });
+  const small = surface.frame.style.height;
+  host.receive({ dock: 1, type: 'dock:resize', height: 99999 }, { source: surface.frame.contentWindow });
+  const tall = surface.frame.style.height;
+  host.receive({ dock: 1, type: 'dock:resize', height: 300.5 }, { source: surface.frame.contentWindow });
+  host.receive({ dock: 1, type: 'dock:resize', height: 300 });
+
+  assert.equal(small, '160px');
+  assert.equal(tall, '4000px');
+  assert.equal(surface.frame.style.height, '4000px');
+  assert.equal(pane.frame.style.height, undefined);
+});
+
+test('open goes to the docked tab at a checked path, and a surface sends nothing else', () => {
+  const surface = new FakeSurface('account.security');
+  const host = page(surface);
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+
+  host.receive({ dock: 1, type: 'dock:open', path: '//evil.example/' }, { source: surface.frame.contentWindow });
+  host.receive({ dock: 1, type: 'dock:open', path: '/me/security?tab=mfa' }, { source: surface.frame.contentWindow });
+  host.receive({ dock: 1, type: 'dock:location', path: '/me' }, { source: surface.frame.contentWindow });
+
+  same(host.assigned, ['/tab/SHIP?at=%2Fme%2Fsecurity%3Ftab%3Dmfa']);
+  assert.equal(host.of('location').length, 0);
+});
+
+test('a surface that never says hello gives way to its link', () => {
+  const surface = new FakeSurface('account.profile');
+  const host = page(surface);
+
+  host.load(surface);
+  host.runTimers();
+
+  assert.equal(surface.dataset.state, 'nohello');
+});
+test('a theme change follows the event, not a page attribute that hasn\'t caught up', () => {
+  const surface = new FakeSurface('account.security');
+  const host = page(surface);
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+
+  host.document.dispatchEvent(new CustomEvent('hp:themechange', { detail: { choice: 'light', dark: false } }));
+
+  assert.equal(sent(surface).at(-1).message.mode, 'light');
 });

@@ -1,0 +1,27 @@
+@using HomePort.Web.Dock
+
+@* A docked app's surface (docs/dock/protocol.md §8.3) inside a HomePort card: the card and its heading are the page's,
+   this is only the body. js/dock-host.js runs its handshake, follows dock:resize within the clamp, sends dock:context
+   and sets data-state: the frame stays hidden until the app says hello, and gives way to a link to the app's tab if it
+   never does. *@
+<div class="hp-dock-surface" data-dock-origin="@View.Origin" data-dock-grants="@View.Grants" data-dock-surface="@View.Name"
+     data-dock-min-height="@View.MinHeight" data-dock-subject="@Subject" data-tab="@View.TabName" data-state="pending">
+    <iframe class="hp-dock-surface-frame" title="@Title" src="@View.Src" name="dock-v1" sandbox="@View.Sandbox" allow="@View.Allow"
+            referrerpolicy="@View.ReferrerPolicy" style="height: @(View.MinHeight.ToString(System.Globalization.CultureInfo.InvariantCulture))px"></iframe>
+    <p class="hp-dock-surface-fallback">
+        @View.TabName didn't connect here. <a href="@TabLink.Href(View.TabName)">Open @View.TabName</a>
+    </p>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public DockSurfaceView View { get; set; } = default!;
+
+    /// <summary>The frame's accessible name, such as "SHIP: password".</summary>
+    [Parameter, EditorRequired]
+    public string Title { get; set; } = string.Empty;
+
+    /// <summary>For <c>admin.user</c> only: the account on screen (<see cref="DockSurfaces.SubjectAsync"/>).</summary>
+    [Parameter]
+    public string? Subject { get; set; }
+}

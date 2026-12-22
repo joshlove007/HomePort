@@ -109,9 +109,16 @@ public sealed class FakeDockApp : IAsyncDisposable
     /// <summary>The embed page's frame-ancestors without paired hosts, for tests that want something else.</summary>
     public string? CspOverride { get; set; }
 
+    /// <summary>Pages that refuse every frame (<c>frame-ancestors 'none'</c>), whoever is paired.</summary>
+    public HashSet<string> RefusedPaths { get; } = [];
+
     private IResult Page(HttpContext http, string title)
     {
-        if (CspOverride is { } csp)
+        if (RefusedPaths.Contains(http.Request.Path.Value ?? string.Empty))
+        {
+            http.Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'";
+        }
+        else if (CspOverride is { } csp)
         {
             if (csp.Length > 0)
             {
