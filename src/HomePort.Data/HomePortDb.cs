@@ -57,6 +57,10 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<AnnouncementDismissal> AnnouncementDismissals => Set<AnnouncementDismissal>();
 
+    public DbSet<IdempotencyKey> IdempotencyKeys => Set<IdempotencyKey>();
+
+    public DbSet<AgentPlan> AgentPlans => Set<AgentPlan>();
+
     /// <summary>
     /// Call after changing users or sessions with <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> in a way that can end or
     /// narrow access (revoking sessions, for example), so caches of access decisions drop what they read. Tracked changes
@@ -79,6 +83,22 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         // SQLite has no time zone, so values come back as Unspecified; mark them UTC again on the way out.
         configurationBuilder.Properties<DateTime>().HaveConversion<UtcConverter>();
         configurationBuilder.Properties<DateTime?>().HaveConversion<UtcConverter>();
+    }
+
+    /// <summary>
+    /// <c>Owner</c> (stored as <c>homeport</c>, <c>rigging</c> or <c>external</c>, <c>homeport</c> by default) and
+    /// <c>OwnerRef</c> of a tab or gated app, indexed together so an owner's items are found by its own ids.
+    /// </summary>
+    private static void OwnedBy<T>(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T> entity)
+        where T : class
+    {
+        entity.Property<ItemOwner>(nameof(Tab.Owner))
+            .HasConversion(new ValueConverter<ItemOwner, string>(
+                v => v == ItemOwner.Rigging ? "rigging" : v == ItemOwner.External ? "external" : "homeport",
+                v => v == "rigging" ? ItemOwner.Rigging : v == "external" ? ItemOwner.External : ItemOwner.HomePort))
+            .HasMaxLength(10)
+            .HasDefaultValue(ItemOwner.HomePort);
+        entity.HasIndex(nameof(Tab.Owner), nameof(Tab.OwnerRef));
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -113,6 +133,7 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         {
             tab.Property(t => t.Name).UseCollation("NOCASE");
             tab.HasIndex(t => t.Name).IsUnique();
+            OwnedBy(tab);
         });
 
         modelBuilder.Entity<BookmarkCategory>(category =>
@@ -148,6 +169,7 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
             app.HasIndex(a => a.Host).IsUnique().HasFilter("\"PathPrefix\" IS NULL");
             app.HasIndex(a => a.PathPrefix).IsUnique().HasFilter("\"PathPrefix\" IS NOT NULL");
             app.HasIndex(a => a.TabId);
+            OwnedBy(app);
             app.Property(a => a.Mode).HasConversion<string>().HasMaxLength(10);
             app.ComplexCollection(a => a.PathRules, rules =>
             {
@@ -192,6 +214,19 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         {
             token.HasIndex(t => t.TokenHash).IsUnique();
             token.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
+            token.Property(t => t.Kind).HasDefaultValue(ApiToken.KindScript);
+        });
+
+        modelBuilder.Entity<IdempotencyKey>(key =>
+        {
+            key.HasIndex(k => new { k.Caller, k.Key }).IsUnique();
+            key.HasIndex(k => k.Expires);
+        });
+
+        modelBuilder.Entity<AgentPlan>(plan =>
+        {
+            plan.HasIndex(p => new { p.Status, p.Expires });
+            plan.HasIndex(p => p.CreatedByTokenId);
         });
 
         modelBuilder.Entity<Announcement>(announcement =>

@@ -34,7 +34,7 @@ public sealed class GateSummaryFixture : IAsyncLifetime
             var user = await Factory.AddUserAsync("summary-" + name, group);
             using var response = await Client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative));
             response.EnsureSuccessStatusCode();
-            var cookie = SigninFixture.SetCookies(response).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(HomePort.Web.Auth.AuthSetup.CookieName + "=", StringComparison.Ordinal));
+            var cookie = SigninFixture.OverHttps(SigninFixture.SetCookies(response).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(HomePort.Web.Auth.AuthSetup.CookieName + "=", StringComparison.Ordinal)));
             Callers.Add((name, user.Id, group, cookie));
         }
 

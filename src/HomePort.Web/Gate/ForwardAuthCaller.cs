@@ -63,6 +63,7 @@ internal static class ForwardAuthCaller
         var value = options.CookieManager.GetRequestCookie(http, options.Cookie.Name!);
         if (string.IsNullOrEmpty(value) ||
             options.TicketDataFormat.Unprotect(value) is not { } ticket ||
+            !SessionCookie.Accepts(http, ticket.Properties) ||
             ticket.Properties.ExpiresUtc is { } expires && expires <= now ||
             ticket.Principal.FindFirstValue(HomePortClaims.SessionId) is not { Length: > 0 } sessionId)
         {

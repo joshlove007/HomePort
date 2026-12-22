@@ -220,8 +220,8 @@ public sealed class GateAccessTests(GateAccessFixture fixture) : IClassFixture<G
         var user = await fixture.Factory.AddUserAsync("access-" + Guid.NewGuid().ToString("N")[..8], groupId);
         using var response = await fixture.Client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
         response.EnsureSuccessStatusCode();
-        var cookie = SigninFixture.SetCookies(response).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal));
-        return cookie;
+        // The gate's requests come over https.
+        return SigninFixture.OverHttps(SigninFixture.SetCookies(response).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal)));
     }
 }
 

@@ -125,7 +125,7 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         var user = await AddUserAsync("gate", group, email: "gate@example.test");
         var cookie = await SessionCookieAsync(user);
 
-        using var response = await SendAsync($"/api/v2/auth/{threshold}", cookie, headers: GateHeaders());
+        using var response = await SendAsync($"/api/v2/auth/{threshold}", SigninFixture.OverHttps(cookie), headers: GateHeaders());
         var body = await EnvelopeAsync(response);
 
         Assert.Equal(expected, response.StatusCode);
@@ -160,7 +160,7 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         });
         var cookie = await SessionCookieAsync(user);
 
-        using var compat = await SendAsync("/api/v2/auth/4", cookie, headers: GateHeaders());
+        using var compat = await SendAsync("/api/v2/auth/4", SigninFixture.OverHttps(cookie), headers: GateHeaders());
         using var native = await SendAsync("/auth/check?group=4", cookie);
 
         Assert.Equal(HttpStatusCode.OK, compat.StatusCode);

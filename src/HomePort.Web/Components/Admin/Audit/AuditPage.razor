@@ -124,6 +124,11 @@ else
                         }
                         <div class="hp-access-audit-meta">
                             <span>@AuditText.Who(entry.Action, entry.Username)</span>
+                            @if (AuditText.Via(entry.Via) is { } via)
+                            {
+                                <span aria-hidden="true">·</span>
+                                <span>@via</span>
+                            }
                             <span aria-hidden="true">·</span>
                             <LocalTime Value="entry.Time" />
                         </div>

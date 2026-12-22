@@ -39,7 +39,7 @@ namespace HomePort.Tests;
 /// Every widget settings page that stores a credential: a mask with whitespace around it is still the mask, so it
 /// keeps the stored credential and, with a changed URL, is refused like the plain mask instead of being saved as a new value.
 /// </summary>
-public sealed class SecretMaskTests : IDisposable
+public sealed class SecretMaskTests(HomePortFactory factory) : IClassFixture<HomePortFactory>, IAsyncLifetime
 {
     private const string OldUrl = "http://old.example.test";
     private const string NewUrl = "http://new.example.test";
@@ -47,11 +47,14 @@ public sealed class SecretMaskTests : IDisposable
 
     private static readonly string[] PaddedMasks = [" ***Secure*** ", "\t***Secure***", "***Secure***\n"];
 
-    private readonly HomePortFactory _factory = new();
+    private readonly HomePortFactory _factory = factory;
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    public void Dispose() => _factory.Dispose();
+    // One host for the class: every case starts from its settings and secrets as they were at start.
+    public async ValueTask InitializeAsync() => await _factory.RestoreSettingsAsync();
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     private delegate Task<AdminError?> Save(IServiceProvider services, CurrentUser admin, string? secret);
 
