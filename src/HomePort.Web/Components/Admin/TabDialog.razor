@@ -35,7 +35,7 @@
                         </MudItem>
                         <MudItem xs="12">
                             <MudTextField T="string" Value="Tab.Url" ValueChanged="SetUrl" Immediate="true" Label="Address" Variant="Variant.Outlined" Margin="Margin.Dense"
-                                          Placeholder="https://" OnBlur="() => Left(nameof(Tab.Url))" Error="UrlError is not null" ErrorText="@UrlError" ReadOnly="ManagedAddress"
+                                          Placeholder="https://" OnBlur="() => Left(nameof(Tab.Url))" Error="UrlError is not null" ErrorText="@UrlError" ReadOnly="ManagedAddress || _docked"
                                           HelperText="@AddressHelp" />
                             @if (MixedContent)
                             {
@@ -64,6 +64,7 @@
                                     }
                                 </div>
                             }
+                            <DockSection Tab="Tab" IsAdmin="IsAdmin" DockedChanged="docked => _docked = docked" Changed="StateHasChanged" Saved="DockSavedAsync" />
                         </MudItem>
                         <MudItem xs="12" sm="6">
                             <MudSelect T="int" @bind-Value="Tab.CategoryId" Label="Category" Variant="Variant.Outlined" Margin="Margin.Dense">
@@ -163,7 +164,7 @@
                                                   HelperText="host, host:port or a URL" />
                                 </MudItem>
                             }
-                            @if (Tab.Type == TabType.Iframe)
+                            @if (Tab.Type == TabType.Iframe && !_docked)
                             {
                                 <MudItem xs="12">
                                     <MudSelect T="IframeSecurity" Value="Tab.IframeSecurity" ValueChanged="SetSecurityAsync" Label="Security inside HomePort"
@@ -275,6 +276,23 @@
     private Data.GatedApp? _managed;
 
     private TabAppAddress? _address;
+
+    /// <summary>Reloads the tab list after the Dock part saved something itself (docking by hand, a manifest update).</summary>
+    [Parameter]
+    public Func<Task>? Reload { get; set; }
+
+    // Docked tabs keep the app's address and Dock's own frame security (DockSection).
+    private bool _docked;
+
+    private async Task DockSavedAsync()
+    {
+        if (Reload is not null)
+        {
+            await Reload();
+        }
+
+        Dialog.Close(DialogResult.Ok(true));
+    }
 
     // A save that set up the tab's address: the dialog stays open to show what happened, read-only, with Done instead of Save.
     private bool _done;

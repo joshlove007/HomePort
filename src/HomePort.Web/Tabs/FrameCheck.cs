@@ -98,6 +98,11 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
             for (var hop = 0; hop <= MaxRedirects; hop++)
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+                // As a browser asks for a page it's about to show in a frame: some apps (SHIP among them) answer a frame
+                // and a window differently, refusing the window with X-Frame-Options.
+                request.Headers.TryAddWithoutValidation("Sec-Fetch-Dest", "iframe");
+                request.Headers.TryAddWithoutValidation("Sec-Fetch-Mode", "navigate");
+                request.Headers.TryAddWithoutValidation("Sec-Fetch-Site", Dock.DockSites.SameSite(uri.IdnHost, portal.IdnHost) ? "same-site" : "cross-site");
                 using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token);
                 if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
                 {

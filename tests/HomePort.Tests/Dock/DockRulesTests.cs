@@ -1,0 +1,64 @@
+using HomePort.Web.Dock;
+
+namespace HomePort.Tests.Dock;
+
+public sealed class DockRulesTests
+{
+    private const string App = "https://ship.example.test";
+
+    [Theory]
+    [InlineData("/", "/")]
+    [InlineData("/me", "/me")]
+    [InlineData("/people?q=ann%20lee", "/people?q=ann%20lee")]
+    [InlineData("/page#section", "/page")]
+    [InlineData("/a/../b", "/b")]
+    public void A_good_path_comes_back_resolved_without_its_fragment(string path, string expected) =>
+        Assert.Equal(expected, DockRules.Path(path, App));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("me")]
+    [InlineData("//evil.example/page")]
+    [InlineData("/\\evil.example")]
+    [InlineData("/\t/evil.example")]
+    [InlineData("/\n/evil.example")]
+    [InlineData("/with space")]
+    [InlineData("/back\\slash")]
+    [InlineData("/del\u007f")]
+    [InlineData("/a/..//other.example/page")]
+    [InlineData("https://ship.example.test/me")]
+    [InlineData("javascript:alert(1)")]
+    public void Paths_that_could_leave_the_app_are_refused(string path) => Assert.Null(DockRules.Path(path, App));
+
+    [Fact]
+    public void Paths_are_limited_to_2048_characters()
+    {
+        Assert.NotNull(DockRules.Path("/" + new string('a', 2047), App));
+        Assert.Null(DockRules.Path("/" + new string('a', 2048), App));
+    }
+
+    [Theory]
+    [InlineData("  My   profile ", "My profile")]
+    [InlineData("SHIP \u202enimdA", "SHIP nimdA")]
+    [InlineData("Zero\u200bwidth\ufeff", "Zerowidth")]
+    [InlineData("Tab\tand\u0085line", "Tabandline")]
+    [InlineData("Isolate\u2066d\u2069", "Isolated")]
+    public void Text_loses_control_bidi_and_zero_width_characters(string raw, string expected) =>
+        Assert.Equal(expected, DockRules.Text(raw, 40));
+
+    [Fact]
+    public void Text_that_ends_up_empty_or_too_long_is_dropped()
+    {
+        Assert.Null(DockRules.Text("\u200b\u202e  ", 40));
+        Assert.Null(DockRules.Text(new string('x', 41), 40));
+        Assert.Equal("😀😀", DockRules.Text("😀😀", 2));
+    }
+
+    [Theory]
+    [InlineData("theme", true)]
+    [InlineData("io.github.ship", true)]
+    [InlineData("Theme", false)]
+    [InlineData("-theme", false)]
+    [InlineData("", false)]
+    public void Tokens_are_lowercase_words(string value, bool valid) => Assert.Equal(valid, DockRules.IsToken(value));
+}
