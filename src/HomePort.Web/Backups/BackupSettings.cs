@@ -128,7 +128,8 @@ internal static class BackupCatalog
     /// <summary>
     /// Deletes all but the newest <paramref name="keepLast"/> backups (0 keeps all) and returns their names. The newest
     /// safety copy from before a restore neither counts nor goes: it's the way back from the last restore, so it stays
-    /// until a newer restore's copy takes its place (and then follows the retention) or an admin deletes it.
+    /// until a newer restore's copy takes its place (and then follows the retention) or an admin deletes it. Neither
+    /// does a backup whose note can't be read, since it could be that copy.
     /// </summary>
     public static List<string> Prune(HomePortDb db, int keepLast)
     {
@@ -138,7 +139,7 @@ internal static class BackupCatalog
         }
 
         var deleted = new List<string>();
-        foreach (var old in List(db).Where(row => !row.KeptSafetyCopy).Skip(keepLast))
+        foreach (var old in List(db).Where(row => !row.KeptSafetyCopy && row.Note.Kind != BackupNote.Unreadable).Skip(keepLast))
         {
             try
             {

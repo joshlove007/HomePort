@@ -656,6 +656,32 @@ public sealed class RestoreApplyTests
         Assert.False(File.Exists(Path.Combine(PendingRestore.Folder(data.Path), PendingRestore.FailedMarkerName)));
     }
 
+    [Fact]
+    public async Task A_restore_whose_safety_copy_cannot_be_marked_is_not_applied()
+    {
+        using var data = new TempDirectory();
+        var tabs = Directory.CreateDirectory(Path.Combine(data.Path, "images", "tabs")).FullName;
+        await StageExportAsync(data, "unmarked-copy-admin", () => File.WriteAllTextAsync(Path.Combine(tabs, "upload-kept.png"), "synthetic image", Ct));
+        File.Delete(Path.Combine(tabs, "upload-kept.png"));
+        SqliteConnection.ClearAllPools();
+
+        // The safety copy's note has nowhere to go, so the retention wouldn't know to spare the copy.
+        var clock = new FixedTime(new DateTimeOffset(2031, 2, 3, 4, 5, 6, TimeSpan.Zero));
+        var blocked = Directory.CreateDirectory(Path.Combine(data.Path, DatabaseSetup.BackupFolderName, "homeport-20310203040506.db.json")).FullName;
+        var outcome = await PendingRestore.ApplyAsync(data.Path, clock, NullLogger.Instance, protection: null);
+
+        Assert.True(outcome is { Applied: false, Problem: not null });
+        Assert.True(File.Exists(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName)));
+        Assert.False(File.Exists(Path.Combine(tabs, "upload-kept.png")));
+        Assert.True(File.Exists(Path.Combine(PendingRestore.Folder(data.Path), PendingRestore.FailedMarkerName)));
+        Assert.True(Directory.Exists(blocked));
+    }
+
+    private sealed class FixedTime(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
     // A self-signed certificate with an RSA key, as EntraCertificate makes.
     private static byte[] RsaPfx()
     {
@@ -727,7 +753,8 @@ public sealed class RestoreApplyTests
     private static async Task<byte[]> ArchiveAsync(TempDirectory data, string keyFolder, Guid[] keys, DateTime created, string[]? extraKeyFiles = null, string? changeCopy = null)
     {
         var copy = Path.Combine(data.Path, $"archive-{Guid.NewGuid():N}.db");
-        DatabaseSetup.BackUp(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName), copy);
+        // With retries, like the app's own backups: the running test server can hold the database for a moment.
+        await HomePort.Web.Compat.DatabaseBackups.BackUpAsync(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName), copy, TimeProvider.System, Ct);
         if (changeCopy is not null)
         {
             ExecuteSql(copy, changeCopy);

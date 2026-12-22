@@ -105,7 +105,7 @@
                                             <div class="hp-backup-title"><LocalTime Focusable="false" Value="row.Created" /></div>
                                             <div class="hp-list-sub" title="@row.Name">@if (row.KeptSafetyCopy)
                                             {
-                                                <text>Safety copy from before the restore on <LocalDate Value="row.Created" />, kept until the next restore · </text>
+                                                <text>Safety copy from before the restore on <LocalDate Value="@(BackupCatalog.Stamp(row.Name) ?? row.Created)" />, kept until the next restore · </text>
                                             }@Describe(row)</div>
                                         </div>
                                         <div class="hp-list-actions">
@@ -558,6 +558,7 @@
         BackupNote.Manual => "Made by hand",
         BackupNote.Scheduled => "Scheduled",
         BackupNote.BeforeRestore => "Before a restore",
+        BackupNote.Unreadable => "Its note can't be read, so it's kept until deleted by hand",
         _ => "Before an update",
     };
 

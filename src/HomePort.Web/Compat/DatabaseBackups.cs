@@ -72,7 +72,10 @@ internal static partial class DatabaseBackups
         {
             await BackUpAsync(source, temporary, time, cancellationToken);
             var note = new BackupNote(kind, Settings.HomePortVersion.Text, DatabaseFacts.LatestMigration(temporary));
-            var path = await DatabaseSetup.KeepBackupAsync(temporary, folder, time.GetUtcNow(), cancellationToken, note.Write);
+
+            // A restore's safety copy must say what it is (the retention spares it by its note), so it fails without one.
+            var path = await DatabaseSetup.KeepBackupAsync(temporary, folder, time.GetUtcNow(), cancellationToken,
+                kind == BackupNote.BeforeRestore ? note.Save : note.Write);
             var file = new FileInfo(path);
             return new BackupFile(file.Name, file.Length, file.LastWriteTimeUtc);
         }
