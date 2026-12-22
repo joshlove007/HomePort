@@ -10,8 +10,8 @@ namespace HomePort.Tests.Dock;
 
 /// <summary>
 /// A small Dock app for tests, in memory: it serves a manifest and an icon, frames its embed page for the hosts it's
-/// paired with (CSP <c>frame-ancestors</c> for <c>Sec-Fetch-Dest: iframe</c>, <c>X-Frame-Options: DENY</c> otherwise, as
-/// SHIP does), and has a pairing page that approves with a 303 to <c>return_uri</c>. Its page loads
+/// paired with (the same CSP <c>frame-ancestors</c> whether or not the request says <c>Sec-Fetch-Dest: iframe</c>,
+/// protocol §10.4), and has a pairing page that approves with a 303 to <c>return_uri</c>. Its page loads
 /// <c>fake-dock-app.js</c>, which speaks the protocol in a browser (and in the script tests).
 /// </summary>
 public sealed class FakeDockApp : IAsyncDisposable
@@ -20,13 +20,10 @@ public sealed class FakeDockApp : IAsyncDisposable
 
     private readonly WebApplication _app;
 
-    // Browsers send Sec-Fetch-Dest only to https and localhost, so on a LAN http address every page is frameable.
-    private readonly bool _browser;
 
     /// <summary>In memory, or on <paramref name="listenUrl"/> (a LAN address over http) to try it in a browser.</summary>
     public FakeDockApp(string? listenUrl = null)
     {
-        _browser = listenUrl is not null;
         var builder = WebApplication.CreateSlimBuilder();
         if (listenUrl is null)
         {
@@ -60,6 +57,8 @@ public sealed class FakeDockApp : IAsyncDisposable
         _app.MapGet("/signin", (HttpContext http) => Page(http, "Sign in"));
         _app.MapGet("/", (HttpContext http) => RootRedirects > 0 ? Results.Redirect(RedirectTarget) : Page(http, "Home"));
         _app.MapGet("/hop/{n:int}", (int n) => Results.Redirect(n <= 1 ? "/" : $"/hop/{n - 1}"));
+        // Like SHIP's sign-in for a frame: a relative redirect, with no CSP of its own, to a page that has one.
+        _app.MapGet("/to-own-window", () => Results.Redirect("in-own-window?page=/signin"));
         _app.MapGet("/connect/dock", (HttpContext http) =>
         {
             http.Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'";
@@ -119,13 +118,9 @@ public sealed class FakeDockApp : IAsyncDisposable
                 http.Response.Headers.ContentSecurityPolicy = csp;
             }
         }
-        else if (http.Request.Headers["Sec-Fetch-Dest"] == "iframe" || _browser)
-        {
-            http.Response.Headers.ContentSecurityPolicy = "script-src 'self'; frame-ancestors 'self' " + string.Join(' ', FrameAncestors.Distinct());
-        }
         else
         {
-            http.Response.Headers.XFrameOptions = "DENY";
+            http.Response.Headers.ContentSecurityPolicy = "script-src 'self'; frame-ancestors 'self' " + string.Join(' ', FrameAncestors.Distinct());
         }
 
         var hosts = Esc(string.Join(' ', FrameAncestors.Distinct()));

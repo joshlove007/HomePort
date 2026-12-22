@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Document revision | **1.0** |
+| Document revision | **1.0.1** (clarifications of 1.0, see [Changes](#changes)) |
 | Wire version | **1** |
 | Status | Final text for version 1, 2026-12-21. Changes from here on are additive revisions (§4) |
 | Licence | Apache-2.0 (this document, the schema and `dock.js`) |
@@ -11,7 +11,7 @@
 | Implementations | Host: HomePort. App: SHIP. Each records the wire version and document revision it implements in its own docs (SHIP in `docs/integration-contract.md`) |
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT, MAY and RECOMMENDED are used as in RFC 2119 and RFC 8174.
-Sections 14 and 18 and Appendix A are informative. Everything else is normative.
+Sections 14 and 18, Changes and Appendix A are informative. Everything else is normative.
 
 ---
 
@@ -83,6 +83,7 @@ All of these MUST hold:
 - **Document revision** (`1.0`, `1.1`, …).
   - Revisions are additive only: new optional messages, fields, capabilities or registered tokens.
   - They never change the wire version, because receivers ignore what they don't know.
+  - A third number (`1.0.1`) marks clarifications of existing text, with no new message, field or token.
 - **Breaking changes.** A breaking change needs wire version 2. Implementations SHOULD keep speaking 1 for at least
   one release after they add 2.
 - **Independence.** The protocol's versions are independent of any host's or app's own version.
@@ -132,7 +133,7 @@ Every message is a plain, JSON-compatible object:
   ignored.
 
 **Text.** This applies to labels, titles and details. The receiver:
-- removes C0 and C1 control characters;
+- replaces tab, LF and CR with a space, and removes the other C0 and C1 control characters;
 - removes bidi overrides and isolates (U+202A–U+202E, U+2066–U+2069);
 - removes zero-width characters (U+200B–U+200F, U+FEFF);
 - collapses whitespace and trims;
@@ -283,17 +284,19 @@ Pairing lets a host admin and an app admin both approve a docking, with no share
    - audits the change;
    - redirects with 303 to `<return_uri>?state=<state>&result=allowed&capabilities=<approved tokens>`.
 
-   Otherwise it redirects with `result=denied` or `result=error`. It adds nothing else, and never approves
-   automatically.
+   On `result=allowed` the app always sends `capabilities`, empty if it approved none. Otherwise it redirects with
+   `result=denied` or `result=error` and no `capabilities`. It adds nothing else, and never approves automatically.
 4. **The host finishes.** The host MUST:
    - consume `state`: same session, still an admin, not expired, used once, compared in constant time;
    - ignore every other parameter except `result` and `capabilities`;
    - grant only the **intersection** of what it asked for and what came back, so a forged return can only narrow
-     grants;
+     grants. An allowed return without `capabilities` grants nothing;
    - **verify**, with no credentials, that the app allows it: one GET of the embed URL whose CSP `frame-ancestors`
      allows the host origin. Apply §11.4's who, how and where rules and its 64 KiB read limit, except that redirects
      are followed only when they stay on the exact app origin (scheme, host and port), at most 3. Don't apply its
-     format rules: the embed URL is a normal HTML page, so the host inspects only the response headers;
+     format rules: the embed URL is a normal HTML page, so the host inspects only the response headers. The host MAY
+     send `Sec-Fetch-Dest: iframe` and the other Sec-Fetch headers. The app MUST answer the same `frame-ancestors`
+     either way, and the host judges the final response after redirects;
    - only then create or update the docked tab, with the permissions and sandbox tokens bound to `state`.
 
    The return is a hint; the check is the proof.
@@ -679,7 +682,7 @@ These are open sets. New values arrive with a document revision.
 ## 19. Where this document lives
 
 - **Now.** While version 1 settles, the canonical copy is HomePort's `docs/dock/` (this folder). SHIP links to it, or
-  keeps an identical copy, and records "Dock protocol 1, revision 1.0" in its own contract file.
+  keeps an identical copy, and records "Dock protocol 1, revision 1.0.1" in its own contract file.
 - **Later.**
   - When `dock.js` first ships, the folder moves unchanged to a standalone repository (proposed name:
     `joshlove007/dock-protocol`).
@@ -688,6 +691,17 @@ These are open sets. New values arrive with a document revision.
     `dock-app.json` well-known URI.
   - HomePort and SHIP then point to a tagged release.
 - **Stable identifiers.** The schema's `$id` is a URN, so it doesn't change when the folder moves.
+
+## Changes
+
+- **1.0.1** (2026-12-22). Clarifications from the first host and app; no wire change.
+  - §6 Text: tab, LF and CR become a space before whitespace collapses (`a\nb` reads `a b`); other control characters
+    are still removed.
+  - §10.3 and §10.4: an allowed return always carries `capabilities`, possibly empty, and one without it grants
+    nothing. Denied and error returns carry none.
+  - §10.4: the framing check MAY send `Sec-Fetch-Dest: iframe` and the other Sec-Fetch headers, the app answers the
+    same `frame-ancestors` either way, and the host judges the final response after redirects.
+- **1.0** (2026-12-21). Final text for version 1.
 
 ---
 

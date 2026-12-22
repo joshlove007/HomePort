@@ -142,6 +142,21 @@ public sealed class DockFetchTests : IAsyncLifetime
         Assert.Equal(["/", "/signin"], _app.Requests.Select(r => r.PathAndQuery));
     }
 
+    [Fact]
+    public async Task Only_the_final_answer_after_redirects_is_judged()
+    {
+        _app.FrameAncestors.Add("https://homepage.example.test");
+        _app.RootRedirects = 1;
+        _app.RedirectTarget = "/to-own-window";
+
+        var result = await _fetch.FramingAsync(App, Host, sameSite: true, Ct);
+
+        // Neither redirect carries a CSP; the page they end on allows HomePort.
+        Assert.NotNull(result.Value);
+        Assert.Equal(["/", "/to-own-window", "/in-own-window?page=/signin"], _app.Requests.Select(r => r.PathAndQuery));
+        Assert.All(_app.Requests, request => Assert.Equal("iframe", request.FetchDest));
+    }
+
     [Theory]
     [InlineData("https://evil.example.test/")]
     [InlineData("https://ship.example.test:8443/")]
