@@ -237,6 +237,14 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
         Assert.Equal("auth.high-risk", await CodeAsync(guests));
         Assert.Equal(HttpStatusCode.OK, hidden.StatusCode);
         Assert.Contains(await Factory.AuditAsync("api.refused"), a => a.Via == $"api:{tokenId}");
+
+        // Loose settings on a tab that isn't framed still count once it's shown in the portal.
+        using var window = await SendAsync(HttpMethod.Post, "/tabs", token,
+            $$"""{ "name": "{{Unique("window")}}", "url": "https://window.example.com/", "image": "x.png", "opens": "new-window", "frameSecurity": "compatible" }""");
+        Assert.Equal(HttpStatusCode.Created, window.StatusCode);
+        using var framed = await SendAsync(HttpMethod.Patch, $"/tabs/{JsonElement.Parse(await window.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetInt32()}",
+            token, """{ "opens": "portal" }""");
+        Assert.Equal("auth.high-risk", await CodeAsync(framed));
     }
 
     [Fact]

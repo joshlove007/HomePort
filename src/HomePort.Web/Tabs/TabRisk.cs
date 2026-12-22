@@ -28,7 +28,8 @@ internal static class TabRisk
 
     /// <summary>
     /// The app in an iframe tab may do something it couldn't before: a <c>sandbox</c> token or an <c>allow</c> feature it
-    /// didn't have, or no sandbox at all. Compares what the portal would render (<see cref="FramePolicy.For"/>).
+    /// didn't have, or no sandbox at all. Compares what the portal would render (<see cref="FramePolicy.For"/>); a tab
+    /// that wasn't shown in a frame before is compared with Recommended, as a new tab is.
     /// </summary>
     public static bool LoosensFrame(Tab before, Tab after, PortalSettings portal)
     {
@@ -37,7 +38,7 @@ internal static class TabRisk
             return false;
         }
 
-        var old = FramePolicy.For(before, portal);
+        var old = before.Type == TabType.Iframe ? FramePolicy.For(before, portal) : FramePolicy.Recommended;
         var now = FramePolicy.For(after, portal);
         var sandbox = old.Sandbox is not null &&
             (now.Sandbox is null || PortalSettings.Tokens(now.Sandbox).Except(PortalSettings.Tokens(old.Sandbox)).Any());
