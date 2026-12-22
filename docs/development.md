@@ -865,7 +865,10 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 
 HomePort is a Dock host: wire version 1, document revision 1.0 of [the Dock protocol](dock/protocol.md) (the spec;
 the admin guide is [docking.md](docking.md)). Everything is in `Dock/`, plus `Components/Admin/DockSection.razor` (the
-tab editor's part) and `DockReturnPage.razor` (`/admin/dock/return`).
+tab editor's part) and `DockReturnPage.razor` (`/admin/dock/return`). In the tab editor, `DockSection` (`Detect`) looks
+for a manifest once the address has settled for 600 ms (an Admin only; each look counts against the frame check's
+rate), and when it finds one `TabDialog` adds **Docked** to `TabOpensChoice`'s cards; picking it shows the section's
+summary and pairing under the cards. A docked tab keeps that answer (the other cards are disabled) until it's undocked.
 
 - **Data.** The settings section `tabs.dock` (`DockApps`, a few apps, so no table): per tab id, the app's origin, the
   granted capabilities, browser features and extra sandbox tokens (space-separated), the manifest snapshot, who paired

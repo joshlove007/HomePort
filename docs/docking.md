@@ -26,8 +26,9 @@ Docking uses the open [Dock protocol](dock/protocol.md). HomePort speaks wire ve
 You need to be an Admin in HomePort, and an admin in the app.
 
 1. Go to **Admin > Tabs** and press **Add tab** (or open the tab you already have for the app).
-2. Paste the app's address into **Address**, for example `https://ship.example.com`, and press **Dock this app**.
-   HomePort reads the app's Dock manifest (`/.well-known/dock-app.json`) and shows:
+2. Paste the app's address into **Address**, for example `https://ship.example.com`. HomePort looks for the app's Dock
+   manifest (`/.well-known/dock-app.json`), and when it finds one, **How should people open it?** gets another answer,
+   **Docked**. Pick it. Under the answers, HomePort shows:
    - the app's name and, in large type, its **address**: check it's the app you mean;
    - its sections, and what it asks for, each in a sentence with a box: light and dark mode, address and history,
      sections in the menu, a tab badge, search, Ctrl+K, and browser features such as the clipboard or passkeys.
