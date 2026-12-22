@@ -454,7 +454,8 @@ That's all; HomePort (only for an Admin, since it changes the gate):
   ([the test](#the-test-after-saving)). The saved tab is then shown, not edited: **Done** closes the editor, and you
   open the tab again to change more.
 - **Needs the gate on.** If it's off but has LAN networks, the editor offers "Turn on the built-in gate when saving";
-  otherwise set it up on **Admin > Gate** first.
+  otherwise set it up on **Admin > Gate** first. An app already on the gate can be changed with the gate off, and
+  ticking the box turns it on then too.
 - **Handles clashes**: a name another app already has gets a number (`jellyfin-2`), and the editor says so.
 
 Every step is in the audit log: `gate.app.create`, `gate.app.update`, `gate.app.delete` (each naming the tab),
@@ -524,8 +525,9 @@ By default the app gets the whole path, prefix included (`/jellyfin/web/index.ht
 instead, for apps that only use relative links. Either way the gate sends `X-Forwarded-Prefix: /jellyfin`, rewrites
 the app's redirects so they stay under the prefix (`Location: /login` becomes `/jellyfin/login`; redirects to the
 app's own backend address or HomePort's host become paths under the prefix, without the backend's own base path:
-with the backend `http://nas/base/`, `http://nas/base/login` becomes `/jellyfin/login`), and keeps its cookies' `Path`
-under it.
+with the backend `http://nas/base/`, `http://nas/base/login` becomes `/jellyfin/login`; relative redirects like
+`../login` and dot segments like `/web/../../login` are resolved first, so they can't climb out of the prefix; a
+scheme-relative `//host/...` counts as an absolute URL), and keeps its cookies' `Path` under it.
 Page bodies, HTML and JavaScript are never rewritten: that breaks in subtle ways. Instead HomePort tests.
 
 ### The test after saving

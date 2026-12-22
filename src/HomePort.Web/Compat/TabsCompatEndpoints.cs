@@ -148,7 +148,8 @@ internal static class TabsCompatEndpoints
         }, cancellationToken);
         if (error is null && gateChanged)
         {
-            await gate.ReloadAsync(cancellationToken);
+            // Saved: the gate must follow even if the caller has gone.
+            await gate.ReloadAsync(CancellationToken.None);
         }
 
         return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "Tab info updated");
@@ -219,7 +220,8 @@ internal static class TabsCompatEndpoints
 
         if (gateChanged)
         {
-            await gate.ReloadAsync(cancellationToken);
+            // Deleted: the gate must drop the route even if the caller has gone.
+            await gate.ReloadAsync(CancellationToken.None);
         }
 
         await TabFrameHints.ForgetAsync(db, settings, id, cancellationToken);
