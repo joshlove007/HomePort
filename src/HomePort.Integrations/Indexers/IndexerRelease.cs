@@ -110,9 +110,10 @@ public static class IndexerLinks
 
     /// <summary>
     /// Whether a (decoded) path could hold a credential: a segment named like one (<c>/passkey/...</c>) or with a
-    /// <c>name=value</c> in it, or a run of letters and digits shaped like a generated key: 16 or more hex characters
-    /// (<c>/download/0123456789abcdef0123456789abcdef</c>) or 24 or more letters and digits. Plain numbers, words and
-    /// slugs (<c>/torrent/12345/ubuntu-24-04</c>) pass. A torrent's info hash is refused too: better no link than a key.
+    /// <c>name=value</c> in it, or a run of letters and digits shaped like a generated key: 16 or more hex characters that
+    /// aren't all digits (<c>/download/0123456789abcdef0123456789abcdef</c>) or 24 or more letters and digits. Plain
+    /// numbers, words and slugs (<c>/torrent/12345/ubuntu-24-04</c>) pass. A torrent's info hash is refused too: better
+    /// no link than a key.
     /// </summary>
     private static bool LooksLikeKey(string path)
     {
@@ -139,7 +140,8 @@ public static class IndexerLinks
                 continue;
             }
 
-            if (digits && letters && (run >= 24 || (hex && run >= 16)))
+            // A hex run is refused even without digits (abcdef...); one of only digits is an id.
+            if ((hex && letters && run >= 16) || (digits && letters && run >= 24))
             {
                 return true;
             }

@@ -217,6 +217,12 @@ internal static class DownloaderAdmin
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "The XML-RPC address must be one http or https address.");
         }
 
+        // The bridge is called at its URL as typed, which mustn't have spaces or a user name in it.
+        if (connection && settings is JDownloaderSettings && url.Length > 0 && JDownloaderSettings.EndpointFor(url) is null)
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, $"The {app.Title} URL must be one http or https address.");
+        }
+
         if (connection && (Username(settings)?.Length ?? 0) > MaxUsernameLength)
         {
             return AdminError.Invalid("Username");

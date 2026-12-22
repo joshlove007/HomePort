@@ -257,6 +257,7 @@ public sealed class JackettWidgetTests : IDisposable
     [InlineData("https://public.example.test/torrents/12345/ubuntu-24-04-desktop-amd64", "https://public.example.test/torrents/12345/ubuntu-24-04-desktop-amd64")]
     [InlineData("https://public.example.test/torrent/1234567890123456789", "https://public.example.test/torrent/1234567890123456789")]
     [InlineData("https://tracker.example.test/download/0123456789abcdef0123456789abcdef", null)]
+    [InlineData("https://tracker.example.test/download/abcdefabcdefabcdefabcdefabcdefab", null)]
     [InlineData("https://tracker.example.test/details/1/AbCdEfGhIjKlMnOpQrStUv12", null)]
     [InlineData("https://tracker.example.test/rss/passkey/synth", null)]
     [InlineData("https://tracker.example.test/rss/PASS%4Bey/synth", null)]

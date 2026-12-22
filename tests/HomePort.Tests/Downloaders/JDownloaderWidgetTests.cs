@@ -3,6 +3,7 @@ using System.Text.Json;
 using HomePort.Integrations.JDownloader;
 using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.Downloaders;
+using HomePort.Web.Homepage.Widgets.JDownloader;
 
 namespace HomePort.Tests.Downloaders;
 
@@ -126,6 +127,15 @@ public sealed class JDownloaderWidgetTests : IDisposable
         Assert.False(DownloaderAdmin.MayKeepSecret(saved, new JDownloaderSettings { Url = FakeJDownloader.BaseUrl + "/api/myjd/" }));
         Assert.True(DownloaderAdmin.MayKeepSecret(saved, new JDownloaderSettings { Url = " " + FakeJDownloader.BaseUrl + "/api/myjd " }));
         Assert.True(DownloaderAdmin.MayKeepSecret(new JDownloaderSettings { Url = FakeJDownloader.BaseUrl }, new JDownloaderSettings { Url = FakeJDownloader.BaseUrl + "/" }));
+    }
+
+    [Fact]
+    public void A_bridge_url_the_card_couldnt_call_isnt_saved()
+    {
+        var spaced = DownloaderAdmin.Validate(JDownloaderWidget.App, new JDownloaderSettings { Url = FakeJDownloader.BaseUrl + "/api/ myjd" });
+
+        Assert.Equal("The JDownloader URL must be one http or https address.", spaced?.Message);
+        Assert.Null(DownloaderAdmin.Validate(JDownloaderWidget.App, new JDownloaderSettings { Url = FakeJDownloader.BaseUrl + "/api/myjd" }));
     }
 
     [Fact]
