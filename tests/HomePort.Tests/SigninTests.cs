@@ -89,6 +89,31 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task Signed_in_the_page_sends_a_cross_site_visit_through_the_landing_page()
+    {
+        await UseSettingsAsync(s => s.ReturnHosts = ["*.example.com"]);
+        var name = "again-" + Guid.NewGuid().ToString("N")[..8];
+        await _fixture.AddUserAsync(name, "Correct-horse-1");
+        using var client = _fixture.Factory.AnonymousClient();
+        using var signIn = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), string.Empty, "signin", ("Username", name), ("Password", "Correct-horse-1"));
+        var rd = "/signin?rd=" + Uri.EscapeDataString("https://sonarr.example.com/calendar");
+
+        using var crossSite = new HttpRequestMessage(HttpMethod.Get, new Uri(rd, UriKind.Relative));
+        crossSite.Headers.Add("Sec-Fetch-Site", "cross-site");
+        using var fromLink = await client.SendAsync(crossSite, Cancel);
+        using var sameSite = new HttpRequestMessage(HttpMethod.Get, new Uri(rd, UriKind.Relative));
+        sameSite.Headers.Add("Sec-Fetch-Site", "same-site");
+        using var fromHomePort = await client.SendAsync(sameSite, Cancel);
+
+        // A redirect straight back would still be cross-site, and the gate would send it here again.
+        Assert.Equal(HttpStatusCode.Redirect, fromLink.StatusCode);
+        Assert.Equal("/signin/continue?rd=https%3A%2F%2Fsonarr.example.com%2Fcalendar", Target(fromLink));
+        // Otherwise a plain redirect, so a browser still stops any other loop.
+        Assert.Equal(HttpStatusCode.Redirect, fromHomePort.StatusCode);
+        Assert.Equal("https://sonarr.example.com/calendar", Target(fromHomePort));
+    }
+
+    [Fact]
     public async Task Another_host_is_reached_through_a_same_origin_landing_page()
     {
         await UseSettingsAsync(s => s.ReturnHosts = ["*.example.com"]);

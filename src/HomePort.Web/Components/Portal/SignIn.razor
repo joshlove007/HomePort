@@ -205,10 +205,14 @@
         // Blazor only runs a form's handler if that form is on the page, so keep the code form while it's posted.
         _pendingKey = PendingKey;
 
-        // Already signed in (for example sent here by a gate after signing in elsewhere): carry on.
+        // Already signed in (for example sent here by a gate after signing in elsewhere): carry on. After a link from
+        // another site, go through the landing page so the browser starts a fresh navigation from HomePort: a redirect
+        // straight back would still be cross-site, and the gate would send it here again. Otherwise redirect, so any
+        // other loop stays a redirect chain the browser stops.
         if (HttpMethods.IsGet(HttpContext.Request.Method) && CurrentUser.From(HttpContext).IsSignedIn)
         {
-            Navigation.NavigateTo(_returnTo);
+            var crossSite = HttpContext.Request.Headers["Sec-Fetch-Site"].ToString() == "cross-site";
+            Navigation.NavigateTo(crossSite ? SignInContinue.AfterPost(_returnTo) : _returnTo);
         }
     }
 

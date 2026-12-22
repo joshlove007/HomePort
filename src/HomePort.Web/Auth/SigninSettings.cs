@@ -51,6 +51,24 @@ internal sealed class SigninSettings
     /// <summary><c>matchUserIP</c>: an Organizr-compatible session cookie only works from the address it was issued to (local addresses exempt).</summary>
     public bool MatchUserIp { get; set; }
 
+    /// <summary>
+    /// <c>organizr_token_&lt;uuid&gt;</c> only counts for forward auth (<c>/api/v2/auth/...</c>, <c>/auth/check</c> and
+    /// the built-in gate's shared-cookie check), never as a HomePort session on HomePort's own pages and API. Null (the
+    /// default) means on when <c>HomePort__CookieDomain</c> is set, since then every host under that domain receives
+    /// the cookie, and off otherwise, as Organizr behaves. See <see cref="OrganizrCookieOnlyForForwardAuth"/>.
+    /// </summary>
+    public bool? OrganizrCookieForwardAuthOnly { get; set; }
+
+    /// <summary>
+    /// Stop putting <c>organizr_token_&lt;uuid&gt;</c> on <c>HomePort__CookieDomain</c>: it's set on HomePort's host only.
+    /// For when no gate on another host reads it any more (the nginx gate retired, built-in gate apps on host-only cookies).
+    /// </summary>
+    public bool OrganizrCookieHostOnly { get; set; }
+
+    /// <summary>What <see cref="OrganizrCookieForwardAuthOnly"/> means now, with its default applied.</summary>
+    public bool OrganizrCookieOnlyForForwardAuth(Hosting.HomePortOptions options) =>
+        OrganizrCookieForwardAuthOnly ?? !string.IsNullOrWhiteSpace(options.CookieDomain);
+
     /// <summary>Optional heading for the sign-in page; "Sign in" when empty.</summary>
     public string? Title { get; set; }
 

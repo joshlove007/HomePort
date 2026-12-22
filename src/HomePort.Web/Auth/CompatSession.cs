@@ -54,11 +54,21 @@ internal static class CompatSession
 
         var keys = http.RequestServices.GetRequiredService<CompatKeys>();
         var token = await CreateTokenAsync(http, signIn.User, session, cancellationToken);
-        CompatCookies.Append(http, await keys.GetCookieNameAsync(cancellationToken), token, session.Expires);
+        var settings = await http.RequestServices.GetRequiredService<SettingsStore>().GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
+        CompatCookies.Append(http, await keys.GetCookieNameAsync(cancellationToken), token, session.Expires, hostOnly: settings.OrganizrCookieHostOnly);
     }
 
+    /// <summary>Deletes the compat cookie wherever it may be: the shared domain, the host, and host-only.</summary>
     public static async Task ClearAsync(HttpContext http, User? user, CancellationToken cancellationToken) =>
-        CompatCookies.Delete(http, await http.RequestServices.GetRequiredService<CompatKeys>().GetCookieNameAsync(cancellationToken));
+        CompatCookies.Delete(http, await http.RequestServices.GetRequiredService<CompatKeys>().GetCookieNameAsync(cancellationToken), alsoHostOnly: true);
+
+    /// <summary>Whether the compat cookie only counts for forward auth here (<see cref="SigninSettings.OrganizrCookieForwardAuthOnly"/>).</summary>
+    public static async Task<bool> OnlyForForwardAuthAsync(HttpContext http, CancellationToken cancellationToken)
+    {
+        var services = http.RequestServices;
+        var settings = await services.GetRequiredService<SettingsStore>().GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
+        return settings.OrganizrCookieOnlyForForwardAuth(services.GetRequiredService<Hosting.HomePortOptions>());
+    }
 
     /// <summary>
     /// Issues the compat cookie again from the account as stored now, for a later signed-in hook that changed what its

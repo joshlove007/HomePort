@@ -96,6 +96,8 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        // Apps in the panes may sign in through popups (SecurityHeaders.FramingPageOpenerPolicy).
+        HttpContext.Response.Headers[SecurityHeaders.OpenerPolicyHeader] = SecurityHeaders.FramingPageOpenerPolicy;
         _menu = await PortalMenu.GetAsync(HttpContext);
         if (Name is null && !_menu.Caller.IsSignedIn && _menu.Tabs.Count == 0)
         {

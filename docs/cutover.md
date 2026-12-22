@@ -338,8 +338,8 @@ kept the install's `uuid`), so the gate's config needs no other change. Its LAN 
   portal; signed in with a high enough group the app opens; with too low a group you're sent to the portal again. On
   the home network the app opens without signing in, as before. On the server, `docker logs homeport` has no
   "Ignored X-Forwarded" line and the gate's error log has no `auth request unexpected status`.
-- **Cookies**: in the browser's developer tools on `homepage.example.com`, `organizr_token_<uuid>` and
-  `homeport_session` are on `.example.com`.
+- **Cookies**: in the browser's developer tools on `homepage.example.com`, `organizr_token_<uuid>` is on `.example.com`
+  and `__Host-homeport_session` on `homepage.example.com` only (HomePort's session never goes on the parent domain).
 - **Jellyfin plugin**: sign out of HomePort and in again (the hand-off happens at sign-in), then open the Jellyfin host:
   you're signed in as yourself. `jellyfin_credentials` is on `.example.com`. Sign out of HomePort, reload Jellyfin:
   signed out. Entra sign-ins reach Jellyfin through Quick Connect, so Quick Connect must be on in Jellyfin. That
@@ -439,7 +439,7 @@ Before the switch:
 After the switch:
 
 - [ ] `https://homepage.example.com` is HomePort; sign-in with every method works.
-- [ ] Session cookies are on the parent domain.
+- [ ] The Organizr cookie is on the parent domain; HomePort's own session cookie is on its host only.
 - [ ] Gated apps: signed out redirects, signed in opens, low group refused, home network bypass unchanged.
 - [ ] Jellyfin opens signed in after a HomePort sign-in, and signed out after a HomePort sign-out.
 - [ ] Seerr opens signed in.

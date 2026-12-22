@@ -66,11 +66,12 @@ Four source projects is the most it should need. A feature that is only a page a
   password form behind a link), like Josh's fork.
 - **Passwords:** new and changed passwords use ASP.NET Core Identity's `PasswordHasher` (PBKDF2). Imported Organizr
   hashes are verified in their original format on the user's next sign-in and then rehashed.
-- **Session:** a HomePort cookie (ASP.NET Core cookie authentication, encrypted by Data Protection) with a configurable
-  cookie domain (`.josh-nas.com`) so it works across subdomains. Server-side session rows allow revocation.
+- **Session:** a HomePort cookie (ASP.NET Core cookie authentication, encrypted by Data Protection), always host-only
+  (`__Host-homeport_session` over https), so no other app under the domain receives it. The configurable cookie domain
+  (`.josh-nas.com`) only carries the compatibility token and the SSO cookies. Server-side session rows allow revocation.
 - **Compatibility token:** where other software reads Organizr's own session cookie (the nginx gate), HomePort also
   issues a cookie with the name, format and claims the spec describes, so it keeps working unchanged. HomePort, unlike
-  Organizr, verifies the token's signature on every request. Old Organizr sessions are **not** carried over by
+  Organizr, verifies the token's signature on every request, and with a shared cookie domain accepts it only for forward auth. Old Organizr sessions are **not** carried over by
   default: everyone signs in once after the switch (safer after this week's incident); the importer can opt in.
 - **SSO into other apps** depends on how each app keeps its sign-in, because a shared parent domain shares
   cookies but not browser storage (`localStorage` belongs to one origin):
