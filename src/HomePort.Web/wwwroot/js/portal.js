@@ -460,9 +460,6 @@
     const failure = knownFailure(pane, frame);
     if (failure && !force) {
       fail(pane, failure);
-      if (failure === 'blocked') {
-        recheckHint(pane);
-      }
       return;
     }
     if (force) {
@@ -631,6 +628,10 @@
     clearTimeout(closeTimers.get(pane));
     pane.hidden = false;
     load(pane);
+    // Only when a pane is shown, not when it's preloaded out of sight.
+    if (pane.dataset.frameHint === 'blocked') {
+      recheckHint(pane);
+    }
     current = pane;
     markLinks(pane.dataset.tab);
     document.title = `${pane.dataset.tab} \u00b7 ${baseTitle}`;
