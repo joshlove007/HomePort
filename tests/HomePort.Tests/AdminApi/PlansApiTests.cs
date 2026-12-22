@@ -627,7 +627,8 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         await Factory.UpdateAsync(async db =>
         {
             await db.GatedApps.Where(a => a.Id == appId).ExecuteUpdateAsync(s => s.SetProperty(a => a.BackendUrl, "http://192.168.0.31/"), Cancel);
-            await db.Users.Where(u => u.Id == grantee.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Username, grantee.Username + "-old"), Cancel);
+            (await db.Users.SingleAsync(u => u.Id == grantee.Id, Cancel)).Username = grantee.Username + "-old";
+            await db.SaveChangesAsync(Cancel);
             db.Users.Add(new User { Username = grantee.Username, GroupId = GroupLevels.User, Created = DateTime.UtcNow });
             await db.SaveChangesAsync(Cancel);
         });
