@@ -7,7 +7,7 @@
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Error" Class="hp-danger-button" OnClick="() => Dialog.Close(DialogResult.Ok(true))">@Yes</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="() => Dialog.Close(DialogResult.Ok(true))">@Yes</MudButton>
     </DialogActions>
 </MudDialog>
 

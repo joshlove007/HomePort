@@ -16,7 +16,14 @@ internal sealed class DockUpdate(DockManifest old, DockManifest fresh)
     public IReadOnlyList<string> NewSandbox { get; } =
         [.. DockGrants.Known(fresh.Sandbox, DockGrants.Sandbox).Except(old.Sandbox)];
 
-    public bool NeedsApproval => NewCapabilities.Count > 0 || NewPermissions.Count > 0 || NewSandbox.Count > 0;
+    /// <summary>Surfaces HomePort shows that are new, or whose page moved: a moved page needs its own framing proof (§11.4).</summary>
+    public IReadOnlyList<string> NewSurfaces { get; } =
+    [
+        .. DockGrants.Known(fresh.Surfaces.Select(s => s.Name), DockGrants.Surfaces)
+            .Where(name => old.Surfaces.FirstOrDefault(s => s.Name == name)?.Path != fresh.Surfaces.First(s => s.Name == name).Path),
+    ];
+
+    public bool NeedsApproval => NewCapabilities.Count > 0 || NewPermissions.Count > 0 || NewSandbox.Count > 0 || NewSurfaces.Count > 0;
 
     /// <summary>Another app id: not an update of this app at all (protocol 1.1 §11.4), so it's never taken.</summary>
     public bool DifferentApp => old.Id != fresh.Id;

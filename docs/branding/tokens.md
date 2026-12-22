@@ -1,6 +1,6 @@
 # Shared design tokens
 
-**Version 1**, agreed 2026-12-21.
+**Version 1.1**, agreed 2026-12-21; 1.1 (2026-12-22) adds the notes from applying it in both apps (end of the file).
 
 HomePort and SHIP are separate apps that should look like siblings. This file is the one list of colours, shapes and
 type they share. It is meant to be copied unchanged into SHIP at the same path, `docs/branding/tokens.md`. Neither
@@ -242,3 +242,22 @@ With a 16px root size.
 
 SHIP keeps: the navy header, its admin accent override, `primary` `#1d4ed8` / `#60a5fa`, the header's focus colour and
 everything marked "Same".
+
+## Version 1.1 notes
+
+Learned while applying version 1 (SHIP #331, then HomePort). No value above changes.
+
+- **Corners on MudBlazor controls.** MudBlazor gives buttons and outlined fields its `DefaultBorderRadius`, which is
+  `radius-lg` (12px) for the cards and dialogs. Set 8px (`radius-md`) on `.mud-button` and the outlined field border
+  in CSS, so they match the plain-HTML buttons and fields. HomePort does since 1.1; SHIP to follow.
+- **Focus ring exceptions.** A control that is itself filled with the primary colour (a selected cell in SHIP's
+  logon-hours grid) can't show a primary ring against it; there the ring may use the text colour instead, still 2px.
+- **Font names in MudBlazor.** Write each name plain, without quotes of its own: MudBlazor quotes the names that have
+  a space itself, and a name in two sets of quotes never matches a font.
+- **Inter offline.** An app with an offline page caches `InterVariable.woff2` with it, so the page keeps the font
+  when the network is gone.
+- **Status colours in MudBlazor.** Set `Success`, `Warning`, `Error` and `Info` with their `...Darken` (the
+  strong shade, used for alert text on a tint) and `...ContrastText` (`on-fill`) in both palettes; a filled
+  destructive button is then MudBlazor's own `Color.Error` and always matches the surface it's drawn on.
+- **HomePort's status.** HomePort applied its list above in 1.1: items 1 to 6 are done (the monospace stack is
+  `--hp-font-mono`, field outlines `--hp-input-border`).

@@ -155,7 +155,7 @@
 
 .hp-dropzone-clear:focus-visible {
   outline: 2px solid var(--hp-focus);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 /* A calm hint, not an alarm: the server has the last word. */

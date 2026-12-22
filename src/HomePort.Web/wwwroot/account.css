@@ -319,7 +319,7 @@
   height: 40px;
   padding: 0 12px;
   box-sizing: border-box;
-  border: 1px solid var(--hp-border);
+  border: 1px solid var(--hp-input-border);
   border-radius: 8px;
   background: var(--hp-bg);
   color: var(--hp-text);
@@ -340,7 +340,7 @@
   min-height: 88px;
   padding: 8px 12px;
   box-sizing: border-box;
-  border: 1px solid var(--hp-border);
+  border: 1px solid var(--hp-input-border);
   border-radius: 8px;
   background: var(--hp-bg);
   color: var(--hp-text);
@@ -369,7 +369,7 @@
 
 .hp-account-form input[readonly]:not([type="file"]):hover,
 .hp-account-form textarea[readonly]:hover {
-  border-color: var(--hp-border);
+  border-color: var(--hp-input-border);
 }
 
 .hp-account-hint {
@@ -572,7 +572,7 @@
 
 .hp-account-key,
 .hp-account-codes {
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-family: var(--hp-font-mono);
   word-break: break-all;
 }
 

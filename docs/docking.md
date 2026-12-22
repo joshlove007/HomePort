@@ -4,7 +4,7 @@ Some apps can **dock** into HomePort: they open in a tab like any other app, but
 first. The app's pages show up in HomePort's top bar, HomePort's light or dark mode applies inside it, the address bar
 follows the page you're on, the app can flag its tab ("Recovery not set up"), and Ctrl+K searches the app too.
 
-Docking uses the open [Dock protocol](dock/protocol.md). HomePort speaks wire version 1, document revision 1.1.0 (surfaces and status reads are on their way).
+Docking uses the open [Dock protocol](dock/protocol.md). HomePort speaks wire version 1, document revision 1.1.0 (status reads are on their way).
 
 ## Before you start
 
@@ -88,6 +88,22 @@ side.
   inside apps off for themselves on **Account › Preferences**.
 - If the app doesn't connect within a few seconds (it no longer allows HomePort, or was undocked on its side), a bar
   offers **Open in a new window** and **Try again**.
+
+## Cards in HomePort's pages
+
+An app can offer **cards** (Dock calls them surfaces) for HomePort's own pages. When you dock it, each card HomePort
+has a place for gets its own box; tick the ones you want:
+
+- **Profile card** on **Account › Profile**, for people whose account comes from the directory. When none of their
+  details is HomePort's to edit, it takes the place of "Your details".
+- **Password card** on **Account › Security**, for people whose password is the directory's. It takes the place of
+  "Managed by your directory", so they change their password right there, in the app's own page.
+- **User editor card** in **Admin › Users**, when you edit someone with an Active Directory account. HomePort tells the
+  app which person that is (their directory object ID), and the app decides what you may do there.
+
+A card shows only to people who can open the app's tab, inside a HomePort card with HomePort's heading and "From SHIP".
+It's the app's own page in a frame, sized to fit, with HomePort's theme. If the app doesn't connect, the card gives way
+to a link to its tab. The app's admin approves each card too, and a card whose page doesn't allow HomePort is left out.
 
 ## What it can and can't do
 

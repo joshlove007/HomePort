@@ -11,6 +11,8 @@
   }
 
   const pages = { '/': 'Home', '/me': 'My profile', '/people': 'People', '/admin': 'Admin' };
+  // Under /dock/surface/ the page is a surface (protocol §8.3): a small card that sizes itself and links to the tab.
+  const surface = window.location.pathname.startsWith('/dock/surface/');
   const people = ['Ann Lee', 'Bob Stone', 'Carla Diaz', 'Dan Wu'];
   let host = null;
   let granted = [];
@@ -28,8 +30,35 @@
     type: 'dock:hello',
     supportedVersions: [1],
     app: { id: 'test.fake.ship', name: 'Fake SHIP', version: '1.0.0' },
-    capabilities: ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts'],
+    capabilities: surface ? ['theme', 'surfaces'] : ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts'],
   }, origin));
+
+  // A surface's card, drawn with textContent only: what it would show for the context it was given.
+  const drawSurface = context => {
+    const card = document.createElement('div');
+    const line = (text, tag = 'p') => {
+      const element = document.createElement(tag);
+      element.textContent = text;
+      card.append(element);
+    };
+    if (context.surface === 'account.security') {
+      line('Your password expires in 12 days. Recovery email: set. Authenticator: on.');
+    } else if (context.surface === 'account.profile') {
+      line('Office: Building 2. Phone: 555 0100. Manager: Ann Lee.');
+    } else {
+      line(context.subject ? `Account ${context.subject.id}: active, not locked, password expires in 40 days.` : 'Not available here.');
+    }
+    const open = document.createElement('a');
+    open.href = '/me';
+    open.textContent = 'All settings in Fake SHIP';
+    open.addEventListener('click', event => {
+      event.preventDefault();
+      send({ type: 'dock:open', path: '/me' });
+    });
+    card.append(open);
+    document.body.replaceChildren(card);
+    send({ type: 'dock:resize', height: Math.ceil(document.documentElement.scrollHeight) });
+  };
   [0, 500, 1000].forEach(delay => setTimeout(() => {
     if (!host) {
       hello();
@@ -53,6 +82,9 @@
       if (data.theme) {
         document.documentElement.dataset.theme = data.theme.mode;
       }
+      if (surface) {
+        return;
+      }
       if (granted.includes('navigate')) {
         location();
       }
@@ -69,6 +101,8 @@
     }
     if (data.type === 'dock:theme') {
       document.documentElement.dataset.theme = data.mode;
+    } else if (data.type === 'dock:context' && surface) {
+      drawSurface(data);
     } else if (data.type === 'dock:navigate' && typeof data.path === 'string') {
       go(data.path);
     } else if (data.type === 'dock:search') {
