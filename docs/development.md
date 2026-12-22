@@ -68,6 +68,12 @@ edited in the UI and stored in the database.
 | `CookieDomain` | empty (host-only) | Set `.example.com` to share the Organizr-compatible `organizr_token_<uuid>` cookie the nginx gate reads, and the single sign-on cookies (`jellyfin_credentials`, `mpt`, `connect.sid`), with sibling subdomains. HomePort's own session cookie is always host-only, whatever this says (see [Sign-in hooks](#sign-in-hooks)). Never derived automatically; the sign-in settings page suggests a value. |
 | `FrameAncestors__0..n` | empty (HomePort only) | Origins allowed to frame HomePort. |
 | `ImageCacheMaxMegabytes` | `500` | Total size of the homepage artwork cache in `<DataPath>/cache/images`; least recently used images go first. |
+| `AdditionalHosts__0..n` | empty | Other host names HomePort answers to besides `PublicUrl`'s (and loopback), such as a test name. See [gate.md](gate.md#unknown-hosts). |
+| `UnknownHosts` | `NotFound` | What any other name that isn't a gated app gets (only with `PublicUrl` set): `NotFound` (plain 404), `Redirect` (to `PublicUrl`) or `Allow` (HomePort on any name). |
+| `GateAccessLog` | `false` | One JSON line per request through the built-in gate on standard output ([gate.md](gate.md#access-log)). |
+
+Kestrel takes request lines up to 32 KB and 64 KB of request headers in all (DSM's nginx limits), so a browser with
+many parent-domain cookies isn't refused before the gate sees it.
 
 **Behind a reverse proxy**, tell HomePort the proxy's network, or it ignores the proxy's `X-Forwarded-*` headers (client
 IPs, https and the public host name) and logs one warning naming the address it didn't trust. Only loopback is trusted
@@ -554,7 +560,10 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   tab's `Url` changes or the portal is opened on another origin (an http:// app is only blocked under an https://
   portal, and an app may allow one of HomePort's addresses but not another). `Home.razor` sets
   `data-frame-hint="blocked"` on that tab's pane and leaves its iframe without a `src`, so `portal.js` shows the
-  failure panel straight away instead of loading the app (Try again still loads it).
+  failure panel straight away instead of loading the app (Try again still loads it). A hint stays until the next
+  check, so for Co-Admins and up the pane also carries `data-frame-recheck="true"` and `portal.js` runs the check again
+  (`POST /api/tabs/frame-check` with the tab id, so it counts against their limit and is audited) the first time the
+  pane is opened on a page; when the app now allows HomePort the hint is gone for everyone and the app loads.
 - The tab editor's Advanced section also has **Security inside HomePort** for iframe tabs (see
   [Iframe security](#iframe-security)), and the address field warns when an http:// app would be blocked as mixed
   content inside an https:// HomePort.
@@ -709,10 +718,10 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   on the pane: `pending` (the app stays hidden under `--hp-bg`, so dark mode never flashes white; `visibility: hidden` while covered, so Tab and screen readers skip it; only under `.hp-scripted`, which `js/portal-start.js` sets), `loading` after
   300ms (logo, "Opening <app>…", a 2px bar), `loaded`, or `failed` with `data-reason`. `js/portal-start.js` runs before
   the markup so an app that loads before `portal.js` still counts. The failure panel offers Open in a new window, Try
-  again, Edit tab (Co-Admin and up) and, after a timeout or when the app isn't answering, Show the page anyway. A
+  again, Edit tab (Co-Admin and up) and, when the app isn't answering, Show the page anyway. A
   browser can't see into another site's frame (an app refusing to be framed, and Chromium's own error page for an app
-  that is down, fire `load` like any other), so the detectable reasons are: `timeout`
-  (no `load` in 8 seconds), `down` (the server says the app isn't answering, below), `insecure` (http:// app in an https:// portal, except loopback hosts browsers trust:
+  that is down, fire `load` like any other), so the detectable reasons are: `down` (the server says the app isn't
+  answering, below), `insecure` (http:// app in an https:// portal, except loopback hosts browsers trust:
   `localhost`, `*.localhost`, 127.0.0.0/8 and `[::1]`), `blocked` (a same-origin
   frame left at `about:blank`, or the server hint below), and `local`: an app on the viewer's own computer (a loopback
   host, see below) that the server can't check, where Chromium would otherwise paint its white error page into the
@@ -724,9 +733,11 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   iframe has the page colour behind it and the portal's `color-scheme` (light or dark, from the theme), so a page that
   offers both, the browser's error page among them, matches the portal.
 - **Is the app answering?** Iframe panes carry `data-tab-id`. After the first `load` of another site's page (the app
-  stays covered while it asks, for 1.5 seconds at most), when a tab times out, and when a page arrives after the
-  timeout (the timeout card stays until the answer), `portal.js` asks
-  `GET /api/tabs/{id}/reachable` (`Tabs/TabReachability.cs`) and shows the `down` card on `{"state": "down"}`. On
+  stays covered while it asks, for 1.5 seconds at most) and when a tab has no `load` in 8 seconds, `portal.js` asks
+  `GET /api/tabs/{id}/reachable` (`Tabs/TabReachability.cs`) and shows the `down` card on `{"state": "down"}`. A slow
+  app isn't covered by a card: after the timeout any other answer (or none within 1.5 seconds) shows the page as far
+  as it got with the "Not loading?" bar below, which goes away once its `load` has arrived and the server has said
+  `up` (a late `load` alone may be Chromium's error page, so for an `unknown` app the bar stays). On
   `{"state": "unknown"}` (an address the server won't contact, below) the app shows as usual and, if nobody has clicked
   into it 8 seconds after it started loading (focus moving into its frame counts), a bar at the bottom of the pane says
   "Not loading? Open <app> in a new window · Try again" with a dismiss button (`.hp-pane-hint` in
@@ -748,7 +759,8 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   `{"state": "up"|"down"|"unknown"}`, never a status code, body or timing, and nothing is audited.
 - **Server hint.** The tab editor's frame check remembers saved tabs that refuse framing (`Tabs/TabFrameHints.cs`,
   above); `Home.razor` renders `data-frame-hint="blocked"` on that tab's `section.hp-pane` and no iframe `src`, and
-  `portal.js` shows the failure panel straight away instead of loading the app (Try again still loads it). The
+  `portal.js` shows the failure panel straight away instead of loading the app (Try again still loads it, and for
+  Co-Admins the app is checked again when the pane opens, see the tab editor notes above). The
   panel's Edit tab link is `/admin/tabs?edit=<tab id>` (`FramePaneStatus.EditHref`), which opens that tab's editor.
 - **Quick switcher.** Ctrl+K / Cmd+K or the header's Search pill (wide screens; a 40px round search button, labelled
   "Search", at 900px and below) opens `Components/Portal/QuickSwitcher.razor` (`js/palette.js`); at 700px and below it

@@ -12,8 +12,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261222091937_AddOidcProviderReady")]
-partial class _20261222091937_AddOidcProviderReady
+[Migration("20261222084638_AddGateEdgeSettings")]
+partial class _20261222084638_AddGateEdgeSettings
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -551,6 +551,9 @@ partial class _20261222091937_AddOidcProviderReady
                 b.Property<bool>("AcceptAnyCertificate")
                     .HasColumnType("INTEGER");
 
+                b.Property<int>("ActivityTimeoutSeconds")
+                    .HasColumnType("INTEGER");
+
                 b.Property<bool>("AllowLocalBackend")
                     .HasColumnType("INTEGER");
 
@@ -571,6 +574,9 @@ partial class _20261222091937_AddOidcProviderReady
                     .HasColumnType("INTEGER");
 
                 b.Property<int>("BarStyle")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("ConnectTimeoutSeconds")
                     .HasColumnType("INTEGER");
 
                 b.PrimitiveCollection<string>("CookieAllowList")
@@ -614,6 +620,9 @@ partial class _20261222091937_AddOidcProviderReady
                 b.Property<string>("MaintenanceMessage")
                     .HasMaxLength(500)
                     .HasColumnType("TEXT");
+
+                b.Property<int?>("MaxRequestBodyMegabytes")
+                    .HasColumnType("INTEGER");
 
                 b.Property<int>("MinGroupId")
                     .HasColumnType("INTEGER");
@@ -1045,24 +1054,10 @@ partial class _20261222091937_AddOidcProviderReady
                     .HasMaxLength(64)
                     .HasColumnType("TEXT");
 
-                b.Property<string>("Acr")
-                    .HasMaxLength(200)
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("Amr")
-                    .HasMaxLength(200)
-                    .HasColumnType("TEXT");
-
-                b.Property<DateTime?>("AuthTime")
-                    .HasColumnType("TEXT");
-
                 b.Property<DateTime>("Created")
                     .HasColumnType("TEXT");
 
                 b.Property<DateTime>("Expires")
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("IdTokenHint")
                     .HasColumnType("TEXT");
 
                 b.Property<string>("IpAddress")
@@ -1079,22 +1074,11 @@ partial class _20261222091937_AddOidcProviderReady
                 b.Property<DateTime?>("PasswordExpires")
                     .HasColumnType("TEXT");
 
-                b.Property<DateTime?>("ProviderCheckedAt")
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("ProviderSid")
-                    .HasMaxLength(200)
-                    .HasColumnType("TEXT");
-
                 b.Property<bool>("Revoked")
                     .HasColumnType("INTEGER");
 
                 b.Property<bool>("ScreenLocked")
                     .HasColumnType("INTEGER");
-
-                b.Property<string>("SecondFactor")
-                    .HasMaxLength(20)
-                    .HasColumnType("TEXT");
 
                 b.Property<string>("UserAgent")
                     .HasMaxLength(500)
@@ -1104,8 +1088,6 @@ partial class _20261222091937_AddOidcProviderReady
                     .HasColumnType("INTEGER");
 
                 b.HasKey("Id");
-
-                b.HasIndex("ProviderSid");
 
                 b.HasIndex("UserId");
 
@@ -1289,9 +1271,6 @@ partial class _20261222091937_AddOidcProviderReady
                 b.Property<DateTime>("Created")
                     .HasColumnType("TEXT");
 
-                b.Property<Guid?>("DirectoryObjectId")
-                    .HasColumnType("TEXT");
-
                 b.Property<bool>("Disabled")
                     .HasColumnType("INTEGER");
 
@@ -1356,9 +1335,6 @@ partial class _20261222091937_AddOidcProviderReady
                     .UseCollation("NOCASE");
 
                 b.HasKey("Id");
-
-                b.HasIndex("DirectoryObjectId")
-                    .IsUnique();
 
                 b.HasIndex("Email");
 

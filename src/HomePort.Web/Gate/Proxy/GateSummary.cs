@@ -82,7 +82,11 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
         }
 
         var lines = new List<GateSummaryLine>();
-        if (hasLan && rest.Lan != rest.Elsewhere)
+        if (app.Mode == GateMode.Open && rest.Lan == rest.Elsewhere && rest.Elsewhere.Verdict == GateVerdict.Anyone)
+        {
+            lines.Add(new("Everywhere", "Anyone can reach it, no sign-in (HomePort only routes)"));
+        }
+        else if (hasLan && rest.Lan != rest.Elsewhere)
         {
             lines.Add(new($"On your LAN ({Networks(route.LanNetworks)})", Describe(rest.Lan, route, names)));
             lines.Add(new("Elsewhere", Describe(rest.Elsewhere, route, names)));
@@ -136,6 +140,7 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
         GateMode.Lan => "LAN skips sign-in",
         GateMode.LanOnly => "LAN only (no sign-in, refuse others)",
         GateMode.Paths => "Sign-in on some paths",
+        GateMode.Open => "No sign-in, HomePort only routes",
         _ => "Sign-in everywhere",
     };
 

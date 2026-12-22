@@ -35,6 +35,16 @@ internal static class HostingSetup
             .PersistKeysToFileSystem(PrivateDirectory.Ensure(Path.Combine(options.ResolvedDataPath, "keys")));
 
         builder.Services.AddHealthChecks();
+
+        // Browsers signed in to several apps on one parent domain send big Cookie headers (session chunks, other apps'
+        // sessions), and the built-in gate passes them through. Match nginx's large_client_header_buffers 8 × 32k, which
+        // DSM's reverse proxy uses: a 32 KB request line, 64 KB of headers in all (Kestrel's defaults are 8 KB and 32 KB).
+        builder.WebHost.ConfigureKestrel(kestrel =>
+        {
+            kestrel.Limits.MaxRequestLineSize = 32 * 1024;
+            kestrel.Limits.MaxRequestHeadersTotalSize = 64 * 1024;
+        });
+
         return options;
     }
 

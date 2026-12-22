@@ -225,7 +225,7 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         Assert.InRange(userHtml.IndexOf("js/portal-start", StringComparison.Ordinal), 0, userHtml.IndexOf("data-hp-shell", StringComparison.Ordinal));
         Assert.Contains("Opening Pane Sonarr", pane, StringComparison.Ordinal);
         Assert.Contains("class=\"hp-pane-failed\" role=\"alert\"", pane, StringComparison.Ordinal);
-        Assert.Contains("<h2 data-hp-reason=\"timeout insecure blocked\">Pane Sonarr didn't load here</h2>", pane, StringComparison.Ordinal);
+        Assert.Contains("<h2 data-hp-reason=\"insecure blocked\">Pane Sonarr didn't load here</h2>", pane, StringComparison.Ordinal);
         Assert.Contains("class=\"hp-button\" href=\"https://pane-sonarr.example.test/?u=pane-user\" target=\"_blank\" rel=\"noopener\"", pane, StringComparison.Ordinal);
         Assert.Contains("data-hp-retry", pane, StringComparison.Ordinal);
         // For an app HomePort can't check, a bar portal.js shows over it with the same ways out.
@@ -308,8 +308,8 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
 
         Assert.Contains($"data-tab=\"Reach Shell\" aria-label=\"Reach Shell\" data-tab-id=\"{tab.Id}\" data-state=\"pending\"", html, StringComparison.Ordinal);
         Assert.Contains("<h2 data-hp-reason=\"down\" hidden>Reach Shell isn't answering</h2>", html, StringComparison.Ordinal);
-        Assert.Contains("<h2 data-hp-reason=\"timeout insecure blocked\">Reach Shell didn't load here</h2>", html, StringComparison.Ordinal);
-        Assert.Contains("data-hp-show-anyway data-hp-reason=\"timeout down local\"", html, StringComparison.Ordinal);
+        Assert.Contains("<h2 data-hp-reason=\"insecure blocked\">Reach Shell didn't load here</h2>", html, StringComparison.Ordinal);
+        Assert.Contains("data-hp-show-anyway data-hp-reason=\"down local\"", html, StringComparison.Ordinal);
         Assert.Contains("<h2 data-hp-reason=\"local\" hidden>Is Reach Shell running on this computer?</h2>", html, StringComparison.Ordinal);
     }
 
