@@ -135,17 +135,19 @@ public sealed class GateSignInTests
         (await browser.FollowAsync(new Uri("https://checked.example.com/"))).Response.Dispose();
         (await refused.FollowAsync(new Uri("https://checked.example.com/"))).Response.Dispose();
 
-        Assert.Equal(AppSignInState.SignedIn, await CheckAsync(factory, appId, session, since));
+        // Just redeemed, it could still be the start of a loop; a moment later, with no new code asked for, it's signed in.
+        Assert.Equal(AppSignInState.Waiting, await CheckAsync(factory, appId, session, since, now: since));
+        Assert.Equal(AppSignInState.SignedIn, await CheckAsync(factory, appId, session, since, now: DateTimeOffset.UtcNow + AppSignInCheck.SettleFor));
         Assert.Equal(AppSignInState.Loops, await CheckAsync(factory, appId, looping, since));
         // A code from before the check started says nothing about it.
         Assert.Equal(AppSignInState.Waiting, await CheckAsync(factory, appId, session, DateTimeOffset.UtcNow + TimeSpan.FromMinutes(2)));
     }
 
-    private static async Task<AppSignInState> CheckAsync(HomePortFactory factory, int appId, string sessionId, DateTimeOffset since)
+    private static async Task<AppSignInState> CheckAsync(HomePortFactory factory, int appId, string sessionId, DateTimeOffset since, DateTimeOffset? now = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         return await AppSignInCheck.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), factory.Services.GetRequiredService<GateSignInLoops>(),
-            appId, sessionId, since, Cancel);
+            appId, sessionId, since, now ?? DateTimeOffset.UtcNow, Cancel);
     }
 
     private static async Task<string> SessionOfAsync(HomePortFactory factory, User user)

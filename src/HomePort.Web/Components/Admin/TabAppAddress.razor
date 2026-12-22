@@ -658,7 +658,7 @@
                 {
                     await Task.Delay(TimeSpan.FromSeconds(1), Time, cancel.Token);
                     await using var scope = Scopes.CreateAsyncScope();
-                    var state = await AppSignInCheck.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), Loops, appId, sessionId, since, cancel.Token);
+                    var state = await AppSignInCheck.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), Loops, appId, sessionId, since, Time.GetUtcNow(), cancel.Token);
                     var slow = Time.GetUtcNow() - since > AppSignInCheck.HandOverTakes;
                     await InvokeAsync(() =>
                     {

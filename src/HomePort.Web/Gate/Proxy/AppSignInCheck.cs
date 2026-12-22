@@ -6,7 +6,7 @@ namespace HomePort.Web.Gate.Proxy;
 /// <summary>What the tab editor's sign-in check saw, after the Admin opened the app from it.</summary>
 internal enum AppSignInState
 {
-    /// <summary>No sign-in hand-off for this session since the check started (yet).</summary>
+    /// <summary>No sign-in hand-off for this session since the check started (yet), or one still going on.</summary>
     Waiting,
 
     /// <summary>HomePort issued a one-time code for the app, but the app's address never redeemed it.</summary>
@@ -33,8 +33,12 @@ internal static class AppSignInCheck
     /// <summary>A code still unused this long after it was issued didn't reach the app's address.</summary>
     public static readonly TimeSpan HandOverTakes = TimeSpan.FromSeconds(10);
 
+    /// <summary>How long a redeemed code must stand, with no newer one asked for, before it counts as signed in.</summary>
+    public static readonly TimeSpan SettleFor = TimeSpan.FromSeconds(3);
+
     /// <summary>The state of <paramref name="sessionId"/> on app <paramref name="appId"/> since <paramref name="since"/>.</summary>
-    public static async Task<AppSignInState> ReadAsync(HomePortDb db, GateSignInLoops loops, int appId, string sessionId, DateTimeOffset since, CancellationToken cancellationToken)
+    public static async Task<AppSignInState> ReadAsync(HomePortDb db, GateSignInLoops loops, int appId, string sessionId, DateTimeOffset since,
+        DateTimeOffset now, CancellationToken cancellationToken)
     {
         if (loops.IsLooping(appId, sessionId))
         {
@@ -45,10 +49,19 @@ internal static class AppSignInCheck
         var issuedSince = (since + GateHandshake.CodeLifetime).UtcDateTime;
         var codes = await db.GateHandshakeCodes.AsNoTracking()
             .Where(c => c.AppId == appId && c.SessionId == sessionId && c.Expires >= issuedSince)
-            .Select(c => c.Used)
+            .Select(c => new { c.Expires, c.Used })
             .ToListAsync(cancellationToken);
-        return codes.Contains(true) ? AppSignInState.SignedIn
-            : codes.Count > 0 ? AppSignInState.HandedOver
-            : AppSignInState.Waiting;
+        if (codes.Count == 0)
+        {
+            return AppSignInState.Waiting;
+        }
+
+        // A loop redeems its first code too, then keeps asking for new ones until the loop check notices: only the newest
+        // code, redeemed and left alone for a moment, means the cookie stuck.
+        var newest = codes.MaxBy(c => c.Expires)!;
+        var issued = new DateTimeOffset(DateTime.SpecifyKind(newest.Expires, DateTimeKind.Utc)) - GateHandshake.CodeLifetime;
+        return newest.Used && now - issued >= SettleFor ? AppSignInState.SignedIn
+            : codes.Exists(c => c.Used) ? AppSignInState.Waiting
+            : AppSignInState.HandedOver;
     }
 }
