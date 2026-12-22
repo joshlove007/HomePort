@@ -867,7 +867,7 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 
 ### Docked apps
 
-HomePort is a Dock host: wire version 1, document revision 1.0.1 of [the Dock protocol](dock/protocol.md) (the spec;
+HomePort is a Dock host: wire version 1, document revision 1.1.0 (without surfaces and status reads yet) of [the Dock protocol](dock/protocol.md) (the spec;
 the admin guide is [docking.md](docking.md)). Everything is in `Dock/`, plus `Components/Admin/DockSection.razor` (the
 tab editor's part) and `DockReturnPage.razor` (`/admin/dock/return`). In the tab editor, `DockSection` (`Detect`) looks
 for a manifest once the address has settled for 600 ms (an Admin only; each look counts against the frame check's
@@ -902,6 +902,12 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   own origin, never a host the gate serves. Cookie scope (`DockSites.ReachingCookiesAsync`): anything on
   `HomePort__CookieDomain` that covers the app's host is listed, and a HomePort sign-in among it needs the admin's
   "weaker isolation" acceptance. Same site is the last-two-labels heuristic (three under well-known two-level suffixes).
+  The pairing URL also carries the ticked browser features (`permissions`, 1.1). One app per origin
+  (`DockApps.ConflictAsync`, checked when the editor looks, at Start, and again inside Finish's transaction): another
+  tab docking that origin, or this tab docking another manifest `id` or base there, refuses. **Change what it may do**
+  (and **Approve again** after Check for updates) re-runs pairing for the docked tab with its current grants ticked
+  (re-approval in place, §10.9); the old grants stay until Finish saves the new ones. A manifest whose `id` changed is
+  never taken as an update.
 - **The pane** (`Home.razor`, `DockedTab`, only while `DockApps.Applies`): `sandbox` is the base set
   (`allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox`) plus only the approved
   `allow-downloads`/`allow-modals`, never top navigation; `allow` is the approved features then `'none'` for every
@@ -913,7 +919,8 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   only from that pane's `iframe.contentWindow` and exactly its origin, as a plain object under 16 KiB with an integer
   `dock` and a `dock:` type, granted after the handshake, with every field checked (text rules, §9 paths, limits;
   a wrong type drops the message) and the §6 rates (token buckets per pane). It answers each hello (5 a document) with
-  the intersection of the hello's capabilities and the pane's grants, sends `dock:theme` on `hp:themechange`, and
+  the intersection of the hello's capabilities and the pane's grants, sends `dock:theme` on `hp:themechange` (the
+  mode, and `--hp-blue` as `accent` when it's a plain colour), and
   posts only to the pane's origin. It raises `hp:dock` events (`ready`, `location`, `sections`, `badge`, `results`,
   `shortcut`, `reset` on a new document, `nohello` 4 s after a load without one) and offers `window.HomePortDock`
   (`navigate`, which falls back to loading the page without the grant; `search`, one request per app origin and one
@@ -922,8 +929,10 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
 - **`portal.js`**: the hash is `#<encoded tab>/<path>` (a whole hash that is a tab's name wins); a docked pane skips
   the reachability question, stays covered until its first `location` (1.5 s at most), keeps the address in step with
   `replaceState` only, pushes the tab's last page when switching to it, and sets the title and the header's Open in a
-  new window from the page. `nohello` shows the hint bar (`data-hint="dock"`, "<app> didn't connect").
-- **`js/dock-ui.js`** draws, with `textContent` only: the sections in `[data-hp-dock-nav]` after the header title (4
+  new window from the page. `nohello` shows the hint bar (`data-hint="dock"`, "<app> didn't connect"). After a hello,
+  the "Not loading?" bar never comes back for that load, and a late "down" from the server is ignored.
+- **`js/dock-ui.js`** draws, with `textContent` only: the page's title after the header title (`.hp-header-crumb`,
+  unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title (4
   inline at most, the rest and anything that doesn't fit under More; one Sections menu at 700px and below), the badge on
   the tab's `a[data-hp-tab]` links and a dot on the Apps button (`password-expiry` waits while
   `PasswordExpiryBanner` shows), and the Ctrl+K rows: matching sections at once, then results after a 200 ms pause

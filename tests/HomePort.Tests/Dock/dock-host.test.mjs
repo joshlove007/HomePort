@@ -43,7 +43,10 @@ class FakePane {
 }
 
 /** A portal page with the given panes, dock-host.js loaded into it. */
-const page = (...panes) => {
+const page = (...panes) => pageWith({}, ...panes);
+
+/** The same, with options: `accent` is what the page's --hp-blue holds. */
+const pageWith = ({ accent = '' }, ...panes) => {
   const window = new EventTarget();
   const document = new EventTarget();
   const events = [];
@@ -59,8 +62,9 @@ const page = (...panes) => {
   const fakeClearTimeout = id => {
     timers[id - 1] = null;
   };
+  const getComputedStyle = () => ({ getPropertyValue: name => (name === '--hp-blue' ? accent : '') });
   const context = vm.createContext({
-    window, document, CustomEvent, Event, EventTarget, TextEncoder, URL, performance, crypto,
+    window, document, CustomEvent, Event, EventTarget, TextEncoder, URL, performance, crypto, getComputedStyle,
     setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, HTMLIFrameElement: FakeFrame,
   });
   context.window.HomePortDock = undefined;
@@ -513,4 +517,15 @@ test('tab, LF and CR become a space and other control characters go (§6)', () =
   assert.equal(host.dock.cleanText('a\nb\r\nc\td', 40), 'a b c d');
   assert.equal(host.dock.cleanText('Bell\u0007and\u000bform\u000cfeed\u0085', 40), 'Bellandformfeed');
   assert.equal(host.dock.cleanText('\n\r\t', 40), null);
+});
+test('the theme carries HomePort\'s accent, normalised, and leaves out one that isn\'t a colour', () => {
+  for (const [value, expected] of [[' #2563EB ', '#2563eb'], ['#abc', '#aabbcc'], ['var(--x)', undefined], ['', undefined]]) {
+    const pane = new FakePane('SHIP', APP, ALL);
+    const host = pageWith({ accent: value }, pane);
+    host.receive(hello());
+    host.document.dispatchEvent(new CustomEvent('hp:themechange'));
+
+    assert.equal(sent(pane)[0].message.theme.accent, expected, value);
+    assert.equal(sent(pane).at(-1).message.accent, expected, value);
+  }
 });

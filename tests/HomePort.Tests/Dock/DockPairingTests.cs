@@ -22,6 +22,10 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         while (fixture.App.FrameAncestors.TryTake(out _))
         {
         }
+
+        // HomePort docks the fake app's origin once (protocol §10), so each test starts with nothing docked.
+        fixture.Host.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(DockApps.Section, new DockApps(), CancellationToken.None))
+            .GetAwaiter().GetResult();
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -101,7 +105,67 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.Equal("https://homepage.example.test", query["host_origin"]);
         Assert.Equal("https://homepage.example.test/admin/dock/return", query["return_uri"]);
         Assert.Equal("theme navigate sections badge search shortcuts", query["capabilities"]);
+        Assert.Equal("clipboard-write", query["permissions"]);
         Assert.Matches("^[A-Za-z0-9_-]{43}$", query["state"]);
+    }
+
+    [Fact]
+    public async Task An_app_is_docked_in_one_tab_only()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        Assert.True((await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Once"), Ct))).Succeeded);
+
+        var again = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Twice"), Ct));
+        var (url, error) = await InScopeAsync(services => DockConnect.StartAsync(services, admin, Host, manifest, Everything(manifest), Draft("Twice"), Ct));
+
+        Assert.False(again.Succeeded);
+        Assert.Contains("already docked as the tab Once", again.Message, StringComparison.Ordinal);
+        Assert.Null(url);
+        Assert.Contains("already docked", error, StringComparison.Ordinal);
+        Assert.Null((await SavedAsync("Twice")).Tab);
+    }
+
+    [Fact]
+    public async Task Pairing_a_docked_tab_again_replaces_its_grants_only_once_approved()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var first = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest,
+            Everything(manifest) with { Capabilities = ["theme"] }, Draft("Again"), Ct));
+        var tab = (await SavedAsync("Again")).Tab!;
+
+        var (_, denied) = await StartAsync(admin, manifest, Everything(manifest), tab);
+        await FinishAsync(admin, denied["state"], "denied", "theme navigate");
+        var kept = (await SavedAsync("Again")).Dock!.Grants;
+        var (_, allowed) = await StartAsync(admin, manifest, Everything(manifest), tab);
+        var outcome = await FinishAsync(admin, allowed["state"], "allowed", "theme navigate sections");
+
+        Assert.Equal("theme", kept);
+        Assert.True(outcome.Succeeded, outcome.Message);
+        Assert.Equal(first.TabId, outcome.TabId);
+        Assert.Equal("theme navigate sections", (await SavedAsync("Again")).Dock!.Grants);
+    }
+
+    [Fact]
+    public async Task A_manifest_from_another_app_on_the_same_origin_is_never_taken_as_an_update()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Same app"), Ct))).TabId!.Value;
+        var other = DockManifest.Parse(manifest.Json.Replace(manifest.Id, "other.app", StringComparison.Ordinal), manifest.Origin, out _)!;
+
+        var update = await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, other, Host, Ct));
+        var tab = (await SavedAsync("Same app")).Tab!;
+        var (url, error) = await InScopeAsync(services => DockConnect.StartAsync(services, admin, Host, other, Everything(other), tab, Ct));
+
+        Assert.Contains("another app", update!.Message, StringComparison.Ordinal);
+        Assert.Null(url);
+        Assert.Contains("another app", error, StringComparison.Ordinal);
+        Assert.Equal(manifest.Id, DockManifest.FromSnapshot((await SavedAsync("Same app")).Dock!.Manifest, manifest.Origin)!.Id);
     }
 
     [Fact]

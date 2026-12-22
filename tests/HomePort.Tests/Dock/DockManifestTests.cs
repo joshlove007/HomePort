@@ -116,7 +116,37 @@ public sealed class DockManifestTests
     [InlineData("pairing", "{}")]
     [InlineData("homepage", "\"http://github.com/x\"")]
     [InlineData("oidc", "{\"issuer\": \"http://id.example\"}")]
+    [InlineData("surfaces", "{\"Account\": {\"path\": \"/a\"}}")]
+    [InlineData("surfaces", "{\"account.profile\": {}}")]
+    [InlineData("surfaces", "{\"account.profile\": {\"path\": \"//evil.example/\"}}")]
+    [InlineData("surfaces", "{\"account.profile\": {\"path\": \"/a\", \"minHeight\": 2001}}")]
+    [InlineData("surfaces", "[]")]
+    [InlineData("status", "{\"path\": \"/api/status?v=1\"}")]
+    [InlineData("status", "{\"path\": \"/api/status#x\"}")]
+    [InlineData("status", "{}")]
+    [InlineData("agent", "{\"mcp\": \"https://elsewhere.example/mcp\"}")]
     public void Breaking_a_schema_or_protocol_rule_is_an_error(string field, string? value) => Invalid(With(field, value));
+
+    [Fact]
+    public void The_1_1_fields_are_read_with_their_defaults()
+    {
+        var manifest = Valid(With("surfaces", """{"account.security": {"path": "/dock/surface/security", "minHeight": 160}, "admin.user": {"path": "/dock/surface/user"}}"""));
+        var withStatus = Valid(With("status", """{"path": "/api/dock/v1/status"}"""));
+        var withAgent = Valid(With("agent", """{"openapi": "/openapi.json"}"""));
+
+        Assert.Equal([new DockSurface("account.security", "/dock/surface/security", 160), new DockSurface("admin.user", "/dock/surface/user", 80)], manifest.Surfaces);
+        Assert.Equal("/api/dock/v1/status", withStatus.StatusPath);
+        Assert.Equal(new DockAgent(null, "/openapi.json"), withAgent.Agent);
+    }
+
+    [Fact]
+    public void More_than_eight_surfaces_is_an_error()
+    {
+        var surfaces = string.Join(',', Enumerable.Range(0, 9).Select(i => $$"""
+            "s{{i}}": {"path": "/s{{i}}"}
+            """));
+        Invalid(With("surfaces", $"{{{surfaces}}}"));
+    }
 
     [Fact]
     public void More_than_eight_sections_is_an_error()

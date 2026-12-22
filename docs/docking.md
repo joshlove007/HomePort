@@ -4,7 +4,7 @@ Some apps can **dock** into HomePort: they open in a tab like any other app, but
 first. The app's pages show up in HomePort's top bar, HomePort's light or dark mode applies inside it, the address bar
 follows the page you're on, the app can flag its tab ("Recovery not set up"), and Ctrl+K searches the app too.
 
-Docking uses the open [Dock protocol](dock/protocol.md). HomePort speaks wire version 1, document revision 1.0.1.
+Docking uses the open [Dock protocol](dock/protocol.md). HomePort speaks wire version 1, document revision 1.1.0 (surfaces and status reads are on their way).
 
 ## Before you start
 
@@ -56,9 +56,15 @@ Open the tab in **Admin > Tabs** (docked tabs say **Docked** in the list):
 - **Check again** checks that the app still allows HomePort. If it doesn't, the tab shows "didn't load here" with
   **Open in a new window** until it does.
 - **Check for updates** reads the app's manifest again and lists what changed. HomePort only ever uses the copy it took
-  when you docked the app. When the app asks for more (a new capability, browser feature or sandbox permission), undock
-  and dock it again so both admins approve; otherwise **Use the new manifest** takes the update.
+  when you docked the app. When the app asks for more (a new capability, browser feature or sandbox permission),
+  **Approve again** opens the pairing screen; otherwise **Use the new manifest** takes the update. If the address now
+  serves a different app (its id changed), undock the tab first.
+- **Change what it may do** opens the pairing screen again, ticked as the tab is now, to grant more or less. Pairing
+  goes to the app's own page as the first time, and the tab keeps what it has until both admins have approved.
 - **Undock** keeps the tab as an ordinary tab showing the same address.
+
+HomePort docks each app once: a second tab for an app that's already docked isn't offered **Docked**, and says which
+tab has it.
 
 Removing HomePort on the app's side (in SHIP: its list of paired hosts) undocks it there; do the same on HomePort's
 side.
@@ -67,10 +73,13 @@ side.
 
 - **Its sections after its name** in HomePort's top bar (on phones, under "Sections"), with the current one
   highlighted. Until the app says which sections someone may see, only the ones it lists for everyone show.
+- **Its page's title** after its name in the top bar ("SHIP › Ann Lee") and in the window title, unless it's just the
+  highlighted section.
 - **Its page in the address bar**: `/#SHIP/people`. Refresh, Back, Forward and bookmarks keep it, and
   `/tab/SHIP?at=/people` works too (it survives signing in first). Open in a new window opens that same page.
-- **HomePort's light or dark mode** inside it, changing when HomePort's does. HomePort keeps the tab covered for a
-  moment while it opens, so the wrong colours never flash.
+- **HomePort's light or dark mode, and its accent colour**, inside it, changing when HomePort's does. HomePort keeps
+  the tab covered for a moment while it opens, so the wrong colours never flash, and once the app has connected the
+  "Not loading?" bar never shows for it.
 - **Its badge** on its tab in the menu, the app launcher and Ctrl+K, with the reason as the tooltip. HomePort's own
   password reminder wins: while it shows, the app's "password expires" badge waits. A tab that isn't open yet shows
   its badge only if it loads in the background (the "Load it in the background" box when you dock it).

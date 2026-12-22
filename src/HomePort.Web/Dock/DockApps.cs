@@ -72,6 +72,34 @@ public sealed class DockApps
         tab.Type == Data.TabType.Iframe && tab.Url is { } url && !url.Contains('{', StringComparison.Ordinal) &&
         Uri.TryCreate(url.Trim(), UriKind.Absolute, out var address) && DockRules.Origin(address) == app.Origin;
 
+    /// <summary>
+    /// Why <paramref name="manifest"/> can't be docked in tab <paramref name="tabId"/> (0 for a new one), or null: HomePort
+    /// docks one app per origin, in one tab (protocol §10). Another tab may already dock that origin, or this tab may dock
+    /// another app there (another id or base address).
+    /// </summary>
+    internal static async Task<string?> ConflictAsync(HomePortDb db, SettingsStore settings, DockManifest manifest, int tabId, CancellationToken cancellationToken)
+    {
+        var apps = await LoadAsync(settings, cancellationToken);
+        var ids = apps.Apps.Where(entry => entry.Value.Origin == manifest.Origin).Select(entry => entry.Key).ToList();
+        var tabs = await db.Tabs.AsNoTracking().Where(t => ids.Contains(t.Id)).ToListAsync(cancellationToken);
+        foreach (var tab in tabs.Where(t => Applies(t, apps.Apps[t.Id])))
+        {
+            if (tab.Id != tabId)
+            {
+                return $"{manifest.Origin} is already docked as the tab {tab.Name}. HomePort docks each app once, so edit that tab instead.";
+            }
+
+            var docked = apps.Apps[tab.Id];
+            if (DockManifest.FromSnapshot(docked.Manifest, docked.Origin) is { } snapshot &&
+                (snapshot.Id != manifest.Id || (docked.ManifestBase is not null && manifest.Base is not null && docked.ManifestBase != manifest.Base)))
+            {
+                return $"This tab docks another app at {manifest.Origin} ({snapshot.Name}). Undock it first.";
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Drops a deleted tab's entry.</summary>
     internal static Task ForgetAsync(HomePortDb db, SettingsStore settings, int tabId, CancellationToken cancellationToken) =>
         UpdateAsync(db, settings, apps => Task.FromResult(apps.Apps.Remove(tabId)), cancellationToken);

@@ -370,6 +370,12 @@ h1:focus {
   display: none;
 }
 
+/* A docked app's page after its name (js/dock-ui.js): quieter than the name, cut first when room runs out. */
+.hp-header-crumb {
+  font-weight: 400;
+  opacity: .75;
+}
+
 /* The app's name keeps its room; its sections take what's left. */
 .hp-portal .hp-header-title:has(+ .hp-dock-nav:not([hidden])) {
   flex-shrink: 0;
