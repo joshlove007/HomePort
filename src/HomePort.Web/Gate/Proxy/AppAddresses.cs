@@ -241,6 +241,18 @@ internal static class AppAddresses
             }
         }
 
+        if (subdomains && !portal.IsDefaultPort)
+        {
+            // A subdomain signs people in through the host cookie handshake, which always comes back on the scheme's
+            // default port (GateHandshake), so it would fail behind a port that only HomePort's own address has.
+            return plan with
+            {
+                Problem = $"HomePort's address uses port {portal.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}, but apps on " +
+                          $"subdomains sign people in on the default port ({(portal.Scheme == "https" ? 443 : 80).ToString(System.Globalization.CultureInfo.InvariantCulture)}). " +
+                          "Send that port to HomePort too and set HomePort__PublicUrl without a port, then try again.",
+            };
+        }
+
         if (subdomains)
         {
             var hosts = await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null && a.Id != (existing == null ? 0 : existing.Id))

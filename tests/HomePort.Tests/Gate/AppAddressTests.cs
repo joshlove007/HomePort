@@ -955,6 +955,29 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
     }
 
     [Fact]
+    public async Task Subdomains_need_homeport_on_the_default_port_for_the_sign_in_handshake()
+    {
+        await using var odd = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com:8443")] };
+        await odd.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
+            gate.Wildcard = new WildcardCheck("portal.example.com", true, DateTime.UtcNow, "test");
+            await settings.SaveAsync(GateSettings.Section, gate);
+        });
+        var tab = new Tab { Name = "Odd Port", Url = "http://192.168.1.50:8096/", Type = TabType.NewWindow, Enabled = true, GroupId = GroupLevels.User };
+        AppAddressPlan plan;
+        await using (var scope = odd.Services.CreateAsyncScope())
+        {
+            plan = await AppAddresses.PlanAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider, tab, new AppAddressRequest { OwnAddress = true }, Cancel);
+        }
+
+        Assert.Null(plan.Host);
+        Assert.Contains("uses port 8443", plan.Problem, StringComparison.Ordinal);
+        Assert.Contains("default port (443)", plan.Problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Without_a_public_url_or_an_app_domain_of_its_own_it_says_what_to_do()
     {
         await using var bare = new HomePortFactory();
