@@ -55,7 +55,7 @@ public sealed class DockManifestTests
 
         Assert.Equal("SHIP", manifest.Name);
         Assert.Equal([1], manifest.SupportedVersions);
-        Assert.Equal(["theme", "navigate", "sections", "badge", "search", "shortcuts"], manifest.Capabilities);
+        Assert.Equal(["theme", "navigate", "sections", "badge", "search", "shortcuts", "surfaces", "status"], manifest.Capabilities);
         Assert.Equal(["allow-downloads", "allow-modals"], manifest.Sandbox);
         Assert.True(manifest.SameSiteRequired);
         Assert.Equal(new DockSearch(15, 500, 2), manifest.Search);

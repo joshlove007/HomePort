@@ -352,7 +352,7 @@
 
     private static string Granted(DockApp dock)
     {
-        var all = DockRules.Tokens(dock.Grants).Concat(DockRules.Tokens(dock.Permissions)).Concat(DockRules.Tokens(dock.Sandbox)).ToList();
+        var all = DockRules.Tokens(dock.Grants).Concat(DockGrants.Known(DockRules.Tokens(dock.Permissions), DockGrants.Permissions)).Concat(DockRules.Tokens(dock.Sandbox)).ToList();
         return all.Count == 0 ? "Granted nothing beyond showing it." : $"Granted: {string.Join(", ", all)}.";
     }
 

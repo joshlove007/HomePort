@@ -92,6 +92,26 @@
         "minQueryLength": { "type": "integer", "minimum": 1, "maximum": 10 }
       }
     },
+    "surfaces": {
+      "type": "object",
+      "description": "Since 1.1: small app pages a host shows inside its own pages (protocol.md section 8.3), by surface name.",
+      "maxProperties": 8,
+      "propertyNames": { "$ref": "#/$defs/token" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["path"],
+        "properties": {
+          "path": { "$ref": "#/$defs/path" },
+          "minHeight": { "type": "integer", "minimum": 0, "maximum": 2000 }
+        }
+      }
+    },
+    "status": {
+      "type": "object",
+      "description": "Since 1.1: where the host's browser reads account status (protocol.md section 8.4).",
+      "required": ["path"],
+      "properties": { "path": { "allOf": [{ "$ref": "#/$defs/path" }, { "pattern": "^[^?#]*$" }] } }
+    },
     "pairing": {
       "type": "object",
       "required": ["url"],
@@ -105,7 +125,15 @@
         "redirectPath": { "$ref": "#/$defs/path" }
       }
     },
-    "homepage": { "$ref": "#/$defs/httpsUrl" }
+    "homepage": { "$ref": "#/$defs/httpsUrl" },
+    "agent": {
+      "type": "object",
+      "description": "Since 1.1, discovery only: where the app describes itself to automation. Hosts never connect to these or grant anything from them automatically.",
+      "properties": {
+        "mcp": { "$ref": "#/$defs/path" },
+        "openapi": { "$ref": "#/$defs/path" }
+      }
+    }
   },
   "$defs": {
     "token": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
