@@ -298,6 +298,13 @@ internal static class ApiTokensAdmin
         await db.ApiTokens.AsNoTracking().Where(t => t.Id == id).Select(t => new { Token = t, Owner = t.User!.Username }).FirstOrDefaultAsync(cancellationToken)
             is { } row ? View(row.Token, row.Owner, now) : null;
 
+    /// <summary>
+    /// A token's ETag: what a change to it would be decided on, without its last use (which moves while it's used, and a
+    /// token still in use is the one that most needs revoking) or its status (which moves with the clock).
+    /// </summary>
+    public static string ETagOf(TokenView view) =>
+        ETags.For(new { view.Id, view.Name, view.Kind, view.AgentName, view.OwnerScope, view.Scopes, view.Expires, view.Revoked, view.AllowedNetworks });
+
     private static TokenView View(ApiToken t, string owner, DateTime now) => new(
         t.Id, t.Name, t.Kind, t.AgentName, t.OwnerScope, t.Prefix is null ? null : t.Prefix + "…", ApiTokenScopes.Parse(t.Scopes), owner,
         t.Created, t.Expires, t.LastUsed, t.LastUsedFrom, t.Revoked, t.AllowedNetworks,
@@ -321,7 +328,7 @@ internal static class ApiTokensAdmin
             return new AdminError(StatusCodes.Status404NotFound, "That token is gone already", Code: "token.not-found");
         }
 
-        if (ETags.Mismatch(ETags.For(view), ifMatch) is { } stale)
+        if (ETags.Mismatch(ETagOf(view), ifMatch) is { } stale)
         {
             return stale;
         }

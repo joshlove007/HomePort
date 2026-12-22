@@ -60,7 +60,7 @@ internal static class TokensEndpoints
 
     private static async Task<IResult> GetAsync(AdminCall call, int id, CancellationToken cancellationToken) =>
         await ApiTokensAdmin.FindAsync(call.Db, id, call.Now, cancellationToken) is { } view
-            ? ETags.With(TypedResults.Ok(view), ETags.For(view))
+            ? ETags.With(TypedResults.Ok(view), ApiTokensAdmin.ETagOf(view))
             : AdminProblem.Result(StatusCodes.Status404NotFound, "token.not-found", "There's no token with that id.");
 
     private static async Task<IResult> RevokeAsync(AdminCall call, int id, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)

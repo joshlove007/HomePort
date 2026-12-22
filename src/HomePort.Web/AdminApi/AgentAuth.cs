@@ -174,17 +174,7 @@ internal static class AgentAuth
             if (CallerFrom(Context.User) is { IsToken: true } token)
             {
                 // A token reaching past its scopes is worth an admin's attention (a confused agent, or a stolen token).
-                var db = Context.RequestServices.GetRequiredService<HomePortDb>();
-                db.AuditLog.Add(new AuditEntry
-                {
-                    Time = Context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime,
-                    UserId = token.UserId,
-                    Username = token.Username,
-                    Action = "api.refused",
-                    Detail = $"{Request.Method} {RoutePattern(Context)}: {message}",
-                    Via = AdminVia.Token(token.TokenId!.Value, token.TokenName ?? string.Empty).Stamp,
-                });
-                await db.SaveChangesAsync(Context.RequestAborted);
+                await AdminApiRefusals.RecordAsync(Context, token, message);
             }
 
             await AdminProblem.WriteAsync(Context, StatusCodes.Status403Forbidden, code, message);
@@ -275,7 +265,16 @@ internal static class AdminApiAccessExtensions
                     "Changes with a session cookie need the antiforgery token in the RequestVerificationToken header. Scripts and agents use an API token instead.");
             }
 
-            return await next(context);
+            var result = await next(context);
+            // A token refused by the change itself (someone else's item, another token to revoke) is audited like a
+            // refused scope, after the change was rolled back.
+            if (result is Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult { StatusCode: StatusCodes.Status403Forbidden } problem &&
+                AgentAuth.CallerFrom(http.User) is { IsToken: true } token)
+            {
+                await AdminApiRefusals.RecordAsync(http, token, problem.ProblemDetails.Title ?? "refused");
+            }
+
+            return result;
         });
         return builder;
     }

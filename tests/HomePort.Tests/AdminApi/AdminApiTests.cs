@@ -248,7 +248,7 @@ public sealed class AdminApiTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task A_token_revokes_only_itself_and_the_audit_names_the_token()
     {
-        var (token, _, owner) = await AgentAsync(AgentScopes.Read);
+        var (token, id, owner) = await AgentAsync(AgentScopes.Read);
         var (other, otherId) = await TokenAsync(_factory, owner, ApiToken.KindAgent, AgentScopes.ConfigPlan);
 
         using (var response = await SendAsync(HttpMethod.Delete, $"/api/admin/v1/tokens/{otherId}", token))
@@ -256,6 +256,10 @@ public sealed class AdminApiTests : IClassFixture<HomePortFactory>
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
             Assert.Equal("token.revoke-forbidden", (await ProblemAsync(response)).GetProperty("code").GetString());
         }
+
+        // Refused by the change itself, not by a scope: audited all the same, after the rollback.
+        var tried = (await _factory.AuditAsync("api.refused")).Single(a => a.Via == $"api:{id}");
+        Assert.Contains("/api/admin/v1/tokens/{id", tried.Detail, StringComparison.Ordinal);
 
         // A token without read may still revoke itself.
         using (var response = await SendAsync(HttpMethod.Delete, $"/api/admin/v1/tokens/{otherId}", other))
@@ -290,6 +294,20 @@ public sealed class AdminApiTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Refusals_of_one_token_are_audited_up_to_a_limit()
+    {
+        var (token, id, _) = await AgentAsync(AgentScopes.ConfigPlan);
+
+        for (var i = 0; i < AdminApiRefusals.Limit + 5; i++)
+        {
+            using var response = await SendAsync(HttpMethod.Get, "/api/admin/v1/overview", token);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        }
+
+        Assert.Equal(AdminApiRefusals.Limit, (await _factory.AuditAsync("api.refused")).Count(a => a.Via == $"api:{id}"));
+    }
+
+    [Fact]
     public async Task A_stale_if_match_is_refused_with_the_current_etag()
     {
         var (token, _, owner) = await AgentAsync(AgentScopes.Read);
@@ -313,6 +331,14 @@ public sealed class AdminApiTests : IClassFixture<HomePortFactory>
             Assert.Equal(etag, problem.GetProperty("etag").GetString());
             Assert.Equal(etag, response.Headers.ETag?.ToString());
         }
+
+        // Being used meanwhile (last used, from where) isn't a change that makes the ETag stale.
+        using (var use = await SendAsync(HttpMethod.Get, "/api/admin/v1/overview", target))
+        {
+            Assert.Equal(HttpStatusCode.OK, use.StatusCode);
+        }
+
+        await _factory.Services.GetRequiredService<ApiTokenUsage>().FlushAsync(Cancel);
 
         using var fresh = Request(HttpMethod.Delete, $"/api/admin/v1/tokens/{targetId}", target);
         fresh.Headers.TryAddWithoutValidation("If-Match", etag);
