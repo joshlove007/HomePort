@@ -280,6 +280,22 @@ public sealed class SetupTokenTests
         Assert.False(await factory.QueryAsync(db => db.Users.AnyAsync(Cancel)));
     }
 
+    [Fact]
+    public async Task With_the_setup_token_off_the_first_run_card_points_to_the_command_line()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:Setup:Enabled", "false")] };
+        using var client = factory.AnonymousClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin", UriKind.Relative));
+        request.Headers.Add(HomePortFactory.RemoteAddressHeader, "192.168.1.20");
+
+        using var page = await client.SendAsync(request, Cancel);
+        var html = await page.Content.ReadAsStringAsync(Cancel);
+
+        Assert.Contains("The setup token is turned off here", html, StringComparison.Ordinal);
+        Assert.Contains("admin create-admin", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"SetupToken\"", html, StringComparison.Ordinal);
+    }
+
     private static async Task<HttpResponseMessage> SetupFormAsync(HttpClient client, string ip, string token, string password, string confirm) =>
         await SigninFixture.PostSignInPageAsync(client, ip, string.Empty, "setup",
             ("SetupToken", token), ("Username", "josh"), ("Email", "josh@example.test"), ("Password", password), ("Confirm", confirm));

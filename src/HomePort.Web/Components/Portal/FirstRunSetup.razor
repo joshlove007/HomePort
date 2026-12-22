@@ -135,7 +135,7 @@
 
     private void Refresh()
     {
-        _addressAccepted = Setup.Enabled && Setup.Accepts(ClientAddress.Verified(HttpContext));
+        _addressAccepted = Setup.Accepts(ClientAddress.Verified(HttpContext));
         var left = Token.Expires is { } expires ? expires - Time.GetUtcNow().UtcDateTime : TimeSpan.Zero;
         _minutesLeft = left > TimeSpan.Zero ? Math.Max(1, (int)Math.Ceiling(left.TotalMinutes)) : null;
     }
