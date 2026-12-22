@@ -462,7 +462,8 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
         Assert.Equal("nosniff", Header(anonymous, "X-Content-Type-Options"));
         Assert.Contains(
             "{\"portal\":\"https://portal.example.com/\",\"app\":\"bar.example.com\",\"name\":\"Bar\",\"style\":\"pill\",\"pushDown\":true," +
-            "\"apps\":\"https://portal.example.com/api/bar/apps?host=bar.example.com\",\"account\":\"https://portal.example.com/account\"}",
+            "\"apps\":\"https://portal.example.com/api/bar/apps?host=bar.example.com\",\"account\":\"https://portal.example.com/account\"," +
+            "\"theme\":\"https://portal.example.com/api/bar/theme?host=bar.example.com\"}",
             script, StringComparison.Ordinal);
         Assert.Equal(script, await signedIn.Content.ReadAsStringAsync(Cancel));
         Assert.DoesNotContain(user.Username, script, StringComparison.Ordinal);
@@ -526,29 +527,34 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
     }
 
     [Fact]
-    public void The_script_reads_no_cookies_and_only_fetches_the_app_list()
+    public void The_script_reads_no_cookies_and_only_talks_to_homeports_bar_api()
     {
-        var script = BarScript.Build(new BarScript.BarConfig("https://portal.example.com/", "a.example.com", "A", "pill", true, "https://portal.example.com/api/bar/apps?host=a.example.com", "https://portal.example.com/account"));
+        var script = BarScript.Build(new BarScript.BarConfig("https://portal.example.com/", "a.example.com", "A", "pill", true,
+            "https://portal.example.com/api/bar/apps?host=a.example.com", "https://portal.example.com/account", "https://portal.example.com/api/bar/theme?host=a.example.com"));
 
         Assert.DoesNotMatch(@"\.cookie\b|cookieStore", script);
         Assert.DoesNotContain("XMLHttpRequest", script, StringComparison.Ordinal);
         Assert.DoesNotContain("sendBeacon", script, StringComparison.Ordinal);
         Assert.DoesNotContain("WebSocket", script, StringComparison.Ordinal);
         Assert.DoesNotContain("postMessage", script, StringComparison.Ordinal);
-        Assert.DoesNotContain("localStorage", script, StringComparison.Ordinal);
+        // Only the theme outlives the browser tab in the app's storage; the picture and settings link stay with the tab.
+        Assert.Equal(
+            System.Text.RegularExpressions.Regex.Count(script, "localStorage"),
+            System.Text.RegularExpressions.Regex.Count(script, @"\('localStorage', 'theme'"));
         Assert.DoesNotContain("innerHTML", script, StringComparison.Ordinal);
         Assert.DoesNotContain("<iframe", script, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Authorization", script, StringComparison.OrdinalIgnoreCase);
-        // One request, to the configured app list, with the browser's own credentials and no headers of its own.
-        Assert.Single(System.Text.RegularExpressions.Regex.Matches(script, @"\bfetch\("));
+        // Two requests, the app list and the theme choice, with the browser's own credentials and no headers of their own.
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Count(script, @"\bfetch\("));
         Assert.Contains("fetch(config.apps, { credentials: 'include', cache: 'no-store', mode: 'cors', redirect: 'error' })", script, StringComparison.Ordinal);
+        Assert.Contains("fetch(`${config.theme}&theme=${choice}`, { method: 'POST', credentials: 'include', mode: 'cors', cache: 'no-store', redirect: 'error' })", script, StringComparison.Ordinal);
     }
 
     [Fact]
     public void The_scripts_configuration_is_json_encoded()
     {
         const string hostile = "</script><script>alert(1)</script>'\u2028";
-        var script = BarScript.Build(new BarScript.BarConfig("https://portal.example.com/", hostile, hostile, "pill", true, hostile, hostile));
+        var script = BarScript.Build(new BarScript.BarConfig("https://portal.example.com/", hostile, hostile, "pill", true, hostile, hostile, hostile));
 
         Assert.DoesNotContain("</script>", script, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("\\u003C/script\\u003E", script, StringComparison.Ordinal);
@@ -595,7 +601,7 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
         Assert.Equal("true", Header(response, "Access-Control-Allow-Credentials"));
         Assert.Contains("Origin", response.Headers.Vary);
         Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
-        Assert.Equal(["signedIn", "signInUrl"], json.RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["signedIn", "signInUrl", "theme"], json.RootElement.EnumerateObject().Select(p => p.Name));
         Assert.False(json.RootElement.GetProperty("signedIn").GetBoolean());
         Assert.Equal("https://portal.example.com/signin?rd=https%3A%2F%2Fbar.example.com%2F", json.RootElement.GetProperty("signInUrl").GetString());
     }
@@ -626,7 +632,10 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
             .ToDictionary(entry => entry.App.GetProperty("name").GetString()!, entry => entry);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(["signedIn", "portal", "account", "groups"], json.RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["signedIn", "portal", "account", "groups", "theme", "avatar", "admin", "here"], json.RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("here").ValueKind);
+        Assert.Equal("system", json.RootElement.GetProperty("theme").GetString());
+        Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("admin").ValueKind);
         Assert.Equal(["Frame " + suffix, "Here " + suffix, "Window " + suffix], apps.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(("portal", $"https://portal.example.com/tab/Frame%20{suffix}"), Opens(apps["Frame " + suffix].App));
         Assert.Equal(("new-window", "https://window.example.test/"), Opens(apps["Window " + suffix].App));
@@ -669,6 +678,87 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
         Assert.Equal(($"https://portal.example.com/tab/Files%20{suffix}", "new-window"), apps["Files " + suffix]);
         Assert.Equal(($"https://portal.example.com/tab/Comics%20{suffix}", "this-window"), apps["Comics " + suffix]);
         Assert.Equal(("https://plain.example.test/x", "new-window"), apps["Plain " + suffix]);
+    }
+
+    [Fact]
+    public async Task The_list_brings_homeports_theme_the_picture_the_settings_link_and_font_icons_as_outlines()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..6];
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Gear " + suffix, Url = "https://gear.example.test/", Type = TabType.NewWindow, Enabled = true, GroupId = GroupLevels.User, Image = "fontawesome::cog", Order = 1 });
+            await db.SaveChangesAsync(Cancel);
+        });
+        var admin = await fixture.Factory.AddUserAsync("bar-admin-" + suffix, GroupLevels.CoAdmin);
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == admin.Id, Cancel)).Image = "https://pictures.example.test/me.png";
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        using var response = await AppsAsync("https://bar.example.com", "bar.example.com", await SessionCookieAsync(admin) + "; homeport_theme=dark");
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Cancel));
+        var gear = json.RootElement.GetProperty("groups").EnumerateArray().SelectMany(group => group.GetProperty("apps").EnumerateArray())
+            .Single(app => app.GetProperty("name").GetString() == "Gear " + suffix);
+
+        Assert.Equal("dark", json.RootElement.GetProperty("theme").GetString());
+        Assert.Equal("https://pictures.example.test/me.png", json.RootElement.GetProperty("avatar").GetString());
+        Assert.Equal("https://portal.example.com/admin", json.RootElement.GetProperty("admin").GetString());
+        // The app's page has none of HomePort's icon fonts: the glyph comes as its outline, for the bar to draw.
+        Assert.Equal(JsonValueKind.Null, gear.GetProperty("icon").ValueKind);
+        Assert.Matches("^m[-0-9 ]", gear.GetProperty("glyph").GetString());
+    }
+
+    [Theory]
+    [InlineData("https://bar.example.com", "dark", HttpStatusCode.NoContent)]
+    [InlineData("https://bar.example.com", "purple", HttpStatusCode.BadRequest)]
+    [InlineData("https://evil.example.net", "dark", HttpStatusCode.Forbidden)]
+    [InlineData(null, "dark", HttpStatusCode.Forbidden)]
+    [InlineData("https://plain.example.com", "dark", HttpStatusCode.Forbidden)]
+    public async Task Only_a_bar_enabled_apps_page_may_set_homeports_theme(string? origin, string theme, HttpStatusCode status)
+    {
+        var host = origin is null ? "bar.example.com" : new Uri(origin).Host;
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri($"{BarApps.ThemePath}?host={host}&theme={theme}", UriKind.Relative));
+        request.Headers.Host = "portal.example.com";
+        if (origin is not null)
+        {
+            request.Headers.TryAddWithoutValidation("Origin", origin);
+        }
+
+        using var response = await fixture.Client.SendAsync(request, Cancel);
+
+        Assert.Equal(status, response.StatusCode);
+        var cookies = response.Headers.TryGetValues("Set-Cookie", out var values) ? values.ToList() : [];
+        if (status == HttpStatusCode.NoContent)
+        {
+            Assert.StartsWith("homeport_theme=dark;", Assert.Single(cookies), StringComparison.Ordinal);
+            Assert.Equal(origin, Header(response, "Access-Control-Allow-Origin"));
+            Assert.Equal("true", Header(response, "Access-Control-Allow-Credentials"));
+        }
+        else
+        {
+            Assert.Empty(cookies);
+        }
+    }
+
+    [Fact]
+    public async Task A_gated_apps_own_host_answers_homeports_probe_so_its_address_can_be_checked_again()
+    {
+        var probes = fixture.Factory.Services.GetRequiredService<WildcardProbes>();
+        var (nonce, secret) = probes.Start();
+        try
+        {
+            using var answer = await SendAsync("bar.example.com", WildcardProbe.PathPrefix + nonce, dest: null);
+            using var unknown = await SendAsync("bar.example.com", WildcardProbe.PathPrefix + "0000", dest: null);
+
+            Assert.Equal(secret, await answer.Content.ReadAsStringAsync(Cancel));
+            Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+            Assert.Null(Header(unknown, "X-Seen-Accept-Encoding"));
+        }
+        finally
+        {
+            probes.Finish(nonce);
+        }
     }
 
     private async Task<HttpResponseMessage> AppsAsync(string? origin, string host, string? cookie)

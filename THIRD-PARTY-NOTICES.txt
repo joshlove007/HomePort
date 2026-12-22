@@ -4,7 +4,9 @@ HomePort third-party notices
 HomePort bundles the icon fonts below so icon references such as fontawesome::cog work without a CDN. The font files
 in src/HomePort.Web/wwwroot/fonts/icons are the projects' own release files, unmodified (renamed font families are
 only declared in HomePort's stylesheet, css/icon-fonts.css). The name lists in src/HomePort.Web/Icons/Fonts are
-generated from each project's stylesheet or metadata by update-icon-fonts.py in that folder. Nothing here comes from
+generated from each project's stylesheet or metadata by update-icon-fonts.py in that folder, and the glyph
+outlines in its glyphs folder (for the HomePort bar, which draws font icons as SVG) are extracted from these same font
+files by export-glyph-paths.py, under the same licenses as the fonts. Nothing here comes from
 Organizr. Brand icons are trademarks of their respective owners; HomePort shows them only to represent the product a
 tab points to.
 

@@ -7,7 +7,7 @@ using HomePort.Data;
 namespace HomePort.Web.Gate.Proxy;
 
 /// <summary>
-/// Serves <c>/.homeport/bar.js</c>, the experimental HomePort bar (<see cref="BarInjection"/>), on gated hosts whose
+/// Serves <c>/.homeport/bar.js</c>, the HomePort bar (<see cref="BarInjection"/>), on gated hosts whose
 /// app has <see cref="GateRoute.InjectBar"/> on, and a 404 on every other gated host. The script is the same for
 /// everyone on a host: HomePort's address, the app's host and name and its bar settings, nothing about the person
 /// asking. So it needs no sign-in; the person's apps come from <see cref="BarApps"/> when the launcher opens.
@@ -68,17 +68,19 @@ internal static class BarScript
     }
 
     /// <summary>The script for one app (<paramref name="portalBase"/> without a trailing slash).</summary>
-    internal static string Build(string portalBase, GateRoute route) =>
-        Build(new BarConfig(
+    internal static string Build(string portalBase, GateRoute route)
+    {
+        var app = route.PathPrefix is { } path ? $"path={Uri.EscapeDataString(path)}" : $"host={Uri.EscapeDataString(route.Host)}";
+        return Build(new BarConfig(
             portalBase + "/",
             route.Host,
             AppName(route.PathPrefix is { } prefix ? prefix[(prefix.LastIndexOf('/') + 1)..] : route.Host),
             route.BarStyle == GateBarStyle.TopBar ? "top" : "pill",
             !route.BarOverlapsPage,
-            route.PathPrefix is { } path
-                ? $"{portalBase}{BarApps.Path}?path={Uri.EscapeDataString(path)}"
-                : $"{portalBase}{BarApps.Path}?host={Uri.EscapeDataString(route.Host)}",
-            portalBase + "/account"));
+            $"{portalBase}{BarApps.Path}?{app}",
+            portalBase + "/account",
+            $"{portalBase}{BarApps.ThemePath}?{app}"));
+    }
 
     /// <summary>Every value is JSON-encoded, which also escapes <c>&lt;</c>, quotes and line separators.</summary>
     internal static string Build(BarConfig config) =>
@@ -109,5 +111,6 @@ internal static class BarScript
         [property: JsonPropertyName("style")] string Style,
         [property: JsonPropertyName("pushDown")] bool PushDown,
         [property: JsonPropertyName("apps")] string Apps,
-        [property: JsonPropertyName("account")] string Account);
+        [property: JsonPropertyName("account")] string Account,
+        [property: JsonPropertyName("theme")] string Theme);
 }
