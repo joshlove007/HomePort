@@ -21,20 +21,27 @@ internal static class CompatCookies
         "viewdns.net", "webhop.me", "zapto.org",
     };
 
-    /// <summary>Sets <paramref name="name"/> (on the cookie domain and the host when one is configured). HttpOnly unless <paramref name="scriptReadable"/>.</summary>
-    public static void Append(HttpContext http, string name, string value, DateTimeOffset expires, bool scriptReadable = false)
+    /// <summary>
+    /// Sets <paramref name="name"/> (on the cookie domain and the host when one is configured, or only host-only with
+    /// <paramref name="hostOnly"/>). HttpOnly unless <paramref name="scriptReadable"/>.
+    /// </summary>
+    public static void Append(HttpContext http, string name, string value, DateTimeOffset expires, bool scriptReadable = false, bool hostOnly = false)
     {
-        foreach (var domain in Domains(http))
+        foreach (var domain in hostOnly ? [null] : Domains(http))
         {
             http.Response.Cookies.Append(name, value, Options(http, domain, expires, scriptReadable));
         }
     }
 
-    /// <summary>Deletes <paramref name="name"/> wherever <see cref="Append"/> puts it.</summary>
-    public static void Delete(HttpContext http, string name)
+    /// <summary>
+    /// Deletes <paramref name="name"/> wherever <see cref="Append"/> puts it; with <paramref name="alsoHostOnly"/> also
+    /// the host-only copy <c>hostOnly</c> writes when a cookie domain is configured.
+    /// </summary>
+    public static void Delete(HttpContext http, string name, bool alsoHostOnly = false)
     {
         var past = DateTimeOffset.UnixEpoch;
-        foreach (var domain in Domains(http))
+        var domains = Domains(http);
+        foreach (var domain in alsoHostOnly && !domains.Contains(null) ? [.. domains, null] : domains)
         {
             http.Response.Cookies.Append(name, string.Empty, Options(http, domain, past, scriptReadable: false));
         }

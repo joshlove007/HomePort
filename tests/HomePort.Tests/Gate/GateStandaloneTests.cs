@@ -34,7 +34,7 @@ public sealed class GateStandaloneTests
         var address = new Uri(factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
         using var http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { BaseAddress = address };
         using var signIn = await http.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
-        var session = SigninFixture.SetCookies(signIn).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal));
+        var session = SigninFixture.OverHttps(SigninFixture.SetCookies(signIn).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal)));
         var socketUrl = new UriBuilder(address) { Scheme = "ws", Path = "/ws" }.Uri;
 
         // HomePort is reached over loopback, a trusted proxy, so the forwarded host picks the gated app.
@@ -438,6 +438,18 @@ public sealed class GateRulesTests
                 ["homeport_session=chunks-2; homeport_sessionC1=a; Homeport_SessionC2=b; AppC1=1",
                  ".AspNetCore.Antiforgery.abcC1=c; organizr_token_xC1=d; __Host-homeport_gateC1=e; homeport_themeC1=2"],
                 passCompatCookie: false, ".AspNetCore.Antiforgery.abc"));
+
+    [Fact]
+    public void The_host_only_session_cookie_and_its_chunks_are_dropped_both_ways()
+    {
+        IHeaderDictionary headers = new HeaderDictionary();
+        headers.SetCookie = new Microsoft.Extensions.Primitives.StringValues(["__Host-homeport_session=a; Path=/; Secure", "__HOST-HOMEPORT_SESSIONc1=b", "app=1"]);
+
+        Assert.Equal("app=2",
+            GateTransforms.KeptCookies(["__Host-homeport_session=chunks-2; __Host-homeport_sessionC1=a; __host-HOMEPORT_SESSIONc2=b; app=2"], passCompatCookie: true, null));
+        Assert.Equal(["session", "session"], GateTransforms.DropCredentialSetCookies(headers, null));
+        Assert.Equal(["app=1"], headers.SetCookie.ToArray());
+    }
 
     [Theory]
     [InlineData("sonarr.example.com", "example.com")]

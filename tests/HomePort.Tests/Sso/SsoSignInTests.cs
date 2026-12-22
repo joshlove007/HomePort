@@ -196,7 +196,7 @@ public sealed class SsoSignInTests : IClassFixture<SsoFixture>
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var setCookies = SigninFixture.SetCookies(response).ToList();
-        Assert.NotEmpty(CookiesNamed(setCookies, AuthSetup.CookieName));
+        Assert.NotEmpty(CookiesNamed(setCookies, SessionCookie.SecureName));
         Assert.Empty(CookiesNamed(setCookies, JellyfinSso.CredentialsCookie));
         Assert.Empty(CookiesNamed(setCookies, SeerrSso.SessionCookie));
         var warnings = _app.Factory.Logs.Entries.Where(e => e.Category == typeof(SsoSignIn).FullName).Select(e => e.Message).ToList();
