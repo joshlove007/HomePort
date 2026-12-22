@@ -228,6 +228,13 @@ internal static class PlanSnapshots
     /// <summary>What a paired Dock app may ask of HomePort, shown with any change to its tab.</summary>
     private const string DockGrants = "Dock pairing grants";
 
+    /// <summary>
+    /// A name in a comma-separated list, quoted (with its quotes and backslashes escaped) when it holds a comma or a quote,
+    /// so ["a, b", "c"], ["a", "b, c"] and ["\"a", "b\""] never read the same.
+    /// </summary>
+    private static string Listed(string name) =>
+        name.AsSpan().IndexOfAny(",\"\\") >= 0 ? "\"" + name.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"" : name;
+
     /// <summary>A list one per line, numbered, so names with commas in them can't run together.</summary>
     private static string Numbered(List<string> names) =>
         names.Count == 0 ? None : string.Join("\n", names.Select((name, index) => $"{index + 1}. {name}"));
@@ -325,8 +332,7 @@ internal static class PlanSnapshots
             (_, _, JsonValueKind.String) => string.IsNullOrEmpty(value.GetString()) ? None : value.GetString()!,
             (_, _, JsonValueKind.Array) => value.GetArrayLength() == 0 ? None : string.Join(", ", value.EnumerateArray().Select(item => item.ValueKind switch
             {
-                // Quoted when it holds a comma itself, so ["a, b", "c"] and ["a", "b, c"] never read the same.
-                JsonValueKind.String => item.GetString()!.Contains(',', StringComparison.Ordinal) ? JsonSerializer.Serialize(item.GetString()) : item.GetString()!,
+                JsonValueKind.String => Listed(item.GetString()!),
                 JsonValueKind.Object => string.Join(" ", item.EnumerateObject().Where(p => p.Value.ValueKind != JsonValueKind.Null).Select(p => p.Value.ToString())),
                 _ => item.GetRawText(),
             })),

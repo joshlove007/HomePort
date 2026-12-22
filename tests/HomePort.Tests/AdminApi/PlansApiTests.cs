@@ -428,16 +428,18 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     [Fact]
     public async Task Names_with_commas_in_a_list_keep_their_boundaries()
     {
-        var first = await Factory.AddUserAsync("plan, comma " + Guid.NewGuid().ToString("N")[..6], GroupLevels.User);
+        var first = await Factory.AddUserAsync("O'Brien, José " + Guid.NewGuid().ToString("N")[..6], GroupLevels.User);
         var second = await Factory.AddUserAsync(Unique("plain"), GroupLevels.User);
+        var third = await Factory.AddUserAsync("Ann \"Q\" " + Guid.NewGuid().ToString("N")[..6], GroupLevels.User);
         var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.GateWrite);
-        using var created = await PostAsync(token, Steps(new { op = "gate.app.update", id = fixture.GatedAppId, body = new { allowUsers = new[] { first.Username, second.Username } } }));
+        using var created = await PostAsync(token, Steps(new { op = "gate.app.update", id = fixture.GatedAppId, body = new { allowUsers = new[] { first.Username, second.Username, third.Username } } }));
         var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
         var (admin, _) = await AdminAsync(withTwoFactor: false);
 
         var fields = Assert.Single(Assert.Single(await PreviewAsync(admin, id)).Changes).Fields;
 
-        Assert.Contains(fields, f => f.Label == "Also allow these users" && f.After == $"\"{first.Username}\", {second.Username}");
+        var quotedThird = "\"" + third.Username.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+        Assert.Contains(fields, f => f.Label == "Also allow these users" && f.After == $"\"{first.Username}\", {second.Username}, {quotedThird}");
     }
 
     [Fact]
