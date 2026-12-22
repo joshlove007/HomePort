@@ -4,7 +4,7 @@ Some apps can **dock** into HomePort: they open in a tab like any other app, but
 first. The app's pages show up in HomePort's top bar, HomePort's light or dark mode applies inside it, the address bar
 follows the page you're on, the app can flag its tab ("Recovery not set up"), and Ctrl+K searches the app too.
 
-Docking uses the open [Dock protocol](dock/protocol.md). HomePort speaks wire version 1, document revision 1.0.
+Docking uses the open [Dock protocol](dock/protocol.md). HomePort speaks wire version 1, document revision 1.0.1.
 
 ## Before you start
 
