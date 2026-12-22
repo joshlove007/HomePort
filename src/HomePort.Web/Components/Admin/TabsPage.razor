@@ -376,6 +376,18 @@ else
     private async Task<AdminError?> SaveAsync(Tab tab, bool isNew, AppAddressState address)
     {
         address.Outcome = null;
+        // A new subdomain is asked over the network first, outside the save's transaction (it holds the database).
+        if (Caller.GroupId == GroupLevels.Admin && AppAddresses.WantsAddress(tab, address.Request))
+        {
+            await using var check = Scopes.CreateAsyncScope();
+            var plan = await AppAddresses.PlanAsync(check.ServiceProvider.GetRequiredService<HomePortDb>(), check.ServiceProvider, tab, address.Request);
+            if (await AppAddresses.CheckHostAsync(check.ServiceProvider, plan, address.Request) is { } unreachable)
+            {
+                Snackbar.Add(unreachable.Message, Severity.Error);
+                return unreachable;
+            }
+        }
+
         var error = await SaveTabAsync(tab, isNew, address);
         if (error is not null || address.Outcome is not { } outcome)
         {

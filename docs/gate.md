@@ -347,8 +347,9 @@ changes.
 - The page moves down by the bar's height (a margin on `<html>`), so pages laid out in normal flow start below it.
 - What the app pins to the very top of the window (`position: fixed`, or `sticky` against the window, with a `top`
   under the bar's height, such as **Jellyfin's own header** and its drawer) moves down by the bar's height too. Menus
-  and tooltips a script placed lower, under their anchor, already follow the moved page and are left alone, as is
-  anything placed with a transform (Floating UI's popups).
+  and tooltips a script placed lower, under their anchor, already follow the moved page and are left alone, as are
+  anything placed with a transform (Floating UI's popups) and overlay containers that cover the whole window or have no
+  size of their own (Angular's and MUI's), whose popups are placed by their anchors.
 - Pages sized to the window (an `<html>` at 100%, as Sonarr, Radarr and qBittorrent have, or a shell at `100vh`, as
   many single-page apps have) become the bar's height shorter, so their bottom (a status bar, a pager) stays in sight.
 - The bar looks again whenever the page changes (a single-page app's new view, a drawer opening) or the window resizes,

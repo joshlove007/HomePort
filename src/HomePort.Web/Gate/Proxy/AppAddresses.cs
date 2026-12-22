@@ -36,6 +36,12 @@ public sealed class AppAddressRequest
     /// <summary>Where it really runs may be this computer or a link-local address (HomePort's own container, say).</summary>
     public bool AllowLocalBackend { get; set; }
 
+    /// <summary>
+    /// A subdomain <see cref="AppAddresses.CheckHostAsync"/> found reaching this HomePort, before the save's transaction, so
+    /// the save doesn't ask again while it holds the database.
+    /// </summary>
+    public string? CheckedHost { get; set; }
+
     /// <summary>A copy, for working out what another choice would give without touching this one.</summary>
     public AppAddressRequest Copy() => (AppAddressRequest)MemberwiseClone();
 }
@@ -399,14 +405,9 @@ internal static class AppAddresses
 
         var options = services.GetRequiredService<HomePortOptions>();
         var created = plan.Existing is null;
-        if (plan.Prefix is null && (created || plan.Moves) && Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal))
+        if (await CheckHostAsync(services, plan, request) is { } unreachable)
         {
-            var (reaches, detail) = await services.GetRequiredService<WildcardProbe>().TestHostAsync(plan.Host!, portal, CancellationToken.None);
-            if (!reaches)
-            {
-                return (null, new AdminError(StatusCodes.Status422UnprocessableEntity,
-                    detail + (plan.Alternative is { } other ? $" Try {other}.{plan.Domain}, or another name." : " Try another name.")));
-            }
+            return (null, unreachable);
         }
 
         var settingsStore = services.GetRequiredService<SettingsStore>();
@@ -497,6 +498,31 @@ internal static class AppAddresses
 
         await db.SaveChangesAsync();
         return (new AppAddressOutcome(created ? "Created" : "Updated", plan.Address, row.PathPrefix is not null, notes) { AppId = row.Id }, null);
+    }
+
+    /// <summary>
+    /// A subdomain the app doesn't have yet must reach this HomePort: a name with a reverse proxy rule of its own goes
+    /// elsewhere even when the wildcard works, and HomePort can't see those rules, so it asks that name. Run it before the
+    /// save's transaction (the Tabs page does), since it's a round trip through the reverse proxy; the save itself only
+    /// asks again for a host that wasn't checked. Returns why it can't be used, or null.
+    /// </summary>
+    public static async Task<AdminError?> CheckHostAsync(IServiceProvider services, AppAddressPlan plan, AppAddressRequest request)
+    {
+        if (plan is not { Wanted: true, Problem: null, Manual: null, Prefix: null, Host: { } host } || (plan.Existing is not null && !plan.Moves) ||
+            request.CheckedHost == host || !Uri.TryCreate(services.GetRequiredService<HomePortOptions>().PublicUrl, UriKind.Absolute, out var portal))
+        {
+            return null;
+        }
+
+        var (reaches, detail) = await services.GetRequiredService<WildcardProbe>().TestHostAsync(host, portal, CancellationToken.None);
+        if (!reaches)
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity,
+                detail + (plan.Alternative is { } other ? $" Try {other}.{plan.Domain}, or another name." : " Try another name."));
+        }
+
+        request.CheckedHost = host;
+        return null;
     }
 
     /// <summary>

@@ -435,9 +435,13 @@
       }
       // Only what's held at the very top: a header, a drawer, a banner. A menu or tooltip a script placed under its
       // anchor is lower (and already follows the moved page), and one placed with a transform (Floating UI) is left alone.
+      // A box covering the whole window, or one without a size of its own, is an overlay container (Angular CDK's,
+      // MUI's) whose popups are already placed by their anchors; a header or a drawer is narrower or shorter.
       const top = parseFloat(style.top);
+      const box = target.getBoundingClientRect();
+      const coversWindow = box.width >= window.innerWidth * 0.9 && box.height >= windowHeight * 0.9;
       if (style.top === 'auto' || Number.isNaN(top) || top < 0 || top >= barHeight || translated(style) ||
-          (style.position === 'sticky' && !sticksToWindow(target))) {
+          box.width === 0 || box.height === 0 || coversWindow || (style.position === 'sticky' && !sticksToWindow(target))) {
         continue;
       }
       override(target, 'top', `${top + barHeight}px`);
