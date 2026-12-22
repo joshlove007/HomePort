@@ -123,54 +123,50 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
 
     public async Task<IList<SecurityKey>> GetSigningKeysAsync(string jwksUri, bool fresh, CancellationToken cancellationToken)
     {
-        var key = ("oidc-jwks", jwksUri);
         // Reading the keys again (a token names a key HomePort hasn't seen) happens at most once a minute per key list
         // after a read that worked, and FetchAsync's backoff spaces out reads that fail: anyone can post a token to the
         // logout endpoint, and the provider mustn't see HomePort hammering it.
-        var refreshed = ("oidc-jwks-refreshed", jwksUri);
-        if (fresh && cache.TryGetValue(refreshed, out bool worked))
+        if (fresh && cache.TryGetValue(("oidc-jwks-refreshed", jwksUri), out _))
         {
-            // A read that worked moments ago is the provider's current list; one still running counts as an outage for
-            // now (so a re-check keeps its session rather than judging the token by the old list).
-            if (!worked)
-            {
-                throw new HttpRequestException($"Reading {jwksUri} again is under way; HomePort tries again shortly.");
-            }
-
             fresh = false;
         }
 
-        if (!fresh && cache.TryGetValue(key, out IList<SecurityKey>? cached) && cached is not null)
+        if (!fresh && cache.TryGetValue(("oidc-jwks", jwksUri), out IList<SecurityKey>? cached) && cached is not null)
         {
             return cached;
         }
 
         RequireSecure(jwksUri, "jwks_uri");
-        if (fresh)
+        // One read at a time per key list, shared by everyone who needs it meanwhile and never cancelled by one of them
+        // giving up (HttpClient's timeout still bounds it).
+        var reading = cache.GetOrCreate(("oidc-jwks-reading", jwksUri), entry =>
         {
-            cache.Set(refreshed, false, RetryAfterFailure);
-        }
+            entry.AbsoluteExpirationRelativeToNow = Timeout + TimeSpan.FromSeconds(5);
+            return ReadKeysAsync(jwksUri, fresh);
+        })!;
+        return await reading.WaitAsync(cancellationToken);
+    }
 
-        IList<SecurityKey> keys;
+    private async Task<IList<SecurityKey>> ReadKeysAsync(string jwksUri, bool fresh)
+    {
+        // Never finishes before GetOrCreate has stored it, so the Remove below always finds it.
+        await Task.Yield();
         try
         {
-            keys = await FetchAsync(jwksUri, false, async () => new JsonWebKeySet(await http.GetStringAsync(jwksUri, cancellationToken)).GetSigningKeys(), cancellationToken);
-        }
-        catch when (fresh)
-        {
-            // Not this marker's job any more: a caller that gave up mustn't hold others off, and a provider failure is
-            // FetchAsync's backoff to space out.
-            cache.Remove(refreshed);
-            throw;
-        }
+            var keys = await FetchAsync(
+                jwksUri, false, async () => new JsonWebKeySet(await http.GetStringAsync(jwksUri, CancellationToken.None)).GetSigningKeys(), CancellationToken.None);
+            cache.Set(("oidc-jwks", jwksUri), keys, CacheFor);
+            if (fresh)
+            {
+                cache.Set(("oidc-jwks-refreshed", jwksUri), true, MinRefreshInterval);
+            }
 
-        cache.Set(key, keys, CacheFor);
-        if (fresh)
-        {
-            cache.Set(refreshed, true, MinRefreshInterval);
+            return keys;
         }
-
-        return keys;
+        finally
+        {
+            cache.Remove(("oidc-jwks-reading", jwksUri));
+        }
     }
 
     /// <summary>
