@@ -1,0 +1,73 @@
+# Docking an app
+
+Some apps can **dock** into HomePort: they open in a tab like any other app, but feel like part of HomePort. SHIP is the
+first. The app's pages show up in HomePort's top bar, HomePort's light or dark mode applies inside it, the address bar
+follows the page you're on, the app can flag its tab ("Recovery not set up"), and Ctrl+K searches the app too.
+
+Docking uses the open [Dock protocol](dock/protocol.md). HomePort speaks wire version 1, document revision 1.0.
+
+## Before you start
+
+- **The app needs its own address**, such as `https://ship.example.com`. An app on a path of HomePort's own address, or
+  one HomePort's built-in gate serves, can't be docked: HomePort would sit in its traffic.
+- **Use https.** HomePort on https only docks apps on https. (On a plain-http test install, an http app on a private
+  network address works too.)
+- **Open HomePort at its public address** (`HomePort__PublicUrl`) when you dock: the app sends you back there.
+- **Same site helps.** Apps like SHIP sign people in with a popup, and that only works inside HomePort when HomePort
+  and the app share a site, such as `homepage.example.com` and `ship.example.com`. Otherwise people sign in with
+  "Open in a new window".
+- **Check `HomePort__CookieDomain`.** If it covers the app's address (for example `.example.com` while the app is
+  `ship.example.com`), browsers would also send the app HomePort's sign-in cookies. HomePort lists them when you dock,
+  and you either narrow the cookie domain or accept "weaker isolation" for that app. The tab then shows
+  "Weaker isolation" in its editor until the cookie domain no longer covers the app.
+
+## Dock SHIP (or any Dock app)
+
+You need to be an Admin in HomePort, and an admin in the app.
+
+1. Go to **Admin > Tabs** and press **Add tab** (or open the tab you already have for the app).
+2. Paste the app's address into **Address**, for example `https://ship.example.com`, and press **Dock this app**.
+   HomePort reads the app's Dock manifest (`/.well-known/dock-app.json`) and shows:
+   - the app's name and, in large type, its **address**: check it's the app you mean;
+   - its sections, and what it asks for, each in a sentence with a box: light and dark mode, address and history,
+     sections in the menu, a tab badge, search, Ctrl+K, and browser features such as the clipboard or passkeys.
+     Search starts unticked, because it sends what people type in HomePort's search to the app;
+   - whether it needs to share a site with HomePort, and any cookie warning.
+
+   The tab's name and icon are filled in from the app if you left them empty.
+3. Tick what you want to grant, then press **Pair with SHIP**. This window goes to SHIP's own pairing page (never a
+   frame or a popup inside HomePort). SHIP's admin signs in there if needed, checks HomePort's address, and approves.
+   What you entered in the tab editor is kept for when you come back.
+4. SHIP sends you back to HomePort's **Docking an app** page. Press **Finish**. HomePort checks that SHIP now allows
+   HomePort to show it, saves the tab, and says what SHIP may do and what its admin said no to.
+
+HomePort grants only what you ticked **and** SHIP's admin approved. Nothing is saved until the final check passes, and
+opening the page SHIP sends you back to changes nothing by itself.
+
+**An app without a pairing page:** ask its admin to add HomePort's address (for example `https://homepage.example.com`)
+to the hosts it may be shown in. Then press **<App> already allows HomePort** instead of Pair: HomePort runs the same
+final check.
+
+## Later
+
+Open the tab in **Admin > Tabs** (docked tabs say **Docked** in the list):
+
+- **Check again** checks that the app still allows HomePort. If it doesn't, the tab shows "didn't load here" with
+  **Open in a new window** until it does.
+- **Check for updates** reads the app's manifest again and lists what changed. HomePort only ever uses the copy it took
+  when you docked the app. When the app asks for more (a new capability, browser feature or sandbox permission), undock
+  and dock it again so both admins approve; otherwise **Use the new manifest** takes the update.
+- **Undock** keeps the tab as an ordinary tab showing the same address.
+
+Removing HomePort on the app's side (in SHIP: its list of paired hosts) undocks it there; do the same on HomePort's
+side.
+
+## What it can and can't do
+
+A docked app is still a separate site in a frame, with HomePort's strictest frame settings: it can't replace the
+HomePort page, read HomePort's pages, or see your HomePort sign-in (unless you accepted weaker isolation above). It can
+only write text into its own tab: its sections, title, badge and search results. HomePort never sends it your name,
+your other tabs, or anything you type, except search text when you granted **Search**.
+
+The app never asks for a password inside HomePort: its sign-in and password pages open in their own window, at the
+app's own address. A password box inside a HomePort tab is a warning sign.

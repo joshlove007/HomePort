@@ -1,0 +1,86 @@
+namespace HomePort.Web.Dock;
+
+/// <summary>
+/// What changed between a docked tab's manifest snapshot and a newer one ("Check for updates", protocol §11.4). New
+/// capabilities need pairing again; new grantable permissions or sandbox tokens need the admin's approval again; the rest
+/// can be taken as it is. Tokens HomePort ignores never count.
+/// </summary>
+internal sealed class DockUpdate(DockManifest old, DockManifest fresh)
+{
+    public IReadOnlyList<string> NewCapabilities { get; } =
+        [.. DockGrants.Known(fresh.Capabilities, DockGrants.Capabilities).Except(old.Capabilities)];
+
+    public IReadOnlyList<string> NewPermissions { get; } =
+        [.. DockGrants.Known(fresh.Permissions, DockGrants.Permissions).Except(old.Permissions)];
+
+    public IReadOnlyList<string> NewSandbox { get; } =
+        [.. DockGrants.Known(fresh.Sandbox, DockGrants.Sandbox).Except(old.Sandbox)];
+
+    public bool NeedsApproval => NewCapabilities.Count > 0 || NewPermissions.Count > 0 || NewSandbox.Count > 0;
+
+    /// <summary>Every difference, one plain sentence each; empty when the manifest is the same.</summary>
+    public IReadOnlyList<string> Changes
+    {
+        get
+        {
+            var changes = new List<string>();
+            Compare(changes, "Name", old.Name, fresh.Name);
+            Compare(changes, "Version", old.Version, fresh.Version);
+            Compare(changes, "Description", old.Description, fresh.Description);
+            Compare(changes, "Address it opens", old.EmbedPath, fresh.EmbedPath);
+            Compare(changes, "Pairing page", old.PairingPath, fresh.PairingPath);
+            Lists(changes, "Capabilities", old.Capabilities, fresh.Capabilities);
+            Lists(changes, "Browser features", old.Permissions, fresh.Permissions);
+            Lists(changes, "Sandbox", old.Sandbox, fresh.Sandbox);
+            Lists(changes, "Sections", old.Sections.Select(Describe), fresh.Sections.Select(Describe));
+            if (old.Sections.Select(Describe).Order().SequenceEqual(fresh.Sections.Select(Describe).Order()) &&
+                !old.Sections.Select(Describe).SequenceEqual(fresh.Sections.Select(Describe)))
+            {
+                changes.Add("Sections reordered.");
+            }
+            Compare(changes, "Search limits", Describe(old.Search), Describe(fresh.Search));
+            if (old.SameSiteRequired != fresh.SameSiteRequired)
+            {
+                changes.Add(fresh.SameSiteRequired ? "It now needs to be on the same site as HomePort." : "It no longer needs to be on the same site as HomePort.");
+            }
+
+            if (changes.Count == 0 && old.Json != fresh.Json)
+            {
+                changes.Add("Small changes that don't affect HomePort (icons, links or details).");
+            }
+
+            return changes;
+        }
+    }
+
+    private static void Compare(List<string> changes, string what, string? before, string? after)
+    {
+        if (before != after)
+        {
+            changes.Add($"{what}: {before ?? "none"} → {after ?? "none"}");
+        }
+    }
+
+    private static void Lists(List<string> changes, string what, IEnumerable<string> before, IEnumerable<string> after)
+    {
+        var was = before.ToList();
+        var now = after.ToList();
+        var added = now.Except(was).ToList();
+        var removed = was.Except(now).ToList();
+        if (added.Count > 0)
+        {
+            changes.Add($"{what} added: {string.Join(", ", added)}");
+        }
+
+        if (removed.Count > 0)
+        {
+            changes.Add($"{what} removed: {string.Join(", ", removed)}");
+        }
+    }
+
+    private static string Describe(DockSection section) =>
+        $"{section.Label} ({section.Id}) at {section.Path}{(section.Requires is { } requires ? $", for {requires}" : null)}";
+
+    private static string Describe(DockSearch search) =>
+        $"{DockRules.Number(search.MaxResults)} results, {DockRules.Number(search.TimeoutMs)} ms, from {DockRules.Number(search.MinQueryLength)} characters";
+}

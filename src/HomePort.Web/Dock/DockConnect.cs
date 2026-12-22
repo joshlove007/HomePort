@@ -1,0 +1,436 @@
+using System.Globalization;
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using HomePort.Web.Components.Admin;
+using HomePort.Web.Hosting;
+using HomePort.Web.Icons;
+using HomePort.Web.Tabs;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Dock;
+
+/// <summary>
+/// The admin side of docking an app (protocol §10, §11.4): finding its manifest, pairing, the framing check that proves
+/// it, and saving the docked tab. Admins only; every fetch is rate-limited with the frame checks and audited (host and
+/// port only).
+/// </summary>
+internal static class DockConnect
+{
+    public static readonly AdminError AdminsOnly = new(StatusCodes.Status403Forbidden, "Only Admins can dock apps.");
+
+    /// <summary>
+    /// The address HomePort pairs as (its origin is <c>host_origin</c>): <c>HomePort__PublicUrl</c> when set, else the
+    /// address the admin is using.
+    /// </summary>
+    public static Uri HostFor(HomePortOptions options, Uri current) =>
+        Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var configured) ? new Uri(DockRules.Origin(configured) + "/") : new Uri(DockRules.Origin(current) + "/");
+
+    /// <summary>Fetches and checks the manifest for the app at <paramref name="address"/>.</summary>
+    public static async Task<DockFetchResult<DockManifest>> FindAsync(IServiceProvider services, CurrentUser caller, string? address, Uri host, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
+        {
+            return new(null, AdminsOnly.Message);
+        }
+
+        if (!FrameCheck.IsCheckableUrl(address, out var url) || address!.Contains('{', StringComparison.Ordinal))
+        {
+            return new(null, "Enter the app's own address, such as https://ship.example.com, without variables.");
+        }
+
+        if (await DockSites.RefusalAsync(db, url, host, cancellationToken) is { } refusal)
+        {
+            return new(null, refusal);
+        }
+
+        if (!services.GetRequiredService<FrameCheckGate>().TryStart(admin.Id!.Value))
+        {
+            return new(null, FrameCheckGate.LimitMessage);
+        }
+
+        var result = await services.GetRequiredService<DockFetch>().ManifestAsync(url, host, cancellationToken);
+        if (result.Value is { } manifest && !manifest.SupportedVersions.Intersect(DockGrants.Versions).Any())
+        {
+            result = new(null, $"This app speaks Dock version {string.Join(", ", manifest.SupportedVersions)}, and HomePort speaks version 1.");
+        }
+
+        Audit(services, admin, "tab.dock.manifest", $"Dock manifest from {Target(url)}: {(result.Value is null ? "refused" : "ok")}");
+        await db.SaveChangesAsync(cancellationToken);
+        return result;
+    }
+
+    /// <summary>The manifest's PNG icon, stored through HomePort's own image checks, as a tab icon reference; null if there's none.</summary>
+    public static async Task<string?> CopyIconAsync(IServiceProvider services, DockManifest manifest, Uri host, CancellationToken cancellationToken)
+    {
+        var bytes = await services.GetRequiredService<DockFetch>().IconAsync(manifest, host, cancellationToken);
+        if (bytes is null || IconFiles.Sniff(bytes) != ".png" || !Users.Avatars.ImageCheck.IsWellFormed(bytes, ".png"))
+        {
+            return null;
+        }
+
+        using var stream = new MemoryStream(bytes);
+        return await IconFiles.SaveAsync(services.GetRequiredService<HomePortOptions>(), stream, cancellationToken);
+    }
+
+    /// <summary>
+    /// Starts pairing (protocol §10.2): checks the tab as it would be saved, stores the pairing with a fresh
+    /// <c>state</c>, and returns the app's approval page to open at the top level.
+    /// </summary>
+    public static async Task<(string? Url, string? Error)> StartAsync(IServiceProvider services, CurrentUser caller, Uri host, DockManifest manifest, DockRequest request,
+        Tab draft, CancellationToken cancellationToken)
+    {
+        if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
+        {
+            return (null, AdminsOnly.Message);
+        }
+
+        if (manifest.PairingPath is null)
+        {
+            return (null, $"{manifest.Name} has no pairing page. Ask its admin to add HomePort by hand, then use \"Already allowed\".");
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        var copy = CopyOf(draft);
+        copy.Name = copy.Name.Trim();
+        copy.Url = manifest.EmbedUrl;
+        if (await TabRules.ValidateAsync(db, copy, cancellationToken) is { } invalid)
+        {
+            return (null, invalid.Message);
+        }
+
+        if (await DockSites.RefusalAsync(db, new Uri(manifest.Origin), host, cancellationToken) is { } refusal)
+        {
+            return (null, refusal);
+        }
+
+        if ((await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).IdnHost, cancellationToken)).Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
+        {
+            return (null, "Tick the box accepting that the app receives HomePort's sign-in first.");
+        }
+
+        var state = services.GetRequiredService<DockPairing>().Start(admin, host, manifest, request, copy);
+        Audit(services, admin, "tab.dock.start", $"Started pairing tab {copy.Name} with {manifest.Origin}: {DockRules.Join(request.Capabilities)}");
+        await db.SaveChangesAsync(cancellationToken);
+        return (DockPairing.PairingUrl(host, manifest, request, state), null);
+    }
+
+    /// <summary>
+    /// The end of a pairing (protocol §10.4): grants only what was asked for and came back, and saves the docked tab only
+    /// once the framing check passes. <paramref name="returned"/> is the app's space-separated <c>capabilities</c>.
+    /// </summary>
+    public static async Task<DockOutcome> FinishAsync(IServiceProvider services, CurrentUser caller, string? state, string? result, string? returned, CancellationToken cancellationToken)
+    {
+        if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
+        {
+            return DockOutcome.Failed(AdminsOnly.Message);
+        }
+
+        if (services.GetRequiredService<DockPairing>().Take(state, admin) is not { } pending)
+        {
+            return DockOutcome.Failed("This pairing has expired or was already used. Start again from the tab.");
+        }
+
+        if (result != "allowed")
+        {
+            return DockOutcome.Failed(result == "denied"
+                ? $"{pending.Manifest.Name}'s admin didn't approve it. Nothing was changed."
+                : $"{pending.Manifest.Name} couldn't finish pairing. Nothing was changed.");
+        }
+
+        var approved = DockRules.Tokens(returned);
+        var grants = pending.Request.Capabilities.Where(approved.Contains).ToList();
+        var request = pending.Request with { Capabilities = grants };
+        var outcome = await SaveAsync(services, admin, pending.Host, pending.Manifest, request, pending.Draft, manual: false, cancellationToken);
+        if (!outcome.Succeeded)
+        {
+            return outcome;
+        }
+
+        var declined = pending.Request.Capabilities.Except(grants).ToList();
+        return outcome with
+        {
+            Message = $"{pending.Manifest.Name} is docked. It can: {Labels(grants) ?? "show its pages here"}." +
+                      (declined.Count > 0 ? $" Its admin said no to: {Labels(declined)}." : null) + " " + outcome.Message,
+        };
+    }
+
+    private static string? Labels(List<string> tokens) =>
+        tokens.Count == 0 ? null : string.Join(", ", DockGrants.Capabilities.Where(c => tokens.Contains(c.Token)).Select(c => c.Label.ToLowerInvariant()));
+
+    /// <summary>
+    /// Manual pairing (protocol §10.8): the app's admin already added HomePort by hand, so only the framing check runs.
+    /// </summary>
+    public static async Task<DockOutcome> ConnectManuallyAsync(IServiceProvider services, CurrentUser caller, Uri host, DockManifest manifest, DockRequest request,
+        Tab draft, CancellationToken cancellationToken) =>
+        await AdminAsync(services, caller, cancellationToken) is not { } admin
+            ? DockOutcome.Failed(AdminsOnly.Message)
+            : await SaveAsync(services, admin, host, manifest, request, draft, manual: true, cancellationToken);
+
+    /// <summary>"Check again": the framing check for a docked tab; a refusal is remembered on the tab's pane.</summary>
+    public static async Task<DockOutcome> CheckAgainAsync(IServiceProvider services, CurrentUser caller, int tabId, Uri host, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var settings = services.GetRequiredService<SettingsStore>();
+        if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
+        {
+            return DockOutcome.Failed(AdminsOnly.Message);
+        }
+
+        if (await DockApps.FindAsync(settings, tabId, cancellationToken) is not { } dock ||
+            await db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tabId, cancellationToken) is not { } tab ||
+            DockManifest.FromSnapshot(dock.Manifest, dock.Origin) is not { } manifest)
+        {
+            return DockOutcome.Failed("This tab isn't docked any more.");
+        }
+
+        var check = await FramingAsync(services, admin, host, manifest, cancellationToken);
+        if (check.Value is null && !check.Refused)
+        {
+            // No usable answer (a timeout, an address HomePort can't reach): that says nothing about what browsers see.
+            return DockOutcome.Failed(check.Error!);
+        }
+
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        await DockApps.UpdateAsync(db, settings, apps =>
+        {
+            if (apps.Apps.GetValueOrDefault(tabId) is { } current)
+            {
+                current.LastCheck = now;
+                current.LastCheckAllowed = check.Value is not null;
+            }
+
+            return Task.FromResult(true);
+        }, cancellationToken);
+        // Against the page that was checked: if the tab's address changed meanwhile, the hint doesn't apply to it.
+        await TabFrameHints.RecordAsync(db, settings, tabId, manifest.EmbedUrl, host, check.Value is null ? FrameVerdict.Blocked : FrameVerdict.Allowed, cancellationToken);
+        return check.Value is null ? DockOutcome.Failed(check.Error!) : DockOutcome.Done(tabId, Allowed(manifest.Name, check.Value));
+    }
+
+    /// <summary>Undocks a tab: it stays, as an ordinary tab showing the same address.</summary>
+    public static async Task<AdminError?> UndockAsync(IServiceProvider services, CurrentUser caller, int tabId, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
+        {
+            return AdminsOnly;
+        }
+
+        await DockApps.UpdateAsync(db, services.GetRequiredService<SettingsStore>(), apps =>
+        {
+            if (!apps.Apps.Remove(tabId, out var dock))
+            {
+                return Task.FromResult(false);
+            }
+
+            Audit(services, admin, "tab.dock.remove", $"Undocked tab {DockRules.Number(tabId)} from {dock.Origin}");
+            return Task.FromResult(true);
+        }, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    /// <summary>
+    /// Takes a newer manifest for a docked tab that needs no new approval (see <see cref="DockUpdate"/>): its grants
+    /// narrow to what the app still offers, and the tab follows a new embed path once that page passes the framing check.
+    /// </summary>
+    public static async Task<AdminError?> UseManifestAsync(IServiceProvider services, CurrentUser caller, int tabId, DockManifest fresh, Uri host,
+        CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var settings = services.GetRequiredService<SettingsStore>();
+        if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
+        {
+            return AdminsOnly;
+        }
+
+        // The pairing's proof covered the page the tab opened; a new one needs its own.
+        var current = await DockApps.FindAsync(settings, tabId, cancellationToken);
+        var moved = current is not null && DockManifest.FromSnapshot(current.Manifest, current.Origin)?.EmbedPath != fresh.EmbedPath;
+        if (moved && (await FramingAsync(services, admin, host, fresh, cancellationToken)) is { Value: null } refused)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, refused.Error!);
+        }
+
+        AdminError? error = null;
+        await AdminWrite.RunAsync(db, async () =>
+        {
+            await DockApps.UpdateAsync(db, settings, async apps =>
+            {
+                if (apps.Apps.GetValueOrDefault(tabId) is not { } dock || await db.Tabs.FindAsync([tabId], cancellationToken) is not { } tab ||
+                    DockManifest.FromSnapshot(dock.Manifest, dock.Origin) is not { } old || fresh.Origin != dock.Origin)
+                {
+                    error = new AdminError(StatusCodes.Status404NotFound, "This tab isn't docked any more.");
+                    return false;
+                }
+
+                if (new DockUpdate(old, fresh).NeedsApproval)
+                {
+                    error = new AdminError(StatusCodes.Status409Conflict, "The new manifest asks for more, so it needs pairing again.");
+                    return false;
+                }
+
+                dock.Manifest = fresh.Json;
+                dock.ManifestBase = fresh.Base ?? dock.ManifestBase;
+                dock.ManifestFetched = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+                dock.Grants = DockRules.Join(DockRules.Tokens(dock.Grants).Where(fresh.Capabilities.Contains));
+                dock.Permissions = DockRules.Join(DockRules.Tokens(dock.Permissions).Where(fresh.Permissions.Contains));
+                dock.Sandbox = DockRules.Join(DockRules.Tokens(dock.Sandbox).Where(fresh.Sandbox.Contains));
+                tab.Url = fresh.EmbedUrl;
+                if (moved)
+                {
+                    dock.LastCheck = dock.ManifestFetched;
+                    dock.LastCheckAllowed = true;
+                }
+
+                Audit(services, admin, "tab.dock.update", $"Updated the Dock manifest of tab {DockRules.Number(tabId)} from {dock.Origin}");
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            }, cancellationToken);
+            if (error is null && moved)
+            {
+                await TabFrameHints.RecordAsync(db, settings, tabId, fresh.EmbedUrl, host, FrameVerdict.Allowed, cancellationToken);
+            }
+
+            return error;
+        }, cancellationToken);
+        return error;
+    }
+
+    /// <summary>The checks of <see cref="FinishAsync"/> and manual pairing: framing first, then the tab and its Dock entry in one transaction.</summary>
+    private static async Task<DockOutcome> SaveAsync(IServiceProvider services, CurrentUser admin, Uri host, DockManifest manifest, DockRequest request, Tab draft,
+        bool manual, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var settings = services.GetRequiredService<SettingsStore>();
+        if (await DockSites.RefusalAsync(db, new Uri(manifest.Origin), host, cancellationToken) is { } refusal)
+        {
+            return DockOutcome.Failed(refusal);
+        }
+
+        var cookies = await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).IdnHost, cancellationToken);
+        if (cookies.Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
+        {
+            return DockOutcome.Failed($"HomePort's sign-in reaches {manifest.Name}'s address. Accept that on the tab first, or narrow HomePort__CookieDomain.");
+        }
+
+        var check = await FramingAsync(services, admin, host, manifest, cancellationToken);
+        if (check.Value is not { } framing)
+        {
+            return DockOutcome.Failed(check.Error!);
+        }
+
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        var tabId = 0;
+        var error = await AdminWrite.RunAsync(db, async () =>
+        {
+            draft.Name = draft.Name.Trim();
+            draft.Type = TabType.Iframe;
+            draft.SameWindow = false;
+            draft.Url = manifest.EmbedUrl;
+            draft.LocalUrl = null;
+            if (await TabRules.ValidateAsync(db, draft, cancellationToken) is { } invalid)
+            {
+                return invalid;
+            }
+
+            Tab tab;
+            if (draft.Id == 0)
+            {
+                TabRules.NormalizeFrameSecurity(draft);
+                await TabRules.ClearOtherDefaultsAsync(db, draft, cancellationToken);
+                db.Tabs.Add(draft);
+                tab = draft;
+            }
+            else
+            {
+                if (await db.Tabs.FindAsync([draft.Id], cancellationToken) is not { } existing)
+                {
+                    return new AdminError(StatusCodes.Status404NotFound, "That tab doesn't exist any more.");
+                }
+
+                await TabRules.ClearOtherDefaultsAsync(db, draft, cancellationToken);
+                TabRules.ApplyEdit(db, existing, draft);
+                tab = existing;
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+            var dock = new DockApp
+            {
+                Origin = manifest.Origin,
+                ManifestBase = manifest.Base,
+                Manifest = manifest.Json,
+                ManifestFetched = now,
+                Grants = DockRules.Join(DockGrants.Known(request.Capabilities, DockGrants.Capabilities).Where(manifest.Capabilities.Contains)),
+                Permissions = DockRules.Join(DockGrants.Known(request.Permissions, DockGrants.Permissions).Where(manifest.Permissions.Contains)),
+                Sandbox = DockRules.Join(DockGrants.Known(request.Sandbox, DockGrants.Sandbox).Where(manifest.Sandbox.Contains)),
+                Paired = now,
+                PairedBy = admin.Username,
+                Manual = manual,
+                WeakerIsolationAccepted = request.WeakerIsolationAccepted && cookies.Any(c => c.SignIn),
+                LastCheck = now,
+                LastCheckAllowed = true,
+            };
+            await DockApps.UpdateAsync(db, settings, apps =>
+            {
+                apps.Apps[tab.Id] = dock;
+                return Task.FromResult(true);
+            }, cancellationToken);
+            Audit(services, admin, "tab.dock.pair", $"Docked tab {DockRules.Number(tab.Id)} ({tab.Name}) with {manifest.Origin}{(manual ? " by hand" : null)}: " +
+                $"{(dock.Grants.Length == 0 ? "no capabilities" : dock.Grants)}{(dock.WeakerIsolationAccepted ? "; weaker isolation accepted" : null)}");
+            await db.SaveChangesAsync(cancellationToken);
+            await TabFrameHints.RecordAsync(db, settings, tab.Id, tab.Url, host, FrameVerdict.Allowed, cancellationToken);
+            tabId = tab.Id;
+            return null;
+        }, cancellationToken);
+
+        return error is null ? DockOutcome.Done(tabId, Allowed(manifest.Name, framing)) : DockOutcome.Failed(error.Message);
+    }
+    private static async Task<DockFetchResult<DockFraming>> FramingAsync(IServiceProvider services, CurrentUser admin, Uri host, DockManifest manifest, CancellationToken cancellationToken)
+    {
+        if (!services.GetRequiredService<FrameCheckGate>().TryStart(admin.Id!.Value))
+        {
+            return new(null, FrameCheckGate.LimitMessage);
+        }
+
+        var embed = new Uri(manifest.EmbedUrl);
+        var sameSite = DockSites.SameSite(embed.IdnHost, host.IdnHost);
+        var check = await services.GetRequiredService<DockFetch>().FramingAsync(embed, host, sameSite, cancellationToken);
+        Audit(services, admin, "tab.dock.check", $"Dock framing check of {Target(embed)}: {(check.Value is null ? "refused" : "allowed")}");
+        await services.GetRequiredService<HomePortDb>().SaveChangesAsync(cancellationToken);
+        return check;
+    }
+
+    private static string Allowed(string name, DockFraming framing) => framing.AnySite
+        ? $"{name} allows HomePort to show it, but it lets any site do that too. Tighten its frame-ancestors if you can."
+        : $"{name} allows HomePort to show it.";
+
+    /// <summary>A detached copy of the tab being edited, kept with a pairing until it comes back.</summary>
+    public static Tab CopyOf(Tab tab) => System.Text.Json.JsonSerializer.Deserialize<Tab>(System.Text.Json.JsonSerializer.Serialize(tab))!;
+
+    /// <summary>The caller as they are now, if they're still an Admin on a live session.</summary>
+    internal static async Task<CurrentUser?> AdminAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken)
+    {
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        return await AdminPage.ResolveCallerAsync(services.GetRequiredService<HomePortDb>(), caller, now, cancellationToken) is { GroupId: GroupLevels.Admin } admin
+            ? admin
+            : null;
+    }
+
+    private static void Audit(IServiceProvider services, CurrentUser admin, string action, string detail) =>
+        AdminAudit.Add(services.GetRequiredService<HomePortDb>(), admin, services.GetRequiredService<TimeProvider>(), action, detail);
+
+    // Host and port only: a path or query can carry a token.
+    private static string Target(Uri url) => $"{url.IdnHost}:{url.Port.ToString(CultureInfo.InvariantCulture)}";
+}
+
+/// <summary>How a pairing step ended: the tab it docked and a sentence, or what went wrong.</summary>
+internal sealed record DockOutcome(int? TabId, string Message)
+{
+    public bool Succeeded => TabId is not null;
+
+    public static DockOutcome Done(int tabId, string message) => new(tabId, message);
+
+    public static DockOutcome Failed(string message) => new(null, message);
+}
