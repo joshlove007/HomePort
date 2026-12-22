@@ -10,6 +10,7 @@ internal enum SecurityEvent
     ImportRun,
     BackupRestore,
     AgentPlan,
+    AppPublic,
     Test,
 }
 
@@ -47,6 +48,7 @@ internal sealed record SecurityAlert(
         SecurityEvent.ImportRun => "import",
         SecurityEvent.BackupRestore => "restore",
         SecurityEvent.AgentPlan => "agent-plan",
+        SecurityEvent.AppPublic => "app-public",
         _ => "test",
     };
 
@@ -59,6 +61,7 @@ internal sealed record SecurityAlert(
         SecurityEvent.ImportRun => "Import",
         SecurityEvent.BackupRestore => "Restore",
         SecurityEvent.AgentPlan => "Agent plan",
+        SecurityEvent.AppPublic => "App made public",
         _ => "Test",
     };
 }

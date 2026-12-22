@@ -379,8 +379,11 @@ else
     /// <summary>
     /// Saves the tab and, in the same transaction, its app address (<see cref="AppAddresses.SyncAsync"/>): made, changed
     /// or removed with it. Then the gate loads it, and a path-mode app is tested through its new address, so the dialog
-    /// can say at once whether it works.
+    /// can say at once whether it works. Making the app public asks first.
     /// </summary>
+    // The Admin chose not to make the app public: nothing is saved and the dialog stays open.
+    private static readonly AdminError NotConfirmed = new(StatusCodes.Status409Conflict, "Not saved.");
+
     private async Task<AdminError?> SaveAsync(Tab tab, bool isNew, AppAddressState address)
     {
         address.Outcome = null;
@@ -395,6 +398,14 @@ else
             {
                 Snackbar.Add(unreachable.Message, Severity.Error);
                 return unreachable;
+            }
+
+            if (AppAddresses.MakesPublic(plan, address.Request) &&
+                !await ConfirmAsync($"Make {tab.Name} public?",
+                    $"Anyone on the internet who finds {plan.Address} can reach {tab.Name} and try its sign-in, not only the people who see the tab: " +
+                    "HomePort won't ask them to sign in first. Only do this for an app with a strong sign-in of its own.", "Make it public"))
+            {
+                return NotConfirmed;
             }
         }
 

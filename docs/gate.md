@@ -90,7 +90,10 @@ the panel closes it, asking first if something changed; focus goes back to the b
   browser that is signed in to HomePort in to Jellyfin's web page (someone who isn't just sees Jellyfin's own sign-in;
   HomePort never asks them to sign in). [Path rules](#path-rules) can put paths behind sign-in
   (`/admin`), and on those paths the signed-in, allowed user is named to the app as in `gate` mode. The editor shows a
-  warning under the mode, and the apps table marks it **no sign-in**, so it isn't picked by accident.
+  warning under the mode, and the apps table marks it **no sign-in**, so it isn't picked by accident. Saving an app
+  in this mode (new, or switched to it) asks you to confirm that anyone can reach it, and raises the "An app was made
+  public" [security alert](development.md#security-alerts), audited as `gate.app.public`. The admin API, an import and
+  an approved plan raise the alert too, without asking (an API has no dialog).
 
 ### Path rules
 
@@ -549,7 +552,8 @@ own, the **Address and HomePort bar** section has the rest:
 - **Who can reach it** (an address of its own only): **People who see the tab, signed in to HomePort**
   (recommended), or **Let the app sign people in itself** (mode *No sign-in, HomePort only routes*): no HomePort sign-in, so
   anyone on the internet reaches the app's own sign-in page. The editor marks that choice with an amber **Public**
-  chip. Only for apps with a strong sign-in of their own (two-factor, no default admin account). An app whose mode was
+  chip, and **Save** asks you to confirm it and raises the "An app was made public" security alert. Only for apps with a
+  strong sign-in of their own (two-factor, no default admin account). An app whose mode was
   set to something else on **Admin > Gate** (LAN, path rules) keeps it, and the editor leaves the choice out.
 - **HomePort bar on its pages**: Pill (recommended), Top bar (with **Make room for it**) or Off, each with a small
   picture of where it goes.

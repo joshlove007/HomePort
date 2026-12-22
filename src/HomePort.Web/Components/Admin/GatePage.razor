@@ -436,10 +436,21 @@
             GateAdmin.SaveSettingsAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, true, lan), "The gate is on"));
     }
 
-    private Task SaveAppAsync()
+    private async Task SaveAppAsync()
     {
         var form = _form!;
-        return RunAsync(async () =>
+        // Asks before an app becomes public: switched to No sign-in, or added with it.
+        var wasOpen = _apps?.FirstOrDefault(a => a.Id == form.Id)?.Mode == GateMode.Open;
+        if (form.Mode == GateMode.Open && !wasOpen &&
+            !await ConfirmAsync($"Make {form.Host} public?",
+                $"Anyone on the internet who finds {form.Host} can open the app without signing in to HomePort: the app's own sign-in page " +
+                "is the only door, and HomePort's groups and allow lists no longer decide who gets in. Path rules can still put some paths " +
+                "behind HomePort's sign-in.", "Make it public"))
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
         {
             var error = await ChangeInScopeAsync((services, caller) =>
                 GateAdmin.SaveAppAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, form), $"Saved {form.Host}");

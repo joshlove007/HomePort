@@ -290,6 +290,11 @@ internal static class GateImport
 
             await db.SaveChangesAsync();
             Audit(changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
+            if (GateAdmin.MadePublic(app, changed) is { } madePublic)
+            {
+                Audit(GateAdmin.PublicAction, madePublic);
+            }
+
             changes.Add(changed is null
                 ? new GateImportChange(host, "Add", Summary(app, gateNames, gateLan), ChangesAccess: true)
                 : new GateImportChange(host, "Update", Changes(changed, app, gateNames, gateLan), ChangesAccess: TouchesAccess(changed, app)));

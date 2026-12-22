@@ -37,6 +37,9 @@ internal sealed class SecurityAlertSettings
     /// <summary>An API token (an AI agent, a service like Rigging) made a plan that waits for an Admin.</summary>
     public bool AgentPlan { get; set; } = true;
 
+    /// <summary>An app was switched to (or made in) No sign-in mode, "Let the app sign people in itself".</summary>
+    public bool AppPublic { get; set; } = true;
+
     public EmailChannel Email { get; set; } = new();
 
     public WebhookChannel Webhook { get; set; } = new();
@@ -54,6 +57,7 @@ internal sealed class SecurityAlertSettings
         SecurityEvent.ImportRun => ImportRun,
         SecurityEvent.BackupRestore => BackupRestore,
         SecurityEvent.AgentPlan => AgentPlan,
+        SecurityEvent.AppPublic => AppPublic,
         _ => true,
     };
 

@@ -1255,7 +1255,9 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   nothing to go on learns the first one quietly; a sign-in whose session can't be read, from before entries named it
   or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), the built-in gate switched
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
-  import (`import.organizr`); a backup restore staged (`database.restore.staged`) and applied (`database.restore`, written at the start that applied it, right after the watcher took its fresh baseline from the restored database). A feature whose change should alert writes an audit entry with one of these keys.
+  import (`import.organizr`); an app made public (`gate.app.public`, written next to a gated app's create or update entry
+  whenever that save leaves it in No sign-in mode and it wasn't before, by the gate page, the tab editor, the admin API,
+  an import or a plan: `GateAdmin.MadePublic`; one alert per entry, naming the app's host); a backup restore staged (`database.restore.staged`) and applied (`database.restore`, written at the start that applied it, right after the watcher took its fresh baseline from the restored database). A feature whose change should alert writes an audit entry with one of these keys.
 - **Throttle**: one alert per event and account (or address, IPv6 by /64) per 10 minutes; what's held back follows as
   one summary with a count. Failed sign-ins and lockouts are capped across keys too: a look with 4 or more failing
   accounts or addresses raises one "N accounts or addresses" alert, and at most 5 such alerts go out per window; the
@@ -1264,7 +1266,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   first, so decoys can't hide an attack on an admin; a look where every one is about an admin raises no merged alert. A summary only goes out while its event is still switched on.
   In memory.
 - **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin,
-  protection off, a backup restore, an admin's failed sign-ins or lockout) may take, read before everything else; what doesn't fit is
+  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, read before everything else; what doesn't fit is
   counted into one "held back" summary sent as soon as there's room (also when deliveries finish), never silently
   dropped. The bound counts every alert not finished: queued, being sent or waiting to retry. A few at a time, each delivery
   with one snapshot of the settings and secrets (`SecurityAlertConfig`) that every retry reuses, so a retry never

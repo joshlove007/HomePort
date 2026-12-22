@@ -142,6 +142,7 @@ internal static partial class AuditText
         ["gate.app.create"] = "Added gated app",
         ["gate.app.update"] = "Changed gated app",
         ["gate.app.delete"] = "Deleted gated app",
+        ["gate.app.public"] = "Made gated app public",
         ["gate.import"] = "Imported gate rules",
         ["config.update"] = "Changed settings",
         ["config.apikey"] = "Generated a new API key",
@@ -385,11 +386,15 @@ internal static partial class AuditText
     // a new account's "; in group 4" (AdminAudit.InGroup) at the very end, or an invite redemption's whole metadata
     // (InviteRules: " created with invite 3 (1 of 5 used); in group 4; ip=…"), also at the very end, so the same words
     // inside a name never end it. An address never holds an apostrophe, so "ip=…" can't swallow the one closing a name.
-    [GeneratedRegex(@"\b([A-Z][a-z]+(?: [a-z]+)?) [0-9]+ ('.*?'(?=:|; in group [0-9]+$| created with invite [0-9]+ \([0-9]+ of [0-9]+ used\)(?:; in group [0-9]+)?; ip=[^\s']*$|$))")]
+    // A gated app made for a tab names it next ("Gated app 3 'tv.example.com' (for tab \"TV\")"); its host never holds
+    // an apostrophe or a space, so only such a name, and only a gated app's, may end there.
+    [GeneratedRegex(@"\b([A-Z][a-z]+(?: [a-z]+)?) [0-9]+ ((?<=^Gated app [0-9]+ )'[^'\s]*'(?= \(for tab "")|'.*?'(?=:|; in group [0-9]+$| created with invite [0-9]+ \([0-9]+ of [0-9]+ used\)(?:; in group [0-9]+)?; ip=[^\s']*$|$))")]
     private static partial Regex IdBeforeName();
 
-    // Split keeps the captured names, so they're the odd parts.
-    [GeneratedRegex(@"('.*?'(?=:|; in group [0-9]+$| created with invite [0-9]+ \([0-9]+ of [0-9]+ used\)(?:; in group [0-9]+)?; ip=[^\s']*$|$))")]
+    // Split keeps the captured names, so they're the odd parts; it runs after IdBeforeName took the ids out. A tab's name
+    // after a gated app (AppAddresses) is one too: it runs to the last quote and parenthesis, which the text after it
+    // ("): trusted with …") never holds.
+    [GeneratedRegex(@"((?<=^Gated app )'[^'\s]*'(?= \(for tab "")|(?<=^Gated app '[^'\s]*'[^""]*) \(for tab "".*""\)(?=:|$)|'.*?'(?=:|; in group [0-9]+$| created with invite [0-9]+ \([0-9]+ of [0-9]+ used\)(?:; in group [0-9]+)?; ip=[^\s']*$|$))")]
     private static partial Regex Quoted();
 
     [GeneratedRegex(@"\benabled (True|False)\b")]

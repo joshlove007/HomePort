@@ -129,7 +129,8 @@ public sealed class GateApiTests(GateApiFixture fixture) : IClassFixture<GateApi
         Assert.Equal((GateMode.Open, true, 3600, GateFraming.AllowHomePort, ItemOwner.HomePort), (app.Mode, app.HostOnlyCookie, app.ActivityTimeoutSeconds, app.Framing, app.Owner));
         Assert.NotNull(Factory.Services.GetRequiredService<GateConfig>().Find(app.Id));
         var audit = await Factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Via == $"api:{highId}").Select(a => a.Action).ToListAsync(Cancel));
-        Assert.Equal(["gate.app.create", "gate.import"], audit);
+        // A new app with no sign-in is also written as made public, which the security alerts read.
+        Assert.Equal(["gate.app.create", GateAdmin.PublicAction, "gate.import"], audit);
 
         using var huge = await SendAsync(HttpMethod.Post, "/import", high, new string(' ', (int)GateApiEndpoints.MaxImportBytes + 1), idempotencyKey: "huge-" + host);
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, huge.StatusCode);
@@ -181,7 +182,7 @@ public sealed class GateApiTests(GateApiFixture fixture) : IClassFixture<GateApi
     public async Task A_patch_goes_through_the_editors_checks_and_who_gets_in_needs_admin_high()
     {
         var (write, writeId) = await AgentAsync(AgentScopes.GateWrite, AgentScopes.GateRead);
-        var (high, _) = await RawTokenAsync(AgentScopes.GateWrite, AgentScopes.GateRead, AgentScopes.AdminHigh);
+        var (high, highId) = await RawTokenAsync(AgentScopes.GateWrite, AgentScopes.GateRead, AgentScopes.AdminHigh);
         var id = fixture.Apps["sonarr.example.com"];
         var path = $"/apps/{id}";
 
@@ -229,6 +230,9 @@ public sealed class GateApiTests(GateApiFixture fixture) : IClassFixture<GateApi
         var audit = Assert.Single(await Factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Via == $"api:{writeId}" && a.Action.StartsWith("gate.")).ToListAsync(Cancel)));
         Assert.Equal("gate.app.update", audit.Action);
         Assert.Contains("ConnectTimeoutSeconds ( -> 15)", audit.Detail, StringComparison.Ordinal);
+        // Opening it to everyone is written as made public once, for the security alert; the repeat changed nothing.
+        var madePublic = Assert.Single(await Factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Via == $"api:{highId}" && a.Action == GateAdmin.PublicAction).ToListAsync(Cancel)));
+        Assert.StartsWith($"Gated app {id} 'sonarr.example.com':", madePublic.Detail, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -208,9 +208,30 @@ internal static class GateAdmin
 
         await db.SaveChangesAsync();
         AdminAudit.Add(db, caller, time, changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
+        if (MadePublic(app, changed) is { } detail)
+        {
+            AdminAudit.Add(db, caller, time, PublicAction, detail);
+        }
+
         await db.SaveChangesAsync();
         return null;
     }
+
+    /// <summary>
+    /// Written next to an app's <c>gate.app.create</c> or <c>gate.app.update</c> entry when that save made it public; the
+    /// security alerts raise "An app was made public" from it (<c>AuditAlerts</c>).
+    /// </summary>
+    public const string PublicAction = "gate.app.public";
+
+    /// <summary>
+    /// The <see cref="PublicAction"/> entry's detail when a save left <paramref name="app"/> in No sign-in mode
+    /// (<see cref="GateMode.Open"/>) and it wasn't before: made that way (<paramref name="changed"/> null), or switched to it
+    /// (a <c>Mode (… -> Open)</c> change, as <see cref="StageAppAsync"/> and the tab editor list it). Null otherwise.
+    /// </summary>
+    internal static string? MadePublic(GatedApp app, IReadOnlyCollection<string>? changed) =>
+        app.Mode == GateMode.Open && (changed is null || changed.Any(field => field.StartsWith(nameof(GatedApp.Mode) + " (", StringComparison.Ordinal)))
+            ? AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix) + ": no HomePort sign-in, anyone who finds it can reach it"
+            : null;
 
     /// <summary>
     /// Checks <paramref name="form"/> and puts it on a tracked app (new or existing) without saving. Returns the app and

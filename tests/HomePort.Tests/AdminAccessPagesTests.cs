@@ -101,6 +101,12 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
         "Gated app 'tv.example.com': HomePort bar: Pill → Top bar, Use a cookie of this host only, Who can open it (for tab \"Mode, Enabled\")")]
     [InlineData("gate.app.update", "Gated app 3 'tv.example.com': Mode (Gate -> Open), ActivityTimeoutSeconds",
         "Gated app 'tv.example.com': Mode: Sign-in everywhere → No sign-in, HomePort only routes, Idle timeout")]
+    // An app made for a tab is named by its host and the tab, never its id; the tab's name stays as written.
+    [InlineData("gate.app.create", "Gated app 3 'tv.example.com' (for tab \"True group 4\")", "Gated app 'tv.example.com' (for tab \"True group 4\")")]
+    [InlineData("gate.app.trust", "Gated app 7 'portal.example.com/jelly' (for tab \"Bob's \"TV\")\"): trusted with HomePort sessions (path mode, shares HomePort's origin)",
+        "Gated app 'portal.example.com/jelly' (for tab \"Bob's \"TV\")\"): trusted with HomePort sessions (path mode, shares HomePort's origin)")]
+    [InlineData("gate.app.public", "Gated app 3 'tv.example.com': no HomePort sign-in, anyone who finds it can reach it",
+        "Gated app 'tv.example.com': no HomePort sign-in, anyone who finds it can reach it")]
     [InlineData("homepage.update", "Homepage widget 'x': enabled True, group ３", "Homepage widget 'x': turned on, group ３")]
     [InlineData("homepage.update", "Homepage widget 'x': enabled True, group 99999999999", "Homepage widget 'x': turned on, group 99999999999")]
     [InlineData("tab.update", "Tab 3 'True group 4': enabled False", "Tab 'True group 4': turned off")]

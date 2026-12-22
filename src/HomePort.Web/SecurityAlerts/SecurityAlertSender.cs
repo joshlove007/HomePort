@@ -52,12 +52,12 @@ internal sealed partial class SecurityAlertSender(
     private CancellationToken _stopping = CancellationToken.None;
 
     /// <summary>
-    /// Alerts that must never wait behind a flood: a new admin, protection being turned off, a backup restore, and failed
-    /// sign-ins or a lockout of an Admin or Co-Admin.
+    /// Alerts that must never wait behind a flood: a new admin, protection being turned off, an app made public, a backup
+    /// restore, and failed sign-ins or a lockout of an Admin or Co-Admin.
     /// </summary>
     public static bool IsUrgent(SecurityAlert alert) => IsUrgentKind(alert.Event) || alert.Privileged;
 
-    private static bool IsUrgentKind(SecurityEvent kind) => kind is SecurityEvent.NewAdmin or SecurityEvent.ProtectionOff or SecurityEvent.BackupRestore;
+    private static bool IsUrgentKind(SecurityEvent kind) => kind is SecurityEvent.NewAdmin or SecurityEvent.ProtectionOff or SecurityEvent.AppPublic or SecurityEvent.BackupRestore;
 
     /// <summary>
     /// Queues <paramref name="alert"/>. False when there's no place for it: it's then counted for the held-back summary

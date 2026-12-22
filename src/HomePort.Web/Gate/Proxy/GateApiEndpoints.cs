@@ -293,6 +293,11 @@ internal static class GateApiEndpoints
 
         await db.SaveChangesAsync(cancellationToken);
         AdminAudit.Add(call, "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
+        if (GateAdmin.MadePublic(app, changed) is { } madePublic)
+        {
+            AdminAudit.Add(call, GateAdmin.PublicAction, madePublic);
+        }
+
         await db.SaveChangesAsync(cancellationToken);
         return new("Updated: " + GateImport.Changes(changed, app, context.Names, context.GateLan), null, null);
     }
