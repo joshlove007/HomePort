@@ -134,6 +134,9 @@ internal static class PlanSnapshots
                 if (file?.LanNetworks is not null)
                 {
                     refs.Add(new(ItemRef.GateLan, 0));
+                    // Replacing the gate's LAN networks changes who gets into every app that has none of its own.
+                    var apps = await db.GatedApps.AsNoTracking().OrderBy(a => a.Id).Select(a => new { a.Id, a.LanCidrs }).ToListAsync(cancellationToken);
+                    refs.AddRange(apps.Where(a => a.LanCidrs.Count == 0).Select(a => new ItemRef(ItemRef.App, a.Id)));
                 }
 
                 break;

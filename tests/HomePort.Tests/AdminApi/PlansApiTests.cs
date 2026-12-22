@@ -496,6 +496,32 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     }
 
     [Fact]
+    public async Task Replacing_the_gates_lan_shows_and_checks_every_app_that_takes_it()
+    {
+        var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.GateWrite);
+        using var created = await PostAsync(token, Steps(new { op = "gate.import", body = new { format = "homeport-gate/1.1", lanNetworks = NewLan } }));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        try
+        {
+            var (admin, secret) = await AdminAsync(withTwoFactor: true);
+            var changes = Assert.Single(await PreviewAsync(admin, id)).Changes;
+            // The app then starts letting LAN clients in without signing in.
+            await Factory.UpdateAsync(db => db.GatedApps.Where(a => a.Id == fixture.GatedAppId).ExecuteUpdateAsync(s => s.SetProperty(a => a.Mode, GateMode.LanOnly), Cancel));
+
+            var outcome = await ApproveAsync(admin, id, Totp.Code(secret!, Totp.StepAt(DateTimeOffset.UtcNow)));
+
+            Assert.Contains(changes, c => c.Kind == "Gated app" && c.Fields.Any(f => f.Label == "LAN networks in effect" && f.After == "10.7.0.0/24"));
+            Assert.Equal("plan.stale", outcome.Error?.Code);
+        }
+        finally
+        {
+            await Factory.UpdateAsync(db => db.GatedApps.Where(a => a.Id == fixture.GatedAppId).ExecuteUpdateAsync(s => s.SetProperty(a => a.Mode, GateMode.Gate), Cancel));
+            await SetGateLanAsync([]);
+        }
+    }
+
+    [Fact]
     public void A_change_underneath_the_same_words_still_shows_as_a_change()
     {
         var key = new ItemRef(ItemRef.TabOrder, 0);
@@ -719,6 +745,8 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         Assert.Contains("The agent's own words (not checked by HomePort)", html, StringComparison.Ordinal);
         Assert.Contains("Address", html, StringComparison.Ordinal);
     }
+
+    private static readonly string[] NewLan = ["10.7.0.0/24"];
 
     private static string Steps(params object[] steps) => JsonSerializer.Serialize(new { steps });
 
