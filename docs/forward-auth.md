@@ -16,8 +16,13 @@ host names an admin allowed in allow and deny lists). To have HomePort proxy the
 
 ## Before you start
 
-- **Share the session cookie with the apps.** The browser only sends HomePort's cookie to `sonarr.example.com` when it
-  is set on the parent domain: `HomePort__CookieDomain=.example.com`. Without it every check sees a guest.
+- **Share the Organizr cookie with the apps.** HomePort's own session cookie never leaves HomePort's host
+  (`__Host-homeport_session`), so the checks read the Organizr-compatible `organizr_token_<uuid>` cookie, which the
+  browser only sends to `sonarr.example.com` when it is set on the parent domain: `HomePort__CookieDomain=.example.com`.
+  Without it every check sees a guest. With it, that cookie only counts here, never as a sign-in on HomePort's own
+  pages (*Admin > Sign-in > Organizr compatibility*), so an app that steals it can pass the gate as that person but
+  can't open HomePort. Don't turn on *Keep the Organizr cookie on this host only* there while a proxy relies on these
+  checks.
 - **Trust the proxy.** HomePort only believes `X-Forwarded-*` headers (client address, scheme, host, original URL)
   from `HomePort__TrustedProxyNetworks`, loopback by default. Add the proxy's network, for example
   `HomePort__TrustedProxyNetworks__0=172.16.0.0/12` for a proxy container on the Docker bridge.
@@ -163,7 +168,8 @@ The Organizr forward-auth endpoint as docs/spec/api/auth.md describes it, so an 
 - Routes `/api/v2/auth`, `/api/v2/auth/{group}`, `/api/v2/auth/{group}/{type}`, `/api/v2/auth/{group}/{type}/{ips}`,
   the same under `/api/v2/organizr-auth`, `/api/v2/auth-{group}`, and `?group=N` on any of them (the query wins).
   `GET /api/?v1/auth&group=N` redirects to `/api/v2/auth?group=N`. A missing group means `0`.
-- The caller is the HomePort session cookie, else `organizr_token_<uuid>`, else the install API key (`Token` header or
+- The caller is the HomePort session cookie (only on HomePort's own host, or an older version's copy on the parent
+  domain), else `organizr_token_<uuid>`, else the install API key (`Token` header or
   `apikey` query, as `Organizr API` at level 0) or an [API token](api-tokens.md) with the `forward-auth` or `admin` scope (as `API token: <name>` at level 0), else a guest. An `organizr_token_<uuid>` that isn't valid makes the
   caller a guest whose email reads `guest@guest.com` (in `data.email` and `X-Organizr-Email`), as in Organizr. No account may have that address (auth-and-sso.md §9 item 18).
 - Allowed: `200` with Organizr's JSON envelope and `X-Organizr-User`, `X-Organizr-Email`, `X-Organizr-Group` (plus
@@ -197,7 +203,9 @@ to its config:
 - It calls `/api/v2/auth/0`, `/3` and `/4` with the browser's `Cookie` header, `Host: homepage.<domain>`, `X-Real-IP`,
   `X-Forwarded-For` and `X-Forwarded-Proto: https`, and no body. HomePort answers `200` or `401` the same way.
 - Import the Organizr install so HomePort keeps its `uuid`: the gate's browsers then carry `organizr_token_<uuid>`
-  under the same name. Set `HomePort__CookieDomain=.<domain>` so both that cookie and HomePort's own reach the gate.
+  under the same name. Set `HomePort__CookieDomain=.<domain>` so that cookie reaches the gate. HomePort's own session
+  cookie stays on HomePort's host; the first visit after updating from a version that shared it moves it there and
+  deletes the parent-domain copy, without signing anyone out.
 - Add the gate's network to `HomePort__TrustedProxyNetworks` so the client address comes from its `X-Forwarded-For`
   (it only matters for allow/deny lists and the optional "same address" session rule; the gate uses neither).
 - On `401` the gate sends people to the portal's root, as before. The LAN bypass (`satisfy any`) stays in nginx.

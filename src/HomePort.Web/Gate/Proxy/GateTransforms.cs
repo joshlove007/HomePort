@@ -312,7 +312,7 @@ internal sealed partial class GateTransforms : ITransformProvider
     internal static string? CredentialKind(string name, string? antiforgeryCookie, bool includeCompat)
     {
         var baseName = ChunkBase(name);
-        if (baseName.Equals(AuthSetup.CookieName, StringComparison.OrdinalIgnoreCase))
+        if (baseName.Equals(AuthSetup.CookieName, StringComparison.OrdinalIgnoreCase) || baseName.Equals(SessionCookie.SecureName, StringComparison.OrdinalIgnoreCase))
         {
             return "session";
         }

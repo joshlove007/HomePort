@@ -58,7 +58,7 @@ Edit `.env`:
 | --- | --- | --- |
 | `HOMEPORT_TAG` | `latest` | Image tag. For an exact build, use a digest instead, see [Pinning a version](#pinning-a-version). |
 | `HOMEPORT_PUBLIC_URL` | `https://homeport-test.josh-nas.com` while testing, `https://homepage.josh-nas.com` after the switch | Becomes `HomePort__PublicUrl`: the address people use. Sign-in redirects and the single sign-on redirect URI are built from it. Must be an absolute `http(s)` URL or HomePort won't start. |
-| `HOMEPORT_COOKIE_DOMAIN` | empty while testing, `.josh-nas.com` after the switch | Becomes `HomePort__CookieDomain`. Empty means cookies for HomePort's own host only. Set to the parent domain so apps on sibling subdomains (the nginx gate, Jellyfin and Seerr SSO) see the sign-in cookies. See [Cutover](#8-cutover). |
+| `HOMEPORT_COOKIE_DOMAIN` | empty while testing, `.josh-nas.com` after the switch | Becomes `HomePort__CookieDomain`. Empty means cookies for HomePort's own host only. Set to the parent domain so apps on sibling subdomains (the nginx gate, Jellyfin and Seerr SSO) see the Organizr-compatible and single sign-on cookies. HomePort's own session cookie always stays on its own host. See [Cutover](#8-cutover). |
 | `HOMEPORT_SUBNET` | `10.250.80.0/24` | The subnet of the `homeport` Docker network, and `HomePort__TrustedProxyNetworks__0`. See [Trusted proxy network](#4-trusted-proxy-network). |
 | `HOMEPORT_PORT` | `8090` | Port on `127.0.0.1` that DSM's reverse proxy forwards to. Any free port. |
 | `HOMEPORT_CONFIG` | `/volume1/docker/homeport/config` | The `/config` folder on the NAS. |

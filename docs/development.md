@@ -65,7 +65,7 @@ edited in the UI and stored in the database.
 | `DataPath` | `/config` in the image, else `App_Data` under the content root | Database, `keys/` (mode 700) and `backups/`. |
 | `TrustedProxyNetworks__0..n` | loopback only (`127.0.0.0/8`, `::1`) | Only these may set `X-Forwarded-For/-Proto/-Host`. |
 | `PublicUrl` | empty | Absolute URL people use, for links HomePort builds for others. |
-| `CookieDomain` | empty (host-only) | Set `.example.com` to share the session, and the Organizr-compatible `organizr_token_<uuid>` cookie the nginx gate reads, with sibling subdomains. Never derived automatically; the sign-in settings page suggests a value. |
+| `CookieDomain` | empty (host-only) | Set `.example.com` to share the Organizr-compatible `organizr_token_<uuid>` cookie the nginx gate reads, and the single sign-on cookies (`jellyfin_credentials`, `mpt`, `connect.sid`), with sibling subdomains. HomePort's own session cookie is always host-only, whatever this says (see [Sign-in hooks](#sign-in-hooks)). Never derived automatically; the sign-in settings page suggests a value. |
 | `FrameAncestors__0..n` | empty (HomePort only) | Origins allowed to frame HomePort. |
 | `ImageCacheMaxMegabytes` | `500` | Total size of the homepage artwork cache in `<DataPath>/cache/images`; least recently used images go first. |
 
@@ -281,9 +281,22 @@ picks an account in another app by name (Jellyfin Quick Connect in `Sso/`) must 
 Every request is authenticated by the HomePort cookie or, failing that, the Organizr-compatible
 `organizr_token_<uuid>` cookie (`Auth/CompatAuthenticationHandler.cs`), so `CurrentUser.From` works the same for
 both. That cookie's token carries the claims of docs/spec/auth-and-sso.md §3 plus one of HomePort's own, `sid`, the
-HomePort session it belongs to (`Auth/CompatToken.cs`). A feature that
-protects other hosts (a gate) lists them with `builder.SignInReturnHosts().Add(...)` so the
-sign-in page may send people back there (`?rd=`); any other host is refused.
+HomePort session it belongs to (`Auth/CompatToken.cs`). When `CookieDomain` is set, every app under it receives
+`organizr_token_<uuid>`, so by default it then only counts for forward auth (`/api/v2/auth/...`, `/auth/check` and the
+built-in gate's shared-cookie check), never on HomePort's own pages and API: *Admin > Sign-in > Organizr
+compatibility*, `signin.organizrCookieForwardAuthOnly` (null follows the cookie domain). `signin.organizrCookieHostOnly`
+stops putting it on the cookie domain at all, for when no gate on another host reads it. `/api/v2/token/validate`
+still checks a token passed to it in the query or form, as the spec says. A feature that protects other hosts (a gate)
+lists them with `builder.SignInReturnHosts().Add(...)` so the sign-in page may send people back there (`?rd=`); any
+other host is refused.
+
+The session cookie (`Auth/SessionCookie.cs`) is always host-only, whatever `CookieDomain` says: `__Host-homeport_session`
+(`Secure`, `Path=/`, no `Domain`) over https, and for requests to the https `PublicUrl`'s host; `homeport_session`
+over plain http (a LAN address), where a browser would drop a `Secure` cookie. Chunks keep the name (`...C1`, `...C2`).
+Older versions put `homeport_session` on the cookie domain: a request carrying only that is signed in once, the same
+ticket is reissued under the current name, and the old cookie is expired on the cookie domain and on the host. Tickets
+issued since carry a marker, so one that arrives under the old name over https (planted by a sibling subdomain) is
+refused; old tickets are never renewed as they are and expire within the 7-day idle timeout, which bounds the migration.
 
 ### Email, password reset and registration
 
