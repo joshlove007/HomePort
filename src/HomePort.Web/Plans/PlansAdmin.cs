@@ -97,6 +97,7 @@ internal static class PlansAdmin
         plan.Operations = operations;
         plan.Text = Text(steps);
         plan.ClientRef = clientRef;
+        plan.SharedOwner = await SharedOwnerAsync(call, cancellationToken);
         var error = await AdminWrite.RunAsync(db, async () =>
         {
             // Checked again where it's saved: a second plan with the same clientRef may have been made meanwhile.
@@ -223,11 +224,19 @@ internal static class PlansAdmin
             return db.AgentPlans.Where(p => p.CreatedByTokenId == null && p.CreatedByUserId == userId);
         }
 
-        var rigging = ItemOwners.Name(ItemOwner.Rigging);
-        var shared = await db.ApiTokens.AnyAsync(t => t.Id == tokenId && t.OwnerScope == rigging && t.Kind != ApiToken.KindAgent, cancellationToken);
-        return shared
-            ? db.AgentPlans.Where(p => db.ApiTokens.Any(t => t.Id == p.CreatedByTokenId && t.OwnerScope == rigging && t.Kind != ApiToken.KindAgent))
+        return await SharedOwnerAsync(call, cancellationToken) is { } shared
+            ? db.AgentPlans.Where(p => p.SharedOwner == shared)
             : db.AgentPlans.Where(p => p.CreatedByTokenId == tokenId);
+    }
+
+    /// <summary>The owner whose tokens share the calling token's plans (<see cref="AgentPlan.SharedOwner"/>), or null.</summary>
+    private static async Task<string?> SharedOwnerAsync(AdminCall call, CancellationToken cancellationToken)
+    {
+        var rigging = ItemOwners.Name(ItemOwner.Rigging);
+        return call.Via.TokenId is { } tokenId &&
+            await call.Db.ApiTokens.AnyAsync(t => t.Id == tokenId && t.OwnerScope == rigging && t.Kind != ApiToken.KindAgent, cancellationToken)
+            ? rigging
+            : null;
     }
 
     /// <summary>The plans <paramref name="call"/> may read: an Admin's session, everyone's; a token, its maker's (<see cref="SameMakerAsync"/>).</summary>

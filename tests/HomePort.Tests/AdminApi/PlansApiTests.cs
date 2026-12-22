@@ -456,14 +456,18 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
 
         var (second, _, secondName) = await ServiceTokenAsync(AgentScopes.ConfigPlan);
         var (agent, _) = await AgentAsync(AgentScopes.ConfigPlan);
+        var maker = (await GetAsync(second, id)).GetProperty("createdByToken");
+        Assert.Equal((firstId, firstName), (maker.GetProperty("id").GetInt32(), maker.GetProperty("name").GetString()));
+
+        // Clearing ended tokens deletes the old one; its plan stays Rigging's.
+        await Factory.UpdateAsync(db => db.ApiTokens.Where(t => t.Id == firstId).ExecuteDeleteAsync(Cancel));
         using var found = await SendAsync(HttpMethod.Get, $"/plans?clientRef={Uri.EscapeDataString(clientRef)}", second);
         using var again = await PostAsync(second, body);
         using var byAgent = await SendAsync(HttpMethod.Get, $"/plans/{id}", agent);
         using var cancel = await SendAsync(HttpMethod.Post, $"/plans/{id}/cancel", second);
 
         var item = Assert.Single(JsonElement.Parse(await found.Content.ReadAsStringAsync(Cancel)).GetProperty("items").EnumerateArray());
-        Assert.Equal((id, firstId, firstName), (item.GetProperty("id").GetString(),
-            item.GetProperty("createdByToken").GetProperty("id").GetInt32(), item.GetProperty("createdByToken").GetProperty("name").GetString()));
+        Assert.Equal((id, JsonValueKind.Null), (item.GetProperty("id").GetString(), item.GetProperty("createdByToken").ValueKind));
         Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
         Assert.Equal(id, (await ProblemAsync(again)).GetProperty("planId").GetString());
         Assert.Equal(HttpStatusCode.NotFound, byAgent.StatusCode);

@@ -439,8 +439,8 @@ happens. Each step is one of the writes above, run by the same code, with the sa
 ### Whose plans
 
 A token reads, finds by `clientRef` and cancels its own plans, and its `clientRef`s are unique among them. Rigging's
-tokens (owner `rigging`, any kind but `agent`) share theirs: any of them sees every plan another made, revoked and
-expired tokens' included, so a replacement token finds what its predecessor asked for, a `clientRef` is unique across
+tokens (owner `rigging`, any kind but `agent`) share theirs: any of them sees every plan another made, revoked,
+expired and cleared tokens' included, so a replacement token finds what its predecessor asked for, a `clientRef` is unique across
 them all, and any of them may cancel a pending one. `external` tokens don't share: several unrelated tools may use that
 owner. Agent tokens and tokens without an owner keep their own. A session sees everyone's.
 
@@ -494,7 +494,8 @@ hp_curl -s https://homeport.example.com/api/admin/v1/plans -X POST -H "Content-T
   stale, cancelled and expired plans keep their status and `clientRef` (restoring a backup clears them).
 - **Status:** `pending`, `applied`, `stale`, `rejected` (with the Admin's `reason`), `cancelled` or `expired`. Poll
   `GET /plans/{id}` and tell the person its `approvalUrl`.
-- **`createdByToken`**: `{ "id": 31, "name": "Rigging on nas" }`, the token that made it; `null` for a person.
+- **`createdByToken`**: `{ "id": 31, "name": "Rigging on nas" }`, the token that made it; `null` for a person, or
+  once that token has been cleared.
 - **The note** is shown to the Admin folded away, as "the agent's own words, not checked by HomePort". Describe the
   plan there if you like; the Admin decides by the changes HomePort shows.
 - Steps can't refer to an id an earlier step creates (except a category by name), and an order step lists ids that
