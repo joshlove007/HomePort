@@ -43,7 +43,7 @@ internal static class GateApiEndpoints
         int Id, string Host, string? PathPrefix, int? TabId, string Owner, string? OwnerRef, string Upstream, string Mode, int Group,
         IReadOnlyList<string> AllowUsers, IReadOnlyList<int> AllowGroups, IReadOnlyList<string> LanNetworks, IReadOnlyList<string> SignInPaths,
         IReadOnlyList<GatePathView> Paths, bool AcceptAnyCertificate, bool AllowLocalBackend, bool PreserveHost, bool PassPortalCookies,
-        bool HostOnlyCookie, string Framing, IReadOnlyList<string> ExtraFrameAncestors, bool FixHttpRedirects, bool InjectBar, string BarStyle,
+        bool HostOnlyCookie, string Framing, IReadOnlyList<string> ExtraFrameAncestors, bool FixHttpRedirects, bool IdentityHeaders, bool InjectBar, string BarStyle,
         string ForwardCookies, IReadOnlyList<string> CookieAllowList, int ActivityTimeoutSeconds, int? ConnectTimeoutSeconds,
         int? MaxRequestBodyMegabytes, bool SameOriginConfirmed, bool Enabled, bool Maintenance, string? MaintenanceMessage, string WhoGetsIn,
         GateHealthView? Health)
@@ -103,6 +103,15 @@ internal static class GateApiEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status412PreconditionFailed)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+
+        gate.MapDelete("/apps/{id:int}", DeleteAsync)
+            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin)
+            .WithName("gate.apps.delete")
+            .WithSummary("Delete a gated app. One made for a tab gives the tab its own address back, in a new window")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed);
 
         gate.MapGet("/health", HealthAsync)
             .RequireAdminApi(AgentScopes.GateRead, GroupLevels.Admin)
@@ -291,6 +300,11 @@ internal static class GateApiEndpoints
             return new(null, null, high);
         }
 
+        if (GateImport.TurnsOnIdentityHeaders(changed, app!) && HighRisk(call, IdentityHeadersRisk) is { } trusted)
+        {
+            return new(null, null, trusted);
+        }
+
         var opening = await GateAdmin.OpeningAsync(db, app!);
         await db.SaveChangesAsync(cancellationToken);
         AdminAudit.Add(call, "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
@@ -301,6 +315,56 @@ internal static class GateApiEndpoints
 
         await db.SaveChangesAsync(cancellationToken);
         return new("Updated: " + GateImport.Changes(changed, app, context.Names, context.GateLan), null, null);
+    }
+
+    private static async Task<IResult> DeleteAsync(AdminCall call, int id, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
+    {
+        var error = await AdminWrite.RunAsync(call.Db, () => DeleteAppAsync(call, id, ifMatch, cancellationToken), cancellationToken);
+        if (error is not null)
+        {
+            return error.ToProblem();
+        }
+
+        await ReloadAsync(call);
+        return TypedResults.NoContent();
+    }
+
+    /// <summary>
+    /// Deletes app <paramref name="id"/> as <c>DELETE /gate/apps/{id}</c> and a plan's <c>gate.app.delete</c> step do, inside
+    /// the caller's transaction, through the gate page's own delete (<see cref="GateAdmin.DeleteAppAsync"/>). The caller
+    /// reloads the gate after the commit. An app made for a tab changes that tab too, so the call must be allowed both.
+    /// </summary>
+    internal static async Task<AdminError?> DeleteAppAsync(AdminCall call, int id, string? ifMatch, CancellationToken cancellationToken)
+    {
+        var db = call.Db;
+        if (await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, cancellationToken) is not { } app)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "There's no gated app with that id.", Code: "gate.app-not-found");
+        }
+
+        if (ETags.Mismatch(View(app, await ContextAsync(call, cancellationToken)).ETag, ifMatch) is { } changedSince)
+        {
+            return changedSince;
+        }
+
+        if (call.MayChange(app.Owner) is { } notYours)
+        {
+            return notYours;
+        }
+
+        if (app.PathPrefix is not null)
+        {
+            return new AdminError(StatusCodes.Status403Forbidden,
+                "This is a path-mode app: it shares HomePort's origin, so only an Admin signed in to HomePort changes it, in the tab editor.", Code: "gate.path-mode");
+        }
+
+        if (app.TabId is { } tabId && await db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tabId, cancellationToken) is { } tab &&
+            AppAddresses.PointsAt(tab.Url, app) && call.MayChange(tab.Owner) is { } tabNotYours)
+        {
+            return tabNotYours;
+        }
+
+        return await GateAdmin.DeleteAppAsync(db, call.Caller, call.Time, id, call);
     }
 
     private static async Task<IResult> HealthAsync(AdminCall call, CancellationToken cancellationToken)
@@ -391,7 +455,7 @@ internal static class GateApiEndpoints
             error = await AdminWrite.RunAsync(db, async () =>
             {
                 (applied, var importError) = await GateImport.ImportAsync(db, call.Caller, call.Time, options, text, call);
-                return importError ?? (IsHighRisk(applied) ? HighRisk(call, "Adding apps or changing who gets in") : null);
+                return importError ?? (IsHighRisk(applied) ? HighRisk(call, ImportRisk) : null);
             }, cancellationToken);
             db.ChangeTracker.Clear();
             plan = applied!;
@@ -444,6 +508,7 @@ internal static class GateApiEndpoints
         GateImport.FramingName(app.Framing),
         app.ExtraFrameAncestors,
         app.FixHttpRedirects,
+        app.SendIdentityHeaders,
         app.InjectBar,
         app.BarStyle == GateBarStyle.TopBar ? "top-bar" : "pill",
         app.ForwardCookies == GateCookieForwarding.OnlyNamed ? "only-named" : "all",
@@ -504,7 +569,14 @@ internal static class GateApiEndpoints
     internal static AdminError? HighRisk(AdminCall call, string what) =>
         call.HighRisk(what, $"{what} is High risk: it needs a token with admin:high, or an Admin on the gate page.");
 
-    /// <summary>An import that adds apps, changes who gets into one or replaces the gate's LAN networks.</summary>
+    /// <summary>Why turning on an app's identity headers needs an Admin: the approval page's and a token's refusal's words.</summary>
+    internal const string IdentityHeadersRisk =
+        "Sending the app who's signed in (Remote-User headers), which widens what it trusts: it must be reachable only through HomePort";
+
+    /// <summary>The import's High-risk part, as a token's refusal and a plan's reason say it.</summary>
+    internal const string ImportRisk = "Adding apps, changing who gets in, or sending an app who's signed in";
+
+    /// <summary>An import that adds apps, changes who gets into one, turns on an app's identity headers or replaces the gate's LAN networks.</summary>
     internal static bool IsHighRisk(GateImportPlan? plan) => plan is not null && (plan.LanChange is not null || plan.Changes.Any(change => change.ChangesAccess));
 
     /// <summary>Loads the gate's saved apps and settings into the running gate, then checks the backends again.</summary>

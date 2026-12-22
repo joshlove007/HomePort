@@ -23,6 +23,10 @@ internal static class PlansAdmin
 {
     public const int MaxSteps = 50;
     public const int NoteLimit = 1000;
+    public const int ClientRefLimit = 100;
+
+    /// <summary>The refusal's data when the maker already has a plan with that <c>clientRef</c>: that plan's id.</summary>
+    internal sealed record ClientRefTaken(string PlanId);
     public const int ReasonLimit = 500;
 
     /// <summary>How long a plan waits for an Admin before it can't be approved any more.</summary>
@@ -48,8 +52,14 @@ internal static class PlansAdmin
             return (null, invalid.Error, invalid.Step == 0 ? null : invalid.Step);
         }
 
-        var drafts = request.Steps!.Select(s => new PlanStep(s.Op!, s.Id, s.Category?.Trim(), s.Body, string.Empty, nameof(AdminRisk.Normal), [])).ToList();
         var db = call.Db;
+        var clientRef = request.ClientRef?.Trim();
+        if (await ClientRefTakenAsync(call, clientRef, cancellationToken) is { } taken)
+        {
+            return (null, taken, null);
+        }
+
+        var drafts = request.Steps!.Select(s => new PlanStep(s.Op!, s.Id, s.Category?.Trim(), s.Body, string.Empty, nameof(AdminRisk.Normal), [])).ToList();
         List<StepResult> results;
         await using (var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken))
         {
@@ -86,8 +96,15 @@ internal static class PlansAdmin
         var plan = PlanRules.New(call, NewId(), PlanDocument.Hash(operations), riskiest, Lifetime);
         plan.Operations = operations;
         plan.Text = Text(steps);
+        plan.ClientRef = clientRef;
         var error = await AdminWrite.RunAsync(db, async () =>
         {
+            // Checked again where it's saved: a second plan with the same clientRef may have been made meanwhile.
+            if (await ClientRefTakenAsync(call, clientRef, cancellationToken) is { } takenMeanwhile)
+            {
+                return takenMeanwhile;
+            }
+
             db.AgentPlans.Add(plan);
             AdminAudit.Add(call, "plan.create", string.Create(CultureInfo.InvariantCulture,
                 $"Plan {plan.Id}: {steps.Count} step(s), {plan.Risk} risk{(plan.PlanOnly ? ", plan-only token" : string.Empty)}"));
@@ -110,6 +127,11 @@ internal static class PlansAdmin
             return new(0, Invalid($"note is at most {NoteLimit} characters."));
         }
 
+        if (request.ClientRef?.Trim() is { } clientRef && (clientRef.Length is 0 or > ClientRefLimit || !AdminCall.IsPrintable(clientRef)))
+        {
+            return new(0, Invalid($"clientRef is 1 to {ClientRefLimit} printable characters."));
+        }
+
         foreach (var (step, number) in steps.Select((step, index) => (step, index + 1)))
         {
             if (step?.Op is not { } op)
@@ -121,7 +143,8 @@ internal static class PlansAdmin
             {
                 _ when !PlanOps.All.Contains(op) => $"op is one of {string.Join(", ", PlanOps.All)}.",
                 _ when PlanOps.HasId(op) != (step.Id is not null) => PlanOps.HasId(op) ? $"{op} needs the item's id." : $"{op} takes no id.",
-                _ when PlanOps.HasBody(op) != (step.Body is { ValueKind: JsonValueKind.Object }) =>
+                // A delete takes no body at all: not an empty object, a list or a value it would quietly ignore.
+                _ when (PlanOps.HasBody(op) ? step.Body is not { ValueKind: JsonValueKind.Object } : step.Body is { ValueKind: not JsonValueKind.Null }) =>
                     PlanOps.HasBody(op) ? $"{op} needs a body object." : $"{op} takes no body.",
                 _ when step.Category is not null && op is not (PlanOps.TabCreate or PlanOps.TabUpdate) => "Only tab steps take a category by name.",
                 _ when step.IfMatch?.Length > 200 => "ifMatch is an ETag, as the item's GET answered it.",
@@ -167,6 +190,25 @@ internal static class PlansAdmin
         JsonValueKind.Array => body.EnumerateArray().Any(item => Has(item, name)),
         _ => false,
     };
+
+    /// <summary>The refusal when the maker (the token, or the person without one) already has a plan with <paramref name="clientRef"/>.</summary>
+    private static async Task<AdminError?> ClientRefTakenAsync(AdminCall call, string? clientRef, CancellationToken cancellationToken)
+    {
+        if (clientRef is null)
+        {
+            return null;
+        }
+
+        var tokenId = call.Via.TokenId;
+        var userId = call.Caller.Id;
+        var existing = await call.Db.AgentPlans.AsNoTracking()
+            .Where(p => p.ClientRef == clientRef && (tokenId != null ? p.CreatedByTokenId == tokenId : p.CreatedByTokenId == null && p.CreatedByUserId == userId))
+            .Select(p => p.Id).FirstOrDefaultAsync(cancellationToken);
+        return existing is null
+            ? null
+            : new AdminError(StatusCodes.Status409Conflict, "You already have a plan with this clientRef; its id is in planId.", new ClientRefTaken(existing),
+                "plan.client-ref-exists");
+    }
 
     /// <summary>The plan, or null. <paramref name="tokenId"/>: only that token's own plans.</summary>
     public static async Task<AgentPlan?> FindAsync(HomePortDb db, string id, int? tokenId, CancellationToken cancellationToken) =>

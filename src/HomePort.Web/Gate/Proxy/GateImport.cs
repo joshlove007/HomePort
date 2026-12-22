@@ -32,6 +32,9 @@ internal sealed class GateImportApp
     public string? Framing { get; set; }
     public List<string>? ExtraFrameAncestors { get; set; }
     public bool? FixHttpRedirects { get; set; }
+
+    /// <summary>Send the app who's signed in (<c>Remote-User</c> and the other identity headers). Turning it on is High risk.</summary>
+    public bool? IdentityHeaders { get; set; }
     public bool? InjectBar { get; set; }
     public string? ForwardCookies { get; set; }
     public List<string>? CookieAllowList { get; set; }
@@ -66,6 +69,7 @@ internal sealed class GateImportApp
         [
             ("hostOnlyCookie", HostOnlyCookie is not null), ("framing", Framing is not null), ("extraFrameAncestors", ExtraFrameAncestors is not null),
             ("fixHttpRedirects", FixHttpRedirects is not null), ("injectBar", InjectBar is not null), ("forwardCookies", ForwardCookies is not null),
+            ("identityHeaders", IdentityHeaders is not null),
             ("cookieAllowList", CookieAllowList is not null), ("activityTimeoutSeconds", ActivityTimeoutSeconds is not null),
             ("connectTimeoutSeconds", ConnectTimeoutSeconds is not null), ("maxRequestBodyMegabytes", MaxRequestBodyMegabytes is not null),
         ];
@@ -88,7 +92,7 @@ internal sealed class GateImportFile
 }
 
 /// <summary>What an import does (or did) to one app: <c>Add</c>, <c>Update</c> or <c>No change</c>.</summary>
-/// <param name="ChangesAccess">The change decides who gets in: a new app, or an update to its mode, groups, allow lists, LAN networks or path rules.</param>
+/// <param name="ChangesAccess">The change is High risk: it decides who gets in (a new app, or an update to its mode, groups, allow lists, LAN networks or path rules) or turns identity headers on.</param>
 public sealed record GateImportChange(string Host, string Action, string Details, bool ChangesAccess = false);
 
 /// <summary>The outcome of an import, previewed or applied. Nothing is applied while <see cref="Errors"/> has any.</summary>
@@ -302,7 +306,8 @@ internal static class GateImport
 
             changes.Add(changed is null
                 ? new GateImportChange(host, "Add", Summary(app, gateNames, gateLan), ChangesAccess: true)
-                : new GateImportChange(host, "Update", Changes(changed, app, gateNames, gateLan), ChangesAccess: TouchesAccess(changed, app)));
+                : new GateImportChange(host, "Update", Changes(changed, app, gateNames, gateLan),
+                    ChangesAccess: TouchesAccess(changed, app) || TurnsOnIdentityHeaders(changed, app)));
         }
 
         if (errors.Count > 0)
@@ -395,6 +400,7 @@ internal static class GateImport
         form.Enabled = item.Enabled ?? form.Enabled;
         form.HostOnlyCookie = item.HostOnlyCookie ?? form.HostOnlyCookie;
         form.FixHttpRedirects = item.FixHttpRedirects ?? form.FixHttpRedirects;
+        form.SendIdentityHeaders = item.IdentityHeaders ?? form.SendIdentityHeaders;
         form.InjectBar = item.InjectBar ?? form.InjectBar;
         form.ActivityTimeoutSeconds = item.ActivityTimeoutSeconds ?? form.ActivityTimeoutSeconds;
         if (item.ConnectTimeoutSeconds is { } connect)
@@ -727,6 +733,13 @@ internal static class GateImport
         field is nameof(GatedApp.BackendUrl) or nameof(GatedApp.AllowLocalBackend) or nameof(GatedApp.Host) or nameof(GatedApp.PreserveHost) ||
         (field == nameof(GatedApp.Enabled) && app.Enabled));
 
+    /// <summary>
+    /// The change starts telling the app who's signed in: High risk, as it widens what the app trusts (anyone who reaches
+    /// the app some other way could send the same headers).
+    /// </summary>
+    internal static bool TurnsOnIdentityHeaders(IEnumerable<string> changed, GatedApp app) =>
+        app.SendIdentityHeaders && changed.Any(field => field.Split(' ')[0] == nameof(GatedApp.SendIdentityHeaders));
+
     // The fields that change who gets in; an update that touches any of them says who gets in now.
     private static readonly HashSet<string> AccessFields =
     [
@@ -758,6 +771,7 @@ internal static class GateImport
             nameof(GatedApp.Framing) => $"showing inside HomePort: {FramingName(app.Framing)}",
             nameof(GatedApp.ExtraFrameAncestors) => $"other sites allowed to embed it: {(app.ExtraFrameAncestors.Count == 0 ? "none" : string.Join(", ", app.ExtraFrameAncestors))}",
             nameof(GatedApp.FixHttpRedirects) => app.FixHttpRedirects ? "fixes http:// redirects" : "leaves http:// redirects",
+            nameof(GatedApp.SendIdentityHeaders) => app.SendIdentityHeaders ? "tells the app who's signed in" : "doesn't tell the app who's signed in",
             nameof(GatedApp.InjectBar) => app.InjectBar ? "HomePort bar on" : "HomePort bar off",
             nameof(GatedApp.ForwardCookies) => app.ForwardCookies == GateCookieForwarding.OnlyNamed ? "only the named cookies reach the app" : "all cookies reach the app",
             nameof(GatedApp.CookieAllowList) => $"cookie names: {(app.CookieAllowList.Count == 0 ? "none" : string.Join(", ", app.CookieAllowList))}",

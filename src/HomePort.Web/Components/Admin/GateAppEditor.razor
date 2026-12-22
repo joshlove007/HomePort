@@ -185,6 +185,10 @@
                     <TitleContent>@SectionTitle("Advanced", AdvancedHint)</TitleContent>
                     <ChildContent>
                         <MudSwitch T="bool" @bind-Value="Form.PreserveHost" Label="Send the public host name to the app" />
+                        <MudSwitch T="bool" @bind-Value="Form.SendIdentityHeaders" Label="Send who's signed in to the app (Remote-User headers)" />
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary ml-10 mb-1">
+                            An app that trusts these headers must not be reachable except through HomePort, or anyone could claim to be anyone.
+                        </MudText>
                         @if (Form.PathPrefix is null)
                         {
                             @if (HandshakeRequired)
@@ -417,6 +421,11 @@
             if (Form.HostOnlyCookie && !HandshakeRequired)
             {
                 notes.Add("Host-only cookie");
+            }
+
+            if (!Form.SendIdentityHeaders)
+            {
+                notes.Add("Doesn't send who's signed in");
             }
 
             if (Form.ForwardCookies == GateCookieForwarding.OnlyNamed)

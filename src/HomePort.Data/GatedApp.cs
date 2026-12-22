@@ -158,6 +158,13 @@ public sealed class GatedApp
 
     /// <summary>On https requests, turns the app's <c>Location: http://&lt;its host&gt;/...</c> redirects into https (mixed content inside an https frame).</summary>
     public bool FixHttpRedirects { get; set; }
+
+    /// <summary>
+    /// The gate tells the app who's signed in (<c>Remote-User</c>, <c>Remote-Email</c>, <c>Remote-Groups</c>,
+    /// <c>Remote-Name</c>). On by default (existing rows too: the migration's default is true); an open app without
+    /// sign-in paths never gets them either way, and whatever a browser sends under those names is always dropped.
+    /// </summary>
+    public bool SendIdentityHeaders { get; set; } = true;
     /// <summary>
     /// Adds the HomePort bar to the app's pages when they're opened in a window of their own
     /// (docs/gate.md). Off by default; <see cref="BarStyle"/> says how it looks.

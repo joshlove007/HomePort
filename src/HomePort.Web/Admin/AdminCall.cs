@@ -104,14 +104,25 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
         }
 
         var trimmed = value?.Trim() ?? string.Empty;
-        // Whole characters, so one above U+FFFF (a tag character, say) is judged as itself; a broken pair is refused.
-        return trimmed.Length > OwnerRefLimit || trimmed.EnumerateRunes().Any(r => r == System.Text.Rune.ReplacementChar || NotPrintable(System.Text.Rune.GetUnicodeCategory(r)))
+        return trimmed.Length > OwnerRefLimit || !IsPrintable(trimmed)
             ? new AdminError(StatusCodes.Status422UnprocessableEntity, $"ownerRef is at most {OwnerRefLimit} printable characters.", Code: "validation")
             : null;
     }
 
-    // Nothing invisible or that turns text around (a zero-width space, a right-to-left override), which could make an id
-    // look like another on the approval page.
+    /// <summary>
+    /// Whether <paramref name="text"/> is all visible characters and spaces: nothing invisible or that turns text around (a
+    /// zero-width space, a right-to-left override), which could make an id look like another. Judged by whole characters,
+    /// so one above U+FFFF (a tag character) counts as itself; a broken surrogate pair is refused.
+    /// </summary>
+    public static bool IsPrintable(string text) =>
+        !text.EnumerateRunes().Any(r => r == System.Text.Rune.ReplacementChar || IsIgnorableMark(r.Value)
+            || NotPrintable(System.Text.Rune.GetUnicodeCategory(r)));
+
+    // The characters Unicode says to draw as nothing that aren't Format ones: the combining grapheme joiner, the Hangul
+    // fillers, Khmer's inherent vowels, the Mongolian and other variation selectors. Ordinary combining accents still pass.
+    private static bool IsIgnorableMark(int value) => value is 0x034F or 0x115F or 0x1160 or 0x17B4 or 0x17B5
+        or (>= 0x180B and <= 0x180F) or 0x3164 or (>= 0xFE00 and <= 0xFE0F) or 0xFFA0 or (>= 0xE0100 and <= 0xE01EF);
+
     private static bool NotPrintable(System.Globalization.UnicodeCategory category) => category is System.Globalization.UnicodeCategory.Control
         or System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.LineSeparator
         or System.Globalization.UnicodeCategory.ParagraphSeparator or System.Globalization.UnicodeCategory.PrivateUse

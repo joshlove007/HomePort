@@ -67,6 +67,7 @@ internal static class PlanSnapshots
         ["allowLocalBackend"] = "Allow a local backend (loopback or link-local)", ["preserveHost"] = "Send the public host name to the app",
         ["passPortalCookies"] = "Pass the Organizr-compatible cookie to the app", ["hostOnlyCookie"] = "Use a cookie of this host only",
         ["framing"] = "Framing", ["extraFrameAncestors"] = "Other sites allowed to embed it", ["fixHttpRedirects"] = "Fix http:// redirects to https",
+        ["identityHeaders"] = "Send who's signed in to the app (Remote-User headers)",
         ["injectBar"] = "HomePort bar", ["barStyle"] = "Bar style", ["forwardCookies"] = "Cookies the app gets", ["cookieAllowList"] = "Cookie names the app gets",
         ["activityTimeoutSeconds"] = "Idle timeout (seconds)", ["connectTimeoutSeconds"] = "Connect timeout (seconds)",
         ["maxRequestBodyMegabytes"] = "Upload limit (MB)", ["enabled"] = "Enabled", ["maintenance"] = "Maintenance (show a maintenance page)",
@@ -127,6 +128,15 @@ internal static class PlanSnapshots
                 break;
             case PlanOps.GateAppUpdate:
                 refs.Add(new(ItemRef.App, id ?? 0));
+                break;
+            case PlanOps.GateAppDelete:
+                refs.Add(new(ItemRef.App, id ?? 0));
+                // An app made for a tab gives the tab its own address back: the tab is part of the change.
+                if (await db.GatedApps.AsNoTracking().Where(a => a.Id == id).Select(a => a.TabId).FirstOrDefaultAsync(cancellationToken) is { } linkedTab)
+                {
+                    refs.Add(new(ItemRef.Tab, linkedTab));
+                }
+
                 break;
             default:
                 var (file, _) = GateImport.Read(step.BodyText);

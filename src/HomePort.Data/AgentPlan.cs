@@ -56,6 +56,13 @@ public sealed class AgentPlan
     /// <summary>The API token that made it; null when a person did.</summary>
     public int? CreatedByTokenId { get; set; }
 
+    /// <summary>
+    /// The maker's own id for the plan (Rigging's correlation id), so it finds the plan again; unique per token. Plans
+    /// aren't pruned, so it stays findable with the plan's final status.
+    /// </summary>
+    [MaxLength(100)]
+    public string? ClientRef { get; set; }
+
     /// <summary>Through what it was made, as <see cref="AuditEntry.Via"/> records it (<c>api:12</c>, <c>ui</c>, <c>cli</c>).</summary>
     [MaxLength(100)]
     public string? CreatedVia { get; set; }

@@ -20,18 +20,19 @@ internal static class PlanOps
     public const string CategoryDelete = "category.delete";
     public const string CategoryOrder = "category.order";
     public const string GateAppUpdate = "gate.app.update";
+    public const string GateAppDelete = "gate.app.delete";
     public const string GateImport = "gate.import";
 
     public static readonly IReadOnlyList<string> All =
-        [TabCreate, TabUpdate, TabDelete, TabOrder, CategoryCreate, CategoryUpdate, CategoryDelete, CategoryOrder, GateAppUpdate, GateImport];
+        [TabCreate, TabUpdate, TabDelete, TabOrder, CategoryCreate, CategoryUpdate, CategoryDelete, CategoryOrder, GateAppUpdate, GateAppDelete, GateImport];
 
     /// <summary>Steps that name an existing item by <c>id</c>.</summary>
-    public static bool HasId(string op) => op is TabUpdate or TabDelete or CategoryUpdate or CategoryDelete or GateAppUpdate;
+    public static bool HasId(string op) => op is TabUpdate or TabDelete or CategoryUpdate or CategoryDelete or GateAppUpdate or GateAppDelete;
 
     /// <summary>Steps that need a <c>body</c>: all but deletes.</summary>
-    public static bool HasBody(string op) => op is not (TabDelete or CategoryDelete);
+    public static bool HasBody(string op) => op is not (TabDelete or CategoryDelete or GateAppDelete);
 
-    public static bool IsGate(string op) => op is GateAppUpdate or GateImport;
+    public static bool IsGate(string op) => op is GateAppUpdate or GateAppDelete or GateImport;
 }
 
 /// <summary>A step as an agent sends it in <c>POST /plans</c>.</summary>
@@ -58,6 +59,9 @@ internal sealed class PlanRequest
 {
     /// <summary>The agent's own words about the plan. Shown to the approving Admin as untrusted text, never acted on.</summary>
     public string? Note { get; set; }
+
+    /// <summary>The maker's own id for the plan, to find it again (<c>GET /plans?clientRef=</c>); unique per token.</summary>
+    public string? ClientRef { get; set; }
 
     public List<PlanStepRequest>? Steps { get; set; }
 }
