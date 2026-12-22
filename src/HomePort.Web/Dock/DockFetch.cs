@@ -237,7 +237,8 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         request.Headers.UserAgent.ParseAdd("HomePort");
         if (frameSite is not null)
         {
-            // As a browser asks for a page it's about to show in a frame: an app may answer frames and windows differently.
+            // As a browser asks for a page it's about to show in a frame. Apps answer the same frame-ancestors either way (§10.4),
+            // but one written before revision 1.0.1 may only send it to frames.
             request.Headers.TryAddWithoutValidation("Sec-Fetch-Dest", "iframe");
             request.Headers.TryAddWithoutValidation("Sec-Fetch-Mode", "navigate");
             request.Headers.TryAddWithoutValidation("Sec-Fetch-Site", frameSite);

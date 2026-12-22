@@ -888,9 +888,10 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   link-local, multicast or metadata addresses, on the dialled address), 5 seconds, https only (http only when HomePort
   is on http and the app's address is private). The manifest: one GET, no redirects, 64 KiB, `application/json` in
   UTF-8. The icon: the manifest's PNG, at most 256 KiB, stored through `IconFiles`. The framing check: one GET of the
-  embed URL with `Sec-Fetch-Dest: iframe` (apps answer frames and windows differently), headers only, redirects only on
-  the app's exact origin (at most 3); it passes only on an explicit CSP `frame-ancestors` that allows HomePort's origin
-  (`*` or a bare scheme passes with a warning).
+  embed URL with `Sec-Fetch-Dest: iframe` (as a browser asks for a frame; §10.4 has apps answer the same either way,
+  and apps before 1.0.1 may not), headers only, redirects only on the app's exact origin (at most 3); only the final
+  response is judged, and it passes only on an explicit CSP `frame-ancestors` that allows HomePort's origin (`*` or a
+  bare scheme passes with a warning).
 - **Pairing** (`DockPairing`, `DockConnect`). `state` is 32 random bytes, kept in memory as a SHA-256 hash for 10
   minutes with the admin, their session, HomePort's origin, the manifest and a copy of the tab being edited. The
   approval page opens at the top level. `/admin/dock/return` only shows what came back (`Referrer-Policy: no-referrer`,
