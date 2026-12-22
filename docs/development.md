@@ -554,10 +554,15 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   tab's `Url` changes or the portal is opened on another origin (an http:// app is only blocked under an https://
   portal, and an app may allow one of HomePort's addresses but not another). `Home.razor` sets
   `data-frame-hint="blocked"` on that tab's pane and leaves its iframe without a `src`, so `portal.js` shows the
-  failure panel straight away instead of loading the app (Try again still loads it). A hint stays until the next
+  failure panel straight away instead of loading the app. A hint stays until the next
   check, so for Co-Admins and up the pane also carries `data-frame-recheck="true"` and `portal.js` runs the check again
   (`POST /api/tabs/frame-check` with the tab id, so it counts against their limit and is audited) the first time the
   pane is opened on a page; when the app now allows HomePort the hint is gone for everyone and the app loads.
+- Nobody has to press Check: after the tab editor saves an iframe tab with a new or changed plain http(s) address it
+  didn't check, and after an Organizr import applied from the admin page, `Tabs/TabFrameSweep.cs` runs the same check
+  in the background (one tab at a time, enabled iframe tabs without URL variables, against the admin page's origin),
+  records each verdict like the editor does and writes one `tab.framecheck` audit entry for the run ("Frame check
+  after a tab was saved: 1 tab(s), 0 can't be shown inside HomePort"). It doesn't count against the editor's limit.
 - The tab editor's Advanced section also has **Security inside HomePort** for iframe tabs (see
   [Iframe security](#iframe-security)), and the address field warns when an http:// app would be blocked as mixed
   content inside an https:// HomePort.
@@ -711,8 +716,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Loading and failure.** Each iframe pane has `FramePaneStatus.razor` under its iframe; `portal.js` sets `data-state`
   on the pane: `pending` (the app stays hidden under `--hp-bg`, so dark mode never flashes white; `visibility: hidden` while covered, so Tab and screen readers skip it; only under `.hp-scripted`, which `js/portal-start.js` sets), `loading` after
   300ms (logo, "Opening <app>…", a 2px bar), `loaded`, or `failed` with `data-reason`. `js/portal-start.js` runs before
-  the markup so an app that loads before `portal.js` still counts. The failure panel offers Open in a new window, Try
-  again, Edit tab (Co-Admin and up) and, when the app isn't answering, Show the page anyway. A
+  the markup so an app that loads before `portal.js` still counts. The failure panel offers Open in a new window, Edit
+  tab (Co-Admin and up) and, when the app isn't answering (`down`, `local`), Try again and Show the page anyway; an app
+  known not to show here (`blocked`, `insecure`) gets no Try again, since that can't change. A
   browser can't see into another site's frame (an app refusing to be framed, and Chromium's own error page for an app
   that is down, fire `load` like any other), so the detectable reasons are: `down` (the server says the app isn't
   answering, below), `insecure` (http:// app in an https:// portal, except loopback hosts browsers trust:
@@ -744,17 +750,24 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   iframe tab the caller can see (404 otherwise, guests included for guest tabs). One HEAD, then a GET when HEAD gets
   405/501 or a hang-up, or when a proxy answers 502/503/504; 3 seconds in all; the frame check's handler (no cookies or
   proxy, no redirects followed, never loopback, link-local, multicast or cloud metadata addresses). Any answer is up
-  except 502, 503 and 504 after the GET; a timeout, refusal or unknown name is down; an address it won't contact is
+  except 502, 503 and 504 after the GET; a refusal or unknown name is down; no answer within the 3 seconds is unknown,
+  not down (a busy app may still be on its way); an address it won't contact is
   unknown, and a certificate it doesn't trust still answered, so that's up. A tab whose host is on the built-in gate
-  uses the gate's own health check (`GateHealth`, once a minute; unknown before its first check) and contacts nothing. Answers are kept 30 seconds per tab,
+  uses the gate's own health check (`GateHealth`, once a minute; unknown before its first check and when that check
+  timed out) and contacts nothing. A pane showing the `down` card that then gets its `load` asks again with
+  `?fresh=1`, and shows the app if the answer is now `up` (a page from HomePort's own origin is shown at once). Answers are kept 30 seconds per tab,
   shared by everyone, and a tab is probed at most once every 5 seconds whoever asks (`fresh` included). Each caller (a
   user by id, a guest by address, IPv6 by its /64) may start 20 checks a minute; the counts start afresh each minute
   and hold at most 4096 callers (newcomers past that get 429 until the next minute). The answer is only
   `{"state": "up"|"down"|"unknown"}`, never a status code, body or timing, and nothing is audited.
 - **Server hint.** The tab editor's frame check remembers saved tabs that refuse framing (`Tabs/TabFrameHints.cs`,
   above); `Home.razor` renders `data-frame-hint="blocked"` on that tab's `section.hp-pane` and no iframe `src`, and
-  `portal.js` shows the failure panel straight away instead of loading the app (Try again still loads it, and for
-  Co-Admins the app is checked again when the pane opens, see the tab editor notes above). The
+  `portal.js` shows the failure panel straight away instead of loading the app ("<app> can't be shown inside
+  HomePort. It doesn't allow being shown inside another site, so it only opens in its own window."; for Co-Admins
+  the app is checked again when the pane opens, see the tab editor notes above). Clicking such a tab in the menu (or a
+  quick switcher row) also opens the app in a new window, since a known refusal (`blocked`, or `insecure`) means
+  that's the only way to see it; only from that click, never on start-up, a `#name` deep link or a preload, so no
+  popup appears that the person didn't ask for. The
   panel's Edit tab link is `/admin/tabs?edit=<tab id>` (`FramePaneStatus.EditHref`), which opens that tab's editor.
 - **Quick switcher.** Ctrl+K / Cmd+K or the header's Search pill (wide screens; a 40px round search button, labelled
   "Search", at 900px and below) opens `Components/Portal/QuickSwitcher.razor` (`js/palette.js`); at 700px and below it

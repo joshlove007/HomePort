@@ -408,8 +408,19 @@
       fail(pane, 'blocked');
       return;
     }
-    // A failure stays: a late page from an app the server called down may well be the browser's error page.
+    // A failure stays: a late page from an app the server called down may well be the browser's error page. A page
+    // from this site is real, and for another site's a fresh "up" from the server shows it after all.
     if (pane.dataset.state === 'failed') {
+      if (pane.dataset.reason === 'down' && !crossOrigin(frame)) {
+        pane.dataset.state = 'loaded';
+      } else if (pane.dataset.reason === 'down' && pane.dataset.tabId) {
+        fresh.add(pane);
+        askServer(pane).then(state => {
+          if (state === 'up' && navigations.get(pane) === navigation && pane.dataset.state === 'failed' && pane.dataset.reason === 'down') {
+            pane.dataset.state = 'loaded';
+          }
+        });
+      }
       return;
     }
     // Later loads are the app's own navigation; a page from this site has already been looked into. A slow app the
@@ -675,6 +686,13 @@
         return;
       }
       event.preventDefault();
+      // A tab HomePort knows can't be shown inside it (a frame hint, or an http:// app in an https:// portal) opens in
+      // its own window, since that's what the click asked for. Only from a click: never on start-up, a deep link or a
+      // preload. Its pane keeps the card.
+      const frame = frameOf(pane);
+      if (frame && knownFailure(pane, frame)) {
+        window.open(frame.dataset.src, '_blank', 'noopener');
+      }
       if (pane !== current) {
         history.pushState(null, '', '/#' + encodeURIComponent(link.dataset.hpTab));
       }

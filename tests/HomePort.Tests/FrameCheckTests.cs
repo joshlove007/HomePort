@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Web.Auth;
 using HomePort.Web.Tabs;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -544,6 +545,41 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
 
         Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
         Assert.Equal(FrameCheckGate.ChecksPerMinute + 1, _factory.App.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Saved_and_imported_tabs_are_checked_without_anyone_pressing_check()
+    {
+        var refusing = new Tab { Name = "Sweep Refuses", Url = "https://sweep-refuses.example.test/", Type = TabType.Iframe, Enabled = true };
+        var fine = new Tab { Name = "Sweep Fine", Url = "https://sweep-fine.example.test/", Type = TabType.Iframe, Enabled = true };
+        var personal = new Tab { Name = "Sweep Personal", Url = "https://sweep-refuses.example.test/{username}/", Type = TabType.Iframe, Enabled = true };
+        await _factory.Host.UpdateAsync(async db =>
+        {
+            db.Tabs.AddRange(refusing, fine, personal);
+            await db.SaveChangesAsync(Ct);
+        });
+        _factory.App.Respond = (request, _) =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            if (request.RequestUri!.Host == "sweep-refuses.example.test")
+            {
+                response.Headers.TryAddWithoutValidation("X-Frame-Options", "DENY");
+            }
+
+            return Task.FromResult(response);
+        };
+        var admin = await _factory.Host.AddUserAsync("sweep-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
+
+        await TabFrameSweep.RunAsync(_factory.Host.Services.GetRequiredService<IServiceScopeFactory>(), new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null),
+            FrameCheckTests.LocalPortal, [refusing.Id, fine.Id, personal.Id], "a test", Ct);
+
+        Assert.True(await HintAsync(refusing));
+        Assert.False(await AnyHintAsync(fine));
+        // An address with variables opens somewhere else for each person, so it isn't contacted.
+        Assert.Equal(2, _factory.App.Requests.Count);
+        await using var scope = _factory.Host.Services.CreateAsyncScope();
+        var entry = Assert.Single(scope.ServiceProvider.GetRequiredService<HomePortDb>().AuditLog.Where(e => e.Action == "tab.framecheck" && e.UserId == admin.Id));
+        Assert.Equal("Frame check after a test: 2 tab(s), 1 can't be shown inside HomePort", entry.Detail);
     }
 
     [Fact]

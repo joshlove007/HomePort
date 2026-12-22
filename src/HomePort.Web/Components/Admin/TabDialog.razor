@@ -476,11 +476,24 @@
         }
     }
 
-    /// <summary>After a save, keeps what a check of the address that was saved found, for the portal.</summary>
+    /// <summary>
+    /// After a save, keeps what a check of the address that was saved found, for the portal. A new or changed address
+    /// nobody checked here is checked in the background, so an app that refuses framing gets its card straight away.
+    /// </summary>
     private async Task RecordFrameHintAsync()
     {
-        if (_frame is null || _checkedUrl != Tab.Url || Tab.Id == 0)
+        if (Tab.Id == 0)
         {
+            return;
+        }
+
+        if (_frame is null || _checkedUrl != Tab.Url)
+        {
+            if (CanCheckFrame && TabFrameHints.Rememberable(Tab.Url) && (IsNew || Tab.Url != _savedUrl))
+            {
+                TabFrameSweep.Start(Scopes, CurrentUser.From((await AuthenticationState).User), new Uri(Navigation.BaseUri), [Tab.Id], "a tab was saved");
+            }
+
             return;
         }
 

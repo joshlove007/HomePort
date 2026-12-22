@@ -2068,3 +2068,49 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   right: .75rem;
   top: .5rem;
 }
+
+/* A live page's connection status (App.razor's #components-reconnect-modal, js/reconnect.js): a strip under the header
+   that neither covers nor dims the page. data-state is "lost", "stuck" or "paused"; without it the strip is hidden. */
+.hp-reconnect {
+  display: none;
+}
+
+.hp-reconnect[data-state] {
+  position: fixed;
+  top: var(--hp-header-height, 64px);
+  right: 0;
+  left: 0;
+  z-index: 1350;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 12px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--hp-border);
+  background: var(--hp-warn-bg);
+  color: var(--hp-text);
+  font-size: .875rem;
+  line-height: 1.5;
+}
+
+.hp-reconnect [data-hp-when] {
+  display: none;
+}
+
+.hp-reconnect[data-state="lost"] [data-hp-when="lost"],
+.hp-reconnect[data-state="stuck"] [data-hp-when="stuck"],
+.hp-reconnect[data-state="paused"] [data-hp-when="paused"] {
+  display: inline;
+}
+
+.hp-reconnect button {
+  padding: 2px 12px;
+  border: 1px solid currentColor;
+  border-radius: var(--hp-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}

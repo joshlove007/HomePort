@@ -100,10 +100,9 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
 
     [Theory]
     [InlineData("refused")]
-    [InlineData("silent")]
     [InlineData("bad-gateway")]
     [InlineData("unavailable")]
-    public async Task No_answer_or_a_proxy_saying_the_app_is_gone_is_down(string behaviour)
+    public async Task A_refusal_or_a_proxy_saying_the_app_is_gone_is_down(string behaviour)
     {
         _factory.App.Respond = async (_, cancellationToken) =>
         {
@@ -111,9 +110,6 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
             {
                 case "refused":
                     throw new HttpRequestException(HttpRequestError.ConnectionError, "synthetic refusal");
-                case "silent":
-                    await Task.Delay(Timeout.Infinite, cancellationToken);
-                    return new HttpResponseMessage(HttpStatusCode.OK);
                 case "bad-gateway":
                     return new HttpResponseMessage(HttpStatusCode.BadGateway);
                 default:
@@ -137,6 +133,24 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
         }
     }
 
+    [Fact]
+    public async Task An_app_that_answers_nothing_in_time_is_unknown_not_down()
+    {
+        _factory.App.Respond = async (_, cancellationToken) =>
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        };
+        var tab = await AddTabAsync("silent.example.test");
+        using var client = await UserAsync();
+
+        var (status, body, response) = await AskAsync(client, tab.Id);
+        response.Dispose();
+
+        // A busy app may still be on its way; only a refusal, an unknown name or a proxy's 502-504 is down.
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("{\"state\":\"unknown\"}", body.GetRawText());
+    }
     [Fact]
     public async Task An_app_that_refuses_head_is_asked_with_get()
     {
