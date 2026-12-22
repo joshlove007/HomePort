@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace HomePort.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261222032723_AddGatedAppBarAndAddresses : Migration
+public partial class _20261222043143_AddGatedAppBarAndAddresses : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

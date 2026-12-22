@@ -268,6 +268,25 @@ public sealed class PasswordRecoveryTests : IClassFixture<SelfServiceFixture>
     private const string RecoveryCompatMessage = HomePort.Web.Compat.RecoveryCompatEndpoints.Sent;
 
     [Fact]
+    public async Task Without_a_reset_link_directory_accounts_are_sent_to_the_password_portal()
+    {
+        await UseDefaultsAsync(directory: true);
+        var portal = new PasswordPortalSettings { Url = "https://ship.example.test" };
+        portal.UseShipPaths();
+        await _fixture.UseSelfServiceAsync(new SelfServiceSettings { PasswordPortal = portal });
+        await _fixture.Signin.SaveAsync(SigninSettings.Section, new SigninSettings());
+        await _fixture.AddUserAsync("portal-dir", Password, email: "portal-dir@example.test", change: u => u.AuthSource = DirectoryIdentity.Provider);
+        await _fixture.AddUserAsync("portal-sso", null, email: "portal-sso@example.test", change: u => u.AuthSource = "oidc");
+
+        await RequestAsync("portal-dir", SigninFixture.NewIp());
+        await RequestAsync("portal-sso", SigninFixture.NewIp());
+
+        Assert.Contains("You can reset it here: https://ship.example.test/forgot", (await _fixture.Smtp.WaitForAsync(m => m.To == "portal-dir@example.test")).Body, StringComparison.Ordinal);
+        // Single sign-on passwords aren't the directory's: only an explicit link goes to them.
+        Assert.DoesNotContain("ship.example.test", (await _fixture.Smtp.WaitForAsync(m => m.To == "portal-sso@example.test")).Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Another_site_cannot_send_recovery_mail_through_a_visitors_browser()
     {
         await UseDefaultsAsync();

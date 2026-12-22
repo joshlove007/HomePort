@@ -6,7 +6,7 @@ if you want, create their own accounts. All of it is set up by an **Admin** (Co-
 | Page | What it holds |
 | --- | --- |
 | *Admin > System > Email* (`/admin/email`) | The mail server, the sender, the address links point at, and a test email. |
-| *Admin > Sign-in > Recovery & sign-up* (`/admin/recovery`) | Password reset by email, and self-registration. |
+| *Admin > Sign-in > Recovery & sign-up* (`/admin/recovery`) | Password reset by email, self-registration, and an optional password portal. |
 
 ## Set up email
 
@@ -105,3 +105,36 @@ Safety notes:
 - Organizr's `POST /api/v2/users/register` (body `email`, `username`, `password`, `registrationPassword`) follows the
   same rules and limits. An account created at once is signed in, as in Organizr; with email confirmation on it only
   answers "Check your email". While registration is closed it answers 422 "Registration is not enabled".
+
+## Password portal
+
+Optional, and off until you give it an address. If your directory accounts change and reset their passwords on a
+separate site (for example SHIP, PWM or your own page), tell HomePort where it
+is on *Recovery & sign-up* > *Password portal*:
+
+- **Address**: `https://` (plain `http://` only to a LAN address: a private IP, a name without dots, or one under
+  `.lan`, `.local`, `.home.arpa` or `.internal`). No user name or password in it.
+- **Name**: what pages call it, for example "SHIP". Empty reads "your password portal".
+- **Paths**, added to the address: *Forgot password*, *Change password* and *Create account*. **Use SHIP's paths**
+  fills in SHIP's `/forgot`, `/password` and `/register`.
+
+What it changes:
+
+- A directory account's *Security* page (`/account/security`) adds **Change it in {name}**, opening the change path
+  (or the address itself) in a new tab.
+- The sign-in page's **Forgot password?** uses the portal's forgot page when *Admin > Sign-in* has no *Forgot password
+  link* and HomePort's own reset page isn't available. **Create account** uses the portal's page when there's no
+  *Create account link* and HomePort's registration is closed. The links set on *Admin > Sign-in* always win.
+- The "can't reset it here" email to directory accounts, and the reset page's note for them, use the portal's forgot
+  page the same way. Single sign-on accounts only ever get the explicit link.
+- Empty forgot or create-account paths add no link. Saving is in the audit log as `signin.selfservice.update`.
+
+### Password expiry reminder
+
+When an **Active Directory** account signs in with its password, HomePort also reads
+`msDS-UserPasswordExpiryTimeComputed` in the same lookup, as the person (never with the lookup account, and never
+again until the next sign-in). If the password expires within *Warn before a directory password expires* days
+(default 14, 0 turns it off), the portal shows a banner: "Your password expires in 5 days", with **Change it in
+{name}** when a password portal is set, plain text otherwise. Closing it hides it until the browser is closed or the
+person signs in again. Local, single sign-on, OpenLDAP and FreeIPA sign-ins never get it, and a password that never
+expires, or an attribute the directory doesn't return, simply shows nothing.

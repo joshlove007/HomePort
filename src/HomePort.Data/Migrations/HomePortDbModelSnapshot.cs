@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222032723_AddGatedAppBarAndAddresses";
+    public override string LastMigrationId => "20261222043143_AddGatedAppBarAndAddresses";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -900,6 +900,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
 
                 b.Property<string>("Method")
                     .HasMaxLength(50)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("PasswordExpires")
                     .HasColumnType("TEXT");
 
                 b.Property<bool>("Revoked")

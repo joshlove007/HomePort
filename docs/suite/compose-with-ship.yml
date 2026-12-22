@@ -1,0 +1,104 @@
+# HomePort and SHIP on one Docker host, behind a reverse proxy on that host that terminates TLS (DSM's, Caddy,
+# Traefik, nginx...). The walk-through is the HomePort wiki page "Using HomePort with SHIP". Each app works fine on its
+# own: to run just one, delete the other service and its network.
+#
+# Placeholders only: change the host names, the subnets if they're taken, and the SHIP tag. No passwords, tokens or
+# keys go in this file.
+#
+# Before the first start, next to this file:
+#   mkdir -p homeport/config ship/config secrets
+#   sudo chown 1654:1654 homeport/config ship/config && sudo chmod 700 homeport/config ship/config
+#   Put a random token (16 or more letters and digits) in secrets/ship_metrics_token, then
+#   sudo chown 1654:1654 secrets/ship_metrics_token && sudo chmod 400 secrets/ship_metrics_token
+#   (Don't want SHIP's metrics? Delete the lines marked "metrics" and the secrets blocks instead.)
+#
+# Never put one app behind the other: SHIP is never a gated app in HomePort, and the two never share a config folder,
+# keys, cookies or an app registration.
+
+name: homeport-ship
+
+services:
+  homeport:
+    image: joshlove007/homeport:latest
+    container_name: homeport
+    restart: unless-stopped
+    # Both images run as uid/gid 1654 (the .NET "app" user). Stated here so the folder ownership is obvious.
+    user: "1654:1654"
+    environment:
+      HomePort__DataPath: /config
+      HomePort__PublicUrl: https://homepage.example.com
+      # Empty means HomePort's cookies stay on its own host. If you set a parent domain (.example.com), the browser
+      # sends HomePort's session to SHIP's host too: see "Cookies on the parent domain" in the guide.
+      HomePort__CookieDomain: ""
+      # A reverse proxy on the host reaches the container from this network's gateway.
+      HomePort__TrustedProxyNetworks__0: 10.250.80.0/24
+    volumes:
+      - ./homeport/config:/config
+    ports:
+      # Localhost only: people reach HomePort through the reverse proxy.
+      - "127.0.0.1:8090:8080"
+    networks:
+      - homeport
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # For the SHIP status widget (coming in the next release), which reads SHIP's metrics with the same token.
+    # secrets:
+    #   - ship_metrics_token
+
+  ship:
+    # A release tag from https://github.com/joshlove007/SHIP/releases (:latest arrives with SHIP 1.0).
+    image: joshlove007/ship:${SHIP_TAG:?set SHIP_TAG to a SHIP release tag, for example 0.1.0-beta.12}
+    container_name: ship
+    restart: unless-stopped
+    user: "1654:1654"
+    environment:
+      Ship__Hosting__DataPath: /config
+      Ship__Hosting__PublicUrl: https://ship.example.com
+      # The ship network's gateway, where a reverse proxy on the host connects from. To check, open SHIP through the
+      # proxy once and look for event 7603 in `docker logs ship`.
+      Ship__Hosting__TrustedProxyNetworks__0: 10.250.81.1/32
+      # Only for an "In the portal" (iframe) tab in HomePort. The guide recommends a "New window" tab instead.
+      # Ship__Hosting__FrameAncestors__0: https://homepage.example.com
+      Ship__Metrics__Enabled: "true" # metrics (SHIP reads the token from /run/secrets/ship_metrics_token)
+    volumes:
+      - ./ship/config:/config
+    ports:
+      # Website: localhost only, people reach it through the reverse proxy.
+      - "127.0.0.1:8091:8080"
+      # Broker channel: only for the domain controller on your LAN. Never forward it on your router and never send it
+      # through any proxy (HomePort's gate included).
+      - "8443:8443"
+    networks:
+      - ship
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    secrets:
+      - ship_metrics_token # metrics
+
+# Separate networks: the two containers can't reach each other directly. Pick other private ranges if these are in use.
+networks:
+  homeport:
+    name: homeport
+    ipam:
+      config:
+        - subnet: 10.250.80.0/24
+  ship:
+    name: ship
+    ipam:
+      config:
+        - subnet: 10.250.81.0/24
+
+# Mounted at /run/secrets/<name>. The file must be readable by uid 1654.
+secrets:
+  ship_metrics_token: # metrics
+    file: ./secrets/ship_metrics_token

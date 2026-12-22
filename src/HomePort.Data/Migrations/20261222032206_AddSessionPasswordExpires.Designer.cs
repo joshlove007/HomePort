@@ -12,8 +12,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261222032723_AddGatedAppBarAndAddresses")]
-partial class _20261222032723_AddGatedAppBarAndAddresses
+[Migration("20261222032206_AddSessionPasswordExpires")]
+partial class _20261222032206_AddSessionPasswordExpires
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -473,12 +473,6 @@ partial class _20261222032723_AddGatedAppBarAndAddresses
                     .HasMaxLength(2000)
                     .HasColumnType("TEXT");
 
-                b.Property<bool>("BarOverlapsPage")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("BarStyle")
-                    .HasColumnType("INTEGER");
-
                 b.PrimitiveCollection<string>("CookieAllowList")
                     .IsRequired()
                     .HasColumnType("TEXT");
@@ -532,24 +526,11 @@ partial class _20261222032723_AddGatedAppBarAndAddresses
                 b.Property<bool>("PassPortalCookies")
                     .HasColumnType("INTEGER");
 
-                b.Property<string>("PathPrefix")
-                    .HasMaxLength(100)
-                    .HasColumnType("TEXT");
-
                 b.PrimitiveCollection<string>("PathPrefixes")
                     .IsRequired()
                     .HasColumnType("TEXT");
 
                 b.Property<bool>("PreserveHost")
-                    .HasColumnType("INTEGER");
-
-                b.Property<bool>("SameOriginConfirmed")
-                    .HasColumnType("INTEGER");
-
-                b.Property<bool>("StripPathPrefix")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int?>("TabId")
                     .HasColumnType("INTEGER");
 
                 b.ComplexCollection(typeof(List<Dictionary<string, object>>), "PathRules", "HomePort.Data.GatedApp.PathRules#GatePathRule", b1 =>
@@ -572,14 +553,7 @@ partial class _20261222032723_AddGatedAppBarAndAddresses
                 b.HasKey("Id");
 
                 b.HasIndex("Host")
-                    .IsUnique()
-                    .HasFilter("\"PathPrefix\" IS NULL");
-
-                b.HasIndex("PathPrefix")
-                    .IsUnique()
-                    .HasFilter("\"PathPrefix\" IS NOT NULL");
-
-                b.HasIndex("TabId");
+                    .IsUnique();
 
                 b.ToTable("GatedApps");
             });
@@ -898,6 +872,9 @@ partial class _20261222032723_AddGatedAppBarAndAddresses
 
                 b.Property<string>("Method")
                     .HasMaxLength(50)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("PasswordExpires")
                     .HasColumnType("TEXT");
 
                 b.Property<bool>("Revoked")
