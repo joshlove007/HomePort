@@ -11,7 +11,8 @@ namespace HomePort.Web.Sso.Jellyfin;
 
 /// <summary>
 /// Signs people in to Jellyfin when they sign in to HomePort and hands the session to Jellyfin's web client through the
-/// <c>jellyfin_credentials</c> cookie, which Josh's Organizr SSO plugin reads on Jellyfin's own subdomain
+/// <c>jellyfin_credentials</c> cookie, which Josh's HomePort SSO plugin (formerly Organizr SSO) reads on Jellyfin's
+/// own subdomain
 /// (docs/spec/compatibility.md §B). When Jellyfin is behind the built-in gate only its own host gets that cookie
 /// (<see cref="JellyfinHandoff"/>); otherwise it is written on the parent domain. Password sign-ins use the person's password; single sign-on uses Quick Connect,
 /// approved with the API key (<see cref="JellyfinAccounts"/>). Each sign-in produces a new Jellyfin access token,

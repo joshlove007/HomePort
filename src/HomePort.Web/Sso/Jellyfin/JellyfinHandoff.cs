@@ -10,7 +10,7 @@ namespace HomePort.Web.Sso.Jellyfin;
 
 /// <summary>
 /// Keeps the Jellyfin token off the parent domain when Jellyfin is an app behind the built-in gate (docs/sso.md, Jellyfin).
-/// The Organizr SSO plugin reads <c>jellyfin_credentials</c> with <c>document.cookie</c> on Jellyfin's host, so that
+/// The HomePort SSO plugin reads <c>jellyfin_credentials</c> with <c>document.cookie</c> on Jellyfin's host, so that
 /// cookie has to stay script-readable; written on the parent domain, every sibling app's scripts (or an XSS in any of
 /// them) could read it too. Instead HomePort writes <see cref="Cookie"/>: HttpOnly, encrypted, bound to the HomePort
 /// session and naming Jellyfin's host. The gate, on that host only, turns it into a host-only
