@@ -102,6 +102,9 @@ internal static partial class AuditAlerts
             case Gate.Proxy.GateAdmin.PublicAction:
                 scan.Raise(AppMadePublic(entry));
                 break;
+            case Gate.Proxy.GateAdmin.PublicPathsAction:
+                scan.Raise(PathsMadePublic(entry));
+                break;
             case "import.organizr":
                 scan.Raise(new SecurityAlert(SecurityEvent.ImportRun, "Organizr import run",
                     $"{(entry.Username is null ? "The import command" : Name(entry.Username))} imported data from Organizr. Accounts, groups and " +
@@ -314,6 +317,32 @@ internal static partial class AuditAlerts
         detail is not null && PublicApp().Match(detail) is { Success: true } match ? match.Groups[1].Value : null;
 
     /// <summary>
+    /// Paths of an app that isn't public made public by a path rule (<see cref="Gate.Proxy.GateAdmin.PublicPathsAction"/>),
+    /// from any of the routes <see cref="AppMadePublic"/> lists. One alert per save, however many paths it opened. The
+    /// paths are named only when each reads as a plain path; at most three, then how many more.
+    /// </summary>
+    private static SecurityAlert PathsMadePublic(AuditEntry entry)
+    {
+        var app = PublicAddress(entry.Detail) ?? "an app";
+        var match = entry.Detail is null ? null : PublicPaths().Match(entry.Detail);
+        var count = match is { Success: true } ? int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) : 1;
+        List<string> paths = match is { Success: true } && match.Groups[2].Success ? [.. match.Groups[2].Value.Split(", ")] : [];
+        var one = count <= 1;
+        var named = paths.Count switch
+        {
+            0 => null,
+            <= 3 => string.Join(", ", paths),
+            _ => string.Join(", ", paths.Take(3)) + string.Create(CultureInfo.InvariantCulture, $" and {paths.Count - 3} more"),
+        };
+        var title = one ? $"A path on {app} was made public" : $"Paths on {app} were made public";
+        return new SecurityAlert(SecurityEvent.AppPublic, named is null ? title : $"{title}: {named}",
+            $"{By(entry)} made {named ?? (one ? "a path" : string.Create(CultureInfo.InvariantCulture, $"{count} paths"))} on {app} public with a path rule: " +
+            $"HomePort no longer asks people to sign in before they reach {(one ? "it" : "them")}, though the rest of the app still needs it. Anyone who " +
+            $"finds the address, from anywhere on the internet, can open {(one ? "it" : "them")}. If this wasn't planned, change the rule on Admin > Gate.",
+            entry.Time, "app-public:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username);
+    }
+
+    /// <summary>
     /// An account created in, moved into or out of, or deleted from the Admin or Co-Admin group, as the entry says, in
     /// the order it happened, so promoting someone and demoting (or deleting) them again before the next look still
     /// alerts. What <see cref="ScanContext.State"/> remembers follows, and the watcher's snapshot of the group stays the
@@ -469,6 +498,11 @@ internal static partial class AuditAlerts
 
     [GeneratedRegex(@"^Gated app [0-9]+ '([a-z0-9.-]{1,253}(?:/[a-z0-9-]{1,40}){0,2})'")]
     private static partial Regex PublicApp();
+
+    // How many paths, then (when each reads as a plain path) the paths after GateAdmin.PublicPathsDetail's words, up to the
+    // end or a "; asked for by …" note.
+    [GeneratedRegex(@"^Gated app [0-9]+ '[^']*': ([0-9]{1,2}) paths? made public, open without signing in to HomePort: (?:((?:/[A-Za-z0-9._~-]{1,60}){1,10}(?:, (?:/[A-Za-z0-9._~-]{1,60}){1,10}){0,49})(?=$|; ))?")]
+    private static partial Regex PublicPaths();
 
     /// <summary>
     /// "User 5 'bob': group 4 to 0", "User 5 'bob': username; in group 1", "User 5 'bob': Admin" (the command line),

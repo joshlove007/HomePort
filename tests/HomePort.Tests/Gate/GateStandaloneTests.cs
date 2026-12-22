@@ -374,6 +374,51 @@ public sealed class GateStandaloneTests
     }
 
     [Fact]
+    public async Task Lan_lists_that_cover_too_much_are_refused_but_ones_saved_before_keep_working_with_a_warning()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        var admin = await factory.AddUserAsync("lan-wide-admin", GroupLevels.Admin);
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
+        var options = factory.Services.GetRequiredService<HomePortOptions>();
+        Task<AdminError?> SaveLan(bool on, string lan) => RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, on, lan));
+        Task<AdminError?> Save(GateAppForm form) => RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form));
+
+        var refused = await SaveLan(true, "192.168.0.0/24, 0.0.0.0/1");
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, refused?.Status);
+        Assert.Contains("LAN lists are for your own networks", refused!.Message, StringComparison.Ordinal);
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity,
+            (await Save(new GateAppForm { Host = "wide.example.com", BackendUrl = "http://192.168.1.10/", Mode = GateMode.Lan, LanCidrs = "8.0.0.0/12" }))?.Status);
+        var import = await QueryAsync(factory, async db => (await GateImport.ImportAsync(db, caller, TimeProvider.System, options,
+            """{ "format": "homeport-gate/1", "lanNetworks": ["1.0.0.0/8"], "apps": [] }""")).Plan.Errors);
+        Assert.StartsWith("lanNetworks: 1.0.0.0/8 is a public network wider than /16", Assert.Single(import), StringComparison.Ordinal);
+
+        // Saved before the rule: the gate still loads them, and the page warns.
+        await factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
+            gate.LanNetworks = ["192.168.0.0/24", "0.0.0.0/1"];
+            await settings.SaveAsync(GateSettings.Section, gate);
+            db.GatedApps.Add(new GatedApp { Host = "old.example.com", BackendUrl = "http://192.168.1.11/", Mode = GateMode.Lan, LanCidrs = ["8.0.0.0/12"] });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
+        var saved = await QueryAsync(factory, db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Host == "old.example.com", Cancel));
+        Assert.Contains("0.0.0.0/1", GateAdmin.LanWarning("The gate's", ["192.168.0.0/24", "0.0.0.0/1"]), StringComparison.Ordinal);
+        Assert.StartsWith("old.example.com's LAN networks include 8.0.0.0/12,", GateAdmin.LanWarning("old.example.com's", saved.LanCidrs), StringComparison.Ordinal);
+        Assert.Null(GateAdmin.LanWarning("The gate's", ["192.168.0.0/24"]));
+
+        // Other changes still save next to them; a new entry like them doesn't.
+        Assert.Null(await SaveLan(false, "192.168.0.0/24, 0.0.0.0/1"));
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, (await SaveLan(false, "192.168.0.0/24, 0.0.0.0/1, 128.0.0.0/1"))?.Status);
+        var form = GateAdmin.ToForm(saved, new HashSet<int>(), new HashSet<int>());
+        form.Maintenance = true;
+        Assert.Null(await Save(form));
+        form.LanCidrs = "8.0.0.0/12, 16.0.0.0/12";
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, (await Save(form))?.Status);
+    }
+
+    [Fact]
     public async Task Allowed_users_and_groups_round_trip_by_id_whatever_their_names_look_like()
     {
         using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
@@ -822,6 +867,49 @@ public sealed class GateRulesTests
         Assert.Equal("0.0.0.0/0", GateRules.ParseNetworks(["0.0.0.0/0"]).Invalid);
         Assert.Equal("::/0", GateRules.ParseNetworks(["::/0"]).Invalid);
         Assert.Equal("lan", GateRules.ParseNetworks(["lan"]).Invalid);
+    }
+
+    [Theory]
+    [InlineData("0.0.0.0/1")]
+    [InlineData("128.0.0.0/1")]
+    [InlineData("10.0.0.0/7")]
+    [InlineData("2000::/3")]
+    [InlineData("fc00::/6")]
+    public void A_lan_list_refuses_a_network_shorter_than_8_or_16_bits(string entry)
+    {
+        Assert.Null(GateRules.ParseNetworks([entry]).Invalid);
+        Assert.Contains("covers a large part of the internet", GateRules.TooWide(entry), StringComparison.Ordinal);
+        Assert.Contains("LAN lists are for your own networks", GateRules.TooWide(entry), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("8.0.0.0/12", "/16")]
+    [InlineData("192.168.0.0/15", "/16")]
+    [InlineData("::ffff:8.0.0.0/108", "/16")]
+    [InlineData("2001:db8::/31", "/32")]
+    public void A_lan_list_refuses_a_public_network_wider_than_16_or_32_bits(string entry, string limit)
+    {
+        Assert.Contains($"is a public network wider than {limit}. LAN lists are for your own networks", GateRules.TooWide(entry), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("192.168.0.0/24")]
+    [InlineData("10.0.0.0/8")]
+    [InlineData("172.16.0.0/12")]
+    [InlineData("192.168.0.0/16")]
+    [InlineData("100.64.0.0/10")]
+    [InlineData("127.0.0.0/8")]
+    [InlineData("169.254.0.0/16")]
+    [InlineData("fc00::/7")]
+    [InlineData("fe80::/10")]
+    [InlineData("::1")]
+    [InlineData("::ffff:192.168.0.0/120")]
+    [InlineData("8.8.0.0/16")]
+    [InlineData("203.0.113.7")]
+    [InlineData("2001:db8::/32")]
+    public void A_lan_list_takes_private_ranges_at_their_size_and_small_public_ones(string entry)
+    {
+        Assert.Null(GateRules.TooWide(entry));
     }
 
     [Fact]

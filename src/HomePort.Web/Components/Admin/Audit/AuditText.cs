@@ -143,6 +143,7 @@ internal static partial class AuditText
         ["gate.app.update"] = "Changed gated app",
         ["gate.app.delete"] = "Deleted gated app",
         ["gate.app.public"] = "Made gated app public",
+        ["gate.app.public-paths"] = "Made paths of gated app public",
         ["gate.import"] = "Imported gate rules",
         ["config.update"] = "Changed settings",
         ["config.apikey"] = "Generated a new API key",

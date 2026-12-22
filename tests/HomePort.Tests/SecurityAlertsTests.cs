@@ -330,6 +330,38 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task Paths_made_public_alert_once_per_save_naming_the_host_and_plain_paths()
+    {
+        await UseSettingsAsync(s => s.NewAdmin = false);
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+        var admin = await Factory.AddUserAsync("alerts-paths-admin", GroupLevels.Admin);
+        const string Open = "made public, open without signing in to HomePort: ";
+
+        await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 3 'tv.example.com': 1 path {Open}/api", admin);
+        await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 3 'tv.example.com': 2 paths {Open}/api/v2, /share; asked for by token 'x'", admin);
+        await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 3 'tv.example.com': 5 paths {Open}/a, /b, /c, /d, /e", admin);
+        // A path that doesn't read as a plain one isn't repeated.
+        await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 4 'nas.example.com': 2 paths {Open}/<b>hp_secret</b>, /x", admin);
+
+        var alerts = await ScanAsync();
+        Assert.All(alerts, alert => Assert.Equal(SecurityEvent.AppPublic, alert.Event));
+        Assert.Equal(
+            [
+                "A path on tv.example.com was made public: /api", "Paths on tv.example.com were made public: /api/v2, /share",
+                "Paths on tv.example.com were made public: /a, /b, /c and 2 more", "Paths on nas.example.com were made public",
+            ],
+            alerts.Select(a => a.Title));
+        Assert.StartsWith("alerts-paths-admin made /api on tv.example.com public with a path rule", alerts[0].Text, StringComparison.Ordinal);
+        Assert.StartsWith("alerts-paths-admin made 2 paths on nas.example.com public", alerts[3].Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("hp_secret", string.Concat(alerts.Select(a => a.Title + a.Text)), StringComparison.Ordinal);
+
+        await UseSettingsAsync(s => (s.NewAdmin, s.AppPublic) = (false, false));
+        await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 5 'quiet.example.com': 1 path {Open}/api", admin);
+        Assert.Empty(await ScanAsync());
+    }
+
+    [Fact]
     public async Task A_restart_carries_on_from_where_the_last_look_stopped()
     {
         await UseSettingsAsync();

@@ -468,6 +468,50 @@ public sealed class GateImportTests
     }
 
     [Fact]
+    public async Task The_admin_form_writes_one_paths_made_public_entry_per_save_that_opens_paths()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com")] };
+        var admin = await factory.AddUserAsync("public-paths-admin", GroupLevels.Admin);
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
+        var options = factory.Services.GetRequiredService<HomePortOptions>();
+        Task<AdminError?> Save(GateAppForm form) => RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form));
+        Task<GateAppForm> EditAsync(string host) => QueryAsync(factory, async db =>
+            GateAdmin.ToForm(await db.GatedApps.AsNoTracking().SingleAsync(a => a.Host == host, Cancel), new HashSet<int>(), new HashSet<int>()));
+        GatePathRule Rule(string prefix, GatePathAccess access) => new() { Prefix = prefix, Access = access };
+
+        // Two paths opened in one save are one entry.
+        Assert.Null(await Save(new GateAppForm
+        {
+            Host = "vault.example.com", BackendUrl = "http://192.168.1.10:80", Mode = GateMode.Lan,
+            PathRules = [Rule("/api", GatePathAccess.Public), Rule("/share", GatePathAccess.Public), Rule("/admin", GatePathAccess.SignIn)],
+        }));
+        var vault = await EditAsync("vault.example.com");
+        vault.Maintenance = true;
+        Assert.Null(await Save(vault));
+        // A rule changed to public opens its path.
+        vault.PathRules[2].Access = GatePathAccess.Public;
+        Assert.Null(await Save(vault));
+        // Rules on a LAN-only app never reach past the LAN; leaving LAN only opens them all.
+        (vault.Mode, vault.LanCidrs) = (GateMode.LanOnly, "192.168.0.0/24");
+        vault.PathRules.Add(Rule("/lan", GatePathAccess.Public));
+        Assert.Null(await Save(vault));
+        vault.Mode = GateMode.Lan;
+        Assert.Null(await Save(vault));
+        // An app that is public says so once, not path by path; and its paths were already open.
+        Assert.Null(await Save(new GateAppForm { Host = "jelly.example.com", BackendUrl = "http://192.168.1.10:8096", Mode = GateMode.Open, PathRules = [Rule("/api", GatePathAccess.Public)] }));
+        var jelly = await EditAsync("jelly.example.com");
+        jelly.PathRules.Add(Rule("/web", GatePathAccess.Public));
+        Assert.Null(await Save(jelly));
+
+        var made = await QueryAsync(factory, db => db.AuditLog.AsNoTracking().Where(a => a.Action.StartsWith(GateAdmin.PublicAction)).OrderBy(a => a.Id)
+            .Select(a => new { a.Action, a.Detail }).ToListAsync(Cancel));
+        Assert.Equal([GateAdmin.PublicPathsAction, GateAdmin.PublicPathsAction, GateAdmin.PublicPathsAction, GateAdmin.PublicAction], made.Select(a => a.Action));
+        Assert.Equal($"Gated app {vault.Id} 'vault.example.com': 2 paths made public, open without signing in to HomePort: /api, /share", made[0].Detail);
+        Assert.EndsWith("1 path made public, open without signing in to HomePort: /admin", made[1].Detail, StringComparison.Ordinal);
+        Assert.EndsWith("4 paths made public, open without signing in to HomePort: /api, /share, /admin, /lan", made[2].Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_import_previews_without_changing_anything_then_adds_and_updates_apps_for_admins_only()
     {
         using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com")] };
@@ -516,7 +560,8 @@ public sealed class GateImportTests
         Assert.Equal(("http://192.168.0.20:8989/", GroupLevels.User, GateFraming.OnlyHomePort), (sonarr.BackendUrl, sonarr.MinGroupId, sonarr.Framing));
         Assert.Equal(["192.168.0.0/24"], (await QueryAsync(factory, db => new SettingsStore(db, TimeProvider.System).GetAsync<GateSettings>(GateSettings.Section, Cancel))).LanNetworks);
         var audit = await QueryAsync(factory, db => db.AuditLog.AsNoTracking().Where(a => a.Action.StartsWith("gate.")).OrderBy(a => a.Id).Select(a => a.Action).ToListAsync(Cancel));
-        Assert.Equal(["gate.app.update", "gate.app.create", "gate.app.create", "gate.import"], audit);
+        // The new vault app opens /api with a path rule, written for the security alert.
+        Assert.Equal(["gate.app.update", "gate.app.create", "gate.app.create", GateAdmin.PublicPathsAction, "gate.import"], audit);
 
         var again = await QueryAsync(factory, db => GateImport.PreviewAsync(db, caller, TimeProvider.System, options, Example));
         Assert.All(again.Changes, change => Assert.Equal("No change", change.Action));
