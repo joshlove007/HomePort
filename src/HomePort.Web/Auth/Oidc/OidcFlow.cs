@@ -4,7 +4,9 @@ using HomePort.Data;
 using HomePort.Web.Hosting;
 using HomePort.Web.Users.Avatars;
 using HomePort.Web.Users.Identity;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth.Oidc;
 
@@ -39,7 +41,8 @@ internal static partial class OidcFlow
     /// Starts a sign-in (or, with <paramref name="linkUserId"/>, linking an identity to a signed-in user) and returns the
     /// identity provider URL to send the browser to. Throws when the provider's discovery document can't be read.
     /// </summary>
-    public static async Task<string> StartAsync(HttpContext http, OidcPreset preset, OidcProviderSettings provider, string? returnUrl, int? linkUserId)
+    public static async Task<string> StartAsync(
+        HttpContext http, OidcPreset preset, OidcProviderSettings provider, string? returnUrl, int? linkUserId, OidcStartOptions? options = null)
     {
         var discoveryUrl = preset.DiscoveryUrlFor(provider) ?? throw new InvalidOperationException("No discovery URL configured.");
         if (string.IsNullOrWhiteSpace(provider.ClientId))
@@ -54,10 +57,14 @@ internal static partial class OidcFlow
             throw new InvalidOperationException($"Discovery document missing: {missing}");
         }
 
-        var pending = OidcPending.Create(preset.Id, Now(http), IsLocalPath(returnUrl) ? returnUrl : null, linkUserId);
+        var pending = OidcPending.Create(preset.Id, Now(http), IsLocalPath(returnUrl) ? returnUrl : null, linkUserId) with
+        {
+            Retried = options?.Retried == true,
+            Recheck = options?.Recheck,
+        };
         pending.Save(http);
 
-        return QueryHelpers.AddQueryString(discovery.AuthorizationEndpoint!, new Dictionary<string, string?>
+        var parameters = new Dictionary<string, string?>
         {
             ["response_type"] = "code",
             ["client_id"] = provider.ClientId.Trim(),
@@ -67,7 +74,18 @@ internal static partial class OidcFlow
             ["nonce"] = pending.Nonce,
             ["code_challenge"] = pending.CodeChallenge,
             ["code_challenge_method"] = "S256",
-        });
+        };
+        if (options?.Prompt is { } prompt)
+        {
+            parameters["prompt"] = prompt;
+        }
+
+        if (options?.AcrValues is { } acrValues)
+        {
+            parameters["acr_values"] = acrValues;
+        }
+
+        return QueryHelpers.AddQueryString(discovery.AuthorizationEndpoint!, parameters);
     }
 
     /// <summary>The callback: checks everything, signs the user in and redirects home, or shows a readable error page.</summary>
@@ -97,6 +115,12 @@ internal static partial class OidcFlow
         var expired = stateMatches && pending!.IsExpired(Now(http));
         var use = stateMatches && !expired ? pending!.TryConsume(http) : StateUse.AlreadyUsed;
         var firstUse = use == StateUse.Consumed;
+
+        // A re-check of a signed-in session (prompt=none) that this browser started: its own rules, errors included.
+        if (firstUse && pending!.Recheck is not null)
+        {
+            return await OidcRecheck.CompleteAsync(http, providerId, pending);
+        }
 
         if (!string.IsNullOrEmpty(query["error"]))
         {
@@ -148,58 +172,8 @@ internal static partial class OidcFlow
         var preset = OidcPresets.Find(providerId)!;
         var provider = config.GetProvider(providerId);
         var name = preset.NameFor(provider);
-        var oidc = services.GetRequiredService<OidcHttp>();
-        OidcDiscovery discovery;
-        try
-        {
-            discovery = await oidc.GetDiscoveryAsync(preset.DiscoveryUrlFor(provider) ?? string.Empty, fresh: false, cancellationToken);
-        }
-        catch (OidcConfigurationException exception)
-        {
-            throw new OidcSignInException(exception.Message);
-        }
-        catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidOperationException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
-        {
-            throw new OidcSignInException($"{name}'s discovery document couldn't be read. Try again in a moment.");
-        }
-
-        if (discovery.MissingField() is { } missing)
-        {
-            throw new OidcSignInException($"Discovery document missing: {missing}");
-        }
-
-        var clientId = provider.ClientId.Trim();
-        var form = new Dictionary<string, string>
-        {
-            ["grant_type"] = "authorization_code",
-            ["code"] = code,
-            ["redirect_uri"] = RedirectUri(BaseUrl(http), providerId),
-            ["client_id"] = clientId,
-            ["code_verifier"] = pending.Verifier,
-        };
-        await AddClientAuthenticationAsync(http, preset, provider, discovery, form);
-
-        var tokens = await oidc.ExchangeCodeAsync(discovery.TokenEndpoint!, form, preset.IsEntra && provider.UsesCertificate, cancellationToken);
-        var idClaims = await IdTokenValidator.ValidateAsync(oidc, discovery, clientId, tokens.IdToken, pending.Nonce, cancellationToken);
-        var claims = idClaims;
-        // Entra's userinfo lacks groups and preferred_username, so Entra uses the ID token alone.
-        if (!preset.IsEntra && !string.IsNullOrEmpty(discovery.UserinfoEndpoint) && !string.IsNullOrEmpty(tokens.AccessToken) &&
-            await oidc.GetUserInfoAsync(discovery.UserinfoEndpoint, tokens.AccessToken, cancellationToken) is { } userInfo)
-        {
-            claims = Merge(idClaims, userInfo);
-        }
-
-        var groupClaim = preset.GroupClaimFor(provider, settings);
-        var identity = OidcIdentity.From(claims, groupClaim, preset, provider);
-        var groups = identity.Groups;
-        if (preset.IsEntra && OidcIdentity.HasGroupOverage(claims, groupClaim))
-        {
-            groups = (string.IsNullOrEmpty(tokens.AccessToken) ? null : await oidc.GetEntraGroupsAsync(tokens.AccessToken, cancellationToken))
-                ?? throw new OidcSignInException(
-                    "Your group memberships couldn't be read in full from Microsoft Graph, so HomePort can't tell which group you belong in. Try again in a moment; if it keeps happening, an admin should check that the app registration has GroupMember.Read.All.");
-        }
-
-        var mapped = GroupMapper.Map(groups, provider.GroupMappings is { Count: > 0 } own ? own : settings.GroupMappings ?? [], settings.GroupMappingMode);
+        var redeemed = await RedeemAsync(http, config, preset, provider, pending, code);
+        var (tokens, claims, identity) = (redeemed.Tokens, redeemed.Claims, redeemed.Identity);
         var db = services.GetRequiredService<HomePortDb>();
         var now = Now(http).UtcDateTime;
 
@@ -219,7 +193,7 @@ internal static partial class OidcFlow
         IReadOnlyList<string>? graphOtherMails = null;
         if (provider.Attributes.ReadsGraphOtherMails(IdentitySources.Defaults(preset)) && identity.IdentifiersVouched && !string.IsNullOrEmpty(tokens.AccessToken))
         {
-            graphOtherMails = await oidc.GetEntraOtherMailsAsync(tokens.AccessToken, cancellationToken);
+            graphOtherMails = await Client(http).GetEntraOtherMailsAsync(tokens.AccessToken, cancellationToken);
         }
 
         var attributes = IdentityValues.FromClaims(
@@ -230,26 +204,22 @@ internal static partial class OidcFlow
         // A new account is named by the mapped short user name claim when there is one.
         var avatars = await store.GetAsync<AvatarSettings>(AvatarSettings.Section, cancellationToken);
         var forAccount = identity with { Username = attributes.Username?.Value ?? identity.Username };
+        // The group mapping is saved only once the sign-in has passed its second step (FinishSignInAsync), so a sign-in
+        // refused here can't move the account (and its other sessions) into a group that needs one.
+        var updateGroups = provider.ShouldUpdateGroups(settings);
         var user = await OidcAccounts.FindOrCreateAsync(
-            db, settings, providerId, name, avatars.Sync ? forAccount with { Picture = null } : forAccount, mapped, provider.ShouldUpdateGroups(settings), now,
+            db, settings, providerId, name, avatars.Sync ? forAccount with { Picture = null } : forAccount, redeemed.MappedGroup, updateGroups: false, now,
             services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken);
-        var syncLogger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(IdentitySync));
-        if (await IdentitySync.ApplyAsync(
-                services.GetRequiredService<IServiceScopeFactory>(), user.Id, providerId, new IdentityLink(providerId, identity.Issuer, identity.Subject), attributes, syncLogger, cancellationToken) is { } snapshot)
-        {
-            IdentitySync.Refresh(db, user, snapshot);
-        }
+        var stamp = user.SecurityStamp;
+        var group = await OidcAccounts.GroupAfterMappingAsync(db, settings, user, redeemed.MappedGroup, updateGroups, cancellationToken);
+        var account = new OidcAccountUpdate(
+            identity.Issuer, identity.Subject, redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), attributes);
 
-        if (user.GroupId == GroupLevels.Admin)
+        if (group == GroupLevels.Admin)
         {
             services.GetService<IdentityPreviews>()?.RememberClaims(user.Id, providerId, claims);
         }
 
-        var signInPage = await store.GetAsync<OidcSignInPageSettings>(OidcSignInPageSettings.Section, cancellationToken);
-        // The session and its sign-in entry are saved together, so the entry can name the session.
-        await Sessions.StartAsync(http, user, signInPage.SessionLifetime,
-            new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "signin.oidc", Detail = $"Signed in with {providerId}" });
-        http.Response.Cookies.Delete(OidcSetup.NoRedirectCookie, new CookieOptions { Path = "/" });
         var providerTokens = new Dictionary<string, string>();
         if (preset.IsEntra && !string.IsNullOrEmpty(tokens.AccessToken))
         {
@@ -272,10 +242,170 @@ internal static partial class OidcFlow
             providerTokens["trustedEmail"] = trustedEmail;
         }
 
-        await services.GetRequiredService<SignInHooks>().RunSignedInAsync(new SignInEvent(http, user, $"oidc:{providerId}", null, providerTokens), cancellationToken);
+        // The second step, judged on the group the person landed in after group mapping.
+        var proved = OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr);
+        var retryAcr = OidcAssurance.RetryAcr(provider, redeemed.Discovery);
+        var needsCodeAnswer = !(provider.TrustProviderTwoFactor && proved) && (!provider.TrustProviderTwoFactor || OidcAssurance.Requires(provider.TwoFactor, group));
+        var hasCode = needsCodeAnswer && await services.GetRequiredService<PasswordSignIn>().HasTwoFactorAsync(user, cancellationToken);
+        var step = OidcAssurance.Decide(provider, group, proved, pending.Retried, retryAcr is not null, hasCode);
+        var info = OidcSessionInfo.From(
+            providerId, redeemed.IdClaims, step == TwoFactorStep.Continue && provider.TrustProviderTwoFactor && proved ? OidcAssurance.ByProvider : null,
+            provider.SignOutAtProvider ? OidcSessionInfo.ProtectIdToken(services, tokens.IdToken) : null);
+        switch (step)
+        {
+            case TwoFactorStep.RetryAtProvider:
+                return Results.Redirect(await StartAsync(http, preset, provider, pending.ReturnUrl, null, new OidcStartOptions(Prompt: redeemed.Discovery.SupportsPrompt("login") ? "login" : null, AcrValues: retryAcr, Retried: true)));
+            case TwoFactorStep.Refuse:
+                await AuditAsync(db, now, user.Id, user.Username, "signin.oidc-refused", $"{providerId} didn't confirm a second sign-in step", cancellationToken);
+                throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name));
+            case TwoFactorStep.AskHomePortCode:
+                return Results.Redirect(OidcTwoStep.Begin(http, user, new OidcTwoStepState(info, providerTokens, pending.ReturnUrl ?? (http.Request.PathBase + "/").ToString(), account)));
+        }
+
+        if (!await FinishSignInAsync(http, user, info, providerTokens, account, stamp, cancellationToken))
+        {
+            throw new OidcSignInException(EndedWhileFinishing);
+        }
+
         return Results.Redirect(pending.ReturnUrl ?? BaseUrl(http));
     }
 
+    internal const string EndedWhileFinishing = "Your sign-in was ended while it was being finished (signed out at the provider, or your account changed). Please sign in again.";
+
+    /// <summary>
+    /// Saves the group mapping (<paramref name="account"/>), starts the session (with what the provider said about the
+    /// sign-in), then saves the provider's names and addresses and runs the signed-in hooks. The account's security
+    /// stamp must still be <paramref name="expectedStamp"/>
+    /// (as when the sign-in or its two-factor challenge was checked), and the provider mustn't have logged it out meanwhile
+    /// (<see cref="OidcRecentLogouts"/>, its sid or the person): both are checked before the mapping is saved and again
+    /// once the session exists, which is then revoked at once and false returned. Throws
+    /// <see cref="OidcSignInException"/> when the account can't sign in any more, or the group it lands in needs a second
+    /// step this sign-in didn't have.
+    /// </summary>
+    internal static async Task<bool> FinishSignInAsync(
+        HttpContext http, User user, OidcSessionInfo info, Dictionary<string, string> providerTokens, OidcAccountUpdate account, string expectedStamp, CancellationToken cancellationToken)
+    {
+        var services = http.RequestServices;
+        var now = Now(http).UtcDateTime;
+        var db = services.GetRequiredService<HomePortDb>();
+        var store = services.GetRequiredService<SettingsStore>();
+        var config = await OidcConfig.LoadAsync(store, cancellationToken);
+        var provider = config.GetProvider(info.ProviderId);
+        var name = OidcPresets.Find(info.ProviderId)?.NameFor(provider) ?? info.ProviderId;
+        var logouts = services.GetRequiredService<OidcRecentLogouts>();
+        bool LoggedOut() => logouts.Has(info.ProviderId, info.Sid) || logouts.SubjectEndedSince(info.ProviderId, account.Subject, account.Started);
+        var group = await OidcAccounts.RefreshAsync(
+            db, config.Global, info.ProviderId, name, account.Issuer, account.Subject, account.MappedGroup, account.UpdateGroups, user.Id, now,
+            services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp, loggedOut: LoggedOut);
+        // The last-Admin rule may have decided differently by the time the mapping was saved.
+        if (info.SecondFactor is null && OidcAssurance.Requires(provider.TwoFactor, group))
+        {
+            throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name));
+        }
+
+
+        var signInPage = await store.GetAsync<OidcSignInPageSettings>(OidcSignInPageSettings.Section, cancellationToken);
+        // The session and its sign-in entry are saved together, so the entry can name the session.
+        var session = await Sessions.StartAsync(http, user, signInPage.SessionLifetime,
+            new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "signin.oidc", Detail = $"Signed in with {info.ProviderId}" },
+            describe: session => info.ApplyTo(session, now));
+        // Read again now the session exists: a logout or "sign out everywhere" that ran meanwhile can't have missed it.
+        var stampNow = await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken);
+        if (stampNow != expectedStamp || LoggedOut())
+        {
+            await db.Sessions.Where(s => s.Id == session.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+            await http.SignOutAsync(AuthSetup.Scheme);
+            http.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity());
+            return false;
+        }
+
+        // The names and addresses only now the sign-in has passed every check: the email is where password recovery goes.
+        if (account.Attributes is { } attributes &&
+            await IdentitySync.ApplyAsync(
+                services.GetRequiredService<IServiceScopeFactory>(), user.Id, info.ProviderId, new IdentityLink(info.ProviderId, account.Issuer, account.Subject), attributes,
+                services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(IdentitySync)), cancellationToken) is { } snapshot)
+        {
+            IdentitySync.Refresh(db, user, snapshot);
+        }
+        http.Response.Cookies.Delete(OidcSetup.NoRedirectCookie, new CookieOptions { Path = "/" });
+        await services.GetRequiredService<SignInHooks>().RunSignedInAsync(new SignInEvent(http, user, info.Method, null, providerTokens), cancellationToken);
+        return true;
+    }
+
+    /// <summary>What the callback learned from the provider: tokens, claims, who it is and the group mapping says.</summary>
+    internal sealed record Redeemed(OidcDiscovery Discovery, OidcTokens Tokens, JsonElement IdClaims, JsonElement Claims, OidcIdentity Identity, int? MappedGroup)
+    {
+        // The generated ToString would print the tokens' claims.
+        public override string ToString() => "Redeemed { *** }";
+    }
+
+    /// <summary>
+    /// Redeems the code and checks everything the provider sent: the ID token (signature against the pinned keys, issuer,
+    /// audience, expiry, nonce), userinfo, and the groups (from Microsoft Graph when Entra's token has too many).
+    /// Throws <see cref="OidcSignInException"/>, or <see cref="OidcProviderUnreachableException"/> when it's worth trying later.
+    /// </summary>
+    internal static async Task<Redeemed> RedeemAsync(HttpContext http, OidcConfig config, OidcPreset preset, OidcProviderSettings provider, OidcPending pending, string code)
+    {
+        var cancellationToken = http.RequestAborted;
+        var name = preset.NameFor(provider);
+        var client = Client(http);
+        OidcDiscovery discovery;
+        try
+        {
+            discovery = await client.GetDiscoveryAsync(preset.DiscoveryUrlFor(provider) ?? string.Empty, fresh: false, cancellationToken);
+        }
+        catch (OidcConfigurationException exception)
+        {
+            throw new OidcSignInException(exception.Message);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidOperationException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            throw new OidcProviderUnreachableException($"{name}'s discovery document couldn't be read. Try again in a moment.");
+        }
+
+        if (discovery.MissingField() is { } missing)
+        {
+            throw new OidcSignInException($"Discovery document missing: {missing}");
+        }
+
+        var clientId = provider.ClientId.Trim();
+        var form = new Dictionary<string, string>
+        {
+            ["grant_type"] = "authorization_code",
+            ["code"] = code,
+            ["redirect_uri"] = RedirectUri(BaseUrl(http), preset.Id),
+            ["client_id"] = clientId,
+            ["code_verifier"] = pending.Verifier,
+        };
+        await AddClientAuthenticationAsync(http, preset, provider, discovery, form);
+
+        var tokens = await client.ExchangeCodeAsync(discovery.TokenEndpoint!, form, preset.IsEntra && provider.UsesCertificate, cancellationToken);
+        var idClaims = await IdTokenValidator.ValidateAsync(client, discovery, clientId, tokens.IdToken, pending.Nonce, provider.PinnedKeys, cancellationToken);
+        var claims = idClaims;
+        // Entra's userinfo lacks groups and preferred_username, so Entra uses the ID token alone. So does a provider with
+        // pinned keys: userinfo isn't signed, and a taken-over website could answer it with any groups or email it likes.
+        if (!preset.IsEntra && provider.PinnedKeys.Count == 0 && !string.IsNullOrEmpty(discovery.UserinfoEndpoint) && !string.IsNullOrEmpty(tokens.AccessToken) &&
+            await client.GetUserInfoAsync(discovery.UserinfoEndpoint, tokens.AccessToken, cancellationToken) is { } userInfo)
+        {
+            claims = Merge(idClaims, userInfo);
+        }
+
+        var groupClaim = preset.GroupClaimFor(provider, config.Global);
+        var identity = OidcIdentity.From(claims, groupClaim, preset, provider);
+        var groups = identity.Groups;
+        if (preset.IsEntra && OidcIdentity.HasGroupOverage(claims, groupClaim))
+        {
+            groups = (string.IsNullOrEmpty(tokens.AccessToken) ? null : await client.GetEntraGroupsAsync(tokens.AccessToken, cancellationToken))
+                ?? throw new OidcProviderUnreachableException(
+                    "Your group memberships couldn't be read in full from Microsoft Graph, so HomePort can't tell which group you belong in. Try again in a moment; if it keeps happening, an admin should check that the app registration has GroupMember.Read.All.");
+        }
+
+        var settings = config.Global;
+        var mapped = GroupMapper.Map(groups, provider.GroupMappings is { Count: > 0 } own ? own : settings.GroupMappings ?? [], settings.GroupMappingMode);
+        return new Redeemed(discovery, tokens, idClaims, claims, identity, mapped);
+    }
+
+    private static OidcHttp Client(HttpContext http) => http.RequestServices.GetRequiredService<OidcHttp>();
     /// <summary>
     /// Entra with a certificate signs a client assertion; a public client sends nothing (PKCE alone); otherwise the secret
     /// goes in the form (<c>client_secret_post</c>) if there is one.
@@ -349,3 +479,6 @@ internal static partial class OidcFlow
     [LoggerMessage(EventId = 410, Level = LogLevel.Warning, Message = "OIDC sign-in with {Provider} failed: {Reason}")]
     private static partial void LogSignInFailed(ILogger logger, string provider, string reason);
 }
+
+/// <summary>Extra authorization request parameters: a re-check (<c>prompt=none</c>) or asking once more for a second step.</summary>
+internal sealed record OidcStartOptions(string? Prompt = null, string? AcrValues = null, bool Retried = false, string? Recheck = null);

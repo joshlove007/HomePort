@@ -41,6 +41,15 @@ internal sealed class OidcConsumedStates(TimeProvider time, int capacity = 100_0
         }
     }
 
+    /// <summary>Whether <paramref name="state"/> is remembered and hasn't expired.</summary>
+    public bool Contains(string state)
+    {
+        lock (_lock)
+        {
+            return _consumed.TryGetValue(state, out var keepUntil) && keepUntil > time.GetUtcNow();
+        }
+    }
+
     /// <param name="keepUntil">When the state's cookie stops being accepted anyway.</param>
     public StateUse TryConsume(string state, DateTimeOffset keepUntil)
     {
