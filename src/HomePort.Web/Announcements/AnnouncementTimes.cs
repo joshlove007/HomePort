@@ -43,8 +43,9 @@ internal static class AnnouncementTimes
                 return new(kept, null, [], null);
             }
 
+            // The other occurrence is the same wall time an offset away: shift the stored instant, seconds and all.
             return offset is { } other && other != keptOffset && choices.Contains(other)
-                ? new(DateTime.SpecifyKind(parsed!.Value - other, DateTimeKind.Utc), null, choices, other)
+                ? new(DateTime.SpecifyKind(kept + (keptOffset - other), DateTimeKind.Utc), null, choices, other)
                 : new(kept, null, choices, keptOffset);
         }
 
