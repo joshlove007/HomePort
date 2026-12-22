@@ -29,7 +29,7 @@ internal static class WidgetCategories
         "qbittorrent" or "deluge" or "transmission" or "sabnzbd" or "nzbget" or "jackett" or "prowlarr" => Downloads,
         var queue when queue.EndsWith("queue", StringComparison.Ordinal) => Downloads,
         "pihole" or "adguard" or "unifi" or "speedtest" => Network,
-        "netdata" or "uptimekuma" or "healthchecks" or "octoprint" or "monitorr" or "prompage" => Monitoring,
+        "netdata" or "uptimekuma" or "healthchecks" or "octoprint" or "monitorr" or "prompage" or "ship" => Monitoring,
         _ => Other,
     };
 }

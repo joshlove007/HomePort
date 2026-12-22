@@ -4,6 +4,8 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>HomePort.Tests</RootNamespace>
     <IsPackable>false</IsPackable>
+    <!-- The suite starts over a thousand short-lived app hosts; profiling code that runs a few times costs more than it saves. -->
+    <TieredPGO>false</TieredPGO>
   </PropertyGroup>
 
   <ItemGroup>

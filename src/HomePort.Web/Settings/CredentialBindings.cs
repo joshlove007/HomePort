@@ -63,6 +63,7 @@ internal static class CredentialBindings
         new("homepage.jdownloader", ["homepage.jdownloader.password"], [], IntegrationAddress),
         new("homepage.tautulli", ["homepage.tautulli.apiKey"], [], TautulliAddress),
         new("homepage.uptimekuma", ["homepage.uptimekuma.apiKey"], [], IntegrationAddress),
+        new("homepage.ship", ["homepage.ship.metricsToken"], ["tokenFile"], IntegrationAddress),
         new("homepage.healthchecks", ["homepage.healthchecks.apiKey"], [], HealthChecksAddresses),
         new("homepage.prompage", ["homepage.prompage.token"], [], IntegrationAddress),
         new("homepage.pihole", ["homepage.pihole.token"], [], PiholeAddresses),

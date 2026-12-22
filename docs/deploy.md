@@ -201,8 +201,8 @@ Check from a browser: `https://homeport-test.josh-nas.com/healthz` says `Healthy
   To use it, uncomment the `secrets:` blocks in the compose file, put the secret in
   `/volume1/docker/homeport/secrets/<name>`, `sudo chown 1654:1654` and `sudo chmod 400` it. The email page's SMTP
   password (*Admin > System > Email*, see [email-and-self-service.md](email-and-self-service.md)) takes one too, and
-  so do the Jellyfin and Seerr API keys and the Seerr fallback password (*Admin > App sign-on*). Other settings
-  don't take file references yet.
+  so do the Jellyfin and Seerr API keys and the Seerr fallback password (*Admin > App sign-on*) and the SHIP card's
+  metrics token (*Admin > Homepage > SHIP*). Other settings don't take file references yet.
 - **Entra without a client secret.** The Entra provider page can make a certificate instead (kept in `/config/keys`,
   valid two years); upload the public `.cer` to the app registration under *Certificates & secrets*. Then there's no
   client secret to store at all.

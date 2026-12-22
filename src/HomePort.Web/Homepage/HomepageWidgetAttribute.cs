@@ -20,6 +20,9 @@ internal sealed class HomepageWidgetAttribute(string type, string title) : Attri
     /// <summary>Position given to the widget until an admin orders the homepage (lower is higher).</summary>
     public int Order { get; set; } = 100;
 
+    /// <summary>Who sees the card until an admin picks a group (<c>HomepageItem.RequiredGroupId</c> of a new item).</summary>
+    public int DefaultGroupId { get; set; } = HomePort.Data.GroupLevels.User;
+
     /// <summary>How often the card reloads its data unless the settings say otherwise; 0 loads it once.</summary>
     public int RefreshSeconds { get; set; } = 60;
 

@@ -23,7 +23,7 @@ internal sealed record WidgetRow(string Type, string Title, HomepageWidgetInfo? 
 
     public bool Enabled => Parts?.Any(part => part.Enabled) ?? Item?.Enabled ?? false;
 
-    public int GroupId => Item?.RequiredGroupId ?? GroupLevels.User;
+    public int GroupId => Item?.RequiredGroupId ?? Widget?.Attribute.DefaultGroupId ?? GroupLevels.User;
 
     public int Order => Item?.Order ?? Widget?.Attribute.Order ?? int.MaxValue;
 

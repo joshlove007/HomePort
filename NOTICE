@@ -18,3 +18,7 @@ Attribution and full license texts are in THIRD-PARTY-NOTICES.txt.
 
 The Microsoft logo on the "Sign in with Microsoft" button is a trademark of Microsoft, shown as Microsoft's sign-in
 branding guidelines describe.
+
+The SHIP mark in src/HomePort.Web/wwwroot/icons/ship.svg, the SHIP card's logo, is SHIP's docs/branding/ship-mark.svg,
+unmodified, from SHIP (https://github.com/joshlove007/SHIP), Copyright (c) Josh Lovelace, licensed under the Apache
+License, Version 2.0.
