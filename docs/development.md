@@ -322,7 +322,17 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   `invite-create:<user id>`, `chat-user:<user id>`, `healthchecks-run:<user id>` and `shuckstop-run:<user id>`; the
   compat 2FA routes add `2fa-setup:<user id>` and `2fa-code:<user id>`.
 - **Sign-in page links**: `SelfServiceLinks.ForSignInAsync` picks "Forgot password?" (HomePort's reset page while it
-  works, else `loginResetUrl`) and "Create account" (`loginRegisterUrl` when set, else HomePort's form while open).
+  works, else `loginResetUrl`, else the password portal's forgot page) and "Create account" (`loginRegisterUrl` when
+  set, else HomePort's form while open, else the portal's register page).
+- **Password portal** (`SelfService/PasswordPortalSettings.cs`, `passwordPortal` in `signin.selfservice`): an optional
+  outside site for directory passwords. Its links (`ChangeLink`, `ForgotLink`, `RegisterLink`) re-check the address
+  every time they're read (https, or http to a LAN host; no credentials), so only `Problem()` decides what saves.
+  `PasswordRecovery.DirectoryResetLink` is `loginResetUrl`, else the portal's forgot page.
+- **Password expiry** (`SelfService/PasswordExpiry.cs`): an Active Directory sign-in also asks for
+  `msDS-UserPasswordExpiryTimeComputed` in the lookup it does as the person; `PasswordCheck.PasswordExpires` (kept
+  across the two-factor step in `TwoFactorPending.Entry`) lands in `Session.PasswordExpires`, and
+  `Components/Layout/PasswordExpiryBanner.razor` in the portal layout reads only that column. Dismissing sets a
+  browser-session cookie derived from the session id (`js/password-expiry.js`).
 - The pages (`Components/Portal/RecoverPassword.razor`, `ResetPassword.razor`, `Register.razor`,
   `ConfirmRegistration.razor`) are static sign-in pages. Blazor only runs a form handler when that form is on the
   page, so each renders its form on every POST before the handler decides what to show. Admin docs:
