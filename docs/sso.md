@@ -157,7 +157,7 @@ These settings are per provider, on the provider's admin page (**Admin → Sign-
 Every one of them is off, or keeps today's behaviour, until an Admin changes it, and none needs anything special from
 the provider beyond standard OpenID Connect. They work with Microsoft Entra ID, Synology SSO Server, Authentik,
 Keycloak and any other provider that follows the standards. All of them are stored in the provider's settings section
-(`oidc.provider.<id>`): `pinnedKeys`, `twoFactor`, `trustProviderTwoFactor`, `twoFactorAcr`, `signOutAtProvider`,
+(`oidc.<id>`, for example `oidc.keycloak`): `pinnedKeys`, `twoFactor`, `trustProviderTwoFactor`, `twoFactorAcr`, `signOutAtProvider`,
 `backChannelLogout`, `frontChannelLogout` and `recheckHours`.
 
 ### Signing-key pins
