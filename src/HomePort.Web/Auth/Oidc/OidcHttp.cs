@@ -130,11 +130,11 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
         var refreshed = ("oidc-jwks-refreshed", jwksUri);
         if (fresh && cache.TryGetValue(refreshed, out bool worked))
         {
-            // A read that worked moments ago is the provider's current list; one still running or just failed is an
-            // outage for now (so a re-check keeps its session rather than judging the token by the old list).
+            // A read that worked moments ago is the provider's current list; one still running counts as an outage for
+            // now (so a re-check keeps its session rather than judging the token by the old list).
             if (!worked)
             {
-                throw new HttpRequestException($"Reading {jwksUri} again is under way or failed moments ago; HomePort tries again shortly.");
+                throw new HttpRequestException($"Reading {jwksUri} again is under way; HomePort tries again shortly.");
             }
 
             fresh = false;
@@ -151,7 +151,19 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
             cache.Set(refreshed, false, RetryAfterFailure);
         }
 
-        var keys = await FetchAsync(jwksUri, false, async () => new JsonWebKeySet(await http.GetStringAsync(jwksUri, cancellationToken)).GetSigningKeys(), cancellationToken);
+        IList<SecurityKey> keys;
+        try
+        {
+            keys = await FetchAsync(jwksUri, false, async () => new JsonWebKeySet(await http.GetStringAsync(jwksUri, cancellationToken)).GetSigningKeys(), cancellationToken);
+        }
+        catch when (fresh)
+        {
+            // Not this marker's job any more: a caller that gave up mustn't hold others off, and a provider failure is
+            // FetchAsync's backoff to space out.
+            cache.Remove(refreshed);
+            throw;
+        }
+
         cache.Set(key, keys, CacheFor);
         if (fresh)
         {
