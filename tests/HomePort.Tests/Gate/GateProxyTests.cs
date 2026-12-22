@@ -38,7 +38,7 @@ public sealed class GateFixture : IAsyncLifetime
         Backend = await GateBackend.StartAsync();
         Factory = new HomePortFactory
         {
-            Settings = [("HomePort:PublicUrl", PublicUrl)],
+            Settings = [("HomePort:PublicUrl", PublicUrl), (SharedCookie.Setting, SharedCookie.Domain)],
             ConfigureServices = services => services.AddSingleton<TimeProvider>(Clock),
         };
         Client = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
@@ -140,7 +140,8 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     public async Task The_organizr_cookie_counts_except_on_requests_another_site_made()
     {
         var user = await AddUserAsync("compat", GroupLevels.User, password: "Correct-horse-1");
-        using var login = await SigninFixture.CompatLoginAsync(Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", user.Username), ("password", "Correct-horse-1"));
+        // Without cookie handling: the client's cookie jar is for localhost, and refuses the cookie of the shared domain.
+        using var login = await SigninFixture.CompatLoginAsync(fixture.Client, SigninFixture.NewIp(), ("username", user.Username), ("password", "Correct-horse-1"));
         var (name, token) = SigninFixture.FindCookie(login, CompatKeys.CookiePrefix) ?? throw new InvalidOperationException("No compat cookie");
 
         using var sameSite = await SendAsync("sonarr.example.com", "/", $"{name}={token}", headers: [("Sec-Fetch-Site", "same-site")]);

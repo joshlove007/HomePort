@@ -26,7 +26,7 @@ public sealed class GateAccessFixture : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         Backend = await GateBackend.StartAsync();
-        Factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com")] };
+        Factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com"), (SharedCookie.Setting, SharedCookie.Domain)] };
         Client = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
         await Factory.UpdateAsync(async db =>
         {

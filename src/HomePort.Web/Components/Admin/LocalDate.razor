@@ -1,0 +1,14 @@
+@* A day in the viewer's time zone (inside a BrowserZone), like "Tue 22 Dec 2026". *@
+<time datetime="@Value.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture)">@Text</time>
+
+@code {
+    [CascadingParameter]
+    private BrowserTimeZone Zone { get; set; } = BrowserTimeZone.Utc;
+
+    /// <summary>A UTC time.</summary>
+    [Parameter, EditorRequired]
+    public DateTime Value { get; set; }
+
+    private string Text => TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(Value, DateTimeKind.Utc), Zone.Zone)
+        .ToString("ddd d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+}

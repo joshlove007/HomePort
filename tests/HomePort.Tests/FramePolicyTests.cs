@@ -287,6 +287,7 @@ public sealed class FramePolicyShellTests : IClassFixture<HomePortFactory>
         var html = await client.GetStringAsync(new Uri("/tab/Hint%20Refuses", UriKind.Relative), Ct);
 
         Assert.Contains("aria-label=\"Hint Refuses\" data-frame-hint=\"blocked\"", html, StringComparison.Ordinal);
+        Assert.Contains("<h2 data-hp-reason=\"blocked\" hidden>Hint Refuses can't be shown inside HomePort</h2>", System.Net.WebUtility.HtmlDecode(html), StringComparison.Ordinal);
         Assert.DoesNotContain("data-frame-recheck", html, StringComparison.Ordinal);
         Assert.DoesNotContain("src=\"https://hint-refuses", html.Replace("data-src=", "data-x=", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.Contains("aria-label=\"Hint Fine\"", html, StringComparison.Ordinal);

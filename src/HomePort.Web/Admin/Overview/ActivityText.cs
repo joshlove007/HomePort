@@ -49,6 +49,31 @@ internal static partial class ActivityText
         ["audit.prune"] = "cleared old audit entries",
         ["audit.retention"] = "changed how long the audit log is kept",
         ["speedtest.clear"] = "cleared the speed test results",
+        ["setup.complete"] = "finished setting up HomePort",
+        ["signin.selfservice.update"] = "changed Recovery & sign-up",
+        ["apitoken.create"] = "made an API token",
+        ["apitoken.revoke"] = "revoked an API token",
+        ["apitoken.clear"] = "cleared ended API tokens",
+        ["database.backup"] = "made a backup",
+        ["database.backup.delete"] = "deleted a backup",
+        ["database.backup.download"] = "downloaded a backup",
+        ["database.backup.prune"] = "removed old backups",
+        ["database.backup.settings"] = "changed the backup settings",
+        ["database.export"] = "exported the database",
+        ["database.export.download"] = "downloaded a database export",
+        ["database.restore.staged"] = "got a restore ready for the next start",
+        ["database.restore.cancel"] = "cancelled a restore",
+        ["alerts.settings"] = "changed the security alert settings",
+        ["alerts.test"] = "sent a test security alert",
+        ["mail.update"] = "changed the email settings",
+        ["mail.test"] = "sent a test email",
+        ["tab.framecheck"] = "checked whether a tab can be shown inside HomePort",
+    };
+
+    // Areas whose key isn't a word people use.
+    private static readonly Dictionary<string, string> Nouns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["apitoken"] = "API token",
     };
 
     /// <summary>
@@ -171,6 +196,7 @@ internal static partial class ActivityText
         }
 
         var noun = family[..dot].Replace('-', ' ');
+        noun = Nouns.GetValueOrDefault(noun, noun);
         return family[(dot + 1)..].ToLowerInvariant() switch
         {
             "create" => ("added", noun),
@@ -206,6 +232,7 @@ internal static partial class ActivityText
         var verb = dot > 0 ? action[(dot + 1)..].ToLowerInvariant() : string.Empty;
         // A one-word area is a thing ("changed a tab"); a nested one is a settings page ("the homepage plex settings").
         var nested = area.Contains(' ', StringComparison.Ordinal);
+        area = Nouns.GetValueOrDefault(area, area);
         return verb switch
         {
             "create" => $"added {Article(area)} {area}",

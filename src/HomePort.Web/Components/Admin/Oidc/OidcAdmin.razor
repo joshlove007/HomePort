@@ -39,7 +39,7 @@ else
         {
             var provider = _config!.GetProvider(preset.Id);
             var name = AdminName(preset, provider);
-            var state = State(preset.Id, provider);
+            var state = State(preset, provider);
             @* The name is the card's link and covers the whole card; "Link my account" sits above it. *@
             <li class="hp-access-provider">
                 <span class="hp-access-tile hp-access-tile-large hp-access-tile-logo" aria-hidden="true"><ProviderLogo ProviderId="@preset.Id" Size="32" /></span>
@@ -48,6 +48,10 @@ else
                     <div class="hp-access-person-email">@Kind(preset.Id)</div>
                     <div class="hp-access-methods mt-2">
                         <StatusBadge Status="state.Status" Label="@state.Word" Detail="@state.Detail" />
+                        @if (state.Needs is not null)
+                        {
+                            <span class="hp-access-needs">@state.Needs</span>
+                        }
                         @if (_expiry.FirstOrDefault(w => w.ProviderId == preset.Id && w.DaysLeft <= OidcExpiry.WarnDays) is { } due)
                         {
                             <span class="hp-access-pill @(due.DaysLeft < 0 ? "hp-access-pill-error" : "hp-access-pill-warn")">
@@ -61,6 +65,12 @@ else
                 {
                     <div class="hp-access-provider-actions">
                         <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="@(() => Link(preset.Id))" aria-label="@($"Link my account to {name}")">Link my account</MudButton>
+                    </div>
+                }
+                else if (_isAdmin && Missing(preset, provider).Count > 0)
+                {
+                    <div class="hp-access-provider-actions">
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" Href="@($"/admin/oidc/{preset.Id}")" aria-label="@($"Set up {name}")">Set up</MudButton>
                     </div>
                 }
             </li>
@@ -168,21 +178,49 @@ else
     private string DefaultGroupName => _groups.FirstOrDefault(g => g.IsDefault)?.Name ?? GroupName(GroupLevels.User);
 
     /// <summary>A provider's state on its card, in the single sign-on page's own words with the shared status colours.</summary>
-    internal sealed record ProviderState(AdminStatus Status, string Word, string? Detail = null);
+    internal sealed record ProviderState(AdminStatus Status, string Word, string? Detail = null)
+    {
+        /// <summary>What a provider that isn't set up still needs, as a line under its status: "Needs a client ID."</summary>
+        public string? Needs { get; init; }
+    }
 
     /// <summary>
-    /// Off (switched off, or every provider paused), Needs a client ID (on, but sign-in can't start), Error (its client
-    /// secret or certificate has expired, so sign-in fails) or Ready (on the sign-in page).
+    /// Not set up (off, and missing what sign-in needs), Off (switched off, or every provider paused), Needs a client ID
+    /// (or whatever else it lacks: on, but sign-in can't start), Error (its client secret or certificate has expired, so
+    /// sign-in fails) or Ready (on the sign-in page).
     /// </summary>
-    internal static ProviderState StateOf(OidcProviderSettings provider, bool ssoEnabled, bool credentialExpired) =>
-        !provider.Enabled ? new(AdminStatus.Off, "Off")
-        : string.IsNullOrWhiteSpace(provider.ClientId) ? new(AdminStatus.NeedsSetup, "Needs a client ID")
-        : !ssoEnabled ? new(AdminStatus.Off, "Off", "single sign-on is paused")
-        : credentialExpired ? new(AdminStatus.Problem, "Error")
-        : new(AdminStatus.Ok, "Ready");
+    internal static ProviderState StateOf(OidcPreset preset, OidcProviderSettings provider, bool ssoEnabled, bool credentialExpired)
+    {
+        var missing = Missing(preset, provider);
+        return !provider.Enabled
+            ? missing.Count > 0 ? new(AdminStatus.Off, "Not set up") { Needs = $"Needs {Sentence(missing)}." } : new(AdminStatus.Off, "Off", "set up, turned off")
+            : missing.Count > 0 ? new(AdminStatus.NeedsSetup, "Needs " + Sentence(missing))
+            : !ssoEnabled ? new(AdminStatus.Off, "Off", "single sign-on is paused")
+            : credentialExpired ? new(AdminStatus.Problem, "Error")
+            : new(AdminStatus.Ok, "Ready");
+    }
 
-    private ProviderState State(string providerId, OidcProviderSettings provider) =>
-        StateOf(provider, _settings!.Enabled, _expiry.Any(w => w.ProviderId == providerId && w.DaysLeft < 0));
+    /// <summary>What sign-in with the provider still needs from its page: where the provider is, and HomePort's client ID there.</summary>
+    internal static List<string> Missing(OidcPreset preset, OidcProviderSettings provider)
+    {
+        var missing = new List<string>();
+        if (preset.DiscoveryUrlFor(provider) is null)
+        {
+            missing.Add(preset.IsEntra ? "a tenant ID" : "a discovery URL");
+        }
+
+        if (string.IsNullOrWhiteSpace(provider.ClientId))
+        {
+            missing.Add("a client ID");
+        }
+
+        return missing;
+    }
+
+    private static string Sentence(List<string> items) => items.Count == 1 ? items[0] : $"{string.Join(", ", items[..^1])} and {items[^1]}";
+
+    private ProviderState State(OidcPreset preset, OidcProviderSettings provider) =>
+        StateOf(preset, provider, _settings!.Enabled, _expiry.Any(w => w.ProviderId == preset.Id && w.DaysLeft < 0));
 
     /// <summary>The generic entry is "Other OpenID Connect" here until it's given a name: "Single sign-on" is this page's title.</summary>
     internal static string AdminName(OidcPreset preset, OidcProviderSettings provider) =>

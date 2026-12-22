@@ -29,6 +29,9 @@ internal static class GateHandshake
 
     public const string PortalPath = "/gate/handshake";
 
+    /// <summary>The sign-in page's query parameter naming the app a session loops on.</summary>
+    public const string LoopParameter = "loop";
+
     public static readonly TimeSpan CodeLifetime = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan CookieLifetime = TimeSpan.FromHours(8);
     private static readonly TimeSpan StateLifetime = TimeSpan.FromMinutes(5);
@@ -72,6 +75,16 @@ internal static class GateHandshake
         {
             var self = $"{http.Request.PathBase}{http.Request.Path}{http.Request.QueryString}";
             return Results.Redirect($"{AuthSetup.SignInPath}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(self)}");
+        }
+
+        var db = http.RequestServices.GetRequiredService<HomePortDb>();
+        var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+        // Back for another code within a minute of redeeming one: the host cookie didn't stick on the app's host. Once
+        // that's a loop, another round won't help, so the sign-in page says so instead.
+        if (await db.GateHandshakeCodes.AnyAsync(c => c.SessionId == sessionId && c.AppId == route.Id && c.Used && c.Expires > now.UtcDateTime, cancellationToken) &&
+            http.RequestServices.GetRequiredService<GateSignInLoops>().Note(route.Id, sessionId))
+        {
+            return Results.Redirect(SignInLoopUrl(route));
         }
 
         var (nonce, expires) = await AddCodeAsync(http, route.Id, sessionId, cancellationToken);
@@ -142,6 +155,10 @@ internal static class GateHandshake
         return await ForwardAuthCaller.FromSessionIdAsync(http, sessionId, DateTimeOffset.FromUnixTimeSeconds(expiresAt), cancellationToken)
                ?? ForwardAuthIdentity.Guest;
     }
+
+    /// <summary>The sign-in page's card for a session that loops on <paramref name="route"/> (<see cref="GateSignInLoops"/>).</summary>
+    public static string SignInLoopUrl(GateRoute route) =>
+        $"{AuthSetup.SignInPath}?{LoopParameter}={route.Id.ToString(CultureInfo.InvariantCulture)}";
 
     /// <summary>The path and query of <paramref name="returnUrl"/> when it is on the app's own host, else <c>/</c>. Never its origin.</summary>
     internal static string CallbackPath(GateRoute route, string? returnUrl) =>

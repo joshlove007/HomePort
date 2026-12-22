@@ -20,6 +20,9 @@ public sealed class SetupTokenTests
 
     private static readonly string[] AgentScopes = ["read", "config:plan"];
 
+    // Test hosts start without the setup token (HomePortFactory); these tests are about it.
+    private static readonly (string, string) SetupOn = ("HomePort:Setup:Enabled", "true");
+
     private static async Task<string> TokenFileAsync(HomePortFactory factory)
     {
         _ = factory.Services;
@@ -53,7 +56,7 @@ public sealed class SetupTokenTests
     [Fact]
     public async Task Setup_makes_the_first_admin_and_an_agent_token_and_then_the_token_is_dead()
     {
-        using var factory = new HomePortFactory();
+        using var factory = new HomePortFactory { Settings = [SetupOn] };
         var token = await TokenFileAsync(factory);
         Assert.StartsWith(SetupToken.Prefix, token, StringComparison.Ordinal);
 
@@ -91,7 +94,7 @@ public sealed class SetupTokenTests
     [Fact]
     public async Task Setup_refuses_wrong_tokens_far_addresses_and_weak_passwords_and_closes_once_an_admin_exists()
     {
-        using var factory = new HomePortFactory();
+        using var factory = new HomePortFactory { Settings = [SetupOn] };
         var token = await TokenFileAsync(factory);
 
         using (var wrong = await SetupAsync(factory, SetupToken.Prefix + new string('a', 43), Body()))
@@ -131,7 +134,7 @@ public sealed class SetupTokenTests
     [Fact]
     public async Task Setup_is_rate_limited_per_address()
     {
-        using var factory = new HomePortFactory();
+        using var factory = new HomePortFactory { Settings = [SetupOn] };
         _ = await TokenFileAsync(factory);
         HttpStatusCode last = default;
         for (var i = 0; i <= AdminApiRateLimits.SetupCalls; i++)
@@ -153,7 +156,7 @@ public sealed class SetupTokenTests
     {
         using var secrets = new TempDirectory();
         await File.WriteAllTextAsync(Path.Combine(secrets.Path, "admin_pw"), Password + "\n", Cancel);
-        using var factory = new HomePortFactory { Settings = [("HomePort:Setup:PasswordFileFolder", secrets.Path)] };
+        using var factory = new HomePortFactory { Settings = [SetupOn, ("HomePort:Setup:PasswordFileFolder", secrets.Path)] };
         var token = await TokenFileAsync(factory);
 
         using (var outside = await SetupAsync(factory, token, new { admin = new { username = "josh", passwordFile = Path.Combine(secrets.Path, "..", "elsewhere") } }))
@@ -171,7 +174,7 @@ public sealed class SetupTokenTests
     [Fact]
     public async Task A_proxy_that_does_not_name_its_client_is_not_nearby()
     {
-        using var factory = new HomePortFactory { Settings = [("HomePort:TrustedProxyNetworks:0", "10.9.0.0/16")] };
+        using var factory = new HomePortFactory { Settings = [SetupOn, ("HomePort:TrustedProxyNetworks:0", "10.9.0.0/16")] };
         var token = await TokenFileAsync(factory);
 
         // A proxy that says it's one (here X-Real-IP) without a client HomePort believes, trusted or not.
@@ -222,6 +225,128 @@ public sealed class SetupTokenTests
     }
 
     [Fact]
+    public async Task A_fresh_install_shows_the_first_run_card_which_makes_the_admin_with_the_setup_token()
+    {
+        using var factory = new HomePortFactory { Settings = [SetupOn] };
+        var token = await TokenFileAsync(factory);
+        using var client = factory.AnonymousClient();
+        const string ip = "192.168.1.20";
+
+        using var cardRequest = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin", UriKind.Relative));
+        cardRequest.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+        using var cardResponse = await client.SendAsync(cardRequest, Cancel);
+        var card = await cardResponse.Content.ReadAsStringAsync(Cancel);
+        using var wrong = await SetupFormAsync(client, ip, SetupToken.Prefix + new string('a', 43), Password, Password);
+        using var mismatch = await SetupFormAsync(client, ip, token, Password, Password + "x");
+        var nobodyYet = await factory.QueryAsync(db => db.Users.AnyAsync(Cancel));
+        using var made = await SetupFormAsync(client, ip, token, Password, Password);
+
+        Assert.Contains("Finish setting up HomePort", card, StringComparison.Ordinal);
+        Assert.Contains("docker logs homeport 2&gt;&amp;1 | grep &quot;Setup token&quot;", card, StringComparison.Ordinal);
+        Assert.DoesNotContain(token, card, StringComparison.Ordinal);
+        Assert.Contains("That setup token didn&#x27;t work", await wrong.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Contains("The two passwords don&#x27;t match", await mismatch.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.False(nobodyYet);
+        // The new Admin is signed in and lands on the Overview.
+        Assert.Equal(HttpStatusCode.Redirect, made.StatusCode);
+        Assert.Equal("/admin", made.Headers.Location?.AbsolutePath);
+        Assert.NotNull(SigninFixture.FindCookie(made, HomePort.Web.Auth.AuthSetup.CookieName));
+        var admin = await factory.QueryAsync(db => db.Users.SingleAsync(Cancel));
+        Assert.Equal(("josh", GroupLevels.Admin), (admin.Username, admin.GroupId));
+        Assert.Equal("setup", (await factory.QueryAsync(db => db.AuditLog.SingleAsync(a => a.Action == "setup.complete", Cancel))).Via);
+        Assert.False(File.Exists(Path.Combine(factory.DataPath, "setup-token")));
+        // From now on, the normal sign-in page.
+        using var later = factory.AnonymousClient();
+        var signIn = await later.GetStringAsync(new Uri("/signin", UriKind.Relative), Cancel);
+        Assert.DoesNotContain("Finish setting up HomePort", signIn, StringComparison.Ordinal);
+        Assert.DoesNotContain(factory.Logs.Entries, e => e.Message.Contains(Password, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_first_run_card_has_no_setup_form_for_far_away_addresses()
+    {
+        using var factory = new HomePortFactory { Settings = [SetupOn] };
+        var token = await TokenFileAsync(factory);
+        using var client = factory.AnonymousClient();
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin", UriKind.Relative));
+        request.Headers.Add(HomePortFactory.RemoteAddressHeader, "8.8.8.8");
+        using var page = await client.SendAsync(request, Cancel);
+        var html = await page.Content.ReadAsStringAsync(Cancel);
+        using var posted = await SigninFixture.PostFormAsync(client, "8.8.8.8", new Uri("/signin", UriKind.Relative), html, "setup",
+            ("SetupToken", token), ("Username", "josh"), ("Password", Password), ("Confirm", Password));
+
+        Assert.Contains("only be set up from the computer it runs on", html, StringComparison.Ordinal);
+        Assert.Contains("admin create-admin", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"SetupToken\"", html, StringComparison.Ordinal);
+        Assert.NotEqual(HttpStatusCode.Redirect, posted.StatusCode);
+        Assert.False(await factory.QueryAsync(db => db.Users.AnyAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task A_setup_token_that_ran_out_while_the_card_was_open_says_so_after_the_post()
+    {
+        using var factory = new HomePortFactory { Settings = [SetupOn] };
+        var token = await TokenFileAsync(factory);
+        using var client = factory.AnonymousClient();
+        const string ip = "192.168.1.21";
+        using var get = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin", UriKind.Relative));
+        get.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+        using var page = await client.SendAsync(get, Cancel);
+        var html = await page.Content.ReadAsStringAsync(Cancel);
+        factory.Services.GetRequiredService<SetupToken>().Close();
+
+        using var posted = await SigninFixture.PostFormAsync(client, ip, new Uri("/signin", UriKind.Relative), html, "setup",
+            ("SetupToken", token), ("Username", "josh"), ("Password", Password), ("Confirm", Password));
+        var answer = await posted.Content.ReadAsStringAsync(Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
+        Assert.Contains("Setup is closed", answer, StringComparison.Ordinal);
+        Assert.Contains("docker restart homeport", answer, StringComparison.Ordinal);
+        Assert.False(await factory.QueryAsync(db => db.Users.AnyAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task A_setup_post_after_someone_else_finished_setup_says_so()
+    {
+        using var factory = new HomePortFactory { Settings = [SetupOn] };
+        var token = await TokenFileAsync(factory);
+        using var client = factory.AnonymousClient();
+        const string ip = "192.168.1.22";
+        using var get = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin", UriKind.Relative));
+        get.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+        using var page = await client.SendAsync(get, Cancel);
+        var html = await page.Content.ReadAsStringAsync(Cancel);
+        await factory.AddUserAsync("made-on-the-server", GroupLevels.Admin);
+
+        using var posted = await SigninFixture.PostFormAsync(client, ip, new Uri("/signin", UriKind.Relative), html, "setup",
+            ("SetupToken", token), ("Username", "josh"), ("Password", Password), ("Confirm", Password));
+
+        Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
+        Assert.Contains("Someone finished setting up HomePort meanwhile", await posted.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.False(await factory.QueryAsync(db => db.Users.AnyAsync(u => u.Username == "josh", Cancel)));
+    }
+
+    [Fact]
+    public async Task With_the_setup_token_off_a_fresh_install_shows_the_sign_in_form()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:Setup:Enabled", "false")] };
+        using var client = factory.AnonymousClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin", UriKind.Relative));
+        request.Headers.Add(HomePortFactory.RemoteAddressHeader, "192.168.1.20");
+
+        using var page = await client.SendAsync(request, Cancel);
+        var html = await page.Content.ReadAsStringAsync(Cancel);
+
+        Assert.DoesNotContain("Finish setting up HomePort", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"signin-password\"", html, StringComparison.Ordinal);
+    }
+
+    private static async Task<HttpResponseMessage> SetupFormAsync(HttpClient client, string ip, string token, string password, string confirm) =>
+        await SigninFixture.PostSignInPageAsync(client, ip, string.Empty, "setup",
+            ("SetupToken", token), ("Username", "josh"), ("Email", "josh@example.test"), ("Password", password), ("Confirm", confirm));
+
+    [Fact]
     public void A_setup_token_expires_and_works_only_once()
     {
         var clock = new StoppedClock(new DateTimeOffset(2026, 12, 22, 6, 0, 0, TimeSpan.Zero));
@@ -245,7 +370,7 @@ public sealed class SetupTokenTests
     [Fact]
     public async Task No_setup_token_is_made_once_an_admin_exists()
     {
-        using var factory = new HomePortFactory();
+        using var factory = new HomePortFactory { Settings = [SetupOn] };
         _ = await TokenFileAsync(factory);
         await factory.AddUserAsync("root", GroupLevels.Admin);
         var token = new SetupToken(TimeProvider.System);
