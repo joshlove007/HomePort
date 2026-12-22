@@ -72,7 +72,7 @@ internal sealed partial class Mailer(
         timeout.CancelAfter(Timeout);
         try
         {
-            await SmtpConnection.SendAsync(target, mail, time.GetUtcNow(), timeout.Token);
+            await SmtpConnection.SendAsync(target, mail, time, timeout.Token);
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
