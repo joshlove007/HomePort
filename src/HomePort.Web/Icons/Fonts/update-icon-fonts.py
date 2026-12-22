@@ -88,12 +88,10 @@ def font_awesome():
         known[str(name)] = (str(icon["unicode"]).lower(), styles)
     by_code = {code: styles for code, styles in known.values()}
 
-    others = {}
-    for name, icon in icons.items():
-        for alias in icon.get("aliases", {}).get("names", []):
-            others.setdefault(alias, known[str(name)])
-
     # Font Awesome 4 names (envelope-o, tachometer, ...): the v4 shim stylesheet gives each one's glyph and style.
+    # They go in first, so a v4 name keeps its v4 glyph when a newer alias reuses the name for another icon
+    # (v4 battery-2 is half full, the metadata alias battery-2 is a quarter).
+    others = {}
     shims = {}
     for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", read("css/v4-shims.css").decode()):
         for name in re.findall(r"\.fa\.fa-([\w-]+)", selectors):
@@ -112,6 +110,10 @@ def font_awesome():
         if wanted in styles:
             styles = wanted + styles.replace(wanted, "")
         others.setdefault(name, (shim["code"], styles))
+
+    for name, icon in icons.items():
+        for alias in icon.get("aliases", {}).get("names", []):
+            others.setdefault(alias, known[str(name)])
 
     lines = [f"{name} {code} {styles}" for name, (code, styles) in sorted(known.items())]
     lines += [f"@{name} {code} {styles}" for name, (code, styles) in sorted(others.items()) if name not in known]
