@@ -282,6 +282,83 @@
   margin-top: 4px;
 }
 
+/* Tab editor, "Address and HomePort bar": the name field with its domain, the checks under it, the bar choices. */
+.hp-address-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.hp-address-row .hp-address-name {
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+
+.hp-address-ok {
+  color: var(--hp-ok, var(--mud-palette-success));
+}
+
+.hp-address-test {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.hp-bar-choice {
+  margin: 16px 0 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 12px;
+}
+
+.hp-bar-choice legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.hp-bar-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+/* A thumbnail of an app's page with the bar on it: across the top, a pill in the corner, or nothing. */
+.hp-bar-preview {
+  position: relative;
+  flex: none;
+  width: 56px;
+  height: 38px;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 6px;
+  background: repeating-linear-gradient(180deg, var(--mud-palette-background-gray) 0 5px, transparent 5px 9px);
+}
+
+.hp-bar-preview > span {
+  position: absolute;
+  background: var(--mud-palette-primary);
+}
+
+.hp-bar-preview-topbar > span {
+  inset: 0 0 auto;
+  height: 8px;
+  border-radius: 5px 5px 0 0;
+}
+
+.hp-bar-preview-pill > span {
+  bottom: 4px;
+  left: 4px;
+  width: 18px;
+  height: 7px;
+  border-radius: 4px;
+}
+
+.hp-bar-preview-off > span {
+  display: none;
+}
+
 /* Tab editor: iframe security presets and Custom's checkboxes (a name, then one line on what it allows). */
 .hp-choice-name {
   display: block;
@@ -368,23 +445,6 @@
 .hp-view-switch a:focus-visible {
   outline: 2px solid var(--hp-focus, var(--mud-palette-primary));
   outline-offset: -2px;
-}
-
-/* "This window" with the flask: the experimental HomePort-button mode, easy to spot in the Opens column. */
-.hp-tab-opens-lab {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border-radius: 4px;
-}
-
-.hp-tab-opens-lab .mud-icon-root {
-  color: var(--hp-info);
-}
-
-.hp-tab-opens-lab:focus-visible {
-  outline: 2px solid var(--mud-palette-primary);
-  outline-offset: 2px;
 }
 
 .hp-category-list {

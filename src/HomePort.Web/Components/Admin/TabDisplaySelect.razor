@@ -1,12 +1,12 @@
 @using HomePort.Web.Gate
 @using HomePort.Web.Gate.Proxy
 
-@* The tab editor's "Opens" choice. Besides the tab types it offers the experimental "this window, with a HomePort
-   bar" (a new-window tab with Tab.SameWindow); TabAppAddress, under it, says where such a tab opens. *@
+@* The tab editor's "Opens" choice. Besides the tab types it offers "this window, with the HomePort bar" (a new-window
+   tab with Tab.SameWindow); TabAppAddress says where a tab that opens in a window of its own goes. *@
 <MudSelect T="string" Value="Current" ValueChanged="SetAsync" Label="Opens" Variant="Variant.Outlined" Margin="Margin.Dense">
     <MudSelectItem Value="@InsideHomePort">@TabsPage.TypeName(TabType.Iframe)</MudSelectItem>
     <MudSelectItem Value="@NewWindow">@TabsPage.TypeName(TabType.NewWindow)</MudSelectItem>
-    <MudSelectItem Value="@ThisWindow">This window, with a HomePort bar (experimental)</MudSelectItem>
+    <MudSelectItem Value="@ThisWindow">This window, with the HomePort bar</MudSelectItem>
     <MudSelectItem Value="@HomePortPage">@TabsPage.TypeName(TabType.Internal)</MudSelectItem>
 </MudSelect>
 
@@ -67,8 +67,8 @@
 
         return gate.Routes.FirstOrDefault(route => route.PathPrefix is null && route.Host == host && route.InjectBar) is { } route
             ? (Severity.Success, route.BarStyle == GateBarStyle.TopBar
-                ? $"{host} shows the HomePort bar across the top, with the app launcher, so people can get back here. Admin > Gate changes its style."
-                : $"{host} shows the HomePort bar as a pill in a bottom corner, with the app launcher, so people can get back here. Admin > Gate changes its style.")
+                ? $"{host} shows the HomePort bar across the top, with the app launcher, so people can get back here. It's a gated app added on Admin > Gate, which changes its style."
+                : $"{host} shows the HomePort bar as a pill in a bottom corner, with the app launcher, so people can get back here. It's a gated app added on Admin > Gate, which changes its style.")
             : (Severity.Warning, $"{host} doesn't have the HomePort bar on, so people get no way back here. Turn it on for this app on Admin > Gate (pill or top bar).");
     }
 }

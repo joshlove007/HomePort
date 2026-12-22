@@ -427,6 +427,18 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task One_name_with_a_rule_of_its_own_is_used_by_something_else()
+    {
+        // The real HomePort, but the probe under way is another one's: like a name the reverse proxy sends elsewhere.
+        using var client = new HttpClient(_factory.Server.CreateHandler());
+
+        var (works, detail) = await new WildcardProbe(client, new WildcardProbes(TimeProvider.System)).TestHostAsync("jellyfin.example.com", new Uri("https://portal.example.com"), Cancel);
+
+        Assert.False(works);
+        Assert.Equal("jellyfin.example.com is already used by something else on your network (a reverse proxy rule or DNS record of its own), so it doesn't reach HomePort.", detail);
+    }
+
+    [Fact]
     public async Task Another_server_answering_is_not_a_working_wildcard()
     {
         // The real HomePort, but the probe under way is another one's: it answers 404, as anything else would.
@@ -507,12 +519,41 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
     }
 }
 
-/// <summary>HomePort at <c>https://portal.example.com</c>, for the app address tests.</summary>
+/// <summary>
+/// HomePort at <c>https://portal.example.com</c>, for the app address tests. Its probe of an app's address reaches this
+/// same test server, as a working wildcard would, except for the names in <see cref="Elsewhere"/>, which another server
+/// answers (a reverse proxy rule of their own).
+/// </summary>
 public sealed class PortalFactoryFixture : IAsyncDisposable
 {
-    public HomePortFactory Factory { get; } = new() { Settings = [("HomePort:PublicUrl", "https://portal.example.com")] };
+    public PortalFactoryFixture() =>
+        Factory = new()
+        {
+            Settings = [("HomePort:PublicUrl", "https://portal.example.com")],
+            TestServices = services => services.AddHttpClient<WildcardProbe>().ConfigurePrimaryHttpMessageHandler(() => new ProbeHandler(this)),
+        };
+
+    public HomePortFactory Factory { get; }
+
+    public System.Collections.Concurrent.ConcurrentDictionary<string, bool> Elsewhere { get; } = new(StringComparer.Ordinal);
 
     public ValueTask DisposeAsync() => Factory.DisposeAsync();
+
+    private sealed class ProbeHandler(PortalFactoryFixture fixture) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (fixture.Elsewhere.ContainsKey(request.RequestUri!.Host))
+            {
+                return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("nginx") };
+            }
+
+            using var server = new HttpMessageInvoker(fixture.Factory.Server.CreateHandler());
+            var response = await server.SendAsync(request, cancellationToken);
+            await response.Content.LoadIntoBufferAsync(cancellationToken);
+            return response;
+        }
+    }
 }
 
 /// <summary>The tab editor's one click: apps made, changed and removed with their tabs (<see cref="AppAddresses"/>).</summary>
@@ -584,6 +625,94 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
         Assert.True(app.HostOnlyCookie);
         Assert.Equal($"https://{slug}-2.apps.example.com/", (await TabAsync(tab.Id)).Url);
         Assert.Contains(created.Outcome!.Notes, note => note.Contains("already an app on the gate", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_new_window_tab_gets_the_subdomain_it_names_with_the_bar_it_chose_and_can_move_or_give_it_back()
+    {
+        var (admin, tab) = await SetUpAsync("Window Media " + Suffix(), gateOn: true, lan: false, wildcard: true);
+        await UpdateTabAsync(tab.Id, t => t.SameWindow = false);
+        var name = "media-" + Suffix();
+
+        Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest())).Outcome);
+        Assert.Null(await AppForAsync(tab.Id));
+
+        var created = await SyncAsync(admin, tab.Id, new AppAddressRequest { OwnAddress = true, Name = name, Bar = GateBarChoice.TopBar, BarMakesRoom = false });
+        Assert.Null(created.Error);
+        Assert.Equal("Created", created.Outcome?.Action);
+        Assert.True(await AppForAsync(tab.Id) is { InjectBar: true, BarStyle: GateBarStyle.TopBar, BarOverlapsPage: true, PathPrefix: null } app && app.Host == $"{name}.apps.example.com");
+        Assert.Equal($"https://{name}.apps.example.com/", (await TabAsync(tab.Id)).Url);
+
+        // Another name moves it; the backend and the tab's group stay.
+        var moved = await SyncAsync(admin, tab.Id, new AppAddressRequest { OwnAddress = true, Name = name + "-tv", Bar = GateBarChoice.Pill });
+        Assert.Null(moved.Error);
+        Assert.Contains(moved.Outcome!.Notes, note => note.Contains($"moved from {name}.apps.example.com", StringComparison.Ordinal));
+        Assert.True(await AppForAsync(tab.Id) is { BarStyle: GateBarStyle.Pill, BackendUrl: "http://192.168.1.50:8096/" } again && again.Host == $"{name}-tv.apps.example.com");
+        Assert.Equal($"https://{name}-tv.apps.example.com/", (await TabAsync(tab.Id)).Url);
+
+        // Giving it back removes the app and the tab opens where the app runs, as before.
+        var removed = await SyncAsync(admin, tab.Id, new AppAddressRequest { OwnAddress = false });
+        Assert.Equal("Removed", removed.Outcome?.Action);
+        Assert.Null(await AppForAsync(tab.Id));
+        Assert.Equal("http://192.168.1.50:8096/", (await TabAsync(tab.Id)).Url);
+    }
+
+    [Fact]
+    public async Task A_name_taken_on_the_gate_or_used_elsewhere_on_the_network_is_refused_with_a_free_one()
+    {
+        var name = "busy-x" + Suffix();
+        var (admin, tab) = await SetUpAsync("Busy " + Suffix(), gateOn: true, lan: false, wildcard: true);
+        await Factory.UpdateAsync(async db =>
+        {
+            db.GatedApps.Add(new GatedApp { Host = $"{name}.apps.example.com", BackendUrl = "http://192.168.1.61/" });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var taken = await PlanAsync(await TabAsync(tab.Id), new AppAddressRequest { Name = name });
+        Assert.Equal($"{name}.apps.example.com is already an app on the gate. Try {name}-2.apps.example.com.", taken.Problem);
+        Assert.Equal(name + "-2", taken.Alternative);
+        Assert.Contains("lower-case letters", (await PlanAsync(await TabAsync(tab.Id), new AppAddressRequest { Name = "Not a name!" })).Problem, StringComparison.Ordinal);
+
+        // The gate can't see the reverse proxy's own rules, so the name itself is asked before it's taken.
+        fixture.Elsewhere[$"{name}-2.apps.example.com"] = true;
+        var elsewhere = await SyncAsync(admin, tab.Id, new AppAddressRequest { Name = name + "-2" });
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, elsewhere.Error?.Status);
+        Assert.Equal($"{name}-2.apps.example.com is already used by something else on your network (a reverse proxy rule or DNS record of its own), " +
+                     $"so it doesn't reach HomePort. Try {name}-3.apps.example.com, or another name.", elsewhere.Error?.Message);
+        Assert.Null(await AppForAsync(tab.Id));
+
+        Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest { Name = name + "-3" })).Error);
+        Assert.Equal($"{name}-3.apps.example.com", (await AppForAsync(tab.Id))!.Host);
+    }
+
+    [Fact]
+    public async Task Without_working_subdomains_a_new_window_tab_keeps_its_address_and_says_why()
+    {
+        var (admin, tab) = await SetUpAsync("No Wildcard " + Suffix(), gateOn: true, lan: false, wildcard: false);
+        await UpdateTabAsync(tab.Id, t => t.SameWindow = false);
+
+        var refused = await SyncAsync(admin, tab.Id, new AppAddressRequest { OwnAddress = true });
+
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, refused.Error?.Status);
+        Assert.StartsWith("Subdomains don't work yet, so this tab keeps opening the address above. test", refused.Error?.Message, StringComparison.Ordinal);
+        Assert.Null(await AppForAsync(tab.Id));
+        Assert.Equal("http://192.168.1.50:8096/", (await TabAsync(tab.Id)).Url);
+    }
+
+    [Fact]
+    public async Task A_path_app_moves_to_a_subdomain_once_they_work()
+    {
+        var (admin, tab) = await SetUpAsync("Path Later " + Suffix(), gateOn: true, lan: false, wildcard: false);
+        Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest { ConfirmTrust = true })).Error);
+        Assert.NotNull((await AppForAsync(tab.Id))!.PathPrefix);
+        await SetUpAsync("unused " + Suffix(), gateOn: true, lan: false, wildcard: true);
+        var name = "later-" + Suffix();
+
+        var moved = await SyncAsync(admin, tab.Id, new AppAddressRequest { Name = name });
+
+        Assert.Null(moved.Error);
+        Assert.True(await AppForAsync(tab.Id) is { PathPrefix: null, HostOnlyCookie: true } app && app.Host == $"{name}.apps.example.com");
+        Assert.Equal($"https://{name}.apps.example.com/", (await TabAsync(tab.Id)).Url);
     }
 
     [Fact]

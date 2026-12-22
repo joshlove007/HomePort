@@ -1,17 +1,24 @@
+@using HomePort.Web.Admin
+@using HomePort.Web.Gate
 @using HomePort.Web.Gate.Proxy
+@implements IDisposable
 @inject IServiceScopeFactory Scopes
 @inject GateConfig Gate
+@inject TimeProvider Time
+@inject HomePort.Web.Hosting.HomePortOptions Options
 
-@* The tab editor, for a tab that opens "this window, with a HomePort bar": where it will open (an address of its own
-   on the gate, made on Save), what that needs (the gate on, a confirmation for a path on HomePort's address), and after
-   Save what happened and, in path mode, whether the app works there (docs/gate.md "HomePort bar and app addresses"). *@
-<div class="hp-app-address mt-2" role="status">
+@* The tab editor's "Address and HomePort bar" (docs/gate.md "HomePort bar and app addresses"), for tabs that open in a
+   window of their own: the address the app gets on the gate (a subdomain with a name to edit, checked against the gate's
+   apps and against the network, or a path on HomePort's address when subdomains don't work yet), the HomePort bar on its
+   pages, and where it really runs. "This window" tabs always get one; a new-window tab gets one with a click. After Save
+   it says what happened and, in path mode, whether the app works there. Only Admins change the gate. *@
+<div class="hp-app-address">
     @if (State.Outcome is { } outcome)
     {
         @if (outcome.Action is "Created" or "Updated")
         {
-            <MudAlert Severity="@(outcome.Report is { Works: false } ? Severity.Warning : Severity.Success)" Dense="true">
-                <div><strong>Opens at <MudLink Href="@outcome.Address" Target="_blank">@outcome.Address</MudLink></strong> with the HomePort bar.</div>
+            <MudAlert Severity="@(outcome.Report is { Works: false } ? Severity.Warning : Severity.Success)" Dense="true" role="status">
+                <div><strong>Opens at <MudLink Href="@outcome.Address" Target="_blank">@outcome.Address</MudLink></strong>@(BarWords(State.Request.Bar))</div>
                 @if (outcome.Report is { } report)
                 {
                     <div class="mt-1">@(report.Works ? "Tested through its new address: works." : "Tested through its new address: " + report.Summary)</div>
@@ -29,66 +36,181 @@
         }
         else
         {
-            <MudAlert Severity="Severity.Info" Dense="true">@string.Join(" ", outcome.Notes)</MudAlert>
+            <MudAlert Severity="Severity.Info" Dense="true" role="status">@string.Join(" ", outcome.Notes)</MudAlert>
         }
     }
-    else if (_plan is { Wanted: true } plan)
+    else if (_plan is null)
     {
-        @if (plan.Manual is not null || (!IsAdmin && plan.Existing is null))
+    }
+    else if (_plan.Manual is not null || (!IsAdmin && _plan.Existing is null))
+    {
+        @if (_plan.Wanted && !IsAdmin && _plan.Manual is null)
         {
-            @if (!IsAdmin && plan.Manual is null)
-            {
-                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-1">Only an Admin can give this tab an address of its own with the HomePort bar; until then it opens the address below as it is.</MudAlert>
-            }
-            @if (TabDisplaySelect.ManualHint(Tab, Gate) is { } hint)
-            {
-                <MudAlert Severity="hint.Severity" Variant="Variant.Text" Dense="true">@hint.Text</MudAlert>
-            }
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-1">Only an Admin can give this tab an address of its own with the HomePort bar; until then it opens the address above as it is.</MudAlert>
         }
-        else if (plan.Problem is { } problem)
+        @if (TabDisplaySelect.ManualHint(Tab, Gate) is { } hint)
         {
-            <MudAlert Severity="Severity.Warning" Dense="true">@problem</MudAlert>
+            <MudAlert Severity="hint.Severity" Variant="Variant.Text" Dense="true">@hint.Text</MudAlert>
         }
-        else
+    }
+    else if (!IsAdmin)
+    {
+        <MudText Typo="Typo.body2">
+            Opens at <MudLink Href="@Tab.Url" Target="_blank">@Tab.Url</MudLink>, an address of its own on HomePort's gate.
+            Only an Admin can change its address, its HomePort bar or where it really runs.
+        </MudText>
+    }
+    else if (!_plan.Wanted)
+    {
+        @* A new-window tab without an address of its own: offer one, with the name it would get. *@
+        @if (_offer is { } offer)
         {
-            <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true">
-                <div>
-                    @(plan.Existing is null ? "On Save it gets its own address: " : "Opens at ")<strong>@plan.Address</strong>
-                    (@(plan.Prefix is null ? "a subdomain" : "a path on HomePort's own address")), signed in, for the same people who see the tab.
+            @if (offer.Subdomains && (offer.Problem is null || offer.Name is not null))
+            {
+                <MudText Typo="Typo.body2" Class="mb-2">
+                    Give it an address of its own, such as <strong>@(offer.Name ?? "app").@offer.Domain</strong>: people open it there
+                    through HomePort's gate, signed in, with the HomePort bar to switch apps.
+                </MudText>
+                <div class="hp-address-row">
+                    <MudTextField T="string" Value="@(State.Request.Name ?? offer.Name)" ValueChanged="SetNameAsync" DebounceInterval="400" Immediate="true"
+                                  Label="Name" Variant="Variant.Outlined" Margin="Margin.Dense" Adornment="Adornment.End" AdornmentText="@($".{offer.Domain}")"
+                                  aria-label="The app's name in its address" Class="hp-address-name" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Link" Disabled="offer.Problem is not null"
+                               OnClick="() => SetOwnAddressAsync(true)">Give it its own address</MudButton>
                 </div>
-                @foreach (var note in plan.Notes)
-                {
-                    <div class="mt-1">@note</div>
-                }
-            </MudAlert>
-            @if (!plan.GateOn)
+                @NameStatus(offer)
+            }
+            else if (offer.Problem is { } blocked)
             {
-                @if (plan.CanTurnOnGate)
+                <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true">@blocked</MudAlert>
+                @if (offer.NeedsBackend)
                 {
-                    <MudCheckBox T="bool" @bind-Value="State.Request.TurnOnGate" Color="Color.Primary"
-                                 Label="Turn on the built-in gate when saving (it then proxies every app on Admin > Gate)" />
+                    @BackendField(offer)
                 }
                 else
                 {
-                    <MudAlert Severity="Severity.Warning" Dense="true">The built-in gate is off and has no LAN networks yet. Set it up on <MudLink Href="/admin/gate">Admin > Gate</MudLink> first.</MudAlert>
+                    @WildcardTest(offer)
                 }
             }
-            @if (plan.Prefix is not null)
+        }
+    }
+    else
+    {
+        var plan = _plan;
+        <div role="status">
+            @if (plan.Problem is { } problem && plan.Name is null)
             {
-                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-1">
-                    A path on HomePort's address means the app shares HomePort's origin: its pages and scripts can do anything
-                    in HomePort as whoever is signed in, admins included. A subdomain keeps it apart, which is why it's the
-                    safer choice.
-                    @(plan.Wildcard is { } check ? check.Detail : $"The wildcard for {plan.Domain} hasn't been tested yet (Admin > Gate).")
-                    <MudLink Href="@AppAddressTest.HelpUrl" Target="_blank">Set up subdomains</MudLink>
-                </MudAlert>
-                @if (plan.Existing is not { SameOriginConfirmed: true })
-                {
-                    <MudCheckBox T="bool" Value="State.Request.ConfirmTrust" ValueChanged="SetTrustAsync" Color="Color.Primary" Label="I trust this app with my HomePort session" />
-                }
-                <MudCheckBox T="bool" @bind-Value="State.Request.StripPrefix" Color="Color.Primary"
-                             Label="@($"Strip the prefix: the app gets / instead of {plan.Prefix}/ (for apps that only use relative links)")" />
+                <MudAlert Severity="Severity.Warning" Dense="true">@problem</MudAlert>
+                @WildcardTest(plan)
             }
+            else
+            {
+                @if (plan.Subdomains && plan.Existing is not { PathPrefix: not null } || plan.Moves)
+                {
+                    <div class="hp-address-row">
+                        <MudTextField T="string" Value="@(State.Request.Name ?? plan.Name)" ValueChanged="SetNameAsync" DebounceInterval="400" Immediate="true"
+                                      Label="Name" Variant="Variant.Outlined" Margin="Margin.Dense" Adornment="Adornment.End" AdornmentText="@($".{plan.Domain}")"
+                                      aria-label="The app's name in its address" Class="hp-address-name" />
+                    </div>
+                }
+                else if (plan.Subdomains && plan.Existing is { PathPrefix: not null })
+                {
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Link" Class="mb-2"
+                               OnClick="MoveToSubdomainAsync">Give it a subdomain of its own instead</MudButton>
+                }
+                @if (plan.Address is { } address)
+                {
+                    <MudText Typo="Typo.body2">
+                        @(plan.Existing is null ? "On Save it opens at " : plan.Moves ? "On Save it moves to " : "Opens at ")
+                        @if (plan.Existing is not null && !plan.Moves)
+                        {
+                            <MudLink Href="@address" Target="_blank">@address</MudLink>
+                        }
+                        else
+                        {
+                            <strong>@address</strong>
+                        }
+                        (@(plan.Prefix is null ? "a subdomain" : "a path on HomePort's own address")), for the people who see the tab, signed in.
+                    </MudText>
+                }
+                @NameStatus(plan)
+                @foreach (var note in plan.Notes)
+                {
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">@note</MudText>
+                }
+                @if (!plan.GateOn)
+                {
+                    @if (plan.CanTurnOnGate)
+                    {
+                        <MudCheckBox T="bool" @bind-Value="State.Request.TurnOnGate" Color="Color.Primary"
+                                     Label="Turn on the built-in gate when saving (it then proxies every app on Admin > Gate)" />
+                    }
+                    else
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true">The built-in gate is off and has no LAN networks yet. Set it up on <MudLink Href="/admin/gate">Admin > Gate</MudLink> first.</MudAlert>
+                    }
+                }
+                @if (plan.Prefix is not null)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-1">
+                        A path on HomePort's address means the app shares HomePort's origin: its pages and scripts can do anything
+                        in HomePort as whoever is signed in, admins included. A subdomain keeps it apart, which is why it's the
+                        safer choice.
+                        @(plan.Wildcard is { } check ? check.Detail : $"The wildcard for {plan.Domain} hasn't been tested yet.")
+                        <MudLink Href="@AppAddressTest.HelpUrl" Target="_blank">Set up subdomains</MudLink>
+                    </MudAlert>
+                    @if (!plan.Subdomains)
+                    {
+                        @WildcardTest(plan)
+                    }
+                    @if (plan.Existing is not { SameOriginConfirmed: true })
+                    {
+                        <MudCheckBox T="bool" Value="State.Request.ConfirmTrust" ValueChanged="SetTrustAsync" Color="Color.Primary" Label="I trust this app with my HomePort session" />
+                    }
+                    <MudCheckBox T="bool" @bind-Value="State.Request.StripPrefix" Color="Color.Primary"
+                                 Label="@($"Strip the prefix: the app gets / instead of {plan.Prefix}/ (for apps that only use relative links)")" />
+                }
+            }
+        </div>
+
+        <fieldset class="hp-bar-choice">
+            <legend>HomePort bar on its pages</legend>
+            <MudRadioGroup T="GateBarChoice" Value="@(State.Request.Bar ?? GateBarChoice.Pill)" ValueChanged="SetBar">
+                @foreach (var (choice, name, hint) in BarChoices)
+                {
+                    <MudRadio T="GateBarChoice" Value="choice" Color="Color.Primary">
+                        <span class="hp-bar-option">
+                            <span class="@($"hp-bar-preview hp-bar-preview-{choice.ToString().ToLowerInvariant()}")" aria-hidden="true"><span></span></span>
+                            <span>
+                                <span class="hp-choice-name">@name</span>
+                                <span class="hp-choice-hint">@hint</span>
+                            </span>
+                        </span>
+                    </MudRadio>
+                }
+            </MudRadioGroup>
+            @if (State.Request.Bar == GateBarChoice.TopBar)
+            {
+                <MudSwitch T="bool" Value="@(State.Request.BarMakesRoom ?? true)" ValueChanged="on => State.Request.BarMakesRoom = on" Color="Color.Primary"
+                           Label="Make room for it: move the app's page and its own header down" />
+                @if (State.Request.BarMakesRoom == false)
+                {
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">The bar then lies over the top of the app's pages; people can fold it into the pill.</MudText>
+                }
+            }
+            @if (State.Request.Bar == GateBarChoice.Off && AppAddresses.IsThisWindow(Tab))
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true">Without the bar, people who open this tab have no way back to HomePort but the browser's Back button.</MudAlert>
+            }
+        </fieldset>
+
+        @BackendField(plan)
+
+        @if (!AppAddresses.IsThisWindow(Tab))
+        {
+            <MudButton Variant="Variant.Text" Size="Size.Small" Class="mt-1" OnClick="() => SetOwnAddressAsync(false)">
+                @(plan.Existing is null ? "Keep the address it has" : "Go back to the app's own address")
+            </MudButton>
         }
     }
 </div>
@@ -103,32 +225,259 @@
     [Parameter]
     public bool IsAdmin { get; set; }
 
+    /// <summary>Called when the tab gets or loses an address of its own, so the editor can update what depends on it.</summary>
+    [Parameter]
+    public EventCallback Changed { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private static readonly (GateBarChoice Choice, string Name, string Hint)[] BarChoices =
+    [
+        (GateBarChoice.Pill, "Pill (recommended)", "A small button in a bottom corner with the app launcher. Fits every app."),
+        (GateBarChoice.TopBar, "Top bar", "HomePort's header across the top, with the launcher, settings and your picture."),
+        (GateBarChoice.Off, "Off", "The app's pages as they are."),
+    ];
+
     private AppAddressPlan? _plan;
-    private (TabType, bool, string?, string?, string?, int, string?, bool)? _planned;
-    private bool _stripLoaded;
+
+    // A new-window tab without an address of its own: what it would get, for the offer.
+    private AppAddressPlan? _offer;
+
+    private object? _planned;
+    private bool _defaultsLoaded;
+    private bool _testing;
+    private string? _testError;
+
+    // Whether the name in use reaches this HomePort (WildcardProbe.TestHostAsync), checked again whenever it changes.
+    private string? _reachHost;
+    private (bool Works, string Detail)? _reach;
+    private CancellationTokenSource? _reachCancel;
 
     protected override async Task OnParametersSetAsync()
     {
         // Worked out again only when something it depends on changed, not on every keystroke elsewhere.
-        var key = (Tab.Type, Tab.SameWindow, Tab.Name, Tab.Url, Tab.LocalUrl, Tab.GroupId, State.Request.Backend, State.Request.ConfirmTrust);
-        if (_planned == key)
+        var key = (Tab.Type, Tab.SameWindow, Tab.Name, Tab.Url, Tab.LocalUrl, Tab.GroupId, State.Request.Backend, State.Request.ConfirmTrust,
+            State.Request.Name, State.Request.OwnAddress);
+        if (Equals(_planned, key))
         {
             return;
         }
 
         _planned = key;
-        await using var scope = Scopes.CreateAsyncScope();
-        _plan = await AppAddresses.PlanAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider, Tab, State.Request);
-        if (!_stripLoaded && _plan.Existing is { } existing)
-        {
-            State.Request.StripPrefix = existing.StripPathPrefix;
-            _stripLoaded = true;
-        }
+        await ReplanAsync();
     }
+
+    private async Task ReplanAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        _plan = await AppAddresses.PlanAsync(db, scope.ServiceProvider, Tab, State.Request);
+        _offer = null;
+        if (!_plan.Wanted && Tab.Type == TabType.NewWindow && IsAdmin)
+        {
+            State.Request.OwnAddress = true;
+            try
+            {
+                _offer = await AppAddresses.PlanAsync(db, scope.ServiceProvider, Tab, State.Request);
+            }
+            finally
+            {
+                State.Request.OwnAddress = false;
+            }
+        }
+
+        if (!_defaultsLoaded)
+        {
+            // The bar a new app starts with is the gate's default style; an existing app keeps its own (TabDialog loads it).
+            _defaultsLoaded = true;
+            var gate = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<GateSettings>(GateSettings.Section);
+            State.Request.Bar ??= gate.BarStyle == Data.GateBarStyle.TopBar ? GateBarChoice.TopBar : GateBarChoice.Pill;
+        }
+
+        var shown = _plan.Wanted ? _plan : _offer;
+        CheckReach(shown is { Prefix: null, Host: { } host, Problem: null, Manual: null } ? host : null);
+    }
+
+    private async Task SetNameAsync(string? name)
+    {
+        State.Request.Name = string.IsNullOrWhiteSpace(name) ? null : name.Trim().ToLowerInvariant();
+        _planned = null;
+        await OnParametersSetAsync();
+    }
+
+    private async Task SetOwnAddressAsync(bool on)
+    {
+        State.Request.OwnAddress = on;
+        _planned = null;
+        await OnParametersSetAsync();
+        await Changed.InvokeAsync();
+    }
+
+    private async Task MoveToSubdomainAsync() => await SetNameAsync(AppSlugs.For(Tab.Name));
 
     private async Task SetTrustAsync(bool trusted)
     {
         State.Request.ConfirmTrust = trusted;
         await OnParametersSetAsync();
+    }
+
+    private void SetBar(GateBarChoice choice)
+    {
+        State.Request.Bar = choice;
+        if (choice == GateBarChoice.TopBar)
+        {
+            State.Request.BarMakesRoom ??= true;
+        }
+    }
+
+    private static string BarWords(GateBarChoice? bar) => bar switch
+    {
+        GateBarChoice.TopBar => " with the HomePort top bar.",
+        GateBarChoice.Off => ", without the HomePort bar.",
+        _ => " with the HomePort pill.",
+    };
+
+    /// <summary>Asks whether <paramref name="host"/> reaches this HomePort, a moment after it stops changing.</summary>
+    private void CheckReach(string? host)
+    {
+        if (host == _reachHost)
+        {
+            return;
+        }
+
+        _reachCancel?.Cancel();
+        _reachCancel?.Dispose();
+        _reachCancel = null;
+        _reachHost = host;
+        _reach = null;
+        if (host is null || !Uri.TryCreate(Options.PublicUrl, UriKind.Absolute, out var portal))
+        {
+            return;
+        }
+
+        var cancel = _reachCancel = new CancellationTokenSource();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(300), cancel.Token);
+                await using var scope = Scopes.CreateAsyncScope();
+                var result = await scope.ServiceProvider.GetRequiredService<WildcardProbe>().TestHostAsync(host, portal, cancel.Token);
+                await InvokeAsync(() =>
+                {
+                    if (_reachHost == host && !cancel.IsCancellationRequested)
+                    {
+                        _reach = result;
+                        StateHasChanged();
+                    }
+                });
+            }
+            catch (OperationCanceledException)
+            {
+                // Another name came along.
+            }
+        });
+    }
+
+    /// <summary>Runs the wildcard test for the app domain again and keeps its result, as Admin > Gate's "Test again" does.</summary>
+    private async Task TestWildcardAsync(string domain)
+    {
+        if (!Uri.TryCreate(Options.PublicUrl, UriKind.Absolute, out var portal))
+        {
+            return;
+        }
+
+        _testing = true;
+        _testError = null;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var (works, detail) = await scope.ServiceProvider.GetRequiredService<WildcardProbe>().TestAsync(domain, portal, CancellationToken.None);
+            var check = new WildcardCheck(domain, works, Time.GetUtcNow().UtcDateTime, detail);
+            var caller = CurrentUser.From((await AuthenticationState).User);
+            var error = await AdminPage.RunAsCallerAsync(Scopes, caller, Time,
+                (services, current) => GateAdmin.SaveWildcardCheckAsync(services.GetRequiredService<HomePortDb>(), current, Time, check));
+            _testError = error?.Message;
+            _planned = null;
+            await OnParametersSetAsync();
+        }
+        finally
+        {
+            _testing = false;
+        }
+    }
+
+    private RenderFragment BackendField(AppAddressPlan plan) => __builder =>
+    {
+        <MudTextField T="string" Value="State.Request.Backend" ValueChanged="SetBackendAsync" DebounceInterval="400" Immediate="true" Label="Where it really runs"
+                      Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-3" Placeholder="@(plan.Existing?.BackendUrl ?? "The address above")"
+                      HelperText="The app's own address the gate passes requests to, such as http://192.168.1.10:8096. Empty keeps it." />
+    };
+
+    private async Task SetBackendAsync(string? backend)
+    {
+        State.Request.Backend = backend;
+        await OnParametersSetAsync();
+    }
+
+    private RenderFragment WildcardTest(AppAddressPlan plan) => __builder =>
+    {
+        if (plan.Domain is { } domain && plan.Wildcard is not { Works: true })
+        {
+            <div class="hp-address-test">
+                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Filled.NetworkCheck"
+                           Disabled="_testing" OnClick="() => TestWildcardAsync(domain)">
+                    @(_testing ? "Testing…" : $"Test *.{domain} again")
+                </MudButton>
+                <MudLink Href="@AppAddressTest.HelpUrl" Target="_blank" Typo="Typo.body2">What subdomains need</MudLink>
+                @if (_testError is { } error)
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Error">@error</MudText>
+                }
+            </div>
+        }
+    };
+
+    /// <summary>What's wrong with the name, or whether the address reaches HomePort, with the other free name one click away.</summary>
+    private RenderFragment NameStatus(AppAddressPlan plan) => __builder =>
+    {
+        if (plan.Problem is { } problem && plan.Name is not null)
+        {
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mt-1">
+                @problem
+                @if (plan.Alternative is { } alternative)
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" OnClick="() => SetNameAsync(alternative)">Use @alternative</MudButton>
+                }
+            </MudAlert>
+        }
+        else if (_reachHost is { } host && host == plan.Host)
+        {
+            if (_reach is not { } reach)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1 hp-address-reach">Checking that @host reaches HomePort…</MudText>
+            }
+            else if (reach.Works)
+            {
+                <MudText Typo="Typo.body2" Class="mt-1 hp-address-reach hp-address-ok">✓ @reach.Detail</MudText>
+            }
+            else
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mt-1">
+                    @reach.Detail
+                    @if (plan.Alternative is { } alternative)
+                    {
+                        <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" OnClick="() => SetNameAsync(alternative)">Use @alternative.@plan.Domain</MudButton>
+                    }
+                </MudAlert>
+            }
+        }
+    };
+
+    public void Dispose()
+    {
+        _reachCancel?.Cancel();
+        _reachCancel?.Dispose();
     }
 }

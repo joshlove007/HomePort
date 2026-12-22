@@ -20,6 +20,18 @@ public sealed class AppAddressRequest
 
     /// <summary>Turn the built-in gate on as part of the save (the editor asks first; only when LAN networks are set).</summary>
     public bool TurnOnGate { get; set; }
+
+    /// <summary>A tab that opens in a new window gets an address of its own too ("this window" tabs always do).</summary>
+    public bool OwnAddress { get; set; }
+
+    /// <summary>The subdomain's first label the admin chose (<c>jellyfin</c>); null makes one from the tab's name.</summary>
+    public string? Name { get; set; }
+
+    /// <summary>The HomePort bar on the app's pages; null keeps the app's (a new app starts with the gate's default style).</summary>
+    public GateBarChoice? Bar { get; set; }
+
+    /// <summary>The top bar makes room for itself (pushes the page and its fixed header down); null keeps the app's.</summary>
+    public bool? BarMakesRoom { get; set; }
 }
 
 /// <summary>The tab editor's address choices and, once saved, what happened: shared by the dialog and the Tabs page.</summary>
@@ -70,6 +82,21 @@ public sealed record AppAddressPlan
 
     /// <summary>Things worth knowing that don't stop it: a name taken, guests that can't pass the gate.</summary>
     public IReadOnlyList<string> Notes { get; init; } = [];
+
+    /// <summary>Subdomain mode: the address's first label (<c>jellyfin</c> of <c>jellyfin.example.com</c>).</summary>
+    public string? Name { get; init; }
+
+    /// <summary>Subdomain mode: another free name to offer, should this one be taken or go elsewhere on the network.</summary>
+    public string? Alternative { get; init; }
+
+    /// <summary>Apps get subdomains: the wildcard for the app domain reaches HomePort (its last test).</summary>
+    public bool Subdomains { get; init; }
+
+    /// <summary>The app HomePort made earlier gets another address on Save (a new name, or a subdomain instead of a path).</summary>
+    public bool Moves { get; init; }
+
+    /// <summary>The problem is where the app really runs: the editor shows that field with it.</summary>
+    public bool NeedsBackend { get; init; }
 }
 
 /// <summary>What a save did to the tab's app address, for the editor to show right away.</summary>
@@ -95,12 +122,15 @@ internal static class AppAddresses
 
     public static bool IsThisWindow(Tab tab) => tab.Type == TabType.NewWindow && tab.SameWindow;
 
+    /// <summary>The tab gets an address of its own on the gate: always for "this window", on request for a new window.</summary>
+    public static bool WantsAddress(Tab tab, AppAddressRequest request) => IsThisWindow(tab) || (tab.Type == TabType.NewWindow && request.OwnAddress);
+
     /// <summary>Where the tab would open and what's missing, without changing anything.</summary>
     public static async Task<AppAddressPlan> PlanAsync(HomePortDb db, IServiceProvider services, Tab tab, AppAddressRequest request, CancellationToken cancellationToken = default)
     {
         var options = services.GetRequiredService<HomePortOptions>();
         var existing = tab.Id == 0 ? null : await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.TabId == tab.Id, cancellationToken);
-        if (!IsThisWindow(tab))
+        if (!WantsAddress(tab, request))
         {
             return new AppAddressPlan { Existing = existing };
         }
@@ -114,12 +144,14 @@ internal static class AppAddresses
         var portalHost = GateSettings.NormalizeHostName(portal.IdnHost);
         var domain = WildcardProbe.AppDomain(settings, options.PublicUrl);
         var wildcard = settings.Wildcard is { } check && check.Domain == domain ? check : null;
+        var subdomains = wildcard is { Works: true } && domain is not null;
         var plan = new AppAddressPlan
         {
             Wanted = true,
             Existing = existing,
             Domain = domain,
             Wildcard = wildcard,
+            Subdomains = subdomains,
             GateOn = settings.ProxyEnabled,
             CanTurnOnGate = !settings.ProxyEnabled && settings.LanNetworks.Count > 0,
         };
@@ -141,8 +173,9 @@ internal static class AppAddresses
             return plan with
             {
                 Problem = $"The tab's address opens {entry.PathAndQuery}{entry.Fragment}, a page in the app, so it can't tell where the app " +
-                          $"runs. Under Advanced, enter where it really runs: its address without a page, such as {entry.GetLeftPart(UriPartial.Authority)}/ " +
+                          $"runs. Enter where it really runs below: its address without a page, such as {entry.GetLeftPart(UriPartial.Authority)}/ " +
                           "(with a base path only if the app has one). The tab then opens the app's start page on its new address.",
+                NeedsBackend = true,
             };
         }
 
@@ -150,13 +183,13 @@ internal static class AppAddresses
         var (backend, backendError) = GateRules.CheckBackend(backendText, existing?.AllowLocalBackend ?? false);
         if (backend is null)
         {
-            return plan with { Problem = $"Where it really runs: {backendError}" };
+            return plan with { Problem = $"Where it really runs: {backendError}", NeedsBackend = true };
         }
 
         var backendHost = GateSettings.NormalizeHostName(backend.IdnHost);
         if (backendHost == portalHost)
         {
-            return plan with { Problem = "Where it really runs is HomePort's own address. Enter the app's own address, such as http://192.168.1.10:8096." };
+            return plan with { Problem = "Where it really runs is HomePort's own address. Enter the app's own address, such as http://192.168.1.10:8096.", NeedsBackend = true };
         }
 
         var notes = new List<string>();
@@ -165,45 +198,94 @@ internal static class AppAddresses
             notes.Add("Guests see this tab, but the app needs a sign-in: anyone signed in gets through.");
         }
 
+        // A name the admin typed only counts for a subdomain; with a path the app keeps the one made from the tab's name.
+        var wanted = subdomains && request.Name?.Trim().ToLowerInvariant() is { Length: > 0 } typed ? typed : null;
         if (existing is not null)
         {
             if (backendHost == existing.Host)
             {
-                return plan with { Problem = SelfProxy(existing.Host) };
+                return plan with { Problem = SelfProxy(existing.Host), NeedsBackend = true };
             }
 
-            var address = existing.PathPrefix is { } kept ? PathAddress(portal, kept) : HostAddress(portal, existing.Host);
-            return plan with
+            var label = existing.PathPrefix is null ? Label(existing.Host, domain) : null;
+            if (wanted is null || wanted == label)
             {
-                Address = address, Host = existing.Host, Prefix = existing.PathPrefix, Backend = backend.AbsoluteUri,
-                NeedsTrust = existing.PathPrefix is not null && !existing.SameOriginConfirmed && !request.ConfirmTrust, Notes = notes,
-            };
+                var address = existing.PathPrefix is { } kept ? PathAddress(portal, kept) : HostAddress(portal, existing.Host);
+                return plan with
+                {
+                    Address = address, Host = existing.Host, Prefix = existing.PathPrefix, Backend = backend.AbsoluteUri, Name = label,
+                    NeedsTrust = existing.PathPrefix is not null && !existing.SameOriginConfirmed && !request.ConfirmTrust, Notes = notes,
+                };
+            }
         }
 
-        var slug = AppSlugs.For(tab.Name);
-        if (wildcard is { Works: true } && domain is not null)
+        if (subdomains)
         {
-            var taken = (await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).Select(a => a.Host).ToListAsync(cancellationToken)).ToHashSet(StringComparer.Ordinal);
-            var host = Free(slug, candidate => $"{candidate}.{domain}", name => taken.Contains(name) || name == portalHost);
-            if (host is null)
+            var hosts = await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null && a.Id != (existing == null ? 0 : existing.Id))
+                .Select(a => a.Host).ToListAsync(cancellationToken);
+            var taken = hosts.ToHashSet(StringComparer.Ordinal);
+            bool Taken(string name) => taken.Contains(name) || name == portalHost;
+            string? host;
+            if (wanted is not null)
             {
-                return plan with { Problem = $"Every name from {slug}.{domain} to {slug}-{MaxSuffix}.{domain} is taken. Rename the tab." };
+                if (!AppSlugs.IsName(wanted))
+                {
+                    return plan with { Problem = $"Use lower-case letters, digits and single hyphens for the name, at most {AppSlugs.MaxLength}, such as jellyfin.", Name = wanted };
+                }
+
+                host = $"{wanted}.{domain}";
+                if (Taken(host))
+                {
+                    var free = Free(Stem(wanted), candidate => $"{candidate}.{domain}", Taken);
+                    return plan with
+                    {
+                        Problem = $"{host} is already {(host == portalHost ? "HomePort's own address" : "an app on the gate")}." + (free is null ? string.Empty : $" Try {free}."),
+                        Name = wanted, Alternative = free is null ? null : Label(free, domain),
+                    };
+                }
+            }
+            else
+            {
+                var fromName = AppSlugs.For(tab.Name);
+                host = Free(fromName, candidate => $"{candidate}.{domain}", Taken);
+                if (host is null)
+                {
+                    return plan with { Problem = $"Every name from {fromName}.{domain} to {fromName}-{MaxSuffix}.{domain} is taken. Type another name." };
+                }
+
+                if (host != $"{fromName}.{domain}")
+                {
+                    notes.Add($"{fromName}.{domain} is already an app on the gate, so this tab gets {host}.");
+                }
             }
 
             // The gate would send the app's requests back to itself.
             if (backendHost == host)
             {
-                return plan with { Problem = SelfProxy(host) };
+                return plan with { Problem = SelfProxy(host), NeedsBackend = true };
             }
 
-            if (host != $"{slug}.{domain}")
+            var name = Label(host, domain)!;
+            var alternative = Free(Stem(name), candidate => $"{candidate}.{domain}", candidate => Taken(candidate) || candidate == host);
+            return plan with
             {
-                notes.Add($"{slug}.{domain} is already an app on the gate, so this tab gets {host}.");
-            }
-
-            return plan with { Address = HostAddress(portal, host), Host = host, Backend = backend.AbsoluteUri, Notes = notes };
+                Address = HostAddress(portal, host), Host = host, Backend = backend.AbsoluteUri, Notes = notes, Name = name,
+                Alternative = alternative is null ? null : Label(alternative, domain), Moves = existing is not null,
+            };
         }
 
+        if (!IsThisWindow(tab))
+        {
+            // A path on HomePort's own address shares its origin, too much to take on just to open a new window.
+            return plan with
+            {
+                Problem = "Subdomains don't work yet, so this tab keeps opening the address above. " +
+                          (wildcard?.Detail ?? $"The wildcard for {domain} hasn't been tested yet.") +
+                          $" Once *.{domain} reaches HomePort, test again and the tab can have an address of its own.",
+            };
+        }
+
+        var slug = AppSlugs.For(tab.Name);
         var reserved = AppSlugs.Reserved(services);
         var prefixes = (await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix != null).Select(a => a.PathPrefix!).ToListAsync(cancellationToken))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -239,8 +321,9 @@ internal static class AppAddresses
 
     /// <summary>
     /// Brings the tab's app in line with the tab, inside the tab save's transaction (<paramref name="tab"/> is the tracked,
-    /// saved row): creates or updates it for a "this window" tab, removes it (and gives the tab back its app's own address)
-    /// otherwise. Returns what happened, or why nothing may be saved.
+    /// saved row): creates or updates it for a "this window" tab or a new-window tab that asked for one, removes it (and
+    /// gives the tab back its app's own address) otherwise. A subdomain the app doesn't have yet is checked first: a name
+    /// with a reverse proxy rule of its own never reaches HomePort. Returns what happened, or why nothing may be saved.
     /// </summary>
     public static async Task<(AppAddressOutcome? Outcome, AdminError? Error)> SyncAsync(
         HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab, AppAddressRequest request)
@@ -281,7 +364,8 @@ internal static class AppAddresses
         {
             // A co-admin can still save a tab whose app needs nothing new; anything for the gate needs an Admin. That
             // includes the tab's address, which is the app's (flipping "Opens" back and forth unlocks it in the editor).
-            return plan.Existing is { } same && plan.Backend == same.BackendUrl && same.MinGroupId == GroupFor(tab) && PointsAt(tab.Url, same)
+            return plan.Existing is { } same && plan.Backend == same.BackendUrl && same.MinGroupId == GroupFor(tab) && PointsAt(tab.Url, same) &&
+                   !plan.Moves && !ChangesBar(request, same)
                 ? (null, null)
                 : (null, plan.Existing is null ? null : OnlyAdmins);
         }
@@ -295,6 +379,18 @@ internal static class AppAddresses
         {
             return (null, new AdminError(StatusCodes.Status422UnprocessableEntity,
                 "This app would share HomePort's address. Confirm that you trust it with your HomePort session, or set up a wildcard so it gets an address of its own."));
+        }
+
+        var options = services.GetRequiredService<HomePortOptions>();
+        var created = plan.Existing is null;
+        if (plan.Prefix is null && (created || plan.Moves) && Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal))
+        {
+            var (reaches, detail) = await services.GetRequiredService<WildcardProbe>().TestHostAsync(plan.Host!, portal, CancellationToken.None);
+            if (!reaches)
+            {
+                return (null, new AdminError(StatusCodes.Status422UnprocessableEntity,
+                    detail + (plan.Alternative is { } other ? $" Try {other}.{plan.Domain}, or another name." : " Try another name.")));
+            }
         }
 
         var settingsStore = services.GetRequiredService<SettingsStore>();
@@ -315,7 +411,6 @@ internal static class AppAddresses
             AdminAudit.Add(db, caller, time, "gate.proxy", $"Built-in gate on, {gate.LanNetworks.Count} LAN network(s) (from the tab editor)");
         }
 
-        var created = plan.Existing is null;
         var row = created ? null : await db.GatedApps.FindAsync(plan.Existing!.Id);
         if (row is null)
         {
@@ -331,9 +426,34 @@ internal static class AppAddresses
                 BarStyle = Enum.IsDefined(defaults.BarStyle) ? defaults.BarStyle : GateBarStyle.Pill,
                 // A subdomain the session cookie doesn't reach (no HomePort__CookieDomain over it) signs in through the
                 // host-only cookie handshake instead.
-                HostOnlyCookie = plan.Prefix is null && !CookieReaches(services.GetRequiredService<HomePortOptions>().CookieDomain, plan.Host!),
+                HostOnlyCookie = plan.Prefix is null && !CookieReaches(options.CookieDomain, plan.Host!),
             };
             db.GatedApps.Add(row);
+        }
+
+        var notes = plan.Notes.ToList();
+        if (plan.Moves)
+        {
+            notes.Add($"It moved from {Shown(row)}; that address no longer opens it.");
+            row.Host = plan.Host!;
+            row.PathPrefix = null;
+            row.StripPathPrefix = false;
+            row.HostOnlyCookie = !CookieReaches(options.CookieDomain, plan.Host!);
+            await db.GateHandshakeCodes.Where(c => c.AppId == row.Id).ExecuteDeleteAsync();
+        }
+
+        if (request.Bar is { } bar)
+        {
+            row.InjectBar = bar != GateBarChoice.Off;
+            if (bar != GateBarChoice.Off)
+            {
+                row.BarStyle = bar == GateBarChoice.TopBar ? GateBarStyle.TopBar : GateBarStyle.Pill;
+            }
+        }
+
+        if (request.BarMakesRoom is { } makesRoom)
+        {
+            row.BarOverlapsPage = !makesRoom;
         }
 
         row.BackendUrl = plan.Backend!;
@@ -359,7 +479,7 @@ internal static class AppAddresses
         }
 
         await db.SaveChangesAsync();
-        return (new AppAddressOutcome(created ? "Created" : "Updated", plan.Address, row.PathPrefix is not null, plan.Notes) { AppId = row.Id }, null);
+        return (new AppAddressOutcome(created ? "Created" : "Updated", plan.Address, row.PathPrefix is not null, notes) { AppId = row.Id }, null);
     }
 
     /// <summary>
@@ -399,7 +519,7 @@ internal static class AppAddresses
 
     /// <summary>
     /// For the Organizr-compatible tab routes, inside their transaction: a tab with an app address on the gate keeps it in
-    /// step (<see cref="SyncAsync"/>: removed when the tab no longer opens "this window", the group kept equal), and only
+    /// step (<see cref="SyncAsync"/>: removed when the tab no longer opens in a window of its own, the group kept equal), and only
     /// an Admin may change how it opens or who sees it. Tabs without one are left as they are (the API never makes one).
     /// Returns whether the gate changed (reload it after the commit), or the error.
     /// </summary>
@@ -410,16 +530,21 @@ internal static class AppAddresses
             return (false, null);
         }
 
-        // The API can't say where the app really runs, so it can't move a "this window" tab's address either.
-        if (IsThisWindow(tab) && !PointsAt(tab.Url, app))
+        // The API can't say where the app really runs, so it can't move such a tab's address either.
+        if (tab.Type == TabType.NewWindow && !PointsAt(tab.Url, app))
         {
             return (false, new AdminError(StatusCodes.Status422UnprocessableEntity,
                 "This tab's address is its app address on the gate. Change where it really runs in the tab editor."));
         }
 
-        var (outcome, error) = await SyncAsync(db, services, caller, time, tab, new AppAddressRequest { StripPrefix = app.StripPathPrefix });
+        var (outcome, error) = await SyncAsync(db, services, caller, time, tab, new AppAddressRequest { StripPrefix = app.StripPathPrefix, OwnAddress = true });
         return (outcome is not null, error);
     }
+
+    /// <summary>Whether the editor's bar choices differ from what <paramref name="app"/> has.</summary>
+    private static bool ChangesBar(AppAddressRequest request, GatedApp app) =>
+        (request.Bar is { } bar && bar != (!app.InjectBar ? GateBarChoice.Off : app.BarStyle == GateBarStyle.TopBar ? GateBarChoice.TopBar : GateBarChoice.Pill)) ||
+        (request.BarMakesRoom is { } room && room == app.BarOverlapsPage);
 
     /// <summary>The highest group the gate lets in for a tab: the tab's own, or anyone signed in for a guests' tab.</summary>
     public static int GroupFor(Tab tab) => Math.Clamp(tab.GroupId, GroupLevels.Admin, GroupLevels.AnySignedIn);
@@ -428,6 +553,19 @@ internal static class AppAddresses
         portal.IsDefaultPort ? $"{portal.Scheme}://{host}/" : $"{portal.Scheme}://{host}:{portal.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}/";
 
     public static string PathAddress(Uri portal, string prefix) => $"{portal.GetLeftPart(UriPartial.Authority)}{prefix}/";
+
+    /// <summary>A name without the number a clash gave it (<c>jellyfin-2</c> is <c>jellyfin</c>), so the next one is <c>jellyfin-3</c>.</summary>
+    private static string Stem(string name) =>
+        name.LastIndexOf('-') is > 0 and var dash && int.TryParse(name.AsSpan(dash + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) &&
+        number is >= 2 and <= MaxSuffix
+            ? name[..dash]
+            : name;
+
+    /// <summary>A subdomain's first label (<c>jellyfin</c> of <c>jellyfin.example.com</c> under <c>example.com</c>), or null.</summary>
+    internal static string? Label(string host, string? domain) =>
+        domain is not null && host.EndsWith("." + domain, StringComparison.Ordinal) && host[..^(domain.Length + 1)] is { Length: > 0 } label && !label.Contains('.')
+            ? label
+            : null;
 
     private static string SelfProxy(string host) =>
         $"Where it really runs is {host}, the address the app gets on the gate. Enter the app's own address, such as http://192.168.1.10:8096.";

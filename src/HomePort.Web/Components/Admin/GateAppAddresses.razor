@@ -9,14 +9,15 @@
     <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">App addresses</MudText></MudCardHeader>
     <MudCardContent>
         <MudText Typo="Typo.body2" Class="mb-2">
-            A tab set to open "this window, with a HomePort bar" gets an address of its own on the gate, made from its name: a
-            subdomain such as <code>jellyfin.@Domain</code> when a wildcard for the app domain reaches HomePort, or a path on
-            HomePort's own address such as <code>@PathExample</code> otherwise.
+            Apps are set up in the tab editor (<MudLink Href="/admin/tabs">Admin > Tabs</MudLink>): a tab that opens in a window
+            of its own gets an address of its own on the gate, a subdomain such as <code>jellyfin.@Domain</code> when a wildcard
+            for the app domain reaches HomePort. Without one, "this window" tabs get a path on HomePort's own address such as
+            <code>@PathExample</code>. These are the defaults they start with.
         </MudText>
         <MudTextField T="string" Value="EditedDomain" ValueChanged="EditedDomainChanged" Immediate="true" Label="App domain" Placeholder="@PortalHost" Disabled="!IsAdmin"
                       HelperText="Apps get names under it. Empty uses HomePort's own host name." />
         <MudSelect T="GateBarStyle" Value="EditedStyle" ValueChanged="EditedStyleChanged" Label="Bar style for new apps" Class="mt-2" Disabled="!IsAdmin">
-            <MudSelectItem Value="GateBarStyle.Pill">Pill</MudSelectItem>
+            <MudSelectItem Value="GateBarStyle.Pill">Pill (recommended)</MudSelectItem>
             <MudSelectItem Value="GateBarStyle.TopBar">Top bar</MudSelectItem>
         </MudSelect>
         <div class="mt-3" role="status">

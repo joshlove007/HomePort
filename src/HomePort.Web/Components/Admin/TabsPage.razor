@@ -124,24 +124,9 @@ else
                                 }
                             </button>
                             <div class="hp-list-sub hp-list-sub-desktop" title="@Address(context)">@Address(context)</div>
-                            <div class="hp-list-sub hp-list-sub-mobile">@CategoryName(context.CategoryId) · @TypeName(context.Type, context.SameWindow)@(IsThisWindow(context) ? " (experimental)" : null)</div>
+                            <div class="hp-list-sub hp-list-sub-mobile">@CategoryName(context.CategoryId) · @TypeName(context.Type, context.SameWindow)</div>
                         </div>
-                        <span class="hp-list-col">
-                            @if (IsThisWindow(context))
-                            {
-                                <MudTooltip Text="@ThisWindowHint">
-                                    <span class="hp-tab-opens-lab" tabindex="0">
-                                        @TypeName(context.Type, context.SameWindow)
-                                        <MudIcon Icon="@Icons.Material.Outlined.Science" Size="Size.Small" aria-hidden="true" />
-                                        <span class="hp-visually-hidden">(experimental)</span>
-                                    </span>
-                                </MudTooltip>
-                            }
-                            else
-                            {
-                                @TypeName(context.Type, context.SameWindow)
-                            }
-                        </span>
+                        <span class="hp-list-col">@TypeName(context.Type, context.SameWindow)</span>
                         <span class="hp-list-col hp-col-who" title="@Who(context)">@Who(context)</span>
                         <span @onclick:stopPropagation="true">
                             <MudTooltip Text="@(context.Enabled ? "In the menu" : "Hidden from everyone")">
@@ -288,17 +273,11 @@ else
 
     private string Zone(Tab tab) => _categories.Any(c => c.CategoryId == tab.CategoryId) ? Key(tab.CategoryId) : UnsortedZone;
 
-    private const string ThisWindowHint = "This window, with a HomePort bar (experimental)";
-
-    /// <summary>The experimental "this window, with a HomePort bar" (a new-window tab with <see cref="Tab.SameWindow"/>).</summary>
-    internal static bool IsThisWindow(Tab tab) => tab.Type == TabType.NewWindow && tab.SameWindow;
-
-    // Name, address, category or how it opens ("this window", "experimental" finds the experimental ones).
+    // Name, address, category or how it opens ("this window", "bar").
     private bool Matches(Tab tab) =>
         !Searching ||
         tab.Name.Contains(_query!.Trim(), StringComparison.OrdinalIgnoreCase) ||
         TypeName(tab.Type, tab.SameWindow).Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase) ||
-        (IsThisWindow(tab) && ThisWindowHint.Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase)) ||
         (tab.Url?.Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase) ?? false) ||
         (tab.LocalUrl?.Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase) ?? false) ||
         CategoryName(tab.CategoryId).Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase);
