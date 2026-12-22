@@ -21,7 +21,7 @@ internal static class AdminCommands
 
     internal sealed record Command(
         string Name, string? User = null, string? Provider = null, string? Subject = null, string? Issuer = null, bool Force = false, string? Email = null,
-        string? CertificatePath = null);
+        string? CertificatePath = null, AdminTokenCommand.Options? Token = null);
 
     /// <summary>A command's outcome: what to print, and whether it worked.</summary>
     private sealed record Outcome(string Message, AdminError? Error = null)
@@ -45,6 +45,7 @@ internal static class AdminCommands
         ["unlink", var user, var provider] => new("unlink", user, provider.ToLowerInvariant()),
         ["unlink", var user, var provider, "--force"] => new("unlink", user, provider.ToLowerInvariant(), Force: true),
         ["set-ldap-ca", var path] when path.Length > 0 => new("set-ldap-ca", CertificatePath: path),
+        ["create-token", .. var rest] when AdminTokenCommand.Parse(rest) is { } token => new("create-token", Token: token),
         _ => null,
     };
 
@@ -72,6 +73,11 @@ internal static class AdminCommands
         if (command.Name == "set-ldap-ca")
         {
             return await SetLdapCaAsync(services, command, input, output);
+        }
+
+        if (command.Name == "create-token")
+        {
+            return await AdminTokenCommand.RunAsync(command, services, output);
         }
 
         // Asked before the write transaction starts (typing takes a while, and so may the identity provider), and only
@@ -371,7 +377,7 @@ internal static class AdminCommands
             : $"The user name '{username}' or the email '{email}' is already used by another account.";
 
     /// <summary>Why a password typed for the command can't be used, or null. Never repeats the password.</summary>
-    private static string? PasswordProblem(string? password) =>
+    internal static string? PasswordProblem(string? password) =>
         string.IsNullOrEmpty(password) ? "No password given. Type it when asked, or pipe it in on standard input."
         : password.Length < PasswordDialog.MinimumLength ? $"Use a password of at least {PasswordDialog.MinimumLength.ToString(CultureInfo.InvariantCulture)} characters."
         : UserRules.CheckPassword(password)?.Message;
@@ -590,7 +596,7 @@ internal static class AdminCommands
         : "'" + value.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
 
     /// <summary>Prints why, and records the refusal in a transaction of its own (the command's was rolled back).</summary>
-    private static async Task<int> RefuseAsync(IServiceProvider services, Command command, TextWriter output, string message)
+    internal static async Task<int> RefuseAsync(IServiceProvider services, Command command, TextWriter output, string message)
     {
         await InScopeAsync(services, async (scope, db) =>
         {
@@ -603,7 +609,7 @@ internal static class AdminCommands
         return 1;
     }
 
-    private static async Task<T> InScopeAsync<T>(IServiceProvider services, Func<IServiceProvider, HomePortDb, Task<T>> work)
+    internal static async Task<T> InScopeAsync<T>(IServiceProvider services, Func<IServiceProvider, HomePortDb, Task<T>> work)
     {
         await using var scope = services.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope();
         return await work(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<HomePortDb>());

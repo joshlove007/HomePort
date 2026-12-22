@@ -1,0 +1,367 @@
+# Admin API
+
+HomePort's own API for setting it up and running it, at `/api/admin/v1`: for scripts, and for AI agents doing the setup
+for you. It's separate from the Organizr-compatible API under `/api/v2` ([api-tokens.md](api-tokens.md)), which stays
+as it is for Organizr's scripts and apps.
+
+- Plain JSON (camelCase, times in UTC ISO 8601), real status codes, [problem details](#errors) for every error.
+- An [API token](#authentication) acting only within its [scopes](#scopes), or an Admin's session.
+- [ETags](#etags) so an agent never overwrites a change it didn't see, [`Idempotency-Key`](#idempotency) for retries.
+- An [OpenAPI document](#openapi) at `/openapi/v1.json`.
+- A [setup token](#setup-token) so a fresh install can be set up without a browser.
+
+This page covers the foundation: authentication, scopes, errors, concurrency, the setup token, tokens, the overview and
+diagnostics. Resources (people, tabs, settings, ...) are added area by area and listed in the OpenAPI document.
+
+## Agents
+
+Telling an AI agent "set up HomePort for me" is the point of this API. What keeps it safe:
+
+- **An agent gets its own token**, named after it and you ("Claude Code on josh-pc for josh"), for 7 days by default
+  and at most 30, with only the scopes the job needs. Make it on *Admin > API tokens > For an AI agent*, with
+  [`admin create-token`](#on-the-server-admin-create-token) on the server, or with the [setup call](#setup-token).
+- **A token never makes a token.** There is no API route for it, and the code that makes tokens refuses any call made
+  with one. A token can revoke itself, nothing more.
+- **A service integration** such as Rigging (the suite's wiring service) gets the same kind of token, "Rigging on nas
+  for josh", limited to its own items: it may only change the tabs and gated apps it owns ([Owners](#owners)).
+- **High-risk changes need you.** Granting Admin, sign-in providers and LDAP, anything that lets more people through
+  the gate, turning off 2FA: until plans with approval exist, these need the interim [`admin:high`](#adminhigh) scope,
+  which only you can put on a token, with your two-factor code, for at most 24 hours.
+- **Secrets are write-only.** No response, error, diagnostics bundle or log line contains a secret's value.
+- **Everything is audited** with the token that did it ([Audit](#audit)).
+
+## Authentication
+
+Send an API token in the `Authorization` header:
+
+```bash
+printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/.homeport/token)" |
+  curl --config - https://homeport.example.com/api/admin/v1/overview
+```
+
+(`printf` is a shell builtin, so the token reaches curl on standard input instead of its command line, where other
+users of the machine could read it. The examples below write this as `hp_curl`:
+`hp_curl() { printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/.homeport/token)" | curl --config - "$@"; }`.)
+
+- Only `Authorization: Bearer hp_...` works here. Organizr's `Token` header, `?apikey=` and the install-wide Organizr
+  API key don't: they can't be scoped or named.
+- A request with a bearer token is judged by the token alone, even if it also carries a session cookie.
+- A token works while it hasn't ended or been revoked, its Admin can still sign in (an Admin, not locked or disabled),
+  and the request comes from one of its networks, if it has any. It acts with its Admin's rights, never more, and only
+  within its scopes.
+- 10 refused tokens from one address in 15 minutes and every token from that address is refused for a while (shared
+  with `/api/v2`).
+- An **Admin's or Co-Admin's session** (the browser cookie) works too, at its level. Writes with a session also need the
+  antiforgery token in the `RequestVerificationToken` header; scripts and agents use a token instead.
+
+## Scopes
+
+| Scope | Allows |
+| --- | --- |
+| `read` | Every read: the overview, diagnostics, tabs, categories, groups, settings and the other resources, the OpenAPI document. Never a secret's value. |
+| `audit:read` | The audit log (names, addresses, actions). |
+| `config:plan` | Make and read config plans, never apply them. A plan made by a token without `config:apply` always waits for a person's approval, even when every step is Normal risk. |
+| `config:apply` | Normal-risk changes: tabs, categories, homepage widgets, portal, announcements, plugins. |
+| `users` | People and groups: create, edit, lock, sessions, links. |
+| `gate:read`, `gate:write` | The built-in gate and forward auth (the same names as on `/api/v2/gate`). |
+| `secrets:write` | Set secret values directly. They can never be read back. |
+| `backups` | Backups and exports. |
+| `admin:high` | High-risk changes without a plan approval. See [below](#adminhigh). |
+
+The "For an AI agent" preset ticks `read`, `config:plan` and `config:apply`. An agent token only gets these scopes,
+never `/api/v2`'s (`admin`, `config:write`, ...). A script token may have both kinds.
+
+No scope lets a token make or change tokens (except revoking itself), read a secret's value or the Organizr API key, or
+approve anything: plans are approved by an Admin in HomePort (or `admin` on the server), never by a token, whatever its
+scopes (`admin:high` included).
+
+### Plans and approval
+
+A config plan is a proposed set of changes that applies as a whole. It needs a person's approval before it applies
+when either is true, decided when it's made:
+
+- it was made by a **plan-only token**, one with `config:plan` but not `config:apply` (Rigging's, for example): then
+  every step waits for approval, Normal-risk ones such as tabs too;
+- any step is **High risk**, whoever made it.
+
+The plan records who made it (`createdByTokenId`, through what) and whether it was plan-only. Plans and their routes
+come with the plan engine; this is the rule it follows.
+
+### Owners
+
+Tabs and gated apps have an **owner**: `homeport` (people in HomePort, the default), `rigging` or `external`, and an
+`ownerRef`, the owner's own id for it (a Rigging app id). A token can be limited to one owner (`ownerScope`); a
+**service token** always is:
+
+- it may only change, delete or plan changes to items of that owner. Anything else, HomePort's own items included, is
+  `403` `owner.not-yours`;
+- what it creates belongs to that owner;
+- it never gets `admin:high`.
+
+Make one on *Admin > API tokens > For an AI agent*, choosing *A service integration* and its owner, or with
+`admin create-token --for <you> --service "Rigging on nas" --owns rigging` (default scopes `read,config:plan`, 90
+days).
+
+Every endpoint names the scope it needs (OpenAPI: `x-homeport-scope`) and its risk (`x-homeport-risk`, `Normal` or
+`High`). A token without the scope gets `403` with code `auth.scope`; a High endpoint without `admin:high`, `403`
+`auth.high-risk`. Each refusal is in the audit log (`api.refused`).
+
+### admin:high
+
+The interim scope for High-risk changes, until plans with approval replace it:
+
+- Only made on *Admin > API tokens*, by the Admin it's for, confirmed with the current code from their authenticator
+  app. An Admin without two-factor sign-in can't make one (turn it on at `/account/security`).
+- Never by a token, the setup call or `admin create-token`.
+- Ends 24 hours after it's made, at the latest.
+- Audited as `apitoken.create-high` ("HIGH RISK ...") and raised as a "protection off" security alert, so nobody makes
+  one quietly.
+
+## Errors
+
+Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, `application/problem+json`:
+
+```json
+{
+  "type": "https://github.com/joshlove007/HomePort/blob/main/docs/admin-api.md#errors",
+  "title": "This token doesn't have the read scope.",
+  "status": 403,
+  "code": "auth.scope",
+  "traceId": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+}
+```
+
+- `code` is stable; match on it. `title` is for people and may change.
+- `422` answers may carry `errors`, messages per field (`{"days": ["..."]}`).
+- Values you sent are never repeated back.
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `auth.required` | 401 | No token and no session. |
+| `auth.token-refused` | 401 | The token is unknown, ended, revoked, not allowed from this address, or its Admin can't sign in. |
+| `auth.scope` | 403 | The token lacks the endpoint's scope. |
+| `auth.high-risk` | 403 | A High-risk endpoint needs `admin:high`. |
+| `auth.level` | 403 | The session's group is too low (some endpoints are Admins only). |
+| `auth.antiforgery` | 403 | A write with a session cookie but no antiforgery header. |
+| `not-found` | 404 | No such route or resource. |
+| `precondition-failed` | 412 | [`If-Match`](#etags) doesn't match: read again. |
+| `validation`, `*.invalid-<field>` | 422 | A value isn't valid. |
+| `rate-limited` | 429 | Too many requests: wait `Retry-After` seconds. |
+| `server-error` | 500 | Something failed in HomePort. Nothing about it is in the answer; an Admin can read the [diagnostics](#overview-and-diagnostics). |
+
+## ETags
+
+Every single resource answers with an `ETag`. Send it back in `If-Match` with `PUT`, `PATCH` or `DELETE`; if the
+resource changed meanwhile, the answer is `412` with code `precondition-failed`, and the current ETag in the `ETag`
+header and the body's `etag`. Read it again, check your change still makes sense, and retry with the new ETag.
+`If-Match` is optional, but agents should always send it.
+
+```bash
+etag=$(hp_curl -sI https://homeport.example.com/api/admin/v1/tokens/12 | sed -n 's/^etag: //Ip' | tr -d '\r')
+hp_curl -X DELETE -H "If-Match: $etag" https://homeport.example.com/api/admin/v1/tokens/12
+```
+
+## Idempotency
+
+`POST`s that create something or start an action take an `Idempotency-Key` header (1 to 100 printable characters; a
+UUID is ideal). HomePort keeps the key, the request and the answer for 24 hours, per token:
+
+- the same key with the same request gets the first answer again, marked `Idempotency-Replayed: true`, and nothing
+  runs twice;
+- the same key with a different request is `422` `idempotency.key-reused`;
+- while the first request is still running, `409` `idempotency.in-progress`;
+- answers of `5xx` aren't kept, so a retry runs again.
+
+Answers that carry a secret (a new token, for example) are never stored, so those endpoints don't take the header.
+Writes by natural key (`PUT .../by-name/...`) are idempotent anyway.
+
+## Rate limits
+
+Per token (or per person for a session):
+
+| | Limit |
+| --- | --- |
+| Reads (`GET`) | 300 per minute |
+| Writes | 60 per minute |
+| The setup call | 5 per 15 minutes per address |
+| Refused tokens | 10 per 15 minutes per address, then every token from it is refused for a while |
+
+Over the limit: `429` with `Retry-After` and code `rate-limited`.
+
+## Setup token
+
+A fresh install has no Admin. To let an agent (or a script) set it up without a browser, HomePort makes a **setup
+token** at startup while no Admin exists:
+
+```text
+HomePort has no Admin yet. Setup token (single use, valid until 06:30 UTC): hps_Q2xh... It's also in /config/setup-token.
+Use it with POST /api/admin/v1/setup (see docs/admin-api.md), or run: docker exec -it homeport dotnet HomePort.Web.dll admin create-admin <user>
+```
+
+- It works **once**: the first successful setup ends it for good. A refused setup (a weak password, say) leaves it for
+  the next try.
+- It works for **60 minutes**. A restart while there's still no Admin makes a new one (and replaces the file).
+- It only works on `POST /api/admin/v1/setup`, and only **while no Admin exists**: once there is one, however it was made
+  (`admin create-admin`, an import), setup is closed.
+- Only from **loopback and private addresses** (10/8, 172.16/12, 192.168/16, fc00::/7, link-local) by default, so an
+  install reachable from the internet can't be claimed from outside. `HomePort__Setup__AllowFrom__0=100.64.0.0/10`
+  adds a network. Through a reverse proxy, HomePort judges the client's address, so the proxy must be in
+  `HomePort__TrustedProxyNetworks` ([development.md](development.md#bootstrap-settings)); a request forwarded by a
+  proxy it doesn't trust is refused (`setup.address`), since its address is only the proxy's.
+- At most 5 setup calls per address in 15 minutes.
+- Only its hash is kept, in memory. The file (mode 600) is deleted once setup is done.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `HomePort__Setup__Enabled` | `true` | `false`: no setup token; the first Admin comes from `admin create-admin` or an import. |
+| `HomePort__Setup__TokenInLog` | `true` | `false` keeps it out of the log (then it's only in the file). |
+| `HomePort__Setup__TokenFile` | `true` | Write `<data folder>/setup-token`. |
+| `HomePort__Setup__AllowFrom__0..n` | none | More networks the setup call is accepted from. |
+| `HomePort__Setup__PasswordFileFolder` | `/run/secrets` | Where `passwordFile` may point. |
+
+One call makes the first Admin and, if you like, an agent token:
+
+```bash
+printf 'header = "Authorization: Bearer %s"\n' "$SETUP_TOKEN" |
+  curl --config - -X POST http://nas.local:8080/api/admin/v1/setup \
+    -H "Content-Type: application/json" \
+    --data '{
+      "admin": { "username": "josh", "email": "josh@example.com", "passwordFile": "/run/secrets/homeport_admin_pw" },
+      "agentToken": { "agentName": "Claude Code on josh-pc", "scopes": ["read", "config:plan", "config:apply"], "days": 1 }
+    }'
+```
+
+```json
+{
+  "admin": { "id": 1, "username": "josh" },
+  "signIn": "https://homeport.example.com/signin?local=1",
+  "agentToken": { "id": 1, "name": "Claude Code on josh-pc for josh", "token": "hp_...", "expires": "2026-12-23T06:00:00Z", "scopes": ["read", "config:plan", "config:apply"] },
+  "next": ["Sign in and turn on two-factor sign-in at /account/security ...", "..."]
+}
+```
+
+- The password comes from `passwordFile` (a file in `/run/secrets`, a [Docker secret](deploy.md#6-secrets)), or from
+  `password` in the body over HTTPS or from a loopback or private address. It's checked like any password (at least 8
+  characters) and never repeated, logged or audited.
+- `agentToken` is optional; `scopes` defaults to the agent preset, `days` to 7 (at most 30). `admin:high` is refused.
+- The answer is `201`, `Cache-Control: no-store`. The agent token is in it once and nowhere else.
+- Audited as `user.create` and `setup.complete`, through `setup`.
+
+Errors: `setup.address` (403, not from an allowed address), `setup.closed` (403, an Admin exists or the token ended),
+`setup.token-refused` (401), `setup.invalid-*` and `setup.name-taken` (422, 409).
+
+### On the server: `admin create-token`
+
+With a shell on the server, an agent token can be made without the API:
+
+```bash
+docker exec homeport dotnet HomePort.Web.dll admin create-token --for josh --agent "Claude Code on nas" \
+  --scopes read,config:plan,config:apply --days 1 > ~/.homeport/token
+```
+
+Standard output gets only the token (the description goes to standard error), or `--out <file>` writes it to a file
+only its owner can read (mode 600). `--name <name>` makes a script token instead; `--from 192.168.1.0/24` limits where
+it may be used. `admin:high` is refused. Audited as `apitoken.create` through `cli`. See [admin-cli.md](admin-cli.md).
+
+## Tokens
+
+| Route | Scope | |
+| --- | --- | --- |
+| `GET /tokens?limit=&after=` | `read` (Admins) | Tokens, newest first: `{ "items": [...], "next": "<cursor>" }`. Never the token or its hash, only its first characters. |
+| `GET /tokens/{id}` | `read` (Admins) | One token, with its `ETag`. |
+| `DELETE /tokens/{id}` | any token, for itself | Revoke. A token may revoke itself; revoking another needs an Admin's session. Takes `If-Match`. |
+| `DELETE /tokens?ended=true` | Admin session | Delete every revoked or expired token. |
+
+There is no `POST /tokens`: tokens are made by a person.
+
+A token as listed:
+
+```json
+{
+  "id": 12, "name": "Claude Code on josh-pc for josh", "kind": "agent", "agentName": "Claude Code on josh-pc",
+  "prefix": "hp_WfR…", "scopes": ["read", "config:plan"], "owner": "josh",
+  "created": "2026-12-22T06:00:00Z", "expires": "2026-12-29T06:00:00Z",
+  "lastUsed": "2026-12-22T06:05:00Z", "lastUsedFrom": "192.168.1.20", "revoked": null, "allowedNetworks": null, "status": "active"
+}
+```
+
+## Overview and diagnostics
+
+- `GET /overview` (`read`): what's set up and what's left, the Overview page's checklist (`setup`: title, hint, the page
+  that does it, done, optional) and its health card. Read this first.
+- `GET /diagnostics` (`read`, Admins): version and runtime, database size and migration, whether the data folder is
+  writable and the key ring present, the trust settings (public URL, cookie domain, how many trusted proxy networks and
+  frame ancestors), the sign-in backend, the checklist and health card, each Admin and Co-Admin (where the account
+  comes from, password, two-factor sign-in, locked, disabled), the last 50 warnings and errors HomePort logged (message
+  templates, event ids and exception types only, never their values) and the refusals of the last day by kind.
+  `?format=text` gives the same as plain text, to paste into a chat or an issue.
+
+Both are built from HomePort's own data, never by asking other apps, and from typed facts, so they can't contain a
+secret.
+
+## OpenAPI
+
+`GET /openapi/v1.json` (`read`, or an Admin's or Co-Admin's session) is the OpenAPI document of `/api/admin/v1`, and
+only of it: no `/api/v2`, page or internal routes. Each operation has `x-homeport-scope` and `x-homeport-risk`.
+
+```bash
+hp_curl -s https://homeport.example.com/openapi/v1.json | jq '.paths | keys'
+```
+
+## Audit
+
+Every change is an audit entry with **who** (the token's Admin) and **through what** (`Via` on the entry): `ui` (an
+admin page), `api:12` (API token 12; `api` for a session), `cli` (the admin command), `setup` (the setup token), later
+`mcp:12` and `plan:<id>`. Reads aren't one entry each: once an hour each token that read something gets one
+`api.reads` entry ("214 read(s) of overview, tokens"). Refusals are `api.refused` (a scope or level a token lacked) and
+`apitoken.refused` (a token that stopped working).
+
+## One code path
+
+For HomePort developers adding an area to this API: every change happens in one `<Area>Admin` class, which the admin
+page, `/api/admin/v1`, `/api/v2`, the CLI and (later) MCP and plans all call. Each caller hands it an `AdminCall`:
+
+```csharp
+// Admin/AdminCall.cs
+internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, AdminVia Via, IReadOnlySet<string>? Scopes = null)
+{
+    public HomePortDb Db { get; }          // the scope's database (and SettingsStore, SecretStore through Services)
+    public bool IsToken { get; }           // made with an API token
+    public bool Allows(string scope);      // a token's scope; true for pages, sessions and the CLI
+}
+
+internal sealed record AdminVia(string Kind, int? TokenId = null, string? TokenName = null, string? PlanId = null);
+```
+
+- **Pages:** `AdminCall.ForPage(services, caller)` inside `ChangeInScopeAsync` (the caller re-read, one transaction).
+- **The admin API:** take `AdminCall call` as a handler parameter; it's bound from the request
+  (`AdminCall.BindAsync`) once `RequireAdminApi` has authorized it. Wrap writes in `AdminWrite.RunAsync(call.Db, ...)`.
+- **The CLI:** `AdminCall.ForCommandLine(services)`.
+- **Audit:** `AdminAudit.Add(call, "tab.update", detail)` stamps who and `Via`.
+- **Refusals:** return an `AdminError` with a `Code`; the API answers `error.ToProblem()`, compat routes
+  `error.ToCompatResult()`.
+- **With a token**, `call.Caller` is the token's Admin marked `IsScopedToken`: rules that decide by level never take it
+  for a full Admin. Check `call.Allows(...)` for anything beyond the endpoint's scope (a literal secret needs
+  `secrets:write`).
+- **Owned items** (tabs, gated apps): before changing, deleting or planning a change to one, return
+  `call.MayChange(item.Owner)` when it isn't null; give new ones `Owner = call.OwnerForNew`.
+- **Plans:** `PlanRules.New(call, ...)` records the creator and whether it's plan-only (`call.IsPlanOnly`); approval
+  checks `call.MayApprove` (people only).
+
+An endpoint:
+
+```csharp
+api.MapPut("/tabs/by-name/{name}", async (AdminCall call, string name, TabInput input,
+        [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken ct) =>
+    {
+        var (tab, error) = await TabsAdmin.SaveAsync(call, name, input, ifMatch, ct);
+        return error?.ToProblem() ?? ETags.With(TypedResults.Ok(tab), ETags.For(tab));
+    })
+    .RequireAdminApi(AgentScopes.ConfigApply)               // scope, level (Co-Admin by default), risk
+    .WithName("tabs.put").WithTags("Tabs").WithSummary("Create or replace a tab by name");
+```
+
+`RequireAdminApi(scope, level, risk)` is required on every route under `/api/admin/v1` (a test checks it): it sets the
+authorization, the rate limits, the antiforgery check for sessions and the OpenAPI extensions. A `POST` that's safe to
+replay adds `.WithIdempotency()`. In an `*Admin` method, `ETags.Mismatch(ETags.For(view), ifMatch)` returns the `412`
+refusal.
