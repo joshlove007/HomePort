@@ -3,7 +3,7 @@
    shows the matching block, and portal.js hides every [data-hp-reason] element whose list doesn't name the reason.
    Without JavaScript neither shows. A browser can't tell HomePort why a cross-origin app didn't show (one that refuses
    to be framed, or the browser's own error page, looks like any other page), so the reasons are the ones it can
-   detect: no answer in time, the server saying the app isn't answering (Tabs/TabReachability.cs), an http:// app inside
+   detect: the server saying the app isn't answering (Tabs/TabReachability.cs), an http:// app inside
    an https:// portal, or a server hint (data-frame-hint="blocked" on the pane). An app on the viewer's own computer
    (localhost, 127.x) can't be checked at all, so it gets a placeholder with a choice ("local") instead of the browser's
    white error page. *@
@@ -17,10 +17,9 @@
 <div class="hp-pane-failed" role="alert">
     <div class="hp-pane-card hp-stack">
         <span class="hp-icon-tile hp-pane-logo"><TabIconView Icon="Tab.Icon" /></span>
-        <h2 data-hp-reason="timeout insecure blocked">@Tab.Name didn't load here</h2>
+        <h2 data-hp-reason="insecure blocked">@Tab.Name didn't load here</h2>
         <h2 data-hp-reason="down" hidden>@Tab.Name isn't answering</h2>
         <h2 data-hp-reason="local" hidden>Is @Tab.Name running on this computer?</h2>
-        <p class="hp-muted" data-hp-reason="timeout">It hasn't finished loading. It may be down or slow, or it may not allow being shown inside another site.</p>
         <p class="hp-muted" data-hp-reason="down" hidden>HomePort couldn't reach it just now. It may be stopped or restarting.</p>
         <p class="hp-muted" data-hp-reason="insecure" hidden>Its address starts with http://, and browsers don't show an insecure page inside a secure one.</p>
         <p class="hp-muted" data-hp-reason="blocked" hidden>It doesn't allow being shown inside another site.</p>
@@ -36,12 +35,13 @@
                 <a class="hp-button-text" href="@EditHref(Tab)">Edit tab</a>
             }
         </div>
-        <button type="button" class="hp-link-button" data-hp-show-anyway data-hp-reason="timeout down local">Show the page anyway</button>
+        <button type="button" class="hp-link-button" data-hp-show-anyway data-hp-reason="down local">Show the page anyway</button>
     </div>
 </div>
 @* Over an app HomePort can't check (on this computer, say: Tabs/TabReachability.cs says "unknown"), the page shows as
    usual, and if nobody has clicked into it 8 seconds after it started loading this bar offers the same ways out
-   without covering it (portal.js sets data-hint="unknown" on the pane). *@
+   without covering it (portal.js sets data-hint="unknown" on the pane). An app that is still loading after 8 seconds
+   and isn't down gets the same bar, until it finishes. *@
 <div class="hp-pane-hint" role="status">
     <span>Not loading?</span>
     <a href="@Tab.Url" target="_blank" rel="noopener">Open @Tab.Name in a new window</a>

@@ -179,8 +179,9 @@
   // --- Loading and failure states (FramePaneStatus.razor) -----------------------------------------------------------
   // data-state on the pane: "pending" (the first 300ms, only the page colour covers the app), "loading" (logo and
   // progress bar), "loaded", or "failed" with data-reason. A browser can't see into another site's frame, so an app
-  // that refuses to be framed looks loaded; what can be told is no answer in time, an http:// app inside an https://
-  // portal, or a hint from the server (data-frame-hint="blocked" on the pane).
+  // that refuses to be framed looks loaded; what can be told is an app the server says is down, an http:// app inside
+  // an https:// portal, or a hint from the server (data-frame-hint="blocked" on the pane). An app that is only slow
+  // is shown as far as it got, with the "Not loading?" bar, never covered by a card.
   const loadingDelay = 300;
   const loadTimeout = 8000;
   const watches = new Map();
@@ -204,9 +205,10 @@
   // Chromium fires load for its own error page inside a cross-origin frame, so an app that is down would look loaded.
   // After load (and when a tab times out) the server is asked whether the tab's app answers (Tabs/TabReachability.cs,
   // by tab id only): "up", "down", or "unknown" for an app it won't contact (on this computer, say). Only a clear
-  // "down" shows the failure card; "unknown" leaves the app showing and, 8 seconds after it started loading, adds a
-  // bar with the ways out unless someone has clicked into the app by then. No answer from HomePort, or too many
-  // questions, changes nothing. Each navigation gets a number, so an answer about an earlier one is dropped.
+  // "down" shows the failure card; "unknown" (and "up" after a timeout) leaves the app showing and, 8 seconds after it
+  // started loading, adds a bar with the ways out unless someone has clicked into the app by then. No answer from
+  // HomePort, or too many questions, changes nothing. Each navigation gets a number, so an answer about an earlier one
+  // is dropped.
   const askGrace = 1500;
   const navigations = new WeakMap();
   const fresh = new WeakSet();
@@ -296,12 +298,25 @@
     }
   };
 
+  // No load in time: the app may be down, or only slow (a busy server, a big app that keeps loading). The server is
+  // asked: a clear "down" shows that card; anything else, or no answer within the grace period, shows the page as far
+  // as it got with the "Not loading?" bar, rather than covering an app that may already be working.
   const timedOut = pane => {
     const navigation = navigations.get(pane);
-    fail(pane, 'timeout');
+    const frame = frameOf(pane);
+    navigation.timedOut = true;
+    const current = () => navigations.get(pane) === navigation && pane.dataset.state !== 'failed';
+    const showSoFar = () => {
+      if (current() && !navigation.loadSeen && pane.dataset.state !== 'loaded') {
+        showUnknown(pane, frame);
+      }
+    };
+    watches.set(pane, [setTimeout(showSoFar, askGrace)]);
     askServer(pane).then(state => {
-      if (state === 'down' && navigations.get(pane) === navigation && pane.dataset.state === 'failed' && pane.dataset.reason === 'timeout') {
+      if (state === 'down' && current()) {
         fail(pane, 'down');
+      } else {
+        showSoFar();
       }
     });
   };
@@ -337,6 +352,32 @@
   const knownFailure = (pane, frame) =>
     insecure(frame.dataset.src) ? 'insecure' : pane.dataset.frameHint === 'blocked' ? 'blocked' : null;
 
+  // A server hint stays until the tab editor checks the app again, so an app that has since started allowing HomePort
+  // would keep its card. For co-admins (data-frame-recheck) the pane runs the same check once per page when it's first
+  // opened (limited and audited like the editor's); an app that now allows HomePort loads as usual, and the server
+  // drops the hint for everyone.
+  const rechecked = new WeakSet();
+  const recheckHint = pane => {
+    if (pane.dataset.frameRecheck !== 'true' || rechecked.has(pane)) {
+      return;
+    }
+    rechecked.add(pane);
+    fetch('/api/tabs/frame-check', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: frameOf(pane).dataset.src, tabId: Number(pane.dataset.tabId) }),
+    })
+      .then(response => (response.ok ? response.json() : null))
+      .then(body => {
+        if (body?.verdict === 'allowed' && pane.dataset.state === 'failed' && pane.dataset.reason === 'blocked') {
+          delete pane.dataset.frameHint;
+          navigate(pane, false);
+        }
+      })
+      .catch(() => { });
+  };
+
   // Only a page from this site can be looked into; one left blank didn't load.
   const leftBlank = frame => {
     try {
@@ -351,44 +392,29 @@
     if (!src || src === 'about:blank') {
       return;
     }
+    const navigation = navigations.get(pane);
+    if (navigation) {
+      navigation.loadSeen = true;
+    }
     stopWatch(pane);
     if (leftBlank(frame)) {
       fail(pane, 'blocked');
       return;
     }
+    // A failure stays: a late page from an app the server called down may well be the browser's error page.
     if (pane.dataset.state === 'failed') {
-      // Only a timeout can turn out to be a slow app; the other failures stay.
-      if (pane.dataset.reason !== 'timeout') {
-        return;
-      }
-      if (!pane.dataset.tabId || !crossOrigin(frame)) {
-        pane.dataset.state = 'loaded';
-        return;
-      }
-      // A late page from another site may be the browser's own error page: the timeout card stays while the server
-      // is asked, and only an app that answers is shown.
-      const navigation = navigations.get(pane);
-      askServer(pane).then(state => {
-        if (navigations.get(pane) !== navigation || pane.dataset.state !== 'failed' || pane.dataset.reason !== 'timeout') {
-          return;
-        }
-        if (state === 'down') {
-          fail(pane, 'down');
-        } else if (state === 'unknown') {
-          showUnknown(pane, frame);
-        } else {
-          pane.dataset.state = 'loaded';
-        }
-      });
       return;
     }
-    // Later loads are the app's own navigation; a page from this site has already been looked into.
+    // Later loads are the app's own navigation; a page from this site has already been looked into. A slow app that
+    // got there in the end no longer needs the "Not loading?" bar.
     if (pane.dataset.state === 'loaded' || !pane.dataset.tabId || !crossOrigin(frame)) {
+      if (navigation?.timedOut) {
+        clearHint(pane);
+      }
       pane.dataset.state = 'loaded';
       return;
     }
     // The first load of another site's page: it stays covered while the server is asked, but not for long.
-    const navigation = navigations.get(pane);
     const stillAsking = () => navigations.get(pane) === navigation && pane.dataset.state !== 'failed';
     watches.set(pane, [
       setTimeout(() => {
@@ -434,6 +460,9 @@
     const failure = knownFailure(pane, frame);
     if (failure && !force) {
       fail(pane, failure);
+      if (failure === 'blocked') {
+        recheckHint(pane);
+      }
       return;
     }
     if (force) {
