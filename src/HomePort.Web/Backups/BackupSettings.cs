@@ -97,16 +97,27 @@ internal sealed class BackupSettingsForm
     public void Discard() => Settings = _saved.Restore<BackupSettings>();
 }
 
-/// <summary>A backup as the admin page lists it: the file plus its note.</summary>
-internal sealed record BackupRow(string Name, long Size, DateTime Created, BackupNote Note);
+/// <summary>
+/// A backup as the admin page lists it: the file plus its note. <see cref="KeptSafetyCopy"/> marks the newest copy taken
+/// before a restore, which the retention never deletes (<see cref="BackupCatalog.Prune"/>).
+/// </summary>
+internal sealed record BackupRow(string Name, long Size, DateTime Created, BackupNote Note, bool KeptSafetyCopy = false);
 
 /// <summary>Lists the backups with their notes and keeps only the newest <see cref="BackupSettings.KeepLast"/>.</summary>
 internal static class BackupCatalog
 {
+    /// <summary>Newest first (<see cref="DatabaseBackups.List(HomePortDb)"/>).</summary>
     public static List<BackupRow> List(HomePortDb db)
     {
         var folder = DatabaseBackups.Folder(db);
-        return [.. DatabaseBackups.List(db).Select(file => new BackupRow(file.Name, file.Size, file.Created, BackupNote.Read(Path.Combine(folder, file.Name))))];
+        var rows = DatabaseBackups.List(db).Select(file => new BackupRow(file.Name, file.Size, file.Created, BackupNote.Read(Path.Combine(folder, file.Name)))).ToList();
+        var safetyCopy = rows.FindIndex(row => row.Note.Kind == BackupNote.BeforeRestore);
+        if (safetyCopy >= 0)
+        {
+            rows[safetyCopy] = rows[safetyCopy] with { KeptSafetyCopy = true };
+        }
+
+        return rows;
     }
 
     /// <summary>When a backup was made, from its name (<c>homeport-&lt;yyyyMMddHHmmss&gt;</c>, UTC, from the registered clock).</summary>
@@ -114,7 +125,11 @@ internal static class BackupCatalog
         name.Length >= 23 && DateTime.TryParseExact(name.AsSpan(9, 14), "yyyyMMddHHmmss", CultureInfo.InvariantCulture,
             DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var time) ? time : null;
 
-    /// <summary>Deletes all but the newest <paramref name="keepLast"/> backups (0 keeps all) and returns their names.</summary>
+    /// <summary>
+    /// Deletes all but the newest <paramref name="keepLast"/> backups (0 keeps all) and returns their names. The newest
+    /// safety copy from before a restore neither counts nor goes: it's the way back from the last restore, so it stays
+    /// until a newer restore's copy takes its place (and then follows the retention) or an admin deletes it.
+    /// </summary>
     public static List<string> Prune(HomePortDb db, int keepLast)
     {
         if (keepLast <= 0)
@@ -123,7 +138,7 @@ internal static class BackupCatalog
         }
 
         var deleted = new List<string>();
-        foreach (var old in DatabaseBackups.List(db).Skip(keepLast))
+        foreach (var old in List(db).Where(row => !row.KeptSafetyCopy).Skip(keepLast))
         {
             try
             {

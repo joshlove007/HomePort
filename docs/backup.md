@@ -37,12 +37,17 @@ reach it, and delete exports you no longer need. HomePort can't recover a forgot
   `database version 2026-12-19 17:22`) when it isn't this install's. Download or delete each one.
 - **Schedule and keep**: back up every day or every week (counted from the last scheduled run, which is kept in the
   `backups.schedule` settings section, so deleting backups doesn't bring the next one forward; checked every 15
-  minutes), and keep only the newest *N* backups of any kind (0 keeps all). The retention runs after each new backup,
+  minutes), and keep only the newest *N* backups of any kind (0 keeps all; the safety copy below is kept on top). The
+  retention runs after each new backup,
   including one made through the compat route. Newest means by the time and number in the name (`-10` is newer than
   `-9`, which is newer than the name without a number), not by file times, which can be coarse or reset when the data
   folder is copied.
 - The copy HomePort takes before applying migrations at startup, and the one it takes before a restore, are listed
-  here too and count towards the retention. Every backup gets its own name: one made in the same second as another
+  here too and count towards the retention, with one exception: the **newest safety copy from before a restore** is
+  never deleted by the retention and doesn't count towards *N*, since it's the way back from the last restore. The
+  page labels it *Safety copy from before the restore on &lt;date&gt;, kept until the next restore*. The next
+  restore's safety copy takes its place, and from then on the older one follows the retention like any other. An
+  admin can still delete it by hand. Every backup gets its own name: one made in the same second as another
   gets `-2`, `-3`, ... after the highest number that second already has (never a gap a deleted one left) and never
   replaces it (a restore's safety copy and the copy before the restored database's migrations, say).
 - The same copies are behind the Organizr-compatible routes (`/api/v2/backup`), see [deploy.md](deploy.md#10-backups);

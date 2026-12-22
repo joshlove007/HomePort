@@ -103,7 +103,10 @@
                                         <span class="hp-list-tile hp-list-tile-plain" aria-hidden="true"><MudIcon Icon="@KindIcon(row.Note.Kind)" Size="Size.Small" /></span>
                                         <div class="hp-list-main">
                                             <div class="hp-backup-title"><LocalTime Focusable="false" Value="row.Created" /></div>
-                                            <div class="hp-list-sub" title="@row.Name">@Describe(row)</div>
+                                            <div class="hp-list-sub" title="@row.Name">@if (row.KeptSafetyCopy)
+                                            {
+                                                <text>Safety copy from before the restore on <LocalDate Value="row.Created" />, kept until the next restore · </text>
+                                            }@Describe(row)</div>
                                         </div>
                                         <div class="hp-list-actions">
                                             <MudIconButton Icon="@Icons.Material.Filled.Download" Href="@($"/api/backups/files/{Uri.EscapeDataString(row.Name)}")"
@@ -132,7 +135,7 @@
                             </MudSelect>
                             <MudNumericField T="int" Immediate="true" @bind-Value="_form.Settings.KeepLast" Label="Keep the newest" Min="0" Max="BackupSettings.MaxKeepLast"
                                              Adornment="Adornment.End" AdornmentText="backups"
-                                             HelperText="Older ones are deleted after each new backup. 0 keeps every one." />
+                                             HelperText="Older ones are deleted after each new backup; the safety copy from the last restore is always kept. 0 keeps every one." />
                         </div>
                     </MudCardContent>
                 </MudCard>
@@ -387,7 +390,10 @@
 
     private Task DeleteAsync(BackupRow row) => RunAsync(async () =>
     {
-        if (!await ConfirmAsync("Delete this backup?", $"{row.Name} is deleted from the server. This can't be undone."))
+        var what = row.KeptSafetyCopy
+            ? $"{row.Name} is the safety copy from before the last restore, the way back from it. It's deleted from the server. This can't be undone."
+            : $"{row.Name} is deleted from the server. This can't be undone.";
+        if (!await ConfirmAsync("Delete this backup?", what))
         {
             return;
         }
@@ -529,9 +535,11 @@
         }
     }
 
+    // The kept safety copy says what it is in its own words before this.
     private string Describe(BackupRow row)
     {
-        var parts = new List<string> { KindText(row.Note.Kind), DropZone.FormatSize(row.Size) };
+        var parts = row.KeptSafetyCopy ? new List<string>() : [KindText(row.Note.Kind)];
+        parts.Add(DropZone.FormatSize(row.Size));
         if (row.Note.Version is { Length: > 0 } version)
         {
             parts.Add($"HomePort {version}");
