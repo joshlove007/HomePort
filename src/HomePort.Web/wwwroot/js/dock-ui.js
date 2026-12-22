@@ -56,7 +56,11 @@
       return;
     }
     nav.setAttribute('aria-label', `${pane.dataset.tab} sections`);
-    items.slice(0, 4).forEach(item => nav.append(link(pane, item, current, 'hp-dock-link')));
+    // Only the inline strip clips (the More menu hangs below the header, so the nav itself can't).
+    const strip = document.createElement('span');
+    strip.className = 'hp-dock-strip';
+    items.slice(0, 4).forEach(item => strip.append(link(pane, item, current, 'hp-dock-link')));
+    nav.append(strip);
     const more = document.createElement('details');
     more.className = items.length > 4 ? 'hp-dock-more' : 'hp-dock-more hp-dock-more-narrow';
     more.dataset.hpPopup = '';
@@ -82,6 +86,7 @@
     if (!nav || nav.hidden) {
       return;
     }
+    const strip = nav.querySelector('.hp-dock-strip');
     const inline = [...nav.querySelectorAll('.hp-dock-link')];
     const listed = [...nav.querySelectorAll('.hp-dock-menu-link')];
     const more = nav.querySelector('.hp-dock-more');
@@ -90,7 +95,7 @@
       listed[i]?.classList.remove('hp-dock-shown');
     });
     more?.classList.toggle('hp-dock-more-narrow', listed.length <= inline.length);
-    for (let i = inline.length - 1; i >= 0 && nav.scrollWidth > nav.clientWidth; i--) {
+    for (let i = inline.length - 1; i >= 0 && strip && strip.scrollWidth > strip.clientWidth; i--) {
       inline[i].classList.add('hp-dock-overflow');
       listed[i]?.classList.add('hp-dock-shown');
       more?.classList.remove('hp-dock-more-narrow');

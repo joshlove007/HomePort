@@ -333,20 +333,35 @@ test('a hello before or after its own load proves the document', () => {
   }
 });
 
-test('a later document that never says hello gets the hint and loses the handshake', () => {
-  for (const first of [['hello', 'load'], ['load', 'hello']]) {
-    const pane = new FakePane('SHIP', APP, ALL);
-    const host = page(pane);
-    first.forEach(step => (step === 'hello' ? host.receive(hello()) : host.load(pane)));
-    host.runTimers();
+test('a later document that never says hello gets the hint, loses the handshake and is reset', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+  host.load(pane);
+  host.runTimers();
+  const resets = host.of('reset').length;
 
-    host.load(pane);
-    host.runTimers();
-    host.receive({ dock: 1, type: 'dock:location', path: '/elsewhere' });
+  host.load(pane);
+  host.runTimers();
+  host.receive({ dock: 1, type: 'dock:location', path: '/elsewhere' });
 
-    assert.equal(host.of('nohello').length, 1, first.join(' then '));
-    assert.equal(host.of('location').length, 0);
-  }
+  assert.equal(host.of('nohello').length, 1);
+  assert.equal(host.of('reset').length, resets + 1);
+  assert.equal(host.of('location').length, 0);
+});
+
+test('a hello between two loads proves the second page, whichever page sent it', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.load(pane);
+  host.load(pane);
+  host.receive(hello());
+  host.load(pane);
+  host.runTimers();
+  host.receive({ dock: 1, type: 'dock:location', path: '/me' });
+
+  assert.equal(host.of('nohello').length, 0);
+  assert.equal(host.of('location').length, 1);
 });
 
 test('a late hello and the next document\'s early hello are told apart', () => {
