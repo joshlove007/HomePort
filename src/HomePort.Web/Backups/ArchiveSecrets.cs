@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
 using Microsoft.AspNetCore.DataProtection;
@@ -79,10 +80,16 @@ internal static class ArchiveSecrets
     }
 
     /// <summary>
+    /// The most an archive's protected Entra certificate may be. HomePort's own is a few KB (RSA 3072 in PKCS#12); the
+    /// cap keeps a planted one from making the server allocate up to the whole unpack limit.
+    /// </summary>
+    public const int MaxCertificateBytes = 64 * 1024;
+
+    /// <summary>
     /// Installs the archive's Entra certificate (<paramref name="archiveFile"/>) as <paramref name="liveFile"/>, protected
     /// with the live ring, moving the current one to <paramref name="previous"/>. Null when the archive has none, false
-    /// when it can't be read (the current one stays), true when it was installed. With <paramref name="install"/> off it
-    /// only checks.
+    /// when it can't be read or isn't a usable certificate (the current one stays), true when it was installed. With
+    /// <paramref name="install"/> off it only checks.
     /// </summary>
     public static bool? Certificate(
         string archiveFile, string liveFile, string previous, IDataProtectionProvider? archive, IDataProtectionProvider live, bool install)
@@ -90,6 +97,11 @@ internal static class ArchiveSecrets
         if (!File.Exists(archiveFile))
         {
             return null;
+        }
+
+        if (new FileInfo(archiveFile).Length > MaxCertificateBytes)
+        {
+            return false;
         }
 
         var stored = File.ReadAllBytes(archiveFile);
@@ -102,6 +114,11 @@ internal static class ArchiveSecrets
 
         try
         {
+            if (!IsUsableCertificate(plaintext))
+            {
+                return false;
+            }
+
             if (!install)
             {
                 return true;
@@ -126,6 +143,21 @@ internal static class ArchiveSecrets
         finally
         {
             CryptographicOperations.ZeroMemory(plaintext);
+        }
+    }
+
+    // What EntraCertificate needs to sign in: a PKCS#12 file it can load, with an RSA private key.
+    private static bool IsUsableCertificate(byte[] pfx)
+    {
+        try
+        {
+            using var certificate = X509CertificateLoader.LoadPkcs12(pfx, null, X509KeyStorageFlags.EphemeralKeySet);
+            using var key = certificate.GetRSAPrivateKey();
+            return key is not null;
+        }
+        catch (CryptographicException)
+        {
+            return false;
         }
     }
 

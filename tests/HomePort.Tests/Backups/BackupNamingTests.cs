@@ -42,6 +42,49 @@ public sealed class BackupNamingTests
         Assert.Empty(Directory.EnumerateFiles(folder, ".incomplete-*"));
     }
 
+    [Fact]
+    public async Task Backups_are_ordered_by_their_names_time_and_number_not_by_file_times()
+    {
+        using var data = new TempDirectory();
+        var folder = Directory.CreateDirectory(Path.Combine(data.Path, DatabaseSetup.BackupFolderName)).FullName;
+        string[] newestFirst =
+        [
+            "homeport-20310203040507.db",
+            "homeport-20310203040506-10.db",
+            "homeport-20310203040506-9.db",
+            "homeport-20310203040506-2.db",
+            "homeport-20310203040506.db",
+        ];
+
+        // A coarse file system (or a copied data folder) gives them all the same time; the oldest name is written last.
+        var sameTime = new DateTime(2031, 2, 3, 4, 5, 8, DateTimeKind.Utc);
+        foreach (var name in newestFirst)
+        {
+            var path = Path.Combine(folder, name);
+            await File.WriteAllTextAsync(path, name, TestContext.Current.CancellationToken);
+            File.SetLastWriteTimeUtc(path, sameTime);
+        }
+
+        Assert.Equal(newestFirst, HomePort.Web.Compat.DatabaseBackups.List(folder).Select(b => b.Name));
+    }
+
+    [Fact]
+    public async Task A_new_backup_is_numbered_after_the_highest_of_its_second_not_into_a_gap()
+    {
+        using var data = new TempDirectory();
+        var clock = new FixedTime(new DateTimeOffset(2031, 2, 3, 4, 5, 6, TimeSpan.Zero));
+        var folder = Directory.CreateDirectory(Path.Combine(data.Path, DatabaseSetup.BackupFolderName)).FullName;
+
+        // The first backup of that second was pruned; the second one is still there.
+        await File.WriteAllTextAsync(Path.Combine(folder, "homeport-20310203040506-2.db"), "older", TestContext.Current.CancellationToken);
+        var temporary = DatabaseSetup.CreateTemporaryBackup(folder);
+
+        var kept = await DatabaseSetup.KeepBackupAsync(temporary, folder, clock.GetUtcNow(), TestContext.Current.CancellationToken);
+
+        Assert.Equal(Path.Combine(folder, "homeport-20310203040506-3.db"), kept);
+        Assert.False(File.Exists(Path.Combine(folder, "homeport-20310203040506.db")));
+    }
+
     private sealed class FixedTime(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;

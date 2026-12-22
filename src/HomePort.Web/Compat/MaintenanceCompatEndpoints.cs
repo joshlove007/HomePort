@@ -58,8 +58,8 @@ internal static class MaintenanceCompatEndpoints
             return OrganizrResponse.Error("The backup failed; nothing was kept. Try again.", StatusCodes.Status500InternalServerError);
         }
 
-        AdminAudit.Add(db, caller, time, "database.backup", $"Backup {backup.Name}");
-        await db.SaveChangesAsync(http.RequestAborted);
+        // Audited and pruned like a backup from the admin page, so the "keep the newest N" setting holds here too.
+        await Backups.BackupsAdmin.KeepAsync(http.RequestServices, caller, backup, http.RequestAborted);
         return OrganizrResponse.Success(Row(backup), "Backup created");
     }
 

@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using HomePort.Integrations.Downloaders;
@@ -27,15 +29,15 @@ public sealed partial class UTorrentClient(HttpClient http)
 
     /// <summary>
     /// The array positions passed on, under the names the Organizr-compatible route uses (<c>Hash</c>,
-    /// <c>TorrentStatus</c>, <c>Name</c>, <c>Progress</c> in thousandths, ...). Not the download and RSS feed URLs (which
-    /// can carry passkeys), the save path or the stream id.
+    /// <c>TorrentStatus</c>, <c>Name</c>, <c>Progress</c> in thousandths, <c>upSpeed</c>, <c>Labels</c>, <c>Message</c>,
+    /// ...). Not the download and RSS feed URLs (which can carry passkeys), the save path or the stream id.
     /// </summary>
     public static readonly IReadOnlyList<(int Index, string Field)> Columns =
     [
         (0, "Hash"), (1, "TorrentStatus"), (2, "Name"), (3, "Size"), (4, "Progress"), (5, "Downloaded"), (6, "Uploaded"), (7, "Ratio"),
-        (8, "UploadSpeed"), (9, "DownloadSpeed"), (10, "Eta"), (11, "Label"), (12, "PeersConnected"), (13, "PeersInSwarm"),
+        (8, "upSpeed"), (9, "downSpeed"), (10, "eta"), (11, "Labels"), (12, "PeersConnected"), (13, "PeersInSwarm"),
         (14, "SeedsConnected"), (15, "SeedsInSwarm"), (16, "Availability"), (17, "TorrentQueueOrder"), (18, "Remaining"),
-        (21, "StatusMessage"), (23, "DateAdded"), (24, "DateCompleted"),
+        (21, "Message"), (23, "DateAdded"), (24, "DateCompleted"),
     ];
 
     [Flags]
@@ -59,6 +61,8 @@ public sealed partial class UTorrentClient(HttpClient http)
         var auth = DownloaderHttp.Basic(username, password);
         return sessions.CheckedAsync(App, key, async token =>
         {
+            // One retry per load: a remembered token uTorrent turns down already used it.
+            var retried = false;
             if (sessions.Session(App, key) is { } session)
             {
                 var (status, result) = await ListAsync(session, auth, token);
@@ -68,11 +72,12 @@ public sealed partial class UTorrentClient(HttpClient http)
                 }
 
                 sessions.Forget(App, session);
+                retried = true;
             }
 
-            // A fresh token can still be turned down once (it raced a restart, or the build answers a new session's first
-            // list with 401), so a second fresh token gets a second try; only its answer decides.
-            for (var round = 0; ; round++)
+            // Without a remembered token a fresh one can still be turned down once (it raced a restart, or the build
+            // answers a new session's first list with 401), so a second fresh token gets a try; only its answer decides.
+            while (true)
             {
                 var (refused, fresh) = await TokenAsync(auth, token);
                 if (refused)
@@ -86,8 +91,9 @@ public sealed partial class UTorrentClient(HttpClient http)
                 }
 
                 var (status, snapshot) = await ListAsync(fresh, auth, token);
-                if (round == 0 && status is (HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized))
+                if (!retried && status is (HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized))
                 {
+                    retried = true;
                     continue;
                 }
 
@@ -101,32 +107,37 @@ public sealed partial class UTorrentClient(HttpClient http)
         }, cancellationToken);
     }
 
-    /// <summary>A new token and its cookie as one session (<c>token\ncookie</c>); refused when uTorrent turned the credentials down.</summary>
+    /// <summary>
+    /// A new token and its cookie as one session (<c>token\ncookie</c>); refused when uTorrent turned the credentials
+    /// down. The status decides before any of the body is read; a page is read within <see cref="MaxTokenPage"/> and the
+    /// client's timeout.
+    /// </summary>
     private async Task<(bool Refused, string? Session)> TokenAsync(AuthenticationHeaderValue? auth, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, Path("token.html"));
         request.Headers.Authorization = auth;
-        using var response = await DownloaderHttp.SendAsync(http, request, cancellationToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(http.Timeout);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             return (true, null);
         }
 
-        if (!response.IsSuccessStatusCode)
+        if (!response.IsSuccessStatusCode || await CappedResponse.ReadBodyAsync(response, MaxTokenPage, timeout.Token) is not { } page)
         {
             return (false, null);
         }
 
-        var html = await response.Content.ReadAsStringAsync(cancellationToken);
-        return Token(html) is { } fresh ? (false, fresh + "\n" + (SessionCookie(response) ?? string.Empty)) : (false, null);
+        return Token(Encoding.UTF8.GetString(page)) is { } fresh ? (false, fresh + "\n" + (SessionCookie(response) ?? string.Empty)) : (false, null);
     }
 
-    /// <summary>The token in token.html, or null. The page is a few dozen bytes; a big one isn't searched.</summary>
+    /// <summary>The token in token.html, or null.</summary>
     private static string? Token(string html)
     {
         try
         {
-            return html.Length <= MaxTokenPage && TokenPattern().Match(html) is { Success: true } match ? match.Groups["token"].Value : null;
+            return TokenPattern().Match(html) is { Success: true } match ? match.Groups["token"].Value : null;
         }
         catch (RegexMatchTimeoutException)
         {
@@ -212,19 +223,29 @@ public sealed partial class UTorrentClient(HttpClient http)
             : status.HasFlag(Status.Queued) ? finished ? (DownloadKind.Seeding, "Queued to seed") : (DownloadKind.Queued, "Queued")
             : finished ? (DownloadKind.Done, "Finished")
             : (DownloadKind.Paused, "Stopped");
-        var eta = DownloaderHttp.Number(torrent, "Eta");
+
+        // uTorrent's message is "Downloading 45.2 %" or "Seeding": Status is its words, Percent the progress.
+        var message = DownloaderHttp.Text(torrent, "Message").Trim();
+        if (message.EndsWith('%'))
+        {
+            message = message[..^1].TrimEnd().TrimEnd("0123456789.,".ToCharArray()).TrimEnd();
+        }
+
+        torrent["Status"] = message.Length > 0 ? message : state;
+        torrent["Percent"] = (progress * 100).ToString("0.0", CultureInfo.InvariantCulture) + " %";
+        var eta = DownloaderHttp.Number(torrent, "eta");
         return new DownloadItem(
             torrent,
             DownloaderHttp.Text(torrent, "Name"),
             kind,
             state,
             progress,
-            DownloaderHttp.Count(torrent, "DownloadSpeed"),
-            DownloaderHttp.Count(torrent, "UploadSpeed"),
+            DownloaderHttp.Count(torrent, "downSpeed"),
+            DownloaderHttp.Count(torrent, "upSpeed"),
             EtaSeconds: kind == DownloadKind.Downloading && eta > 0 ? DownloaderHttp.Clamp(eta) : null,
             Size: DownloaderHttp.Count(torrent, "Size"),
             Ratio: DownloaderHttp.Number(torrent, "Ratio") / 1000,
-            Category: DownloaderHttp.Text(torrent, "Label"));
+            Category: DownloaderHttp.Text(torrent, "Labels"));
     }
 
     /// <summary>

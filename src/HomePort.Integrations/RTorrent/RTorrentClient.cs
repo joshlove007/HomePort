@@ -27,13 +27,12 @@ public sealed class RTorrentClient(HttpClient http)
 
     /// <summary>
     /// The commands sent, in order. No paths (<c>d.base_path</c>), tracker messages (<c>d.message</c>, which can carry an
-    /// announce URL) or peer addresses; only the counts of connected leechers and seeders.
+    /// announce URL) or peers.
     /// </summary>
     public static readonly IReadOnlyList<string> Commands =
     [
         "d.hash=", "d.name=", "d.state=", "d.is_active=", "d.complete=", "d.is_hash_checking=", "d.size_bytes=", "d.completed_bytes=",
         "d.left_bytes=", "d.down.rate=", "d.up.rate=", "d.ratio=", "d.custom1=", "d.timestamp.started=", "d.timestamp.finished=",
-        "d.peers_accounted=", "d.peers_complete=",
     ];
 
     /// <summary>
@@ -51,7 +50,7 @@ public sealed class RTorrentClient(HttpClient http)
 
     /// <summary>
     /// What the card lists: torrents with an ignored label left out, in the configured order (stable, so equal ones
-    /// keep rTorrent's order). An unknown sort order sorts by date.
+    /// keep rTorrent's order), read by <see cref="RTorrentSettings.SortKey"/> as the settings page shows it.
     /// </summary>
     public static DownloaderSnapshot Arrange(DownloaderSnapshot snapshot, RTorrentSettings settings)
     {
@@ -64,10 +63,9 @@ public sealed class RTorrentClient(HttpClient http)
 
         var ignored = settings.IgnoredLabels();
         var kept = snapshot.Queue.Where(item => !ignored.Contains(item.Category.Trim(), StringComparer.OrdinalIgnoreCase));
-        var order = (settings.SortOrder ?? string.Empty).Trim().ToLowerInvariant();
+        var order = RTorrentSettings.SortKey(settings.SortOrder);
         var descending = order.EndsWith('d') != settings.ReverseSorting;
-        var field = order.Length > 1 ? order[..^1] : string.Empty;
-        IOrderedEnumerable<DownloadItem> sorted = field switch
+        IOrderedEnumerable<DownloadItem> sorted = order[..^1] switch
         {
             "name" => Sort(kept, item => item.Name, StringComparer.OrdinalIgnoreCase, descending),
             "size" => Sort(kept, item => item.Size, Comparer<long>.Default, descending),
@@ -140,10 +138,10 @@ public sealed class RTorrentClient(HttpClient http)
 
     /// <summary>
     /// One torrent. Its <see cref="DownloadItem.Upstream"/> is the Organizr-compatible row: <c>hash</c>, <c>name</c>,
-    /// <c>state</c> (<c>on</c> while started, else <c>off</c>), <c>status</c> (what it's doing, as the card says it),
-    /// <c>size</c>, <c>downloaded</c> and <c>left</c> (bytes), <c>downRate</c>, <c>upRate</c> (bytes/s), <c>ratio</c>
-    /// (rTorrent's thousandths), <c>label</c> (decoded), <c>leech</c> and <c>seed</c> (connected leechers and seeders),
-    /// <c>date</c> and <c>finished</c> (unix times).
+    /// <c>state</c> (<c>on</c> while started, else <c>off</c>), <c>status</c> (what it's doing, as the card says it, except
+    /// that a stopped, complete torrent is <c>Finished</c>), <c>size</c>, <c>downloaded</c> and <c>left</c> (bytes),
+    /// <c>downRate</c> and <c>upRate</c>, also as <c>leech</c> and <c>seed</c> (bytes/s), <c>ratio</c> (rTorrent's
+    /// thousandths), <c>label</c> (decoded), <c>date</c> and <c>finished</c> (unix times).
     /// </summary>
     internal static DownloadItem Item(List<object?> row)
     {
@@ -169,22 +167,23 @@ public sealed class RTorrentClient(HttpClient http)
             : started ? (DownloadKind.Paused, "Paused")
             : (DownloadKind.Paused, "Stopped");
         var down = Count(9);
+        var up = Count(10);
         var left = Count(8);
         var compat = new JsonObject
         {
             ["hash"] = Text(0),
             ["name"] = Text(1),
             ["state"] = started ? "on" : "off",
-            ["status"] = state,
+            ["status"] = kind == DownloadKind.Done && !started ? "Finished" : state,
             ["size"] = size,
             ["downloaded"] = Count(7),
             ["left"] = left,
             ["downRate"] = down,
-            ["upRate"] = Count(10),
+            ["upRate"] = up,
             ["ratio"] = Count(11),
             ["label"] = label,
-            ["leech"] = Count(15),
-            ["seed"] = Count(16),
+            ["leech"] = down,
+            ["seed"] = up,
             ["date"] = Count(13),
             ["finished"] = Count(14),
         };
@@ -195,7 +194,7 @@ public sealed class RTorrentClient(HttpClient http)
             state,
             progress,
             down,
-            Count(10),
+            up,
             EtaSeconds: kind == DownloadKind.Downloading && down > 0 && left > 0 ? left / down : null,
             Size: size,
             Ratio: Count(11) / 1000.0,
