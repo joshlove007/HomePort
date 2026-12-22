@@ -77,6 +77,17 @@ internal static class TabRules
             : null;
 
     /// <summary>
+    /// A docked tab keeps its address and iframe security: they belong to its Dock pairing, and the tab editor shows them
+    /// locked while it's docked (<c>Dock.DockApps.Applies</c>). Both tabs have been through <see cref="NormalizeFrameSecurity"/>.
+    /// </summary>
+    public static AdminError? CheckDocked(Tab saved, Tab edited, bool docked) =>
+        docked && (edited.Url != saved.Url || edited.IframeSecurity != saved.IframeSecurity || edited.IframeSandbox != saved.IframeSandbox ||
+                   edited.IframeAllow != saved.IframeAllow || edited.IframeReferrerPolicy != saved.IframeReferrerPolicy)
+            ? new AdminError(StatusCodes.Status409Conflict,
+                "This tab is docked: its address and iframe security come from Dock. Undock it in the tab editor first.", Code: "tab.docked")
+            : null;
+
+    /// <summary>
     /// Shown inside the portal (not in a new window, not the settings link to the admin area), so it can open first:
     /// <c>PortalMenu.DefaultTab</c> only looks at these.
     /// </summary>

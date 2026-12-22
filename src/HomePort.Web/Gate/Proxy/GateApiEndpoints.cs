@@ -495,7 +495,7 @@ internal static class GateApiEndpoints
     }
 
     /// <summary>The body as text, or null when it's longer than <paramref name="max"/> characters.</summary>
-    private static async Task<string?> ReadTextAsync(HttpRequest request, int max, CancellationToken cancellationToken)
+    internal static async Task<string?> ReadTextAsync(HttpRequest request, int max, CancellationToken cancellationToken)
     {
         using var reader = new StreamReader(request.Body, Encoding.UTF8, leaveOpen: true);
         var buffer = new char[16 * 1024];
