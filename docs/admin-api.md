@@ -455,8 +455,11 @@ hp_curl -s https://homeport.example.com/api/admin/v1/plans -X POST -H "Content-T
   import's apps included): the plan is refused with `422` `plan.owner-not-settable`. What a plan adds belongs to the
   owner of the token that made it (`rigging` for Rigging's token, `homeport` for an unlimited token or a person) and
   gets no `ownerRef`, as tokens don't carry one. Changes and deletes are checked against the token's owner when the
-  plan is made, and again inside the transaction that applies it, where the steps run limited to that same owner; the
-  approving Admin's own rights don't widen it.
+  plan is made, and again inside the transaction that applies it.
+- **Applied within the token's limits.** The steps run as the approving Admin (the audit log names them), but with the
+  limits of the token that asked, as when the plan was made: its owner, and the rules that let only a person do
+  something (changing how a tab with an app address opens, for example) still refuse. The Admin's own rights never
+  widen a token's plan.
 - **`category`** (tab steps): the tab's category by name, so a plan can add a category and its tabs together.
 - **The hash.** `hash` is HomePort's SHA-256 of the stored steps. An approval is for exactly those; there's no field
   to send one (an unknown field such as `hash` is `422`).
@@ -489,7 +492,7 @@ plans*.
    it; the agent makes it again.
 5. **Approve**: tick "I checked these changes" for a Normal plan, or type the current code from your authenticator app
    for a High one (turn on two-factor sign-in first if you haven't). *Apply N changes now* applies every step at once,
-   as you, or none of them if anything changed meanwhile. It applies once: a second click, or another Admin at the
+   in your name but within the token's limits, or none of them if anything changed meanwhile. It applies once: a second click, or another Admin at the
    same time, changes nothing and says so. There's no automatic undo; the audit log has each change with
    `Via plan:<id>`.
 6. **Reject** with an optional reason (say what to change, or ask it to split the plan). The agent reads it in the

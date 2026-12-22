@@ -360,6 +360,10 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.ConfigApply);
         using var created = await PostAsync(token, Steps(new { op = "tab.update", id = tab, body = new { frameSecurity = "compatible" } }));
         var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        var (viewer, _) = await AdminAsync(withTwoFactor: false);
+        // The page shows what the app may really do, not only the preset's name.
+        var shown = Assert.Single(Assert.Single(await PreviewAsync(viewer, id)).Changes).Fields;
+        Assert.Contains(shown, f => f.Label == "Sandbox in effect" && f.Before != f.After);
         var sandbox = await PortalSandboxAsync(null);
         // Narrowed here; widened the same way, it would let the app do more than the Admin was shown.
         await PortalSandboxAsync("allow-scripts,allow-same-origin");
@@ -440,6 +444,35 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
 
         var quotedThird = "\"" + third.Username.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
         Assert.Contains(fields, f => f.Label == "Also allow these users" && f.After == $"\"{first.Username}\", {second.Username}, {quotedThird}");
+    }
+
+    [Fact]
+    public async Task A_tokens_plan_applies_with_the_tokens_limits_so_an_app_address_tab_stays_as_planned()
+    {
+        var host = Unique("addr") + ".example.com";
+        var tab = await Factory.QueryAsync(async db =>
+        {
+            var row = new Tab
+            {
+                Name = Unique("Addr"), Url = $"https://{host}/web/index.html", Image = "x.png", Enabled = true, GroupId = GroupLevels.User,
+                Type = TabType.NewWindow, SameWindow = true,
+            };
+            db.Tabs.Add(row);
+            await db.SaveChangesAsync(Cancel);
+            db.GatedApps.Add(new GatedApp { Host = host, BackendUrl = "http://192.168.0.50/", TabId = row.Id, MinGroupId = GroupLevels.User, InjectBar = true });
+            await db.SaveChangesAsync(Cancel);
+            return row.Id;
+        });
+        var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.ConfigApply);
+        using var created = await PostAsync(token, Steps(new { op = "tab.update", id = tab, body = new { ping = true } }));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        var (admin, _) = await AdminAsync(withTwoFactor: false);
+
+        var outcome = await ApproveAsync(admin, id, null);
+
+        Assert.True(outcome.Applied, outcome.Message);
+        Assert.Equal($"https://{host}/web/index.html", await Factory.QueryAsync(db => db.Tabs.Where(t => t.Id == tab).Select(t => t.Url).SingleAsync(Cancel)));
     }
 
     [Fact]

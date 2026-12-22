@@ -170,7 +170,11 @@ internal static class PlanSnapshots
                     };
                     var grants = paired is null ? null : string.Join("; ", new[] { paired.Grants, paired.Permissions }.Where(g => !string.IsNullOrWhiteSpace(g)));
                     found.Add(Read(item, "Tab", tab.Name, tab, new { tab = tab with { Id = 0, Order = 0, CategoryId = 0 }, inCategory, frame, dock }, TabLabels, names,
-                        grants is null ? [] : [(DockGrants, grants.Length > 0 ? grants : None)]));
+                        [
+                            // What the app may really do in its frame: Compatible's comes from the portal-wide settings.
+                            (FrameSandbox, frame.Sandbox ?? None), (FrameAllow, frame.Allow ?? None), (FrameReferrer, frame.ReferrerPolicy ?? None),
+                            .. grants is null ? [] : new[] { (DockGrants, grants.Length > 0 ? grants : None) },
+                        ]));
                     break;
                 case ItemRef.Category when await CategoriesApiEndpoints.ViewAsync(db, item.Id, cancellationToken) is { } category:
                     var key = created.Contains(category.Id) ? 0 : category.CategoryId;
@@ -224,6 +228,10 @@ internal static class PlanSnapshots
 
     /// <summary>A gated app's LAN networks in effect, shown with any change to the app, as who gets in may depend on them.</summary>
     private const string LanInEffect = "LAN networks in effect";
+
+    private const string FrameSandbox = "Sandbox in effect";
+    private const string FrameAllow = "Allowed features in effect";
+    private const string FrameReferrer = "Referrer policy in effect";
 
     /// <summary>What a paired Dock app may ask of HomePort, shown with any change to its tab.</summary>
     private const string DockGrants = "Dock pairing grants";
@@ -315,7 +323,7 @@ internal static class PlanSnapshots
             // A tab's group is the least privileged one that sees it: that group and every more privileged one.
             ("Tab", "group", JsonValueKind.Number) => Group(value) + " and up",
             ("Tab", "groupMax", JsonValueKind.Number) or ("Gated app", "group", JsonValueKind.Number) => Group(value),
-            ("Gated app", "allowGroups", JsonValueKind.Array) => value.GetArrayLength() == 0 ? None : string.Join(", ", value.EnumerateArray().Select(Group)),
+            ("Gated app", "allowGroups", JsonValueKind.Array) => value.GetArrayLength() == 0 ? None : string.Join(", ", value.EnumerateArray().Select(Group).Select(Listed)),
             // A category that isn't there (any more) shows its tabs as Unsorted, as the portal does.
             ("Tab", "categoryId", JsonValueKind.Number) => names.Categories.GetValueOrDefault(value.GetInt32(), CategoryRules.UnsortedName),
             ("Tab", "timeoutMs", JsonValueKind.Number) => Math.Round(value.GetInt32() / 60000.0, 2).ToString(CultureInfo.InvariantCulture),

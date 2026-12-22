@@ -385,11 +385,14 @@ internal static class PlansAdmin
 
     /// <summary>
     /// The call the steps run with when applied (and previewed): the approving Admin, through <c>plan:&lt;id&gt;</c> with the
-    /// token's name for the audit log, limited to the token's owner like the token itself (<see cref="AdminCall.MayChange"/>
-    /// on every edit and delete; <see cref="AdminCall.OwnerForNew"/> for what it adds). A person's plan has no limit.
+    /// token's name for the audit log, but within the token's limits, as when the plan was made: marked as acting for a
+    /// token (rules that let only a person do something still refuse it), and limited to the token's owner
+    /// (<see cref="AdminCall.MayChange"/> on every edit and delete; <see cref="AdminCall.OwnerForNew"/> for what it adds).
+    /// A person's plan runs as that Admin, with no limit.
     /// </summary>
     private static AdminCall ApplyCall(AdminCall approver, AgentPlan plan, Maker? maker) =>
-        new(approver.Services, approver.Caller, new AdminVia(AdminVia.Plan, TokenName: maker?.Name, PlanId: plan.Id))
+        new(approver.Services, approver.Caller with { IsScopedToken = plan.CreatedByTokenId is not null },
+            new AdminVia(AdminVia.Plan, TokenName: maker?.Name, PlanId: plan.Id))
         {
             OwnerScope = ItemOwners.Parse(maker?.OwnerScope),
         };
