@@ -18,9 +18,9 @@ internal static class SignInLinks
             return publicUrl.TrimEnd('/');
         }
 
-        // A trusted proxy that sent X-Forwarded-Host made Request.Host the protected app's host; use the host the proxy
-        // called HomePort by, as it was before forwarded headers were applied.
-        return $"{http.Request.Scheme}://{TrustedProxy.OriginalHost(http).Value}{http.Request.PathBase}";
+        // The Host the proxy called HomePort by. X-Forwarded-Host never counts here: it may be the protected app's host
+        // on a forward-auth check, or whatever a client sent through a proxy that passes it on.
+        return $"{http.Request.Scheme}://{http.Request.Host.Value}{http.Request.PathBase}";
     }
 
     /// <summary>The absolute sign-in URL, with <c>rd</c> percent-encoded when there is a return URL.</summary>
@@ -29,8 +29,9 @@ internal static class SignInLinks
 
     /// <summary>
     /// The URL the browser asked for, or null. Taken from <paramref name="explicitUrl"/> (the native check's <c>rd</c>)
-    /// or, only from a trusted proxy, built from the forwarded scheme and host and <c>X-Forwarded-Uri</c> /
-    /// <c>X-Original-URI</c>. Returned only for protected hosts and HomePort's public host.
+    /// or, only from a trusted proxy, built from the forwarded scheme, <c>X-Forwarded-Host</c> (the request's <c>Host</c>
+    /// when there is none) and <c>X-Forwarded-Uri</c> / <c>X-Original-URI</c>. Returned only for protected hosts and
+    /// HomePort's public host, so a forwarded host HomePort doesn't know gives no return URL at all.
     /// </summary>
     public static async Task<string?> ReturnUrlAsync(HttpContext http, string? explicitUrl, CancellationToken cancellationToken)
     {
@@ -48,7 +49,14 @@ internal static class SignInLinks
                 return null;
             }
 
-            candidate = $"{http.Request.Scheme}://{http.Request.Host}{path}";
+            // A forwarded host that isn't usable gives no return URL, rather than falling back to HomePort's own Host.
+            var host = http.Request.Headers.ContainsKey("X-Forwarded-Host") ? TrustedProxy.ForwardedHost(http) : http.Request.Host.Value;
+            if (string.IsNullOrEmpty(host))
+            {
+                return null;
+            }
+
+            candidate = $"{http.Request.Scheme}://{host}{path}";
         }
 
         if (candidate.Length > 4000 || candidate.Any(char.IsControl) ||

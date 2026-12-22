@@ -229,7 +229,6 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
         using var guest = _factory.Host.AnonymousClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(TabsEndpoints.ReachablePath(tab.Id), UriKind.Relative));
         request.Headers.Host = "10.0.0.7";
-        request.Headers.Add("X-Forwarded-Host", "10.0.0.7");
 
         using var response = await guest.SendAsync(request, Ct);
 
