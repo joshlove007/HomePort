@@ -87,9 +87,16 @@ internal static class DockSites
             cookies.Add(new(session.Name ?? Auth.AuthSetup.CookieName, "your HomePort sign-in", SignIn: true));
         }
 
-        cookies.Add(new("organizr_token_…", "HomePort's Organizr-compatible sign-in, which forward-auth gates read", SignIn: true));
-
         var settings = services.GetRequiredService<SettingsStore>();
+        var signin = await settings.GetAsync<Auth.SigninSettings>(Auth.SigninSettings.Section, cancellationToken);
+        if (!signin.OrganizrCookieHostOnly)
+        {
+            // Even when only forward auth accepts it, it signs people in to whatever that gate guards.
+            cookies.Add(new("organizr_token_…", signin.OrganizrCookieOnlyForForwardAuth(services.GetRequiredService<HomePortOptions>())
+                ? "HomePort's Organizr-compatible sign-in, which forward-auth gates accept"
+                : "HomePort's Organizr-compatible sign-in, which HomePort itself and forward-auth gates accept", SignIn: true));
+        }
+
         if ((await settings.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken)).Enabled)
         {
             cookies.Add(new(JellyfinSso.CredentialsCookie, "people's Jellyfin sign-in", SignIn: false));
