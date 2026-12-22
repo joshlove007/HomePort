@@ -32,7 +32,12 @@ internal sealed class DockUpdate(DockManifest old, DockManifest fresh)
             Lists(changes, "Capabilities", old.Capabilities, fresh.Capabilities);
             Lists(changes, "Browser features", old.Permissions, fresh.Permissions);
             Lists(changes, "Sandbox", old.Sandbox, fresh.Sandbox);
-            Lists(changes, "Sections", old.Sections.Select(s => s.Label), fresh.Sections.Select(s => s.Label));
+            Lists(changes, "Sections", old.Sections.Select(Describe), fresh.Sections.Select(Describe));
+            if (old.Sections.Select(Describe).Order().SequenceEqual(fresh.Sections.Select(Describe).Order()) &&
+                !old.Sections.Select(Describe).SequenceEqual(fresh.Sections.Select(Describe)))
+            {
+                changes.Add("Sections reordered.");
+            }
             Compare(changes, "Search limits", Describe(old.Search), Describe(fresh.Search));
             if (old.SameSiteRequired != fresh.SameSiteRequired)
             {
@@ -72,6 +77,9 @@ internal sealed class DockUpdate(DockManifest old, DockManifest fresh)
             changes.Add($"{what} removed: {string.Join(", ", removed)}");
         }
     }
+
+    private static string Describe(DockSection section) =>
+        $"{section.Label} ({section.Id}) at {section.Path}{(section.Requires is { } requires ? $", for {requires}" : null)}";
 
     private static string Describe(DockSearch search) =>
         $"{DockRules.Number(search.MaxResults)} results, {DockRules.Number(search.TimeoutMs)} ms, from {DockRules.Number(search.MinQueryLength)} characters";

@@ -63,6 +63,15 @@ public sealed class DockApps
     public static async Task<DockApp?> FindAsync(SettingsStore settings, int tabId, CancellationToken cancellationToken) =>
         (await LoadAsync(settings, cancellationToken)).Apps.GetValueOrDefault(tabId);
 
+    /// <summary>
+    /// Whether <paramref name="app"/> still applies to <paramref name="tab"/>: an iframe tab whose stored address has no
+    /// URL variables and opens the entry's origin. Anything else (an address changed elsewhere, say) isn't docked, in
+    /// the portal, the editor and the list alike.
+    /// </summary>
+    public static bool Applies(Data.Tab tab, DockApp app) =>
+        tab.Type == Data.TabType.Iframe && tab.Url is { } url && !url.Contains('{', StringComparison.Ordinal) &&
+        Uri.TryCreate(url.Trim(), UriKind.Absolute, out var address) && DockRules.Origin(address) == app.Origin;
+
     /// <summary>Drops a deleted tab's entry.</summary>
     internal static Task ForgetAsync(HomePortDb db, SettingsStore settings, int tabId, CancellationToken cancellationToken) =>
         UpdateAsync(db, settings, apps => Task.FromResult(apps.Apps.Remove(tabId)), cancellationToken);

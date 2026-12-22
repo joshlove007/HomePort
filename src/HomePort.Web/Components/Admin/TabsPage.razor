@@ -255,7 +255,8 @@ else
             await db.Tabs.AsNoTracking().OrderBy(t => t.Order).ThenBy(t => t.Id).ToListAsync(),
             await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).ToListAsync(),
             await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync()));
-        _docked = await ReadAsync(async db => (await HomePort.Web.Dock.DockApps.LoadAsync(new SettingsStore(db, Time), CancellationToken.None)).Apps.Keys.ToHashSet());
+        var docks = await ReadAsync(db => HomePort.Web.Dock.DockApps.LoadAsync(new SettingsStore(db, Time), CancellationToken.None));
+        _docked = [.. _tabs.Where(t => docks.Apps.TryGetValue(t.Id, out var dock) && HomePort.Web.Dock.DockApps.Applies(t, dock)).Select(t => t.Id)];
         _container?.Refresh();
     }
 

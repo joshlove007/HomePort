@@ -82,6 +82,12 @@ public sealed class DockManifest
             problems.Add("It isn't valid JSON (comments, trailing commas and repeated names aren't allowed).");
             return null;
         }
+        catch (InvalidOperationException)
+        {
+            // GetString on text JSON allows but .NET can't decode, such as a lone surrogate (\uD800).
+            problems.Add("It has text that isn't valid Unicode.");
+            return null;
+        }
     }
 
     /// <summary>A snapshot HomePort stored itself: parsed the same way, null if it somehow no longer passes.</summary>

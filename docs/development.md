@@ -538,7 +538,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   tab's editor (the portal's "Edit tab" link). Its "Check if this app can be shown inside HomePort" button runs
   `Tabs/FrameCheck.cs`, also at `POST /api/tabs/frame-check` (JSON `{"url": "...", "tabId": 12}`, Co-Admin and up):
   one GET of the address (its variables filled in for the calling admin as the portal would; one without a value
-  for them means no check and no hint), headers only, within 5 seconds, certificates checked as usual (a certificate
+  for them means no check and no hint), asked as a frame (`Sec-Fetch-Dest: iframe`, as browsers send it, since some
+  apps refuse only windows), headers only, within 5 seconds, certificates checked as usual (a certificate
   that was checked and refused says so; any other TLS failure, like a port that doesn't speak TLS, is no answer), no cookies or proxy, redirects followed only on the same
   host and scheme (at most 3), and the connection refuses loopback, link-local (169.254.169.254 included), multicast
   and cloud metadata addresses (private LAN addresses are fine). It reads `X-Frame-Options` and CSP `frame-ancestors`

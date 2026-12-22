@@ -305,7 +305,8 @@
     private async Task LoadAsync()
     {
         await using var scope = Scopes.CreateAsyncScope();
-        _dock = await DockApps.FindAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Tab.Id, CancellationToken.None);
+        // An entry that no longer applies to the tab (its address was changed elsewhere) reads as not docked; docking again replaces it.
+        _dock = await DockApps.FindAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Tab.Id, CancellationToken.None) is { } found && DockApps.Applies(Tab, found) ? found : null;
         _snapshot = _dock is null ? null : DockManifest.FromSnapshot(_dock.Manifest, _dock.Origin);
         _weaker = _dock is not null && (await DockSites.ReachingCookiesAsync(scope.ServiceProvider, new Uri(_dock.Origin).IdnHost, CancellationToken.None)).Any(c => c.SignIn);
         await DockedChanged.InvokeAsync(_dock is not null);

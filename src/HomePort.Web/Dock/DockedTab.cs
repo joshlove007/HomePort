@@ -15,9 +15,7 @@ internal sealed record DockedTab(DockApp App, DockManifest Manifest)
     /// </summary>
     public static DockedTab? For(MenuTab tab, DockApps apps)
     {
-        if (tab.Kind != TabKind.Iframe || apps.Apps.GetValueOrDefault(tab.Tab.Id) is not { } app ||
-            tab.Tab.Url is not { } url || url.Contains('{', StringComparison.Ordinal) ||
-            !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var address) || DockRules.Origin(address) != app.Origin)
+        if (tab.Kind != TabKind.Iframe || apps.Apps.GetValueOrDefault(tab.Tab.Id) is not { } app || !DockApps.Applies(tab.Tab, app))
         {
             return null;
         }

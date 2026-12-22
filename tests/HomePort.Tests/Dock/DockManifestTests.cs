@@ -1,3 +1,4 @@
+using HomePort.Data;
 using HomePort.Web.Dock;
 
 namespace HomePort.Tests.Dock;
@@ -128,6 +129,7 @@ public sealed class DockManifestTests
     [InlineData("""{"manifestVersion":1, /* note */ "supportedVersions":[1],"id":"a","name":"A","capabilities":[]}""")]
     [InlineData("""{"manifestVersion":1,"supportedVersions":[1],"id":"a","name":"A","capabilities":[],}""")]
     [InlineData("""{"manifestVersion":1,"supportedVersions":[1],"id":"a","name":"A","name":"B","capabilities":[]}""")]
+    [InlineData("""{"manifestVersion":1,"supportedVersions":[1],"id":"a","name":"\uD800","capabilities":[]}""")]
     [InlineData("""[1]""")]
     [InlineData("""not json""")]
     public void Parsing_is_strict(string json) => Invalid(json);
@@ -139,4 +141,24 @@ public sealed class DockManifestTests
 
         Assert.Equal("Fake SHIP", manifest.Name);
     }
+
+    [Fact]
+    public void An_update_shows_a_section_that_now_goes_somewhere_else()
+    {
+        var old = Valid(FakeDockApp.DefaultManifest);
+        var fresh = Valid(FakeDockApp.DefaultManifest.Replace("\"path\": \"/admin\"", "\"path\": \"/settings\"", StringComparison.Ordinal));
+
+        var changes = new DockUpdate(old, fresh).Changes;
+
+        Assert.Contains(changes, change => change.Contains("Admin (admin) at /settings", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(TabType.Iframe, "https://ship.example.test/", true)]
+    [InlineData(TabType.Iframe, "https://ship.example.test/me", true)]
+    [InlineData(TabType.Iframe, "https://elsewhere.example.test/", false)]
+    [InlineData(TabType.Iframe, "https://ship.example.test/{username}", false)]
+    [InlineData(TabType.NewWindow, "https://ship.example.test/", false)]
+    public void A_dock_entry_only_applies_while_the_tab_still_opens_its_origin(TabType type, string url, bool applies) =>
+        Assert.Equal(applies, DockApps.Applies(new Tab { Name = "x", Type = type, Url = url }, new DockApp { Origin = App }));
 }
