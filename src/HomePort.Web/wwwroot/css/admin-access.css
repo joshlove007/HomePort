@@ -475,3 +475,10 @@
     display: none;
   }
 }
+
+/* What a provider that isn't set up still needs, on its own line under the status. */
+.hp-access-needs {
+  flex-basis: 100%;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+}

@@ -444,6 +444,18 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task With_no_tokens_the_page_says_so_without_an_empty_table()
+    {
+        using var factory = new HomePortFactory();
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync("tok-empty", GroupLevels.Admin));
+
+        var html = await client.GetStringAsync(new Uri("/admin/api-tokens", UriKind.Relative), Cancel);
+
+        Assert.Contains("No API tokens in use", html, StringComparison.Ordinal);
+        Assert.DoesNotContain(">Made by</", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_admin_page_never_shows_a_token_after_it_was_made()
     {
         var (token, _, owner) = await CreateAsync(ApiTokenScopes.HomepageRead);

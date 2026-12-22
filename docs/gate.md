@@ -18,9 +18,11 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 - **The proxy must keep the host.** HomePort picks the app by the request's host (or a trusted proxy's
   `X-Forwarded-Host`). In DSM, point each gated host at HomePort's port and keep the default headers.
 - **Pick how an app's host knows who you are.** HomePort's own session cookie never leaves HomePort's host (it's
-  `__Host-homeport_session`, whatever the cookie domain). The recommended way is the [host-only cookie](#host-only-cookie):
-  a short hand-shake per app host, no shared cookie domain needed. Without it, the gate reads the Organizr-compatible
-  `organizr_token_<uuid>` cookie, which only reaches `sonarr.example.com` with `HomePort__CookieDomain=.example.com`.
+  `__Host-homeport_session`, whatever the cookie domain). So an app on a host the shared Organizr-compatible cookie
+  doesn't reach (no `HomePort__CookieDomain` over it, or *Keep the Organizr cookie on this host only*) always signs in
+  with the [host-only cookie](#host-only-cookie) handshake, whatever the app's own setting says. That's the
+  recommended way anyway: a short hand-shake per app host, no shared cookie domain needed. Otherwise the gate reads the
+  `organizr_token_<uuid>` cookie, which reaches `sonarr.example.com` with `HomePort__CookieDomain=.example.com`.
   A shared domain also sends every app's parent-domain cookies to every gated app; see
   [which cookies an app sees](#headers-and-cookies).
 
@@ -82,8 +84,9 @@ the panel closes it, asking first if something changed; focus goes back to the b
   apps with a sign-in of their own that you want behind HomePort's address anyway (Jellyfin, Immich, Plex, a camera
   page). The app is never told who someone is: no `Remote-*` headers, even for someone signed in to HomePort. Everything
   else still applies: HomePort's credential cookies are dropped both ways, the framing rewrite, the redirect fix, the
-  HomePort bar, health checks and maintenance work, and the [Jellyfin hand-off](sso.md) still happens for a browser that
-  has a HomePort session (it's read when there, never asked for). [Path rules](#path-rules) can put paths behind sign-in
+  HomePort bar, health checks and maintenance work, and the [Jellyfin hand-off](#jellyfins-hand-off) still signs a
+  browser that is signed in to HomePort in to Jellyfin's web page (someone who isn't just sees Jellyfin's own sign-in;
+  HomePort never asks them to sign in). [Path rules](#path-rules) can put paths behind sign-in
   (`/admin`), and on those paths the signed-in, allowed user is named to the app as in `gate` mode. The editor shows a
   warning under the mode, and the apps table marks it **no sign-in**, so it isn't picked by accident.
 
@@ -151,7 +154,8 @@ On the way to the app HomePort:
 - drops HomePort's own credentials: the HomePort session cookie (`__Host-homeport_session`, or `homeport_session`
   over http and from older versions), the gate's handshake and
   host cookies (`__Host-homeport_gate_state`, `__Host-homeport_gate`, or the names without `__Host-`), Jellyfin's
-  hand-off (`homeport_sso_jellyfin`, below) and HomePort's antiforgery cookie, always; and the
+  hand-off cookies (`__Host-homeport_jellyfin`, `__Host-homeport_jellyfin_state`, `__Host-homeport_jellyfin_handoff`,
+  the older `homeport_sso_jellyfin`; [below](#jellyfins-hand-off)) and HomePort's antiforgery cookie, always; and the
   Organizr-compatible `organizr_token_<uuid>` unless the app has **Pass the Organizr cookie** on (for Organizr-era apps
   that read it). These names, and the `C1`, `C2`, ... chunks ASP.NET splits a large session cookie into, are matched ignoring case, as
   HomePort reads them when it signs someone in;
@@ -173,26 +177,13 @@ by one app still passes the gate as that person. Safest is **Host-only cookie** 
 Organizr cookie on this host only* on that page (or no shared cookie domain at all): then no HomePort sign-in sits on
 the parent domain (the SSO cookies need the shared domain, so single sign-on into Jellyfin and Seerr is off without one).
 
-**Jellyfin's token stays on Jellyfin's host.** The Jellyfin plugin reads `jellyfin_credentials` with
-`document.cookie`, so that cookie can't be HttpOnly; on the parent domain every sibling app's scripts (or an XSS in any
-of them) could read the Jellyfin token. When Jellyfin's public address (Admin > Single sign-on > Jellyfin) is a gated
-app on the default port, sign-in writes `homeport_sso_jellyfin` instead: HttpOnly, encrypted, bound to that HomePort
-session and naming Jellyfin's host. On that host only, the gate turns it into a host-only, script-readable
-`jellyfin_credentials` (`SameSite=Lax`, `Secure` on https, expiring with the session) and deletes a parent-domain
-copy that would shadow it. When the hand-off doesn't belong to the session the gate sees there (signed out, someone
-else, expired, SSO turned off), the gate deletes `jellyfin_credentials` on that host and the parent domain, and the
-plugin drops the session it handed over; a denied request there (the sign-in redirect, `401` or `403` after a
-sign-out or revocation) deletes it too. Saving the Jellyfin settings, on the admin page or through `PUT /api/v2/config`
-(`ssoJellyfin`, `jellyfinURL`, `jellyfinSSOURL`), reloads the gate. Every other gated host never passes
-`jellyfin_credentials` to its app and deletes a host-only copy the browser sends (one an earlier hand-off left before
-Jellyfin's address moved, possibly another person's); a parent-domain copy, for a Jellyfin the gate doesn't serve,
-stays. Scripts on Jellyfin's own host can still read the token, as they can read
-the one Jellyfin keeps in its own storage. A Jellyfin the gate doesn't serve gets the parent-domain cookie as before
-(for at most the *Shared cookie lifetime* set on its card, see
-[forward-auth.md](forward-auth.md#jellyfins-cookie-without-the-built-in-gate)).
+**`jellyfin_credentials` only reaches Jellyfin's host.** Every other gated host never passes it to its app and deletes
+a host-only copy the browser sends (one an earlier hand-off left before Jellyfin's address moved, possibly another
+person's); a parent-domain copy, for a Jellyfin the gate doesn't serve, stays. How Jellyfin's host gets it is in
+[Jellyfin's hand-off](#jellyfins-hand-off).
 
 On the way back, HomePort drops every `Set-Cookie` the app sends for one of HomePort's own credentials: the session
-cookie and its `C1`, `C2`, ... chunks, the gate's handshake and host cookies, Jellyfin's hand-off, the antiforgery cookie and
+cookie and its `C1`, `C2`, ... chunks, the gate's handshake and host cookies, Jellyfin's hand-off cookies, the antiforgery cookie and
 `organizr_token_*` (even for apps with **Pass the Organizr cookie** on), matched ignoring case, and also when the
 name is hidden in a nameless cookie (`=homeport_session=...`). This is always on: with a shared cookie domain an app's
 server could otherwise replace or plant HomePort's session for the whole domain (a browser accepts a
@@ -289,8 +280,9 @@ the gated page's (an http page's also allows https). Guests, redirects, errors a
 
 ## Host-only cookie
 
-With **Host-only cookie** on, the app's host doesn't read the shared Organizr cookie at all. A browser without the
-app's own cookie goes through a short handshake:
+With **Host-only cookie** on, the app's host doesn't read the shared Organizr cookie at all. It's on, and can't be
+switched off, for every app on a host the shared cookie doesn't reach: without a cookie domain over the host, nothing
+else could tell the app's host who you are. A browser without the app's own cookie goes through a short handshake:
 
 1. The gate redirects to `<PublicUrl>/gate/handshake?app=<id>&state=..&rd=<page>` and sets a short-lived state cookie on
    the app's host.
@@ -325,6 +317,63 @@ from an opaque origin, without the HomePort sign-in cookie, and the gate answers
 
 The cookie names the session, so signing out or revoking the session ends it too. Return URLs never leave the app's
 host. `/.homeport/` on a gated host belongs to the gate.
+
+## Jellyfin's hand-off
+
+Jellyfin keeps its web session in its own storage, and HomePort's SSO plugin fills it from a script-readable
+`jellyfin_credentials` cookie ([sso.md](sso.md#jellyfins-cookie)). HomePort's own session never reaches Jellyfin's
+host, so behind the gate Jellyfin's host gets that cookie through a round trip like the
+[host-only cookie](#host-only-cookie) handshake. It works in any mode, and it's what makes Jellyfin in **open** mode
+(the usual choice: phones and TVs sign in to Jellyfin themselves) sign HomePort users in to the web page.
+
+1. A browser opens Jellyfin's web page (`/web`, `/web/` or `/web/index.html`, a page navigation) and sends no
+   `jellyfin_credentials`, or only the one an earlier round trip set (someone else may have signed in to HomePort in
+   this browser since, so its owner is checked again). The gate sets a state cookie on Jellyfin's host (`__Host-homeport_jellyfin_state`,
+   HttpOnly, 2 minutes) and redirects to `<PublicUrl>/gate/jellyfin?app=<id>&state=..&rd=<page>`.
+2. On HomePort's host, someone signed in whose sign-in signed them in to Jellyfin gets a code that is good once, for
+   60 seconds, for Jellyfin's app, that session and that state; the Jellyfin credentials travel inside it, encrypted.
+   The credentials are the ones that sign-in kept for Jellyfin's host as it was then; after Jellyfin's address changes
+   they aren't sent anywhere until the next sign-in. Anyone else (not signed in, or their sign-in didn't reach
+   Jellyfin) goes back without a code, and a copy an earlier round trip set is deleted. HomePort never asks anyone to
+   sign in here.
+3. Back on Jellyfin's host, `/.homeport/jellyfin?code=..&rd=<path>` (always on HomePort's scheme and default port)
+   redeems the code, checks the state cookie, sets a host-only `jellyfin_credentials` (script-readable, `SameSite=Lax`,
+   `Secure` on https, ending with the session) and `__Host-homeport_jellyfin` (HttpOnly, naming the session it came
+   from), and returns to the page. The plugin does the rest.
+
+What never starts one:
+
+- **Apps.** Phones, TVs and other clients call the API with their own token (`X-Emby-Authorization`, `Authorization`,
+  `X-Emby-Token`, `X-MediaBrowser-Token`) and don't navigate to the web page, and an Android app's web view
+  (`X-Requested-With`, `; wv)` in its user agent) is left alone too. Open mode stays routing only for them.
+- **A browser that already has another `jellyfin_credentials`** (the parent-domain one a sign-in wrote, say): the gate
+  passes it on and starts nothing.
+  The only copy it ever deletes is a host-only one on Jellyfin's host: the one a hand-off set, once its HomePort
+  session ends (signed out, revoked, expired, blocked), Jellyfin SSO is turned off, or a newer HomePort sign-in put
+  another `jellyfin_credentials` in the browser (the handed-over copy would shadow the newer one); and, when the web
+  page loads, one without the `__Host-homeport_jellyfin` binding, which only an older HomePort version's gate set and
+  whose session can't be checked. A host-only deletion never touches the parent-domain copy. The plugin then drops the
+  session it handed over. Requests carrying the binding get `Cache-Control: private, no-cache`, so a cached page can't
+  skip these checks.
+- **A second try within 2 minutes.** While the state cookie is there no new round trip starts, whatever the first one
+  brought back, so a browser makes at most one per 2 minutes. A browser that stored no state cookie comes back to the
+  page with `?homeport-sso=off`, which stops it the same way. Someone not signed in to HomePort therefore sees Jellyfin's
+  own sign-in page after one quick redirect.
+
+Sign-in doesn't depend on any of this: it still writes the parent-domain `jellyfin_credentials` for Jellyfin reached
+directly (whether or not Jellyfin also has a gate app), and keeps an encrypted copy of the credentials on HomePort's own
+host (`__Host-homeport_jellyfin_handoff`, HttpOnly, ending with the session) for the round trip. So Jellyfin can move
+behind the gate, or back, without anyone signing in again. Behind the gate, the round trip covers every visit once the
+parent-domain copy is gone, so a short *Shared cookie lifetime* on the Jellyfin card limits how long the token sits on
+the parent domain at no cost there ([forward-auth.md](forward-auth.md#jellyfins-cookie-without-the-built-in-gate)).
+Scripts on Jellyfin's own host can read the token, as they can read the one Jellyfin keeps in its own storage.
+
+Jellyfin's address must be its own host on the default port (Admin > Single sign-on > Jellyfin, the public URL), and
+that host a gated app. Saving the Jellyfin settings, on the admin page or through `PUT /api/v2/config` (`ssoJellyfin`,
+`jellyfinURL`, `jellyfinSSOURL`), reloads the gate. Sessions signed in before this version have no copy on HomePort's
+host. Where Jellyfin was reached directly they keep working through the parent-domain cookie; where it was already
+behind the gate (whose older hand-off wrote no parent-domain cookie) people sign in to HomePort once more. Either way
+the round trip works after their next sign-in.
 
 ## HomePort bar (experimental)
 
@@ -565,6 +614,11 @@ to the app directly with the gate's headers, because the public address needs so
 The bar's own notes apply too: apps with their own fixed header (Jellyfin) look better with the pill or with **Push the
 page down** off ([HomePort bar](#homeport-bar-experimental)).
 
+Jellyfin on its own subdomain usually runs in **open** mode, so its apps keep signing in on their own. Add HomePort's
+address to Jellyfin's *Known proxies* (Dashboard > Networking) so Jellyfin sees the real client address, and give the
+app a long idle timeout (an hour) for quiet streams and WebSockets. Single sign-on into the web page works through
+[Jellyfin's hand-off](#jellyfins-hand-off).
+
 ### Optional upgrade: subdomains
 
 Three pieces, once, for the app domain (here `homeport.example.com`; apps become `jellyfin.homeport.example.com`):
@@ -594,6 +648,10 @@ HomePort (without a session, unless `HomePort__CookieDomain` covers them).
   "up"; a refused connection or a timeout is "down". The status shows on Admin > Gate while the gate is on; while
   **Proxy the hosts below** is off, one note above the table says the hosts aren't proxied yet (with **Turn on**) and the
   Status column stays empty.
+- The backend check can't see sign-in, so the gate watches for it too: a signed-in browser that an app sends back to
+  sign in 4 times within 30 seconds is in a **sign-in loop**. Instead of another round (and the browser's "too many
+  redirects"), HomePort's sign-in page shows a card saying the app didn't get the sign-in and what to change, and the
+  app's Status reads **Sign-in loops** for an hour, or until an app or the gate's settings change.
 - When the app can't be reached, people see a HomePort "App unavailable" page (503) instead of an error; with
   Maintenance on, the maintenance page. These pages (and the 403 page) may be framed by HomePort's own origin from
   `PublicUrl`, so they show inside iframe tabs, and by no other site.

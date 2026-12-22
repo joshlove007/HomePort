@@ -26,7 +26,7 @@ public sealed class GateStandaloneTests
     public async Task WebSockets_pass_through_the_gate_for_allowed_users_only()
     {
         await using var backend = await GateBackend.StartAsync();
-        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl), (SharedCookie.Setting, SharedCookie.Domain)] };
         factory.UseKestrel(0);
         factory.StartServer();
         var user = await factory.AddUserAsync("ws-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
@@ -61,7 +61,7 @@ public sealed class GateStandaloneTests
     {
         const long size = 40L * 1024 * 1024;
         await using var backend = await GateBackend.StartAsync();
-        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl), (SharedCookie.Setting, SharedCookie.Domain)] };
         factory.UseKestrel(0);
         factory.StartServer();
         var user = await factory.AddUserAsync("up-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
@@ -85,7 +85,7 @@ public sealed class GateStandaloneTests
     public async Task An_upload_reaches_the_app_while_the_browser_is_still_sending_it()
     {
         await using var backend = await GateBackend.StartAsync();
-        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl), (SharedCookie.Setting, SharedCookie.Domain)] };
         factory.UseKestrel(0);
         factory.StartServer();
         var user = await factory.AddUserAsync("st-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
@@ -247,7 +247,7 @@ public sealed class GateStandaloneTests
     public async Task A_new_app_lets_only_admins_in_until_someone_chooses_a_group()
     {
         await using var backend = await GateBackend.StartAsync();
-        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl), (SharedCookie.Setting, SharedCookie.Domain)] };
         var admin = await factory.AddUserAsync("new-app-admin", GroupLevels.Admin);
         var user = await factory.AddUserAsync("new-app-user", GroupLevels.User);
         var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);

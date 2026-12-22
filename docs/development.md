@@ -691,8 +691,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   `--hp-error`). Widgets (a widget whose latest load since HomePort started failed is a Problem), single sign-on
   providers, gated apps and the custom CA use them; a state nobody knows yet (a gated app before its first health
   check) shows a dash, not a fifth word. A page may name a state more exactly with `Label` and keep its colour: single
-  sign-on cards say **Off**, **Needs a client ID**, **Ready** and **Error** (an expired client secret or certificate).
-  Each card is one link (its name, stretched over the card); "Link my account" sits above it.
+  sign-on cards say **Not set up** (with what it needs, such as "needs a tenant ID and a client ID"), **Off**,
+  **Needs a client ID** (or whatever else it lacks), **Ready** and **Error** (an expired client secret or certificate).
+  Each card is one link (its name, stretched over the card); "Link my account" or "Set up" sits above it.
 - **Logos.** Pages about one app give `[AdminNav(..., Logo = "plex")]` (a dashboard-icons name) and the drawer and
   the switcher show that logo instead of the Material icon (`Icon` is still required). Widget rows and gallery tiles
   show the widget's own logo (`TabIcons.Known(widget.Icon)`), single sign-on providers theirs (`ProviderLogo`, 32px
@@ -977,7 +978,8 @@ never forwards, plus `organizr_token_*`), and, except on `101`, applies the app'
 (`GateFramingRewrite`: `Apply` for `frame-ancestors`, `FixHttpRedirect` for `Location`, `Allows` for the frame hint),
 tags validators with those settings (`GateValidators`: `ETag` gets `-hpf<tag>`, `Last-Modified` is dropped, and
 `CleanRequest` lets only current-settings validators reach the app, so a `304` never keeps a stored page's old policy),
-and hands Jellyfin's session to Jellyfin's host only (`Sso/Jellyfin/JellyfinHandoff.Apply`). On the way in,
+and takes back a stale handed-over Jellyfin cookie (`Sso/Jellyfin/JellyfinHandoff.Apply`; the hand-off itself is
+`JellyfinHandshake`, started in `GateMiddleware.DecideAsync`). On the way in,
 `KeptCookies` applies the app's cookie policy (`GateCookiePolicy`, `GatedApp.ForwardCookies`/`CookieAllowList`);
 `GateAppCookies` remembers the names apps set, for the admin page.
 The rewrite reads only the response and the route (`GateRoute.Framing`, `PortalOrigin` from `HomePort__PublicUrl`,

@@ -7,16 +7,16 @@ using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Sso;
 using HomePort.Web.Sso.Jellyfin;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Gate;
 
 /// <summary>
-/// Jellyfin behind the built-in gate: the token goes to Jellyfin's host only, never to the parent domain (docs/sso.md).
-/// HomePort at portal.example.test with the cookie domain .example.test, Jellyfin's public address gated.
+/// Jellyfin's single sign-on, reached directly or through the built-in gate in open mode (docs/sso.md). HomePort at
+/// portal.example.test with the cookie domain .example.test; Jellyfin's public address is a gated app in open mode.
 /// </summary>
 public sealed class JellyfinHandoffFixture : IAsyncLifetime
 {
@@ -47,7 +47,7 @@ public sealed class JellyfinHandoffFixture : IAsyncLifetime
             await settings.SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true });
             await settings.SaveAsync(JellyfinSsoSettings.Section, new JellyfinSsoSettings { Enabled = true, Url = "http://jellyfin.test:8096", PublicUrl = $"https://{JellyfinHost}/" });
             db.GatedApps.AddRange(
-                new GatedApp { Host = JellyfinHost, BackendUrl = Backend.Url, AllowLocalBackend = true, MinGroupId = GroupLevels.AnySignedIn },
+                new GatedApp { Host = JellyfinHost, BackendUrl = Backend.Url, AllowLocalBackend = true, Mode = GateMode.Open },
                 new GatedApp { Host = OtherHost, BackendUrl = Backend.Url, AllowLocalBackend = true, MinGroupId = GroupLevels.AnySignedIn });
             await db.SaveChangesAsync();
         });
@@ -64,97 +64,229 @@ public sealed class JellyfinHandoffFixture : IAsyncLifetime
 public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClassFixture<JellyfinHandoffFixture>
 {
     private const string AliceCredentials = """{"Servers":[{"ManualAddress":"https://jellyfin.example.test","Id":"server-1","UserId":"u-alice","AccessToken":"token-""";
+    private const string Handoff = "__Host-" + JellyfinHandoff.HandoffCookie;
+    private const string Binding = "__Host-" + JellyfinHandoff.BindingCookie;
+    private const string State = "__Host-" + JellyfinHandshake.StateCookie;
+    private const string Credentials = JellyfinSso.CredentialsCookie;
+
+    private static readonly (string, string)[] Navigation = [("Accept", "text/html"), ("Sec-Fetch-Mode", "navigate"), ("Sec-Fetch-Dest", "document")];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task A_sign_in_keeps_the_token_off_the_parent_domain_and_the_gate_gives_it_to_jellyfins_host_only()
+    public async Task A_sign_in_writes_the_shared_cookie_for_the_direct_route_even_while_jellyfin_is_gated()
     {
-        var (session, handoff, signIn) = await SignInAsync();
+        var signIn = await SignInAsync();
 
-        // The sign-in itself sets no readable Jellyfin cookie anywhere, only the encrypted, HttpOnly hand-off.
-        Assert.DoesNotContain(signIn, c => c.StartsWith(JellyfinSso.CredentialsCookie + "=", StringComparison.Ordinal));
-        var handoffs = signIn.Where(c => c.StartsWith(JellyfinHandoff.Cookie + "=", StringComparison.Ordinal)).ToList();
-        Assert.NotEmpty(handoffs);
-        Assert.All(handoffs, c => Assert.Contains("httponly", c, StringComparison.Ordinal));
-        Assert.DoesNotContain("token-", Uri.UnescapeDataString(handoff), StringComparison.Ordinal);
+        // Jellyfin reached directly reads the parent-domain cookie, gate app or not.
+        var shared = Assert.Single(signIn.SetCookies, c => c.StartsWith(Credentials + "=", StringComparison.Ordinal) && c.Contains("domain=.example.test", StringComparison.Ordinal));
+        Assert.StartsWith(AliceCredentials, Uri.UnescapeDataString(ValueOf(shared)), StringComparison.Ordinal);
+        Assert.DoesNotContain("httponly", shared, StringComparison.Ordinal);
 
-        using var first = await SendAsync(JellyfinHandoffFixture.JellyfinHost, $"{session}; {JellyfinHandoff.Cookie}={handoff}; app=1");
-        var set = SigninFixture.SetCookies(first).Where(c => c.StartsWith(JellyfinSso.CredentialsCookie + "=", StringComparison.Ordinal)).ToList();
-        var readable = Assert.Single(set, c => !IsDeletion(c));
-        Assert.StartsWith(AliceCredentials, Uri.UnescapeDataString(ValueOf(readable)), StringComparison.Ordinal);
-        Assert.DoesNotContain("domain=", readable, StringComparison.Ordinal);
-        Assert.DoesNotContain("httponly", readable, StringComparison.Ordinal);
-        Assert.Contains("samesite=lax", readable, StringComparison.Ordinal);
-        Assert.Contains("secure", readable, StringComparison.Ordinal);
-        // A parent-domain copy from before would shadow it, so it goes.
-        Assert.Contains(set, c => IsDeletion(c) && c.Contains("domain=.example.test", StringComparison.Ordinal));
-        // The hand-off is HomePort's: never forwarded to the app.
-        Assert.Equal("app=1", EchoCookie(await EchoAsync(first)));
-
-        // Once the browser holds exactly that cookie, nothing more is sent.
-        using var again = await SendAsync(JellyfinHandoffFixture.JellyfinHost, $"{session}; {JellyfinHandoff.Cookie}={handoff}; {JellyfinSso.CredentialsCookie}={ValueOf(readable)}");
-        Assert.DoesNotContain(SigninFixture.SetCookies(again), c => c.StartsWith(JellyfinSso.CredentialsCookie + "=", StringComparison.Ordinal));
-
-        // Another gated host never gets the token.
-        using var other = await SendAsync(JellyfinHandoffFixture.OtherHost, $"{session}; {JellyfinHandoff.Cookie}={handoff}");
-        Assert.Equal(HttpStatusCode.OK, other.StatusCode);
-        Assert.Empty(SigninFixture.SetCookies(other));
+        // The copy for the gate's hand-off stays on HomePort's host: HttpOnly, encrypted.
+        var handoff = Assert.Single(signIn.SetCookies, c => c.StartsWith(Handoff + "=", StringComparison.Ordinal));
+        Assert.Contains("httponly", handoff, StringComparison.Ordinal);
+        Assert.DoesNotContain("domain=", handoff, StringComparison.Ordinal);
+        Assert.DoesNotContain("token-", Uri.UnescapeDataString(ValueOf(handoff)), StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Jellyfins_host_drops_the_readable_cookie_once_the_hand_off_isnt_for_this_session()
+    public async Task A_signed_in_browser_opening_jellyfin_through_the_gate_gets_its_credentials_by_a_round_trip_to_homeport()
     {
-        var (_, staleHandoff, _) = await SignInAsync();
-        var (session, _, _) = await SignInAsync();
-        const string Readable = $"{JellyfinSso.CredentialsCookie}=%7B%22Servers%22%3A%5B%5D%7D";
+        var signIn = await SignInAsync();
 
-        // The browser now has someone else's (or an ended session's) hand-off, or none at all.
-        using var mismatched = await SendAsync(JellyfinHandoffFixture.JellyfinHost, $"{session}; {JellyfinHandoff.Cookie}={staleHandoff}; {Readable}");
-        using var without = await SendAsync(JellyfinHandoffFixture.JellyfinHost, $"{session}; {Readable}");
-        using var forged = await SendAsync(JellyfinHandoffFixture.JellyfinHost, $"{session}; {JellyfinHandoff.Cookie}=not-protected; {Readable}");
+        // 1. Jellyfin's web page without credentials: off to HomePort's host, with a state cookie on Jellyfin's.
+        using var start = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/web/", headers: Navigation);
+        Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
+        var toPortal = start.Headers.Location!;
+        Assert.Equal($"https://{JellyfinHandoffFixture.PortalHost}{JellyfinHandshake.PortalPath}", toPortal.GetLeftPart(UriPartial.Path));
+        var state = SetCookie(start, State);
+        Assert.Contains("httponly", state, StringComparison.Ordinal);
+        Assert.DoesNotContain("domain=", state, StringComparison.Ordinal);
 
-        foreach (var response in new[] { mismatched, without, forged })
+        // 2. HomePort's host knows the session and sends a one-time code back, to Jellyfin's host only.
+        using var issued = await PortalAsync(toPortal.PathAndQuery, $"{signIn.Session}; {signIn.Handoff}");
+        Assert.Equal(HttpStatusCode.Redirect, issued.StatusCode);
+        var back = issued.Headers.Location!;
+        Assert.Equal($"https://{JellyfinHandoffFixture.JellyfinHost}{JellyfinHandshake.CallbackPath}", back.GetLeftPart(UriPartial.Path));
+        Assert.Equal("/web/", QueryHelpers.ParseQuery(back.Query)["rd"].ToString());
+        Assert.DoesNotContain(signIn.Session.Split('=', 2)[1], back.OriginalString, StringComparison.Ordinal);
+        Assert.DoesNotContain("token-", Uri.UnescapeDataString(back.OriginalString), StringComparison.Ordinal);
+
+        // 3. Jellyfin's host redeems it: a host-only, readable jellyfin_credentials for the plugin, bound to the session.
+        var stateCookie = $"{State}={ValueOf(state)}";
+        using var redeemed = await SendAsync(JellyfinHandoffFixture.JellyfinHost, back.PathAndQuery, stateCookie, Navigation);
+        Assert.Equal(HttpStatusCode.Redirect, redeemed.StatusCode);
+        Assert.Equal("/web/", redeemed.Headers.Location!.OriginalString);
+        var credentials = SetCookie(redeemed, Credentials);
+        Assert.StartsWith(AliceCredentials, Uri.UnescapeDataString(ValueOf(credentials)), StringComparison.Ordinal);
+        Assert.DoesNotContain("domain=", credentials, StringComparison.Ordinal);
+        Assert.DoesNotContain("httponly", credentials, StringComparison.Ordinal);
+        Assert.Contains("samesite=lax", credentials, StringComparison.Ordinal);
+        var binding = SetCookie(redeemed, Binding);
+        Assert.Contains("httponly", binding, StringComparison.Ordinal);
+
+        // The code works once.
+        using var replay = await SendAsync(JellyfinHandoffFixture.JellyfinHost, back.PathAndQuery, stateCookie, Navigation);
+        Assert.Equal(HttpStatusCode.Redirect, replay.StatusCode);
+        Assert.DoesNotContain(SigninFixture.SetCookies(replay), c => c.StartsWith(Credentials + "=", StringComparison.Ordinal));
+
+        // 4. The page now loads with them; HomePort's cookies never reach Jellyfin, and open mode names nobody.
+        using var page = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/web/",
+            $"{stateCookie}; {Credentials}={ValueOf(credentials)}; {Binding}={ValueOf(binding)}; app=1", Navigation);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Empty(SigninFixture.SetCookies(page));
+        var echo = await EchoAsync(page);
+        Assert.Equal($"{Credentials}={ValueOf(credentials)}; app=1", EchoHeader(echo, "cookie"));
+        Assert.Null(EchoHeader(echo, "remote-user"));
+    }
+
+    [Fact]
+    public async Task Someone_not_signed_in_to_homeport_comes_straight_back_to_jellyfins_own_sign_in_without_a_loop()
+    {
+        using var start = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/web/index.html", headers: Navigation);
+        var stateCookie = $"{State}={ValueOf(SetCookie(start, State))}";
+
+        // HomePort never asks them to sign in: it sends them back without a code.
+        using var issued = await PortalAsync(start.Headers.Location!.PathAndQuery);
+        var back = issued.Headers.Location!;
+        Assert.Equal($"https://{JellyfinHandoffFixture.JellyfinHost}{JellyfinHandshake.CallbackPath}", back.GetLeftPart(UriPartial.Path));
+        Assert.False(QueryHelpers.ParseQuery(back.Query).ContainsKey("code"));
+
+        using var redeemed = await SendAsync(JellyfinHandoffFixture.JellyfinHost, back.PathAndQuery, stateCookie, Navigation);
+        Assert.Equal("/web/index.html", redeemed.Headers.Location!.OriginalString);
+        Assert.DoesNotContain(SigninFixture.SetCookies(redeemed), c => c.StartsWith(Credentials + "=", StringComparison.Ordinal));
+
+        // Back on the page, the state cookie stops a second round trip: Jellyfin's own sign-in page.
+        using var page = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/web/index.html", stateCookie, Navigation);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+
+        // A browser that kept no state cookie gets a marker in the address instead, which stops it the same way.
+        using var noCookies = await SendAsync(JellyfinHandoffFixture.JellyfinHost, back.PathAndQuery, headers: Navigation);
+        var marked = noCookies.Headers.Location!.OriginalString;
+        Assert.Equal($"/web/index.html?{JellyfinHandshake.NoRetryParameter}=off", marked);
+        using var markedPage = await SendAsync(JellyfinHandoffFixture.JellyfinHost, marked, headers: Navigation);
+        Assert.Equal(HttpStatusCode.OK, markedPage.StatusCode);
+    }
+
+    [Fact]
+    public async Task Native_apps_and_api_calls_are_never_redirected()
+    {
+        // A phone or TV app: its own token header, no cookies, not a page navigation.
+        (string, string)[] app = [("X-Emby-Authorization", "MediaBrowser Client=\"Android TV\", Device=\"Shield\", DeviceId=\"x\", Version=\"1\"")];
+        using var info = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/System/Info/Public", headers: app);
+        using var web = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/web/", headers: app);
+        // An Android app's web view, even when it navigates.
+        using var webView = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/web/", headers: [.. Navigation, ("X-Requested-With", "org.jellyfin.mobile")]);
+        // The web client's own calls and files.
+        using var script = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/web/main.js", headers: [("Sec-Fetch-Mode", "no-cors"), ("Sec-Fetch-Dest", "script")]);
+
+        foreach (var response in new[] { info, web, webView, script })
         {
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            var set = SigninFixture.SetCookies(response).Where(c => c.StartsWith(JellyfinSso.CredentialsCookie + "=", StringComparison.Ordinal)).ToList();
-            Assert.Equal(2, set.Count);
-            Assert.All(set, c => Assert.True(IsDeletion(c), c));
-            Assert.Contains(set, c => !c.Contains("domain=", StringComparison.Ordinal));
-            Assert.Contains(set, c => c.Contains("domain=.example.test", StringComparison.Ordinal));
+            Assert.Empty(SigninFixture.SetCookies(response));
         }
+    }
 
-        // Other hosts only delete a host-only copy (one an earlier hand-off left); a parent-domain one isn't theirs.
-        using var other = await SendAsync(JellyfinHandoffFixture.OtherHost, $"{session}; {Readable}");
-        var deleted = Assert.Single(SigninFixture.SetCookies(other));
+    [Fact]
+    public async Task A_jellyfin_cookie_the_browser_already_has_is_kept_and_passed_on()
+    {
+        // The parent-domain cookie a sign-in wrote: not the gate's to judge.
+        const string Existing = $"{Credentials}=%7B%22Servers%22%3A%5B%5D%7D";
+
+        using var call = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/Users/Me", Existing);
+        using var page = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/web/", Existing, Navigation);
+
+        Assert.Equal(HttpStatusCode.OK, call.StatusCode);
+        Assert.Empty(SigninFixture.SetCookies(call));
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Equal(Existing, EchoHeader(await EchoAsync(page), "cookie"));
+        // On a page load only a host-only copy without a binding goes (one an older version's gate left, for a session
+        // nobody can check now); that deletion can't touch a parent-domain cookie.
+        var deleted = Assert.Single(SigninFixture.SetCookies(page));
         Assert.True(IsDeletion(deleted), deleted);
+        Assert.StartsWith(Credentials + "=", deleted, StringComparison.Ordinal);
         Assert.DoesNotContain("domain=", deleted, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task After_jellyfin_moves_the_next_person_in_the_browser_never_gets_the_previous_persons_token_on_the_old_host()
+    public async Task A_handed_over_cookie_goes_once_its_session_ends_or_a_newer_sign_in_replaced_it()
     {
+        var (session, credentials, binding) = await HandOverAsync();
+        var handedOver = $"{Credentials}={credentials}; {Binding}={binding}";
+
+        // Still valid: kept, on page loads and the web client's calls alike.
+        using var kept = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/Users/Me", handedOver);
+        Assert.Empty(SigninFixture.SetCookies(kept));
+
+        // A newer sign-in put another jellyfin_credentials on the parent domain: the handed-over copy would shadow it.
+        using var superseded = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/web/", $"{handedOver}; {Credentials}=newer", Navigation);
+        Assert.Equal(HttpStatusCode.OK, superseded.StatusCode);
+        AssertHostOnlyCopyDeleted(superseded);
+
+        // Forged or unreadable binding: HomePort can't vouch for that copy any more.
+        using var forged = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/Users/Me", $"{Credentials}={credentials}; {Binding}=forged");
+        AssertHostOnlyCopyDeleted(forged);
+
+        // The session ends (signed out everywhere): the next request takes the copy back, so the plugin drops that session.
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            await db.Sessions.Where(s => s.Id == session).ExecuteDeleteAsync(Ct);
+            db.AccessChanged();
+        });
+        using var ended = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/Users/Me", handedOver);
+        Assert.Equal(HttpStatusCode.OK, ended.StatusCode);
+        AssertHostOnlyCopyDeleted(ended);
+    }
+
+    [Fact]
+    public async Task When_someone_else_signs_in_to_homeport_the_next_page_load_checks_whose_copy_it_is()
+    {
+        var (_, credentials, binding) = await HandOverAsync();
+        var handedOver = $"{Credentials}={credentials}; {Binding}={binding}";
+
+        // The page with only a handed-over copy goes round once more: its owner may have changed meanwhile.
+        using var start = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/web/", handedOver, Navigation);
+        Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
+        Assert.Equal(JellyfinHandshake.PortalPath, start.Headers.Location!.AbsolutePath);
+        Assert.DoesNotContain(SigninFixture.SetCookies(start), c => c.StartsWith(Credentials + "=", StringComparison.Ordinal));
+        var stateCookie = $"{State}={ValueOf(SetCookie(start, State))}";
+
+        // Bob signed in since (Alice's session is still active) and Jellyfin took his sign-in: his credentials replace hers.
+        var bob = await SignInAsync();
+        using var bobIssued = await PortalAsync(start.Headers.Location.PathAndQuery, $"{bob.Session}; {bob.Handoff}");
+        using var bobRedeemed = await SendAsync(JellyfinHandoffFixture.JellyfinHost, bobIssued.Headers.Location!.PathAndQuery, $"{handedOver}; {stateCookie}", Navigation);
+        Assert.NotEqual(credentials, ValueOf(SetCookie(bobRedeemed, Credentials)));
+
+        // Carol signed in since without a Jellyfin hand-off: Alice's copy goes, and nothing replaces it.
+        var carol = await SignInAsync();
+        using var carolIssued = await PortalAsync(start.Headers.Location.PathAndQuery, carol.Session);
+        Assert.False(QueryHelpers.ParseQuery(carolIssued.Headers.Location!.Query).ContainsKey("code"));
+        using var carolBack = await SendAsync(JellyfinHandoffFixture.JellyfinHost, carolIssued.Headers.Location.PathAndQuery, $"{handedOver}; {stateCookie}", Navigation);
+        Assert.Equal(HttpStatusCode.Redirect, carolBack.StatusCode);
+        AssertHostOnlyCopyDeleted(carolBack);
+
+        // A link someone else made (no matching state) deletes nothing.
+        using var forgedBack = await SendAsync(JellyfinHandoffFixture.JellyfinHost, $"{JellyfinHandshake.CallbackPath}?rd=/web/&state={new string('b', 43)}", $"{handedOver}; {stateCookie}", Navigation);
+        Assert.Empty(SigninFixture.SetCookies(forgedBack));
+
+        // Requests carrying a binding are never served from a cache, which would skip these checks.
+        using var call = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/Users/Me", handedOver);
+        Assert.Contains("private", call.Headers.CacheControl?.ToString() ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_hand_off_saved_for_one_jellyfin_address_is_never_sent_to_another()
+    {
+        var signIn = await SignInAsync();
+        await SaveJellyfinAsync(enabled: true, host: JellyfinHandoffFixture.OtherHost);
         try
         {
-            // Person one signs in while Jellyfin is at A, and A hands them their host-only cookie.
-            var (firstSession, firstHandoff, _) = await SignInAsync();
-            using var atA = await SendAsync(JellyfinHandoffFixture.JellyfinHost, $"{firstSession}; {JellyfinHandoff.Cookie}={firstHandoff}");
-            var firstToken = ValueOf(Assert.Single(SigninFixture.SetCookies(atA), c => c.StartsWith(JellyfinSso.CredentialsCookie + "=", StringComparison.Ordinal) && !IsDeletion(c)));
+            using var issued = await PortalAsync($"{JellyfinHandshake.PortalPath}?app={await AppIdAsync(JellyfinHandoffFixture.OtherHost)}&state={new string('a', 43)}",
+                $"{signIn.Session}; {signIn.Handoff}");
 
-            // An admin moves Jellyfin to B; A stays gated. Person two signs in in the same browser: their hand-off names B.
-            await SaveJellyfinAsync(enabled: true, host: JellyfinHandoffFixture.OtherHost);
-            var (secondSession, secondHandoff, _) = await SignInAsync();
-
-            // The browser still holds person one's cookie for A. A must neither pass it to its app nor keep it.
-            using var response = await SendAsync(JellyfinHandoffFixture.JellyfinHost,
-                $"{secondSession}; {JellyfinHandoff.Cookie}={secondHandoff}; {JellyfinSso.CredentialsCookie}={firstToken}");
-
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            Assert.DoesNotContain(JellyfinSso.CredentialsCookie, EchoCookie(await EchoAsync(response)) ?? string.Empty, StringComparison.Ordinal);
-            var set = SigninFixture.SetCookies(response).Where(c => c.StartsWith(JellyfinSso.CredentialsCookie + "=", StringComparison.Ordinal)).ToList();
-            Assert.NotEmpty(set);
-            Assert.All(set, c => Assert.True(IsDeletion(c), c));
-            Assert.Contains(set, c => !c.Contains("domain=", StringComparison.Ordinal));
+            Assert.Equal($"https://{JellyfinHandoffFixture.OtherHost}{JellyfinHandshake.CallbackPath}", issued.Headers.Location!.GetLeftPart(UriPartial.Path));
+            Assert.False(QueryHelpers.ParseQuery(issued.Headers.Location.Query).ContainsKey("code"));
         }
         finally
         {
@@ -163,22 +295,50 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
     }
 
     [Fact]
-    public async Task Turning_jellyfin_sso_off_takes_the_readable_cookie_back_even_from_a_valid_hand_off()
+    public async Task Turning_jellyfin_sso_off_takes_a_handed_over_cookie_back_and_starts_nothing()
     {
-        var (session, handoff, _) = await SignInAsync();
+        var (_, credentials, binding) = await HandOverAsync();
         await SaveJellyfinAsync(enabled: false);
         try
         {
-            using var response = await SendAsync(JellyfinHandoffFixture.JellyfinHost, $"{session}; {JellyfinHandoff.Cookie}={handoff}; {JellyfinSso.CredentialsCookie}=x");
+            using var response = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/web/", $"{Credentials}={credentials}; {Binding}={binding}", Navigation);
 
-            var set = SigninFixture.SetCookies(response).Where(c => c.StartsWith(JellyfinSso.CredentialsCookie + "=", StringComparison.Ordinal)).ToList();
-            Assert.NotEmpty(set);
-            Assert.All(set, c => Assert.True(IsDeletion(c), c));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            AssertHostOnlyCopyDeleted(response);
         }
         finally
         {
             await SaveJellyfinAsync(enabled: true);
         }
+    }
+
+    [Fact]
+    public async Task The_hand_off_only_ever_returns_to_jellyfins_own_host()
+    {
+        var signIn = await SignInAsync();
+        var app = await AppIdAsync(JellyfinHandoffFixture.JellyfinHost);
+        var state = new string('a', 43);
+
+        using var evil = await PortalAsync($"{JellyfinHandshake.PortalPath}?app={app}&state={state}&rd={Uri.EscapeDataString("https://evil.example/x")}", signIn.Session);
+        Assert.Equal($"https://{JellyfinHandoffFixture.JellyfinHost}{JellyfinHandshake.CallbackPath}", evil.Headers.Location!.GetLeftPart(UriPartial.Path));
+        Assert.Equal("/", QueryHelpers.ParseQuery(evil.Headers.Location.Query)["rd"].ToString());
+
+        // Not Jellyfin's app, or not a page navigation: nothing.
+        using var other = await PortalAsync($"{JellyfinHandshake.PortalPath}?app={await AppIdAsync(JellyfinHandoffFixture.OtherHost)}&state={state}", signIn.Session);
+        using var embedded = await PortalAsync($"{JellyfinHandshake.PortalPath}?app={app}&state={state}", signIn.Session, ("Sec-Fetch-Mode", "no-cors"));
+        Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, embedded.StatusCode);
+
+        // The way back only goes to a path on Jellyfin's host.
+        foreach (var rd in new[] { "//evil.example/x", "/\\evil.example", "https://evil.example/" })
+        {
+            using var redeemed = await SendAsync(JellyfinHandoffFixture.JellyfinHost, $"{JellyfinHandshake.CallbackPath}?rd={Uri.EscapeDataString(rd)}", $"{State}={state}");
+            Assert.Equal("/web/", redeemed.Headers.Location!.OriginalString);
+        }
+
+        // Another gated host has no hand-off, and never passes on or keeps a jellyfin_credentials.
+        using var otherCallback = await SendAsync(JellyfinHandoffFixture.OtherHost, $"{JellyfinHandshake.CallbackPath}?rd=/", $"{signIn.Session}; {State}={state}");
+        Assert.Equal(HttpStatusCode.NotFound, otherCallback.StatusCode);
     }
 
     [Fact]
@@ -209,63 +369,30 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
         Assert.True(config.Match(new Microsoft.AspNetCore.Http.HostString(JellyfinHandoffFixture.JellyfinHost))!.JellyfinSsoEnabled);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_denied_request_after_sign_out_still_takes_the_readable_cookie_back(bool browser)
+    /// <summary>Signs in and runs the hand-off; returns the session id and the cookies Jellyfin's host got.</summary>
+    private async Task<(string SessionId, string Credentials, string Binding)> HandOverAsync()
     {
-        var (session, handoff, _) = await SignInAsync();
-        // Revoked, as signing out everywhere does it.
-        await fixture.Factory.UpdateAsync(async db =>
-        {
-            await db.Sessions.ExecuteDeleteAsync(Ct);
-            db.AccessChanged();
-        });
-
-        using var response = await SendAsync(JellyfinHandoffFixture.JellyfinHost, $"{session}; {JellyfinHandoff.Cookie}={handoff}; {JellyfinSso.CredentialsCookie}=x", html: browser);
-
-        Assert.Equal(browser ? HttpStatusCode.Redirect : HttpStatusCode.Unauthorized, response.StatusCode);
-        var set = SigninFixture.SetCookies(response).Where(c => c.StartsWith(JellyfinSso.CredentialsCookie + "=", StringComparison.Ordinal)).ToList();
-        Assert.Equal(2, set.Count);
-        Assert.All(set, c => Assert.True(IsDeletion(c), c));
+        var signIn = await SignInAsync();
+        using var start = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/web/", headers: Navigation);
+        using var issued = await PortalAsync(start.Headers.Location!.PathAndQuery, $"{signIn.Session}; {signIn.Handoff}");
+        using var redeemed = await SendAsync(JellyfinHandoffFixture.JellyfinHost, issued.Headers.Location!.PathAndQuery, $"{State}={ValueOf(SetCookie(start, State))}");
+        return (signIn.SessionId, ValueOf(SetCookie(redeemed, Credentials)), ValueOf(SetCookie(redeemed, Binding)));
     }
 
-    [Fact]
-    public async Task A_sign_in_whose_settings_changed_meanwhile_never_puts_the_token_on_the_parent_domain()
+    private static void AssertHostOnlyCopyDeleted(HttpResponseMessage response)
     {
-        // The settings this sign-in read before it waited for Jellyfin: SSO on, Jellyfin's (gated) host.
-        var stale = new JellyfinSsoSettings { Enabled = true, Url = "http://jellyfin.test:8096", PublicUrl = $"https://{JellyfinHandoffFixture.JellyfinHost}/" };
-        try
-        {
-            // Meanwhile an admin turned SSO off, then pointed it at another gated host: the gate reloaded each time.
-            await SaveJellyfinAsync(enabled: false);
-            Assert.StartsWith("skipped:", await SignInWithAsync(stale), StringComparison.Ordinal);
-            await SaveJellyfinAsync(enabled: true, host: JellyfinHandoffFixture.OtherHost);
-            Assert.StartsWith("skipped:", await SignInWithAsync(stale), StringComparison.Ordinal);
-            // A gated host on a port the gate doesn't serve is still gated: no readable cookie either.
-            Assert.StartsWith("skipped:", await SignInWithAsync(new JellyfinSsoSettings
-            {
-                Enabled = true, Url = "http://jellyfin.test:8096", PublicUrl = $"https://{JellyfinHandoffFixture.OtherHost}:8920/",
-            }), StringComparison.Ordinal);
-        }
-        finally
-        {
-            await SaveJellyfinAsync(enabled: true);
-        }
+        var set = SigninFixture.SetCookies(response).ToList();
+        var credentials = Assert.Single(set, c => c.StartsWith(Credentials + "=", StringComparison.Ordinal));
+        Assert.True(IsDeletion(credentials), credentials);
+        Assert.DoesNotContain("domain=", credentials, StringComparison.Ordinal);
+        Assert.True(IsDeletion(Assert.Single(set, c => c.StartsWith(Binding + "=", StringComparison.Ordinal))));
+    }
 
-        async Task<string> SignInWithAsync(JellyfinSsoSettings settings)
-        {
-            await using var scope = fixture.Factory.Services.CreateAsyncScope();
-            var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
-            http.Request.Scheme = "https";
-            http.Request.Host = new HostString(JellyfinHandoffFixture.PortalHost);
-            var user = new User { Id = 9999, Username = "alice", GroupId = GroupLevels.User, Created = DateTime.UtcNow };
-            var outcome = await JellyfinSso.SignInAsync(new SignInEvent(http, user, "password", "alice-password", new Dictionary<string, string>()), settings, Ct);
-
-            // Nothing at all: no readable cookie, no hand-off.
-            Assert.Equal(0, http.Response.Headers.SetCookie.Count);
-            return outcome;
-        }
+    private async Task<int> AppIdAsync(string host)
+    {
+        var id = 0;
+        await fixture.Factory.UpdateAsync(async db => id = await db.GatedApps.Where(a => a.Host == host).Select(a => a.Id).FirstAsync(Ct));
+        return id;
     }
 
     private async Task SaveJellyfinAsync(bool enabled, string host = JellyfinHandoffFixture.JellyfinHost)
@@ -275,7 +402,7 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
         await fixture.Factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
     }
 
-    private async Task<(string Session, string Handoff, List<string> SetCookies)> SignInAsync()
+    private async Task<(string Session, string Handoff, List<string> SetCookies, string SessionId)> SignInAsync()
     {
         var username = "alice-" + Guid.NewGuid().ToString("N")[..8];
         var user = new User { Username = username, GroupId = GroupLevels.User, Created = DateTime.UtcNow };
@@ -291,24 +418,51 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
         response.EnsureSuccessStatusCode();
         var cookies = SigninFixture.SetCookies(response).ToList();
         var session = cookies.Select(c => c.Split(';')[0]).First(c => c.StartsWith(SessionCookie.SecureName + "=", StringComparison.Ordinal));
-        var handoff = ValueOf(cookies.First(c => c.StartsWith(JellyfinHandoff.Cookie + "=", StringComparison.Ordinal)));
-        return (session, handoff, cookies);
+        var handoff = cookies.Select(c => c.Split(';')[0]).First(c => c.StartsWith(Handoff + "=", StringComparison.Ordinal));
+        var sessionId = string.Empty;
+        await fixture.Factory.UpdateAsync(async db => sessionId = await db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).SingleAsync(Ct));
+        return (session, handoff, cookies, sessionId);
     }
 
-    private async Task<HttpResponseMessage> SendAsync(string host, string cookie, bool html = false)
+    private async Task<HttpResponseMessage> PortalAsync(string pathAndQuery, string? cookie = null, params (string Name, string Value)[] headers)
+    {
+        using var client = fixture.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false, BaseAddress = new Uri($"https://{JellyfinHandoffFixture.PortalHost}") });
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(pathAndQuery, UriKind.Relative));
+        if (cookie is not null)
+        {
+            request.Headers.TryAddWithoutValidation("Cookie", cookie);
+        }
+
+        foreach (var (name, value) in headers)
+        {
+            request.Headers.TryAddWithoutValidation(name, value);
+        }
+
+        return await client.SendAsync(request, Ct);
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(string host, string pathAndQuery, string? cookie = null, params (string Name, string Value)[] headers)
     {
         using var client = fixture.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/web/", UriKind.Relative));
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(pathAndQuery, UriKind.Relative));
         request.Headers.Host = host;
         request.Headers.Add(HomePortFactory.RemoteAddressHeader, "127.0.0.1");
         request.Headers.Add("X-Forwarded-Proto", "https");
-        request.Headers.TryAddWithoutValidation("Cookie", cookie);
-        if (html)
+        if (cookie is not null)
         {
-            request.Headers.TryAddWithoutValidation("Accept", "text/html");
+            request.Headers.TryAddWithoutValidation("Cookie", cookie);
         }
+
+        foreach (var (name, value) in headers)
+        {
+            request.Headers.TryAddWithoutValidation(name, value);
+        }
+
         return await client.SendAsync(request, Ct);
     }
+
+    private static string SetCookie(HttpResponseMessage response, string name) =>
+        Assert.Single(SigninFixture.SetCookies(response), c => c.StartsWith(name + "=", StringComparison.Ordinal) && !IsDeletion(c));
 
     private static string ValueOf(string setCookie) => setCookie.Split(';')[0].Split('=', 2)[1];
 
@@ -317,6 +471,6 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
     private static async Task<JsonElement> EchoAsync(HttpResponseMessage response) =>
         JsonElement.Parse(await response.Content.ReadAsStringAsync(Ct));
 
-    private static string? EchoCookie(JsonElement echo) =>
-        echo.GetProperty("headers").TryGetProperty("cookie", out var value) ? value.GetString() : null;
+    private static string? EchoHeader(JsonElement echo, string name) =>
+        echo.GetProperty("headers").TryGetProperty(name, out var value) ? value.GetString() : null;
 }
