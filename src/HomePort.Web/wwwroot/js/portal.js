@@ -524,6 +524,11 @@
   const navigate = (pane, force) => {
     const frame = frameOf(pane);
     frame.dataset.loaded = 'true';
+    // A docked app reloads at the page it was on, the one the address shows.
+    const page = pane.dataset.dockOrigin && window.HomePortDock?.state(pane).location;
+    if (page) {
+      frame.dataset.src = pane.dataset.dockOrigin + page.path;
+    }
     const failure = knownFailure(pane, frame);
     if (failure && !force) {
       fail(pane, failure);
@@ -817,6 +822,12 @@
   window.addEventListener('hashchange', showFromLocation);
 
   showFromLocation();
+  // A docked app that said where it is before this script ran: the address and title catch up now, unless the address
+  // asks for another page.
+  if (current && dockPage(current) && !hashTarget().path) {
+    history.replaceState(history.state, '', tabHash(current));
+    setTitle(current);
+  }
   panes.forEach(pane => {
     if (pane.dataset.preload === 'true') {
       load(pane);

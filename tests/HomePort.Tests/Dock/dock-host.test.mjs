@@ -447,3 +447,18 @@ test('a new page\'s badge isn\'t lost to the last page\'s rate', () => {
 
   assert.equal(host.of('badge').length, 2);
 });
+
+test('the last sections and badge are kept for scripts that start later, until a reset', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+  host.receive({ dock: 1, type: 'dock:sections', items: [{ id: 'me', label: 'Me', path: '/me' }], current: 'me' });
+  host.receive({ dock: 1, type: 'dock:badge', badge: { count: 1, tone: 'danger', label: 'Expired' } });
+
+  same(host.dock.state(pane).sections, { items: [{ id: 'me', label: 'Me', path: '/me' }], current: 'me' });
+  same(host.dock.state(pane).badge, { count: 1, tone: 'danger', label: 'Expired' });
+
+  host.receive(hello());
+  assert.equal(host.dock.state(pane).sections, null);
+  assert.equal(host.dock.state(pane).badge, null);
+});

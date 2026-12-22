@@ -100,6 +100,9 @@
         navigateRate: bucket(4, 4),
         searchRate: bucket(4, 4),
         location: null,
+        // The last sections and badge, for scripts that start after the app sent them (dock-ui.js).
+        sections: null,
+        badge: null,
         search: null,
         noHello: 0,
       };
@@ -114,6 +117,11 @@
   };
 
   const emit = (pane, kind, detail) => {
+    if (kind === 'reset') {
+      const s = state(pane);
+      s.sections = null;
+      s.badge = null;
+    }
     document.dispatchEvent(new CustomEvent('hp:dock', { detail: { tab: pane.dataset.tab, pane, kind, ...detail } }));
   };
 
@@ -196,6 +204,7 @@
         }
       }
       const current = items.some(item => item.id === data.current) ? data.current : null;
+      s.sections = { items, current };
       emit(pane, 'sections', { items, current });
     },
     'dock:badge': (pane, data, s) => {
@@ -211,9 +220,8 @@
       if ((badge !== null && !label) || !take(s.badgeRate)) {
         return;
       }
-      emit(pane, 'badge', {
-        badge: badge === null ? null : { count: badge.count, tone: badge.tone, label, reason: badge.reason },
-      });
+      s.badge = badge === null ? null : { count: badge.count, tone: badge.tone, label, reason: badge.reason };
+      emit(pane, 'badge', { badge: s.badge });
     },
     'dock:results': (pane, data, s) => {
       const pending = s.search;
@@ -451,7 +459,14 @@
     docked: pane => Boolean(pane?.dataset.dockOrigin),
     state: pane => {
       const s = state(pane);
-      return { welcomed: s.welcomed, granted: [...s.granted], location: s.location ? { ...s.location } : null, origin: s.origin };
+      return {
+        welcomed: s.welcomed,
+        granted: [...s.granted],
+        location: s.location ? { ...s.location } : null,
+        sections: s.sections ? { items: s.sections.items.map(item => ({ ...item })), current: s.sections.current } : null,
+        badge: s.badge ? { ...s.badge } : null,
+        origin: s.origin,
+      };
     },
     granted: grantedTo,
     navigate,

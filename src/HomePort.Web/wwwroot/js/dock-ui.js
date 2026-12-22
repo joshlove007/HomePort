@@ -303,6 +303,18 @@
     }
   });
 
+  // What the apps sent before this script ran.
+  panes().forEach(pane => {
+    const { sections, badge } = dock.state(pane);
+    if (sections) {
+      live.set(pane, sections);
+    }
+    if (badge) {
+      badges.set(pane, badge);
+      renderBadge(pane);
+    }
+  });
+
   document.addEventListener('hp:tabshown', renderSections);
   renderSections();
 })();
