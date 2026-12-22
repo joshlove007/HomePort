@@ -47,14 +47,14 @@
   });
 
   strip.querySelector('[data-hp-reload]')?.addEventListener('click', () => location.reload());
+  // Resume: only a definite "can't resume" reloads; if the connection is still down, the page stays as it is.
   strip.querySelector('[data-hp-resume]')?.addEventListener('click', async () => {
     try {
-      if (await window.Blazor?.resumeCircuit?.()) {
-        return;
+      if (!(await window.Blazor?.resumeCircuit?.())) {
+        location.reload();
       }
     } catch {
-      // Fall through to a reload.
+      show('stuck');
     }
-    location.reload();
   });
 })();

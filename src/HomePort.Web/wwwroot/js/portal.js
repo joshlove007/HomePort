@@ -414,12 +414,25 @@
       if (pane.dataset.reason === 'down' && !crossOrigin(frame)) {
         pane.dataset.state = 'loaded';
       } else if (pane.dataset.reason === 'down' && pane.dataset.tabId) {
-        fresh.add(pane);
-        askServer(pane).then(state => {
-          if (state === 'up' && navigations.get(pane) === navigation && pane.dataset.state === 'failed' && pane.dataset.reason === 'down') {
-            pane.dataset.state = 'loaded';
-          }
-        });
+        // The server keeps answers for a while (5 seconds for a fresh question, 30 otherwise), so a "down" may be an
+        // old one: it asks again once each of those has run out, then leaves it to Try again.
+        const stillDown = () => navigations.get(pane) === navigation && pane.dataset.state === 'failed' && pane.dataset.reason === 'down';
+        const recheck = waits => {
+          fresh.add(pane);
+          askServer(pane).then(state => {
+            if (!stillDown()) {
+              return;
+            }
+            if (state === 'up') {
+              pane.dataset.state = 'loaded';
+            } else if (state === 'unknown') {
+              showUnknown(pane, frame);
+            } else if (waits.length) {
+              setTimeout(() => stillDown() && recheck(waits.slice(1)), waits[0]);
+            }
+          });
+        };
+        recheck([6000, 31000]);
       }
       return;
     }
