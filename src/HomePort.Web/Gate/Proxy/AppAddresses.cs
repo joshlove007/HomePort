@@ -101,8 +101,11 @@ public sealed record AppAddressPlan
     /// <summary>Subdomain mode: another free name to offer, should this one be taken or go elsewhere on the network.</summary>
     public string? Alternative { get; init; }
 
-    /// <summary>Apps get subdomains: the wildcard for the app domain reaches HomePort (its last test).</summary>
+    /// <summary>Apps get subdomains: the wildcard for the app domain reaches HomePort (its last test) on the default port.</summary>
     public bool Subdomains { get; init; }
+
+    /// <summary>Without <see cref="Subdomains"/>: why, in words (what the wildcard test found, or HomePort's port).</summary>
+    public string? NoSubdomains { get; init; }
 
     /// <summary>The app HomePort made earlier gets another address on Save (a new name, or a subdomain instead of a path).</summary>
     public bool Moves { get; init; }
@@ -162,6 +165,12 @@ internal static class AppAddresses
         // A subdomain signs people in through the host cookie handshake, which always comes back on the scheme's default
         // port (GateHandshake): behind a port only HomePort's own address has, apps get a path instead.
         var subdomains = wildcard is { Works: true } && domain is not null && portal.IsDefaultPort;
+        var noSubdomains = subdomains ? null
+            : wildcard is { Works: true } && !portal.IsDefaultPort
+                ? $"HomePort's address uses port {portal.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}, but apps on subdomains sign people in on the " +
+                  $"default port ({(portal.Scheme == "https" ? 443 : 80).ToString(System.Globalization.CultureInfo.InvariantCulture)}). Send that port to HomePort too and set " +
+                  "HomePort__PublicUrl without a port."
+                : wildcard?.Detail ?? $"The wildcard for {domain} hasn't been tested yet.";
         var plan = new AppAddressPlan
         {
             Wanted = true,
@@ -169,6 +178,7 @@ internal static class AppAddresses
             Domain = domain,
             Wildcard = wildcard,
             Subdomains = subdomains,
+            NoSubdomains = noSubdomains,
             GateOn = settings.ProxyEnabled,
             CanTurnOnGate = !settings.ProxyEnabled && settings.LanNetworks.Count > 0,
         };
@@ -303,13 +313,7 @@ internal static class AppAddresses
             // A path on HomePort's own address shares its origin, too much to take on just to open a new window.
             return plan with
             {
-                Problem = wildcard is { Works: true } && !portal.IsDefaultPort
-                    ? $"HomePort's address uses port {portal.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}, but apps on subdomains " +
-                      $"sign people in on the default port ({(portal.Scheme == "https" ? 443 : 80).ToString(System.Globalization.CultureInfo.InvariantCulture)}), " +
-                      "so this tab keeps opening the address above. Send that port to HomePort too and set HomePort__PublicUrl without a port."
-                    : "Subdomains don't work yet, so this tab keeps opening the address above. " +
-                      (wildcard?.Detail ?? $"The wildcard for {domain} hasn't been tested yet.") +
-                      $" Once *.{domain} reaches HomePort, test again and the tab can have an address of its own.",
+                Problem = "It can't have an address of its own yet, so this tab keeps opening the address above. " + noSubdomains,
             };
         }
 
@@ -406,7 +410,7 @@ internal static class AppAddresses
         if (plan.NeedsTrust)
         {
             return (null, new AdminError(StatusCodes.Status422UnprocessableEntity,
-                "Subdomains don't work yet, so this app would share HomePort's address. Choose \"Use HomePort's address instead\" and confirm it, or set up subdomains first."));
+                "This app can't have an address of its own yet, so it would share HomePort's address. Choose \"Use HomePort's address instead\" and confirm it. " + plan.NoSubdomains));
         }
 
         var options = services.GetRequiredService<HomePortOptions>();

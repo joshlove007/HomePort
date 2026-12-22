@@ -112,7 +112,7 @@
             {
                 @* No subdomains yet: say what's missing; HomePort's own address is the last resort, one click away. *@
                 <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true">
-                    It can't have an address of its own yet: @(plan.Wildcard?.Detail ?? $"subdomains of {plan.Domain} haven't been tested.")
+                    It can't have an address of its own yet: @plan.NoSubdomains
                 </MudAlert>
                 @WildcardTest(plan)
                 <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="() => _usePath = true">
@@ -180,7 +180,7 @@
                     else if (!plan.Subdomains)
                     {
                         <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">
-                            It shares HomePort's address. @(plan.Wildcard?.Detail)
+                            It shares HomePort's address. @plan.NoSubdomains
                             <MudLink Href="@AppAddressTest.HelpUrl" Target="_blank">Why a subdomain is better</MudLink>
                         </MudText>
                         @WildcardTest(plan)

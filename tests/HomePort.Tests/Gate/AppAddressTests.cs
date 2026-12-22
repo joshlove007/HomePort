@@ -698,7 +698,7 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
         var refused = await SyncAsync(admin, tab.Id, new AppAddressRequest { OwnAddress = true });
 
         Assert.Equal(StatusCodes.Status422UnprocessableEntity, refused.Error?.Status);
-        Assert.StartsWith("Subdomains don't work yet, so this tab keeps opening the address above. test", refused.Error?.Message, StringComparison.Ordinal);
+        Assert.Equal("It can't have an address of its own yet, so this tab keeps opening the address above. test", refused.Error?.Message);
         Assert.Null(await AppForAsync(tab.Id));
         Assert.Equal("http://192.168.1.50:8096/", (await TabAsync(tab.Id)).Url);
     }
@@ -985,6 +985,7 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
 
         Assert.Equal("/odd-port", plan.Prefix);
         Assert.False(plan.Subdomains);
+        Assert.StartsWith("HomePort's address uses port 8443", plan.NoSubdomains, StringComparison.Ordinal);
     }
 
     [Fact]
