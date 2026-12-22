@@ -215,6 +215,7 @@ internal static class TabsApiEndpoints
                 ?? (TabRisk.ShowsToMore(before, edited) ? HighRisk(call, "Showing a tab to more people") : null)
                 ?? (TabRisk.LoosensFrame(before, edited, await PortalAsync(call, cancellationToken), context.Docks.Apps.GetValueOrDefault(id))
                     ? HighRisk(call, "Loosening a tab's frame security") : null)
+                ?? (TabRisk.RestoresDock(before, edited, context.Docks.Apps.GetValueOrDefault(id)) ? HighRisk(call, "Bringing back a tab's Dock pairing") : null)
                 ?? await MayTakeDefaultAsync(call, edited, cancellationToken);
             if (refused is not null)
             {

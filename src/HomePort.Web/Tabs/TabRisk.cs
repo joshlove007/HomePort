@@ -5,8 +5,8 @@ namespace HomePort.Web.Tabs;
 
 /// <summary>
 /// Which tab changes are High risk for the admin API (docs/admin-api.md "Tabs, categories and groups"): showing a tab to
-/// people who couldn't see it before, and letting the app in an iframe tab do more than before. Like the gate's "lets
-/// more people in", these need <c>admin:high</c> from a token.
+/// people who couldn't see it before, letting the app in an iframe tab do more than before, and bringing back a Dock
+/// pairing. Like the gate's "lets more people in", these need <c>admin:high</c> from a token.
 /// </summary>
 internal static class TabRisk
 {
@@ -51,7 +51,16 @@ internal static class TabRisk
     /// applies (<see cref="DockedTab.For"/>), else its preset's.
     /// </summary>
     private static FramePolicy Rendered(Tab tab, PortalSettings portal, DockApp? dock) =>
+        Docked(tab, dock) is { } docked ? docked.Frame : FramePolicy.For(tab, portal);
+
+    /// <summary>
+    /// A Dock pairing kept while the tab opened something else applies again (the tab opens in the portal again, or its
+    /// address is the app's again), bringing back everything it was granted: searching with people's rights, navigation.
+    /// </summary>
+    public static bool RestoresDock(Tab before, Tab after, DockApp? dock) => Docked(before, dock) is null && Docked(after, dock) is not null;
+
+    private static DockedTab? Docked(Tab tab, DockApp? dock) =>
         dock is not null && DockApps.Applies(tab, dock) && DockManifest.FromSnapshot(dock.Manifest, dock.Origin) is { } manifest
-            ? new DockedTab(dock, manifest).Frame
-            : FramePolicy.For(tab, portal);
+            ? new DockedTab(dock, manifest)
+            : null;
 }

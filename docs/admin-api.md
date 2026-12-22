@@ -362,9 +362,9 @@ What the API checks, with the tab editor's own code:
   range, one default tab. The refusals read as the compat routes' (`409` for a name already taken).
 - **High risk** (`admin:high` from a token, `403` `auth.high-risk` without it): a change that shows an existing tab to
   people who couldn't see it before (a wider group range, `addToAdmin`, turning it on), and a frame that lets the app do
-  more than before (a sandbox token or feature it didn't have, a Dock pairing's grants coming back, or on a new tab or
-  one that starts opening in the portal, more than Recommended). Narrowing who sees a tab, hiding it and tightening its
-  frame are Normal.
+  more than before (a sandbox token or feature it didn't have, or on a new tab or one that starts opening in the
+  portal, more than Recommended), and a change that makes a kept Dock pairing apply again (the tab opens in the portal
+  again, or its address is the app's again). Narrowing who sees a tab, hiding it and tightening its frame are Normal.
 - **A tab with an app address on the gate** (`gatedAppId`, made by "This window, with a HomePort bar" in the tab
   editor): its address stays the app's, and only an Admin's session may change how it opens or who sees it, or delete
   it (`403` for a token, whatever its scopes). Its app follows, and the gate reloads.

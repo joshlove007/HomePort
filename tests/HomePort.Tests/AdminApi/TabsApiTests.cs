@@ -55,7 +55,7 @@ public sealed class TabsApiFixture : IAsyncLifetime
         var settings = new SettingsStore(db, TimeProvider.System);
         var docks = new DockApps();
         docks.Apps[Tabs["Docked"]] = new DockApp { Origin = "https://ship.example.com", Manifest = "{}" };
-        docks.Apps[Tabs["Paired"]] = new DockApp { Origin = Dock.FakeDockApp.Origin, Manifest = Dock.FakeDockApp.DefaultManifest, Permissions = "publickey-credentials-get" };
+        docks.Apps[Tabs["Paired"]] = new DockApp { Origin = Dock.FakeDockApp.Origin, Manifest = Dock.FakeDockApp.DefaultManifest, Grants = "search navigate" };
         await settings.SaveAsync(DockApps.Section, docks);
     });
 
@@ -361,13 +361,19 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.OK, icon.StatusCode);
         Assert.True(JsonElement.Parse(await icon.Content.ReadAsStringAsync(Cancel)).GetProperty("tab").GetProperty("docked").GetBoolean());
 
-        // A pairing kept while the tab opened elsewhere brings its grants back with it: that loosens the frame.
+        // A pairing kept while the tab opened something else comes back with its grants, by how it opens or its address.
         var (plain, _) = await AgentAsync(AgentScopes.ConfigApply);
         var paired = $"/tabs/{fixture.Tabs["Paired"]}";
         using var away = await SendAsync(HttpMethod.Patch, paired, plain, """{ "opens": "new-window" }""");
         using var back = await SendAsync(HttpMethod.Patch, paired, plain, """{ "opens": "portal" }""");
+        using var moved = await SendAsync(HttpMethod.Patch, paired, plain, """{ "url": "https://elsewhere.example.com/" }""");
+        using var framed = await SendAsync(HttpMethod.Patch, paired, plain, """{ "opens": "portal" }""");
+        using var returned = await SendAsync(HttpMethod.Patch, paired, plain, $$"""{ "url": "{{Dock.FakeDockApp.Origin}}/" }""");
         Assert.Equal(HttpStatusCode.OK, away.StatusCode);
         Assert.Equal("auth.high-risk", await CodeAsync(back));
+        Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, framed.StatusCode);
+        Assert.Equal("auth.high-risk", await CodeAsync(returned));
     }
 
     [Fact]
