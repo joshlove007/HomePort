@@ -73,6 +73,13 @@ public sealed class GateAppForm
     }
 
     public bool Enabled { get; set; } = true;
+
+    /// <summary>The tab the app was made for (shown, never changed here).</summary>
+    public int? TabId { get; set; }
+
+    /// <summary>Path mode: the app's prefix on HomePort's host (shown, never changed here).</summary>
+    public string? PathPrefix { get; set; }
+
     public bool Maintenance { get; set; }
     public string? MaintenanceMessage { get; set; }
 }
@@ -117,6 +124,48 @@ internal static class GateAdmin
         gate.ProxyEnabled = proxyEnabled;
         gate.LanNetworks = lan;
         AdminAudit.Add(db, caller, time, "gate.proxy", $"Built-in gate {(proxyEnabled ? "on" : "off")}, {lan.Count} LAN network(s)");
+        await settings.SaveAsync(GateSettings.Section, gate);
+        return null;
+    }
+
+    /// <summary>
+    /// The app addresses settings (docs/gate.md "HomePort bar and app addresses"): the app domain (empty: HomePort's own
+    /// host) and the bar style new apps from tabs start with.
+    /// </summary>
+    public static async Task<AdminError?> SaveAppAddressSettingsAsync(HomePortDb db, CurrentUser caller, TimeProvider time, string? appDomain, GateBarStyle barStyle)
+    {
+        if (caller.GroupId != GroupLevels.Admin)
+        {
+            return AdminError.NotAuthorized;
+        }
+
+        var domain = string.IsNullOrWhiteSpace(appDomain) ? null : GateSettings.NormalizeHostName(appDomain);
+        if (domain is not null && (!GateSettings.IsValid(domain) || domain.StartsWith('*') || domain.StartsWith('.') || !domain.Contains('.', StringComparison.Ordinal)))
+        {
+            return Invalid("The app domain must be a domain name like homeport.example.com (apps get names under it).");
+        }
+
+        var settings = new SettingsStore(db, time);
+        var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
+        gate.AppDomain = domain;
+        gate.BarStyle = Enum.IsDefined(barStyle) ? barStyle : GateBarStyle.Pill;
+        AdminAudit.Add(db, caller, time, "gate.addresses", $"App domain {domain ?? "(HomePort's host)"}, new apps get the {(gate.BarStyle == GateBarStyle.TopBar ? "top bar" : "pill")}");
+        await settings.SaveAsync(GateSettings.Section, gate);
+        return null;
+    }
+
+    /// <summary>Keeps what a wildcard test found (<see cref="WildcardProbe"/>), for the editors and the gate page.</summary>
+    public static async Task<AdminError?> SaveWildcardCheckAsync(HomePortDb db, CurrentUser caller, TimeProvider time, WildcardCheck check)
+    {
+        if (caller.GroupId != GroupLevels.Admin)
+        {
+            return AdminError.NotAuthorized;
+        }
+
+        var settings = new SettingsStore(db, time);
+        var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
+        gate.Wildcard = check;
+        AdminAudit.Add(db, caller, time, "gate.wildcard", $"Wildcard test for {check.Domain}: {(check.Works ? "works" : "not working")}");
         await settings.SaveAsync(GateSettings.Section, gate);
         return null;
     }
@@ -171,14 +220,16 @@ internal static class GateAdmin
 
     private static async Task<(GatedApp? App, AdminError? Error)> CheckAsync(HomePortDb db, TimeProvider time, HomePortOptions options, GateAppForm form)
     {
-        var host = GateRules.NormalizeAppHost(form.Host);
+        // A path-mode app (made from a tab) keeps HomePort's host and its prefix whatever the form says.
+        var pathApp = form.Id is { } editedId ? await db.GatedApps.AsNoTracking().Where(a => a.Id == editedId && a.PathPrefix != null).Select(a => a.Host).FirstOrDefaultAsync() : null;
+        var host = pathApp ?? GateRules.NormalizeAppHost(form.Host);
         if (host is null)
         {
             return Fail("The host must be a host name like sonarr.example.com.");
         }
 
         var portalHost = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) ? GateSettings.NormalizeHostName(portal.IdnHost) : null;
-        if (host == portalHost)
+        if (host == portalHost && pathApp is null)
         {
             return Fail("That is HomePort's own host; it can't be gated.");
         }
@@ -263,7 +314,7 @@ internal static class GateAdmin
             return Fail("The maintenance message is longer than 500 characters.");
         }
 
-        if (await db.GatedApps.AnyAsync(a => a.Host == host && a.Id != (form.Id ?? 0)))
+        if (pathApp is null && await db.GatedApps.AnyAsync(a => a.Host == host && a.PathPrefix == null && a.Id != (form.Id ?? 0)))
         {
             return (null, new AdminError(StatusCodes.Status409Conflict, $"{host} is already gated."));
         }
@@ -340,7 +391,15 @@ internal static class GateAdmin
 
         db.GatedApps.Remove(app);
         await db.GateHandshakeCodes.Where(c => c.AppId == id).ExecuteDeleteAsync();
-        AdminAudit.Add(db, caller, time, "gate.app.delete", AdminAudit.Describe("Gated app", app.Id, app.Host));
+        // An app made for a tab: the tab opens the app's own address again, in a new window, rather than one that's gone.
+        if (app.TabId is { } tabId && await db.Tabs.FindAsync(tabId) is { } tab && AppAddresses.PointsAt(tab.Url, app))
+        {
+            tab.Url = app.BackendUrl;
+            tab.SameWindow = false;
+            AdminAudit.Add(db, caller, time, "tab.update", AdminAudit.Describe("Tab", tab.Id, tab.Name, ["Url", "SameWindow"]));
+        }
+
+        AdminAudit.Add(db, caller, time, "gate.app.delete", AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix));
         await db.SaveChangesAsync();
         return null;
     }
@@ -375,6 +434,8 @@ internal static class GateAdmin
         BarStyle = Enum.IsDefined(app.BarStyle) ? app.BarStyle : GateBarStyle.Pill,
         BarPushDown = !app.BarOverlapsPage,
         Enabled = app.Enabled,
+        TabId = app.TabId,
+        PathPrefix = app.PathPrefix,
         Maintenance = app.Maintenance,
         MaintenanceMessage = app.MaintenanceMessage,
     };

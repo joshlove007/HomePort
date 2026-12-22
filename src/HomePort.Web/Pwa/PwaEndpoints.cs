@@ -17,6 +17,7 @@ internal static class PwaEndpoints
     public const string OfflinePath = "/pwa/offline.html";
 
     private const string VersionToken = "__HOMEPORT_SW_VERSION__";
+    private const string AppsToken = "__HOMEPORT_SW_APPS__";
 
     private static readonly Lazy<string> Template = new(() => Resource("PwaWorker.js"));
     private static readonly Lazy<string> OffTemplate = new(() => Resource("PwaWorkerOff.js"));
@@ -24,8 +25,16 @@ internal static class PwaEndpoints
     /// <summary>A short hash of the app's build and the worker's own text.</summary>
     public static string Version { get; } = ComputeVersion();
 
-    /// <summary>The worker as served while the installable app is on.</summary>
-    internal static string Worker => Template.Value.Replace(VersionToken, Version, StringComparison.Ordinal);
+    /// <summary>The worker as served while the installable app is on, with no path-mode apps.</summary>
+    internal static string Worker => WorkerFor([]);
+
+    /// <summary>
+    /// The worker, told to leave the gate's path-mode apps alone (<c>/jellyfin</c>, lower case): their pages share
+    /// HomePort's address but aren't HomePort's. A new list changes the worker's bytes, so browsers update it.
+    /// </summary>
+    internal static string WorkerFor(IEnumerable<string> appPrefixes) =>
+        Template.Value.Replace(VersionToken, Version, StringComparison.Ordinal)
+            .Replace(AppsToken, System.Text.Json.JsonSerializer.Serialize(appPrefixes.Select(prefix => prefix.ToLowerInvariant()).Order(StringComparer.Ordinal).ToList()), StringComparison.Ordinal);
 
     /// <summary>The worker that unregisters itself, served while the installable app is off.</summary>
     internal static string OffWorker => OffTemplate.Value;
@@ -37,14 +46,15 @@ internal static class PwaEndpoints
     public static void MapPwaEndpoints(this IEndpointRouteBuilder app) =>
         app.MapGet(WorkerPath, ServeAsync);
 
-    private static async Task ServeAsync(HttpContext http, SettingsStore settings)
+    private static async Task ServeAsync(HttpContext http, SettingsStore settings, Gate.Proxy.GateConfig gate)
     {
         var enabled = (await PwaSettings.ReadAsync(settings, http.RequestAborted)).Enabled;
         var headers = http.Response.Headers;
         headers.ContentType = "text/javascript; charset=utf-8";
         // Always asked again: switching the app off must reach browsers at their next check.
         headers.CacheControl = "no-cache, no-store";
-        await http.Response.WriteAsync(enabled ? Worker : OffWorker, http.RequestAborted);
+        var apps = gate.Routes.Select(route => route.PathPrefix).OfType<string>();
+        await http.Response.WriteAsync(enabled ? WorkerFor(apps) : OffWorker, http.RequestAborted);
     }
 
     private static string ComputeVersion()

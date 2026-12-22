@@ -1,0 +1,659 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Text.Json;
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using HomePort.Web.Gate;
+using HomePort.Web.Gate.Proxy;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace HomePort.Tests.Gate;
+
+/// <summary>
+/// A stand-in app for the address test: fixed answers per path (status, type, body, Location), 404 for anything else.
+/// </summary>
+public sealed class PageBackend : IAsyncDisposable
+{
+    private readonly WebApplication _app;
+    private readonly Dictionary<string, (int Status, string Type, string Body, string? Location)> _pages;
+
+    private PageBackend(WebApplication app, Dictionary<string, (int, string, string, string?)> pages)
+    {
+        _app = app;
+        _pages = pages;
+    }
+
+    public Uri Url => new(_app.Urls.First().TrimEnd('/') + "/");
+
+    public static async Task<PageBackend> StartAsync(Dictionary<string, (int, string, string, string?)> pages)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        var app = builder.Build();
+        var backend = new PageBackend(app, pages);
+        app.Run(async context =>
+        {
+            if (!backend._pages.TryGetValue(context.Request.Path.Value ?? "/", out var page))
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+
+            context.Response.StatusCode = page.Status;
+            context.Response.ContentType = page.Type;
+            if (page.Location is not null)
+            {
+                context.Response.Headers.Location = page.Location;
+            }
+
+            await context.Response.WriteAsync(page.Body);
+        });
+        await app.StartAsync();
+        return backend;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _app.StopAsync();
+        await _app.DisposeAsync();
+    }
+}
+
+/// <summary>
+/// HomePort with the gate on at <c>https://portal.example.com</c> and path-mode apps on its own host: <c>/kept</c> (the
+/// prefix reaches the app), <c>/stripped</c> (it doesn't), <c>/unconfirmed</c> (nobody trusted it yet), <c>/admin</c>
+/// (one of HomePort's own paths, put in the database by hand) and <c>/down</c> (nothing listens). All are open apps.
+/// </summary>
+public sealed class PathAppFixture : IAsyncLifetime
+{
+    public const string PublicUrl = "https://portal.example.com";
+
+    public GateBackend Backend { get; private set; } = null!;
+
+    public HomePortFactory Factory { get; private set; } = null!;
+
+    public HttpClient Client { get; private set; } = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        Backend = await GateBackend.StartAsync();
+        Factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        Client = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        await Factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
+            gate.ProxyEnabled = true;
+            await settings.SaveAsync(GateSettings.Section, gate);
+            db.GatedApps.AddRange(
+                App("/kept", Backend.Url, confirmed: true, strip: false, bar: true),
+                App("/stripped", Backend.Url, confirmed: true, strip: true, bar: false),
+                App("/unconfirmed", Backend.Url, confirmed: false, strip: false, bar: false),
+                App("/admin", Backend.Url, confirmed: true, strip: false, bar: false),
+                App("/down", "http://127.0.0.1:9/", confirmed: true, strip: false, bar: false));
+            await db.SaveChangesAsync();
+        });
+        await Factory.Services.GetRequiredService<GateConfig>().ReloadAsync();
+    }
+
+    private static GatedApp App(string prefix, string backend, bool confirmed, bool strip, bool bar) => new()
+    {
+        Host = "portal.example.com", PathPrefix = prefix, BackendUrl = backend, AllowLocalBackend = true, Mode = GateMode.Paths,
+        PathPrefixes = ["/never"], SameOriginConfirmed = confirmed, StripPathPrefix = strip, InjectBar = bar,
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        Client.Dispose();
+        await Factory.DisposeAsync();
+        await Backend.DisposeAsync();
+    }
+}
+
+public sealed class PathAppTests(PathAppFixture fixture) : IClassFixture<PathAppFixture>
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [Theory]
+    [InlineData("/kept/hello", "/kept/hello")]
+    [InlineData("/KEPT/hello?x=1", "/KEPT/hello")]
+    [InlineData("/kept", "/kept")]
+    [InlineData("/stripped/hello", "/hello")]
+    [InlineData("/stripped/", "/")]
+    public async Task A_path_app_gets_its_requests_with_the_prefix_kept_or_stripped(string path, string seen)
+    {
+        using var response = await GetAsync(path);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Cancel));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(seen, json.RootElement.GetProperty("path").GetString());
+        // HomePort's own headers never go on an app's answer: it keeps its own policy (none here).
+        Assert.False(response.Headers.Contains("Content-Security-Policy"));
+        Assert.False(response.Headers.Contains("X-Frame-Options"));
+    }
+
+    [Theory]
+    [InlineData("/stripped/r?h=Location:/login&status=302", "/stripped/login")]
+    [InlineData("/kept/r?h=Location:/kept/next&status=302", "/kept/next")]
+    [InlineData("/kept/r?h=Location:/login&status=302", "/kept/login")]
+    [InlineData("/kept/r?h=Location:https://elsewhere.example.net/x&status=302", "https://elsewhere.example.net/x")]
+    public async Task Redirects_stay_under_the_prefix(string path, string location)
+    {
+        using var response = await GetAsync(path);
+
+        Assert.Equal(HttpStatusCode.Found, response.StatusCode);
+        Assert.Equal(location, response.Headers.Location?.OriginalString);
+    }
+
+    [Theory]
+    [InlineData("/stripped/c?h=Set-Cookie:a=1;%20Path=/", "a=1; Path=/stripped")]
+    [InlineData("/stripped/c?h=Set-Cookie:a=1;%20Path=/web", "a=1; Path=/stripped/web")]
+    [InlineData("/kept/c?h=Set-Cookie:a=1;%20Path=/", "a=1; Path=/kept")]
+    [InlineData("/kept/c?h=Set-Cookie:a=1;%20Path=/kept/web", "a=1; Path=/kept/web")]
+    [InlineData("/kept/c?h=Set-Cookie:a=1", "a=1")]
+    public async Task Cookies_stay_under_the_prefix(string path, string cookie)
+    {
+        using var response = await GetAsync(path);
+
+        Assert.Equal(cookie, Assert.Single(response.Headers.GetValues("Set-Cookie")));
+    }
+
+    [Theory]
+    [InlineData("/kept/admin")]
+    [InlineData("/kept/signin")]
+    [InlineData("/kept/app.css")]
+    [InlineData("/kept/_framework/blazor.web.js")]
+    [InlineData("/kept/api/bar/apps?path=/kept")]
+    public async Task HomePorts_own_pages_are_never_served_under_an_app_prefix(string path)
+    {
+        using var response = await GetAsync(path);
+        var body = await response.Content.ReadAsStringAsync(Cancel);
+
+        Assert.StartsWith("{\"method\"", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task HomePorts_service_worker_leaves_path_apps_alone()
+    {
+        using var response = await GetAsync("/sw.js");
+        var script = await response.Content.ReadAsStringAsync(Cancel);
+
+        // Its fetch handler would otherwise answer the app's page loads itself (and the gate would lose Sec-Fetch-Dest).
+        Assert.Contains("const APPS = [\"/down\",\"/kept\",\"/stripped\"];", script, StringComparison.Ordinal);
+        Assert.Contains("APPS.some((root) => path === root || path.startsWith(root + '/'))", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_app_that_isnt_reachable_gets_the_gates_plain_page_not_homeports()
+    {
+        using var response = await GetAsync("/down/", dest: "document");
+        var body = await response.Content.ReadAsStringAsync(Cancel);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Contains("App unavailable", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("<script", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("hp-portal", body, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/unconfirmed/hello")]
+    [InlineData("/admin")]
+    public async Task Unconfirmed_apps_and_homeports_own_paths_are_never_proxied(string path)
+    {
+        using var response = await GetAsync(path);
+        var body = await response.Content.ReadAsStringAsync(Cancel);
+
+        Assert.DoesNotContain("\"method\"", body, StringComparison.Ordinal);
+        Assert.DoesNotContain(fixture.Factory.Services.GetRequiredService<GateConfig>().Routes, route => route.PathPrefix is "/unconfirmed" or "/admin");
+    }
+
+    [Fact]
+    public async Task A_path_apps_bar_lives_under_its_prefix_and_reads_the_list_same_origin_only()
+    {
+        using var page = await GetAsync("/kept/page?type=text/html", dest: "document");
+        using var script = await GetAsync("/kept/.homeport/bar.js", dest: "script");
+        using var sameOrigin = await GetAsync("/api/bar/apps?path=/kept", headers: [("Sec-Fetch-Site", "same-origin")]);
+        using var crossSite = await GetAsync("/api/bar/apps?path=/kept", headers: [("Sec-Fetch-Site", "cross-site"), ("Origin", "https://evil.example.net")]);
+        using var otherApp = await GetAsync("/api/bar/apps?path=/stripped", headers: [("Sec-Fetch-Site", "same-origin")]);
+
+        Assert.Contains("/kept/.homeport/bar.js?v=", await page.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Contains("\"apps\":\"https://portal.example.com/api/bar/apps?path=%2Fkept\"", await script.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Contains("\"name\":\"Kept\"", await script.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, sameOrigin.StatusCode);
+        Assert.False(sameOrigin.Headers.Contains("Access-Control-Allow-Origin"));
+        Assert.Equal(HttpStatusCode.Forbidden, crossSite.StatusCode);
+        Assert.False(crossSite.Headers.Contains("Access-Control-Allow-Origin"));
+        // The bar is off for /stripped.
+        Assert.Equal(HttpStatusCode.Forbidden, otherApp.StatusCode);
+    }
+
+    private async Task<HttpResponseMessage> GetAsync(string path, string? dest = null, params (string Name, string Value)[] headers)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path, UriKind.Relative));
+        request.Headers.Host = "portal.example.com";
+        if (dest is not null)
+        {
+            request.Headers.TryAddWithoutValidation("Sec-Fetch-Dest", dest);
+            request.Headers.Accept.ParseAdd("text/html");
+        }
+
+        foreach (var (name, value) in headers)
+        {
+            request.Headers.TryAddWithoutValidation(name, value);
+        }
+
+        var response = await fixture.Client.SendAsync(request, Cancel);
+        await response.Content.LoadIntoBufferAsync(Cancel);
+        return response;
+    }
+}
+
+/// <summary>Slugs, reserved paths, header rewrites, the wildcard probe and the address test, without a gate in between.</summary>
+public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
+{
+    private readonly HomePortFactory _factory;
+
+    public AppAddressUnitTests(HomePortFactory factory) => _factory = factory;
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [Theory]
+    [InlineData("Jellyfin", "jellyfin")]
+    [InlineData("Home Assistant", "home-assistant")]
+    [InlineData("  Café  Ünïcode!! ", "cafe-unicode")]
+    [InlineData("***", "app")]
+    [InlineData("", "app")]
+    public void A_tab_name_makes_a_slug(string name, string slug) => Assert.Equal(slug, AppSlugs.For(name));
+
+    [Fact]
+    public void HomePorts_own_first_segments_are_reserved()
+    {
+        var reserved = AppSlugs.Reserved(_factory.Services);
+
+        foreach (var segment in new[] { "admin", "api", "account", "signin", "signout", "tab", "_framework", ".homeport", "bar", "apps", "healthz", "app.css", "js", "css", "icons" })
+        {
+            Assert.Contains(segment, reserved);
+        }
+
+        Assert.DoesNotContain("jellyfin", reserved);
+    }
+
+    [Theory]
+    [InlineData("/jellyfin", true)]
+    [InlineData("/home-assistant", true)]
+    [InlineData("/apps/admin", true)]
+    [InlineData("/admin", false)]
+    [InlineData("/api", false)]
+    [InlineData("/apps", false)]
+    [InlineData("/Jellyfin", false)]
+    [InlineData("/a/b", false)]
+    [InlineData("/jellyfin/", false)]
+    public void Only_slugs_off_homeports_own_paths_are_served(string prefix, bool usable) =>
+        Assert.Equal(usable, GateConfig.IsUsablePrefix(prefix, AppSlugs.Reserved(_factory.Services)));
+
+    [Theory]
+    [InlineData("/login", true, "/app/login")]
+    [InlineData("/", true, "/app/")]
+    [InlineData("/app/next", false, "/app/next")]
+    [InlineData("/apple", false, "/app/apple")]
+    [InlineData("/login", false, "/app/login")]
+    [InlineData("http://192.168.1.10:8096/web/", true, "https://portal.example.com/app/web/")]
+    [InlineData("https://portal.example.com/app/x", false, "https://portal.example.com/app/x")]
+    [InlineData("https://other.example.net/x", true, "https://other.example.net/x")]
+    [InlineData("next", true, "next")]
+    [InlineData("//evil.example.net/", true, "//evil.example.net/")]
+    public void Locations_are_mapped_under_the_prefix(string location, bool strip, string expected) =>
+        Assert.Equal(expected, GatePathPrefix.Location(location, "/app", strip, "https://portal.example.com", new Uri("http://192.168.1.10:8096/")));
+
+    [Fact]
+    public async Task The_wildcard_probe_knows_its_own_answer()
+    {
+        var probes = _factory.Services.GetRequiredService<WildcardProbes>();
+        using var client = new HttpClient(_factory.Server.CreateHandler());
+
+        var (works, detail) = await new WildcardProbe(client, probes).TestAsync("portal.example.com", new Uri("https://portal.example.com"), Cancel);
+
+        Assert.True(works, detail);
+        Assert.StartsWith("Works:", detail, StringComparison.Ordinal);
+    }
+
+    public static TheoryData<Exception, string> ProbeFailures => new()
+    {
+        { new HttpRequestException("dns", new SocketException((int)SocketError.HostNotFound)), "doesn't resolve" },
+        { new HttpRequestException("tls", new AuthenticationException("bad certificate")), "certificate" },
+        { new HttpRequestException("refused", new SocketException((int)SocketError.ConnectionRefused)), "connection failed" },
+        { new TaskCanceledException("timeout"), "Nothing answered" },
+    };
+
+    [Theory]
+    [MemberData(nameof(ProbeFailures))]
+    public async Task The_wildcard_probe_says_what_is_missing(Exception failure, string words)
+    {
+        using var client = new HttpClient(new FailingHandler(failure));
+
+        var (works, detail) = await new WildcardProbe(client, new WildcardProbes(TimeProvider.System)).TestAsync("example.com", new Uri("https://portal.example.com"), Cancel);
+
+        Assert.False(works);
+        Assert.Contains(words, detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Another_server_answering_is_not_a_working_wildcard()
+    {
+        // The real HomePort, but the probe under way is another one's: it answers 404, as anything else would.
+        using var client = new HttpClient(_factory.Server.CreateHandler());
+
+        var (works, detail) = await new WildcardProbe(client, new WildcardProbes(TimeProvider.System)).TestAsync("example.com", new Uri("https://portal.example.com"), Cancel);
+
+        Assert.False(works);
+        Assert.Contains("but not this HomePort", detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_address_test_says_works_or_what_breaks()
+    {
+        await using var backend = await PageBackend.StartAsync(new()
+        {
+            ["/good/"] = (200, "text/html", "<html><head><title>Good</title><script src=\"/good/main.js\"></script><link href=\"style.css\" rel=\"stylesheet\"></head></html>", null),
+            ["/good/main.js"] = (200, "text/javascript", "1", null),
+            ["/"] = (200, "text/html", "<html><head><title>Jellyfin</title><script src=\"/web/main.js\"></script><link href=\"/web/a.css\"></head></html>", null),
+            ["/broken/"] = (200, "text/html", "<script src=\"/broken/missing.js\"></script>", null),
+            ["/away/"] = (302, "text/plain", "", "https://elsewhere.example.net/"),
+            ["/base/"] = (200, "text/html", "<base href=\"/\"><a href=\"x\">x</a>", null),
+        });
+        // Like HomePort's own client for it: redirects are the test's to follow, through the gate's rewrite.
+        using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false });
+        var test = new AppAddressTest(client);
+        const string portal = "https://portal.example.com";
+
+        var good = await test.RunAsync(backend.Url, portal, "/good", strip: false, "Good", Cancel);
+        var rootLinks = await test.RunAsync(backend.Url, portal, "/jellyfin", strip: true, "Media", Cancel);
+        var missing = await test.RunAsync(backend.Url, portal, "/nothing", strip: false, "Sonarr", Cancel);
+        var broken = await test.RunAsync(backend.Url, portal, "/broken", strip: false, "App", Cancel);
+        var away = await test.RunAsync(backend.Url, portal, "/away", strip: false, "App", Cancel);
+        var baseTag = await test.RunAsync(backend.Url, portal, "/base", strip: false, "App", Cancel);
+
+        Assert.True(good.Works, good.Summary);
+        Assert.Equal("Works", good.Summary);
+        Assert.False(rootLinks.Works);
+        Assert.Contains("It links to /web/ at the site root, outside /jellyfin/.", rootLinks.Problems);
+        Assert.StartsWith("Jellyfin: set Dashboard > Networking > Base URL to /jellyfin", rootLinks.Hint, StringComparison.Ordinal);
+        Assert.Contains("Sonarr answers HTTP 404 at /nothing/.", missing.Problems);
+        Assert.StartsWith("Sonarr: set Settings > General > URL Base to /nothing", missing.Hint, StringComparison.Ordinal);
+        Assert.Contains("/broken/missing.js answers HTTP 404.", broken.Problems);
+        Assert.Contains(away.Problems, problem => problem.Contains("redirects to", StringComparison.Ordinal) && problem.Contains("outside /away/", StringComparison.Ordinal));
+        Assert.Contains(baseTag.Problems, problem => problem.Contains("<base href=\"/\">", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(".example.com", "jellyfin.example.com", true)]
+    [InlineData("example.com", "jellyfin.apps.example.com", true)]
+    [InlineData(".example.com", "jellyfin.example.net", false)]
+    [InlineData(".ample.com", "jellyfin.example.com", false)]
+    [InlineData(null, "jellyfin.example.com", false)]
+    public void A_subdomain_uses_the_shared_cookie_only_where_it_reaches(string? cookieDomain, string host, bool reaches) =>
+        Assert.Equal(reaches, AppAddresses.CookieReaches(cookieDomain, host));
+
+    [Theory]
+    [InlineData("qBittorrent", "Strip the prefix")]
+    [InlineData("Portainer", "Strip the prefix")]
+    [InlineData("Home Assistant", "can't run under a path")]
+    [InlineData("Vaultwarden", "DOMAIN")]
+    [InlineData("Radarr", "URL Base to /x")]
+    [InlineData("Something", "base URL")]
+    public void Well_known_apps_get_their_own_hint(string name, string words) =>
+        Assert.Contains(words, AppAddressTest.Hint(name, "/x"), StringComparison.Ordinal);
+
+    private sealed class FailingHandler(Exception failure) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromException<HttpResponseMessage>(failure);
+    }
+}
+
+/// <summary>HomePort at <c>https://portal.example.com</c>, for the app address tests.</summary>
+public sealed class PortalFactoryFixture : IAsyncDisposable
+{
+    public HomePortFactory Factory { get; } = new() { Settings = [("HomePort:PublicUrl", "https://portal.example.com")] };
+
+    public ValueTask DisposeAsync() => Factory.DisposeAsync();
+}
+
+/// <summary>The tab editor's one click: apps made, changed and removed with their tabs (<see cref="AppAddresses"/>).</summary>
+public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFixture<PortalFactoryFixture>
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private HomePortFactory Factory => fixture.Factory;
+
+    [Fact]
+    public async Task A_this_window_tab_gets_a_path_app_once_trusted_and_loses_it_when_it_opens_otherwise()
+    {
+        var (admin, tab) = await SetUpAsync("Path Media " + Suffix(), gateOn: true, lan: false, wildcard: null);
+        var request = new AppAddressRequest();
+
+        var refused = await SyncAsync(admin, tab.Id, request);
+        Assert.Contains("trust it with your HomePort session", refused.Error?.Message, StringComparison.Ordinal);
+        Assert.Null(await AppForAsync(tab.Id));
+
+        request.ConfirmTrust = true;
+        var created = await SyncAsync(admin, tab.Id, request);
+        var slug = AppSlugs.For(tab.Name);
+        var app = await AppForAsync(tab.Id);
+        Assert.Null(created.Error);
+        Assert.Equal("Created", created.Outcome?.Action);
+        Assert.True(app is { Host: "portal.example.com", Mode: GateMode.Gate, InjectBar: true, SameOriginConfirmed: true, BackendUrl: "http://192.168.1.50:8096/" });
+        Assert.Equal("/" + slug, app!.PathPrefix);
+        Assert.Equal(GroupLevels.User, app.MinGroupId);
+        Assert.Equal($"https://portal.example.com/{slug}/", (await TabAsync(tab.Id)).Url);
+        var audit = await AuditAsync();
+        Assert.Contains(audit, entry => entry.Action == "gate.app.create" && entry.Detail?.Contains(tab.Name, StringComparison.Ordinal) == true);
+        Assert.Contains(audit, entry => entry.Action == "gate.app.trust");
+
+        // The group follows the tab's; the address stays.
+        await UpdateTabAsync(tab.Id, t => t.GroupId = GroupLevels.CoAdmin);
+        var updated = await SyncAsync(admin, tab.Id, new AppAddressRequest());
+        Assert.Equal("Updated", updated.Outcome?.Action);
+        Assert.Equal(GroupLevels.CoAdmin, (await AppForAsync(tab.Id))!.MinGroupId);
+        Assert.Contains(await AuditAsync(), entry => entry.Action == "gate.app.update" && entry.Detail?.Contains("MinGroupId", StringComparison.Ordinal) == true);
+
+        // Opening it inside HomePort instead removes the app, and the tab gets the app's own address back.
+        await UpdateTabAsync(tab.Id, t => t.Type = TabType.Iframe);
+        var removed = await SyncAsync(admin, tab.Id, new AppAddressRequest());
+        Assert.Equal("Removed", removed.Outcome?.Action);
+        Assert.Null(await AppForAsync(tab.Id));
+        Assert.Equal("http://192.168.1.50:8096/", (await TabAsync(tab.Id)).Url);
+        Assert.Contains(await AuditAsync(), entry => entry.Action == "gate.app.delete" && entry.Detail?.Contains(tab.Name, StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
+    public async Task A_working_wildcard_gives_a_subdomain_and_a_taken_one_gets_a_number()
+    {
+        var name = "Sub Media " + Suffix();
+        var slug = AppSlugs.For(name);
+        var (admin, tab) = await SetUpAsync(name, gateOn: true, lan: false, wildcard: true);
+        await Factory.UpdateAsync(async db =>
+        {
+            db.GatedApps.Add(new GatedApp { Host = $"{slug}.apps.example.com", BackendUrl = "http://192.168.1.60/" });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var created = await SyncAsync(admin, tab.Id, new AppAddressRequest());
+
+        Assert.Null(created.Error);
+        var app = await AppForAsync(tab.Id);
+        Assert.Equal($"{slug}-2.apps.example.com", app!.Host);
+        Assert.Null(app.PathPrefix);
+        // No HomePort__CookieDomain here, so the session cookie doesn't reach the subdomain: the handshake signs people in.
+        Assert.True(app.HostOnlyCookie);
+        Assert.Equal($"https://{slug}-2.apps.example.com/", (await TabAsync(tab.Id)).Url);
+        Assert.Contains(created.Outcome!.Notes, note => note.Contains("already an app on the gate", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_name_on_homeports_own_paths_goes_under_apps_and_a_taken_path_gets_a_number()
+    {
+        var (admin, first) = await SetUpAsync("Admin", gateOn: true, lan: false, wildcard: false);
+        var plan = await PlanAsync(first, new AppAddressRequest());
+        Assert.Equal("/apps/admin", plan.Prefix);
+        Assert.Contains(plan.Notes, note => note.Contains("one of HomePort's own addresses", StringComparison.Ordinal));
+
+        Assert.Null((await SyncAsync(admin, first.Id, new AppAddressRequest { ConfirmTrust = true })).Error);
+        var second = await AddTabAsync("Admin!", GroupLevels.User);
+        var again = await PlanAsync(second, new AppAddressRequest());
+        Assert.Equal("/apps/admin-2", again.Prefix);
+    }
+
+    [Fact]
+    public async Task The_gate_must_be_on_and_the_editor_may_turn_it_on_when_it_has_lan_networks()
+    {
+        var (admin, tab) = await SetUpAsync("Gate Off " + Suffix(), gateOn: false, lan: false, wildcard: true);
+        var noLan = await SyncAsync(admin, tab.Id, new AppAddressRequest { TurnOnGate = true });
+        Assert.Contains("no LAN networks", noLan.Error?.Message, StringComparison.Ordinal);
+
+        await Factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
+            gate.LanNetworks = ["192.168.1.0/24"];
+            await settings.SaveAsync(GateSettings.Section, gate);
+        });
+        var notAsked = await SyncAsync(admin, tab.Id, new AppAddressRequest());
+        Assert.Contains("Turn it on", notAsked.Error?.Message, StringComparison.Ordinal);
+
+        var turnedOn = await SyncAsync(admin, tab.Id, new AppAddressRequest { TurnOnGate = true });
+        Assert.Null(turnedOn.Error);
+        Assert.True((await ReadAsync(db => new SettingsStore(db, TimeProvider.System).GetAsync<GateSettings>(GateSettings.Section))).ProxyEnabled);
+        Assert.Contains(await AuditAsync(), entry => entry.Action == "gate.proxy" && entry.Detail?.Contains("tab editor", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
+    public async Task Only_admins_make_app_addresses_and_a_co_admin_cant_undo_one()
+    {
+        var (admin, tab) = await SetUpAsync("Co Admin " + Suffix(), gateOn: true, lan: false, wildcard: true);
+        var coAdmin = await Factory.AddUserAsync("co-" + Suffix(), GroupLevels.CoAdmin);
+        var asCoAdmin = new CurrentUser(coAdmin.Id, coAdmin.Username, GroupLevels.CoAdmin, null);
+
+        var nothing = await SyncAsync(asCoAdmin, tab.Id, new AppAddressRequest());
+        Assert.Null(nothing.Error);
+        Assert.Null(nothing.Outcome);
+        Assert.Null(await AppForAsync(tab.Id));
+
+        Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest())).Error);
+        await UpdateTabAsync(tab.Id, t => t.SameWindow = false);
+        var refused = await SyncAsync(asCoAdmin, tab.Id, new AppAddressRequest());
+        Assert.Equal(StatusCodes.Status403Forbidden, refused.Error?.Status);
+    }
+
+    [Fact]
+    public async Task A_tab_on_a_gated_app_added_by_hand_keeps_it()
+    {
+        var host = "manual-" + Suffix() + ".example.com";
+        await Factory.UpdateAsync(async db =>
+        {
+            db.GatedApps.Add(new GatedApp { Host = host, BackendUrl = "http://192.168.1.70/", InjectBar = true });
+            await db.SaveChangesAsync(Cancel);
+        });
+        var (admin, tab) = await SetUpAsync("Manual " + Suffix(), gateOn: true, lan: false, wildcard: true, url: $"https://{host}/");
+
+        var outcome = await SyncAsync(admin, tab.Id, new AppAddressRequest());
+
+        Assert.Equal("Uses", outcome.Outcome?.Action);
+        Assert.Null(await AppForAsync(tab.Id));
+        Assert.Equal($"https://{host}/", (await TabAsync(tab.Id)).Url);
+    }
+
+    [Fact]
+    public async Task Without_a_public_url_or_an_app_domain_of_its_own_it_says_what_to_do()
+    {
+        await using var bare = new HomePortFactory();
+        var tab = new Tab { Name = "Bare", Url = "http://192.168.1.50:8096/", Type = TabType.NewWindow, SameWindow = true, Enabled = true, GroupId = GroupLevels.User };
+        AppAddressPlan plan;
+        await using (var scope = bare.Services.CreateAsyncScope())
+        {
+            plan = await AppAddresses.PlanAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider, tab, new AppAddressRequest(), Cancel);
+        }
+
+        Assert.Contains("HomePort__PublicUrl", plan.Problem, StringComparison.Ordinal);
+
+        // With a public URL and no app domain set, the app domain is HomePort's own host.
+        Assert.Equal("portal.example.com", WildcardProbe.AppDomain(new GateSettings(), "https://portal.example.com"));
+        Assert.Equal("apps.example.com", WildcardProbe.AppDomain(new GateSettings { AppDomain = "Apps.Example.com." }, "https://portal.example.com"));
+    }
+
+    private static string Suffix() => Guid.NewGuid().ToString("N")[..6];
+
+    private async Task<(CurrentUser Admin, Tab Tab)> SetUpAsync(string name, bool gateOn, bool lan, bool? wildcard, string url = "http://192.168.1.50:8096/")
+    {
+        await Factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
+            gate.ProxyEnabled = gateOn;
+            gate.LanNetworks = lan ? ["192.168.1.0/24"] : [];
+            gate.AppDomain = "apps.example.com";
+            gate.Wildcard = wildcard is { } works ? new WildcardCheck("apps.example.com", works, DateTime.UtcNow, "test") : null;
+            await settings.SaveAsync(GateSettings.Section, gate);
+        });
+        var user = await Factory.AddUserAsync("addr-" + Suffix(), GroupLevels.Admin);
+        return (new CurrentUser(user.Id, user.Username, GroupLevels.Admin, null), await AddTabAsync(name, GroupLevels.User, url));
+    }
+
+    private async Task<Tab> AddTabAsync(string name, int group, string url = "http://192.168.1.50:8096/")
+    {
+        var tab = new Tab { Name = name, Url = url, Type = TabType.NewWindow, SameWindow = true, Enabled = true, GroupId = group };
+        await Factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Cancel);
+        });
+        return tab;
+    }
+
+    private async Task<(AppAddressOutcome? Outcome, AdminError? Error)> SyncAsync(CurrentUser caller, int tabId, AppAddressRequest request)
+    {
+        // Like the Tabs page: inside one admin transaction, committed only without an error.
+        (AppAddressOutcome?, AdminError?) result = (null, null);
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        await AdminWrite.RunAsync(db, async () =>
+        {
+            var tab = await db.Tabs.SingleAsync(t => t.Id == tabId, Cancel);
+            result = await AppAddresses.SyncAsync(db, scope.ServiceProvider, caller, TimeProvider.System, tab, request);
+            return result.Item2;
+        }, Cancel);
+        return result;
+    }
+
+    private async Task<AppAddressPlan> PlanAsync(Tab tab, AppAddressRequest request)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        return await AppAddresses.PlanAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider, tab, request, Cancel);
+    }
+
+    private Task UpdateTabAsync(int id, Action<Tab> change) => Factory.UpdateAsync(async db =>
+    {
+        change(await db.Tabs.SingleAsync(t => t.Id == id, Cancel));
+        await db.SaveChangesAsync(Cancel);
+    });
+
+    private Task<GatedApp?> AppForAsync(int tabId) => ReadAsync(db => db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.TabId == tabId, Cancel));
+
+    private Task<Tab> TabAsync(int id) => ReadAsync(db => db.Tabs.AsNoTracking().SingleAsync(t => t.Id == id, Cancel));
+
+    private Task<List<AuditEntry>> AuditAsync() => ReadAsync(db => db.AuditLog.AsNoTracking().OrderBy(a => a.Id).ToListAsync(Cancel));
+
+    private async Task<T> ReadAsync<T>(Func<HomePortDb, Task<T>> read)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        return await read(scope.ServiceProvider.GetRequiredService<HomePortDb>());
+    }
+}

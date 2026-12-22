@@ -136,7 +136,8 @@ internal static class BarInjection
         var launcher = ConnectAllowed(response.Headers.ContentSecurityPolicy, SignInLinks.PortalBase(http) + BarApps.Path, origin);
         var route = GateMiddleware.Route(http)!;
         context.SuppressResponseBody = true;
-        await CopyWithTagAsync(http, upstream, encoding, Encoding.UTF8.GetBytes(Tag(nonce, origin, BarScript.Version(route), launcher)), launcher ? "injected" : "injected-no-launcher");
+        // A path-mode app's script sits under its prefix, like the rest of the app.
+        await CopyWithTagAsync(http, upstream, encoding, Encoding.UTF8.GetBytes(Tag(nonce, origin + route.PathPrefix, BarScript.Version(route), launcher)), launcher ? "injected" : "injected-no-launcher");
     }
 
     /// <summary>

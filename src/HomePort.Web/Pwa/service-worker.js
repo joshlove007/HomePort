@@ -16,6 +16,9 @@ const OFFLINE_THEME_URL = '/pwa/offline-theme.js';
 // and handshake, Blazor's live connection and framework files, and sign-out. Each is a whole first path segment,
 // compared without case (bypassed below), as the server routes them.
 const BYPASS = ['/api', '/auth', '/.homeport', '/gate', '/_blazor', '/_framework', '/signin', '/signout', '/sso'];
+// Apps the built-in gate serves under a path of HomePort's own address (path mode, docs/gate.md): their pages are the
+// app's, not HomePort's, so the worker stays out of them entirely. Filled in when /sw.js is served.
+const APPS = __HOMEPORT_SW_APPS__;
 
 // MapStaticAssets names fingerprinted files <name>.<10 letters and digits>.<ext> and serves them as immutable.
 const FINGERPRINTED = /\.[a-z0-9]{10}\.(?:css|js|mjs|woff2?|ttf|otf|png|svg|webp|gif|jpe?g|ico)$/;
@@ -76,6 +79,10 @@ function bypassed(pathname) {
   try {
     path = decodeURIComponent(pathname).toLowerCase();
   } catch {
+    return true;
+  }
+
+  if (APPS.some((root) => path === root || path.startsWith(root + '/'))) {
     return true;
   }
 

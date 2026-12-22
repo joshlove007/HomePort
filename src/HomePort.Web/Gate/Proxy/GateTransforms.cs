@@ -160,6 +160,8 @@ internal sealed partial class GateTransforms : ITransformProvider
             appCookies.Record(route.Id, SetCookieName(field ?? string.Empty));
         }
 
+        GatePathPrefix.Apply(http, route);
+
         var status = http.Response.StatusCode;
         if (status == StatusCodes.Status101SwitchingProtocols)
         {

@@ -26,7 +26,8 @@ internal static class BarScript
         return reader.ReadToEnd();
     });
 
-    public static bool IsRequest(HttpRequest request) => request.Path.Equals(Path, StringComparison.OrdinalIgnoreCase);
+    /// <summary>The app's own part of the path (<see cref="GateRoute.AppPath"/>) is the script's.</summary>
+    public static bool IsRequest(PathString appPath) => appPath.Equals(Path, StringComparison.OrdinalIgnoreCase);
 
     // lanOnly: the script sits behind a LAN-only app or rule, so a shared cache must not replay it to anyone else.
     public static async Task ServeAsync(HttpContext http, GateRoute route, bool lanOnly)
@@ -71,10 +72,12 @@ internal static class BarScript
         Build(new BarConfig(
             portalBase + "/",
             route.Host,
-            AppName(route.Host),
+            AppName(route.PathPrefix is { } prefix ? prefix[(prefix.LastIndexOf('/') + 1)..] : route.Host),
             route.BarStyle == GateBarStyle.TopBar ? "top" : "pill",
             !route.BarOverlapsPage,
-            $"{portalBase}{BarApps.Path}?host={Uri.EscapeDataString(route.Host)}",
+            route.PathPrefix is { } path
+                ? $"{portalBase}{BarApps.Path}?path={Uri.EscapeDataString(path)}"
+                : $"{portalBase}{BarApps.Path}?host={Uri.EscapeDataString(route.Host)}",
             portalBase + "/account"));
 
     /// <summary>Every value is JSON-encoded, which also escapes <c>&lt;</c>, quotes and line separators.</summary>
@@ -83,7 +86,7 @@ internal static class BarScript
 
     /// <summary>Changes with everything the script holds for an app, for the tag's <c>?v=</c> (see <see cref="BarInjection.Tag"/>).</summary>
     internal static string Version(GateRoute route) =>
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{route.Host}|{route.BarStyle}|{route.BarOverlapsPage}|{route.PortalOrigin}|{TemplateHash.Value}")))[..12];
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{route.Host}{route.PathPrefix}|{route.BarStyle}|{route.BarOverlapsPage}|{route.PortalOrigin}|{TemplateHash.Value}")))[..12];
 
     private static readonly Lazy<string> TemplateHash = new(() => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Template.Value)))[..12]);
 

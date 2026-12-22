@@ -48,6 +48,22 @@ internal sealed record GateRoute(
     /// <summary>The top bar lies over the page instead of pushing it down.</summary>
     public bool BarOverlapsPage { get; init; }
 
+    /// <summary>Path mode: the app's prefix on HomePort's own host (<c>/jellyfin</c>), or null for an app with its own host.</summary>
+    public string? PathPrefix { get; init; }
+
+    /// <summary>Path mode: the app gets paths without <see cref="PathPrefix"/>.</summary>
+    public bool StripPathPrefix { get; init; }
+
+    /// <summary>The tab HomePort made the app for, or null.</summary>
+    public int? TabId { get; init; }
+
+    /// <summary>The app's own part of a request path: without <see cref="PathPrefix"/> in path mode (<c>/web/index.html</c>), else the path itself.</summary>
+    public PathString AppPath(PathString path) =>
+        PathPrefix is { } prefix && path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase, out var rest) ? rest : path;
+
+    /// <summary>Where the app's pages are, as people open them: <c>https://host</c>, or <c>https://host/prefix</c> in path mode (no trailing slash).</summary>
+    public string PublicBase(string scheme, HostString host) => $"{scheme}://{host.ToUriComponent()}{PathPrefix}";
+
     /// <summary>Which of the browser's cookies the app gets (<see cref="GateCookiePolicy"/>).</summary>
     public GateCookieForwarding ForwardCookies { get; init; }
 
@@ -89,8 +105,18 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     /// <summary>True when <c>gate.proxyEnabled</c> is on and HomePort has a public URL.</summary>
     public bool Enabled => Volatile.Read(ref _current).Enabled;
 
-    /// <summary>The enabled apps, or none while the gate is off.</summary>
-    public IReadOnlyCollection<GateRoute> Routes => Volatile.Read(ref _current).ByHost.Values;
+    /// <summary>The enabled apps, path-mode ones included, or none while the gate is off.</summary>
+    public IReadOnlyCollection<GateRoute> Routes => Volatile.Read(ref _current) is var snapshot ? [.. snapshot.ByHost.Values, .. snapshot.ByPrefix] : [];
+
+    /// <summary>
+    /// The path-mode app a request path belongs to (<c>/jellyfin</c> and everything under it, matched by whole segments,
+    /// ignoring case), on any host that isn't a gated app's; null otherwise.
+    /// </summary>
+    public GateRoute? MatchPath(PathString path)
+    {
+        var snapshot = Volatile.Read(ref _current);
+        return snapshot.Enabled ? snapshot.ByPrefix.FirstOrDefault(route => path.StartsWithSegments(route.PathPrefix, StringComparison.OrdinalIgnoreCase)) : null;
+    }
 
     /// <summary>HomePort's own host from <see cref="HomePortOptions.PublicUrl"/>, lower case; never proxied.</summary>
     public string? PortalHost { get; } = PublicHost(options.PublicUrl);
@@ -146,8 +172,27 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             var (jellyfinHost, jellyfinEnabled) = enabled ? await JellyfinHostAsync(scope.ServiceProvider, cancellationToken) : (null, false);
             var revision = ++_revision;
             var byHost = new Dictionary<string, GateRoute>(StringComparer.Ordinal);
+            var byPrefix = new List<GateRoute>();
+            var reserved = AppSlugs.Reserved(scope.ServiceProvider);
             foreach (var app in apps)
             {
+                if (app.PathPrefix is not null)
+                {
+                    // Path mode: only with the Admin's confirmation, and never over one of HomePort's own paths.
+                    if (PortalHost is not null && app.SameOriginConfirmed && IsUsablePrefix(app.PathPrefix, reserved) &&
+                        ToRoute(app, globalLan, PortalOrigin, HomePortFrameAncestors, revision) is { } pathRoute &&
+                        !byPrefix.Any(other => string.Equals(other.PathPrefix, pathRoute.PathPrefix, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        byPrefix.Add(pathRoute with { Host = PortalHost });
+                    }
+                    else
+                    {
+                        LogSkipped(logger, app.Id);
+                    }
+
+                    continue;
+                }
+
                 if (ToRoute(app, globalLan, PortalOrigin, HomePortFrameAncestors, revision) is { } route && route.Host != PortalHost)
                 {
                     byHost.TryAdd(route.Host, route.Host == jellyfinHost ? route with { JellyfinHost = true, JellyfinSsoEnabled = jellyfinEnabled } : route);
@@ -158,9 +203,10 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
                 }
             }
 
-            var routes = byHost.Values.OrderBy(route => route.Id).ToList();
+            var routes = byHost.Values.Concat(byPrefix).OrderBy(route => route.Id).ToList();
             proxy.Update([.. routes.Select(ToRouteConfig)], [.. routes.Select(ToClusterConfig)]);
-            Volatile.Write(ref _current, new Snapshot(enabled, byHost.ToFrozenDictionary(StringComparer.Ordinal)));
+            // Longest prefix first, so /apps/x wins over a (never reserved, but possible) /apps.
+            Volatile.Write(ref _current, new Snapshot(enabled, byHost.ToFrozenDictionary(StringComparer.Ordinal), [.. byPrefix.OrderByDescending(route => route.PathPrefix!.Length)]));
             LogReloaded(logger, enabled ? "on" : "off", routes.Count);
         }
         finally
@@ -266,6 +312,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             InjectBar = app.InjectBar,
             BarStyle = Enum.IsDefined(app.BarStyle) ? app.BarStyle : GateBarStyle.Pill,
             BarOverlapsPage = app.BarOverlapsPage,
+            PathPrefix = app.PathPrefix,
+            StripPathPrefix = app.PathPrefix is not null && app.StripPathPrefix,
+            TabId = app.TabId,
             ForwardCookies = Enum.IsDefined(app.ForwardCookies) ? app.ForwardCookies : GateCookieForwarding.OnlyNamed,
             CookieAllowList = [.. app.CookieAllowList],
             ValidatorTag = GateValidators.Tag(app.Framing, portalOrigin, extraOrigins),
@@ -280,14 +329,39 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         Order = RouteOrder,
         // No limit: apps behind the gate take uploads of any size, streamed through (Kestrel's default stops at 30 MB).
         MaxRequestBodySize = -1,
-        Match = new RouteMatch { Hosts = [route.Host], Path = "/{**catch-all}" },
+        Match = new RouteMatch { Hosts = [route.Host], Path = route.PathPrefix + "/{**catch-all}" },
         Metadata = new Dictionary<string, string> { [AppIdMetadata] = route.Id.ToString(CultureInfo.InvariantCulture) },
-        Transforms =
-        [
-            new Dictionary<string, string> { ["RequestHeaderOriginalHost"] = route.PreserveHost ? "true" : "false" },
-            new Dictionary<string, string> { ["X-Forwarded"] = "Set" },
-        ],
+        Transforms = route.PathPrefix is { } prefix
+            ?
+            [
+                new Dictionary<string, string> { ["RequestHeaderOriginalHost"] = route.PreserveHost ? "true" : "false" },
+                new Dictionary<string, string> { ["X-Forwarded"] = "Set" },
+                // Path mode: where the app lives, for apps that build links from it; stripped or not, as configured.
+                new Dictionary<string, string> { ["RequestHeader"] = "X-Forwarded-Prefix", ["Set"] = prefix },
+                .. route.StripPathPrefix ? [new Dictionary<string, string> { ["PathRemovePrefix"] = prefix }] : Array.Empty<Dictionary<string, string>>(),
+            ]
+            :
+            [
+                new Dictionary<string, string> { ["RequestHeaderOriginalHost"] = route.PreserveHost ? "true" : "false" },
+                new Dictionary<string, string> { ["X-Forwarded"] = "Set" },
+            ],
     };
+
+    /// <summary>
+    /// A path-mode prefix the gate may serve: <c>/&lt;slug&gt;</c> whose slug isn't one of HomePort's own first segments,
+    /// or <c>/apps/&lt;slug&gt;</c>. Slugs are lower-case letters, digits and hyphens.
+    /// </summary>
+    internal static bool IsUsablePrefix(string prefix, IReadOnlySet<string> reserved)
+    {
+        var parts = prefix.Split('/');
+        static bool IsSlug(string part) => part.Length is > 0 and <= AppSlugs.MaxLength && part.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-');
+        return parts switch
+        {
+            ["", var slug] => IsSlug(slug) && !reserved.Contains(slug),
+            ["", AppSlugs.FallbackSegment, var slug] => IsSlug(slug),
+            _ => false,
+        };
+    }
 
     private static ClusterConfig ToClusterConfig(GateRoute route) => new()
     {
@@ -305,9 +379,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     private static string? PublicHost(string? publicUrl) =>
         Uri.TryCreate(publicUrl, UriKind.Absolute, out var url) ? GateSettings.NormalizeHostName(url.IdnHost) : null;
 
-    private sealed record Snapshot(bool Enabled, FrozenDictionary<string, GateRoute> ByHost)
+    private sealed record Snapshot(bool Enabled, FrozenDictionary<string, GateRoute> ByHost, IReadOnlyList<GateRoute> ByPrefix)
     {
-        public static Snapshot Off { get; } = new(false, FrozenDictionary<string, GateRoute>.Empty);
+        public static Snapshot Off { get; } = new(false, FrozenDictionary<string, GateRoute>.Empty, []);
     }
 
     private sealed record EndpointIndex(IReadOnlyList<Endpoint> List, Dictionary<string, Endpoint> ByRoute);

@@ -88,7 +88,10 @@ public sealed class GatedApp
 {
     public int Id { get; set; }
 
-    /// <summary>The public host name, lower case without a trailing dot (<c>sonarr.example.com</c>). Unique.</summary>
+    /// <summary>
+    /// The public host name, lower case without a trailing dot (<c>sonarr.example.com</c>). Unique among apps with a host of
+    /// their own; HomePort's own host for path-mode apps (<see cref="PathPrefix"/>).
+    /// </summary>
     [MaxLength(253)]
     public required string Host { get; set; }
 
@@ -163,6 +166,28 @@ public sealed class GatedApp
     /// pushed down), so rows from before the top bar existed need no value.
     /// </summary>
     public bool BarOverlapsPage { get; set; }
+
+    /// <summary>
+    /// The tab HomePort made this app for (a tab that opens "this window, with a HomePort bar"); null for apps an admin
+    /// added. Only these are created, changed and removed by the tab editor (docs/gate.md "HomePort bar and app addresses").
+    /// </summary>
+    public int? TabId { get; set; }
+
+    /// <summary>
+    /// Path mode: the app lives under this prefix on HomePort's own host (<c>/jellyfin</c>, no trailing slash) instead of
+    /// a host of its own; <see cref="Host"/> is then HomePort's host. Null (the usual) for an app with its own host.
+    /// </summary>
+    [MaxLength(100)]
+    public string? PathPrefix { get; set; }
+
+    /// <summary>Path mode: the app gets paths without <see cref="PathPrefix"/> (for apps that only use relative URLs).</summary>
+    public bool StripPathPrefix { get; set; }
+
+    /// <summary>
+    /// Path mode: an Admin confirmed once that they trust this app with HomePort sessions (it shares HomePort's origin).
+    /// A path-mode app isn't served without it.
+    /// </summary>
+    public bool SameOriginConfirmed { get; set; }
 
     public bool Enabled { get; set; } = true;
 
