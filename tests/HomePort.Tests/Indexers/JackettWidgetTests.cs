@@ -233,10 +233,35 @@ public sealed class JackettWidgetTests : IDisposable
     }
 
     [Theory]
+    [InlineData("{}", false)]
+    [InlineData("""{"Results": {"Title": "Ubuntu"}}""", false)]
+    [InlineData("""{"error": "Indexer failed"}""", false)]
+    [InlineData("""{"Results": [], "Indexers": []}""", true)]
+    public async Task A_search_answer_needs_a_results_list_though_it_may_be_empty(string answer, bool readable)
+    {
+        await SetUpAsync();
+        _app.Upstream.Respond = _ => FakeUpstream.Json(answer);
+        using var user = await _app.UserAsync();
+
+        var (status, body) = await SearchAsync(user);
+
+        Assert.Equal(readable ? HttpStatusCode.OK : HttpStatusCode.BadGateway, status);
+        Assert.Equal(readable, readable && JsonElement.Parse(body).GetProperty("empty").GetBoolean());
+    }
+
+    [Theory]
     [InlineData("https://tracker.example.test/details.php?id=1", "https://tracker.example.test/details.php?id=1")]
     [InlineData("https://tracker.example.test/torrents.php?ID=1&torrentid=2#comments", "https://tracker.example.test/torrents.php?ID=1&torrentid=2")]
     [InlineData("https://forum.example.test/viewtopic.php?t=42", "https://forum.example.test/viewtopic.php?t=42")]
     [InlineData("https://public.example.test/torrent/1", "https://public.example.test/torrent/1")]
+    [InlineData("https://public.example.test/torrents/12345/ubuntu-24-04-desktop-amd64", "https://public.example.test/torrents/12345/ubuntu-24-04-desktop-amd64")]
+    [InlineData("https://public.example.test/torrent/1234567890123456789", "https://public.example.test/torrent/1234567890123456789")]
+    [InlineData("https://tracker.example.test/download/0123456789abcdef0123456789abcdef", null)]
+    [InlineData("https://tracker.example.test/details/1/AbCdEfGhIjKlMnOpQrStUv12", null)]
+    [InlineData("https://tracker.example.test/rss/passkey/synth", null)]
+    [InlineData("https://tracker.example.test/rss/PASS%4Bey/synth", null)]
+    [InlineData("https://tracker.example.test/dl/torrent_pass=synth/1", null)]
+    [InlineData("https://tracker.example.test/dl/1/torrent_pass%3Dsynth", null)]
     [InlineData("https://tracker.example.test/details.php?id=1&sessionid=abc", null)]
     [InlineData("https://tracker.example.test/details.php?id=1&PHPSESSID=abc", null)]
     [InlineData("https://tracker.example.test/details.php?id=1&session=abc", null)]

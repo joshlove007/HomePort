@@ -89,7 +89,7 @@ internal static class DownloaderAdmin
 
         if (stored is RTorrentSettings rtorrent && form is RTorrentSettings rtorrentOptions)
         {
-            rtorrent.SortOrder = rtorrentOptions.SortOrder.Trim();
+            rtorrent.SortOrder = RTorrentSettings.SortKey(rtorrentOptions.SortOrder);
             rtorrent.ReverseSorting = rtorrentOptions.ReverseSorting;
             rtorrent.IgnoreLabel = rtorrentOptions.IgnoreLabel?.Trim() ?? string.Empty;
             rtorrent.Limit = rtorrentOptions.Limit;
@@ -188,10 +188,10 @@ internal static class DownloaderAdmin
             stored.Url = SabnzbdSettings.FirstEntry(stored.Url);
         }
 
-        // An imported sort order the page doesn't offer shows as the default, which is also how the card sorts it.
-        if (stored is RTorrentSettings rtorrent && !IsSortOrder(rtorrent.SortOrder))
+        // An imported sort order shows as the card sorts by it (DATED as dated, an unknown one as the default).
+        if (stored is RTorrentSettings rtorrent)
         {
-            rtorrent.SortOrder = RTorrentSettings.DefaultSortOrder;
+            rtorrent.SortOrder = RTorrentSettings.SortKey(rtorrent.SortOrder);
         }
 
         // A negative imported limit means what 0 means (Organizr's 1,000), which is how the page shows it.
@@ -212,7 +212,7 @@ internal static class DownloaderAdmin
         }
 
         if (connection && settings is RTorrentSettings { UrlOverride: var endpoint } && !string.IsNullOrWhiteSpace(endpoint) &&
-            RTorrentSettings.ParseEndpoint(endpoint) is null)
+            DownloaderSettings.ParseEndpoint(endpoint) is null)
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "The XML-RPC address must be one http or https address.");
         }

@@ -146,6 +146,12 @@ internal sealed class FakeUTorrent : FakeDownloader
 
     private bool _refusedOnce;
 
+    /// <summary>Answers every list call as if its token were stale.</summary>
+    public bool StaleTokens { get; set; }
+
+    /// <summary>The body of token.html's 401 for wrong credentials, when it should have one.</summary>
+    public HttpContent? RefusedTokenPage { get; set; }
+
     /// <summary>Starts a new token, as uTorrent does after a restart or when one times out.</summary>
     public void RotateToken() => _token++;
 
@@ -160,7 +166,13 @@ internal sealed class FakeUTorrent : FakeDownloader
 
         if (!BasicAuth(request, Username, Password))
         {
-            return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            var refused = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            if (request.RequestUri.AbsolutePath == "/gui/token.html" && RefusedTokenPage is { } page)
+            {
+                refused.Content = page;
+            }
+
+            return refused;
         }
 
         if (request.RequestUri.AbsolutePath == "/gui/token.html")
@@ -182,7 +194,7 @@ internal sealed class FakeUTorrent : FakeDownloader
             return new HttpResponseMessage(HttpStatusCode.Unauthorized);
         }
 
-        if (query["token"] != Token || cookie != $"GUID=synthetic-guid-{_token}")
+        if (StaleTokens || query["token"] != Token || cookie != $"GUID=synthetic-guid-{_token}")
         {
             return new HttpResponseMessage(StaleStatus) { Content = new StringContent("invalid request") };
         }
@@ -204,7 +216,7 @@ internal sealed class FakeUTorrent : FakeDownloader
     private static JsonArray Torrent(string hash, int status, string name, int permille, long down, long up, long eta, string label) =>
     [
         hash, status, name, 1_610_612_736L, permille, 805_306_368L, 402_653_184L, 500, up, down, eta, label, 3, 10, 2, 20, 65_536, 1, 0,
-        "https://tracker.test/download?passkey=synthetic-passkey", "https://rss.test/feed?key=synthetic-rss-key", status == (16 | 8 | 128) ? "Error: disk full" : "Downloading",
+        "https://tracker.test/download?passkey=synthetic-passkey", "https://rss.test/feed?key=synthetic-rss-key", status == (16 | 8 | 128) ? "Error: disk full" : hash == "AAA111" ? "Downloading 45.6 %" : "Downloading",
         "synthetic-stream", 1_700_000_000, 0, "", "/downloads/" + name,
     ];
 }
@@ -225,6 +237,9 @@ internal sealed class FakeJDownloader : FakeDownloader
 
     public bool RequireLogin { get; set; } = true;
 
+    /// <summary>The bridge's path; anything else (another slash included) is a 404.</summary>
+    public string Path { get; set; } = "/";
+
     public string State { get; set; } = "RUNNING";
 
     /// <summary>A status to answer with instead (the bridge's 400 "Failed" when it can't reach My.JDownloader).</summary>
@@ -234,7 +249,7 @@ internal sealed class FakeJDownloader : FakeDownloader
     {
         await ThrowIfDownAsync(request, cancellationToken);
         Record($"{request.Method} {request.RequestUri!.AbsolutePath}");
-        if (request.Method != HttpMethod.Get || request.RequestUri.AbsolutePath != "/")
+        if (request.Method != HttpMethod.Get || request.RequestUri.AbsolutePath != Path)
         {
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
@@ -254,7 +269,7 @@ internal sealed class FakeJDownloader : FakeDownloader
         return RawAnswer is not null ? Json(RawAnswer) : Json(new JsonObject
         {
             ["downloader_state"] = State,
-            ["grabber_collecting"] = false,
+            ["grabber_collecting"] = true,
             ["update_ready"] = false,
             ["packages"] = new JsonObject
             {

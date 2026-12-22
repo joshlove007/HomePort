@@ -133,9 +133,12 @@ public static class XmlRpc
                     : throw new FormatException("Not an XML-RPC double.");
             case "boolean":
                 return reader.ReadElementContentAsString().Trim() == "1";
-            case "base64" or "nil":
-                reader.Skip();
+            case "base64":
+                // Read as text so an element inside it is refused, not skipped over unchecked.
+                _ = reader.ReadElementContentAsString();
                 return null;
+            case "nil":
+                return reader.ReadElementContentAsString().Length == 0 ? null : throw new FormatException("An XML-RPC nil isn't empty.");
             case "array":
                 return ReadArray(reader, depth + 1);
             case "struct":

@@ -68,18 +68,30 @@ public static class IndexerLinks
         "id", "t", "tid", "torrentid", "torrent_id", "topic", "topicid", "page", "action", "view", "mode", "do", "cat", "category",
     };
 
+    /// <summary>Path segments that name a credential, whose next segment would be its value.</summary>
+    private static readonly HashSet<string> CredentialSegments = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "passkey", "pass_key", "torrent_pass", "torrentpass", "authkey", "auth_key", "apikey", "api_key", "api-key", "rsskey", "rss_key",
+        "token", "secret", "sid", "sessionid", "jsessionid", "phpsessid",
+    };
+
     /// <summary>
     /// <paramref name="url"/> when it's an absolute http(s) URL without user info, without path parameters
-    /// (<c>;jsessionid=</c>) and whose query only names a torrent or page (<see cref="AllowedParameters"/>); else null.
-    /// The fragment is dropped.
+    /// (<c>;jsessionid=</c>), without anything in its path that looks like a key (<see cref="LooksLikeKey"/>) and whose
+    /// query only names a torrent or page (<see cref="AllowedParameters"/>); else null. The fragment is dropped.
     /// </summary>
     public static string? SafeDetails(string? url)
     {
         if (string.IsNullOrWhiteSpace(url) || url.Length > MaxUrlLength ||
             !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
-            uri.UserInfo.Length > 0 || string.IsNullOrEmpty(uri.Host) ||
-            Uri.UnescapeDataString(uri.AbsolutePath).Contains(';', StringComparison.Ordinal))
+            uri.UserInfo.Length > 0 || string.IsNullOrEmpty(uri.Host))
+        {
+            return null;
+        }
+
+        var path = Uri.UnescapeDataString(uri.AbsolutePath);
+        if (path.Contains(';', StringComparison.Ordinal) || LooksLikeKey(path))
         {
             return null;
         }
@@ -94,5 +106,47 @@ public static class IndexerLinks
         }
 
         return uri.GetLeftPart(UriPartial.Query);
+    }
+
+    /// <summary>
+    /// Whether a (decoded) path could hold a credential: a segment named like one (<c>/passkey/...</c>) or with a
+    /// <c>name=value</c> in it, or a run of letters and digits shaped like a generated key: 16 or more hex characters
+    /// (<c>/download/0123456789abcdef0123456789abcdef</c>) or 24 or more letters and digits. Plain numbers, words and
+    /// slugs (<c>/torrent/12345/ubuntu-24-04</c>) pass. A torrent's info hash is refused too: better no link than a key.
+    /// </summary>
+    private static bool LooksLikeKey(string path)
+    {
+        foreach (var segment in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment.Contains('=', StringComparison.Ordinal) || CredentialSegments.Contains(segment))
+            {
+                return true;
+            }
+        }
+
+        var run = 0;
+        var hex = true;
+        var letters = false;
+        var digits = false;
+        foreach (var c in path + "/")
+        {
+            if (char.IsAsciiLetterOrDigit(c))
+            {
+                run++;
+                hex &= char.IsAsciiHexDigit(c);
+                letters |= char.IsAsciiLetter(c);
+                digits |= char.IsAsciiDigit(c);
+                continue;
+            }
+
+            if (digits && letters && (run >= 24 || (hex && run >= 16)))
+            {
+                return true;
+            }
+
+            (run, hex, letters, digits) = (0, true, false, false);
+        }
+
+        return false;
     }
 }
