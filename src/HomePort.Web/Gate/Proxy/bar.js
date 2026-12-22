@@ -371,13 +371,17 @@
     room.changed.set(target, key);
   };
 
+  const restore = (target, properties) => {
+    for (const [property, saved] of Object.entries(properties)) {
+      if (target.style.getPropertyValue(property) === saved.set) {
+        target.style.setProperty(property, saved.value, saved.priority);
+      }
+    }
+  };
+
   const restoreAll = () => {
     for (const [target, properties] of room.changed) {
-      for (const [property, saved] of Object.entries(properties)) {
-        if (target.style.getPropertyValue(property) === saved.set) {
-          target.style.setProperty(property, saved.value, saved.priority);
-        }
-      }
+      restore(target, properties);
     }
     room.changed.clear();
   };
@@ -419,9 +423,11 @@
       return;
     }
     const windowHeight = window.innerHeight;
-    // Views a single-page app replaced: nothing to give back, and nothing to keep alive.
-    for (const target of room.changed.keys()) {
+    // Views a single-page app took out: given back their own values and forgotten, so they can be collected, and a view
+    // the app puts back later (a cached one) is looked at afresh.
+    for (const [target, properties] of room.changed) {
       if (!target.isConnected) {
+        restore(target, properties);
         room.changed.delete(target);
       }
     }
