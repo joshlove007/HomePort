@@ -138,7 +138,9 @@ internal static class GateHandshake
 
         var sessionEnd = new DateTimeOffset(DateTime.SpecifyKind(sessionEnds.Value, DateTimeKind.Utc));
         var cookieEnd = now + CookieLifetime < sessionEnd ? now + CookieLifetime : sessionEnd;
-        var value = Protector(http, CookiePurpose).Protect(string.Join('|', route.Id.ToString(CultureInfo.InvariantCulture), sessionId,
+        // The host is part of it: an app moved to another name (the tab editor can) leaves no cookie behind that would let
+        // whatever answers at the old name in.
+        var value = Protector(http, CookiePurpose).Protect(string.Join('|', route.Id.ToString(CultureInfo.InvariantCulture), route.Host, sessionId,
             cookieEnd.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
         http.Response.Cookies.Append(CookieName(http, HostCookie), value, Options(http, expires: cookieEnd));
         http.Response.Cookies.Delete(CookieName(http, StateCookie), Options(http));
@@ -147,12 +149,12 @@ internal static class GateHandshake
         http.Response.Redirect(rd.Length <= 4000 && ReturnUrls.IsLocalPath(rd) ? rd : "/");
     }
 
-    /// <summary>Who the host cookie names, if it's valid for this app and its session is still active; else a guest.</summary>
+    /// <summary>Who the host cookie names, if it's valid for this app at this host and its session is still active; else a guest.</summary>
     public static async Task<ForwardAuthIdentity> ReadHostCookieAsync(HttpContext http, GateRoute route, CancellationToken cancellationToken)
     {
         if (ReadCookie(http, CookieName(http, HostCookie)) is not { } cookie ||
-            Unprotect(http, CookiePurpose, cookie)?.Split('|') is not [var app, var sessionId, var exp] ||
-            app != route.Id.ToString(CultureInfo.InvariantCulture) ||
+            Unprotect(http, CookiePurpose, cookie)?.Split('|') is not [var app, var host, var sessionId, var exp] ||
+            app != route.Id.ToString(CultureInfo.InvariantCulture) || host != route.Host ||
             !long.TryParse(exp, NumberStyles.None, CultureInfo.InvariantCulture, out var expiresAt))
         {
             return ForwardAuthIdentity.Guest;

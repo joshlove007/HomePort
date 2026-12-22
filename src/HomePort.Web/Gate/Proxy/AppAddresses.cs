@@ -258,7 +258,7 @@ internal static class AppAddresses
                 host = $"{wanted}.{domain}";
                 if (Taken(host))
                 {
-                    var free = Free(Stem(wanted), candidate => $"{candidate}.{domain}", Taken);
+                    var free = After(wanted, candidate => $"{candidate}.{domain}", Taken);
                     return plan with
                     {
                         Problem = $"{host} is already {(host == portalHost ? "HomePort's own address" : "an app on the gate")}." + (free is null ? string.Empty : $" Try {free}."),
@@ -288,7 +288,7 @@ internal static class AppAddresses
             }
 
             var name = Label(host, domain)!;
-            var alternative = Free(Stem(name), candidate => $"{candidate}.{domain}", candidate => Taken(candidate) || candidate == host);
+            var alternative = After(name, candidate => $"{candidate}.{domain}", Taken);
             return plan with
             {
                 Address = HostAddress(portal, host), Host = host, Backend = backend.AbsoluteUri, Notes = notes, Name = name,
@@ -593,12 +593,30 @@ internal static class AppAddresses
 
     public static string PathAddress(Uri portal, string prefix) => $"{portal.GetLeftPart(UriPartial.Authority)}{prefix}/";
 
-    /// <summary>A name without the number a clash gave it (<c>jellyfin-2</c> is <c>jellyfin</c>), so the next one is <c>jellyfin-3</c>.</summary>
-    private static string Stem(string name) =>
-        name.LastIndexOf('-') is > 0 and var dash && int.TryParse(name.AsSpan(dash + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) &&
-        number is >= 2 and <= MaxSuffix
-            ? name[..dash]
-            : name;
+    /// <summary>
+    /// The next free name after <paramref name="label"/>, counting on from its number (<c>jellyfin</c> gives
+    /// <c>jellyfin-2</c>, <c>jellyfin-2</c> gives <c>jellyfin-3</c>), so following the offers never goes round in a
+    /// circle between names that are all used elsewhere. Null past the last number.
+    /// </summary>
+    private static string? After(string label, Func<string, string> name, Func<string, bool> taken)
+    {
+        var (stem, number) = label.LastIndexOf('-') is > 0 and var dash &&
+                             int.TryParse(label.AsSpan(dash + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) &&
+                             n is >= 2 and <= MaxSuffix
+            ? (label[..dash], n)
+            : (label, 1);
+        for (var i = number + 1; i <= MaxSuffix; i++)
+        {
+            var suffix = "-" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var candidate = name((stem.Length + suffix.Length > AppSlugs.MaxLength ? stem[..(AppSlugs.MaxLength - suffix.Length)].TrimEnd('-') : stem) + suffix);
+            if (!taken(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>A subdomain's first label (<c>jellyfin</c> of <c>jellyfin.example.com</c> under <c>example.com</c>), or null.</summary>
     internal static string? Label(string host, string? domain) =>

@@ -6,6 +6,7 @@ using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Tabs;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -440,6 +441,25 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         Assert.Equal(HttpStatusCode.OK, disabled.StatusCode);
         Assert.Equal("Healthy", await disabled.Content.ReadAsStringAsync(Cancel));
         Assert.Equal("Healthy", await portal.Content.ReadAsStringAsync(Cancel));
+    }
+
+    [Fact]
+    public async Task A_host_cookie_only_counts_at_the_host_it_was_issued_for()
+    {
+        var user = await AddUserAsync("iso-moved", GroupLevels.User);
+        await SessionCookieAsync(user);
+        var sessionId = await SessionIdAsync(user);
+        var app = fixture.Factory.Services.GetRequiredService<GateConfig>().Routes.Single(route => route.Host == "iso.example.com").Id;
+        var protector = fixture.Factory.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector("HomePort.Gate.HostCookie");
+        var expires = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string Cookie(string host) => protector.Protect(string.Join('|', app.ToString(System.Globalization.CultureInfo.InvariantCulture), host, sessionId, expires));
+
+        // The same app at another name (moved from the tab editor): a cookie from its old name lets nobody in.
+        using var here = await SendAsync("iso.example.com", "/", $"{HostCookie}={Cookie("iso.example.com")}");
+        using var moved = await SendAsync("iso.example.com", "/", $"{HostCookie}={Cookie("old-iso.example.com")}");
+
+        Assert.Equal(user.Username, EchoHeader(await EchoAsync(here), "remote-user"));
+        Assert.Equal(HttpStatusCode.Unauthorized, moved.StatusCode);
     }
 
     [Fact]

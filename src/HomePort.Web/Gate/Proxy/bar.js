@@ -397,6 +397,20 @@
     style.transform.slice(style.transform.indexOf('(') + 1, -1).split(',').map(Number)
       .some((value, index, all) => (all.length === 6 ? index >= 4 : index >= 12 && index <= 13) && Math.abs(value) > 0.5);
 
+  // A fixed element is held by the window unless an ancestor makes itself its containing block (a transform, a filter,
+  // containment...): then it already moves with that ancestor, page margin included.
+  const heldByWindow = target => {
+    for (let parent = target.parentElement; parent && parent !== html; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.transform !== 'none' || style.filter !== 'none' || style.perspective !== 'none' ||
+          (style.backdropFilter && style.backdropFilter !== 'none') || /paint|layout|strict|content/.test(style.contain) ||
+          /transform|filter|perspective/.test(style.willChange)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   const ours = (target, property) => room.changed.get(target)?.[property]?.set === target.style.getPropertyValue(property);
 
   const fitPage = () => {
@@ -405,6 +419,12 @@
       return;
     }
     const windowHeight = window.innerHeight;
+    // Views a single-page app replaced: nothing to give back, and nothing to keep alive.
+    for (const target of room.changed.keys()) {
+      if (!target.isConnected) {
+        room.changed.delete(target);
+      }
+    }
     if (!ours(html, 'margin-top')) {
       override(html, 'margin-top', `${barHeight}px`);
       override(html, 'scroll-padding-top', `${barHeight}px`);
@@ -441,7 +461,8 @@
       const box = target.getBoundingClientRect();
       const coversWindow = box.width >= window.innerWidth * 0.9 && box.height >= windowHeight * 0.9;
       if (style.top === 'auto' || Number.isNaN(top) || top < 0 || top >= barHeight || translated(style) ||
-          box.width === 0 || box.height === 0 || coversWindow || (style.position === 'sticky' && !sticksToWindow(target))) {
+          box.width === 0 || box.height === 0 || coversWindow ||
+          (style.position === 'sticky' ? !sticksToWindow(target) : !heldByWindow(target))) {
         continue;
       }
       override(target, 'top', `${top + barHeight}px`);
