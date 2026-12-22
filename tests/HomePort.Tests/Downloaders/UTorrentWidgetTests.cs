@@ -44,6 +44,13 @@ public sealed class UTorrentWidgetTests : IDisposable
         var torrent = compat.Data.GetProperty("content").GetProperty("queueItems")[0];
         Assert.Equal(("AAA111", 201, "Debian netinst", 456), (torrent.GetProperty("Hash").GetString(), torrent.GetProperty("TorrentStatus").GetInt32(),
             torrent.GetProperty("Name").GetString(), torrent.GetProperty("Progress").GetInt32()));
+        // Organizr's names for the speeds, eta, label and message, and the status and percentage it derives.
+        Assert.Equal((0L, 1_048_576L, 7_380L, "linux", "Downloading 45.6 %", "Downloading", "45.6 %"),
+            (torrent.GetProperty("upSpeed").GetInt64(), torrent.GetProperty("downSpeed").GetInt64(), torrent.GetProperty("eta").GetInt64(),
+             torrent.GetProperty("Labels").GetString(), torrent.GetProperty("Message").GetString(), torrent.GetProperty("Status").GetString(),
+             torrent.GetProperty("Percent").GetString()));
+        var failed = compat.Data.GetProperty("content").GetProperty("queueItems")[4];
+        Assert.Equal(("Error: disk full", "90.0 %"), (failed.GetProperty("Status").GetString(), failed.GetProperty("Percent").GetString()));
         // One token for both calls, sent with its cookie.
         Assert.Equal(1, _app.UTorrent.TokenRequests);
         Assert.Equal(3, _app.UTorrent.Requests.Count);
@@ -111,6 +118,34 @@ public sealed class UTorrentWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task A_remembered_token_turned_down_uses_the_one_retry()
+    {
+        await SetUpAsync();
+        using var user = await _app.UserAsync();
+        Assert.Equal(HttpStatusCode.OK, (await DownloaderTestApp.DataAsync(user, "utorrent")).Status);
+
+        _app.UTorrent.StaleTokens = true;
+        var (status, _) = await DownloaderTestApp.DataAsync(user, "utorrent");
+
+        // The remembered token's list (400), then one fresh token and its list (400 again): no third list.
+        Assert.Equal(HttpStatusCode.BadGateway, status);
+        Assert.Equal(2, _app.UTorrent.TokenRequests);
+        Assert.Equal(5, _app.UTorrent.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_refused_token_page_is_a_credentials_failure_without_waiting_for_its_body()
+    {
+        await SetUpAsync(password: "wrong-synthetic");
+        _app.UTorrent.RefusedTokenPage = new StreamContent(new Calendar.FakeCalendarServers.StallingStream());
+        using var user = await _app.UserAsync();
+
+        var card = JsonElement.Parse((await DownloaderTestApp.DataAsync(user, "utorrent")).Body);
+
+        Assert.Equal(HomepageCardFailure.Credentials, card.GetProperty("failure").GetString());
+    }
+
+    [Fact]
     public async Task Refused_credentials_are_a_credentials_failure_and_not_retried_at_once()
     {
         await SetUpAsync(password: "wrong-synthetic");
@@ -150,5 +185,8 @@ public sealed class UTorrentWidgetTests : IDisposable
         _app.UTorrent.RawAnswer = """{"torrents":{"not":"a list"}}""";
         Assert.Equal(HttpStatusCode.BadGateway, (await DownloaderTestApp.DataAsync(user, "utorrent")).Status);
         (await CompatCalls.GetAsync(user, QueuePath)).AssertError(HttpStatusCode.InternalServerError, "uTorrent response error - Check URL and credentials");
+
+        _app.UTorrent.RawAnswer = """{"torrents":[["AAA111",201,"bad \uDC00 surrogate"]]}""";
+        Assert.Equal(HttpStatusCode.BadGateway, (await DownloaderTestApp.DataAsync(user, "utorrent")).Status);
     }
 }

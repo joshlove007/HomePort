@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.Indexers;
@@ -69,10 +70,11 @@ internal static class IndexerSource
 
     /// <summary>
     /// What a browser sends back to have a result sent on: Jackett's blackhole link without the API key, or a token for a
-    /// Prowlarr release (which names it by a guid that can hold a tracker passkey, so the guid itself never leaves). Null
-    /// when the result can't be sent.
+    /// Prowlarr release (which names it by a guid that can hold a tracker passkey, so the guid itself never leaves). A
+    /// token only works with the server and API key that found the release (<see cref="Protector"/>). Null when the
+    /// result can't be sent.
     /// </summary>
-    public static string? SendKey(IServiceProvider services, IndexerApp app, IndexerRelease release)
+    public static string? SendKey(IServiceProvider services, IndexerApp app, IntegrationServer server, string apiKey, IndexerRelease release)
     {
         if (app == IndexerApp.Jackett)
         {
@@ -84,7 +86,7 @@ internal static class IndexerSource
             return null;
         }
 
-        return Protector(services).Protect(string.Create(CultureInfo.InvariantCulture, $"{indexerId}\n{releaseId}"), TokenLifetime);
+        return Protector(services, server, apiKey).Protect(string.Create(CultureInfo.InvariantCulture, $"{indexerId}\n{releaseId}"), TokenLifetime);
     }
 
     /// <summary>
@@ -110,7 +112,7 @@ internal static class IndexerSource
             }, link.Indexer);
         }
 
-        if (ReadToken(services, key) is not { } release)
+        if (ReadToken(services, server, apiKey, key) is not { } release)
         {
             return (IndexerSendOutcome.Invalid, null);
         }
@@ -125,7 +127,7 @@ internal static class IndexerSource
         }, release.IndexerId.ToString(CultureInfo.InvariantCulture));
     }
 
-    private static (int IndexerId, string ReleaseId)? ReadToken(IServiceProvider services, string? token)
+    private static (int IndexerId, string ReleaseId)? ReadToken(IServiceProvider services, IntegrationServer server, string apiKey, string? token)
     {
         if (string.IsNullOrWhiteSpace(token) || token.Length > 16 * 1024)
         {
@@ -134,18 +136,27 @@ internal static class IndexerSource
 
         try
         {
-            var parts = Protector(services).Unprotect(token.Trim()).Split('\n', 2);
+            var parts = Protector(services, server, apiKey).Unprotect(token.Trim()).Split('\n', 2);
             return parts.Length == 2 && int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 && parts[1].Length > 0
                 ? (id, parts[1])
                 : null;
         }
         catch (Exception exception) when (exception is CryptographicException or FormatException)
         {
-            // Forged, damaged or expired.
+            // Forged, damaged, expired, or made for another server or API key.
             return null;
         }
     }
 
-    private static ITimeLimitedDataProtector Protector(IServiceProvider services) =>
-        services.GetRequiredService<IDataProtectionProvider>().CreateProtector(TokenPurpose).ToTimeLimitedDataProtector();
+    /// <summary>
+    /// The token protector for one connection: its purpose includes a hash of the server, its certificate options and
+    /// the API key, so a token from a search on one Prowlarr can't send that release's guid (which may hold a passkey)
+    /// to another after the settings change. Only the hash goes into the purpose, never the key.
+    /// </summary>
+    private static ITimeLimitedDataProtector Protector(IServiceProvider services, IntegrationServer server, string apiKey)
+    {
+        var connection = string.Join('\n', server.BaseUri.AbsoluteUri, server.DisableCertCheck, server.UseCustomCertificate, apiKey);
+        var binding = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(connection)));
+        return services.GetRequiredService<IDataProtectionProvider>().CreateProtector(TokenPurpose, binding).ToTimeLimitedDataProtector();
+    }
 }

@@ -176,7 +176,10 @@
                         </MudText>
 
                         <MudSwitch T="bool" @bind-Value="_settings.ImportRun" Color="Color.Primary" Label="An Organizr import ran" />
-                        <MudText Typo="Typo.body2" Class="mud-text-secondary">An import can add accounts and change groups and settings.</MudText>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">An import can add accounts and change groups and settings.</MudText>
+
+                        <MudSwitch T="bool" @bind-Value="_settings.BackupRestore" Color="Color.Primary" Label="A backup restore is staged or applied" />
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">A restore puts accounts, groups, passwords and settings back to the archive's at the next start.</MudText>
                     </MudCardContent>
                 </MudCard>
 

@@ -37,12 +37,16 @@ reach it, and delete exports you no longer need. HomePort can't recover a forgot
   `database version 2026-12-19 17:22`) when it isn't this install's. Download or delete each one.
 - **Schedule and keep**: back up every day or every week (counted from the last scheduled run, which is kept in the
   `backups.schedule` settings section, so deleting backups doesn't bring the next one forward; checked every 15
-  minutes), and keep only the newest *N* backups of any kind (0 keeps all). The retention runs after each new backup.
+  minutes), and keep only the newest *N* backups of any kind (0 keeps all). The retention runs after each new backup,
+  including one made through the compat route. Newest means by the time and number in the name (`-10` is newer than
+  `-9`, which is newer than the name without a number), not by file times, which can be coarse or reset when the data
+  folder is copied.
 - The copy HomePort takes before applying migrations at startup, and the one it takes before a restore, are listed
   here too and count towards the retention. Every backup gets its own name: one made in the same second as another
-  gets `-2`, `-3`, ... and never replaces it (a restore's safety copy and the copy before the restored database's
-  migrations, say).
-- The same copies are behind the Organizr-compatible routes (`/api/v2/backup`), see [deploy.md](deploy.md#10-backups).
+  gets `-2`, `-3`, ... after the highest number that second already has (never a gap a deleted one left) and never
+  replaces it (a restore's safety copy and the copy before the restored database's migrations, say).
+- The same copies are behind the Organizr-compatible routes (`/api/v2/backup`), see [deploy.md](deploy.md#10-backups);
+  a backup made there is audited and pruned like one from the page.
 
 A backup on the server is a plain SQLite file: its secrets are encrypted, but password hashes and user data are not.
 Treat downloads like the data folder.
@@ -53,8 +57,13 @@ Type a passphrase (at least 12 characters) twice, decide about the key ring and 
 copies the database (online backup, into an owner-only work folder that is deleted right after), packs it with the
 files and encrypts the lot. The download link works **once**, only for you, for 15 minutes; the encrypted file is
 deleted after the download or when the link expires. Nothing unencrypted is ever written into the archive: the only
-plaintext part is the header below. An export a restore here couldn't take (more files, more unpacked data or a
-bigger upload than the limits below) is refused with what to clean up, rather than offered for download.
+plaintext part is the header below. An export a restore here couldn't take (more files, more unpacked data with the
+manifest counted, a manifest over its 4 MB cap, an Entra certificate over 64 KB, or a bigger upload than the limits
+below) is refused with what to
+clean up, rather than offered for download. So is one holding an image named like a Windows device (`CON.png`, which
+an import can produce on Linux): a restore refuses those names, and leaving the file out would lose it, so rename or
+delete it first. If an image or certificate is removed while the export is being made, the database copy could still
+name it, so the export is refused too; just try again.
 
 ## Restore
 
@@ -68,13 +77,16 @@ Restoring takes three steps on the page and a restart:
    entries, images and certificates. A wrong passphrase and a damaged or altered file are told apart.
 2. **Rehearse.** HomePort restores the archive's database into a throwaway folder, applies this version's migrations
    there, runs SQLite's integrity and foreign key checks, checks that every table HomePort's model reads is there (an
-   archive without `Sessions`, say, would let nobody sign in), reads the main tables through its own model, checks that the
+   archive without `Sessions`, say, would let nobody sign in), reads the main tables and the sign-in tables it clears
+   through its own model (row by row, so a big table is never held in memory; a missing column such as
+   `Sessions.Method` fails it), checks that the
    settings sections are valid JSON and that every known section fits the class HomePort reads it as (the settings
    classes' `Section` constants; one that doesn't, like `gate` with `"proxyEnabled": "bad"`, or that has `null` where
    the class always has a value (a string, a list, a list entry or a nested object, like `"lanNetworks": [null]` or
    `mail` with `"host": null`), would stop HomePort or a feature after the restore, so the
    rehearsal names it and where, and staging checks it again), clears the sign-in tables and recovery codes the way
-   the restore will (triggers dropped first), and checks that every stored secret (and the Entra certificate) can be read, with this
+   the restore will (triggers dropped first), and checks that every stored secret (and the Entra certificate, which has
+   to be a PKCS#12 file with an RSA private key) can be read, with this
    install's key ring or the archive's own, the same way the restore will. Then it deletes the folder. Problems stop
    the restore; notes (the names of secrets that will need entering again, no enabled Admin account, how many
    accounts' recovery codes will be cleared) are shown.
@@ -108,24 +120,27 @@ At the next start, before anything opens the database:
   everything saved later. Instead HomePort opens the archive's keys in a separate, throwaway key ring (each key file
   checked strictly first: no DTD, size cap, only the standard AES descriptor with an unencrypted master key, its id
   matching its file name), reads every stored secret with this server's ring or, failing that, the archive's, writes
-  it back protected with this server's ring, does the same for the Entra certificate (the current one moves to
-  `restore-previous/`), and deletes the throwaway ring, on failure too. Values neither ring can read stay as they are
+  it back protected with this server's ring, does the same for the Entra certificate (only a PKCS#12 file with an RSA
+  private key replaces the current one, which moves to `restore-previous/`; one that isn't stays out, with a warning),
+  and deletes the throwaway ring, on failure too. Values neither ring can read stay as they are
   and are named (never shown) in the log, on the page and in the audit entry, to be entered again. Without a key
   ring in the archive, only secrets this server protected itself can be read. Everything else HomePort protects
   (cookies, pending sign-ins, short-lived links) isn't restored;
 - the security alerts checkpoint (`security-alerts.json`) moves aside with them: it belongs to the replaced database
   (its audit cursor can be past the restored log's end, which would skip new entries), so the watcher takes a fresh
-  baseline from the restored database;
+  baseline from the restored database. If it can't be moved, HomePort stops (see below) rather than carry on with the
+  old checkpoint;
 - then the migrations run as on every start, the watcher takes that baseline, and the restored audit log gets a
   `database.restore` entry (*Restored from a backup archive*) starting with the restore's id and naming who staged it,
-  the safety copy and any warnings, the first entry the watcher reads afterwards.
+  the safety copy and any warnings, the first entry the watcher reads afterwards. It raises a *Restore* security alert
+  (staging one does too), so the admins hear about a restore they didn't plan.
 
 Each of these steps is recorded in `restore.json` (written to a temporary file and moved over it) as soon as it's
 done, together with the warnings so far (names of secrets that couldn't be read, never values), and the marker only
 goes once the restore is in the audit log. A start after a crash carries on from the last recorded step (no second
 safety copy, which would be of the restored database; no second audit entry, found by the restore's id), and only a
 restore whose database swap never happened is reported as failed. If a step after the swap fails (moving the images
-into place, protecting the secrets again), HomePort **stops instead of starting**: the step isn't recorded and the
+into place, protecting the secrets again, moving the alerts checkpoint aside), HomePort **stops instead of starting**: the step isn't recorded and the
 staged files stay, so fixing the cause (the log says what failed) and starting again finishes the restore. Only a
 value that can't be read is a warning rather than a stop.
 
@@ -134,8 +149,10 @@ and the security alerts watcher log it and treat the gate as off instead of stop
 a `lanNetworks` list that is `null` or has a `null` in it.
 
 If the swap fails, the old database is put back, the marker is renamed `restore.failed.json` and HomePort starts as it
-was, with the reason in its log and on the page. If even putting it back fails, HomePort stops instead of starting
-with an empty database, and says where the old one is.
+was, with the reason in its log and on the page. If even putting it back fails, for the database or any of its
+`-wal`/`-journal` files (the WAL can hold the last commits), or an earlier failed start left one of them in
+`restore-previous/<time>/`, HomePort stops instead of starting with an empty or incomplete database, and says which
+files are still there. Starting again retries the restore.
 
 To undo a restore (the safety copy is a database, not an export, so the page can't stage it): stop HomePort, copy
 `backups/homeport-<time>.db` (the *before a restore* one) over `homeport.db` (removing any `homeport.db-wal` and
@@ -156,7 +173,7 @@ restored log) and `database.restore.failed`. Exports and restores always get the
 - An uploaded archive is at most 512 MB, unpacks to at most 2 GB and at most 20,000 files.
 - Only regular files at exactly these paths are accepted, each once (names compared without case):
   `database/homeport.db`, `images/tabs|avatars|signin/<name>`, `certs/<name>`, `keys/key-<guid>.xml`,
-  `keys/oidc-entra-client.pfx.protected` and, last, `manifest.json`. `<name>` is letters, digits, `.`, `_` and `-`,
+  `keys/oidc-entra-client.pfx.protected` (64 KB at most) and, last, `manifest.json`. `<name>` is letters, digits, `.`, `_` and `-`,
   not starting with a dot or ending with one, and no device names. Anything else (links, folders, `..`, absolute
   paths, backslashes, a file the manifest doesn't list or lists with another size) refuses the whole archive.
 - Nothing from an archive is used before the whole file was decrypted and authenticated.

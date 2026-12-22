@@ -214,6 +214,30 @@ public sealed class ProwlarrWidgetTests : IDisposable
         Assert.Contains("indexer 1", Assert.Single(await _app.Factory.AuditAsync("homepage.download")).Detail, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_token_only_sends_its_release_to_the_server_and_key_that_found_it(bool changeKey)
+    {
+        await SetUpAsync();
+        using var coAdmin = await _app.UserAsync(GroupLevels.CoAdmin);
+        var token = JsonElement.Parse((await SearchAsync(coAdmin)).Body).GetProperty("results")[0].GetProperty("send").GetString();
+
+        if (changeKey)
+        {
+            await _app.SetSecretAsync("homepage.prowlarr.apiKey", "synthotherprowlarrkey00000000000");
+        }
+        else
+        {
+            await _app.SaveAsync("homepage.prowlarr", new IndexerSettings { Url = "http://other-prowlarr.test:9696/", BlackholeDownload = true });
+        }
+
+        var (status, _) = await SendAsync(coAdmin, token);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, status);
+        Assert.Empty(Grabs);
+    }
+
     [Fact]
     public async Task A_release_prowlarr_no_longer_has_asks_for_a_new_search()
     {

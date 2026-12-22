@@ -416,8 +416,37 @@
       fail(pane, 'blocked');
       return;
     }
-    // A failure stays: a late page from an app the server called down may well be the browser's error page.
+    // A failure stays: a late page from an app the server called down may well be the browser's error page. A page
+    // from this site is real, and for another site's a fresh "up" from the server shows it after all.
     if (pane.dataset.state === 'failed') {
+      if (pane.dataset.reason === 'down' && !crossOrigin(frame)) {
+        pane.dataset.state = 'loaded';
+      } else if (pane.dataset.reason === 'down' && pane.dataset.tabId) {
+        // The server keeps answers for a while (5 seconds for a fresh question, 30 otherwise), so a "down" may be an
+        // old one: it asks again once each of those has run out, then leaves it to Try again. An app that only answers
+        // on a later question came back after this page arrived, which may have been the browser's error page, so it's
+        // loaded again rather than shown.
+        const stillDown = () => navigations.get(pane) === navigation && pane.dataset.state === 'failed' && pane.dataset.reason === 'down';
+        const recheck = (waits, first) => {
+          fresh.add(pane);
+          askServer(pane).then(state => {
+            if (!stillDown()) {
+              return;
+            }
+            if ((state === 'up' || state === 'unknown') && !first) {
+              // A pane with a known failure only got here through Try again, so it's loaded the same way.
+              navigate(pane, knownFailure(pane, frame) !== null);
+            } else if (state === 'up') {
+              pane.dataset.state = 'loaded';
+            } else if (state === 'unknown') {
+              showUnknown(pane, frame);
+            } else if (waits.length) {
+              setTimeout(() => stillDown() && recheck(waits.slice(1), false), waits[0]);
+            }
+          });
+        };
+        recheck([6000, 31000], true);
+      }
       return;
     }
     // A docked app needs no question to the server: its hello proves it loaded. It stays covered until it says which
@@ -770,6 +799,13 @@
         return;
       }
       event.preventDefault();
+      // A tab HomePort knows can't be shown inside it (a frame hint, or an http:// app in an https:// portal) opens in
+      // its own window, since that's what the click asked for. Only from a click: never on start-up, a deep link or a
+      // preload. Its pane keeps the card.
+      const frame = frameOf(pane);
+      if (frame && knownFailure(pane, frame)) {
+        window.open(frame.dataset.src, '_blank', 'noopener');
+      }
       if (pane !== current) {
         history.pushState(null, '', tabHash(pane));
       }

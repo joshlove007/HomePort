@@ -17,8 +17,6 @@ public sealed class RTorrentSettings : TorrentClientSettings
     /// <summary>What a <see cref="Limit"/> of 0 (or less) lists, as in Organizr.</summary>
     public const int UnsetLimit = 1000;
 
-    public const int MaxUrlLength = 2000;
-
     /// <summary>The sort orders offered: a field and <c>a</c> (ascending) or <c>d</c> (descending).</summary>
     public static readonly IReadOnlyList<(string Value, string Label)> SortOrders =
     [
@@ -61,6 +59,16 @@ public sealed class RTorrentSettings : TorrentClientSettings
     /// <summary>Whether the XML-RPC address is <see cref="UrlOverride"/> rather than the URL plus <c>RPC2</c>.</summary>
     public bool HasOverride() => !string.IsNullOrWhiteSpace(UrlOverride);
 
+    /// <summary>
+    /// The sort order as the form shows it and the card sorts by: one of <see cref="SortOrders"/> whatever its case or
+    /// spaces (an imported <c>DATED</c> is <c>dated</c>), else <see cref="DefaultSortOrder"/>.
+    /// </summary>
+    public static string SortKey(string? order)
+    {
+        var key = (order ?? string.Empty).Trim().ToLowerInvariant();
+        return SortOrders.Any(option => option.Value == key) ? key : DefaultSortOrder;
+    }
+
     /// <summary>The address the XML-RPC calls (and so the credentials) go to, or null when it isn't usable.</summary>
     public Uri? Endpoint() => EndpointFor(Url, UrlOverride);
 
@@ -83,26 +91,6 @@ public sealed class RTorrentSettings : TorrentClientSettings
         return baseUri.AbsolutePath.EndsWith("/RPC2/", StringComparison.OrdinalIgnoreCase)
             ? new Uri(baseUri.AbsoluteUri[..^1])
             : new Uri(baseUri, "RPC2");
-    }
-
-    /// <summary>A full http(s) endpoint: path, trailing slash and query kept; no fragment, no user info.</summary>
-    public static Uri? ParseEndpoint(string? text)
-    {
-        var trimmed = (text ?? string.Empty).Trim();
-        if (trimmed.Length is 0 or > MaxUrlLength || trimmed.Any(char.IsWhiteSpace))
-        {
-            return null;
-        }
-
-        if (!trimmed.Contains("://", StringComparison.Ordinal))
-        {
-            trimmed = "http://" + trimmed;
-        }
-
-        return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
-               !string.IsNullOrEmpty(uri.Host) && string.IsNullOrEmpty(uri.Fragment) && string.IsNullOrEmpty(uri.UserInfo)
-            ? uri
-            : null;
     }
 
     /// <summary>

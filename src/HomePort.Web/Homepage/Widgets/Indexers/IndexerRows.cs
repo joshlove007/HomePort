@@ -1,3 +1,4 @@
+using HomePort.Integrations;
 using HomePort.Integrations.Indexers;
 using HomePort.Web.Admin.Overview;
 
@@ -13,7 +14,8 @@ internal static class IndexerRows
     /// The card's results: title, indexer, category, size, seeders and peers, age, a details link (http(s) and without a
     /// credential, else none) and, for those who may send results on, the key to send it with.
     /// </summary>
-    public static List<object> Card(IServiceProvider services, IndexerApp app, IReadOnlyList<IndexerRelease> releases, bool canSend, DateTime now) =>
+    public static List<object> Card(
+        IServiceProvider services, IndexerApp app, IntegrationServer server, string apiKey, IReadOnlyList<IndexerRelease> releases, bool canSend, DateTime now) =>
         [.. Ranked(releases).Take(MaxCardResults).Select(release =>
         {
             var meta = new List<string>();
@@ -40,7 +42,7 @@ internal static class IndexerRows
                 meta = string.Join(" · ", meta),
                 usenet = release.Protocol == "usenet",
                 details = release.DetailsUrl,
-                send = canSend ? IndexerSource.SendKey(services, app, release) : null,
+                send = canSend ? IndexerSource.SendKey(services, app, server, apiKey, release) : null,
             };
         })];
 
@@ -71,7 +73,8 @@ internal static class IndexerRows
     /// replaced by <c>token</c> (for <c>POST /homepage/prowlarr/download/</c>, null unless the caller may send results on);
     /// <c>downloadUrl</c> and <c>magnetUrl</c> are left out.
     /// </summary>
-    public static List<object> ProwlarrCompat(IServiceProvider services, IReadOnlyList<IndexerRelease> releases, bool canSend) =>
+    public static List<object> ProwlarrCompat(
+        IServiceProvider services, IntegrationServer server, string apiKey, IReadOnlyList<IndexerRelease> releases, bool canSend) =>
         [.. releases.Select(release => (object)new
         {
             title = release.Title,
@@ -85,7 +88,7 @@ internal static class IndexerRows
             publishDate = release.Published,
             protocol = release.Protocol,
             infoUrl = release.DetailsUrl,
-            token = canSend ? IndexerSource.SendKey(services, IndexerApp.Prowlarr, release) : null,
+            token = canSend ? IndexerSource.SendKey(services, IndexerApp.Prowlarr, server, apiKey, release) : null,
         })];
 
     /// <summary>Most seeders first (usenet results have none), then newest.</summary>

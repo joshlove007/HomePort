@@ -32,13 +32,15 @@ internal sealed partial class Mailer(
     public static string Link(Uri linkBase, string relative) => new Uri(linkBase, relative).AbsoluteUri;
 
     /// <summary>Sends <paramref name="mail"/>. Throws <see cref="MailException"/> when it can't.</summary>
-    public async Task SendAsync(OutgoingMail mail, CancellationToken cancellationToken)
-    {
-        if (!MailAddresses.IsUsable(mail.To))
-        {
-            throw new MailException(MailFailure.RecipientRefused);
-        }
+    public async Task SendAsync(OutgoingMail mail, CancellationToken cancellationToken) =>
+        await SendAsync(await ReadServerAsync(cancellationToken), mail, cancellationToken);
 
+    /// <summary>
+    /// The saved settings and the password they sign in with. Throws only when they can't be read (the database);
+    /// what's missing is <see cref="MailServer.Problem"/>.
+    /// </summary>
+    public async Task<MailServer> ReadServerAsync(CancellationToken cancellationToken)
+    {
         // The settings and the stored password from one snapshot, so a save in between can't pair the old server with
         // the new password. The snapshot ends before connecting; a file reference (from the same snapshot) is read after.
         var (saved, stored) = await SettingsSnapshot.ReadAsync(db, async () =>
@@ -49,24 +51,27 @@ internal sealed partial class Mailer(
                 : null;
             return (current, secret);
         }, cancellationToken);
-        if (!saved.IsConfigured)
+        var password = saved.IsConfigured && saved.Username.Length > 0 && saved.PasswordFile.Trim() is { Length: > 0 } file
+            ? await secrets.ResolveAsync(MailSettings.PasswordSecret, file, cancellationToken)
+            : stored;
+        return new MailServer(saved, password);
+    }
+
+    /// <summary>Sends <paramref name="mail"/> with <paramref name="server"/>. Throws <see cref="MailException"/> when it can't.</summary>
+    public async Task SendAsync(MailServer server, OutgoingMail mail, CancellationToken cancellationToken)
+    {
+        if (!MailAddresses.IsUsable(mail.To))
         {
-            throw new MailException(MailFailure.NotConfigured);
+            throw new MailException(MailFailure.RecipientRefused);
         }
 
-        string? password = null;
-        if (saved.Username.Length > 0)
+        if (server.Problem is { } problem)
         {
-            password = saved.PasswordFile.Trim() is { Length: > 0 } file
-                ? await secrets.ResolveAsync(MailSettings.PasswordSecret, file, cancellationToken)
-                : stored;
-            if (string.IsNullOrEmpty(password))
-            {
-                throw new MailException(MailFailure.NoPassword);
-            }
+            throw new MailException(problem);
         }
 
-        var target = new SmtpTarget(saved.Host.Trim(), saved.Port, saved.Security, saved.Username, password, saved.FromAddress, saved.FromName,
+        var saved = server.Settings;
+        var target = new SmtpTarget(saved.Host.Trim(), saved.Port, saved.Security, saved.Username, server.Password, saved.FromAddress, saved.FromName,
             saved.UseCustomCertificate ? CheckAgainstCustomCa : null);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(Timeout);
