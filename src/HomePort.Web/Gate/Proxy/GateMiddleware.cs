@@ -19,7 +19,6 @@ internal static partial class GateMiddleware
     private const string RouteItem = "homeport:gate-route";
     private const string IdentityItem = "homeport:gate-identity";
     private const string PrivateItem = "homeport:gate-private";
-    private const string SessionItem = "homeport:gate-session";
     private const string UserItem = "homeport:gate-user";
 
     // What HomePort's own middleware put on every response; the app's response brings its own.
@@ -109,6 +108,12 @@ internal static partial class GateMiddleware
             return;
         }
 
+        if (route.PathPrefix is null && context.Request.Path.Equals(Sso.Jellyfin.JellyfinHandshake.CallbackPath, StringComparison.OrdinalIgnoreCase))
+        {
+            await Sso.Jellyfin.JellyfinHandshake.RedeemAsync(context, route);
+            return;
+        }
+
         if (BarScript.IsRequest(appPath))
         {
             await BarScript.ServeAsync(context, route, lanOnly);
@@ -134,9 +139,6 @@ internal static partial class GateMiddleware
 
     /// <summary>The response is gated content, so browsers must check access again before reusing it.</summary>
     public static bool IsPrivate(HttpContext http) => http.Items.ContainsKey(PrivateItem);
-
-    /// <summary>The HomePort session of the caller the gate let through (allowed or not, when the mode let them pass), or null for a guest. Server-side only.</summary>
-    public static string? SessionId(HttpContext http) => http.Items.TryGetValue(SessionItem, out var value) ? value as string : null;
 
     /// <summary>The user name of the signed-in caller the gate saw (allowed or not), or null for a guest; for the access log only.</summary>
     public static string? UserName(HttpContext http) => http.Items.TryGetValue(UserItem, out var value) ? value as string : null;
@@ -167,6 +169,7 @@ internal static partial class GateMiddleware
         var trusted = services.GetRequiredService<HomePortOptions>().GetTrustedProxyNetworks();
         var access = GatePathRules.Access(route, route.AppPath(http.Request.Path));
         var lan = (access.LanOnly || access.Need == GateNeed.SignInUnlessLan) && GateRules.IsLan(route, http, trusted);
+        await Sso.Jellyfin.JellyfinHandoff.CheckAsync(http, route);
 
         // LAN-only comes first: someone off the LAN learns nothing, not even that the app is in maintenance.
         if (access.Refuses(lan))
@@ -208,11 +211,6 @@ internal static partial class GateMiddleware
             http.Items[IdentityItem] = caller;
         }
 
-        if (caller.SessionId is { } sessionId)
-        {
-            http.Items[SessionItem] = sessionId;
-        }
-
         // Only an anonymous request for a path open to everyone may keep the app's public caching: anything gated (LAN
         // guests included), anything carrying identity headers and anything a signed-in browser asked for is private, so
         // no shared cache serves it to others.
@@ -227,6 +225,14 @@ internal static partial class GateMiddleware
         if (route.MaxRequestBodyBytes is { } limit && http.Request.ContentLength > limit)
         {
             GatePages.Status(http, StatusCodes.Status413PayloadTooLarge);
+            return;
+        }
+
+        // A browser opening Jellyfin's web page without its credentials: hand over the HomePort sign-in's, if there is one.
+        if (Sso.Jellyfin.JellyfinHandshake.ShouldStart(http, route))
+        {
+            Sso.Jellyfin.JellyfinHandshake.Start(http, route);
+            Sso.Jellyfin.JellyfinHandoff.Apply(http, route);
             return;
         }
 
@@ -307,12 +313,12 @@ internal static partial class GateMiddleware
         }
     }
 
-    // A refused caller has no valid Jellyfin hand-off here, so a readable Jellyfin cookie an ended session left is
-    // deleted too. Registered for when the headers go out: the gate's answers clear the response first.
+    // A refused caller gets no app answer, so the stale Jellyfin cookies CheckAsync found go with the gate's answer.
+    // Registered for when the headers go out: the gate's answers clear the response first.
     private static void ClearJellyfinHandoffOnStart(HttpContext http, GateRoute route) =>
         http.Response.OnStarting(() =>
         {
-            Sso.Jellyfin.JellyfinHandoff.Apply(http, route, sessionId: null);
+            Sso.Jellyfin.JellyfinHandoff.Apply(http, route);
             return Task.CompletedTask;
         });
 

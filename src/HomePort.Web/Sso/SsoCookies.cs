@@ -11,7 +11,7 @@ namespace HomePort.Web.Sso;
 /// <c>HomePort__CookieDomain</c>, on that domain and the portal host (<see cref="CompatCookies"/>). They expire with the
 /// HomePort session the sign-in just started (one day unless "remember me"), not after <c>rememberMeDays</c> as in
 /// Organizr. <c>jellyfin_credentials</c> stays script-readable (the plugin reads it), and when Jellyfin is behind the
-/// built-in gate only Jellyfin's host gets it (<see cref="Jellyfin.JellyfinHandoff"/>); <c>connect.sid</c> is HttpOnly
+/// built-in gate its host can also get it host-only (<see cref="Jellyfin.JellyfinHandshake"/>); <c>connect.sid</c> is HttpOnly
 /// (docs/spec/auth-and-sso.md §9 item 12).
 /// </summary>
 internal static class SsoCookies

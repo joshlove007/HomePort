@@ -13,8 +13,8 @@ namespace HomePort.Web.Sso.Jellyfin;
 /// Signs people in to Jellyfin when they sign in to HomePort and hands the session to Jellyfin's web client through the
 /// <c>jellyfin_credentials</c> cookie, which Josh's HomePort SSO plugin (formerly Organizr SSO) reads on Jellyfin's
 /// own subdomain
-/// (docs/spec/compatibility.md §B). When Jellyfin is behind the built-in gate only its own host gets that cookie
-/// (<see cref="JellyfinHandoff"/>); otherwise it is written on the parent domain. Password sign-ins use the person's password; single sign-on uses Quick Connect,
+/// (docs/spec/compatibility.md §B). It is written on the parent domain, as Organizr does; when Jellyfin is behind the
+/// built-in gate its host can also get it host-only through <see cref="JellyfinHandshake"/>. Password sign-ins use the person's password; single sign-on uses Quick Connect,
 /// approved with the API key (<see cref="JellyfinAccounts"/>). Each sign-in produces a new Jellyfin access token,
 /// which is how the plugin notices a new session.
 /// </summary>
@@ -82,22 +82,12 @@ internal static class JellyfinSso
         }
 
         var credentials = CredentialsJson(settings.BrowserUrl!, result);
-        // Checked against the gate as it is now, after the awaits above: settings may have changed meanwhile.
-        switch (JellyfinHandoff.Target(http, settings))
-        {
-            case (HandoffTarget.Handoff, { } host):
-                // Jellyfin is behind the built-in gate: only its own host gets the readable cookie (JellyfinHandoff).
-                await JellyfinHandoff.SetAsync(http, host, credentials, cancellationToken);
-                return how + ", handed to " + host + " through the gate";
-            case (HandoffTarget.Skip, var gated):
-                // Never fall back to the shared readable cookie for a gated host.
-                return $"skipped: {gated} is behind the gate, but the gate's Jellyfin settings changed during the sign-in";
-        }
-
-        // Script-readable: the plugin reads it with document.cookie on Jellyfin's subdomain. So can every sibling app's
-        // scripts, which is why an admin may cut its lifetime short (CookieMinutes).
+        // Script-readable: the plugin reads it with document.cookie on Jellyfin's subdomain when Jellyfin is reached
+        // directly. So can every sibling app's scripts, which is why an admin may cut its lifetime short (CookieMinutes).
         await SsoCookies.SetAsync(http, CredentialsCookie, credentials, scriptReadable: true,
             settings.CookieMinutes > 0 ? TimeSpan.FromMinutes(Math.Min(settings.CookieMinutes, JellyfinSsoSettings.MaxCookieMinutes)) : null, cancellationToken);
+        // And for Jellyfin behind the built-in gate, now or later: kept encrypted on HomePort's host for the hand-off.
+        await JellyfinHandoff.SetAsync(http, credentials, cancellationToken);
         return how;
     }
 
