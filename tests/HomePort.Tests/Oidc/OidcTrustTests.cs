@@ -448,15 +448,20 @@ public sealed class OidcTrustTests : IDisposable
 
         // Judged for another group than it would get now: nothing is made.
         await Assert.ThrowsAsync<OidcSignInException>(() => _test.WithDbAsync(db =>
-            OidcAccounts.CreateAsync(db, settings, "keycloak", "Keycloak", identity, null, new User { Username = planned.Username, GroupId = GroupLevels.Admin }, now, Ct)));
+            OidcAccounts.CreateAsync(db, settings, "keycloak", "Keycloak", identity, null, new User { Username = planned.Username, GroupId = GroupLevels.Admin }, now, () => false, Ct)));
         Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(u => u.Username == "newbie", Ct)));
 
-        var made = await _test.WithDbAsync(db => OidcAccounts.CreateAsync(db, settings, "keycloak", "Keycloak", identity, null, planned, now, Ct));
+        // The provider logged this sign-in out meanwhile: nothing is made either.
+        await Assert.ThrowsAsync<OidcSignInException>(() => _test.WithDbAsync(db =>
+            OidcAccounts.CreateAsync(db, settings, "keycloak", "Keycloak", identity, null, planned, now, () => true, Ct)));
+        Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(u => u.Username == "newbie", Ct)));
+
+        var made = await _test.WithDbAsync(db => OidcAccounts.CreateAsync(db, settings, "keycloak", "Keycloak", identity, null, planned, now, () => false, Ct));
         Assert.Equal((planned.Username, planned.GroupId), (made.Username, made.GroupId));
 
         // A second sign-in of the same person judged at the same time as a new account: it never lands on the one just made.
         var error = await Assert.ThrowsAsync<OidcSignInException>(() => _test.WithDbAsync(db =>
-            OidcAccounts.CreateAsync(db, settings, "keycloak", "Keycloak", identity, null, planned, now, Ct)));
+            OidcAccounts.CreateAsync(db, settings, "keycloak", "Keycloak", identity, null, planned, now, () => false, Ct)));
         Assert.Contains("Please try again", error.Message, StringComparison.Ordinal);
         Assert.Equal(1, await _test.WithDbAsync(db => db.Users.CountAsync(u => u.Username == "newbie", Ct)));
         Assert.Equal(1, await _test.WithDbAsync(db => db.AuditLog.CountAsync(a => a.Action == "user.create" && a.UserId == made.Id, Ct)));

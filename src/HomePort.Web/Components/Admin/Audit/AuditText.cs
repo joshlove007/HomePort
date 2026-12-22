@@ -286,6 +286,14 @@ internal static partial class AuditText
         var visibility = VisibilityAreas.Any(area => action.StartsWith(area, StringComparison.Ordinal));
         var gateApp = action.StartsWith("gate.app.", StringComparison.Ordinal);
 
+        // A gated app made for a tab names the tab after the app (AppAddresses: "Gated app 3 'tv.example.com' (for tab
+        // "TV")", maybe then ": trusted …"). The tab's name is a name too and stays exactly as written; the rest either
+        // side of it reads as usual.
+        if (gateApp && TabNote(detail) is { } tab)
+        {
+            return Detail(action, detail[..tab.Start], groupNames, widgetTitles) + detail[tab.Start..tab.End] + Detail(action, detail[tab.End..], groupNames, widgetTitles);
+        }
+
         // Quoted parts are names ('True story', 'Bob's group 4'), which come from people, directories and identity
         // providers: they stay exactly as written.
         var parts = Quoted().Split(IdBeforeName().Replace(detail, "$1 $2"));
@@ -386,16 +394,23 @@ internal static partial class AuditText
     // a new account's "; in group 4" (AdminAudit.InGroup) at the very end, or an invite redemption's whole metadata
     // (InviteRules: " created with invite 3 (1 of 5 used); in group 4; ip=…"), also at the very end, so the same words
     // inside a name never end it. An address never holds an apostrophe, so "ip=…" can't swallow the one closing a name.
-    // A gated app made for a tab names it next ("Gated app 3 'tv.example.com' (for tab \"TV\")"); its host never holds
-    // an apostrophe or a space, so only such a name, and only a gated app's, may end there.
-    [GeneratedRegex(@"\b([A-Z][a-z]+(?: [a-z]+)?) [0-9]+ ((?<=^Gated app [0-9]+ )'[^'\s]*'(?= \(for tab "")|'.*?'(?=:|; in group [0-9]+$| created with invite [0-9]+ \([0-9]+ of [0-9]+ used\)(?:; in group [0-9]+)?; ip=[^\s']*$|$))")]
+    [GeneratedRegex(@"\b([A-Z][a-z]+(?: [a-z]+)?) [0-9]+ ('.*?'(?=:|; in group [0-9]+$| created with invite [0-9]+ \([0-9]+ of [0-9]+ used\)(?:; in group [0-9]+)?; ip=[^\s']*$|$))")]
     private static partial Regex IdBeforeName();
 
-    // Split keeps the captured names, so they're the odd parts; it runs after IdBeforeName took the ids out. A tab's name
-    // after a gated app (AppAddresses) is one too: it runs to the last quote and parenthesis, which the text after it
-    // ("): trusted with …") never holds.
-    [GeneratedRegex(@"((?<=^Gated app )'[^'\s]*'(?= \(for tab "")|(?<=^Gated app '[^'\s]*'[^""]*) \(for tab "".*""\)(?=:|$)|'.*?'(?=:|; in group [0-9]+$| created with invite [0-9]+ \([0-9]+ of [0-9]+ used\)(?:; in group [0-9]+)?; ip=[^\s']*$|$))")]
+    // Split keeps the captured names, so they're the odd parts.
+    [GeneratedRegex(@"('.*?'(?=:|; in group [0-9]+$| created with invite [0-9]+ \([0-9]+ of [0-9]+ used\)(?:; in group [0-9]+)?; ip=[^\s']*$|$))")]
     private static partial Regex Quoted();
+
+    /// <summary>
+    /// Where the tab's name after a gated app made for it is (" (for tab "TV")"), or null. It runs to the last quote and
+    /// parenthesis, which HomePort's own text after it (": trusted with …") never holds.
+    /// </summary>
+    private static (int Start, int End)? TabNote(string detail)
+    {
+        var start = detail.IndexOf(" (for tab \"", StringComparison.Ordinal);
+        var end = start < 0 ? -1 : detail.LastIndexOf("\")", StringComparison.Ordinal);
+        return end > start ? (start, end + 2) : null;
+    }
 
     [GeneratedRegex(@"\benabled (True|False)\b")]
     private static partial Regex EnabledFlag();

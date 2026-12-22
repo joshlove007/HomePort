@@ -279,7 +279,8 @@ internal static partial class OidcFlow
 
         if (user is null)
         {
-            user = await OidcAccounts.CreateAsync(db, settings, providerId, name, accountIdentity, redeemed.MappedGroup, newAccount!, now, cancellationToken);
+            user = await OidcAccounts.CreateAsync(
+                db, settings, providerId, name, accountIdentity, redeemed.MappedGroup, newAccount!, now, LoggedOut(services, info, account), cancellationToken);
             stamp = user.SecurityStamp;
             RememberClaims(user);
         }
@@ -290,6 +291,16 @@ internal static partial class OidcFlow
         }
 
         return Results.Redirect(pending.ReturnUrl ?? BaseUrl(http));
+    }
+
+    /// <summary>
+    /// Whether the provider logged this sign-in out since it began (<see cref="OidcRecentLogouts"/>: its sid, or the person
+    /// named after it started); a sign-in checks it before it saves anything and again once its session exists.
+    /// </summary>
+    private static Func<bool> LoggedOut(IServiceProvider services, OidcSessionInfo info, OidcAccountUpdate account)
+    {
+        var logouts = services.GetRequiredService<OidcRecentLogouts>();
+        return () => logouts.Has(info.ProviderId, info.Sid) || logouts.SubjectEndedSince(info.ProviderId, account.Subject, account.Started);
     }
 
     internal const string EndedWhileFinishing = "Your sign-in was ended while it was being finished (signed out at the provider, or your account changed). Please sign in again.";
@@ -314,11 +325,10 @@ internal static partial class OidcFlow
         var config = await OidcConfig.LoadAsync(store, cancellationToken);
         var provider = config.GetProvider(info.ProviderId);
         var name = OidcPresets.Find(info.ProviderId)?.NameFor(provider) ?? info.ProviderId;
-        var logouts = services.GetRequiredService<OidcRecentLogouts>();
-        bool LoggedOut() => logouts.Has(info.ProviderId, info.Sid) || logouts.SubjectEndedSince(info.ProviderId, account.Subject, account.Started);
+        var loggedOut = LoggedOut(services, info, account);
         var group = await OidcAccounts.RefreshAsync(
             db, config.Global, info.ProviderId, name, account.Issuer, account.Subject, account.MappedGroup, account.UpdateGroups, user.Id, now,
-            services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp, loggedOut: LoggedOut);
+            services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp, loggedOut: loggedOut);
         // The last-Admin rule may have decided differently by the time the mapping was saved.
         if (info.SecondFactor is null && OidcAssurance.Requires(provider.TwoFactor, group))
         {
@@ -333,7 +343,7 @@ internal static partial class OidcFlow
             describe: session => info.ApplyTo(session, now));
         // Read again now the session exists: a logout or "sign out everywhere" that ran meanwhile can't have missed it.
         var stampNow = await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken);
-        if (stampNow != expectedStamp || LoggedOut())
+        if (stampNow != expectedStamp || loggedOut())
         {
             await db.Sessions.Where(s => s.Id == session.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
             await http.SignOutAsync(AuthSetup.Scheme);

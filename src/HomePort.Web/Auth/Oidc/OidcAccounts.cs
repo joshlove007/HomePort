@@ -83,12 +83,20 @@ internal static partial class OidcAccounts
     /// Makes the account <see cref="NewAccountAsync"/> described as <paramref name="planned"/>, once the sign-in passed its
     /// second step. Everything is checked again inside the write lock: when the identity got linked or a matching account
     /// appeared meanwhile, or the account would now differ (another name, address or group), nothing is made and the
-    /// sign-in is refused, to be tried again. So what the two-factor rules were judged on is what gets made.
+    /// sign-in is refused, to be tried again. So what the two-factor rules were judged on is what gets made. Nor is anything
+    /// made once the provider logged this sign-in out (<paramref name="loggedOut"/>).
     /// </summary>
     public static Task<User> CreateAsync(
-        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, User planned, DateTime now, CancellationToken cancellationToken) =>
+        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, User planned, DateTime now,
+        Func<bool> loggedOut, CancellationToken cancellationToken) =>
         InWriteLockAsync(db, async () =>
         {
+            // Inside the write lock, as for an existing account (RefreshAsync): a logout that ran first leaves no account.
+            if (loggedOut())
+            {
+                throw new OidcSignInException(OidcFlow.EndedWhileFinishing);
+            }
+
             var tryAgain = new OidcSignInException($"{OidcErrors.CannotLink}. Please try again.");
             if (await db.ExternalLogins.AnyAsync(l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken) ||
                 await FindLinkCandidateAsync(db, settings, identity, cancellationToken) is not null)

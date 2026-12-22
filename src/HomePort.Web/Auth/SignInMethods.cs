@@ -73,13 +73,19 @@ internal static class SignInMethods
 
     /// <summary>
     /// Whether a single sign-on would get past the provider's two-factor rule (<see cref="OidcAssurance.Decide"/>) for
-    /// <paramref name="user"/> in their group now: nothing asked of them; their HomePort code, which sign-in asks for when it
-    /// has one; or, when the provider's own second step is trusted, a sign-in with this provider where it proved one
-    /// before. Without any of those the sign-in would be refused, so the link isn't a way in.
+    /// <paramref name="user"/> in their group now. A provider whose own second step isn't trusted asks for the HomePort
+    /// code of anyone who has one, so that code must work. Otherwise: nothing asked of them; their HomePort code, which
+    /// sign-in falls back to; or, when the provider's own second step is trusted, a sign-in with this provider where it
+    /// proved one before. Without any of those the sign-in would be refused, so the link isn't a way in.
     /// </summary>
     private static async Task<bool> SsoTwoFactorMetAsync(
         HomePortDb db, SecretStore secrets, string providerId, OidcProviderSettings provider, User user, CancellationToken cancellationToken)
     {
+        if (!provider.TrustProviderTwoFactor && await secrets.ExistsAsync(PasswordSignIn.TotpSecretName(user.Id), cancellationToken))
+        {
+            return await CodeUsableAsync(secrets, user, cancellationToken);
+        }
+
         if (!OidcAssurance.Requires(provider.TwoFactor, user.GroupId) || await CodeUsableAsync(secrets, user, cancellationToken))
         {
             return true;

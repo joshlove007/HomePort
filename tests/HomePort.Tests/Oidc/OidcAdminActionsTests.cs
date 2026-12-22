@@ -289,19 +289,23 @@ public sealed class OidcAdminActionsTests : IDisposable
     [InlineData("untrusted provider", false)]
     [InlineData("untrusted provider, proved a step before", false)]
     [InlineData("untrusted provider, homeport code", true)]
+    [InlineData("untrusted provider, no rule", true)]
+    [InlineData("untrusted provider, no rule, broken homeport code", false)]
     public async Task A_single_sign_on_link_counts_only_while_its_two_factor_rule_can_be_met(string state, bool counts)
     {
         await _test.ConfigureAsync("keycloak");
         await _test.ConfigureAsync("authentik", provider: p =>
         {
-            p.TwoFactor = state == "no rule" ? OidcProviderSettings.TwoFactorNone : OidcProviderSettings.TwoFactorEveryone;
+            p.TwoFactor = state.Contains("no rule", StringComparison.Ordinal) ? OidcProviderSettings.TwoFactorNone : OidcProviderSettings.TwoFactorEveryone;
             p.TrustProviderTwoFactor = !state.StartsWith("untrusted", StringComparison.Ordinal);
         });
         var alice = await _test.AddUserAsync("alice", GroupLevels.User);
         if (state.EndsWith("homeport code", StringComparison.Ordinal))
         {
+            // A broken one (malformed, no recovery codes left) is asked for by an untrusted provider but can't be given.
             await using var scope = _test.App.Services.CreateAsyncScope();
-            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(alice.Id), "JBSWY3DPEHPK3PXP", Ct);
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(alice.Id),
+                state.Contains("broken", StringComparison.Ordinal) ? "not base32: 0189!" : "JBSWY3DPEHPK3PXP", Ct);
         }
 
         var keycloak = await _test.WithDbAsync(async db =>
