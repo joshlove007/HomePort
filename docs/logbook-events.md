@@ -166,7 +166,8 @@ HomePort parses the bytes whose signature it verified, never another copy. It re
 - `data` nests more than 8 levels deep (`data` itself is level 1, and each object or array inside it adds a level);
 - `critical` is present and `severity` isn't `"alert"` (for any type, known or not);
 - the type is one HomePort knows, and `data` isn't exactly the members that type lists, each in its exact form, or the
-  event's `severity`, `subject` or `critical` (present with the type's value, or absent) isn't what the type allows,
+  event's `severity`, `subject`, `critical` (present with the type's value, or absent) or `delivered` (a
+  channel-change type never allows it) isn't what the type allows,
   or a rule the type states across its members fails.
 
 "Exact form" here means syntax only: the forms in the tables of this page and of each type. Rules that compare a value
@@ -777,7 +778,8 @@ This is the OwnWaters rule for every sender:
    deduplication or the ordinary hourly limit. The lists are the minimum every sender covers; each sender's own doc
    may add to them:
    - **A. The integration's own trust:** Dock pairing changes, Logbook source pairing or key rotation changes, framing
-     or embedding changes, and changes to HomePort's own sign-in client at the app.
+     or embedding changes, changes to HomePort's own sign-in client at the app, and adding, changing or
+     removing any of the app's own delivery channels (below).
    - **B. Tier-0 changes:** protected groups, the app's own admin group, and break-glass or local admin use.
 
    For example, when someone changes the app's own admin group (B): a sender that emailed its admins sends the alert
@@ -792,10 +794,21 @@ This is the OwnWaters rule for every sender:
    event without `delivered`, so HomePort emails it: a second email is better than none. Since the body hasn't been
    sent before, this isn't a change to a queued body in the sense of 7.3.
 
+   **Delivery channel changes.** Adding, changing or removing any of the sender's own delivery channels (its email,
+   webhook or push targets) is itself an A event: it is sent with `"critical": "integration"` and `"severity": "alert"`, and
+   **always without `delivered`**, so HomePort always emails it. Each sender names it in its own namespace (Rigging's
+   is `io.rigging.channel.changed.v1`) and marks it in its catalogue as a channel-change type; this contract sets the
+   rule, not the type. For a channel-change type HomePort knows, an event that carries `delivered` is refused with
+   `invalid-envelope` ([2.4](#24-strict-parsing)). For one it doesn't know, the rule is the sender's to keep, and its
+   own tests show it ([11.3](#113-what-each-sender-tests-itself)).
+
 **The `delivered` attribute.** `"delivered": "source"` says the source has already notified its own people about this
 event: one of the exceptions, or a fallback event that reaches the Logbook late. A sender sets it only when it really
-delivered a notification itself, by email, webhook or push (its own delivery **counts**); an in-app banner alone
-doesn't count, whatever kind of event it is. For such an event
+delivered a notification itself, by email, webhook or push, and none of its delivery channels has been added,
+changed or removed in the last 24 hours (its own delivery **counts**). An in-app banner alone doesn't count, whatever
+kind of event it is. For 24 hours after any channel is added, changed or removed, no delivery by the sender counts,
+through any channel, old or new: the sender sends A/B events (and fallback copies) without `delivered`, so HomePort
+emails them. For such an event
 HomePort:
 
 - stores and shows it as usual, in the Logbook and, for an alert, among its security alerts, marked "Also delivered by
@@ -829,6 +842,10 @@ each side; that is the accepted cost.
 - **`critical`** can't be buried: a sender's admin can't raise ordinary alerts until the limit or the deduplication
   holds back the next email, or switch the kind's alerts off, and then make a tier-0 change quietly. A compromised
   sender that marks everything `critical` gets at most 30 emails an hour, plus a summary, per source.
+- **A redirected channel:** a sender's admin points the sender's email (or webhook or push) at themselves, then makes a
+  tier-0 change, hoping the sender marks it `delivered` so that HomePort only shows it. The change of channel is
+  itself an A event that HomePort always emails, and for 24 hours afterwards no delivery by the sender counts, so the
+  tier-0 change is emailed by HomePort too. Removing a channel works the same way.
 - **Another source's credentials** can't speak for this source: keys are looked up through the token's registration,
   and the body's `source` must match it. **Another kind's token** can't speak for this kind: the kind comes from the
   token's owner, and both `source` and `type` are bound to it.
@@ -975,7 +992,8 @@ All binary values are standard base64 unless a member name says otherwise.
   `-0`, `01` and `2147483648`; invalid UTF-8; a lone surrogate, written directly and as `\ud800`; a byte order mark; a
   shared type with the wrong severity; `delivered` set to `"homeport"`, to `"Source"`, to `""` and to `true`; `critical` set to `"tier-0"`, to `"Tier0"`, to
   `""` and to `true`, and a valid `critical` on a `warning` and on an `info` of an unknown type (`400 invalid-envelope`); a known A/B type sent without
-  `critical`, and a known type that isn't A/B sent as an alert with `critical`.
+  `critical`, and a known type that isn't A/B sent as an alert with `critical`; a known channel-change type sent with
+  `"delivered": "source"` (`400 invalid-envelope`), and the same without it (accepted, `notified` true).
 - **Request:** a body of 16,385 bytes (`413 request.too-large`, before any token check); another content type, another
   parameter, a trailing `;`, and a `Content-Encoding` (`415 request.media-type`); no token, and a refused token (`401`,
   any code); a token with another scope (`403 auth.scope`); a token over the per-token limit (`429`, before the scope
@@ -994,15 +1012,26 @@ All binary values are standard base64 unless a member name says otherwise.
 - **Links:** `/` alone; 256 and 257 characters; `//host`; `/a//b`; `/a\b`; `/a:b`; a space; a control character; a
   non-ASCII character; `javascript:alert(1)`.
 
+### 11.3 What each sender tests itself
+
+Some rules only a sender can keep, because HomePort can't see them on the wire. Each sender's own tests show at least
+that:
+
+- adding, changing or removing any of its delivery channels sends its channel-change event as `"critical": "integration"`, severity
+  `alert`, and never with `delivered`, whether or not its own delivery of that event succeeded;
+- for 24 hours after such a change, A/B events and fallback copies go without `delivered`, even when its own delivery
+  succeeded through a channel that didn't change, and after 24 hours they carry it again when it does;
+- a banner alone, a failed or late delivery, or a restart during the hold-back never leads to `delivered`.
+
 ## 12. Versions
 
 This is contract 1.0. The tags (`logbook/event/v1`, `logbook/key-rotation/v1`, `logbook/pairing/v1`) and the file name
 `events-v1.json` carry the wire version, 1. Within 1.x, HomePort may add shared types, codes and limits. A sender
 treats a code it doesn't know as the table of [section 4](#4-answers-and-what-a-sender-does) says ("anything else",
 or by its status). A new attribute, or a change to signing or parsing, is a new wire version. An existing type
-version never gains a member: a new shape is a new `v<n>` ([2.2](#22-attributes)). A type's `severity`, `subject` and
-`critical` rules are part of its version too: changing any of them, including adding an existing type to a sender's
-A/B lists, means a new `v<n>`.
+version never gains a member: a new shape is a new `v<n>` ([2.2](#22-attributes)). A type's `severity`, `subject`,
+`critical` and `delivered` rules are part of its version too: changing any of them, including adding an existing type
+to a sender's A/B lists or marking or unmarking it as a channel-change type, means a new `v<n>`.
 
 ## 13. Open questions
 
@@ -1077,3 +1106,5 @@ binding, the dedupe key, unknown types, heartbeat ids, token expiry); this list 
 17. New optional attribute `critical` (`"integration"` or `"tier0"`), which senders must set on their A/B exceptions.
     Without `delivered`, HomePort always sends those, past the alerts switch, the deduplication and the ordinary limit,
     up to 30 an hour per source with an hourly summary beyond. Turning a kind's alerts switch off is a security event.
+18. For 24 hours after any delivery channel is added, changed or removed, no delivery by the sender counts towards
+    `delivered`, and the change itself is an A event always sent without `delivered` (Rigging's `io.rigging.channel.changed.v1`).
