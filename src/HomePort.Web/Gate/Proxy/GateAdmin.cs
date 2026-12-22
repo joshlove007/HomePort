@@ -77,6 +77,15 @@ public sealed class GateAppForm
         }
     }
 
+    /// <summary>Seconds the app may stay idle before the gate gives up (<see cref="GatedApp.ActivityTimeoutSeconds"/>).</summary>
+    public int ActivityTimeoutSeconds { get; set; } = GateRules.DefaultActivityTimeoutSeconds;
+
+    /// <summary>Seconds connecting may take; null for the gate's default.</summary>
+    public int? ConnectTimeoutSeconds { get; set; }
+
+    /// <summary>The upload limit in MB; null for none.</summary>
+    public int? MaxRequestBodyMegabytes { get; set; }
+
     public bool Enabled { get; set; } = true;
 
     /// <summary>The tab the app was made for (shown, never changed here).</summary>
@@ -106,7 +115,8 @@ internal static class GateAdmin
 {
     public const int MaxFrameAncestors = 20;
 
-    public static async Task<AdminError?> SaveSettingsAsync(HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, bool proxyEnabled, string? lanText)
+    public static async Task<AdminError?> SaveSettingsAsync(
+        HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, bool proxyEnabled, string? lanText, AdminCall? call = null)
     {
         if (caller.GroupId != GroupLevels.Admin)
         {
@@ -128,7 +138,15 @@ internal static class GateAdmin
         var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
         gate.ProxyEnabled = proxyEnabled;
         gate.LanNetworks = lan;
-        AdminAudit.Add(db, caller, time, "gate.proxy", $"Built-in gate {(proxyEnabled ? "on" : "off")}, {lan.Count} LAN network(s)");
+        var detail = $"Built-in gate {(proxyEnabled ? "on" : "off")}, {lan.Count} LAN network(s)";
+        if (call is null)
+        {
+            AdminAudit.Add(db, caller, time, "gate.proxy", detail);
+        }
+        else
+        {
+            AdminAudit.Add(call, "gate.proxy", detail);
+        }
         await settings.SaveAsync(GateSettings.Section, gate);
         return null;
     }
@@ -213,6 +231,7 @@ internal static class GateAdmin
         }
 
         var changed = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name is nameof(GatedApp.Framing) or nameof(GatedApp.ForwardCookies) or nameof(GatedApp.Mode) or nameof(GatedApp.BarStyle)
+                or nameof(GatedApp.ActivityTimeoutSeconds) or nameof(GatedApp.ConnectTimeoutSeconds) or nameof(GatedApp.MaxRequestBodyMegabytes)
             ? $"{p.Metadata.Name} ({p.OriginalValue} -> {p.CurrentValue})"
             : p.Metadata.Name).ToList();
         if (entry.ComplexCollection(a => a.PathRules).IsModified)
@@ -313,6 +332,21 @@ internal static class GateAdmin
             return Fail(badCookie);
         }
 
+        if (!GateRules.IsActivityTimeout(form.ActivityTimeoutSeconds))
+        {
+            return Fail($"The idle timeout must be {GateRules.MinActivityTimeoutSeconds} to {GateRules.MaxActivityTimeoutSeconds} seconds (a day).");
+        }
+
+        if (form.ConnectTimeoutSeconds is { } connect && !GateRules.IsConnectTimeout(connect))
+        {
+            return Fail($"The connect timeout must be {GateRules.MinConnectTimeoutSeconds} to {GateRules.MaxConnectTimeoutSeconds} seconds (empty for {GateRules.DefaultConnectTimeoutSeconds}).");
+        }
+
+        if (form.MaxRequestBodyMegabytes is { } megabytes && !GateRules.IsBodyLimit(megabytes))
+        {
+            return Fail($"The upload limit must be 1 to {GateRules.MaxRequestBodyMegabytes} MB (empty for no limit).");
+        }
+
         var message = form.MaintenanceMessage?.Trim();
         if (message?.Length > 500)
         {
@@ -376,6 +410,9 @@ internal static class GateAdmin
         app.InjectBar = form.InjectBar;
         app.BarStyle = Enum.IsDefined(form.BarStyle) ? form.BarStyle : GateBarStyle.Pill;
         app.BarOverlapsPage = !form.BarPushDown;
+        app.ActivityTimeoutSeconds = form.ActivityTimeoutSeconds;
+        app.ConnectTimeoutSeconds = form.ConnectTimeoutSeconds;
+        app.MaxRequestBodyMegabytes = form.MaxRequestBodyMegabytes;
         app.Enabled = form.Enabled;
         app.Maintenance = form.Maintenance;
         app.MaintenanceMessage = string.IsNullOrEmpty(message) ? null : message;
@@ -444,6 +481,10 @@ internal static class GateAdmin
         InjectBar = app.InjectBar,
         BarStyle = Enum.IsDefined(app.BarStyle) ? app.BarStyle : GateBarStyle.Pill,
         BarPushDown = !app.BarOverlapsPage,
+        // A row from before the setting existed reads 0: the gate uses the default for it, and so does the form.
+        ActivityTimeoutSeconds = GateRules.IsActivityTimeout(app.ActivityTimeoutSeconds) ? app.ActivityTimeoutSeconds : GateRules.DefaultActivityTimeoutSeconds,
+        ConnectTimeoutSeconds = app.ConnectTimeoutSeconds,
+        MaxRequestBodyMegabytes = app.MaxRequestBodyMegabytes,
         Enabled = app.Enabled,
         TabId = app.TabId,
         PathPrefix = app.PathPrefix,

@@ -17,12 +17,17 @@ namespace HomePort.Tests.Gate;
 public sealed class GateBackend : IAsyncDisposable
 {
     private readonly WebApplication _app;
+    private readonly UploadWatch _uploads;
 
-    private GateBackend(WebApplication app, string url)
+    private GateBackend(WebApplication app, string url, UploadWatch uploads)
     {
         _app = app;
         Url = url;
+        _uploads = uploads;
     }
+
+    /// <summary>Completes when the next <c>/upload</c> request's first body bytes arrive here.</summary>
+    public Task NextUploadStarted() => _uploads.Next();
 
     /// <summary>For example <c>http://127.0.0.1:51234/</c>.</summary>
     public string Url { get; }
@@ -33,6 +38,7 @@ public sealed class GateBackend : IAsyncDisposable
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
         var app = builder.Build();
+        var uploads = new UploadWatch();
         app.UseWebSockets();
         app.Run(async context =>
         {
@@ -44,7 +50,7 @@ public sealed class GateBackend : IAsyncDisposable
 
             if (context.Request.Path == "/upload")
             {
-                await CountAsync(context);
+                await CountAsync(context, uploads);
                 return;
             }
 
@@ -82,11 +88,11 @@ public sealed class GateBackend : IAsyncDisposable
             });
         });
         await app.StartAsync();
-        return new GateBackend(app, app.Urls.First().TrimEnd('/') + "/");
+        return new GateBackend(app, app.Urls.First().TrimEnd('/') + "/", uploads);
     }
 
     /// <summary>Reads the whole body (no size limit of its own) and answers how many bytes arrived.</summary>
-    private static async Task CountAsync(HttpContext context)
+    private static async Task CountAsync(HttpContext context, UploadWatch uploads)
     {
         context.Features.Get<IHttpMaxRequestBodySizeFeature>()!.MaxRequestBodySize = null;
         var buffer = new byte[81920];
@@ -94,6 +100,11 @@ public sealed class GateBackend : IAsyncDisposable
         int read;
         while ((read = await context.Request.Body.ReadAsync(buffer, context.RequestAborted)) > 0)
         {
+            if (total == 0)
+            {
+                uploads.Started();
+            }
+
             total += read;
         }
 
@@ -121,6 +132,19 @@ public sealed class GateBackend : IAsyncDisposable
 
             await socket.SendAsync(buffer.AsMemory(0, received.Count), received.MessageType, received.EndOfMessage, context.RequestAborted);
         }
+    }
+
+    private sealed class UploadWatch
+    {
+        private TaskCompletionSource _next = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Next()
+        {
+            _next = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            return _next.Task;
+        }
+
+        public void Started() => _next.TrySetResult();
     }
 
     public async ValueTask DisposeAsync()

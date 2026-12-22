@@ -37,7 +37,7 @@ internal static class ForwardAuthEndpoints
         // Organizr's v1 form, GET /api/?v1/auth&group=N, only redirects to the v2 route.
         app.MapGet("/api", (HttpContext http) => http.Request.Query.ContainsKey("v1/auth")
             ? Results.Redirect($"{http.Request.PathBase}/api/v2/auth?group={Uri.EscapeDataString(http.Request.Query["group"].ToString())}")
-            : Results.NotFound());
+            : Results.NotFound()).WithMetadata(ForwardAuthSetup.Marker);
 
         Map(app, "/auth/check", NativeCheckAsync);
     }
