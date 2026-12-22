@@ -175,6 +175,42 @@ public sealed class OidcAttributeTests : IDisposable
         Assert.Equal(graphCalled, _test.Idp.GraphRequests.Any(r => r.Url.AbsolutePath == "/v1.0/me"));
     }
 
+    [Fact]
+    public async Task Entra_other_mails_from_graph_are_saved_and_kept_when_graph_fails_or_answers_something_else()
+    {
+        const string Tenant = "11111111-0000-4000-8000-00000000abcf";
+        _test.Idp.TokenIssuer = $"{FakeIdp.Issuer}/{Tenant}/v2.0";
+        await _test.ConfigureAsync("entra", provider: p =>
+        {
+            p.TenantId = Tenant;
+            p.Attributes.GraphOtherMails = true;
+            p.Attributes.SetSyncs(IdentityField.OtherEmails, true);
+        });
+        _test.Idp.Claims = new() { ["sub"] = "m2", ["oid"] = "o-mails", ["tid"] = Tenant, ["name"] = "Mail Member", ["preferred_username"] = "mails@example.test" };
+        _test.Idp.GraphProfile = new { otherMails = new[] { "mails.home@example.test", "MAILS.HOME@example.test", "mails.work@example.test" } };
+
+        await SignInAsync("entra");
+        var userId = _test.SignIns[^1].User.Id;
+        string[] saved = ["mails.home@example.test", "mails.work@example.test"];
+        Assert.Equal(saved, (await OtherEmailsAsync(userId))?.Split('\n'));
+
+        // Graph down, an answer without the list, or a list that isn't one: the saved addresses stay.
+        _test.Idp.GraphProfileStatus = HttpStatusCode.ServiceUnavailable;
+        await SignInAsync("entra");
+        _test.Idp.GraphProfileStatus = HttpStatusCode.OK;
+        foreach (var answer in new object[] { new { error = "not a profile" }, new { otherMails = "mails.other@example.test" } })
+        {
+            _test.Idp.GraphProfile = answer;
+            await SignInAsync("entra");
+        }
+
+        Assert.Equal(4, _test.Idp.GraphRequests.Count(r => r.Url.AbsolutePath == "/v1.0/me"));
+        Assert.Equal(saved, (await OtherEmailsAsync(userId))?.Split('\n'));
+    }
+
+    private Task<string?> OtherEmailsAsync(int userId) =>
+        _test.WithDbAsync(db => db.Users.Where(u => u.Id == userId).Select(u => u.OtherEmails).SingleAsync(Ct));
+
     private async Task SignInAsync(string provider = "keycloak")
     {
         using var client = _test.Client();

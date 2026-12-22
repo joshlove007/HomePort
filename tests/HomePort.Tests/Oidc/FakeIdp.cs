@@ -47,6 +47,12 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>Every Graph request, with its <c>ConsistencyLevel</c> header.</summary>
     public List<(Uri Url, string? ConsistencyLevel)> GraphRequests { get; } = [];
 
+    /// <summary>Graph's answer to <c>/me</c> (the signed-in person's profile, for <c>otherMails</c>); null answers 404.</summary>
+    public object? GraphProfile { get; set; }
+
+    /// <summary>The status <c>/me</c> answers with, for example 503 while Graph is down.</summary>
+    public HttpStatusCode GraphProfileStatus { get; set; } = HttpStatusCode.OK;
+
     /// <summary>A string, or an array for a token issued to several audiences.</summary>
     public object Audience { get; set; } = ClientId;
 
@@ -125,6 +131,12 @@ internal sealed class FakeIdp : HttpMessageHandler
     {
         var url = request.RequestUri!;
         GraphRequests.Add((url, request.Headers.TryGetValues("ConsistencyLevel", out var level) ? level.Single() : null));
+        if (url.AbsolutePath == "/v1.0/me")
+        {
+            return GraphProfileStatus != HttpStatusCode.OK ? new HttpResponseMessage(GraphProfileStatus)
+                : GraphProfile is { } profile ? Json(profile)
+                : new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
         var page = int.Parse(QueryHelpers.ParseQuery(url.Query).GetValueOrDefault("$skiptoken", "0").ToString(), System.Globalization.CultureInfo.InvariantCulture);
         if (page == GraphFailingPage)
         {

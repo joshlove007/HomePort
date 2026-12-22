@@ -72,9 +72,15 @@ internal static class DirectoryGroupPreview
             return (Empty("setup", "Turn the directory on and set its servers and base DN on the Sign-in page first."), null);
         }
 
+        // The account and directory name a password sign-in with this name reaches (PasswordSignIn.CheckPasswordAsync): a
+        // principal name or address finds its account, and the directory is asked about that account's own user name.
+        var typed = PasswordSignIn.NormalizeUsername(name);
+        var local = await UserIdentity.FindForSignInAsync(db, typed, cancellationToken);
+        var loginName = local is null ? typed : PasswordSignIn.NormalizeUsername(local.Username);
+
         var settings = draft ?? ldap.Groups;
         var query = new LdapGroupQuery(settings.NestedGroups && ldap.DirectoryType is not ("openLdap" or "freeIpa"));
-        var lookup = await services.GetRequiredService<LdapDirectory>().LookUpAsync(ldap, name, includePhoto: false, cancellationToken, query);
+        var lookup = await services.GetRequiredService<LdapDirectory>().LookUpAsync(ldap, loginName, includePhoto: false, cancellationToken, query);
         if (lookup.Status != LdapBindStatus.Ok)
         {
             return (Empty("error", $"The lookup account couldn't search the directory ({lookup.Status}). Check it on the Sign-in page. At sign-in, people keep their group while the directory can't be read."), null);
@@ -85,9 +91,23 @@ internal static class DirectoryGroupPreview
             return (Empty("not-found", "No single entry matched that name (none, more than one, or the lookup account may not read it)."), null);
         }
 
+        var account = await FindAccountAsync(db, ldap, local, loginName, cancellationToken);
+        if (account.LinkedTo is { } other)
+        {
+            var linkedElsewhere = $"That directory name is linked to another HomePort account, {other}, so a directory sign-in with it is refused whatever the mapping says.";
+            return (new DirectoryGroupPreviewResult("ok", linkedElsewhere, [], 0, false, null, null, false, linkedElsewhere), null);
+        }
+
         if (person.Groups is not { } groups)
         {
-            return (Empty("unreadable", "Found them, but not all their groups could be read (no base DN, the lookup account may not search or read every group, or the directory pointed elsewhere for part of the answer). At sign-in they'd keep their group."), null);
+            // Sign-in refuses a first sign-in whose groups can't be read when "no match means no sign-in" is on.
+            var refused = settings.Enabled && settings.DenyWhenNoMatch && account.User is null;
+            var unreadable = "Found them, but not all their groups could be read (no base DN, the lookup account may not search or read every group, or the directory pointed elsewhere for part of the answer).";
+            return (new DirectoryGroupPreviewResult(
+                "unreadable",
+                refused ? $"{unreadable} Sign-in needs a matching group, so their first sign-in would be refused." : $"{unreadable} At sign-in they'd keep their group.",
+                [], 0, false, null, null, refused,
+                refused ? "No HomePort account yet, and their first sign-in would be refused." : null), null);
         }
 
         var homeGroups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(cancellationToken);
@@ -104,7 +124,6 @@ internal static class DirectoryGroupPreview
 
         var target = await DirectoryGroupSync.TargetAsync(db, settings, decision, cancellationToken);
         var newAccountGroup = target ?? homeGroups.FirstOrDefault(g => g.IsDefault)?.Id ?? GroupLevels.User;
-        var account = await FindAccountAsync(db, ldap, name, cancellationToken);
         var why = Why(decision, target, newAccountGroup, homeGroups);
 
         // The exemptions sign-in makes, before anything is said: a local account is never changed or refused, and the
@@ -123,6 +142,12 @@ internal static class DirectoryGroupPreview
                 ? "No mapping matches, and sign-in needs one to, but they're the last active Admin: they may still sign in and stay Admin."
                 : $"Admin: they're the last active Admin, so they stay Admin. Otherwise the mapping would say: {why}";
             (gives, denied) = (GroupLevels.Admin, false);
+        }
+
+        if (!settings.Enabled)
+        {
+            // Sign-in skips the mapping: nobody is refused or moved, and a new account starts in the default group.
+            (gives, denied, newAccountGroup) = (null, false, homeGroups.FirstOrDefault(g => g.IsDefault)?.Id ?? GroupLevels.User);
         }
 
         var result = new DirectoryGroupPreviewResult(
@@ -159,27 +184,36 @@ internal static class DirectoryGroupPreview
         }
     }
 
-    /// <summary>The HomePort account a directory name reaches, whether the mapping manages it, and whether it's the last active Admin.</summary>
-    private sealed record PreviewAccount(User? User, bool Managed, bool LastActiveAdmin);
+    /// <summary>
+    /// The HomePort account a directory name reaches, whether the mapping manages it, whether it's the last active Admin,
+    /// and <see cref="LinkedTo"/>: the user name of a different account that holds this name's directory link (sign-in
+    /// then refuses the directory part, whatever the mapping says).
+    /// </summary>
+    private sealed record PreviewAccount(User? User, bool Managed, bool LastActiveAdmin, string? LinkedTo = null);
 
-    // The account linked to this name in this directory, else the one with this user name (which the mapping leaves alone
-    // unless it's a directory account of that name).
-    private static async Task<PreviewAccount> FindAccountAsync(HomePortDb db, LdapSettings ldap, string name, CancellationToken cancellationToken)
+    // The account sign-in reaches with this name (<paramref name="local"/>, found the way sign-in finds it), checked
+    // against the account the directory name is linked to in this directory. The mapping leaves an account alone unless
+    // it's a directory account of that name.
+    private static async Task<PreviewAccount> FindAccountAsync(HomePortDb db, LdapSettings ldap, User? local, string loginName, CancellationToken cancellationToken)
     {
-        var subject = PasswordSignIn.DirectorySubject(PasswordSignIn.NormalizeUsername(name));
+        var subject = PasswordSignIn.DirectorySubject(loginName);
         var issuer = PasswordSignIn.DirectoryIssuer(ldap);
         var linked = await db.ExternalLogins.AsNoTracking()
             .Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && l.Subject == subject)
-            .Select(l => l.User)
+            .Select(l => new { l.UserId, l.User!.Username })
             .FirstOrDefaultAsync(cancellationToken);
-        var user = linked ?? await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Username == subject, cancellationToken);
-        if (user is null)
+        if (linked is not null && linked.UserId != local?.Id)
+        {
+            return new PreviewAccount(local, false, false, linked.Username);
+        }
+
+        if (local is null)
         {
             return new PreviewAccount(null, false, false);
         }
 
-        var managed = DirectoryGroupSync.Manages(user, subject);
-        return new PreviewAccount(user, managed, managed && await DirectoryGroupSync.IsLastActiveAdminAsync(db, user, cancellationToken));
+        var managed = DirectoryGroupSync.Manages(local, subject);
+        return new PreviewAccount(local, managed, managed && await DirectoryGroupSync.IsLastActiveAdminAsync(db, local, cancellationToken));
     }
 
     // What sign-in would do to that account, after the exemptions.

@@ -177,6 +177,9 @@ public sealed class GroupMappingEditorTests
         Assert.Equal(7, GroupMappingRows.GroupSignInGives(42, 43, groups));
         Assert.Equal(7, GroupMappingRows.GroupSignInGives(null, null, groups));
         Assert.Equal(["Old"], GroupMappingRows.Stale(mappings, groups));
+        // Sign-in takes the first of keys that differ only in case or spaces: a later twin's deleted group never counts.
+        Assert.Empty(GroupMappingRows.Stale(new Dictionary<string, int> { ["Family"] = 7, [" family "] = 42 }, groups));
+        Assert.Equal(["Gone"], GroupMappingRows.Stale(new Dictionary<string, int> { [" Gone"] = 42, ["gone"] = 7 }, groups));
         Assert.Equal("new accounts join the default group, Kin, and people who already have an account keep their group.", GroupMappingRows.Fallback(43, groups));
     }
 
