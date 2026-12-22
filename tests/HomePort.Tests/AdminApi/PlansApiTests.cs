@@ -345,6 +345,24 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     }
 
     [Fact]
+    public async Task A_tabs_dock_pairing_counts_and_shows()
+    {
+        var tab = await TabAsync();
+        await SetDockGrantsAsync(tab, "search");
+        var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.ConfigApply);
+        using var created = await PostAsync(token, Steps(new { op = "tab.update", id = tab, body = new { ping = true } }));
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        var (admin, _) = await AdminAsync(withTwoFactor: false);
+
+        var shown = Assert.Single(Assert.Single(await PreviewAsync(admin, id)).Changes).Fields;
+        await SetDockGrantsAsync(tab, "search navigate");
+        var outcome = await ApproveAsync(admin, id, null);
+
+        Assert.Contains(shown, f => f.Label == "Dock pairing grants" && f.After == "search");
+        Assert.Equal("plan.stale", outcome.Error?.Code);
+    }
+
+    [Fact]
     public void A_change_underneath_the_same_words_still_shows_as_a_change()
     {
         var key = new ItemRef(ItemRef.TabOrder, 0);
@@ -596,6 +614,14 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         });
         return before;
     }
+
+    private Task SetDockGrantsAsync(int tab, string grants) => Factory.UpdateAsync(async db =>
+    {
+        var store = new SettingsStore(db, TimeProvider.System);
+        var docks = await HomePort.Web.Dock.DockApps.LoadAsync(store, Cancel);
+        docks.Apps[tab] = new HomePort.Web.Dock.DockApp { Origin = "https://tab.example.com", Manifest = "{}", Grants = grants };
+        await store.SaveAsync(HomePort.Web.Dock.DockApps.Section, docks, Cancel);
+    });
 
     private Task SetDefaultGroupAsync(int groupId) => Factory.UpdateAsync(async db =>
     {

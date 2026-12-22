@@ -152,9 +152,18 @@ internal static class PlanSnapshots
                 case ItemRef.Tab when await TabsApiEndpoints.ViewAsync(call, item.Id, cancellationToken) is { } tab:
                     var home = names.CategoryRows.GetValueOrDefault(tab.CategoryId);
                     var inCategory = home is null ? "none" : created.Contains(home.Value) ? "new:" + names.Categories[tab.CategoryId] : "row:" + home;
-                    // The frame it gets in effect too: Compatible follows the portal-wide settings.
+                    // The frame it gets in effect too (Compatible follows the portal-wide settings), and its Dock pairing, kept or in
+                    // use: what the docked app may ask of HomePort.
                     var frame = FramePolicy.For(await db.Tabs.AsNoTracking().FirstAsync(t => t.Id == item.Id, cancellationToken), names.Portal);
-                    found.Add(Read(item, "Tab", tab.Name, tab, new { tab = tab with { Id = 0, Order = 0, CategoryId = 0 }, inCategory, frame }, TabLabels, names));
+                    var paired = names.Docks.Apps.GetValueOrDefault(item.Id);
+                    var dock = paired is null ? null : new
+                    {
+                        paired.Origin, paired.Grants, paired.Permissions, paired.Sandbox, paired.ManifestBase, paired.WeakerIsolationAccepted,
+                        manifest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(paired.Manifest))),
+                    };
+                    var grants = paired is null ? null : string.Join("; ", new[] { paired.Grants, paired.Permissions }.Where(g => !string.IsNullOrWhiteSpace(g)));
+                    found.Add(Read(item, "Tab", tab.Name, tab, new { tab = tab with { Id = 0, Order = 0, CategoryId = 0 }, inCategory, frame, dock }, TabLabels, names,
+                        grants is null ? [] : [(DockGrants, grants.Length > 0 ? grants : None)]));
                     break;
                 case ItemRef.Category when await CategoriesApiEndpoints.ViewAsync(db, item.Id, cancellationToken) is { } category:
                     var key = created.Contains(category.Id) ? 0 : category.CategoryId;
@@ -209,6 +218,9 @@ internal static class PlanSnapshots
     /// <summary>A gated app's LAN networks in effect, shown with any change to the app, as who gets in may depend on them.</summary>
     private const string LanInEffect = "LAN networks in effect";
 
+    /// <summary>What a paired Dock app may ask of HomePort, shown with any change to its tab.</summary>
+    private const string DockGrants = "Dock pairing grants";
+
     /// <summary>A list one per line, numbered, so names with commas in them can't run together.</summary>
     private static string Numbered(List<string> names) =>
         names.Count == 0 ? None : string.Join("\n", names.Select((name, index) => $"{index + 1}. {name}"));
@@ -236,7 +248,7 @@ internal static class PlanSnapshots
                 // Changed underneath what's shown (an account behind the same name): then every field, rather than nothing.
                 if (differ.Count > 0 || was.Identity != now.Identity)
                 {
-                    List<FieldChange> shown = differ.Count > 0 ? [.. differ, .. fields.Where(f => f.Label == LanInEffect && f.Before == f.After)] : fields;
+                    List<FieldChange> shown = differ.Count > 0 ? [.. differ, .. fields.Where(f => f.Label is LanInEffect or DockGrants && f.Before == f.After)] : fields;
                     changes.Add(new(was.Kind, was.Name, "change", shown));
                 }
             }
@@ -248,7 +260,7 @@ internal static class PlanSnapshots
     /// <summary>Group and category names, and what a gated app's view needs, for values in words.</summary>
     private sealed record Names(
         Dictionary<int, string> Groups, Dictionary<int, string> Categories, Dictionary<int, int?> CategoryRows, GateApiEndpoints.ViewContext Gate,
-        PortalSettings Portal);
+        PortalSettings Portal, Dock.DockApps Docks);
 
     private static async Task<Names> NamesAsync(AdminCall call, CancellationToken cancellationToken)
     {
@@ -258,11 +270,12 @@ internal static class PlanSnapshots
             categories.ToDictionary(c => c.CategoryId, c => c.Name),
             categories.ToDictionary(c => c.CategoryId, c => (int?)c.Id),
             await GateApiEndpoints.ContextAsync(call, cancellationToken),
-            await new SettingsStore(call.Db, call.Time).GetAsync<PortalSettings>(PortalSettings.Section, cancellationToken));
+            await new SettingsStore(call.Db, call.Time).GetAsync<PortalSettings>(PortalSettings.Section, cancellationToken),
+            await Dock.DockApps.LoadAsync(new SettingsStore(call.Db, call.Time), cancellationToken));
     }
 
     private static Snapshot Read<T>(
-        ItemRef key, string kind, string name, T view, object identity, Dictionary<string, string> labels, Names names, params (string, string)[] extra)
+        ItemRef key, string kind, string name, T view, object identity, Dictionary<string, string> labels, Names names, params IEnumerable<(string, string)> extra)
     {
         var element = JsonSerializer.SerializeToElement(view, Json);
         var fields = new List<(string, string)>();
