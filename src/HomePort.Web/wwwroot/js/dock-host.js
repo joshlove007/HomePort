@@ -79,6 +79,8 @@
 
   // --- Panes ------------------------------------------------------------------------------------------------------
   const states = new WeakMap();
+  // A search waiting for the one in flight, per pane.
+  const queued = new WeakMap();
   const panes = () => [...document.querySelectorAll('.hp-pane[data-dock-origin]')];
   const frameOf = pane => pane.querySelector('iframe.hp-frame');
   const state = pane => {
@@ -121,6 +123,10 @@
       const s = state(pane);
       s.sections = null;
       s.badge = null;
+      // A search asked of the last page is never sent on, or answered by, the next one.
+      clearTimeout(s.search?.timer);
+      s.search = null;
+      queued.delete(pane);
     }
     document.dispatchEvent(new CustomEvent('hp:dock', { detail: { tab: pane.dataset.tab, pane, kind, ...detail } }));
   };
@@ -151,13 +157,12 @@
         !Array.isArray(offered) || offered.length > 16 || !offered.every(value => typeof value === 'string')) {
       return;
     }
-    // At most five between two loads (a document repeats its hello only until the welcome arrives).
-    if (++s.hellos > 5) {
-      return;
-    }
-
     const common = versions.filter(version => VERSIONS.includes(version));
     if (common.length === 0) {
+      return;
+    }
+    // At most five between two loads (a document repeats its hello only until the welcome arrives).
+    if (++s.hellos > 5) {
       return;
     }
     s.version = Math.max(...common);
@@ -191,7 +196,8 @@
       emit(pane, 'location', { ...s.location });
     },
     'dock:sections': (pane, data, s) => {
-      if (!Array.isArray(data.items) || data.items.length > 8 || !data.items.every(plain) ||
+      if (!Array.isArray(data.items) || data.items.length > 8 ||
+          !data.items.every(item => plain(item) && typeof item.id === 'string' && typeof item.label === 'string' && typeof item.path === 'string') ||
           (data.current !== null && data.current !== undefined && typeof data.current !== 'string')) {
         return;
       }
@@ -226,7 +232,8 @@
     'dock:results': (pane, data, s) => {
       const pending = s.search;
       if (!pending || data.requestId !== pending.requestId || !Array.isArray(data.items) || data.items.length > pending.max ||
-          !data.items.every(plain)) {
+          !data.items.every(item => plain(item) && typeof item.kind === 'string' && typeof item.label === 'string' &&
+            typeof item.path === 'string' && (item.detail === undefined || typeof item.detail === 'string'))) {
         return;
       }
       clearTimeout(pending.timer);
@@ -394,7 +401,6 @@
     };
     post(pane, { type: 'dock:search', requestId: id, query });
   };
-  const queued = new WeakMap();
   const sendQueued = pane => {
     if (queued.has(pane)) {
       const query = queued.get(pane);

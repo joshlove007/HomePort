@@ -14,7 +14,11 @@
   const badges = new WeakMap();
   const panes = () => [...document.querySelectorAll('.hp-pane[data-dock-origin]')];
   const shownPane = () => panes().find(pane => !pane.hidden) || null;
-  const grants = pane => (pane.dataset.dockGrants || '').split(' ');
+  // What the app has now: after its hello, the capabilities both sides agreed on; before it, what the admin approved.
+  const has = (pane, capability) => {
+    const now = dock.state(pane);
+    return now.welcomed ? now.granted.includes(capability) : (pane.dataset.dockGrants || '').split(' ').includes(capability);
+  };
   const tabHref = (pane, path) => '/#' + encodeURIComponent(pane.dataset.tab) + path;
 
   // Before the app sends its live list: the manifest's sections without "requires" (Home.razor), checked again here.
@@ -50,7 +54,7 @@
     }
     const pane = shownPane();
     nav.replaceChildren();
-    const { items, current } = pane && grants(pane).includes('sections') ? sectionsOf(pane) : { items: [], current: null };
+    const { items, current } = pane && has(pane, 'sections') ? sectionsOf(pane) : { items: [], current: null };
     nav.hidden = items.length === 0;
     if (items.length === 0) {
       return;
@@ -164,7 +168,7 @@
     } else if (kind === 'shortcut') {
       document.dispatchEvent(new CustomEvent('hp:paletteopen'));
     }
-    if ((kind === 'sections' || kind === 'reset') && pane === shownPane()) {
+    if ((kind === 'sections' || kind === 'reset' || kind === 'ready') && pane === shownPane()) {
       renderSections();
     }
   });
@@ -232,7 +236,7 @@
     if (!wanted || !list) {
       return;
     }
-    panes().filter(pane => grants(pane).includes('sections')).forEach(pane => {
+    panes().filter(pane => has(pane, 'sections')).forEach(pane => {
       const matches = sectionsOf(pane).items.filter(item => fold(item.label).includes(wanted));
       if (matches.length > 0) {
         list.append(heading(`${pane.dataset.tab} \u00b7 Sections`));
@@ -316,5 +320,7 @@
   });
 
   document.addEventListener('hp:tabshown', renderSections);
+  // The reminder is gone, so a password-expiry badge it was standing in for shows now.
+  document.addEventListener('hp:passwordnoticeclosed', () => panes().forEach(renderBadge));
   renderSections();
 })();

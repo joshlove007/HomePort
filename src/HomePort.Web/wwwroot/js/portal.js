@@ -746,6 +746,8 @@
       return;
     }
     if (kind === 'location') {
+      // Kept on the frame, so a pane that's closed after a while (timeout "close") opens again at the same page.
+      frameOf(pane).dataset.src = pane.dataset.dockOrigin + event.detail.path;
       if (pane.dataset.state === 'pending' || pane.dataset.state === 'loading') {
         stopWatch(pane);
         pane.dataset.state = 'loaded';

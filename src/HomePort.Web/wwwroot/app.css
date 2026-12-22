@@ -377,6 +377,11 @@ h1:focus {
 }
 
 @media (max-width: 700px) {
+  /* On a phone the name shrinks and ends in "…", so the Sections menu always fits. */
+  .hp-portal .hp-header-title:has(+ .hp-dock-nav:not([hidden])) {
+    flex-shrink: 1;
+  }
+
   .hp-dock-link,
   .hp-dock-summary-wide {
     display: none;

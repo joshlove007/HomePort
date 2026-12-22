@@ -20,6 +20,7 @@
     // Focus goes to the page content, so the keyboard never ends up nowhere.
     var hadFocus = section.contains(document.activeElement);
     section.remove();
+    document.dispatchEvent(new CustomEvent('hp:passwordnoticeclosed'));
     var main = document.getElementById('hp-main');
     if (hadFocus && main) {
       main.focus();

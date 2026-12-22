@@ -196,6 +196,7 @@ test('a field of the wrong type drops the whole message', () => {
 
   host.receive({ dock: 1, type: 'dock:location', path: '/me', title: 42 });
   host.receive({ dock: 1, type: 'dock:sections', items: [{ id: 'a', label: 'A', path: '/a' }], current: 7 });
+  host.receive({ dock: 1, type: 'dock:sections', items: [{ id: 'a', label: 'A', path: '/a' }, { id: 'b', label: 42, path: '/b' }], current: null });
   host.receive({ dock: 1, type: 'dock:sections', items: Array.from({ length: 9 }, (_, i) => ({ id: `s${i}`, label: 'S', path: '/s' })), current: null });
   host.receive({ dock: 1, type: 'dock:badge', badge: { tone: 'loud', label: 'Hi' } });
   host.receive({ dock: 1, type: 'dock:badge', badge: { count: 1000, tone: 'info', label: 'Hi' } });
@@ -461,4 +462,48 @@ test('the last sections and badge are kept for scripts that start later, until a
   host.receive(hello());
   assert.equal(host.dock.state(pane).sections, null);
   assert.equal(host.dock.state(pane).badge, null);
+});
+
+test('a result of the wrong type drops the answer but not the question', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+  host.dock.search('ann');
+  const { requestId } = sent(pane).at(-1).message;
+
+  host.receive({ dock: 1, type: 'dock:results', requestId, items: [{ kind: 'person', label: 'Ann', detail: 42, path: '/ann' }] });
+  host.receive({ dock: 1, type: 'dock:results', requestId, items: [{ kind: 'person', label: 'Ann', path: '/ann' }] });
+
+  const results = host.of('results');
+  assert.equal(results.length, 1);
+  same(results[0].items, [{ kind: 'person', label: 'Ann', detail: null, path: '/ann' }]);
+});
+
+test('a hello with no version in common proves nothing', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.load(pane);
+  host.receive(hello({ supportedVersions: [2] }));
+
+  host.load(pane);
+  host.runTimers();
+
+  assert.equal(host.of('nohello').length, 1);
+  assert.equal(sent(pane).length, 0);
+});
+
+test('a search asked of the last page never goes to the next one', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+  host.dock.search('ab');
+  const { requestId } = sent(pane).at(-1).message;
+  host.dock.search('abc');
+
+  host.receive(hello({ capabilities: ['theme'] }));
+  host.runTimers();
+  host.receive({ dock: 1, type: 'dock:results', requestId, items: [] });
+
+  assert.equal(sent(pane).filter(s => s.message.type === 'dock:search').length, 1);
+  assert.equal(host.of('results').length, 0);
 });
