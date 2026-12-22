@@ -31,7 +31,7 @@ You need to be an Admin in HomePort, and an admin in the app.
    **Docked**. Pick it. Under the answers, HomePort shows:
    - the app's name and, in large type, its **address**: check it's the app you mean;
    - its sections, and what it asks for, each in a sentence with a box: light and dark mode, address and history,
-     sections in the menu, a tab badge, search, Ctrl+K, and browser features such as the clipboard or passkeys.
+     sections in the menu, a tab badge, search, Ctrl+K, and browser features such as the clipboard.
      Search starts unticked, because it sends what people type in HomePort's search to the app;
    - whether it needs to share a site with HomePort, and any cookie warning.
 

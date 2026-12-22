@@ -20,11 +20,14 @@ internal static class DockGrants
         new("shortcuts", "Ctrl+K", "Let Ctrl+K inside {0} open HomePort's search."),
     ];
 
-    /// <summary>Browser features a docked app may be given in the iframe's <c>allow</c> (protocol §17).</summary>
+    /// <summary>
+    /// Browser features a docked app may be given in the iframe's <c>allow</c> (protocol §17). Passkeys
+    /// (<c>publickey-credentials-get</c>) were withdrawn in 1.1: a stored grant of it is ignored, since everything that
+    /// reads grants keeps only these.
+    /// </summary>
     public static readonly DockChoice[] Permissions =
     [
         new("clipboard-write", "Clipboard", "Copy things to your clipboard."),
-        new("publickey-credentials-get", "Passkeys", "Use passkeys."),
         new("fullscreen", "Full screen", "Go full screen."),
     ];
 

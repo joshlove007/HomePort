@@ -1257,8 +1257,12 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`); an app made public (`gate.app.public`, written next to a gated app's create or update entry
   whenever that save leaves it public and it wasn't before, by the gate page, the tab editor, the admin API, an import
-  or a plan: `GateAdmin.IsPublic` is No sign-in, or sign-in on some paths unless `/` is one, and `BecomesPublic` compares
-  the tracked entry's original values; one alert per entry, naming the app's host); a backup restore staged (`database.restore.staged`) and applied (`database.restore`, written at the start that applied it, right after the watcher took its fresh baseline from the restored database). A feature whose change should alert writes an audit entry with one of these keys.
+  or a plan: `GateAdmin.IsPublic` is No sign-in, or sign-in on some paths unless `/` is one, and `GateAdmin.OpeningAsync`
+  compares the app with the row still in the database before the save; one alert per entry, naming the app's host);
+  paths made public (`gate.app.public-paths`, written instead when the save doesn't make the whole app public but leaves
+  paths open that weren't: `OpeningAsync` asks `GatePathRules.Access` about every path a rule or the paths mode names,
+  before and after; all of them in one entry and one alert, naming the host, the count and up to three paths that don't
+  look like secrets; same switch as an app made public); a backup restore staged (`database.restore.staged`) and applied (`database.restore`, written at the start that applied it, right after the watcher took its fresh baseline from the restored database). A feature whose change should alert writes an audit entry with one of these keys.
 - **Throttle**: one alert per event and account (or address, IPv6 by /64) per 10 minutes; what's held back follows as
   one summary with a count. Failed sign-ins and lockouts are capped across keys too: a look with 4 or more failing
   accounts or addresses raises one "N accounts or addresses" alert, and at most 5 such alerts go out per window; the

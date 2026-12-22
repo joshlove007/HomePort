@@ -291,12 +291,12 @@ internal static class GateApiEndpoints
             return new(null, null, high);
         }
 
-        var madePublic = GateAdmin.BecomesPublic(db, app!);
+        var opening = await GateAdmin.OpeningAsync(db, app!);
         await db.SaveChangesAsync(cancellationToken);
         AdminAudit.Add(call, "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
-        if (madePublic)
+        if (opening is not null)
         {
-            AdminAudit.Add(call, GateAdmin.PublicAction, GateAdmin.PublicDetail(app));
+            AdminAudit.Add(call, opening.Action, opening.Detail(app));
         }
 
         await db.SaveChangesAsync(cancellationToken);

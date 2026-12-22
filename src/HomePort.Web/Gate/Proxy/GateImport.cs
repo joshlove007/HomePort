@@ -189,14 +189,18 @@ internal static class GateImport
         if (file.LanNetworks is { } lanList)
         {
             var lan = lanList.Select(n => n.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+            var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
             if (GateRules.ParseNetworks(lan).Invalid is { } bad)
             {
                 errors.Add($"lanNetworks: not a LAN network: {bad}");
             }
+            else if (GateRules.TooWideError(lan, gate.LanNetworks) is { } tooWide)
+            {
+                errors.Add($"lanNetworks: {tooWide}");
+            }
             else
             {
-                var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
-                if (!gate.LanNetworks.SequenceEqual(lan, StringComparer.Ordinal))
+                if (!(gate.LanNetworks ?? []).SequenceEqual(lan, StringComparer.Ordinal))
                 {
                     gate.LanNetworks = lan;
                     await settings.SaveAsync(GateSettings.Section, gate);
@@ -288,12 +292,12 @@ internal static class GateImport
                 app!.Owner = call.OwnerForNew;
             }
 
-            var madePublic = GateAdmin.BecomesPublic(db, app!);
+            var opening = await GateAdmin.OpeningAsync(db, app!);
             await db.SaveChangesAsync();
             Audit(changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
-            if (madePublic)
+            if (opening is not null)
             {
-                Audit(GateAdmin.PublicAction, GateAdmin.PublicDetail(app));
+                Audit(opening.Action, opening.Detail(app));
             }
 
             changes.Add(changed is null

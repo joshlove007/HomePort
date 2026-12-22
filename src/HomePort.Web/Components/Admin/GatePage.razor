@@ -47,6 +47,10 @@
                         <MudSwitch T="bool" @bind-Value="_settings.ProxyEnabled" Color="Color.Primary" Disabled="!_isAdmin" Label="Proxy the hosts below" />
                         <MudTextField T="string" Immediate="true" Label="LAN networks" @bind-Value="_settings.Lan" Lines="2" Disabled="!_isAdmin"
                         HelperText="CIDRs that LAN and LAN-only apps and paths let in without signing in, for example 192.168.0.0/24. An app can list its own instead." />
+                        @if (GateAdmin.LanWarning("The gate's", _gate?.LanNetworks ?? []) is { } lanWarning)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@lanWarning</MudAlert>
+                        }
                     </MudCardContent>
                 </MudCard>
 
@@ -68,7 +72,7 @@
                     }
                 </MudStack>
 
-                @foreach (var warning in _apps.SelectMany(app => new[] { GateAdmin.PortWarning(app.Host, Config.UsesHandshake(app)), GateAdmin.CrossSiteWarning(app.Host, Config.UsesHandshake(app), Config.PortalHost, _framedTabs) }).OfType<string>())
+                @foreach (var warning in _apps.SelectMany(app => new[] { GateAdmin.PortWarning(app.Host, Config.UsesHandshake(app)), GateAdmin.CrossSiteWarning(app.Host, Config.UsesHandshake(app), Config.PortalHost, _framedTabs), GateAdmin.LanWarning($"{app.Host}{app.PathPrefix}'s", app.LanCidrs) }).OfType<string>())
                 {
                     <MudAlert Severity="Severity.Warning" Dense="true">@warning</MudAlert>
                 }

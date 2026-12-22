@@ -275,7 +275,7 @@ internal static class DockConnect
                 dock.ManifestBase = fresh.Base ?? dock.ManifestBase;
                 dock.ManifestFetched = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
                 dock.Grants = DockRules.Join(DockRules.Tokens(dock.Grants).Where(fresh.Capabilities.Contains));
-                dock.Permissions = DockRules.Join(DockRules.Tokens(dock.Permissions).Where(fresh.Permissions.Contains));
+                dock.Permissions = DockRules.Join(DockGrants.Known(DockRules.Tokens(dock.Permissions), DockGrants.Permissions).Where(fresh.Permissions.Contains));
                 dock.Sandbox = DockRules.Join(DockRules.Tokens(dock.Sandbox).Where(fresh.Sandbox.Contains));
                 tab.Url = fresh.EmbedUrl;
                 if (moved)

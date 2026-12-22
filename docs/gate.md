@@ -47,7 +47,7 @@ the panel closes it, asking first if something changed; focus goes back to the b
 | Mode | **Sign-in everywhere**, **LAN skips sign-in**, **LAN only (no sign-in, refuse others)**, **Sign-in on some paths** or **No sign-in, HomePort only routes** (`gate`, `lan`, `lan-only`, `paths` and `open` in an [import file](#importing-gate-rules)), below. |
 | Highest group allowed | 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, custom groups, 998 anyone signed in (every group but Guest, 999, which only gets in through the allow lists). The editor shows them by name ("Users and above", "Anyone signed in"), never by number. A new app starts at anyone signed in (the tab editor's apps follow their tab's group instead); the summary under **Who gets in** says who that lets in where (LAN clients the mode lets through, open or public paths and path rules with a group of their own don't use it), so pick the group the app is meant for. Imported apps take the group their file gives. |
 | Also allow users / groups | People or groups let in even though their group is above the threshold, picked from the existing users and groups (stored by id, so a rename changes nothing). |
-| LAN networks | For `lan` and `lan-only` modes and LAN-only path rules; empty uses the gate's own LAN list (Admin > Gate). |
+| LAN networks | For `lan` and `lan-only` modes and LAN-only path rules; empty uses the gate's own LAN list (Admin > Gate). Only your own networks are accepted, see [LAN networks](#lan-networks). |
 | Paths that need sign-in | For `paths` mode, such as `/admin`. |
 | Path rules | Optional, in any mode: path prefixes with their own rule, see [Path rules](#path-rules). |
 | Send the public host name | On by default (`Host: sonarr.example.com`); off sends the backend's own. |
@@ -70,8 +70,8 @@ the panel closes it, asking first if something changed; focus goes back to the b
   connection's, or the `X-Forwarded-For` entry a trusted proxy added. A forwarded header from anyone else is ignored,
   and a trusted proxy's own address never counts as LAN: when a trusted proxy sends no usable `X-Forwarded-For`, the
   client is unknown and has to sign in. IPv4 networks and addresses may also be written in IPv6 form
-  (`::ffff:192.168.0.0/120`); they match IPv4 clients either way. `0.0.0.0/0` (or `::ffff:0.0.0.0/96`) isn't
-  accepted as a LAN.
+  (`::ffff:192.168.0.0/120`); they match IPv4 clients either way. A network that covers more than a home network
+  (`0.0.0.0/0`, `0.0.0.0/1`, a big public range) isn't accepted as a LAN, see [LAN networks](#lan-networks).
 - **lan-only** (LAN only): only clients on a LAN network reach the app, without signing in; everyone else gets a plain `403`
   "Only on the local network" page (a bare `403` for anything but a browser asking for a page), never a sign-in
   redirect, signed in or not. For tools that should never be reachable from the internet, like FlareSolverr. The
@@ -92,9 +92,44 @@ the panel closes it, asking first if something changed; focus goes back to the b
   (`/admin`), and on those paths the signed-in, allowed user is named to the app as in `gate` mode. The editor shows a
   warning under the mode, and the apps table marks it **no sign-in**, so it isn't picked by accident. Saving an app
   in this mode (new, or switched to it) asks you to confirm that anyone can reach it, and raises the "An app was made
-  public" [security alert](development.md#security-alerts), audited as `gate.app.public`. So does **Sign-in on some
-  paths** (`paths`), which leaves everything but those paths open, unless one of them is `/`. The admin API, an import
-  and an approved plan raise the alert too, without asking (an API has no dialog).
+  public" [security alert](#security-alerts). So does **Sign-in on some paths** (`paths`), which leaves everything but
+  those paths open, unless one of them is `/`.
+
+### LAN networks
+
+The gate's **LAN networks** (Admin > Gate) and an app's own list say who counts as "at home": anyone on them skips
+sign-in in `lan` mode and gets into `lan-only` apps and paths. So a list only takes your own networks, wherever it's
+set (the gate page, the app editor, an [import](#importing-gate-rules), the admin API's `PUT /gate/settings` and
+`PATCH /gate/apps/{id}`, or an approved plan), and the same rules apply everywhere:
+
+- **Private ranges are always fine**, at their natural size or narrower: `10.0.0.0/8`, `172.16.0.0/12`,
+  `192.168.0.0/16`, `100.64.0.0/10` (Tailscale and CGNAT), `127.0.0.0/8`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`
+  and `::1`.
+- **Anything shorter than `/8` (IPv4) or `/16` (IPv6) is refused**, such as `0.0.0.0/0`, `0.0.0.0/1` or
+  `128.0.0.0/1`: together those are the whole internet.
+- **A public network wider than `/16` (IPv6: `/32`) is refused** too, with a note that LAN lists are for your own
+  networks. A public range of your own (an office's `/24`, a VPS address) is fine.
+
+A list saved before these rules keeps working as it is, and HomePort starts as usual: the gate page shows a warning
+next to the gate's list, or above the apps for an app's own list, naming the entries to remove. Until you do, saving
+other changes still works; only adding a new entry like them is refused.
+
+### Security alerts
+
+Changing who can reach an app without signing in raises a [security alert](development.md#security-alerts), whatever
+made the change: the gate page, the tab editor, the admin API, an import or an approved plan (those don't ask first;
+an API has no dialog). Both follow the "An app or a path of one was made public" switch on Admin > Security alerts.
+
+- **An app was made public: tv.example.com** (audited as `gate.app.public`): a new app that is public, or an app that
+  becomes so: No sign-in, or Sign-in on some paths without `/`.
+- **A path on tv.example.com was made public: /api** (audited as `gate.app.public-paths`): a save that leaves a path
+  reachable without signing in that wasn't before, while the app as a whole doesn't become public: a
+  [path rule](#path-rules) added or changed to **Public**, or a sign-in rule or **Sign-in on some paths** entry
+  dropped. HomePort asks the gate's own rules about each path a rule or the paths mode names, before and after the
+  save, so a new spelling counts (rules match case), while a rule under a path that was already public, a rule on an
+  app that already was public everywhere, and rules on a `lan-only` app (they never reach past the LAN) don't alert.
+  Several paths opened in one save are one alert ("Paths on tv.example.com were made public: /api, /media"), naming
+  up to three; a path that looks like it holds a secret (a webhook token) is counted but never named.
 
 ### Path rules
 
@@ -104,7 +139,7 @@ app's `/api` is public. Each rule is a path prefix and what it needs:
 | Rule | Who passes |
 | --- | --- |
 | **Sign-in needed, even on the LAN** | Someone signed in and allowed: by the app's group and allow lists, or by the group the rule names (then the allow lists don't count, so `/admin` can be Admins only). LAN clients sign in too. |
-| **Public** | Everyone, signed in or not (an anonymous answer keeps the app's own caching, as open `paths` pages do). |
+| **Public** | Everyone, signed in or not (an anonymous answer keeps the app's own caching, as open `paths` pages do). Adding one, or changing a rule to it, raises a [security alert](#security-alerts). |
 | **LAN only** | Only LAN clients, without signing in; everyone else gets the `403` of `lan-only` mode, also for the gate's own paths under the prefix (a rule for `/.homeport` covers the HomePort bar's script and the host-cookie handshake). |
 | **Same as the app** | Whatever the mode says, to carve a longer path out of a shorter rule (`/admin` signed in, `/admin/assets` as the app). |
 

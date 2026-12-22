@@ -158,6 +158,69 @@ internal static class GateRules
         return networks.Count > MaxNetworks ? (networks, $"more than {MaxNetworks} networks") : (networks, null);
     }
 
+    /// <summary>
+    /// Ranges that are never anyone else's, so a LAN list may hold them at their natural size: private, Tailscale and
+    /// CGNAT, loopback, link-local and unique local addresses.
+    /// </summary>
+    private static readonly IPNetwork[] OwnNetworks =
+    [
+        IPNetwork.Parse("10.0.0.0/8"),
+        IPNetwork.Parse("172.16.0.0/12"),
+        IPNetwork.Parse("192.168.0.0/16"),
+        IPNetwork.Parse("100.64.0.0/10"),
+        IPNetwork.Parse("127.0.0.0/8"),
+        IPNetwork.Parse("169.254.0.0/16"),
+        IPNetwork.Parse("fc00::/7"),
+        IPNetwork.Parse("fe80::/10"),
+        IPNetwork.Parse("::1/128"),
+    ];
+
+    /// <summary>
+    /// Why <paramref name="entry"/> (a LAN network as typed) covers too much to count as home, or null when it doesn't or
+    /// isn't a network at all (<see cref="ParseNetworks"/> says so). Anything inside a private range (<see cref="OwnNetworks"/>)
+    /// is fine. Otherwise IPv4 shorter than /8 and IPv6 shorter than /16 cover a big part of the internet, and a public
+    /// network wider than /16 (IPv6: /32) is someone else's: anyone in it would get in as if they were at home.
+    /// </summary>
+    public static string? TooWide(string entry)
+    {
+        var (networks, invalid) = ParseNetworks([entry]);
+        if (invalid is not null || networks.Count != 1)
+        {
+            return null;
+        }
+
+        var network = networks[0];
+        if (OwnNetworks.Any(own => own.Contains(network.BaseAddress) && network.PrefixLength >= own.PrefixLength))
+        {
+            return null;
+        }
+
+        var ipv4 = network.BaseAddress.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork;
+        if (network.PrefixLength < (ipv4 ? 8 : 16))
+        {
+            return $"{entry.Trim()} covers a large part of the internet, not a home network. LAN lists are for your own networks, such as 192.168.1.0/24.";
+        }
+
+        return network.PrefixLength < (ipv4 ? 16 : 32)
+            ? $"{entry.Trim()} is a public network wider than {(ipv4 ? "/16" : "/32")}. LAN lists are for your own networks, such as 192.168.1.0/24, or a public range of yours no wider than that."
+            : null;
+    }
+
+    /// <summary>
+    /// The first problem with a LAN list's entries that cover too much (<see cref="TooWide"/>), or null. An entry that is
+    /// already in <paramref name="saved"/> passes: a list saved before this rule keeps working, and other changes can still
+    /// be saved next to it; the gate page warns about it instead (<see cref="TooWideEntries"/>).
+    /// </summary>
+    public static string? TooWideError(IEnumerable<string> entries, IEnumerable<string?>? saved)
+    {
+        var kept = (saved ?? []).OfType<string>().Select(entry => entry.Trim()).ToHashSet(StringComparer.Ordinal);
+        return entries.Where(entry => !kept.Contains(entry.Trim())).Select(TooWide).FirstOrDefault(problem => problem is not null);
+    }
+
+    /// <summary>The saved entries of a LAN list that cover too much (<see cref="TooWide"/>), for the gate page's warning.</summary>
+    public static List<string> TooWideEntries(IEnumerable<string?>? entries) =>
+        [.. (entries ?? []).OfType<string>().Where(entry => TooWide(entry) is not null).Select(entry => entry.Trim())];
+
     // A network inside ::ffff:0:0/96 (its base address can only be mapped when the prefix covers those 96 bits).
     private static IPNetwork Plain(IPNetwork network) =>
         network.BaseAddress.IsIPv4MappedToIPv6 && network.PrefixLength >= 96
