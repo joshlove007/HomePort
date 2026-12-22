@@ -45,7 +45,7 @@ internal sealed class DockPairing(TimeProvider time)
 
     /// <summary>
     /// The app's approval page with the parameters of protocol §10.2. <c>host_origin</c> is HomePort's origin and
-    /// <c>return_uri</c> the fixed path on it; the capabilities are those ticked.
+    /// <c>return_uri</c> the fixed path on it; the capabilities and browser features are those ticked.
     /// </summary>
     public static string PairingUrl(Uri host, DockManifest manifest, DockRequest request, string state)
     {
@@ -60,6 +60,13 @@ internal sealed class DockPairing(TimeProvider time)
             ("state", state),
             ("capabilities", DockRules.Join(request.Capabilities)),
         ];
+        // Since 1.1: the browser features the frame would get, so the app's admin sees them too (§10.2).
+        var permissions = DockGrants.Known(request.Permissions, DockGrants.Permissions).ToList();
+        if (permissions.Count > 0)
+        {
+            parameters = [.. parameters, ("permissions", DockRules.Join(permissions))];
+        }
+
         var query = string.Join('&', parameters.Select(p => $"{p.Name}={Uri.EscapeDataString(p.Value)}"));
         return url + (url.Contains('?', StringComparison.Ordinal) ? "&" : "?") + query;
     }

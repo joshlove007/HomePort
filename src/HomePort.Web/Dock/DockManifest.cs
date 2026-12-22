@@ -8,6 +8,12 @@ public sealed record DockSection(string Id, string Label, string Path, string? R
 
 public sealed record DockLink(string Rel, string Path, string? Label);
 
+/// <summary>A small page of the app a host can show inside its own pages (protocol 1.1 §8.3).</summary>
+public sealed record DockSurface(string Name, string Path, int MinHeight);
+
+/// <summary>Where the app describes itself to automation (protocol 1.1 §11.2): discovery only, never used by HomePort.</summary>
+public sealed record DockAgent(string? Mcp, string? OpenApi);
+
 public sealed record DockSearch(int MaxResults, int TimeoutMs, int MinQueryLength)
 {
     public static DockSearch Default { get; } = new(10, 1000, 2);
@@ -62,6 +68,13 @@ public sealed class DockManifest
     public string? PairingPath { get; init; }
 
     public string? Homepage { get; init; }
+
+    public IReadOnlyList<DockSurface> Surfaces { get; init; } = [];
+
+    /// <summary>Where a host's browser reads account status (protocol 1.1 §8.4); no query or fragment.</summary>
+    public string? StatusPath { get; init; }
+
+    public DockAgent? Agent { get; init; }
 
     public string EmbedUrl => Origin + EmbedPath;
 
@@ -161,6 +174,21 @@ public sealed class DockManifest
                 Path(oidc, "oidc.redirectPath");
             }
 
+            var surfaces = Surfaces(root);
+            string? status = null;
+            if (Object(root, "status") is { } statusRead)
+            {
+                status = statusRead.TryGetProperty("path", out var raw) && raw.ValueKind == JsonValueKind.String && raw.GetString()!.IndexOfAny(['?', '#']) >= 0
+                    ? Fail<string>("status.path", "must not have a query or fragment")
+                    : Path(statusRead, "status.path", required: true);
+            }
+
+            DockAgent? agent = null;
+            if (Object(root, "agent") is { } automation)
+            {
+                agent = new DockAgent(Path(automation, "agent.mcp"), Path(automation, "agent.openapi"));
+            }
+
             return new DockManifest
             {
                 Origin = origin,
@@ -182,7 +210,47 @@ public sealed class DockManifest
                 Search = search,
                 PairingPath = pairing,
                 Homepage = HttpsUrl(root, "homepage"),
+                Surfaces = surfaces,
+                StatusPath = status,
+                Agent = agent is { Mcp: null, OpenApi: null } ? null : agent,
             };
+        }
+
+        /// <summary><c>surfaces</c>: at most 8, by token name, each with a path and an optional <c>minHeight</c> (default 80).</summary>
+        private List<DockSurface> Surfaces(JsonElement root)
+        {
+            if (Object(root, "surfaces") is not { } surfaces)
+            {
+                return [];
+            }
+
+            var entries = surfaces.EnumerateObject().ToList();
+            if (entries.Count > 8)
+            {
+                problems.Add("surfaces may have at most 8 entries.");
+                return [];
+            }
+
+            var list = new List<DockSurface>();
+            foreach (var entry in entries)
+            {
+                var at = $"surfaces.{entry.Name}";
+                if (!DockRules.IsToken(entry.Name))
+                {
+                    Fail<string>($"surfaces[{DockRules.Number(list.Count)}]", "must be named with a lowercase token");
+                    continue;
+                }
+
+                if (entry.Value.ValueKind != JsonValueKind.Object)
+                {
+                    Fail<string>(at, "must be an object");
+                    continue;
+                }
+
+                list.Add(new DockSurface(entry.Name, Path(entry.Value, $"{at}.path", required: true) ?? "/", Integer(entry.Value, $"{at}.minHeight", 0, 2000) ?? 80));
+            }
+
+            return list;
         }
 
         private DockIcon Icon(JsonElement item, string at)

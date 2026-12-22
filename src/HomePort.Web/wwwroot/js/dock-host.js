@@ -146,6 +146,20 @@
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   };
 
+  // HomePort's accent (--hp-blue, which custom CSS may change) as the protocol's #rrggbb (§8.1), or nothing.
+  const accent = () => {
+    const value = getComputedStyle(document.documentElement).getPropertyValue('--hp-blue').trim().toLowerCase();
+    const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/.exec(value);
+    const color = short ? `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}` : value;
+    return /^#[0-9a-f]{6}$/.test(color) ? color : null;
+  };
+
+  // What dock:theme and the welcome's theme carry: the mode, and the accent when there is one.
+  const theme = () => {
+    const color = accent();
+    return color ? { mode: themeMode(), accent: color } : { mode: themeMode() };
+  };
+
   // --- Handshake (§7) ---------------------------------------------------------------------------------------------
   const hello = (pane, data) => {
     const s = state(pane);
@@ -176,7 +190,7 @@
     emit(pane, 'reset', {});
     const welcome = { type: 'dock:welcome', version: s.version, host: { name: 'HomePort' }, granted: [...s.granted] };
     if (s.granted.includes('theme')) {
-      welcome.theme = { mode: themeMode() };
+      welcome.theme = theme();
     }
     post(pane, welcome);
     emit(pane, 'ready', { granted: [...s.granted] });
@@ -332,10 +346,10 @@
 
   // --- Host to app (§8.1) -----------------------------------------------------------------------------------------
   document.addEventListener('hp:themechange', () => {
-    const mode = themeMode();
+    const current = theme();
     panes().forEach(pane => {
       if (grantedTo(pane, 'theme')) {
-        post(pane, { type: 'dock:theme', mode });
+        post(pane, { type: 'dock:theme', ...current });
       }
     });
   });
