@@ -32,8 +32,9 @@ internal static partial class AdminApiSetup
     }
 
     /// <summary>
-    /// After authorization (so the rate limits know the token): problem details for anything that fails under
-    /// <c>/api/admin/v1</c>, request bodies kept for idempotency keys, the rate limiter, and the token read counts.
+    /// Before authentication, so a failing bearer check is caught too: problem details for anything that fails under
+    /// <c>/api/admin/v1</c> (and for a request it couldn't read, which ASP.NET Core answers with an empty 400 or 415),
+    /// request bodies kept for idempotency keys, and the token read counts.
     /// </summary>
     public static void UseHomePortAdminApi(this WebApplication app)
     {
@@ -63,6 +64,13 @@ internal static partial class AdminApiSetup
             {
                 await next(http);
             }
+            catch (BadHttpRequestException bad) when (!http.Response.HasStarted)
+            {
+                // A body or query value the endpoint couldn't read (thrown in Development, an empty answer otherwise).
+                http.Response.Clear();
+                await WriteUnreadableAsync(http, bad.StatusCode);
+                return;
+            }
             catch (Exception exception) when (!http.Response.HasStarted && exception is not OperationCanceledException)
             {
                 // Only the kind of failure: an exception's message can quote data from the database or the request.
@@ -73,13 +81,54 @@ internal static partial class AdminApiSetup
                 return;
             }
 
+            if (!http.Response.HasStarted && http.Response.StatusCode >= 400 && http.Response.ContentType is null && http.Response.ContentLength is null)
+            {
+                await WriteUnreadableAsync(http, http.Response.StatusCode);
+                return;
+            }
+
             if (HttpMethods.IsGet(http.Request.Method) && http.Response.StatusCode < 400 && AgentAuth.CallerFrom(http.User) is { IsToken: true } caller)
             {
                 http.RequestServices.GetRequiredService<AdminApiReads>().Note(caller, AdminApiEndpoints.AreaOf(http));
             }
         });
+    }
+
+    /// <summary>
+    /// After authentication and before authorization: the token is checked first, so the rate limits go by token, and
+    /// a call its scopes refuse still counts against them.
+    /// </summary>
+    public static void UseHomePortAdminApiLimits(this WebApplication app)
+    {
+        app.Use(async (http, next) =>
+        {
+            if (http.GetEndpoint()?.Metadata.GetMetadata<AdminApiAccess>() is not null)
+            {
+                // Authorization asks the same handler again and gets this answer back, without a second check.
+                var result = await http.AuthenticateAsync(AgentAuth.Scheme);
+                if (result.Succeeded)
+                {
+                    http.User = result.Principal;
+                }
+            }
+
+            await next(http);
+        });
         app.UseRateLimiter();
     }
+
+    private static Task WriteUnreadableAsync(HttpContext http, int status) => Unreadable(status).ExecuteAsync(http);
+
+    /// <summary>The problem for a request that couldn't be read, which ASP.NET Core would answer without a body.</summary>
+    internal static IResult Unreadable(int status) => status switch
+    {
+        StatusCodes.Status400BadRequest => AdminProblem.Result(status, AdminProblem.CodeFor(status),
+            "The request couldn't be read: check the body is JSON of the right shape and each query value is the right kind."),
+        StatusCodes.Status413PayloadTooLarge => AdminProblem.Result(status, AdminProblem.CodeFor(status), "The body is too large."),
+        StatusCodes.Status415UnsupportedMediaType => AdminProblem.Result(status, AdminProblem.CodeFor(status),
+            "Send the body as JSON, with Content-Type: application/json."),
+        _ => AdminProblem.Result(status, AdminProblem.CodeFor(status), "The request was refused."),
+    };
 
     [LoggerMessage(EventId = 2505, Level = LogLevel.Error, Message = "Admin API {Method} {Route} failed ({Error})")]
     private static partial void LogFailed(ILogger logger, string method, string route, string error);
@@ -101,9 +150,15 @@ internal static class AdminApiEndpoints
         Tabs.CategoriesApiEndpoints.MapCategoriesAdminApi(api);
         Users.GroupsApiEndpoints.MapGroupsAdminApi(api);
 
-        // Anything else under the group is a problem-details 404, never a page.
-        api.MapFallback(() => AdminProblem.Result(StatusCodes.Status404NotFound, "not-found",
-                "There's no such admin API route. The routes are listed in /openapi/v1.json (needs the read scope)."))
+        // Anything else under the group is a problem-details 404, never a page. "{**path}", since the default pattern
+        // leaves out paths whose last segment looks like a file name (x.json). Routing also lands here when a route
+        // takes JSON and the body isn't marked as JSON (without this fallback it would answer an empty 415), so such a
+        // body is a 415 here: no admin API route takes anything else.
+        api.MapFallback("{**path}", (HttpRequest request) =>
+                (request.ContentLength > 0 || !string.IsNullOrEmpty(request.ContentType)) && !request.HasJsonContentType()
+                    ? AdminApiSetup.Unreadable(StatusCodes.Status415UnsupportedMediaType)
+                    : AdminProblem.Result(StatusCodes.Status404NotFound, "not-found",
+                        "There's no such admin API route. The routes are listed in /openapi/v1.json (needs the read scope)."))
             .ExcludeFromDescription();
 
         app.MapAdminApiOpenApi();
