@@ -713,6 +713,28 @@ public sealed class RestoreApplyTests
         Assert.True(File.Exists(thisOne));
     }
 
+    [Fact]
+    public async Task A_failed_restore_that_cannot_be_marked_failed_stops_startup_instead_of_being_retried_later()
+    {
+        using var data = new TempDirectory();
+        await StageExportAsync(data, "unrenamed-marker-admin", () => Task.CompletedTask);
+        SqliteConnection.ClearAllPools();
+        var marker = PendingRestore.Read(data.Path)! with { Step = RestoreStep.Copied, Previous = "failed" };
+        var markerPath = Path.Combine(PendingRestore.Folder(data.Path), PendingRestore.MarkerName);
+        await File.WriteAllTextAsync(markerPath, JsonSerializer.Serialize(marker, WebJson), Ct);
+
+        // The swap fails, and the failed marker can't take the marker's place: run on, the next start would try the
+        // restore again after the retention may have pruned this one's safety copy.
+        Directory.CreateDirectory(Path.Combine(data.Path, BackupFolders.PreviousFolderName, "failed", DatabaseSetup.DatabaseFileName));
+        Directory.CreateDirectory(Path.Combine(PendingRestore.Folder(data.Path), PendingRestore.FailedMarkerName, "in-the-way"));
+        var stopped = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance, protection: null));
+
+        Assert.Contains("couldn't mark it as failed", stopped.Message, StringComparison.Ordinal);
+        Assert.True(File.Exists(markerPath));
+        Assert.True(File.Exists(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName)));
+    }
+
     private sealed class FixedTime(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;

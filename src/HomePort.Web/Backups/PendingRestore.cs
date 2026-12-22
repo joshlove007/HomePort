@@ -224,7 +224,19 @@ internal static partial class PendingRestore
                 }
 
                 LogFailed(logger, exception);
-                TryMove(markerPath, Path.Combine(folder, FailedMarkerName));
+
+                // The marker has to go, or a later start would try again without a fresh safety copy, after the
+                // retention may have pruned this one (it's an ordinary backup while the restore isn't applied).
+                try
+                {
+                    File.Move(markerPath, Path.Combine(folder, FailedMarkerName), overwrite: true);
+                }
+                catch (Exception renaming) when (renaming is IOException or UnauthorizedAccessException)
+                {
+                    throw new InvalidOperationException(
+                        $"A restore failed and nothing changed, but HomePort couldn't mark it as failed, so it didn't start rather than retry it " +
+                        $"later. Delete {markerPath} (or the whole {folder} folder) and start HomePort again.", renaming);
+                }
                 return new RestoreOutcome(marker, Applied: false, marker?.SafetyBackup,
                     "The restore couldn't be applied, so nothing changed. The details are in HomePort's log.", []);
             }
@@ -656,20 +668,6 @@ internal static partial class PendingRestore
         foreach (var old in root.EnumerateDirectories().OrderByDescending(d => d.Name, StringComparer.Ordinal).Skip(PreviousKept))
         {
             BackupFolders.TryDelete(old.FullName);
-        }
-    }
-
-    private static void TryMove(string from, string to)
-    {
-        try
-        {
-            if (File.Exists(from))
-            {
-                File.Move(from, to, overwrite: true);
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
         }
     }
 

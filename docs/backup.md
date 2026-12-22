@@ -160,7 +160,8 @@ and the security alerts watcher log it and treat the gate as off instead of stop
 a `lanNetworks` list that is `null` or has a `null` in it.
 
 If the swap fails, the old database is put back, the marker is renamed `restore.failed.json` and HomePort starts as it
-was, with the reason in its log and on the page. If even putting it back fails, for the database or any of its
+was, with the reason in its log and on the page (if the marker can't be renamed, HomePort stops instead, so the restore
+isn't tried again later without a fresh safety copy). If even putting it back fails, for the database or any of its
 `-wal`/`-journal` files (the WAL can hold the last commits), or an earlier failed start left one of them in
 `restore-previous/<time>/`, HomePort stops instead of starting with an empty or incomplete database, and says which
 files are still there. Starting again retries the restore.
