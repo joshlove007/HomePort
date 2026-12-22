@@ -872,7 +872,7 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 
 ### Docked apps
 
-HomePort is a Dock host: wire version 1, document revision 1.1.0 (without surfaces and status reads yet) of [the Dock protocol](dock/protocol.md) (the spec;
+HomePort is a Dock host: wire version 1, document revision 1.1.0 (without status reads yet) of [the Dock protocol](dock/protocol.md) (the spec;
 the admin guide is [docking.md](docking.md)). Everything is in `Dock/`, plus `Components/Admin/DockSection.razor` (the
 tab editor's part) and `DockReturnPage.razor` (`/admin/dock/return`). In the tab editor, `DockSection` (`Detect`) looks
 for a manifest once the address has settled for 600 ms (an Admin only; each look counts against the frame check's
@@ -936,6 +936,19 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   `replaceState` only, pushes the tab's last page when switching to it, and sets the title and the header's Open in a
   new window from the page. `nohello` shows the hint bar (`data-hint="dock"`, "<app> didn't connect"). After a hello,
   the "Not loading?" bar never comes back for that load, and a late "down" from the server is ignored.
+- **Surfaces** (§8.3; `DockSurfaces`, `Components/Portal/DockSurfaceFrame.razor`). `DockGrants.Surfaces` lists the
+  three HomePort has a place for; pairing asks for the ticked ones (`surfaces=`), grants what comes back, and runs the
+  framing check on each one's page, leaving out any that fail (`DockApp.Surfaces`). `DockSurfaces.FindAsync` finds
+  the surface for a caller's group: an enabled tab they can see, docked with the `surfaces` capability and that surface
+  granted. Account › Security shows `account.security` instead of "Managed by your directory", Account › Profile shows
+  `account.profile` for directory accounts (in place of the details form when nothing in it is editable), and the
+  user editor shows `admin.user` with `data-dock-subject` (the `objectGUID`, only with `DirectoryType` Active
+  Directory, `DockSurfaces.SubjectAsync`). The frame has the tab's attributes and grants `theme` and `surfaces` only;
+  `dock-host.js` (also loaded by `AdminLayout`) handles it like a pane with its own handshake, sends `dock:context`
+  after each welcome and when `data-dock-subject` changes, applies `dock:resize` (height only, clamped from `minHeight`
+  to 4,000 px, 10 a second), turns `dock:open` into `/tab/<name>?at=<path>` (2 a second per app), and sets the box's
+  `data-state` (`ready`, or `nohello` after 4 s, which shows the link to the tab). Pages with a surface send COOP
+  `same-origin-allow-popups`, as the portal does.
 - **`js/dock-ui.js`** draws, with `textContent` only: the page's title after the header title (`.hp-header-crumb`,
   unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title (4
   inline at most, the rest and anything that doesn't fit under More; one Sections menu at 700px and below), the badge on

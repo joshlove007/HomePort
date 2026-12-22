@@ -20,7 +20,14 @@
 
   const VERSIONS = [1];
   const CAPABILITIES = ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts'];
-  const NEEDS = { 'dock:location': 'navigate', 'dock:sections': 'sections', 'dock:badge': 'badge', 'dock:results': 'search', 'dock:shortcut': 'shortcuts' };
+  // What applies in a surface frame (§8.3): its own messages, and the theme.
+  const SURFACE_CAPABILITIES = ['theme', 'surfaces'];
+  const NEEDS = {
+    'dock:location': 'navigate', 'dock:sections': 'sections', 'dock:badge': 'badge', 'dock:results': 'search', 'dock:shortcut': 'shortcuts',
+    'dock:resize': 'surfaces', 'dock:open': 'surfaces',
+  };
+  const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  const SURFACE_MAX_HEIGHT = 4000;
   const TOKEN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
   const REQUEST_ID = /^[A-Za-z0-9_-]{1,32}$/;
   const TONES = ['info', 'warning', 'danger'];
@@ -81,14 +88,19 @@
   const states = new WeakMap();
   // A search waiting for the one in flight, per pane.
   const queued = new WeakMap();
+  // A docked tab's pane, or a surface's box on another HomePort page (§8.3, DockSurfaceFrame.razor): each with its own
+  // frame, handshake and state. "pane" below means either.
   const panes = () => [...document.querySelectorAll('.hp-pane[data-dock-origin]')];
-  const frameOf = pane => pane.querySelector('iframe.hp-frame');
+  const surfaces = () => [...document.querySelectorAll('.hp-dock-surface[data-dock-origin]')];
+  const hosts = () => [...panes(), ...surfaces()];
+  const isSurface = pane => pane.classList.contains('hp-dock-surface');
+  const frameOf = pane => pane.querySelector(isSurface(pane) ? 'iframe.hp-dock-surface-frame' : 'iframe.hp-frame');
   const state = pane => {
     let s = states.get(pane);
     if (!s) {
       s = {
         origin: pane.dataset.dockOrigin,
-        allowed: tokens(pane.dataset.dockGrants).filter(token => CAPABILITIES.includes(token)),
+        allowed: tokens(pane.dataset.dockGrants).filter(token => (isSurface(pane) ? SURFACE_CAPABILITIES : CAPABILITIES).includes(token)),
         version: 0,
         granted: [],
         welcomed: false,
@@ -101,6 +113,7 @@
         shortcutRate: bucket(2, 2),
         navigateRate: bucket(4, 4),
         searchRate: bucket(4, 4),
+        resizeRate: bucket(10, 10),
         location: null,
         // The last sections and badge, for scripts that start after the app sent them (dock-ui.js).
         sections: null,
@@ -112,7 +125,7 @@
     }
     return s;
   };
-  const paneFor = source => panes().find(pane => frameOf(pane)?.contentWindow === source) || null;
+  const paneFor = source => hosts().find(pane => frameOf(pane)?.contentWindow === source) || null;
   const grantedTo = (pane, capability) => {
     const s = state(pane);
     return s.welcomed && s.granted.includes(capability);
@@ -139,7 +152,8 @@
 
   // The theme as people see it: their choice, or the system's when they chose System.
   const themeMode = () => {
-    const chosen = document.querySelector('.hp-portal')?.dataset.theme || document.documentElement.dataset.theme;
+    // header.js writes the choice on the root element at once; an admin page's own copy follows a render later.
+    const chosen = document.documentElement.dataset.theme || document.querySelector('.hp-portal, .hp-admin')?.dataset.theme;
     if (chosen === 'light' || chosen === 'dark') {
       return chosen;
     }
@@ -155,9 +169,9 @@
   };
 
   // What dock:theme and the welcome's theme carry: the mode, and the accent when there is one.
-  const theme = () => {
+  const theme = (mode = themeMode()) => {
     const color = accent();
-    return color ? { mode: themeMode(), accent: color } : { mode: themeMode() };
+    return color ? { mode, accent: color } : { mode };
   };
 
   // --- Handshake (§7) ---------------------------------------------------------------------------------------------
@@ -193,8 +207,41 @@
       welcome.theme = theme();
     }
     post(pane, welcome);
+    if (isSurface(pane)) {
+      pane.dataset.state = 'ready';
+      sendContext(pane);
+    }
     emit(pane, 'ready', { granted: [...s.granted] });
   };
+
+  // A surface's context (§8.1): its name, and for admin.user only the account on screen, by objectGUID. Sent after each
+  // welcome and whenever data-dock-subject changes; no answer comes back.
+  const sendContext = pane => {
+    if (!isSurface(pane) || !grantedTo(pane, 'surfaces')) {
+      return;
+    }
+    const surface = pane.dataset.dockSurface;
+    const subject = pane.dataset.dockSubject;
+    if (!isToken(surface)) {
+      return;
+    }
+    const context = { type: 'dock:context', surface };
+    if (surface === 'admin.user' && GUID.test(subject || '')) {
+      context.subject = { kind: 'user', id: subject };
+    }
+    post(pane, context);
+  };
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(changes => changes.forEach(change => {
+      const pane = change.target instanceof Element && change.target.closest('.hp-dock-surface[data-dock-origin]');
+      if (pane && states.has(pane)) {
+        sendContext(pane);
+      }
+    })).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['data-dock-subject'] });
+  }
+
+  // dock:open (§8.2): the app's docked tab, at that page. Two a second for each app.
+  const openRates = new Map();
 
   // --- App to host (§8.2) -----------------------------------------------------------------------------------------
   const handlers = {
@@ -265,6 +312,27 @@
       emit(pane, 'results', { requestId: data.requestId, query: pending.query, items });
       sendQueued(pane);
     },
+    // Height only, within the surface's minHeight and HomePort's own maximum; never width or position.
+    'dock:resize': (pane, data, s) => {
+      if (!Number.isInteger(data.height) || data.height < 0 || data.height > 100000 || !take(s.resizeRate)) {
+        return;
+      }
+      const min = Number.parseInt(pane.dataset.dockMinHeight, 10) || 0;
+      const frame = frameOf(pane);
+      if (frame) {
+        frame.style.height = `${Math.min(Math.max(data.height, min), SURFACE_MAX_HEIGHT)}px`;
+      }
+    },
+    'dock:open': (pane, data, s) => {
+      const path = cleanPath(data.path, s.origin);
+      if (!openRates.has(s.origin)) {
+        openRates.set(s.origin, bucket(2, 2));
+      }
+      if (path === null || !pane.dataset.tab || !take(openRates.get(s.origin))) {
+        return;
+      }
+      window.location.assign(`/tab/${encodeURIComponent(pane.dataset.tab)}?at=${encodeURIComponent(path)}`);
+    },
     'dock:shortcut': (pane, data, s) => {
       // Only while that frame has focus: an app in the background can't open the palette.
       if (data.name === 'search' && document.activeElement === frameOf(pane) && take(s.shortcutRate)) {
@@ -300,7 +368,8 @@
       return;
     }
     const needs = NEEDS[data.type];
-    if (!needs || !s.welcomed || data.dock !== s.version || !s.granted.includes(needs)) {
+    // Surface messages come only from surface frames, and a surface frame sends nothing else (§8.3).
+    if (!needs || !s.welcomed || data.dock !== s.version || !s.granted.includes(needs) || (needs === 'surfaces') !== isSurface(pane)) {
       return;
     }
     handlers[data.type](pane, data, s);
@@ -309,7 +378,7 @@
   // A frame's load: count documents, and offer "Open in a new window" when no hello follows within 4 s (§7.6).
   document.addEventListener('load', event => {
     const frame = event.target;
-    const pane = frame instanceof HTMLIFrameElement ? frame.closest('.hp-pane[data-dock-origin]') : null;
+    const pane = frame instanceof HTMLIFrameElement ? frame.closest('.hp-pane[data-dock-origin], .hp-dock-surface[data-dock-origin]') : null;
     if (!pane || frameOf(pane) !== frame) {
       return;
     }
@@ -340,14 +409,20 @@
         s.location = null;
         emit(pane, 'reset', {});
         emit(pane, 'nohello', {});
+        if (isSurface(pane)) {
+          // The box gives way to a link to the app's tab (§8.3): never an empty box around a refused frame.
+          pane.dataset.state = 'nohello';
+        }
       }
     }, NO_HELLO_MS);
   }, true);
 
   // --- Host to app (§8.1) -----------------------------------------------------------------------------------------
-  document.addEventListener('hp:themechange', () => {
-    const current = theme();
-    panes().forEach(pane => {
+  document.addEventListener('hp:themechange', event => {
+    // The event says which it is now (header.js); the page's attributes may not have caught up yet.
+    const dark = event.detail?.dark;
+    const current = typeof dark === 'boolean' ? theme(dark ? 'dark' : 'light') : theme();
+    hosts().forEach(pane => {
       if (grantedTo(pane, 'theme')) {
         post(pane, { type: 'dock:theme', ...current });
       }

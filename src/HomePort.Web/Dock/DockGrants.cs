@@ -18,7 +18,22 @@ internal static class DockGrants
         new("badge", "Tab badge", "Show {0}'s alerts on its tab, such as \"Recovery not set up\"."),
         new("search", "Search", "Add {0}'s results to HomePort's search. {0} sees what people type when they search, and searches with their rights there."),
         new("shortcuts", "Ctrl+K", "Let Ctrl+K inside {0} open HomePort's search."),
+        new("surfaces", "Cards in HomePort's pages", "Show {0}'s own cards inside HomePort's account and admin pages."),
     ];
+
+    /// <summary>
+    /// The surfaces HomePort has a place for (protocol §8.3), with where each appears. Granted one by one; the
+    /// <c>surfaces</c> capability goes with them. {0} is the app's name.
+    /// </summary>
+    public static readonly DockChoice[] Surfaces =
+    [
+        new("account.profile", "Profile card", "{0}'s card for each person's directory details, on Account › Profile."),
+        new("account.security", "Password card", "{0}'s password and sign-in security card, on Account › Security."),
+        new("admin.user", "User editor card", "{0}'s directory actions for the person being edited, in Admin › Users. It tells {0} which person that is."),
+    ];
+
+    /// <summary>The capabilities that apply in a surface frame (protocol §8.3); the rest don't.</summary>
+    public static readonly string[] SurfaceCapabilities = ["theme", "surfaces"];
 
     /// <summary>
     /// Browser features a docked app may be given in the iframe's <c>allow</c> (protocol §17). Passkeys

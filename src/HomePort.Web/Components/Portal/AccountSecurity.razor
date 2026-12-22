@@ -3,6 +3,8 @@
 @attribute [AccountLink("Security", "Your password and two-factor sign-in", Order = 10, Icon = Icons.Material.Outlined.Shield)]
 @using HomePort.Web.Auth.Oidc
 @using HomePort.Web.Components.Layout
+@using HomePort.Web.Dock
+@using HomePort.Web.Hosting
 @using HomePort.Web.SelfService
 @using HomePort.Web.Users
 @using Microsoft.AspNetCore.DataProtection
@@ -29,6 +31,20 @@
         <p class="hp-account-note hp-account-note-warn" role="alert">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_error</span></p>
     }
 
+    @if (_offer == PasswordChangeOffer.Directory && _surface is { } surface)
+    {
+        @* A docked app's password card (docs/dock/protocol.md §8.3) takes the place of "Managed by your directory":
+           the change happens right here, typed into the app's own page, which HomePort can't read. *@
+        <section class="hp-account-card" id="password" aria-labelledby="security-password">
+            <div class="hp-account-card-head">
+                <h2 id="security-password">Password</h2>
+                <span class="hp-pill">From @surface.TabName</span>
+            </div>
+            <DockSurfaceFrame View="surface" Title="@($"{surface.TabName}: password and sign-in security")" />
+        </section>
+    }
+    else
+    {
     <section class="hp-account-card" id="password" aria-labelledby="security-password">
         <div class="hp-account-card-head">
             <h2 id="security-password">Password</h2>
@@ -100,6 +116,7 @@
             }
         }
     </section>
+    }
 
     <section class="hp-account-card" aria-labelledby="security-2fa">
         <div class="hp-account-card-head">
@@ -203,6 +220,9 @@
     private int? EndedSessions { get; set; }
 
     private PasswordChangeOffer _offer;
+
+    // A docked app's account.security surface, for people whose password is the directory's.
+    private DockSurfaceView? _surface;
     private IReadOnlyList<AccountSignIn> _methods = [];
     private string? _resetUrl;
     private string _resetText = "Forgot password?";
@@ -256,6 +276,15 @@
             var portal = (await Settings.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, Aborted)).PasswordPortal;
             _portalChange = portal.ChangeLink;
             _portalName = portal.DisplayName;
+            if (_offer == PasswordChangeOffer.Directory)
+            {
+                _surface = await DockSurfaces.FindAsync(Db, Settings, CurrentUser.From(HttpContext).GroupId, "account.security", Aborted);
+                if (_surface is not null)
+                {
+                    // The app's frame may sign in through a popup (protocol §13.2), as on the portal page.
+                    HttpContext.Response.Headers[SecurityHeaders.OpenerPolicyHeader] = SecurityHeaders.FramingPageOpenerPolicy;
+                }
+            }
         }
 
         // Only on the page loaded after a change: any form posted from it (the page's address still has ?password=changed)

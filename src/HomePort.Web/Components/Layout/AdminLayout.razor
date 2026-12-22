@@ -17,6 +17,8 @@
     <link rel="stylesheet" href="@Assets["css/admin-lists.css"]" />
     <script src="@Assets["js/header.js"]" defer></script>
     <script src="@Assets["js/admin-focus.js"]" defer></script>
+    @* For a docked app's card in the user editor (docs/dock/protocol.md §8.3). *@
+    <script src="@Assets["js/dock-host.js"]" defer></script>
 </HeadContent>
 <MudThemeProvider @ref="_themeProvider" Theme="HomePortTheme.Theme" IsDarkMode="_isDarkMode" ObserveSystemDarkModeChange="false" />
 @((MarkupString)ThemeStyle)
@@ -142,6 +144,12 @@
         {
             NavFolded = HttpContext.Request.Cookies[NavCookie];
             var menu = await PortalMenu.GetAsync(HttpContext);
+            // A docked app's card in the user editor may sign in through a popup (protocol §13.2), as on the portal page.
+            // The dialog opens on the live connection, too late for headers, so the admin pages' first response sets it.
+            if (menu.Docks.Apps.Values.Any(app => Dock.DockRules.Tokens(app.Surfaces).Contains("admin.user") && !HttpContext.Response.HasStarted))
+            {
+                HttpContext.Response.Headers[Hosting.SecurityHeaders.OpenerPolicyHeader] = Hosting.SecurityHeaders.FramingPageOpenerPolicy;
+            }
             var portal = await HeaderModel.ForPortalAsync(HttpContext, menu, failed: false);
             // The quick switcher itself is static markup App.razor renders outside the live page (AdminSwitcher).
             Header = portal with
