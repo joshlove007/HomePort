@@ -15,13 +15,16 @@ internal sealed record IdentityLink(string Provider, string Issuer, string Subje
 /// Writes what a source says about a person (<see cref="IdentityValues"/>) to their account, after a directory or single
 /// sign-on sign-in and in the scheduled directory refresh. Only the fields that source manages for the account change
 /// (see <see cref="UserIdentity"/>); the short user name never does. A principal name or address another account
-/// already has is never taken: the old value stays, and a warning and a <c>user.attributes-collision</c> audit entry say
-/// so. A sync never changes which account a sign-in reaches: it runs after the sign-in found the account, needs the very
-/// link that sign-in used, and works in its own database scope and write transaction, so a failure leaves the sign-in
-/// alone.
+/// already has is never taken: the old principal name or email stays, a conflicting other address is left out of the
+/// list, and a warning and a <c>user.attributes-collision</c> audit entry say which. A sync never changes which account
+/// a sign-in reaches: it runs after the sign-in found the account, needs the very link that sign-in used, and works in
+/// its own database scope and write transaction, so a failure leaves the sign-in alone.
 /// </summary>
 internal static partial class IdentitySync
 {
+    // A principal name or email another account has leaves the account's own value as it was.
+    private const string KeptOld = "kept the old value";
+
     /// <summary>Applies <paramref name="values"/> from <paramref name="sourceKey"/>. Null when nothing could be applied (no such link, a failure).</summary>
     public static async Task<IdentitySnapshot?> ApplyAsync(
         IServiceScopeFactory scopes, int userId, string sourceKey, IdentityLink link, IdentityValues values, ILogger logger, CancellationToken cancellationToken)
@@ -65,7 +68,7 @@ internal static partial class IdentitySync
             {
                 if (principal.Value is { } value && await UserIdentity.TakenByAsync(db, value, user.Id, cancellationToken) is { } other)
                 {
-                    changes.Collision("principal name", other);
+                    changes.Collision("principal name", other, KeptOld);
                 }
                 else
                 {
@@ -78,7 +81,7 @@ internal static partial class IdentitySync
             {
                 if (email.Value is { } value && await UserIdentity.TakenByAsync(db, value, user.Id, cancellationToken) is { } other)
                 {
-                    changes.Collision("email", other);
+                    changes.Collision("email", other, KeptOld);
                 }
                 else
                 {
@@ -95,7 +98,7 @@ internal static partial class IdentitySync
                 {
                     if (await UserIdentity.TakenByAsync(db, address, user.Id, cancellationToken) is { } other)
                     {
-                        changes.Collision("other email", other);
+                        changes.Collision("other email address", other, "left that address out");
                     }
                     else
                     {
@@ -129,11 +132,11 @@ internal static partial class IdentitySync
                 Audit(db, user, now, "user.attributes", $"{AdminAudit.Describe("User", user.Id, user.Username, changes.Changed)} from {source.Label}");
             }
 
-            foreach (var (field, other) in changes.Collisions)
+            foreach (var (field, other, outcome) in changes.Collisions)
             {
-                LogCollision(logger, user.Id, field, source.Label, other);
+                LogCollision(logger, user.Id, field, source.Label, other, outcome);
                 Audit(db, user, now, "user.attributes-collision",
-                    $"{AdminAudit.Describe("User", user.Id, user.Username)}: the {field} from {source.Label} already belongs to account {other}; kept the old value");
+                    $"{AdminAudit.Describe("User", user.Id, user.Username)}: the {field} from {source.Label} already belongs to account {other}; {outcome}");
             }
 
             await db.SaveChangesAsync(cancellationToken);
@@ -198,13 +201,14 @@ internal static partial class IdentitySync
     {
         public List<string> Changed { get; } = [];
 
-        public List<(string Field, int Other)> Collisions { get; } = [];
+        /// <summary>Values another account already has: the field, that account, and what this sync did instead.</summary>
+        public List<(string Field, int Other, string Outcome)> Collisions { get; } = [];
 
-        public void Collision(string field, int other) => Collisions.Add((field, other));
+        public void Collision(string field, int other, string outcome) => Collisions.Add((field, other, outcome));
     }
 
-    [LoggerMessage(EventId = 760, Level = LogLevel.Warning, Message = "User {UserId}: the {Field} from {Source} already belongs to account {OtherUserId}; kept the old value")]
-    private static partial void LogCollision(ILogger logger, int userId, string field, string source, int otherUserId);
+    [LoggerMessage(EventId = 760, Level = LogLevel.Warning, Message = "User {UserId}: the {Field} from {Source} already belongs to account {OtherUserId}; {Outcome}")]
+    private static partial void LogCollision(ILogger logger, int userId, string field, string source, int otherUserId, string outcome);
 
     [LoggerMessage(EventId = 761, Level = LogLevel.Debug, Message = "User {UserId}: {Source} has a different short user name; HomePort never renames an account")]
     private static partial void LogUsernameDiffers(ILogger logger, int userId, string source);

@@ -208,8 +208,9 @@ attributes section (`Components/Admin/UserAttributesSection.razor`, Admins only)
   directory photo refresh). It only writes the fields that source manages, only through the link that sign-in used,
   in its own scope and write transaction; failures never affect the sign-in. A value the source no longer has clears
   the field; an entry that couldn't be read changes nothing. It never renames an account (`Username`), and never takes
-  a principal name or address another account has as user name, principal name or address: the old value stays and a
-  warning and a `user.attributes-collision` audit entry say so. Changes are audited as `user.attributes`. OIDC
+  a principal name or address another account has as user name, principal name or address: the old principal name or
+  email stays, a conflicting other address is left out of the list, and a warning and a `user.attributes-collision`
+  audit entry say which. Changes are audited as `user.attributes`. OIDC
   providers only fill the principal name and addresses when they vouch for their names (Entra members of the
   configured tenant, presets with a login claim, generic providers with "trust usernames"), and the standard `email`
   claim only when the provider vouches for that address.
@@ -252,7 +253,9 @@ their editor (`GroupMappingEditor`, with its own labels and "everyone else" text
   accounts only use the local fallback when the bind was `Unreachable` (`LdapDirectory.SignInAsync` returns the bind
   status). `DirectoryAttributeRefresh` applies the mapping too.
 - "Test as user" is `DirectoryGroupPreview.RunAsync`, shared by the page and `POST /api/directory-groups/preview`; it
-  applies the same exemptions as sign-in before it says anything.
+  finds the account like sign-in does (`UserIdentity.FindForSignInAsync`, then the account's own user name for the
+  lookup) and applies the same exemptions as sign-in before it says anything. With the mapping off it still says what
+  the mapping would do, but the outcome fields (`groupId`, `denied`, `account`) are what sign-in really does.
 - Saving asks for a confirmation whenever who becomes a Co-Admin or Admin may change (`DirectoryGroupsAdmin.NeedsConfirmation`,
   checked again on the server; the dialog names everyone through `PrivilegedPopulations`).
 

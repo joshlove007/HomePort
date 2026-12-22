@@ -281,8 +281,8 @@ else
                 return;
             }
 
-            var updated = await AttributeRefresh.RefreshAsync(CancellationToken.None);
-            Snackbar.Add($"Linked accounts checked; {updated} updated.", Severity.Success);
+            var result = await AttributeRefresh.RefreshAsync(CancellationToken.None);
+            Snackbar.Add(result.Message, result.Stopped ? Severity.Warning : Severity.Success);
         }
         finally
         {
