@@ -139,6 +139,15 @@ public sealed class BackupArchiveTests
 
         Assert.Contains("certificate", refused.Message, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(target, "keys", HomePort.Web.Auth.Oidc.EntraCertificate.FileName)));
+
+        // And an export doesn't offer one a restore would refuse.
+        var database = Path.Combine(temp.Path, "source.db");
+        var big = Path.Combine(temp.Path, "big.protected");
+        await File.WriteAllTextAsync(database, "not really a database", Ct);
+        await File.WriteAllBytesAsync(big, new byte[ArchiveSecrets.MaxCertificateBytes + 1], Ct);
+        var export = await Assert.ThrowsAsync<BackupArchiveException>(() => BackupArchive.WriteAsync(new MemoryStream(), Passphrase, database, [(certificate, big)],
+            new BackupManifest { Created = DateTime.UtcNow, HomePortVersion = "test" }, Ct, BackupCrypto.MinIterations));
+        Assert.Contains("try again", export.Message, StringComparison.Ordinal);
     }
 
     [Fact]

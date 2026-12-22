@@ -105,9 +105,9 @@ internal static partial class BackupArchive
 
     /// <summary>
     /// Writes the encrypted archive: the database copy, <paramref name="files"/>, then the manifest. Refuses (with
-    /// <see cref="BackupArchiveException"/>) an archive <see cref="ExtractAsync"/> would refuse for its size: a manifest
-    /// over its cap, or more than <paramref name="maxBytes"/> to unpack, the manifest included. The limits are
-    /// parameters for tests only.
+    /// <see cref="BackupArchiveException"/>) an archive <see cref="ExtractAsync"/> would refuse for its size: an Entra
+    /// certificate or a manifest over its cap, or more than <paramref name="maxBytes"/> to unpack, the manifest included.
+    /// The limits are parameters for tests only.
     /// </summary>
     public static async Task<BackupManifest> WriteAsync(
         Stream output, string passphrase, string databaseCopy, IReadOnlyList<(string Entry, string Source)> files, BackupManifest manifest,
@@ -122,6 +122,11 @@ internal static partial class BackupArchive
             foreach (var (entry, source) in files.Prepend((DatabasePath, databaseCopy)))
             {
                 await using var content = File.OpenRead(source);
+                if (entry == CertificatePath && content.Length > ArchiveSecrets.MaxCertificateBytes)
+                {
+                    throw new BackupArchiveException(
+                        "The Entra sign-in certificate is larger than a restore accepts. Make a new one on the single sign-on page, or export without the key ring, and try again.");
+                }
                 var item = new PaxTarEntry(TarEntryType.RegularFile, entry)
                 {
                     Mode = UnixFileMode.UserRead | UnixFileMode.UserWrite,

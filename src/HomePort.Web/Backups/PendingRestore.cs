@@ -485,8 +485,9 @@ internal static partial class PendingRestore
     private static string Quote(string identifier) => $"\"{identifier.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
     // The old database and its WAL/journal move together (a stale WAL beside the new file would corrupt it). If the swap
-    // fails they all move back; one that can't stops startup, since the database without its WAL could lose what was
-    // committed last.
+    // fails they all move back; if any database file is still set aside then (one that couldn't move back now, or one an
+    // earlier failed start left there), startup stops, since the database without its WAL could lose what was committed
+    // last.
     private static void SwapDatabase(string live, string staged, string previous)
     {
         var moved = new List<(string From, string To)>();
@@ -506,7 +507,7 @@ internal static partial class PendingRestore
         }
         catch (Exception exception)
         {
-            if (MoveBack(moved) is { Count: > 0 } stuck)
+            if (RollBack(moved, previous) is { Count: > 0 } stuck)
             {
                 throw new InvalidOperationException(
                     $"A restore failed and HomePort couldn't put all of its database back: {string.Join(", ", stuck)} still in {previous}. " +
@@ -520,10 +521,12 @@ internal static partial class PendingRestore
         }
     }
 
-    /// <summary>Moves each file back where it came from, newest move first; returns the names of those that couldn't be.</summary>
-    internal static List<string> MoveBack(List<(string From, string To)> moved)
+    /// <summary>
+    /// Moves each file back where it came from, newest move first, and returns the names of the database files still in
+    /// <paramref name="previous"/> afterwards: this restore's own folder, so whatever is left there didn't get back.
+    /// </summary>
+    internal static List<string> RollBack(List<(string From, string To)> moved, string previous)
     {
-        var stuck = new List<string>();
         foreach (var (from, to) in Enumerable.Reverse(moved))
         {
             try
@@ -532,11 +535,11 @@ internal static partial class PendingRestore
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                stuck.Add(Path.GetFileName(from));
+                // Still in previous, so it's reported below.
             }
         }
 
-        return stuck;
+        return [.. DatabaseFiles.Select(suffix => DatabaseSetup.DatabaseFileName + suffix).Where(name => File.Exists(Path.Combine(previous, name)))];
     }
 
     // Throws when it can't finish; the restored folder stays staged until it's in place, so a later start finishes it.

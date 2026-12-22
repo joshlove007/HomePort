@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using System.Xml.Linq;
 using HomePort.Data;
 using HomePort.Web.Auth;
@@ -20,6 +21,7 @@ namespace HomePort.Tests.Backups;
 public sealed class RestoreApplyTests
 {
     private const string Passphrase = "synthetic passphrase for tests";
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -622,11 +624,36 @@ public sealed class RestoreApplyTests
 
         // Something took the WAL's place in the meantime.
         Directory.CreateDirectory(live + "-wal");
-        var stuck = PendingRestore.MoveBack([(live, Path.Combine(previous, "homeport.db")), (live + "-wal", Path.Combine(previous, "homeport.db-wal"))]);
+        var stuck = PendingRestore.RollBack([(live, Path.Combine(previous, "homeport.db")), (live + "-wal", Path.Combine(previous, "homeport.db-wal"))], previous);
 
         Assert.Equal(["homeport.db-wal"], stuck);
         Assert.Equal("main", File.ReadAllText(live));
         Assert.Equal("last commits", File.ReadAllText(Path.Combine(previous, "homeport.db-wal")));
+    }
+
+    [Fact]
+    public async Task A_second_failed_swap_does_not_start_without_the_wal_an_earlier_one_left_aside()
+    {
+        using var data = new TempDirectory();
+        await StageExportAsync(data, "second-swap-admin", () => Task.CompletedTask);
+        SqliteConnection.ClearAllPools();
+
+        // What an earlier start left: it copied the database, its swap failed, the database went back but its WAL didn't.
+        var marker = PendingRestore.Read(data.Path)! with { Step = RestoreStep.Copied, Previous = "earlier" };
+        await File.WriteAllTextAsync(Path.Combine(PendingRestore.Folder(data.Path), PendingRestore.MarkerName),
+            JsonSerializer.Serialize(marker, WebJson), Ct);
+        var previous = Directory.CreateDirectory(Path.Combine(data.Path, BackupFolders.PreviousFolderName, "earlier")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(previous, "homeport.db-wal"), "last commits", Ct);
+
+        // This start's swap fails too: something sits where the database would be set aside.
+        Directory.CreateDirectory(Path.Combine(previous, "homeport.db"));
+        var stopped = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance, protection: null));
+
+        Assert.Contains("homeport.db-wal", stopped.Message, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName)));
+        Assert.Equal(RestoreStep.Copied, PendingRestore.Read(data.Path)!.Step);
+        Assert.False(File.Exists(Path.Combine(PendingRestore.Folder(data.Path), PendingRestore.FailedMarkerName)));
     }
 
     // A self-signed certificate with an RSA key, as EntraCertificate makes.

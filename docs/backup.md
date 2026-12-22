@@ -58,7 +58,8 @@ copies the database (online backup, into an owner-only work folder that is delet
 files and encrypts the lot. The download link works **once**, only for you, for 15 minutes; the encrypted file is
 deleted after the download or when the link expires. Nothing unencrypted is ever written into the archive: the only
 plaintext part is the header below. An export a restore here couldn't take (more files, more unpacked data with the
-manifest counted, a manifest over its 4 MB cap, or a bigger upload than the limits below) is refused with what to
+manifest counted, a manifest over its 4 MB cap, an Entra certificate over 64 KB, or a bigger upload than the limits
+below) is refused with what to
 clean up, rather than offered for download. So is one holding an image named like a Windows device (`CON.png`, which
 an import can produce on Linux): a restore refuses those names, and leaving the file out would lose it, so rename or
 delete it first. If an image or certificate is removed while the export is being made, the database copy could still
@@ -149,8 +150,9 @@ a `lanNetworks` list that is `null` or has a `null` in it.
 
 If the swap fails, the old database is put back, the marker is renamed `restore.failed.json` and HomePort starts as it
 was, with the reason in its log and on the page. If even putting it back fails, for the database or any of its
-`-wal`/`-journal` files (the WAL can hold the last commits), HomePort stops instead of starting with an empty or
-incomplete database, and says which files are still in `restore-previous/<time>/`. Starting again retries the restore.
+`-wal`/`-journal` files (the WAL can hold the last commits), or an earlier failed start left one of them in
+`restore-previous/<time>/`, HomePort stops instead of starting with an empty or incomplete database, and says which
+files are still there. Starting again retries the restore.
 
 To undo a restore (the safety copy is a database, not an export, so the page can't stage it): stop HomePort, copy
 `backups/homeport-<time>.db` (the *before a restore* one) over `homeport.db` (removing any `homeport.db-wal` and
