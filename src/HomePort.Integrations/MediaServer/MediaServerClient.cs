@@ -27,6 +27,9 @@ public sealed partial class MediaServerClient(HttpClient http)
 
     private const string ListFields = "DateCreated,Overview";
 
+    /// <summary>Emby leaves the year out of list answers unless asked for it; Jellyfin always sends it.</summary>
+    private const string EmbyListFields = "DateCreated,Overview,ProductionYear";
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public Task<MediaServerSystemInfo> GetSystemInfoAsync(MediaServerAuth auth, CancellationToken cancellationToken) =>
@@ -38,16 +41,33 @@ public sealed partial class MediaServerClient(HttpClient http)
     public async Task<IReadOnlyList<MediaServerSession>> GetSessionsAsync(MediaServerAuth auth, CancellationToken cancellationToken) =>
         await GetJsonAsync<List<MediaServerSession>>(auth, "Sessions", cancellationToken);
 
-    /// <summary>The newest items of one type (<c>Movie</c>, <c>Episode</c>, <c>MusicAlbum</c>) in <paramref name="userId"/>'s libraries.</summary>
+    /// <summary>
+    /// The newest items of one type (<c>Movie</c>, <c>Episode</c>, <c>MusicAlbum</c>) in <paramref name="userId"/>'s
+    /// libraries; episodes may come grouped as their show or season, tracks as their album. Only items of that type are
+    /// kept: Emby 4.x ignores <c>IncludeItemTypes=MusicAlbum</c> on this route (it answers with the newest items of every
+    /// type), so albums are asked for as <c>Audio</c>, which it groups into albums, and it can answer an <c>Episode</c>
+    /// query with films for an account that has no shows.
+    /// </summary>
     public async Task<IReadOnlyList<MediaServerItem>> GetLatestAsync(MediaServerAuth auth, string userId, string itemType, int limit, CancellationToken cancellationToken)
     {
         RequireId(userId);
-        var query = string.Create(CultureInfo.InvariantCulture, $"Limit={limit}&IncludeItemTypes={Uri.EscapeDataString(itemType)}&Fields={ListFields}");
-        return await PerUserAsync(
+        var emby = auth.Kind == MediaServerKind.Emby;
+        var asked = emby && itemType == "MusicAlbum" ? "Audio" : itemType;
+        var query = string.Create(CultureInfo.InvariantCulture, $"Limit={limit}&IncludeItemTypes={Uri.EscapeDataString(asked)}&Fields={(emby ? EmbyListFields : ListFields)}");
+        var items = await PerUserAsync(
             auth,
             () => GetJsonAsync<List<MediaServerItem>>(auth, $"Items/Latest?userId={userId}&{query}", cancellationToken),
             () => GetJsonAsync<List<MediaServerItem>>(auth, $"Users/{userId}/Items/Latest?{query}", cancellationToken));
+        return [.. items.Where(item => item is not null && IsLatestOf(itemType, item.Type))];
     }
+
+    /// <summary>Whether an item of <paramref name="type"/> belongs in the newest items of <paramref name="asked"/>, grouped ones included.</summary>
+    private static bool IsLatestOf(string asked, string? type) => asked switch
+    {
+        "Episode" => type is "Episode" or "Season" or "Series",
+        "MusicAlbum" => type is "MusicAlbum" or "Audio",
+        _ => type == asked,
+    };
 
     /// <summary>One item as <paramref name="userId"/> sees it, or null when the user can't see it (or it doesn't exist).</summary>
     public async Task<MediaServerItem?> GetItemAsync(MediaServerAuth auth, string userId, string itemId, CancellationToken cancellationToken)
@@ -111,10 +131,11 @@ public sealed partial class MediaServerClient(HttpClient http)
     /// Which of <paramref name="itemIds"/> <paramref name="userId"/> finds in library <paramref name="libraryId"/>, as
     /// <see cref="SameItem"/> ids: a query as the user rooted in the library (<c>ParentId</c>, <c>Recursive</c>), so the
     /// server applies the user's parental rating and blocked tags, which Jellyfin 10.8's ancestors and per-user item
-    /// routes don't. Null when the server answered with an error.
+    /// routes don't. <paramref name="itemTypes"/> (comma separated) limits it to those types: Emby leaves its music albums
+    /// out of a recursive query unless they're asked for by type. Null when the server answered with an error.
     /// </summary>
     public async Task<IReadOnlySet<string>?> GetItemsInLibraryAsync(
-        MediaServerAuth auth, string userId, string libraryId, IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken)
+        MediaServerAuth auth, string userId, string libraryId, IReadOnlyCollection<string> itemIds, string? itemTypes, CancellationToken cancellationToken)
     {
         RequireId(userId);
         var ids = itemIds.Where(IsItemId).ToList();
@@ -124,6 +145,10 @@ public sealed partial class MediaServerClient(HttpClient http)
         }
 
         var query = $"ParentId={libraryId}&Recursive=true&Ids={string.Join(',', ids)}&EnableTotalRecordCount=false&EnableImages=false&EnableUserData=false";
+        if (!string.IsNullOrEmpty(itemTypes))
+        {
+            query += $"&IncludeItemTypes={Uri.EscapeDataString(itemTypes)}";
+        }
         try
         {
             var result = await PerUserAsync(

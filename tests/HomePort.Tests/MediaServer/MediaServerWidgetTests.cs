@@ -271,7 +271,11 @@ public sealed class MediaServerWidgetTests
         {
             Assert.Contains("Limit=7", request.PathAndQuery, StringComparison.Ordinal);
             Assert.Contains(FakeMediaServer.KidId, request.PathAndQuery, StringComparison.Ordinal);
+            // Emby only sends the year when it's asked for.
+            Assert.Equal(type == "emby", request.PathAndQuery.Contains("ProductionYear", StringComparison.Ordinal));
         });
+        // Emby answers IncludeItemTypes=MusicAlbum with every type, so it's asked for Audio, which it groups into albums.
+        Assert.Equal(type == "emby" ? 2 : 0, latest.Count(request => request.PathAndQuery.Contains("IncludeItemTypes=Audio&", StringComparison.Ordinal)));
 
         Assert.Equal(HttpStatusCode.OK, status);
         var card = JsonElement.Parse(body);
@@ -462,6 +466,34 @@ public sealed class MediaServerWidgetTests
         var rooted = app.Fake.Requests.Select(request => request.PathAndQuery).Where(path => path.Contains("Ids=", StringComparison.Ordinal))
             .Select(path => path[path.IndexOf("ParentId=", StringComparison.Ordinal)..]).Distinct().Count();
         Assert.Equal(legacy || type == "emby" ? 3 : 2, rooted);
+    }
+
+    [Theory]
+    [InlineData("jellyfin", false)]
+    [InlineData("jellyfin", true)]
+    [InlineData("emby", false)]
+    [InlineData("emby", true)]
+    public async Task Music_albums_show_only_when_the_account_can_open_their_library_also_on_emby_where_they_have_no_ancestors(string type, bool withoutMusic)
+    {
+        using var app = new MediaTestApp(type);
+        await app.SetUpAsync();
+        using var user = await app.ClientAsync("album", GroupLevels.User);
+        app.Fake.KidWithoutMusic = withoutMusic;
+
+        var metadata = await CompatCalls.PostAsync(user, $"/api/v2/homepage/{type}/metadata", new { key = FakeMediaServer.AlbumId });
+        var image = await ImageAsync(user, type, FakeMediaServer.AlbumId);
+
+        metadata.AssertSuccess(null);
+        Assert.Equal(withoutMusic ? 0 : 1, metadata.Data.GetProperty("content").GetArrayLength());
+        Assert.Equal(withoutMusic ? HomepageImages.Placeholder : FakeMediaServer.Jpeg, image);
+        // Emby: one query asking for albums by type per library the account can open, and the answer is kept.
+        var typed = app.Fake.Requests.Where(request => request.PathAndQuery.Contains("IncludeItemTypes=MusicAlbum", StringComparison.Ordinal)).ToList();
+        Assert.Equal(type == "jellyfin" ? 0 : withoutMusic ? 2 : 3, typed.Count);
+        Assert.All(typed, request =>
+        {
+            Assert.Contains("Recursive=true", request.PathAndQuery, StringComparison.Ordinal);
+            Assert.DoesNotContain($"ParentId={FakeMediaServer.HomeVideosLibraryId}", request.PathAndQuery, StringComparison.Ordinal);
+        });
     }
 
     [Theory]

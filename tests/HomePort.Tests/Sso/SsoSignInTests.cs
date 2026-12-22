@@ -129,6 +129,33 @@ public sealed class SsoSignInTests : IClassFixture<SsoFixture>
     }
 
     [Fact]
+    public async Task Quick_connect_on_jellyfin_10_8_is_logged_as_too_old_for_single_sign_on()
+    {
+        await _app.ResetAsync();
+        await EnableBothAsync();
+        // As Jellyfin 10.8.13 answers: it approves a code only for the account whose token calls, so never with the API key.
+        _app.Jellyfin.On("POST /QuickConnect/Authorize", _ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent("Error processing request.", System.Text.Encoding.UTF8, "text/plain"),
+        });
+        _app.Jellyfin.On("GET /System/Info/Public", _ => FakeApp.Json("""{"ServerName":"media","Version":"10.8.13","ProductName":"Jellyfin Server","Id":"server-1"}"""));
+        var user = new User { Id = 4244, Username = "bob", IdentifiersTrusted = true };
+
+        var setCookies = await _app.WithScopeAsync(async services =>
+        {
+            var http = SsoFixture.HttpContextFor(services);
+            await SsoSignIn.SignedInAsync(new SignInEvent(http, user, "oidc:entra", null, new Dictionary<string, string>()), Ct);
+            return http.Response.Headers.SetCookie.Select(c => c!).ToList();
+        });
+
+        Assert.Empty(CookiesNamed(setCookies, JellyfinSso.CredentialsCookie));
+        Assert.False(_app.Jellyfin.Called("POST /Users/AuthenticateWithQuickConnect"));
+        var warnings = _app.Factory.Logs.Entries.Where(e => e.Category == typeof(SsoSignIn).FullName).Select(e => e.Message).ToList();
+        // Jellyfin's own Quick Connect and Seerr's, which Jellyfin approves too.
+        Assert.Equal(2, warnings.Count(m => m.Contains("Jellyfin 10.8.13 can't approve Quick Connect for another account", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task A_single_sign_on_user_without_trusted_names_gets_no_quick_connect()
     {
         await _app.ResetAsync();

@@ -23,6 +23,9 @@ public sealed class JellyfinClient(HttpClient http)
     /// <summary>Jellyfin's answers here are small; anything larger is refused rather than buffered.</summary>
     public const int MaxResponseBytes = 2 * 1024 * 1024;
 
+    /// <summary>The first Jellyfin that approves Quick Connect for another account (<c>userId</c> on <c>/QuickConnect/Authorize</c>).</summary>
+    private static readonly Version QuickConnectForOthersSince = new(10, 9);
+
     // Jellyfin's JSON is PascalCase and its input binding ignores case.
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { PropertyNamingPolicy = null };
 
@@ -42,13 +45,57 @@ public sealed class JellyfinClient(HttpClient http)
         }
     }
 
-    /// <summary>Approves a Quick Connect code for <paramref name="userId"/>. <paramref name="admin"/> carries the API key.</summary>
+    /// <summary>
+    /// Approves a Quick Connect code for <paramref name="userId"/>. <paramref name="admin"/> carries the API key. Jellyfin
+    /// 10.8 and older only approve a code for the account whose token makes the call (approving one for another account
+    /// came in 10.9), so they refuse this (with a 400 for a pending code); a refusal from such a version says so.
+    /// </summary>
     public async Task AuthorizeQuickConnectAsync(JellyfinCaller admin, string code, string userId, CancellationToken cancellationToken)
     {
         var query = $"code={Uri.EscapeDataString(code)}&userId={Uri.EscapeDataString(userId)}";
-        if (!await SendAsync<bool>(admin, HttpMethod.Post, "QuickConnect/Authorize", query, null, cancellationToken))
+        bool approved;
+        try
+        {
+            approved = await SendAsync<bool>(admin, HttpMethod.Post, "QuickConnect/Authorize", query, null, cancellationToken);
+        }
+        catch (IntegrationException exception) when (exception.Status is not null)
+        {
+            var version = await VersionAsync(admin, cancellationToken);
+            if (version is not null && !ApprovesQuickConnectForOthers(version))
+            {
+                throw new IntegrationException(QuickConnectTooOld(version), exception);
+            }
+
+            throw;
+        }
+
+        if (!approved)
         {
             throw new IntegrationException(App, "POST /QuickConnect/Authorize", null);
+        }
+    }
+
+    /// <summary>
+    /// False for a Jellyfin version (<c>10.8.13</c>) that can't approve Quick Connect for another account, so single
+    /// sign-on can't use it; true for 10.9 and newer, and for versions that can't be read.
+    /// </summary>
+    public static bool ApprovesQuickConnectForOthers(string? version) =>
+        !Version.TryParse(version, out var parsed) || parsed >= QuickConnectForOthersSince;
+
+    /// <summary>Why single sign-on can't use Quick Connect on Jellyfin <paramref name="version"/>.</summary>
+    public static string QuickConnectTooOld(string version) =>
+        $"Jellyfin {version} can't approve Quick Connect for another account (that came in Jellyfin 10.9), so people who use single sign-on can't be signed in to Jellyfin or Seerr. Update Jellyfin, or turn off Quick Connect for single sign-on.";
+
+    /// <summary>The version Jellyfin reports without a key, or null when that fails.</summary>
+    private async Task<string?> VersionAsync(JellyfinCaller caller, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await GetPublicInfoAsync(caller, cancellationToken)).Version;
+        }
+        catch (Exception exception) when (exception is IntegrationException or HttpRequestException)
+        {
+            return null;
         }
     }
 
