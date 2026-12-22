@@ -181,6 +181,29 @@ public sealed class PasswordPortalTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task The_forgot_username_link_shows_only_with_an_http_address()
+    {
+        await UseAsync(new LdapSettings(), new PasswordPortalSettings());
+        var none = await SignInPageAsync();
+
+        await _fixture.SaveAsync(SigninSettings.Section, new SigninSettings { ForgotUsernameUrl = "javascript:alert(1)" });
+        var unsafeLink = await SignInPageAsync();
+
+        await _fixture.SaveAsync(SigninSettings.Section, new SigninSettings { ResetUrl = "https://ship.example.test/forgot", ForgotUsernameUrl = " https://ship.example.test/forgot-username " });
+        var shown = await SignInPageAsync();
+
+        await _fixture.SaveAsync(SigninSettings.Section, new SigninSettings { ForgotUsernameUrl = "https://ship.example.test/forgot-username", ForgotUsernameText = "What's my username?" });
+        var ownText = await SignInPageAsync();
+
+        Assert.DoesNotContain("Forgot username?", none, StringComparison.Ordinal);
+        Assert.DoesNotContain("Forgot username?", unsafeLink, StringComparison.Ordinal);
+        Assert.DoesNotContain("javascript:", unsafeLink, StringComparison.Ordinal);
+        Assert.Contains("<a href=\"https://ship.example.test/forgot-username\" target=\"_blank\" rel=\"noopener noreferrer\">Forgot username?</a>", shown, StringComparison.Ordinal);
+        Assert.True(shown.IndexOf("Forgot password?", StringComparison.Ordinal) < shown.IndexOf("Forgot username?", StringComparison.Ordinal));
+        Assert.Contains(">What's my username?</a>", ownText, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Saving_refuses_a_bad_portal_and_audits_a_good_one()
     {
         var plainHttp = await SaveAsync(new SelfServiceSettings { PasswordPortal = Ship("http://ship.example.test") });

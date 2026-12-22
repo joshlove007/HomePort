@@ -24,6 +24,12 @@ internal sealed class SigninSettings
     /// <summary><c>loginResetText</c>.</summary>
     public string? ResetText { get; set; }
 
+    /// <summary><c>loginForgotUsernameUrl</c>: external "Forgot username?" link, hidden when empty. Only http(s) URLs are shown.</summary>
+    public string? ForgotUsernameUrl { get; set; }
+
+    /// <summary><c>loginForgotUsernameText</c>.</summary>
+    public string? ForgotUsernameText { get; set; }
+
     /// <summary><c>loginRegisterUrl</c>: external "Create account" link. Only http(s) URLs are shown.</summary>
     public string? RegisterUrl { get; set; }
 
@@ -102,6 +108,8 @@ internal sealed class SigninSettings
         Text = other.Text;
         ResetUrl = other.ResetUrl;
         ResetText = other.ResetText;
+        ForgotUsernameUrl = other.ForgotUsernameUrl;
+        ForgotUsernameText = other.ForgotUsernameText;
         RegisterUrl = other.RegisterUrl;
         RegisterText = other.RegisterText;
         NewTab = other.NewTab;

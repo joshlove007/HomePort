@@ -100,16 +100,11 @@ else
         }
     }
 
-    @if (_pendingKey is null && (_resetLink is not null || _registerLink is not null))
+    @if (_pendingKey is null && _links.Count > 0)
     {
         <p class="hp-signin-links">
-            @foreach (var link in new[] { _resetLink, _registerLink })
+            @foreach (var link in _links)
             {
-                if (link is null)
-                {
-                    continue;
-                }
-
                 <a href="@link.Href" target="@(link.External ? LinkTarget : null)" rel="@(link.External ? LinkRel : null)">@link.Text</a>
             }
         </p>
@@ -205,8 +200,7 @@ else
     private string? _singleSignOnName;
     private HomePort.Web.Gate.Proxy.GateRoute? _loop;
     private bool _firstRun;
-    private HomePort.Web.SelfService.SignInLink? _resetLink;
-    private HomePort.Web.SelfService.SignInLink? _registerLink;
+    private List<HomePort.Web.SelfService.SignInLink> _links = [];
 
     private CancellationToken Aborted => HttpContext.RequestAborted;
 
@@ -244,7 +238,7 @@ else
         _settings = await PasswordSignIn.GetSettingsAsync(Aborted);
         _returnTo = await ReturnUrls.ResolveAsync(HttpContext, ReturnUrl, _settings, Aborted);
         _buttons = await Hooks.GetButtonsAsync(HttpContext, Aborted);
-        (_resetLink, _registerLink) = await HomePort.Web.SelfService.SelfServiceLinks.ForSignInAsync(HttpContext.RequestServices, _settings, Aborted);
+        _links = await HomePort.Web.SelfService.SelfServiceLinks.ForSignInAsync(HttpContext.RequestServices, _settings, Aborted);
         // The layout and auto-redirect come from the single sign-on settings: classic and no redirect unless a provider
         // is usable, and no redirect right after signing out (docs/spec/auth-and-sso.md §6.3).
         var (layout, autoRedirect) = await OidcSetup.GetSignInPageOptionsAsync(HttpContext, Aborted);
