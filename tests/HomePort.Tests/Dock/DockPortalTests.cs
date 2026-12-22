@@ -117,15 +117,15 @@ public sealed partial class DockPortalTests : IClassFixture<HomePortFactory>
     {
         await _factory.UpdateAsync(async db =>
         {
-            db.Tabs.Add(new Tab { Name = "AC/DC", Url = "https://acdc.example.test/", Image = "dashboard-icons::ship", Enabled = true, GroupId = GroupLevels.User, Type = TabType.Iframe });
+            db.Tabs.Add(new Tab { Name = "AC/DC Live", Url = "https://acdc.example.test/", Image = "dashboard-icons::ship", Enabled = true, GroupId = GroupLevels.User, Type = TabType.Iframe });
             await db.SaveChangesAsync(Ct);
         });
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("dock-slash-" + Guid.NewGuid().ToString("N")[..6], GroupLevels.User));
 
-        using var response = await client.GetAsync(new Uri("/tab/AC?at=%2FDC", UriKind.Relative), Ct);
+        using var response = await client.GetAsync(new Uri("/tab/AC?at=%2FDC%2520Live", UriKind.Relative), Ct);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("data-hp-initial=\"AC/DC\"", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains("data-hp-initial=\"AC/DC Live\"", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
     [GeneratedRegex("<section class=\"hp-pane\"[^>]*>[\\s\\S]*?<iframe[^>]*>", RegexOptions.None)]

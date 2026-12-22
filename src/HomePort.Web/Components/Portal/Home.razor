@@ -144,7 +144,7 @@ else
         var tab = _menu.Find(name);
         // portal.js splits #AC/DC into the tab "AC" and the page "/DC" when it can't see the tabs (a guest's start page):
         // the whole name wins when that's a tab.
-        if (tab is null && !string.IsNullOrEmpty(At) && _menu.Find(name + At) is { } whole)
+        if (tab is null && !string.IsNullOrEmpty(At) && _menu.Find(name + Uri.UnescapeDataString(At)) is { } whole)
         {
             tab = whole;
             At = null;
