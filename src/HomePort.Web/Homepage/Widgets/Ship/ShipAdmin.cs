@@ -1,0 +1,170 @@
+using HomePort.Data;
+using HomePort.Integrations;
+using HomePort.Integrations.Ship;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+
+namespace HomePort.Web.Homepage.Widgets.Ship;
+
+/// <summary>
+/// What the SHIP settings page does, testable without a browser. The URL, the token and the token file are an admin's;
+/// co-admins change the card (the link and the refresh). The stored token only goes to the address it was saved for:
+/// changing the URL needs it typed again. A token file is named in the settings, so it follows the URL an admin sets.
+/// </summary>
+internal static class ShipAdmin
+{
+    public const int MaxUrlLength = 2000;
+
+    public const int MaxTokenFileLength = 500;
+
+    public const string ReenterToken = "Enter the metrics token again when you change SHIP's URL.";
+
+    public const string InvalidToken = "A SHIP metrics token is 16 to 4096 letters, digits and - . _ ~ + / =, as in SHIP's token file.";
+
+    /// <summary>Saves the settings and the token (<c>***Secure***</c> or null keeps it, empty removes it), and audits it.</summary>
+    public static async Task<AdminError?> SaveAsync(
+        HomePortDb db, SettingsStore settings, SecretStore secrets, TimeProvider time, CurrentUser caller, ShipSettings submitted, string? token,
+        CancellationToken cancellationToken)
+    {
+        var stored = await settings.GetAsync<ShipSettings>(ShipSettings.Section, cancellationToken);
+        var (next, typed) = Effective(submitted, token, stored, caller);
+        if (Validate(next, typed) is { } invalid)
+        {
+            return invalid;
+        }
+
+        if (SecretStore.KeepsStored(typed) && !MayKeepToken(stored, next) && await secrets.ExistsAsync(ShipSettings.TokenSecret, cancellationToken))
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterToken);
+        }
+
+        await settings.SaveAsync(ShipSettings.Section, next, cancellationToken);
+        await secrets.ApplyAsync(ShipSettings.TokenSecret, typed, cancellationToken);
+        AdminAudit.Add(db, caller, time, "homepage.update", SecretStore.KeepsStored(typed) ? "SHIP settings" : "SHIP settings and metrics token");
+        await db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    /// <summary>
+    /// Tries the form (saved or not) with one uncached call. The token is the form's token file, the one typed, or the
+    /// stored one while the URL is still the saved one. Never throws; the message names the kind of failure only.
+    /// </summary>
+    public static async Task<(bool Ok, string Message)> TestAsync(
+        IServiceProvider services, CurrentUser caller, ShipSettings form, string? token, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var secrets = services.GetRequiredService<SecretStore>();
+            var (stored, _) = await ShipFeed.ReadSavedAsync(services, cancellationToken);
+            var (next, typed) = Effective(form, token, stored, caller);
+            if (Validate(next, typed) is { } invalid)
+            {
+                return (false, invalid.Message);
+            }
+
+            if (next.Server() is not { } server)
+            {
+                return (false, "Enter SHIP's URL first.");
+            }
+
+            ShipToken send;
+            if (next.TokenFile.Trim().Length > 0)
+            {
+                send = await ShipFeed.TokenAsync(secrets, next.TokenFile, cancellationToken);
+            }
+            else if (SecretStore.KeepsStored(typed))
+            {
+                send = await ShipFeed.TokenAsync(secrets, null, cancellationToken);
+                if (send.Value is not null && !MayKeepToken(stored, next))
+                {
+                    return (false, ReenterToken);
+                }
+            }
+            else
+            {
+                send = new ShipToken(typed.Length == 0 ? null : typed, FromFile: false);
+            }
+
+            if (send.Unusable)
+            {
+                return (false, send.FromFile ? "HomePort can't read a usable metrics token from that file." : InvalidToken);
+            }
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(IntegrationHttp.DefaultTimeout + TimeSpan.FromSeconds(5));
+            var reading = await ShipFeed.FetchAsync(services.GetRequiredService<IntegrationClients>(), server, send.Value, timeout.Token);
+            return reading.Outcome switch
+            {
+                ShipOutcome.Ok => (true, reading.Metrics?.BrokerConnected == false
+                    ? "Connected. SHIP answered, and says its broker is disconnected."
+                    : "Connected. SHIP's metrics can be read."),
+                ShipOutcome.Refused => (false, "SHIP refused the metrics token. Check it's the one in SHIP's ship_metrics_token secret."),
+                ShipOutcome.TokenMissing => (false, "SHIP wants a metrics token. Enter the one in SHIP's ship_metrics_token secret (or Ship__Metrics__TokenFile)."),
+                ShipOutcome.MetricsOff => (false, "SHIP's metrics are off. Set Ship__Metrics__Enabled=true and give SHIP a token, then restart SHIP."),
+                ShipOutcome.Unreachable => (false, "Can't reach SHIP. Check the URL."),
+                _ => (false, "Something answered, but not with SHIP's metrics. Check the URL."),
+            };
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The exception's text can name the URL; it's never shown.
+            return (false, "Can't reach SHIP. Check the URL.");
+        }
+    }
+
+    /// <summary><paramref name="submitted"/>, with the stored URL, token file and token unless the caller is an admin.</summary>
+    internal static (ShipSettings Settings, string? Token) Effective(ShipSettings submitted, string? token, ShipSettings stored, CurrentUser caller)
+    {
+        var admin = caller.GroupId == GroupLevels.Admin;
+        return (new ShipSettings
+        {
+            Url = (admin ? submitted.Url : stored.Url)?.Trim() ?? string.Empty,
+            TokenFile = (admin ? submitted.TokenFile : stored.TokenFile)?.Trim() ?? string.Empty,
+            ShowLink = submitted.ShowLink,
+            LinkUrl = submitted.LinkUrl?.Trim() ?? string.Empty,
+            RefreshMs = submitted.RefreshMs,
+        }, admin ? token?.Trim() : null);
+    }
+
+    internal static AdminError? Validate(ShipSettings settings, string? token)
+    {
+        if (settings.Url.Length > MaxUrlLength)
+        {
+            return Unprocessable("SHIP's URL is too long.");
+        }
+
+        if (ShipSettings.UrlProblem(settings.Url) is { } problem)
+        {
+            return Unprocessable(problem);
+        }
+
+        if (settings.TokenFile.Length > MaxTokenFileLength ||
+            (settings.TokenFile.Length > 0 && !(settings.TokenFile.StartsWith(SecretStore.FileReferencePrefix, StringComparison.Ordinal) &&
+                Path.IsPathFullyQualified(settings.TokenFile[SecretStore.FileReferencePrefix.Length..]))))
+        {
+            return Unprocessable($"A token file must look like {SecretStore.FileReferencePrefix}/run/secrets/ship_metrics_token.");
+        }
+
+        if (!SecretStore.KeepsStored(token) && token.Length > 0 && !ShipClient.IsUsableToken(token))
+        {
+            return Unprocessable(InvalidToken);
+        }
+
+        if (settings.LinkUrl.Length > 0 && !IsLinkUrl(settings.LinkUrl))
+        {
+            return Unprocessable("The link must be an http or https address without a user name or password.");
+        }
+
+        return Upstream.CheckRefresh(settings.RefreshMs);
+    }
+
+    /// <summary>An absolute http(s) address without a user name or password, for the card's link.</summary>
+    internal static bool IsLinkUrl(string url) =>
+        url.Length <= MaxUrlLength && Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) && uri.UserInfo.Length == 0 && uri.Host.Length > 0;
+
+    /// <summary>The same normalized URL: where the stored token may go.</summary>
+    internal static bool MayKeepToken(ShipSettings saved, ShipSettings next) => Upstream.SameAddress(saved.Url, next.Url);
+
+    private static AdminError Unprocessable(string message) => new(StatusCodes.Status422UnprocessableEntity, message);
+}
