@@ -22,6 +22,8 @@ services:
       # DSM's reverse proxy reaches the container from this network's gateway, so trust this network's
       # X-Forwarded-* headers. Must be the subnet of the `homeport` network below.
       HomePort__TrustedProxyNetworks__0: ${HOMEPORT_SUBNET:-10.250.80.0/24}
+      # HomePort's own time zone (calendar days, cron schedules); UTC when empty. The image ships the zone data.
+      TZ: ${HOMEPORT_TZ:-}
     volumes:
       - ${HOMEPORT_CONFIG:-/volume1/docker/homeport/config}:/config
       # Only while importing from Organizr (docs/deploy.md, "Import from Organizr"). Remove it again afterwards.

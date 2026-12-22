@@ -21,10 +21,16 @@ RUN dotnet publish src/HomePort.Web/HomePort.Web.csproj -c Release -a "$TARGETAR
       -o /app -p:UseAppHost=false -p:SourceRevisionId="$VCS_REF" \
  && mkdir -p /config
 
-# AD/LDAP sign-in needs the native OpenLDAP client library, which the chiseled image doesn't include. Canonical's
-# chisel tool cuts just that library (and what it depends on) out of the Ubuntu packages, so the final image still has
-# no shell or package manager.
-FROM --platform=$BUILDPLATFORM ubuntu:26.04 AS ldap
+# The chiseled image lacks two things HomePort needs, and Canonical's chisel tool cuts just those (and what they depend
+# on) out of the Ubuntu packages, so the final image still has no shell or package manager:
+# - the native OpenLDAP client library, for AD/LDAP sign-in;
+# - time zone data (/usr/share/zoneinfo), without which .NET on Linux knows only UTC: browser zones like Europe/London,
+#   calendar feed TZIDs, cron schedules and a TZ setting would all fall back to UTC or a fixed offset. tzdata-legacy adds
+#   the older names some browsers and calendar feeds still use (Asia/Calcutta, Europe/Kiev, US/Central).
+# InvariantGlobalization stays on: HomePort formats with the invariant culture, so ICU (the "-extra" base image, about
+# 16 MB more to download) would only add Windows zone names in calendar feeds, which fall back to the feed's own
+# VTIMEZONE anyway.
+FROM --platform=$BUILDPLATFORM ubuntu:26.04 AS slices
 ARG TARGETARCH
 ARG BUILDARCH
 ARG CHISEL_VERSION=v1.5.1
@@ -34,11 +40,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && cd /tmp && echo "$(cut -d' ' -f1 chisel.tgz.sha384)  chisel.tgz" | sha384sum -c - \
  && tar -xzf /tmp/chisel.tgz -C /usr/local/bin chisel \
  && mkdir /rootfs \
- && chisel cut --arch "$TARGETARCH" --release ubuntu-26.04 --root /rootfs libldap2_libs
+ && chisel cut --arch "$TARGETARCH" --release ubuntu-26.04 --root /rootfs \
+      libldap2_libs tzdata_zoneinfo tzdata-legacy_zoneinfo
 
 # Ubuntu chiseled: no shell, no package manager, runs as the non-root "app" user.
 FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled
-COPY --from=ldap /rootfs/ /
+COPY --from=slices /rootfs/ /
 WORKDIR /app
 COPY --from=build /app ./
 COPY --from=build --chown=$APP_UID:$APP_UID /config /config
