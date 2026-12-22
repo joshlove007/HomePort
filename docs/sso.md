@@ -92,7 +92,7 @@ Plex under HomePort's origin and trust the apps on the shared domain.
 ## Jellyfin's cookie
 
 Jellyfin single sign-on (**Admin → Single sign-on → Jellyfin**) signs people in to Jellyfin at HomePort sign-in and
-hands the session to Jellyfin's web client through the `jellyfin_credentials` cookie, which the Organizr SSO plugin
+hands the session to Jellyfin's web client through the `jellyfin_credentials` cookie, which the HomePort SSO plugin
 reads on Jellyfin's own host with `document.cookie` (Jellyfin keeps its session in its own `localStorage`, so the
 plugin needs a script-readable value; the cookie can't be HttpOnly). Like every cookie HomePort shares, it needs
 `HomePort__CookieDomain`.
@@ -113,6 +113,27 @@ plugin needs a script-readable value; the cookie can't be HttpOnly). Like every 
   which limits how long the cookie sits on the parent domain; it isn't a Jellyfin session timeout, since the plugin
   only checks the cookie when a Jellyfin page loads) are in
   [forward-auth.md](forward-auth.md#jellyfins-cookie-without-the-built-in-gate).
+
+### The HomePort SSO plugin
+
+The plugin is Josh's [jellyfin-plugin-homeport-sso](https://github.com/joshlove007/jellyfin-plugin-homeport-sso). It
+was called **Organizr SSO** (repository `jellyfin-plugin-organizr-sso`) until 1.1.0.0, still works with Organizr, and
+kept its GUID `00f007bb-3e0e-4c7b-a3b1-b7f1dd19e0c0`, so Jellyfin offers the renamed version as an update to an
+existing install.
+
+- **Install**: the *HomePort SSO plugin* box on the Jellyfin card (`POST /api/v2/sso/jellyfin/plugin`) adds the
+  *Plugin repository* to Jellyfin if it isn't listed, installs the plugin and restarts Jellyfin unless someone is
+  watching. The repository defaults to
+  `https://raw.githubusercontent.com/joshlove007/jellyfin-plugin-homeport-sso/manifest/manifest.json`. A saved or
+  imported `pluginRepository` that still names the old `jellyfin-plugin-organizr-sso` manifest is used as the new
+  one.
+- **Check** (`GET /api/v2/sso/jellyfin/plugin`) finds the plugin by its GUID, so an install that is still called
+  Organizr SSO counts. The message uses the name Jellyfin reports (`Organizr SSO 1.0.0.0 is installed (Active)` until
+  it updates); Organizr always says `Organizr SSO`. The repository HomePort adds is named `HomePort SSO`.
+- **After the update** Jellyfin keeps the old `Organizr SSO_1.0.0.0` folder in its plugins directory, marked as
+  superseded and no longer loaded, because it only cleans up old folders of a plugin with the same name. Delete it
+  whenever you like. Jellyfin installs that list the old repository URL keep working while GitHub redirects it, but
+  switch them to the new URL under **Dashboard → Plugins → Repositories**.
 
 ## Seerr with a linked Plex account
 

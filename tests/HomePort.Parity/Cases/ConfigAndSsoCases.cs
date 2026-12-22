@@ -66,7 +66,7 @@ public sealed class ConfigAndSsoCases(ParityEnvironment env)
     {
     }
 
-    [ParityFact(Skip = "Case 49 needs a Jellyfin container with the Organizr SSO plugin and a browser.")]
+    [ParityFact(Skip = "Case 49 needs a Jellyfin container with the HomePort SSO plugin (formerly Organizr SSO) and a browser.")]
     public void Case49_jellyfin_follows_portal_sign_in_and_out()
     {
     }
