@@ -326,7 +326,9 @@
       // Without storage each page starts from the system's light or dark until HomePort answers.
     }
   };
-  // The tab this app is, as the launcher lists it (its name and icon), for the top bar's title.
+  // The tab this app is, as the launcher lists it (its name and icon), for the top bar's title; kept per app, since
+  // path-mode apps share an origin and so a session storage.
+  const appKey = 'app:' + config.apps;
   const appOf = value => value && typeof value.name === 'string' && value.name
     ? { name: value.name, icon: value.icon ? safeUrl(value.icon) : null, glyph: typeof value.glyph === 'string' && value.glyph ? value.glyph : null }
     : null;
@@ -336,7 +338,7 @@
     admin: safeUrl(read('sessionStorage', 'admin')),
     app: (() => {
       try {
-        return appOf(JSON.parse(read('sessionStorage', 'app') || 'null'));
+        return appOf(JSON.parse(read('sessionStorage', appKey) || 'null'));
       } catch {
         return null;
       }
@@ -346,7 +348,7 @@
     write('localStorage', 'theme', profile.theme === 'system' ? null : profile.theme);
     write('sessionStorage', 'avatar', profile.avatar);
     write('sessionStorage', 'admin', profile.admin);
-    write('sessionStorage', 'app', profile.app ? JSON.stringify(profile.app) : null);
+    write('sessionStorage', appKey, profile.app ? JSON.stringify(profile.app) : null);
   };
 
   // --- Making room for the top bar ---------------------------------------------------------------------------------
@@ -853,8 +855,9 @@
       return;
     }
     loading = true;
+    // After any theme write under way, so the answer carries the choice just made.
     const asked = themeChoices;
-    fetch(config.apps, { credentials: 'include', cache: 'no-store', mode: 'cors', redirect: 'error' })
+    themeWrites.then(() => fetch(config.apps, { credentials: 'include', cache: 'no-store', mode: 'cors', redirect: 'error' })
       .then(response => {
         if (!response.ok) {
           throw new Error('HomePort answered ' + response.status);
@@ -885,7 +888,7 @@
       })
       .finally(() => {
         loading = false;
-      });
+      }));
   };
 
   const setOpen = (open, returnFocus) => {
