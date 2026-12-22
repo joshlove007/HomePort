@@ -161,6 +161,32 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
 
     public HttpClient AnonymousClient() => CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
 
+    private List<SettingsSection>? _startSettings;
+    private List<Secret>? _startSecrets;
+
+    /// <summary>
+    /// Puts the settings and secrets back as they were on the first call, which a class sharing this host makes before any
+    /// test changes them (<see cref="IAsyncLifetime.InitializeAsync"/>). Each test then starts from a fresh host's
+    /// configuration; users, sessions and the audit log are left alone, so tests still use their own accounts.
+    /// </summary>
+    public async Task RestoreSettingsAsync()
+    {
+        await using var scope = Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        if (_startSettings is null || _startSecrets is null)
+        {
+            _startSettings = await db.Settings.AsNoTracking().ToListAsync();
+            _startSecrets = await db.Secrets.AsNoTracking().ToListAsync();
+            return;
+        }
+
+        await db.Settings.ExecuteDeleteAsync();
+        await db.Secrets.ExecuteDeleteAsync();
+        db.Settings.AddRange(_startSettings.Select(s => new SettingsSection { Name = s.Name, Json = s.Json, Updated = s.Updated }));
+        db.Secrets.AddRange(_startSecrets.Select(s => new Secret { Name = s.Name, ProtectedValue = s.ProtectedValue, Updated = s.Updated }));
+        await db.SaveChangesAsync();
+    }
+
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
