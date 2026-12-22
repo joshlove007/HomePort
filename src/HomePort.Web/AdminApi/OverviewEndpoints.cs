@@ -60,7 +60,7 @@ internal static class OverviewEndpoints
 
     private static async Task<IResult> OverviewAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var overview = await AdminOverview.LoadAsync(call.Services, call.Caller with { IsScopedToken = false }, cancellationToken);
+        var overview = await AdminOverview.LoadAsync(call.Services, call.Caller with { IsScopedToken = false }, withActivity: false, cancellationToken);
         return TypedResults.Ok(new Overview(HomePortVersion.Text, overview.SetupDone, Setup(overview), Health(overview)));
     }
 
@@ -84,7 +84,7 @@ internal static class OverviewEndpoints
         var db = call.Db;
         var now = call.Now;
         var options = services.GetRequiredService<HomePortOptions>();
-        var overview = await AdminOverview.LoadAsync(services, call.Caller with { IsScopedToken = false }, cancellationToken);
+        var overview = await AdminOverview.LoadAsync(services, call.Caller with { IsScopedToken = false }, withActivity: false, cancellationToken);
         var started = AdminOverview.Started();
         var databasePath = new SqliteConnectionStringBuilder(db.Database.GetConnectionString()).DataSource;
         var migration = (await db.Database.GetAppliedMigrationsAsync(cancellationToken)).LastOrDefault();
