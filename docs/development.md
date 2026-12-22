@@ -1534,9 +1534,9 @@ How it fits together:
   names HomePort gives the ones that failed (app names, an admin's labels; never an address, a key or an app's text),
   and the panel names them instead of the card: "Sonarr and Holidays didn't answer." A card whose own fields explain the
   problem in HomePort's words (SHIP's setup steps) adds `failureExplained: true`: homepage.js fills those fields in and
-  shows them instead of the panel, and the card still counts as failed (red or amber dot, widget health, no automatic
-  retry for `credentials` and `settings`, never folded into the "not answering" strip). A card that shows some data with
-  a note (one of two servers down) has no `failure`.
+  shows them instead of the panel; the card still counts as failed (red or amber dot, widget health) but keeps
+  refreshing on its own interval, since some of those fields stay live (SHIP's broker line). A card that shows some data
+  with a note (one of two servers down) has no `failure`.
 - **Markup.** Mark elements with `data-hp-*` and `homepage.js` fills them in from the JSON (text and checked attribute
   values only, never HTML): `data-hp-text="path"`, `data-hp-datetime`, `data-hp-attr="href:url; title:name"`
   (http(s) URLs only, no `on*` or `style`), `data-hp-show`/`data-hp-hide` (truthiness, an empty list is false),

@@ -8,8 +8,8 @@ namespace HomePort.Web.Homepage;
 /// failed (an app's name, an admin's label; never an address, a key or anything an app said): the panel then says
 /// "Sonarr and Holidays didn't answer." instead of naming the card. A card whose own fields explain the problem in
 /// HomePort's words (SHIP's setup steps) adds <c>failureExplained: true</c>: it still counts as failed (status dot,
-/// widget health, no automatic retry for <see cref="Credentials"/> and <see cref="Settings"/>), but shows those fields
-/// instead of the panel.
+/// widget health), but shows those fields instead of the panel and keeps refreshing on its own interval, since some of
+/// them stay live (SHIP's broker line).
 /// </summary>
 internal static class HomepageCardFailure
 {

@@ -614,7 +614,7 @@
 
     // Nothing worked, it's the temporary kind, and every failing part has failed three times running: one row.
     const failing = cardRegions(card).map(region => state.get(region)).filter(entry => entry.result && !entry.result.ok);
-    const collapse = good.length === 0 && !blocking && failing.length > 0 && failing.every(entry => entry.failures >= collapseAfter && !entry.result.explained);
+    const collapse = good.length === 0 && !blocking && failing.length > 0 && failing.every(entry => entry.failures >= collapseAfter);
     setCollapsed(card, collapse ? Math.min(...failing.map(entry => entry.since)) : 0);
     keepFocus(card, focused);
   };
@@ -723,10 +723,12 @@
       region.dispatchEvent(new CustomEvent('hp:data', { bubbles: true, detail: data }));
     } catch (error) {
       const problem = problemOf(error, titleOf(region));
-      entry.blocked = problem.severity === 'error';
-      entry.failures = entry.blocked ? 0 : Math.min(entry.failures + 1, 32);
+      // A card that explains its own problem still shows live parts (SHIP's broker line): it keeps its own interval.
+      const explained = error instanceof CardFailure && error.explained;
+      entry.blocked = problem.severity === 'error' && !explained;
+      entry.failures = entry.blocked || explained ? 0 : Math.min(entry.failures + 1, 32);
       entry.since = entry.failures === 0 ? 0 : entry.failures === 1 || !entry.since ? Date.now() : entry.since;
-      entry.result = { ok: false, problem, explained: error instanceof CardFailure && error.explained };
+      entry.result = { ok: false, problem, explained };
       if (!card) {
         showError(region, problem.text);
       }
