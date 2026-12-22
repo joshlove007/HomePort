@@ -117,6 +117,26 @@ public sealed class DockSurfaceTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task A_directory_account_without_an_object_id_still_gets_the_profile_card()
+    {
+        await DockAsync(GroupLevels.User, "account.profile");
+        using var client = await SignedInAsync(GroupLevels.User);
+
+        Assert.Contains("data-dock-surface=\"account.profile\"", await client.GetStringAsync(new Uri("/account", UriKind.Relative), Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Admin_pages_allow_the_user_editor_cards_sign_in_popup()
+    {
+        await DockAsync(GroupLevels.User, "admin.user");
+        using var client = await SignedInAsync(GroupLevels.Admin);
+
+        using var response = await client.GetAsync(new Uri("/admin/users", UriKind.Relative), Ct);
+
+        Assert.Equal("same-origin-allow-popups", response.Headers.GetValues("Cross-Origin-Opener-Policy").Single());
+    }
+
+    [Fact]
     public async Task Without_the_surfaces_capability_no_surface_shows()
     {
         await DockAsync(GroupLevels.User, "account.security", grants: "theme navigate");

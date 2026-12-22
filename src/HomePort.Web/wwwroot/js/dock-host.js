@@ -152,7 +152,8 @@
 
   // The theme as people see it: their choice, or the system's when they chose System.
   const themeMode = () => {
-    const chosen = document.querySelector('.hp-portal, .hp-admin')?.dataset.theme || document.documentElement.dataset.theme;
+    // header.js writes the choice on the root element at once; an admin page's own copy follows a render later.
+    const chosen = document.documentElement.dataset.theme || document.querySelector('.hp-portal, .hp-admin')?.dataset.theme;
     if (chosen === 'light' || chosen === 'dark') {
       return chosen;
     }
@@ -168,9 +169,9 @@
   };
 
   // What dock:theme and the welcome's theme carry: the mode, and the accent when there is one.
-  const theme = () => {
+  const theme = (mode = themeMode()) => {
     const color = accent();
-    return color ? { mode: themeMode(), accent: color } : { mode: themeMode() };
+    return color ? { mode, accent: color } : { mode };
   };
 
   // --- Handshake (§7) ---------------------------------------------------------------------------------------------
@@ -417,8 +418,10 @@
   }, true);
 
   // --- Host to app (§8.1) -----------------------------------------------------------------------------------------
-  document.addEventListener('hp:themechange', () => {
-    const current = theme();
+  document.addEventListener('hp:themechange', event => {
+    // The event says which it is now (header.js); the page's attributes may not have caught up yet.
+    const dark = event.detail?.dark;
+    const current = typeof dark === 'boolean' ? theme(dark ? 'dark' : 'light') : theme();
     hosts().forEach(pane => {
       if (grantedTo(pane, 'theme')) {
         post(pane, { type: 'dock:theme', ...current });

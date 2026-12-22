@@ -623,3 +623,12 @@ test('a surface that never says hello gives way to its link', () => {
 
   assert.equal(surface.dataset.state, 'nohello');
 });
+test('a theme change follows the event, not a page attribute that hasn\'t caught up', () => {
+  const surface = new FakeSurface('account.security');
+  const host = page(surface);
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+
+  host.document.dispatchEvent(new CustomEvent('hp:themechange', { detail: { choice: 'light', dark: false } }));
+
+  assert.equal(sent(surface).at(-1).message.mode, 'light');
+});

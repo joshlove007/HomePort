@@ -197,8 +197,9 @@
         var ldap = await Settings.GetAsync<LdapSettings>(LdapSettings.Section, aborted);
         _methods = await AccountSignIns.ListAsync(HttpContext.RequestServices, _user, ldap, aborted);
 
-        // Only for directory accounts: the app's card shows the directory's side of them.
-        if (_user.DirectoryObjectId is not null)
+        // Only for directory accounts (however HomePort knows: a directory sign-in, a link, or the directory as the only
+        // source); the card shows the directory's side of them, for whoever is signed in to the app.
+        if (_user.DirectoryObjectId is not null || await PasswordChange.OfferAsync(Db, _user, ldap, aborted) == PasswordChangeOffer.Directory)
         {
             _surface = await DockSurfaces.FindAsync(Db, Settings, CurrentUser.From(HttpContext).GroupId, "account.profile", aborted);
             if (_surface is not null)
