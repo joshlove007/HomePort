@@ -59,15 +59,21 @@ Edit `.env`:
 | `HOMEPORT_TAG` | `latest` | Image tag. For an exact build, use a digest instead, see [Pinning a version](#pinning-a-version). |
 | `HOMEPORT_PUBLIC_URL` | `https://homeport-test.josh-nas.com` while testing, `https://homepage.josh-nas.com` after the switch | Becomes `HomePort__PublicUrl`: the address people use. Sign-in redirects and the single sign-on redirect URI are built from it. Must be an absolute `http(s)` URL or HomePort won't start. |
 | `HOMEPORT_COOKIE_DOMAIN` | empty while testing, `.josh-nas.com` after the switch | Becomes `HomePort__CookieDomain`. Empty means cookies for HomePort's own host only. Set to the parent domain so apps on sibling subdomains (the nginx gate, Jellyfin and Seerr SSO) see the sign-in cookies. See [Cutover](#8-cutover). |
-| `HOMEPORT_SUBNET` | `10.250.80.0/24` | The subnet of the `homeport` Docker network, and `HomePort__TrustedProxyNetworks__0`. See [Trusted proxy network](#4-trusted-proxy-network). |
+| `HOMEPORT_SUBNET` | `10.250.80.0/24` | The subnet of the `homeport` Docker network. |
+| `HOMEPORT_TRUSTED_PROXY` | `10.250.80.1/32` | The network's gateway, the only address whose `X-Forwarded-*` headers count: `HomePort__TrustedProxyNetworks__0`. See [Trusted proxy network](#4-trusted-proxy-network). |
 | `HOMEPORT_PORT` | `8090` | Port on `127.0.0.1` that DSM's reverse proxy forwards to. Any free port. |
 | `HOMEPORT_CONFIG` | `/volume1/docker/homeport/config` | The `/config` folder on the NAS. |
 | `HOMEPORT_IMPORT` | `/volume1/docker/homeport/import` | Only for the import, see [Import from Organizr](#7-import-from-organizr). |
 
 The compose file also sets `HomePort__DataPath=/config` (the image's default, stated so it's visible). Other bootstrap
 settings HomePort reads, not needed here: `HomePort__FrameAncestors__0..n` (sites allowed to show HomePort in a
-frame) and `HomePort__ImageCacheMaxMegabytes` (homepage artwork cache, default 500). See
-[development.md](development.md#bootstrap-settings).
+frame), `HomePort__ImageCacheMaxMegabytes` (homepage artwork cache, default 500), `HomePort__AdditionalHosts__0..n`
+and `HomePort__UnknownHosts` ([unknown hosts](gate.md#unknown-hosts)) and `HomePort__GateAccessLog`
+([the gate's access log](gate.md#access-log)). See [development.md](development.md#bootstrap-settings).
+
+HomePort answers as itself only on `PublicUrl`'s host, the names in `HomePort__AdditionalHosts__0..n` and loopback;
+any other name that isn't a gated app gets a plain `404`. When you switch `HOMEPORT_PUBLIC_URL` from the test name to
+the real one, add the test name as `HomePort__AdditionalHosts__0` for as long as it should keep working.
 
 If you also run SHIP, [suite/compose-with-ship.yml](suite/compose-with-ship.yml) is an example compose file with both,
 explained on the wiki page
@@ -112,9 +118,21 @@ oddly: every visitor seems to come from the same address, and cookies aren't mar
 
 DSM's reverse proxy runs on the NAS itself and connects to `127.0.0.1:8090`. Docker passes that connection into the
 container from the **gateway address of the container's network**, so that address is what HomePort sees. The
-compose file gives the `homeport` network a fixed subnet (`10.250.80.0/24`, gateway `10.250.80.1`) and trusts that
-subnet, so it stays right when the network is recreated. Only containers you attach to the `homeport` network can
-send trusted headers.
+compose file gives the `homeport` network a fixed subnet (`10.250.80.0/24`, gateway `10.250.80.1`), so the gateway
+stays the same when the network is recreated, and trusts **only the gateway**, `10.250.80.1/32`
+(`HOMEPORT_TRUSTED_PROXY`).
+
+Why not the whole subnet: every container attached to the `homeport` network (an nginx gate, a helper you add later)
+connects from an address in it. If the subnet were trusted, any of them could send its own `X-Forwarded-For:
+192.168.0.50` and HomePort would believe it, so a compromised or careless container could pass as a LAN client and
+skip sign-in on every `lan` app. With only the gateway trusted, those containers are ordinary clients: their headers
+are ignored and they're seen by their own address. A container that really is a proxy in front of HomePort (a
+reverse proxy container instead of DSM) gets its own fixed address and a `/32` of its own in
+`HomePort__TrustedProxyNetworks__1`.
+
+Upgrading from a compose file that trusted the `/24`: add `HOMEPORT_TRUSTED_PROXY=10.250.80.1/32` to `.env` (or the
+gateway of your own subnet), `docker compose up -d`, browse HomePort once and check the log below stays empty. To
+undo, set it back to the subnet.
 
 If `10.250.80.0/24` is used elsewhere on your network or by another Docker network, `docker compose up` stops with
 "Pool overlaps with other one on this address space". Pick another private /24 and put it in `HOMEPORT_SUBNET`.
@@ -151,6 +169,12 @@ are interactive and keep a WebSocket open; without these headers they load but n
 "reconnecting" message). The everyday pages (sign-in, tabs, homepage) don't need it.
 
 DSM already passes the original `Host` and sends `X-Forwarded-For` and `X-Forwarded-Proto`; nothing to add for those.
+
+Big headers: a browser signed in to several apps on one parent domain sends a large `Cookie` header. DSM's nginx
+accepts request lines and header lines up to 32 KB each (`large_client_header_buffers 8 32k`), and HomePort matches
+it: request lines up to 32 KB and 64 KB of headers in all (Kestrel's defaults are 8 KB and 32 KB). Past that a request
+gets `431 Request Header Fields Too Large`; that is a browser with too many cookies, so clear the old ones (or narrow
+`HomePort__CookieDomain`).
 
 Certificate: Control Panel > Security > Certificate > *Settings*, and pick a certificate that covers the host name
 for the new reverse proxy entry (a wildcard `*.josh-nas.com` certificate covers both names).

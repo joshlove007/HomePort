@@ -26,7 +26,7 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 
 **Add app**, or an app's pencil, opens it in a panel on the right, in five sections: **Where it runs** (host, backend,
 certificate, local backend), **Who gets in** (mode, group, allow lists, LAN networks), **Path rules**, **Inside HomePort**
-(framing, redirect fix, the HomePort bar) and **Advanced** (host name, cookies, enabled, maintenance). Who gets in opens
+(framing, redirect fix, the HomePort bar) and **Advanced** (host name, cookies, timeouts, enabled, maintenance). Who gets in opens
 first, with a summary at its top that is worked out again as the fields change: who gets in on the LAN and elsewhere,
 and for every path rule (`On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere: Admin → User, plus bob, signed
 in · /admin: Admins only, signed in, even on your LAN`). It asks the gate's own rules what each path needs, so it says
@@ -38,7 +38,7 @@ the panel closes it, asking first if something changed; focus goes back to the b
 | Host | The public host name people open, `sonarr.example.com`. One app per host. |
 | Backend URL | Where the app really runs, `http://192.168.1.10:8989`. Loopback, link-local and `localhost` backends need **Allow a local backend**. |
 | Accept any certificate | For an https backend with a self-signed certificate (a NAS). |
-| Mode | **Sign-in everywhere**, **LAN skips sign-in**, **LAN only (no sign-in, refuse others)** or **Sign-in on some paths** (`gate`, `lan`, `lan-only` and `paths` in an [import file](#importing-gate-rules)), below. |
+| Mode | **Sign-in everywhere**, **LAN skips sign-in**, **LAN only (no sign-in, refuse others)**, **Sign-in on some paths** or **No sign-in, HomePort only routes** (`gate`, `lan`, `lan-only`, `paths` and `open` in an [import file](#importing-gate-rules)), below. |
 | Highest group allowed | 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, custom groups, 998 anyone signed in (every group but Guest, 999, which only gets in through the allow lists). A new app starts at 0 (Admins only), the safest choice; the summary under **Who gets in** says who that lets in where (LAN clients the mode lets through, open or public paths and path rules with a group of their own don't use it), so pick the group the app is meant for. Imported apps take the group their file gives. |
 | Also allow users / groups | People or groups let in even though their group is above the threshold, picked from the existing users and groups (stored by id, so a rename changes nothing). |
 | LAN networks | For `lan` and `lan-only` modes and LAN-only path rules; empty uses the gate's own LAN list (Admin > Gate). |
@@ -52,6 +52,9 @@ the panel closes it, asking first if something changed; focus goes back to the b
 | Other sites allowed to embed it | Extra origins for the two framing choices, such as `https://dash.example.com`. |
 | Fix http:// redirects to https | Off by default (ticked for you when you pick a framing choice); see [below](#fix-http-redirects). |
 | HomePort bar | Experimental: Off (default), Pill or Top bar, and for the top bar **Push the page down**; see [below](#homeport-bar-experimental). |
+| Idle timeout | Seconds the app may send (or take) nothing before the gate gives up on the request: 100 by default, 10 to 86,400. Raise it for long polling, quiet WebSockets, long imports or PowerShell sessions (Windows Admin Center); a stream that keeps sending is never cut. Under **Advanced**. |
+| Connect timeout | Seconds connecting to the backend may take, 1 to 300; empty is 5, so an app that is down shows its page quickly. |
+| Upload limit (MB) | The largest request body the gate passes on; bigger ones get a plain `413`. Empty (the default) is no limit; see [Uploads](#uploads). |
 | Enabled, Maintenance | A disabled app is HomePort's again; maintenance shows a 503 page with your message. |
 
 ### Modes
@@ -73,6 +76,14 @@ the panel closes it, asking first if something changed; focus goes back to the b
   `/admin/users` and `/ADMIN`, not `/administrator`). Anything a backend might read differently than HomePort (an
   encoded slash, a backslash, `//`, a `;` parameter, `.` or `..` segments, trailing dots or spaces) counts as
   protected.
+- **open** (No sign-in, HomePort only routes): everyone reaches the app, signed in or not, on the LAN or off it. For
+  apps with a sign-in of their own that you want behind HomePort's address anyway (Jellyfin, Immich, Plex, a camera
+  page). The app is never told who someone is: no `Remote-*` headers, even for someone signed in to HomePort. Everything
+  else still applies: HomePort's credential cookies are dropped both ways, the framing rewrite, the redirect fix, the
+  HomePort bar, health checks and maintenance work, and the [Jellyfin hand-off](sso.md) still happens for a browser that
+  has a HomePort session (it's read when there, never asked for). [Path rules](#path-rules) can put paths behind sign-in
+  (`/admin`), and on those paths the signed-in, allowed user is named to the app as in `gate` mode. The editor shows a
+  warning under the mode, and the apps table marks it **no sign-in**, so it isn't picked by accident.
 
 ### Path rules
 
@@ -586,11 +597,80 @@ HomePort (without a session, unless `HomePort__CookieDomain` covers them).
   `ForwardCookies (All -> OnlyNamed)` and `CookieAllowList` among them (never the origins or cookie names themselves).
   An import adds one `gate.app.create` or `gate.app.update` per changed app and a `gate.import` summary; the audit page
   and the Overview read that as "imported gate rules: 3 apps added, LAN networks replaced", and the Overview folds the
-  import's per-app entries into that one line.
+  import's per-app entries into that one line. `ActivityTimeoutSeconds (100 -> 1200)` and `ConnectTimeoutSeconds` say
+  the old and new timeouts. A change through the [API](#automating-the-gate) is written the same way, under the
+  token's name (`API token: <name>`).
+
+### Uploads
+
+- **Streamed, never buffered.** A request body goes to the app as it arrives: nothing on the way (HomePort's
+  middleware, the access log, the HomePort bar, antiforgery) reads or holds it, and a test proves the app gets the first
+  bytes while the browser is still sending the rest. Responses stream the same way.
+- **Size.** No limit by default (Kestrel's own 30 MB limit doesn't apply to gated hosts). **Upload limit (MB)** gives an
+  app one: a body over it gets a plain `413` (at once when its `Content-Length` says so, else when the limit is
+  reached). Leave it empty for Immich, Nextcloud, Seafile and other upload apps; set it for apps that never take big
+  bodies.
+- **Slow clients.** Kestrel's minimum upload rate (240 bytes a second after a 5 second grace) only drops a client
+  that has all but stopped; it never slows a working upload down.
+- **Speed.** The gate is one more hop: Kestrel reads the body and YARP writes it to the app, so the machine copies
+  every byte twice more than with no proxy at all. On a busy development machine over loopback a 1 GB upload through
+  the gate ran at about 60-90% of the speed straight to the app (`HOMEPORT_BENCH=1 dotnet test ... --filter-method
+  "*Upload_throughput*"` measures it), and neither server GC nor Kestrel's inline scheduling changed that measurably,
+  so HomePort keeps the defaults (workstation GC in the image, to keep memory low on a NAS). Behind DSM there are more
+  hops: DSM's nginx, Docker's `docker-proxy` for the published `127.0.0.1:8090` port and, for an app on the NAS
+  itself, `docker-proxy` again for the app's published port. To find out which hop costs what, compare an upload to
+  `http://127.0.0.1:8090` (with the app's name in `Host`) with one to the app's port from the NAS shell; if
+  `docker-proxy` is the cost, host networking for HomePort (`network_mode: host`, `ASPNETCORE_URLS=http://127.0.0.1:8090` so it still only listens on the NAS itself,
+  `HomePort__TrustedProxyNetworks__0=127.0.0.1/32`) takes it out.
+
+### Access log
+
+`HomePort__GateAccessLog=true` (off by default) writes one JSON line per request on a gated host (or under a path-mode
+app's prefix) to standard output, where `docker logs homeport` shows it:
+
+```json
+{"time":"2026-12-21T23:40:41.193Z","host":"sonarr.example.com","method":"GET","path":"/api/v3/queue","status":200,"bytes":5120,"durationMs":42,"client":"203.0.113.9","lan":false,"user":"alice","app":3}
+```
+
+- `path` never has the query string (API keys travel there); cookies and other headers are never written. `user` is
+  the signed-in caller's user name, allowed or not, else `guest`; `client` the address the LAN rules use (`null` when a
+  trusted proxy didn't say); `lan` whether it counts as the app's LAN; `app` the app's id; `bytes` the response body
+  sent; `durationMs` until the request was done (for a WebSocket, until it closed).
+- Strings are JSON-escaped, so nothing a client sends can start a line of its own.
+- Lines are queued in memory and written by one background task: a request never waits for the console, nothing goes
+  to the database. If standard output can't keep up (more than 10,000 lines queued), lines are dropped and a warning
+  says how many.
+- Rotation is Docker's (`max-size` in the compose file). Turn it off again by removing the variable.
+
+## Unknown hosts
+
+With a wildcard rule in front of it (`*.example.com` to HomePort), every name under the domain reaches HomePort.
+HomePort only answers as itself on its own names: `PublicUrl`'s host, the names in `HomePort__AdditionalHosts__0..n`
+(a test name such as `homeport-test.example.com`), and loopback (`localhost`, `127.0.0.1`, `[::1]`, for the
+container's own healthcheck and an SSH tunnel). A gated app's host goes to the app. Any other name gets a plain `404`
+("Not found", no cookie, no HomePort page): never the portal or the sign-in page, which on a stranger's name would
+look like phishing and leave host-only cookies there. Path-mode apps answer only on HomePort's own names too.
+
+These work on any name, as before:
+
+- `/healthz`, for probes;
+- `/.homeport/probe/...`, the [wildcard test](#homeport-bar-and-app-addresses);
+- the [forward-auth endpoints](forward-auth.md) (`/auth/check`, `/api/v2/auth/...`): a proxy calls them by an internal
+  name (`homeport:8080`), or with the protected app's name in a trusted `X-Forwarded-Host`.
+
+`HomePort__UnknownHosts` picks the answer: `NotFound` (the default), `Redirect` (a `302` to `PublicUrl`'s start page,
+never to the path asked for) or `Allow` (HomePort answers on any name, as before this check existed; only for a
+setup where nothing but your own names can reach it). Without `PublicUrl` every name is HomePort's. A name is compared
+without its port, ignoring case and a trailing dot. An entry in `HomePort__AdditionalHosts` that isn't a host name or
+an address (a scheme, a port, a wildcard) stops HomePort at start-up with a message saying so.
+
+The host is the request's `Host`, or a trusted proxy's `X-Forwarded-Host`; DSM's rules and the edge block in
+[deploy.md](deploy.md#5-dsm-reverse-proxy) pass the name the browser used.
 
 ## Who can change it
 
-Only Admins change the gate (it decides who reaches other apps); Co-Admins can see the page. The settings are
+Only Admins change the gate (it decides who reaches other apps); Co-Admins can see the page. Scripts can do the same
+through the [API](#automating-the-gate) with an Admin's token. The settings are
 `gate.proxyEnabled`, `gate.lanNetworks`, `gate.appDomain`, `gate.barStyle` and `gate.wildcard` (the last wildcard test)
 in the `gate` section; apps are rows in `GatedApps`, each with its path rules as JSON in `PathRules` (apps made for a
 tab have its id in `TabId`, path-mode ones their prefix in `PathPrefix`).
@@ -616,13 +696,13 @@ Instead you (or a script you trust) write the few facts the gate needs in this f
 ```jsonc
 {
   // Comments and trailing commas are fine.
-  "format": "homeport-gate/1",            // required, exactly this
+  "format": "homeport-gate/1.1",          // required: this, or "homeport-gate/1" for the first format
   "lanNetworks": ["192.168.0.0/24"],      // optional: replaces the gate's LAN networks
   "apps": [
     {
       "host": "vault.example.com",        // required: the public host name
       "upstream": "http://192.168.0.21:80", // required for a new app: the backend URL
-      "mode": "lan",                      // gate | lan | lan-only | paths
+      "mode": "lan",                      // gate | lan | lan-only | paths | open
       "group": "User",                    // a number (0-998), a group's name, or "anyone signed in"
       "allowUsers": ["alice"],            // user names let in above the group
       "allowGroups": ["Family"],          // group names or numbers let in above the group
@@ -635,16 +715,31 @@ Instead you (or a script you trust) write the few facts the gate needs in this f
       "acceptAnyCertificate": false,
       "allowLocalBackend": false,
       "preserveHost": true,
-      "enabled": true
+      "enabled": true,
+      // From format 1.1 on:
+      "hostOnlyCookie": true,             // the host-only cookie handshake
+      "framing": "allow-homeport",        // app-decides | allow-homeport | only-homeport
+      "extraFrameAncestors": ["https://dash.example.com"],
+      "fixHttpRedirects": true,
+      "injectBar": false,                 // the HomePort bar (keeps the app's bar style)
+      "forwardCookies": "only-named",     // all | only-named
+      "cookieAllowList": ["SonarrAuth", "app_*"],
+      "activityTimeoutSeconds": 1200,     // idle timeout, 10-86400
+      "connectTimeoutSeconds": 10,        // 1-300; 0 puts back the default (5)
+      "maxRequestBodyMegabytes": 4096     // upload limit in MB; 0 means no limit (the default)
     }
   ]
 }
 ```
 
+- **Formats.** `homeport-gate/1.1` adds `open` mode and the fields after `enabled` above. A `homeport-gate/1` file
+  still imports exactly as before; one that uses `open` or a 1.1 field is refused with a note to say `1.1`, so a file
+  can't mean more than its format says.
 - Apps are matched by host. An app already on the gate is updated with the fields the file gives; **a field left out
-  keeps its current value** (framing, cookies, maintenance and the other settings are never touched by an import). A
+  keeps its current value** (maintenance, the bar style and anything else the file can't say are never touched by an import). A
   new app starts from the defaults, with `group` 0 (Admins only) unless the file says otherwise. Apps the file
   doesn't name are left alone; nothing is deleted.
+- List fields take one value per entry (`"cookieAllowList": ["a", "b"]`, not `["a, b"]`).
 - Every app goes through the same checks as the form; the file is checked as a whole. Unknown fields (a typo like
   `upsteam`), a `null` list entry, unknown users or groups, a bad prefix or network, a host listed twice, a `group` on a rule that isn't
   `sign-in`: any problem and **nothing** is imported. The preview lists every problem at once.
@@ -747,3 +842,58 @@ becomes
 
 Paste it, **Preview**, check the table, **Apply import**. Then point the hosts at HomePort in your reverse proxy and turn
 **Proxy the hosts below** on, as in [Before you turn it on](#before-you-turn-it-on).
+
+## Automating the gate
+
+Everything on Admin > Gate that a script or an AI agent needs is under `/api/v2/gate`, in the same envelope as the
+rest of `/api/v2` (`{"response": {"result": "success", "message": ..., "data": ...}}`, the status code mirroring it).
+Create an [API token](api-tokens.md) on **Admin > API tokens** with one of these scopes:
+
+| Scope | Allows |
+| --- | --- |
+| `gate:read` | `GET /api/v2/gate/apps`, `/apps/{id}`, `/health` and `/settings` |
+| `gate:write` | All of `gate:read`, plus `PATCH /apps/{id}`, `PUT /settings` and `POST /import` |
+| `admin` | Everything, as on every `/api/v2` route |
+
+A gate token counts on these routes only: anywhere else it's a guest, so it can't read the config or manage users.
+An Admin's browser session works too (changes only from HomePort's own pages), and so does the install API key. Every
+change goes through the same checks as the editor and is in the audit log under the token's name, exactly like a change
+on the page; the gate applies it at once.
+
+| Route | Does |
+| --- | --- |
+| `GET /api/v2/gate/apps` | Every app (`data.apps`), each with all its settings in the import file's words (`host`, `upstream`, `mode`, `enabled`, ...), plus `id`, `pathPrefix`, `tabId`, `sameOriginConfirmed`, `maintenance`, `whoGetsIn` (the summary sentence), `health` (as below) and `owner`/`ownerRef` (reserved for who manages the app; `null` for now). No secrets: the gate holds none. |
+| `GET /api/v2/gate/apps/{id}` | One app, the same way. |
+| `PATCH /api/v2/gate/apps/{id}` | Changes the fields the body gives, in the [import file's](#importing-gate-rules) words (`mode`, `group`, `upstream`, `activityTimeoutSeconds`, `connectTimeoutSeconds`, `hostOnlyCookie`, `framing`, `extraFrameAncestors`, `fixHttpRedirects`, `injectBar`, `forwardCookies`, `cookieAllowList`, `enabled`, and the rest of an app's fields); others stay. Answers the app as saved, with the change in words in `message` (or `No change`). |
+| `GET /api/v2/gate/health` | `data.gateOn`, and per app (`id`, `host`, `pathPrefix`, `enabled`, `maintenance`) a `health` object: `status` (`up`, `down` or `unknown` before the first check), `statusCode`, `problem`, `checked`, and `served` (the gate routes it now). |
+| `GET /api/v2/gate/settings` | `proxyEnabled`, `active` (on and usable), `lanNetworks`, `appDomain`, and, read-only from the environment, `portalHost`, `additionalHosts`, `unknownHosts` and `accessLog`. |
+| `PUT /api/v2/gate/settings` | `proxyEnabled` and/or `lanNetworks` (the whole list); a field left out stays. |
+| `POST /api/v2/gate/import?preview=true` | The [import](#importing-gate-rules), body = the file (either format). `preview=true` (the default) changes nothing; `preview=false` applies it. `data` has `preview`, `applied`, `changes` (`host`, `action` `Add`, `Update` or `No change`, `details`), `lanChange` and `errors`; any error is a `422` and nothing is imported. |
+
+What the API refuses, as the editor does: anything the form refuses (`422` with the same message, such as HomePort's own
+host or a timeout out of range), unknown fields, and the host or group of an app made for a tab (the tab editor's). A
+**path-mode app** can be read but not changed (`403`): it shares HomePort's origin, so only an Admin signed in to
+HomePort confirms and edits it, in the tab editor. Each caller has 120 reads and 30 changes a minute (`429` with
+`Retry-After: 60` past that), on top of the API token limits.
+
+```bash
+TOKEN=hp_...                                   # a gate:write token; keep it out of shell history
+H="Authorization: Bearer $TOKEN"
+curl -fsS -H "$H" https://homepage.example.com/api/v2/gate/apps
+curl -fsS -H "$H" https://homepage.example.com/api/v2/gate/health
+
+# Jellyfin: no sign-in, a long idle timeout
+curl -fsS -X PATCH -H "$H" -H 'Content-Type: application/json' \
+  -d '{"mode": "open", "activityTimeoutSeconds": 3600}' https://homepage.example.com/api/v2/gate/apps/7
+
+# Preview a file, then apply it
+curl -sS -X POST -H "$H" -H 'Content-Type: application/json' --data-binary @gate.json \
+  'https://homepage.example.com/api/v2/gate/import?preview=true'
+curl -fsS -X POST -H "$H" -H 'Content-Type: application/json' --data-binary @gate.json \
+  'https://homepage.example.com/api/v2/gate/import?preview=false'
+
+curl -fsS -X PUT -H "$H" -H 'Content-Type: application/json' \
+  -d '{"lanNetworks": ["192.168.0.0/24"]}' https://homepage.example.com/api/v2/gate/settings
+```
+
+HomePort publishes no OpenAPI document; this section and [api-tokens.md](api-tokens.md) are the reference.
