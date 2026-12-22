@@ -97,6 +97,9 @@ internal static class AdminApiEndpoints
         api.MapOverviewEndpoints();
         api.MapTokensEndpoints();
         Gate.Proxy.GateApiEndpoints.MapGateAdminApi(api);
+        Tabs.TabsApiEndpoints.MapTabsAdminApi(api);
+        Tabs.CategoriesApiEndpoints.MapCategoriesAdminApi(api);
+        Users.GroupsApiEndpoints.MapGroupsAdminApi(api);
 
         // Anything else under the group is a problem-details 404, never a page.
         api.MapFallback(() => AdminProblem.Result(StatusCodes.Status404NotFound, "not-found",
