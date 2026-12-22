@@ -128,6 +128,25 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
     }
 
     [Fact]
+    public async Task Docking_an_app_in_a_new_tab_retires_a_dormant_pairing_for_it()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var dormant = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Dormant"), Ct))).TabId!.Value;
+        await _fixture.Host.UpdateAsync(async db =>
+        {
+            (await db.Tabs.FindAsync([dormant], Ct))!.Type = TabType.NewWindow;
+            await db.SaveChangesAsync(Ct);
+        });
+
+        Assert.True((await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Successor"), Ct))).Succeeded);
+
+        Assert.Null((await SavedAsync("Dormant")).Dock);
+        Assert.NotNull((await SavedAsync("Successor")).Dock);
+    }
+
+    [Fact]
     public async Task Pairing_a_docked_tab_again_replaces_its_grants_only_once_approved()
     {
         var admin = await SignInAsync();

@@ -190,7 +190,9 @@
     if ((kind === 'sections' || kind === 'reset' || kind === 'ready') && pane === shownPane()) {
       renderSections();
     } else if (kind === 'location' && pane === shownPane()) {
+      // A longer title leaves the sections less room.
       renderCrumb();
+      fit();
     }
   });
 

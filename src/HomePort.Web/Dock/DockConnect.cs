@@ -391,6 +391,13 @@ internal static class DockConnect
             };
             await DockApps.UpdateAsync(db, settings, apps =>
             {
+                // Another tab's dormant entry for this origin (its tab opens elsewhere now) goes, so turning that tab
+                // back into an iframe on the app can't bring a second docking back.
+                foreach (var other in apps.Apps.Where(entry => entry.Key != tab.Id && entry.Value.Origin == manifest.Origin).Select(entry => entry.Key).ToList())
+                {
+                    apps.Apps.Remove(other);
+                }
+
                 apps.Apps[tab.Id] = dock;
                 return Task.FromResult(true);
             }, cancellationToken);
