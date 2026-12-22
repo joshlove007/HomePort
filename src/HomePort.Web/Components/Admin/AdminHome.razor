@@ -198,7 +198,7 @@ else
 
             // From the caller as they are now: someone demoted since the page opened loses the links they can't open.
             _links = QuickLinksFor(caller);
-            Overview = await AdminOverview.LoadAsync(scope.ServiceProvider, caller, CancellationToken.None);
+            Overview = await AdminOverview.LoadAsync(scope.ServiceProvider, caller, withActivity: true, CancellationToken.None);
         }
         finally
         {

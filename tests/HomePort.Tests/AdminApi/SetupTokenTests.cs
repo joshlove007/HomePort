@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.AdminApi;
+using HomePort.Web.ApiTokens;
 using HomePort.Web.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -149,6 +150,66 @@ public sealed class SetupTokenTests
         }
 
         Assert.Equal(HttpStatusCode.TooManyRequests, last);
+    }
+
+    [Fact]
+    public async Task An_expired_setup_token_says_setup_is_closed()
+    {
+        var clock = new AccountCompatTests.ShiftedClock();
+        using var factory = new HomePortFactory { Settings = [SetupOn], TestServices = services => services.AddSingleton(new SetupToken(clock)) };
+        var token = await TokenFileAsync(factory);
+        clock.Offset = SetupToken.Lifetime + TimeSpan.FromMinutes(1);
+
+        using var response = await SetupAsync(factory, token, Body());
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("setup.closed", (await AdminApiTests.ProblemAsync(response)).GetProperty("code").GetString());
+        Assert.False(await factory.QueryAsync(db => db.Users.AnyAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task Setup_can_make_a_service_token_limited_to_its_owners_items()
+    {
+        using var factory = new HomePortFactory { Settings = [SetupOn] };
+        var token = await TokenFileAsync(factory);
+
+        using (var unlimited = await SetupAsync(factory, token, Body(agentToken: new { kind = "service", agentName = "Rigging on nas", scopes = AgentScopes })))
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, unlimited.StatusCode);
+            Assert.Equal("token.invalid-ownerscope", (await AdminApiTests.ProblemAsync(unlimited)).GetProperty("code").GetString());
+        }
+
+        using var response = await SetupAsync(factory, token,
+            Body(agentToken: new { kind = "service", agentName = "Rigging on nas", ownerScope = "rigging", scopes = AgentScopes }));
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var id = JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel)).GetProperty("agentToken").GetProperty("id").GetInt32();
+        var row = await factory.QueryAsync(db => db.ApiTokens.SingleAsync(t => t.Id == id, Cancel));
+        Assert.Equal((ApiToken.KindService, "rigging"), (row.Kind, row.OwnerScope));
+        Assert.True(row.Expires > DateTime.UtcNow.AddDays(ApiTokensAdmin.AgentMaxDays));
+    }
+
+    [Fact]
+    public async Task The_setup_token_command_prints_it_only_while_there_is_no_admin()
+    {
+        using var factory = new HomePortFactory { Settings = [SetupOn] };
+        var token = await TokenFileAsync(factory);
+
+        async Task<(int Code, string Output)> RunAsync()
+        {
+            using var output = new StringWriter();
+            var code = await HomePort.Web.Admin.AdminCommands.RunAsync(HomePort.Web.Admin.AdminCommands.Parse(["setup-token"])!, factory.Services, TextReader.Null, output);
+            return (code, output.ToString());
+        }
+
+        Assert.Equal((0, token + Environment.NewLine), await RunAsync());
+        var audit = await factory.QueryAsync(db => db.AuditLog.SingleAsync(a => a.Action == "admin-cli.setup-token", Cancel));
+        Assert.DoesNotContain(token, audit.Detail, StringComparison.Ordinal);
+
+        await factory.AddUserAsync("someone", GroupLevels.Admin);
+        var (code, output) = await RunAsync();
+        Assert.Equal(1, code);
+        Assert.DoesNotContain(token, output, StringComparison.Ordinal);
     }
 
     [Fact]

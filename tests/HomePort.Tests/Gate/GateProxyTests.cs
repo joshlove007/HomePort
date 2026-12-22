@@ -138,6 +138,28 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     }
 
     [Fact]
+    public async Task A_forwarded_host_from_a_trusted_proxy_never_picks_the_app()
+    {
+        var user = await AddUserAsync("xfh", GroupLevels.User);
+        var session = await SessionCookieAsync(user);
+
+        using var sonarr = await SendAsync("sonarr.example.com", "/x", session, headers: [("X-Forwarded-Host", "admin.example.com")]);
+        var echo = await EchoAsync(sonarr);
+        using var admin = await SendAsync("admin.example.com", "/x", session, headers: [("X-Forwarded-Host", "sonarr.example.com")]);
+        using var portal = await SendAsync("portal.example.com", "/healthz", headers: [("X-Forwarded-Host", "sonarr.example.com")]);
+        using var guest = await SendAsync("sonarr.example.com", "/x?y=1", html: true, headers: [("X-Forwarded-Host", "evil.example")]);
+
+        // The Host header picks the app and its rules; the app is told its own host, not the one the client named.
+        Assert.Equal(HttpStatusCode.OK, sonarr.StatusCode);
+        Assert.Equal("sonarr.example.com", EchoHeader(echo, "host"));
+        Assert.Equal("sonarr.example.com", EchoHeader(echo, "x-forwarded-host"));
+        Assert.Equal(HttpStatusCode.Forbidden, admin.StatusCode);
+        Assert.Equal("Healthy", await portal.Content.ReadAsStringAsync(Cancel));
+        // The sign-in link is on PublicUrl and comes back to the host the browser used.
+        Assert.Equal($"{GateFixture.PublicUrl}/signin?rd={Uri.EscapeDataString("https://sonarr.example.com/x?y=1")}", guest.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
     public async Task The_organizr_cookie_counts_except_on_requests_another_site_made()
     {
         var user = await AddUserAsync("compat", GroupLevels.User, password: "Correct-horse-1");

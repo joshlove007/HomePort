@@ -23,7 +23,10 @@ public sealed class IdempotencyKey
     [MaxLength(64)]
     public required string RequestHash { get; set; }
 
-    /// <summary>The answer's status code; null while the first request is still running.</summary>
+    /// <summary>
+    /// The answer's status code; null while the first request is still running, and 0 once its change is committed
+    /// but before its answer is stored (a retry is told the answer was lost, and nothing runs again).
+    /// </summary>
     public int? Status { get; set; }
 
     /// <summary>The answer's body (JSON), when it had one.</summary>

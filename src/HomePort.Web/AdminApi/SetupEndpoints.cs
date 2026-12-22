@@ -19,7 +19,9 @@ internal static partial class SetupEndpoints
 {
     internal sealed record SetupAdmin(string? Username, string? Email, string? Password, string? PasswordFile);
 
-    internal sealed record SetupAgentToken(string? AgentName, IReadOnlyList<string>? Scopes, int? Days, string? AllowedNetworks);
+    /// <param name="Kind"><c>agent</c> (the default) or <c>service</c>, a service integration such as Rigging.</param>
+    /// <param name="OwnerScope">Whose items the token may change (<c>rigging</c> or <c>external</c>); a service token must say.</param>
+    internal sealed record SetupAgentToken(string? AgentName, IReadOnlyList<string>? Scopes, int? Days, string? AllowedNetworks, string? Kind = null, string? OwnerScope = null);
 
     internal sealed record SetupRequest(SetupAdmin? Admin, SetupAgentToken? AgentToken);
 
@@ -90,7 +92,7 @@ internal static partial class SetupEndpoints
                 "Setup is only accepted from this machine or the local network (HomePort__Setup__AllowFrom adds networks).", Code: "setup.address"));
         }
 
-        if (token.Expires is null || await db.Users.AnyAsync(u => u.GroupId == GroupLevels.Admin, cancellationToken))
+        if (!token.IsOpen || await db.Users.AnyAsync(u => u.GroupId == GroupLevels.Admin, cancellationToken))
         {
             return (null, new AdminError(StatusCodes.Status403Forbidden,
                 "Setup is closed: HomePort has an Admin, or the setup token ended (restart HomePort for a new one while there's no Admin). Use an API token instead.",
@@ -176,17 +178,27 @@ internal static partial class SetupEndpoints
             SetupTokenView? agentToken = null;
             if (request.AgentToken is { } wanted)
             {
-                var scopes = wanted.Scopes is { Count: > 0 } chosen ? chosen : AgentScopes.AgentDefaults;
+                var kind = string.IsNullOrEmpty(wanted.Kind) ? ApiToken.KindAgent : wanted.Kind;
+                if (kind is not (ApiToken.KindAgent or ApiToken.KindService))
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity,
+                        "The setup call makes an agent or a service token (kind agent or service).", Code: "token.invalid-kind");
+                }
+
+                var scopes = wanted.Scopes is { Count: > 0 } chosen ? chosen
+                    : kind == ApiToken.KindService ? AdminTokenCommand.ServiceDefaults : AgentScopes.AgentDefaults;
                 if (scopes.Contains(AgentScopes.AdminHigh))
                 {
                     return new AdminError(StatusCodes.Status403Forbidden,
                         "admin:high can't be given at setup: the Admin makes it on the API tokens page with their two-factor code.", Code: "token.high-needs-page");
                 }
 
-                var (created, tokenError) = await ApiTokensAdmin.CreateAsync(call, new ApiTokensAdmin.TokenRequest(null, wanted.Days ?? ApiTokensAdmin.AgentDefaultDays, scopes)
+                var days = wanted.Days ?? (kind == ApiToken.KindService ? ApiTokensAdmin.ServiceDefaultDays : ApiTokensAdmin.AgentDefaultDays);
+                var (created, tokenError) = await ApiTokensAdmin.CreateAsync(call, new ApiTokensAdmin.TokenRequest(null, days, scopes)
                 {
-                    Kind = ApiToken.KindAgent,
+                    Kind = kind,
                     AgentName = wanted.AgentName,
+                    OwnerScope = wanted.OwnerScope,
                     AllowedNetworks = wanted.AllowedNetworks,
                 }, cancellationToken);
                 if (tokenError is not null)

@@ -148,9 +148,12 @@ Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail
 | `auth.level` | 403 | The session's group is too low (some endpoints are Admins only). |
 | `auth.antiforgery` | 403 | A write with a session cookie but no antiforgery header. |
 | `owner.not-yours` | 403 | A token limited to one owner reached for someone else's item ([Owners](#owners)). |
+| `request.invalid` | 400 | The body or a query value couldn't be read (not JSON, or a value of the wrong kind). |
 | `not-found`, `*.not-found` | 404 | No such route or resource. |
 | `conflict` | 409 | The change clashes with what's there (a name already taken, say). |
 | `precondition-failed` | 412 | [`If-Match`](#etags) doesn't match: read again. |
+| `request.too-large` | 413 | The body is too large. |
+| `request.media-type` | 415 | The body isn't marked as JSON: send `Content-Type: application/json`. |
 | `validation`, `*.invalid-<field>` | 422 | A value isn't valid. |
 | `rate-limited` | 429 | Too many requests: wait `Retry-After` seconds. |
 | `server-error` | 500 | Something failed in HomePort. Nothing about it is in the answer; an Admin can read the [diagnostics](#overview-and-diagnostics). |
@@ -177,7 +180,10 @@ UUID is ideal). HomePort keeps the key, the request and the answer for 24 hours,
   runs twice;
 - the same key with a different request is `422` `idempotency.key-reused`;
 - while the first request is still running, `409` `idempotency.in-progress`;
-- answers of `5xx` aren't kept, so a retry runs again.
+- the answer is stored before it's sent, and the change's own commit marks the key used, so a dropped connection or a
+  failure after the change never makes it twice: if the change was made but its answer was lost (HomePort failed
+  right after it), the retry gets `409` `idempotency.answer-lost`, and should read what it changed;
+- answers of `5xx` aren't kept, so a retry of a request that changed nothing runs again.
 
 Answers that carry a secret (a new token, for example) are never stored, so those endpoints don't take the header.
 Writes by natural key (`PUT .../by-name/...`) are idempotent anyway.
@@ -193,7 +199,8 @@ Per token (or per person for a session):
 | The setup call | 5 per 15 minutes per address |
 | Refused tokens | 10 per 15 minutes per address, then every token from it is refused for a while |
 
-Over the limit: `429` with `Retry-After` and code `rate-limited`.
+Over the limit: `429` with `Retry-After` and code `rate-limited`. Calls refused for a scope or level count too, so a
+token can't probe the API faster than it could use it.
 
 ## Setup token
 
@@ -260,11 +267,19 @@ printf 'header = "Authorization: Bearer %s"\n' "$SETUP_TOKEN" |
   `password` in the body over HTTPS or from a loopback or private address. It's checked like any password (at least 8
   characters) and never repeated, logged or audited.
 - `agentToken` is optional; `scopes` defaults to the agent preset, `days` to 7 (at most 30). `admin:high` is refused.
+- `agentToken.kind` `service` makes a service integration's token instead (Rigging, say): it must name whose items it
+  may change in `ownerScope` (`rigging` or `external`, see [Owners](#owners)); `scopes` defaults to `read` and
+  `config:plan`, `days` to 90.
 - The answer is `201`, `Cache-Control: no-store`. The agent token is in it once and nowhere else.
 - Audited as `user.create` and `setup.complete`, through `setup`.
 
-Errors: `setup.address` (403, not from an allowed address), `setup.closed` (403, an Admin exists or the token ended),
-`setup.token-refused` (401), `setup.invalid-*` and `setup.name-taken` (422, 409).
+Errors: `setup.address` (403, not from an allowed address), `setup.closed` (403, an Admin exists or the token ended:
+restart HomePort for a new one while there's no Admin), `setup.token-refused` (401), `setup.invalid-*` and
+`setup.name-taken` (422, 409).
+
+With `HomePort__Setup__TokenInLog=false`, read the token on the server with
+`docker exec homeport dotnet HomePort.Web.dll admin setup-token` (the image has no `cat`): it prints the token alone on
+standard output while there's no Admin and the token hasn't run out.
 
 ### On the server: `admin create-token`
 
@@ -284,7 +299,8 @@ it may be used. `admin:high` is refused. Audited as `apitoken.create` through `c
 | Route | Scope | |
 | --- | --- | --- |
 | `GET /tokens?limit=&after=` | `read` (Admins) | Tokens, newest first: `{ "items": [...], "next": "<cursor>" }`. Never the token or its hash, only its first characters. |
-| `GET /tokens/{id}` | `read` (Admins) | One token, with its `ETag`. |
+| `GET /tokens/{id}` | `read` (Admins) | One token, with its `ETag`: as listed, without `lastUsed`, `lastUsedFrom` and `status`. |
+| `GET /tokens/{id}/use` | `read` (Admins) | When and from where it was last used, and its `status` (`active`, `expired`, `revoked`). No `ETag`: using a token never makes its ETag stale. |
 | `DELETE /tokens/{id}` | any token, for itself | Revoke. A token may revoke itself; revoking another needs an Admin's session. Takes `If-Match`. |
 | `DELETE /tokens?ended=true` | Admin session | Delete every revoked or expired token. |
 
@@ -402,7 +418,8 @@ secret.
 ## OpenAPI
 
 `GET /openapi/v1.json` (`read`, or an Admin's or Co-Admin's session) is the OpenAPI document of `/api/admin/v1`, and
-only of it: no `/api/v2`, page or internal routes. Each operation has `x-homeport-scope` and `x-homeport-risk`.
+only of it: no `/api/v2`, page or internal routes. Each operation has `x-homeport-scope` and `x-homeport-risk`. The
+setup call names its own security scheme, `setupToken` (a bearer `hps_...` token); every other operation uses `bearer`.
 
 ```bash
 hp_curl -s https://homeport.example.com/openapi/v1.json | jq '.paths | keys'
