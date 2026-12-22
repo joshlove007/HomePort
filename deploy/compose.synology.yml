@@ -22,7 +22,7 @@ services:
       # DSM's reverse proxy reaches the container from this network's gateway (the subnet's .1), so trust only that
       # address's X-Forwarded-* headers: any other container on the network could otherwise claim a LAN address.
       # Must be the gateway of the `homeport` network below.
-      HomePort__TrustedProxyNetworks__0: ${HOMEPORT_TRUSTED_PROXY:-10.250.80.1/32}
+      HomePort__TrustedProxyNetworks__0: ${HOMEPORT_TRUSTED_PROXY:?set HOMEPORT_TRUSTED_PROXY in .env to the homeport network's gateway, such as 10.250.80.1/32}
       # Other names HomePort answers to (a test name); any other name that isn't a gated app gets a plain 404.
       # HomePort__AdditionalHosts__0: homeport-test.example.com
       # One JSON line per request through the built-in gate, in `docker logs` (docs/gate.md "Access log").

@@ -314,10 +314,12 @@ Do these in one go, in this order. From here on, stop using the test host name.
 1. **Prepare the gate's route to HomePort** (if you have a forward-auth gate). It depends on how the gate container
    is networked (step 1, item 2):
    - **Host networking** (it reached Organizr at `127.0.0.1:<port>`): it reaches HomePort at
-     `http://127.0.0.1:8090`. Nothing to connect. HomePort sees it as the `homeport` network's gateway, which is in the
-     trusted subnet.
-   - **Bridge network**: `sudo docker network connect homeport <gate>` (or add the external network `homeport` to its
-     compose file). It reaches HomePort at `http://homeport:8080`.
+     `http://127.0.0.1:8090`. Nothing to connect. HomePort sees it as the `homeport` network's gateway, which is the
+     trusted address (`HOMEPORT_TRUSTED_PROXY`).
+   - **Bridge network**: `sudo docker network connect --ip 10.250.80.10 homeport <gate>` (or add the external network
+     `homeport` with a fixed `ipv4_address` to its compose file). It reaches HomePort at `http://homeport:8080`. Trust
+     that one address as well, `HomePort__TrustedProxyNetworks__1: 10.250.80.10/32` in HomePort's compose file, so
+     HomePort believes the client address it forwards.
 2. **HomePort**: in `.env` set `HOMEPORT_PUBLIC_URL=https://homepage.example.com` and
    `HOMEPORT_COOKIE_DOMAIN=.example.com`, then `sudo docker compose up -d` and wait for `healthy`.
 3. **Gate**: change only the upstream of its `auth_request` location to the address from item 1. Keep the path
