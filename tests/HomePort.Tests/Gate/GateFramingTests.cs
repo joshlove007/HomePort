@@ -317,7 +317,7 @@ public sealed class GateFramingFixture : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         Backend = await GateBackend.StartAsync();
-        Factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl), ("HomePort:FrameAncestors:0", HomePortAncestor)] };
+        Factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl), (SharedCookie.Setting, SharedCookie.Domain), ("HomePort:FrameAncestors:0", HomePortAncestor)] };
         Client = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
 
         // Paths mode with nothing under /x protected: no sign-in needed for these tests.

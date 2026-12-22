@@ -1,0 +1,223 @@
+@using HomePort.Web.AdminApi
+@using HomePort.Web.Admin.Overview
+@using Microsoft.EntityFrameworkCore
+@inject SetupToken Token
+@inject SetupOptions Setup
+@inject HomePort.Web.Hosting.HomePortOptions Options
+@inject PasswordSignIn PasswordSignIn
+@inject SignInThrottle Throttle
+@inject TimeProvider Time
+@inject NavigationManager Navigation
+@inject HomePortDb Db
+
+@* A fresh install with no Admin yet (docs/deploy.md, "A fresh install"): what's going on, where the setup token is, and
+   a form that makes the first Admin with it. The form goes through the same checks as POST /api/admin/v1/setup: the
+   token, once, and only from this machine or the local network. Nothing here makes an Admin without the token. *@
+<section class="hp-card hp-signin hp-firstrun">
+    <h1>Finish setting up HomePort</h1>
+    <p class="hp-signin-intro">HomePort is running, but it has no Admin yet: nobody can sign in to set it up. Make the first Admin account here.</p>
+
+    @if (_error is not null)
+    {
+        <p class="hp-signin-error" role="alert">@_error</p>
+    }
+
+    @if (_setUpMeanwhile)
+    {
+        <p class="hp-signin-hint">Someone finished setting up HomePort meanwhile, in another tab or on the server. Sign in with that account.</p>
+        <a class="hp-button" href="/signin">Sign in</a>
+    }
+    else if (!_addressAccepted && !_posting)
+    {
+        <p class="hp-signin-hint">
+            For safety, HomePort can only be set up from the computer it runs on or from your home network. Open HomePort at
+            its local address (for example <code>http://192.168.1.10:8080</code>) and come back to this page, or make the
+            Admin on the server:
+        </p>
+        @CopyLine("firstrun-cli", CreateAdminCommand)
+    }
+    else if (_minutesLeft is null && !_posting)
+    {
+        <p class="hp-signin-hint">
+            The setup token ran out: it works for @((int)AdminApi.SetupToken.Lifetime.TotalMinutes) minutes after HomePort starts.
+            Restart HomePort for a new one:
+        </p>
+        @CopyLine("firstrun-restart", "docker restart homeport")
+        <p class="hp-signin-hint">Or make the Admin on the server instead:</p>
+        @CopyLine("firstrun-cli", CreateAdminCommand)
+    }
+    else
+    {
+        <ol class="hp-firstrun-steps">
+            <li>
+                <h2>Find the setup token</h2>
+                @if (Setup.TokenInLog)
+                {
+                    <p class="hp-signin-hint">On the computer running HomePort, run:</p>
+                    @CopyLine("firstrun-log", LogCommand)
+                }
+                <p class="hp-signin-hint">
+                    It starts with <code>hps_</code>, works once, and runs out in @MinutesText.
+                    @if (Setup.TokenFile)
+                    {
+                        <text>It's @(Setup.TokenInLog ? "also " : string.Empty)in the file <code>@SetupOptions.TokenPath(Options)</code>.</text>
+                    }
+                </p>
+            </li>
+            <li>
+                <h2>Make your Admin account</h2>
+                <form method="post" @formname="setup" @onsubmit="CreateAsync" class="hp-signin-form">
+                    <AntiforgeryToken />
+                    <label for="firstrun-token">Setup token</label>
+                    <input id="firstrun-token" name="SetupToken" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="hps_…" />
+                    <label for="firstrun-username">User name</label>
+                    <input id="firstrun-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="@HomePort.Web.Users.UserRules.UsernameLimit" />
+                    <label for="firstrun-email">Email (optional)</label>
+                    <input id="firstrun-email" name="Email" type="email" value="@Email" autocomplete="email" maxlength="@HomePort.Web.Users.UserRules.EmailLimit" />
+                    <label for="firstrun-password">Password</label>
+                    <div class="hp-signin-password">
+                        <input id="firstrun-password" name="Password" type="password" autocomplete="new-password" required minlength="@PasswordDialog.MinimumLength" maxlength="@HomePort.Web.Users.UserRules.PasswordLimit" aria-describedby="firstrun-password-hint" />
+                        <button type="button" class="hp-signin-reveal" data-hp-reveal="firstrun-password" aria-label="Show password" aria-pressed="false" hidden>
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">@((MarkupString)Icons.Material.Outlined.Visibility)</svg>
+                        </button>
+                    </div>
+                    <p id="firstrun-password-hint" class="hp-signin-hint">At least @PasswordDialog.MinimumLength characters.</p>
+                    <label for="firstrun-confirm">Type the password again</label>
+                    <input id="firstrun-confirm" name="Confirm" type="password" autocomplete="new-password" required />
+                    <button type="submit" class="hp-button">Make Admin and sign in</button>
+                </form>
+            </li>
+        </ol>
+    }
+
+    <details class="hp-firstrun-more">
+        <summary>Other ways to set it up</summary>
+        <ul>
+            <li>
+                <strong>On the server:</strong>
+                @CopyLine("firstrun-cli-more", CreateAdminCommand)
+            </li>
+            <li>
+                <strong>Moving from Organizr?</strong> Import it first, before you make any Admin: the import brings its
+                users and keeps their ids. <a href="@Docs("import.md")" target="_blank" rel="noopener">How to import<span class="hp-visually-hidden"> (opens in a new window)</span></a>
+            </li>
+            <li>
+                <strong>Let an AI agent do it:</strong> give it the setup token and the
+                <a href="@Docs("admin-api.md#setup-token")" target="_blank" rel="noopener">admin API guide<span class="hp-visually-hidden"> (opens in a new window)</span></a>.
+            </li>
+        </ul>
+    </details>
+</section>
+
+@code {
+    private const string LogCommand = "docker logs homeport 2>&1 | grep \"Setup token\"";
+    private const string CreateAdminCommand = "docker exec -it homeport dotnet HomePort.Web.dll admin create-admin <user>";
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm(FormName = "setup")]
+    private string? SetupToken { get; set; }
+
+    [SupplyParameterFromForm(FormName = "setup")]
+    private string? Username { get; set; }
+
+    [SupplyParameterFromForm(FormName = "setup")]
+    private string? Email { get; set; }
+
+    [SupplyParameterFromForm(FormName = "setup")]
+    private string? Password { get; set; }
+
+    [SupplyParameterFromForm(FormName = "setup")]
+    private string? Confirm { get; set; }
+
+    private bool _addressAccepted;
+
+    // Blazor only runs a form's handler if that form is on the page, so a post always renders it first (the token may
+    // have run out, or the address changed, since the page was loaded); the handler's checks decide.
+    private bool _posting;
+    private bool _setUpMeanwhile;
+    private int? _minutesLeft;
+    private string? _error;
+
+    private string MinutesText => _minutesLeft is null ? "a moment" : _minutesLeft == 1 ? "1 minute" : $"{_minutesLeft} minutes";
+
+    protected override void OnInitialized()
+    {
+        _posting = HttpMethods.IsPost(HttpContext.Request.Method);
+        Refresh();
+    }
+
+    private void Refresh()
+    {
+        _addressAccepted = Setup.Accepts(ClientAddress.Verified(HttpContext));
+        var left = Token.Expires is { } expires ? expires - Time.GetUtcNow().UtcDateTime : TimeSpan.Zero;
+        _minutesLeft = left > TimeSpan.Zero ? Math.Max(1, (int)Math.Ceiling(left.TotalMinutes)) : null;
+    }
+
+    private async Task CreateAsync()
+    {
+        var aborted = HttpContext.RequestAborted;
+        var ip = PasswordSignIn.ClientIp(HttpContext);
+        // Per address: a wrong token from one device never locks out another.
+        var account = "setup:" + ip;
+        if (Throttle.IsLockedOut(ip, account))
+        {
+            _error = "Too many attempts. Please wait a minute and try again.";
+            return;
+        }
+
+        if (Password != Confirm)
+        {
+            _error = "The two passwords don't match.";
+            return;
+        }
+
+        var request = new SetupEndpoints.SetupRequest(new SetupEndpoints.SetupAdmin(Username?.Trim(), string.IsNullOrWhiteSpace(Email) ? null : Email.Trim(), Password, null), null);
+        var (result, error) = await SetupEndpoints.TrySetupAsync(HttpContext, SetupToken?.Trim(), request, aborted);
+        if (error is not null)
+        {
+            if (error.Code == SetupEndpoints.TokenRefused)
+            {
+                Throttle.RecordFailure(ip, account, await PasswordSignIn.GetSettingsAsync(aborted));
+            }
+
+            // An Admin made in another tab or on the server since this page was loaded: nothing left to set up here.
+            _setUpMeanwhile = error.Code == "setup.closed" && await Db.Users.AnyAsync(u => u.GroupId == GroupLevels.Admin, aborted);
+            _error = _setUpMeanwhile ? null : Message(error);
+            _posting = false;
+            Refresh();
+            return;
+        }
+
+        // The new Admin signs in with what was just typed, through the normal sign-in (sessions, cookies, audit).
+        var settings = await PasswordSignIn.GetSettingsAsync(aborted);
+        var check = await PasswordSignIn.CheckPasswordAsync(HttpContext, settings, result!.Admin.Username, Password, aborted);
+        if (check.Status == SignInStatus.Success && await PasswordSignIn.CompleteAsync(HttpContext, settings, check, Password!, remember: false, aborted))
+        {
+            Navigation.NavigateTo("/admin");
+            return;
+        }
+
+        Navigation.NavigateTo("/signin?local=1");
+    }
+
+    // The API's words are for agents; these are for the person at the form.
+    private static string Message(HomePort.Web.Admin.AdminError error) => error.Code switch
+    {
+        SetupEndpoints.TokenRefused => "That setup token didn't work. Copy it again from the log: it starts with hps_ and works only once.",
+        "setup.address" => "For safety, HomePort can only be set up from the computer it runs on or from your home network.",
+        "setup.closed" => "Setup is closed: HomePort already has an Admin, or the setup token ran out. Reload this page.",
+        "setup.invalid-password" when error.Message.Contains("HTTPS", StringComparison.Ordinal) =>
+            "From this address the password has to travel over HTTPS. Open HomePort at its https address, or from your home network.",
+        "setup.name-taken" => "That user name or email is already used by another account.",
+        _ => error.Message,
+    };
+
+    private static string Docs(string file) => $"{AdminOverview.RepositoryUrl}/blob/main/docs/{file}";
+
+    private static RenderFragment CopyLine(string id, string command) => @<div class="hp-firstrun-command">
+        <code id="@id">@command</code>
+        <button type="button" class="hp-signin-secondary" data-hp-copy="@id" aria-describedby="@id" aria-live="polite" hidden>Copy</button>
+    </div>;
+}
