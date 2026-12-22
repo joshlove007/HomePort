@@ -9,6 +9,7 @@
 @inject NavigationManager Navigation
 @inject HomePort.Web.Gate.Proxy.GateConfig Gate
 @inject HomePort.Web.Gate.Proxy.GateSignInLoops Loops
+@inject HomePort.Web.AdminApi.SetupOptions Setup
 
 <PageTitle>Sign in · HomePort</PageTitle>
 
@@ -246,9 +247,9 @@ else
             Navigation.NavigateTo(crossSite ? SignInContinue.AfterPost(_returnTo) : _returnTo);
         }
 
-        // A fresh install, no accounts at all: nobody could set HomePort up from a sign-in form, so the first-run card
-        // takes its place (it also says how to make the first Admin without the setup token). ?local=1 still shows the form.
-        _firstRun = Local != "1" && !await Db.Users.AnyAsync(Aborted);
+        // A fresh install, no accounts at all: nobody could set HomePort up from a sign-in form, so the setup token's
+        // first-run card takes its place (HomePort__Setup__Enabled=false turns both off). ?local=1 still shows the form.
+        _firstRun = Local != "1" && Setup.Enabled && !await Db.Users.AnyAsync(Aborted);
     }
 
     /// <summary>

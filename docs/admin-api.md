@@ -221,7 +221,7 @@ Use it with POST /api/admin/v1/setup (see docs/admin-api.md), or run: docker exe
 
 | Setting | Default | |
 | --- | --- | --- |
-| `HomePort__Setup__Enabled` | `true` | `false`: no setup token; the first Admin comes from `admin create-admin` or an import. |
+| `HomePort__Setup__Enabled` | `true` | `false`: no setup token and no first-run card (a fresh install shows the plain sign-in form); the first Admin comes from `admin create-admin` or an import. |
 | `HomePort__Setup__TokenInLog` | `true` | `false` keeps it out of the log (then it's only in the file). |
 | `HomePort__Setup__TokenFile` | `true` | Write `<data folder>/setup-token`. |
 | `HomePort__Setup__AllowFrom__0..n` | none | More networks the setup call is accepted from. |

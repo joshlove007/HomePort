@@ -11,15 +11,6 @@ public sealed class SignInPageTests : IDisposable
 {
     private readonly OidcTestApp _test = new();
 
-    public SignInPageTests()
-    {
-        // Someone has an account, so /signin is the sign-in page rather than a fresh install's first-run card.
-        using var scope = _test.Scopes.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-        db.Users.Add(new User { Username = "someone", GroupId = GroupLevels.User, Created = DateTime.UtcNow });
-        db.SaveChanges();
-    }
-
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public void Dispose() => _test.Dispose();

@@ -31,12 +31,12 @@
     }
     else if (_minutesLeft is null)
     {
-        <p class="hp-signin-hint">@ClosedText</p>
-        @if (Setup.Enabled)
-        {
-            @CopyLine("firstrun-restart", "docker restart homeport")
-            <p class="hp-signin-hint">Or make the Admin on the server instead:</p>
-        }
+        <p class="hp-signin-hint">
+            The setup token ran out: it works for @((int)AdminApi.SetupToken.Lifetime.TotalMinutes) minutes after HomePort starts.
+            Restart HomePort for a new one:
+        </p>
+        @CopyLine("firstrun-restart", "docker restart homeport")
+        <p class="hp-signin-hint">Or make the Admin on the server instead:</p>
         @CopyLine("firstrun-cli", CreateAdminCommand)
     }
     else
@@ -44,13 +44,16 @@
         <ol class="hp-firstrun-steps">
             <li>
                 <h2>Find the setup token</h2>
-                <p class="hp-signin-hint">On the computer running HomePort, run:</p>
-                @CopyLine("firstrun-log", LogCommand)
+                @if (Setup.TokenInLog)
+                {
+                    <p class="hp-signin-hint">On the computer running HomePort, run:</p>
+                    @CopyLine("firstrun-log", LogCommand)
+                }
                 <p class="hp-signin-hint">
                     It starts with <code>hps_</code>, works once, and runs out in @MinutesText.
                     @if (Setup.TokenFile)
                     {
-                        <text>It's also in the file <code>@SetupOptions.TokenPath(Options)</code>.</text>
+                        <text>It's @(Setup.TokenInLog ? "also " : string.Empty)in the file <code>@SetupOptions.TokenPath(Options)</code>.</text>
                     }
                 </p>
             </li>
@@ -124,10 +127,6 @@
     private bool _addressAccepted;
     private int? _minutesLeft;
     private string? _error;
-
-    private string ClosedText => Setup.Enabled
-        ? $"The setup token ran out: it works for {(int)AdminApi.SetupToken.Lifetime.TotalMinutes} minutes after HomePort starts. Restart HomePort for a new one:"
-        : "The setup token is turned off here (HomePort__Setup__Enabled=false). Make the Admin on the server:";
 
     private string MinutesText => _minutesLeft == 1 ? "1 minute" : $"{_minutesLeft} minutes";
 
