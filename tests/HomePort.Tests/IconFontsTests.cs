@@ -42,7 +42,7 @@ public sealed class IconFontsTests : IClassFixture<HomePortFactory>
     [InlineData("fontawesome::fa-solid fa-gear", IconFont.FontAwesomeSolid, 0xF013)]
     [InlineData("FontAwesome::FA-COG", IconFont.FontAwesomeSolid, 0xF013)]
     [InlineData("fontawesome::fa fa-cog fa-fw fa-lg", IconFont.FontAwesomeSolid, 0xF013)]
-    [InlineData("fontawesome::fa-tachometer", IconFont.FontAwesomeSolid, 0xF62A)]
+    [InlineData("fontawesome::fa-tachometer", IconFont.FontAwesomeSolid, 0xF625)]
     [InlineData("fontawesome::far fa-bell", IconFont.FontAwesomeRegular, 0xF0F3)]
     [InlineData("fontawesome::fa fa-envelope-o", IconFont.FontAwesomeRegular, 0xF0E0)]
     [InlineData("fontawesome::far fa-gear", IconFont.FontAwesomeSolid, 0xF013)]
@@ -55,6 +55,18 @@ public sealed class IconFontsTests : IClassFixture<HomePortFactory>
     [InlineData("weathericon::wi wi-day-sunny", IconFont.Weather, 0xF00D)]
     public void Class_style_names_old_names_and_style_prefixes_resolve(string reference, IconFont font, int codepoint) =>
         Assert.Equal(new IconGlyph(font, char.ConvertFromUtf32(codepoint)), TabIcons.Resolve(reference).Glyph);
+
+    // Newer Font Awesome metadata reuses these v4 names for other icons; the v4 meaning must win.
+    [Theory]
+    [InlineData("fontawesome::fa fa-battery-2", 0xF242)]
+    [InlineData("fontawesome::fa fa-battery-4", 0xF240)]
+    [InlineData("fontawesome::fa fa-dashboard", 0xF625)]
+    [InlineData("fontawesome::fa fa-sign-in", 0xF2F6)]
+    [InlineData("fontawesome::fa fa-external-link", 0xF35D)]
+    [InlineData("fontawesome::fa fa-map-marker", 0xF3C5)]
+    [InlineData("fontawesome::fa fa-sort-amount-asc", 0xF884)]
+    public void Font_Awesome_4_names_keep_their_v4_glyph(string reference, int codepoint) =>
+        Assert.Equal(new IconGlyph(IconFont.FontAwesomeSolid, char.ConvertFromUtf32(codepoint)), TabIcons.Resolve(reference).Glyph);
 
     [Theory]
     [InlineData("fontawesome::not-an-icon-name")]
