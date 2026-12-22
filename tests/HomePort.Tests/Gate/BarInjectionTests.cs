@@ -638,6 +638,35 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
         static (string?, string?) Opens(JsonElement app) => (app.GetProperty("opens").GetString(), app.GetProperty("url").GetString());
     }
 
+    [Fact]
+    public async Task Tab_addresses_with_variables_never_leave_homeport_filled_in()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..6];
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            db.Tabs.AddRange(
+                new Tab { Name = "Files " + suffix, Url = "https://files.example.test/home/{username}/{email}", Type = TabType.NewWindow, Enabled = true, GroupId = GroupLevels.User, Order = 1 },
+                new Tab { Name = "Comics " + suffix, Url = "https://komga.example.test/?token={komga}&g={group_id}", Type = TabType.NewWindow, SameWindow = true, Enabled = true, GroupId = GroupLevels.User, Order = 2 },
+                new Tab { Name = "Plain " + suffix, Url = "https://plain.example.test/x", Type = TabType.NewWindow, Enabled = true, GroupId = GroupLevels.User, Order = 3 });
+            await db.SaveChangesAsync(Cancel);
+        });
+        var user = await fixture.Factory.AddUserAsync("bar-vars-" + suffix, GroupLevels.User);
+        var cookie = await SessionCookieAsync(user) + "; komga_token=k0mga-s3cret";
+
+        using var response = await AppsAsync("https://bar.example.com", "bar.example.com", cookie);
+        var body = await response.Content.ReadAsStringAsync(Cancel);
+        using var json = JsonDocument.Parse(body);
+        var apps = json.RootElement.GetProperty("groups").EnumerateArray().SelectMany(group => group.GetProperty("apps").EnumerateArray())
+            .ToDictionary(app => app.GetProperty("name").GetString()!, app => (Url: app.GetProperty("url").GetString(), Opens: app.GetProperty("opens").GetString()));
+
+        Assert.DoesNotContain(user.Username, body, StringComparison.Ordinal);
+        Assert.DoesNotContain("k0mga-s3cret", body, StringComparison.Ordinal);
+        // HomePort's tab route fills the variables in on HomePort's side when the tile is opened.
+        Assert.Equal(($"https://portal.example.com/tab/Files%20{suffix}", "new-window"), apps["Files " + suffix]);
+        Assert.Equal(($"https://portal.example.com/tab/Comics%20{suffix}", "this-window"), apps["Comics " + suffix]);
+        Assert.Equal(("https://plain.example.test/x", "new-window"), apps["Plain " + suffix]);
+    }
+
     private async Task<HttpResponseMessage> AppsAsync(string? origin, string host, string? cookie)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"{BarApps.Path}?host={host}", UriKind.Relative));

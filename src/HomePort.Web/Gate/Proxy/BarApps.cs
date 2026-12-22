@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Components.Portal;
 using HomePort.Web.Hosting;
@@ -13,9 +14,12 @@ namespace HomePort.Web.Gate.Proxy;
 /// cookie (same site, so SameSite=Lax sends it) and draws the tiles itself. For an app with its own host it answers only
 /// a CORS request whose <c>Origin</c> is exactly that app's, with the bar on; for a path-mode app (HomePort's own
 /// origin) only a same-origin request, without CORS headers. Everyone else gets a 403 without CORS headers, so no other
-/// site can read it. The list is the
-/// portal menu's (<see cref="PortalMenu"/>): names, icons, where each tab opens and the categories. Nothing that names
-/// the session or the account (no ids, tokens, user name or email). Read-only.
+/// site can read it. The list is the portal menu's (<see cref="PortalMenu"/>): which tabs the caller sees, their names,
+/// icons and categories, and how each opens. The addresses are never the menu's own: those have the caller's values
+/// filled in (<c>{username}</c>, <c>{email}</c>, the raw <c>{komga}</c> cookie...). A tab is either its address as
+/// stored, without variables, or a link to HomePort's <c>/tab/&lt;name&gt;</c>, which fills them in on HomePort's side
+/// when it's opened. So the answer holds no ids, tokens, session, user name or email, and nothing a tab URL variable
+/// would put there. Read-only.
 /// </summary>
 internal static class BarApps
 {
@@ -110,15 +114,30 @@ internal static class BarApps
 
     private static BarApp ToApp(MenuTab tab, string portal, Func<Uri, bool> isCurrent)
     {
-        var (url, opens) = tab switch
+        var stored = tab.Kind == TabKind.NewWindow ? StoredAddress(tab.Tab, portal) : null;
+        var url = tab.Kind switch
         {
-            { Kind: TabKind.NewWindow, SameWindow: true } => (tab.Url!, "this-window"),
-            { Kind: TabKind.NewWindow } => (tab.Url!, "new-window"),
-            { Kind: TabKind.AdminSettings } => (portal + "/admin", "portal"),
-            _ => (portal + TabLink.Href(tab.Name), "portal"),
+            // With variables, or anything that isn't a plain http(s) address: HomePort's tab route sends people there.
+            TabKind.NewWindow => stored ?? portal + TabLink.Href(tab.Name),
+            TabKind.AdminSettings => portal + "/admin",
+            _ => portal + TabLink.Href(tab.Name),
         };
-        var current = tab.Kind == TabKind.NewWindow && Uri.TryCreate(tab.Url, UriKind.Absolute, out var address) && isCurrent(address);
+        var opens = tab.Kind != TabKind.NewWindow ? "portal" : tab.SameWindow ? "this-window" : "new-window";
+        var current = stored is not null && isCurrent(new Uri(stored));
         return new BarApp(tab.Name, IconUrl(tab.Icon, portal), IconText(tab), url, opens, current);
+    }
+
+    /// <summary>
+    /// A new-window tab's address as stored (the menu's choice of address, before any variable is filled in), made
+    /// absolute on HomePort; null when it has a variable or isn't a safe http(s) address.
+    /// </summary>
+    internal static string? StoredAddress(Tab tab, string portal)
+    {
+        var raw = string.IsNullOrWhiteSpace(tab.Url) ? tab.LocalUrl : tab.Url;
+        return TabUrls.Safe(raw) is { } safe && !safe.Contains('{', StringComparison.Ordinal) && !safe.Contains('}', StringComparison.Ordinal) &&
+               Uri.TryCreate(new Uri(portal + "/"), safe, out var address) && address.Scheme is "http" or "https"
+            ? address.AbsoluteUri
+            : null;
     }
 
     /// <summary>An image icon as an absolute URL (uploads and the fallback live on HomePort); null for a font glyph or letters.</summary>

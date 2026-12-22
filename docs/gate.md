@@ -389,7 +389,9 @@ How it works:
   `Vary: Origin` and `Cache-Control: no-store`; any other origin, or none, gets a `403` without CORS headers, so no
   other site can read it. Signed in, the answer is the person's visible tabs by the portal menu's rules (names, icon
   addresses, the address to open, how it opens, the categories) and HomePort's address; signed out, only
-  `{ "signedIn": false, "signInUrl": ... }`. Icon fonts aren't loaded on the app's page, so tabs with a font icon show
+  `{ "signedIn": false, "signInUrl": ... }`. Addresses are the tabs' as stored, never filled in: a tab whose address
+  uses a [URL variable](spec/api/tabs.md#url-variables) (`{username}`, `{email}`, `{komga}`...) links to HomePort's `/tab/<name>` instead,
+  which fills the variables in on HomePort's side when it's opened, so none of those values reach the app's page. Icon fonts aren't loaded on the app's page, so tabs with a font icon show
   their first letter.
 
 Known limits:
