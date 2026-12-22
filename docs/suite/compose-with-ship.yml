@@ -46,7 +46,8 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    # For the SHIP status widget (coming in the next release), which reads SHIP's metrics with the same token.
+    # For HomePort's optional SHIP homepage card, which reads SHIP's metrics with the same token: uncomment, then enter
+    # file:/run/secrets/ship_metrics_token as the token file on Admin > Homepage > SHIP (URL https://ship.example.com).
     # secrets:
     #   - ship_metrics_token
 
