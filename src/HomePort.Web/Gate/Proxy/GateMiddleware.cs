@@ -57,15 +57,17 @@ internal static partial class GateMiddleware
             }
 
             var measure = accessLog.Start(context);
+            var failed = true;
             try
             {
                 await HandleAsync(context, route, config, options);
+                failed = false;
             }
             finally
             {
                 if (measure is not null)
                 {
-                    accessLog.Finish(context, route, measure, options.GetTrustedProxyNetworks());
+                    accessLog.Finish(context, route, measure, options.GetTrustedProxyNetworks(), failed);
                 }
             }
         });

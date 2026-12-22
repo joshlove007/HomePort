@@ -190,6 +190,7 @@ public sealed class GateApiTests(GateApiFixture fixture) : IClassFixture<GateApi
         using var tabGroup = await SendAsync(HttpMethod.Patch, $"/apps/{fixture.Apps["tabapp.example.com"]}", write, """{ "group": 0 }""");
         using var widen = await SendAsync(HttpMethod.Patch, path, write, """{ "mode": "open" }""");
         using var retarget = await SendAsync(HttpMethod.Patch, path, write, """{ "upstream": "http://192.168.0.1/" }""");
+        using var otherHost = await SendAsync(HttpMethod.Patch, path, write, """{ "preserveHost": false }""");
         using var turnOn = await SendAsync(HttpMethod.Patch, $"/apps/{fixture.Apps["off.example.com"]}", write, """{ "enabled": true }""");
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, tooShort.StatusCode);
@@ -205,6 +206,7 @@ public sealed class GateApiTests(GateApiFixture fixture) : IClassFixture<GateApi
         Assert.Equal(HttpStatusCode.Forbidden, widen.StatusCode);
         Assert.Equal("auth.high-risk", await CodeAsync(widen));
         Assert.Equal("auth.high-risk", await CodeAsync(retarget));
+        Assert.Equal("auth.high-risk", await CodeAsync(otherHost));
         Assert.Equal("auth.high-risk", await CodeAsync(turnOn));
         Assert.False(await Factory.QueryAsync(db => db.AuditLog.AnyAsync(a => a.Via == $"api:{writeId}" && a.Action.StartsWith("gate."), Cancel)));
 

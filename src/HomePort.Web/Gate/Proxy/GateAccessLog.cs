@@ -31,8 +31,9 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
     private const int MaxPath = 2000;
     private const int MaxUser = 255;
 
+    // Wait mode with TryWrite: a full queue makes TryWrite return false (DropWrite would say true and drop silently), so drops are counted.
     private readonly Channel<GateAccessEntry> _queue = Channel.CreateBounded<GateAccessEntry>(
-        new BoundedChannelOptions(MaxQueued) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
+        new BoundedChannelOptions(MaxQueued) { FullMode = BoundedChannelFullMode.Wait, SingleReader = true });
 
     private long _dropped;
 
@@ -58,17 +59,26 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
         return new Measure(body, counter, time.GetUtcNow(), Stopwatch.GetTimestamp());
     }
 
-    /// <summary>Queues the line for a request <see cref="Start"/> measured, and puts the response body back as it was.</summary>
-    public void Finish(HttpContext http, GateRoute route, Measure measure, IReadOnlyList<System.Net.IPNetwork> trustedProxies)
+    /// <summary>
+    /// Puts the response body back as it was and queues the line for a request <see cref="Start"/> measured, unless it
+    /// <paramref name="failed"/> before answering: then the error page's pass through the gate writes the one line, with the final status
+    /// and the path that was asked for.
+    /// </summary>
+    public void Finish(HttpContext http, GateRoute route, Measure measure, IReadOnlyList<System.Net.IPNetwork> trustedProxies, bool failed)
     {
         http.Features.Set(measure.Body);
+        if (failed && !http.Response.HasStarted)
+        {
+            return;
+        }
+
         var request = http.Request;
         var client = GateRules.ClientAddress(http);
         var entry = new GateAccessEntry(
             measure.Started,
             Cut(request.Host.Value ?? string.Empty, MaxHost),
             Cut(request.Method, MaxMethod),
-            Cut((request.PathBase + request.Path).Value ?? "/", MaxPath),
+            Cut((http.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerPathFeature>()?.Path ?? (request.PathBase + request.Path).Value) ?? "/", MaxPath),
             http.Response.StatusCode,
             measure.Counter.Bytes,
             (long)Stopwatch.GetElapsedTime(measure.Timestamp).TotalMilliseconds,

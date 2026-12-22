@@ -664,10 +664,13 @@ internal static class GateImport
     /// <summary>
     /// Whether a change to <paramref name="app"/> (its changed field names, as <see cref="GateAdmin.StageAppAsync"/> lists
     /// them) may let more people reach something: who gets in, where the app points (an open app pointed at another
-    /// service publishes that one), or the app turned back on.
+    /// service publishes that one; so does another host name, or the host sent to an upstream that routes by it), or the
+    /// app turned back on.
     /// </summary>
     internal static bool TouchesAccess(IEnumerable<string> changed, GatedApp app) => changed.Select(field => field.Split(' ')[0]).Any(field =>
-        AccessFields.Contains(field) || field is nameof(GatedApp.BackendUrl) or nameof(GatedApp.AllowLocalBackend) || (field == nameof(GatedApp.Enabled) && app.Enabled));
+        AccessFields.Contains(field) ||
+        field is nameof(GatedApp.BackendUrl) or nameof(GatedApp.AllowLocalBackend) or nameof(GatedApp.Host) or nameof(GatedApp.PreserveHost) ||
+        (field == nameof(GatedApp.Enabled) && app.Enabled));
 
     // The fields that change who gets in; an update that touches any of them says who gets in now.
     private static readonly HashSet<string> AccessFields =
