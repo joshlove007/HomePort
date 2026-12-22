@@ -1,0 +1,113 @@
+@page "/admin/dock/return"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@using HomePort.Web.Dock
+@using HomePort.Web.Hosting
+@inject IServiceScopeFactory Scopes
+@inject NavigationManager Navigation
+@inject HomePortOptions Options
+@inject DockPairing Pairing
+
+<PageTitle>Docking · Admin · HomePort</PageTitle>
+
+@* Where an app's approval page sends the admin back (protocol §10.3-10.4). Opening it changes nothing: the pairing is
+   used up and the tab saved only when the admin presses Finish, never on the GET the app redirected to. *@
+<AdminPageShell Title="Docking an app" Parent="/admin/tabs">
+    @if (_outcome is { } outcome)
+    {
+        <MudAlert Severity="@(outcome.Succeeded ? Severity.Success : Severity.Warning)" role="status">@outcome.Message</MudAlert>
+        <div class="hp-dock-actions mt-3">
+            @if (outcome.Succeeded && _tabName is { } name)
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@Components.Portal.TabLink.Href(name)">Open @name</MudButton>
+            }
+            <MudButton Variant="Variant.Text" Href="/admin/tabs">Back to Tabs</MudButton>
+        </div>
+    }
+    else if (_pending is not { } pending)
+    {
+        <MudAlert Severity="Severity.Warning">This pairing has expired, was already used, or was started by someone else. Start again from the tab's editor.</MudAlert>
+        <MudButton Class="mt-3" Variant="Variant.Text" Href="/admin/tabs">Back to Tabs</MudButton>
+    }
+    else if (Result != "allowed")
+    {
+        <MudAlert Severity="Severity.Warning">
+            @(Result == "denied" ? $"{pending.Manifest.Name}'s admin didn't approve docking it." : $"{pending.Manifest.Name} couldn't finish pairing.") Nothing was changed.
+        </MudAlert>
+        <MudButton Class="mt-3" Variant="Variant.Text" OnClick="CancelAsync">Back to Tabs</MudButton>
+    }
+    else
+    {
+        <p>
+            <strong>@pending.Manifest.Name</strong> at <span class="hp-dock-origin">@pending.Manifest.Origin</span> approved docking as the tab
+            <strong>@pending.Draft.Name</strong>.
+        </p>
+        <p>HomePort grants what you asked for and @pending.Manifest.Name approved: @(Grants(pending) is { Count: > 0 } grants ? string.Join(", ", grants) : "nothing beyond showing it").</p>
+        <p class="mud-text-secondary">Finish checks that @pending.Manifest.Name now allows HomePort to show it, then saves the tab.</p>
+        <div class="hp-dock-actions">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="FinishAsync">@(_busy ? "Checking…" : "Finish")</MudButton>
+            <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="CancelAsync">Cancel</MudButton>
+        </div>
+    }
+</AdminPageShell>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [SupplyParameterFromQuery(Name = "state")]
+    public string? State { get; set; }
+
+    [SupplyParameterFromQuery(Name = "result")]
+    public string? Result { get; set; }
+
+    [SupplyParameterFromQuery(Name = "capabilities")]
+    public string? Capabilities { get; set; }
+
+    private PendingDock? _pending;
+    private DockOutcome? _outcome;
+    private string? _tabName;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // The address carries the pairing's state: never in a Referer, never kept by a cache.
+        if (HttpContext is { Response.HasStarted: false } http)
+        {
+            http.Response.Headers["Referrer-Policy"] = "no-referrer";
+            http.Response.Headers.CacheControl = "no-store";
+        }
+
+        _pending = Pairing.Peek(State, CurrentUser.From((await AuthenticationState).User));
+    }
+
+    private List<string> Grants(PendingDock pending)
+    {
+        var approved = DockRules.Tokens(Capabilities);
+        return [.. pending.Request.Capabilities.Where(approved.Contains)];
+    }
+
+    private async Task FinishAsync()
+    {
+        _busy = true;
+        try
+        {
+            _tabName = _pending?.Draft.Name.Trim();
+            await using var scope = Scopes.CreateAsyncScope();
+            _outcome = await DockConnect.FinishAsync(scope.ServiceProvider, CurrentUser.From((await AuthenticationState).User), State, Result, Capabilities, CancellationToken.None);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CancelAsync()
+    {
+        Pairing.Take(State, CurrentUser.From((await AuthenticationState).User));
+        Navigation.NavigateTo("/admin/tabs");
+    }
+}

@@ -226,9 +226,10 @@ answers as the portal; only a response from Jellyfin's own host can set one, whi
 
 In order of how much they help:
 
-1. **Put Jellyfin behind the built-in gate** ([gate.md](gate.md#headers-and-cookies)), even if every other app stays
-   on nginx: one host on HomePort's gate is enough. Then the token never reaches the parent domain; only Jellyfin's
-   host gets a host-only copy. Pick the mode that matches its nginx rule (`lan` for `satisfy any`).
+1. **Put Jellyfin behind the built-in gate** ([gate.md](gate.md#jellyfins-hand-off)), even if every other app stays
+   on nginx: one host on HomePort's gate is enough. Its host then gets a host-only copy through a short round trip to
+   HomePort whenever the parent-domain one is gone, so together with a short lifetime (3, below) the token only sits on
+   the parent domain for a few minutes after each sign-in. Open mode suits Jellyfin (its apps sign in on their own).
 2. **Narrow the cookie domain.** `HomePort__CookieDomain` decides where every shared cookie goes. Only the portal, the
    apps forward auth protects and Jellyfin and Seerr need it; hosts outside it (a wiki, a test app, anything you
    trust less) never see the token. Moving apps under their own parent (`homepage.apps.example.com`,
@@ -241,7 +242,8 @@ In order of how much they help:
    Jellyfin tab that stays open stays signed in, and the session it handed over is cleaned up from the browser at the
    next Jellyfin page load after the cookie is gone (people get it back at their next HomePort sign-in). Nor does it
    limit the token's own life: a token read meanwhile keeps working until Jellyfin ends that session (sign the device
-   `HomePort_...` out on Jellyfin's *Dashboard > Devices*). The gate's host-only hand-off ignores this setting.
+   `HomePort_...` out on Jellyfin's *Dashboard > Devices*). Behind the built-in gate the hand-off keeps working after
+   the cookie expires, so there a few minutes is enough.
 
 Seerr's `connect.sid` is HttpOnly, so scripts can't read it; any app server under the domain still receives it (see
 [which cookies an app sees](gate.md#headers-and-cookies)).

@@ -16,6 +16,12 @@ public enum GateMode
 
     /// <summary>Only clients on a LAN network reach the app (without signing in); everyone else gets a 403, never a sign-in page.</summary>
     LanOnly,
+
+    /// <summary>
+    /// No sign-in: everyone reaches the app and HomePort only routes (for apps with their own sign-in, such as Jellyfin).
+    /// No identity headers are sent; path rules can still ask for sign-in on some paths.
+    /// </summary>
+    Open,
 }
 
 /// <summary>What a <see cref="GatePathRule"/> asks of requests under its prefix (stored as the name).</summary>
@@ -153,7 +159,7 @@ public sealed class GatedApp
     /// <summary>On https requests, turns the app's <c>Location: http://&lt;its host&gt;/...</c> redirects into https (mixed content inside an https frame).</summary>
     public bool FixHttpRedirects { get; set; }
     /// <summary>
-    /// Experimental: adds the HomePort bar to the app's pages when they're opened in a window of their own
+    /// Adds the HomePort bar to the app's pages when they're opened in a window of their own
     /// (docs/gate.md). Off by default; <see cref="BarStyle"/> says how it looks.
     /// </summary>
     public bool InjectBar { get; set; }
@@ -188,6 +194,18 @@ public sealed class GatedApp
     /// A path-mode app isn't served without it.
     /// </summary>
     public bool SameOriginConfirmed { get; set; }
+
+    /// <summary>
+    /// How long the gate waits for the app to send or take anything (idle time, not the length of a request) before it
+    /// gives up: long polling, quiet WebSockets and slow exports need more. 10 to 86,400 seconds; 100 by default.
+    /// </summary>
+    public int ActivityTimeoutSeconds { get; set; } = 100;
+
+    /// <summary>How long the gate waits to connect to the app, 1 to 300 seconds; null uses the gate's 5 seconds.</summary>
+    public int? ConnectTimeoutSeconds { get; set; }
+
+    /// <summary>The largest request body (upload) the gate passes on, in MB (1,048,576 bytes); null for no limit (the default).</summary>
+    public int? MaxRequestBodyMegabytes { get; set; }
 
     public bool Enabled { get; set; } = true;
 

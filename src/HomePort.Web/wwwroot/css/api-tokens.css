@@ -46,3 +46,9 @@
   gap: 8px;
   margin-bottom: 4px;
 }
+
+/* Under a scope that can't be ticked yet (admin:high without two-factor sign-in), lined up with its label. */
+.hp-choice-note {
+  margin: -.25rem 0 .25rem 2.6rem;
+  color: var(--mud-palette-text-secondary);
+}

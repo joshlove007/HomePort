@@ -211,6 +211,12 @@ internal static class AdminCommands
             return await RefuseAsync(services, command, output, outcome.Message);
         }
 
+        // There's an Admin now, so the setup token is dead: don't leave it in a file for someone to paste.
+        if (services.GetService<HomePort.Web.Hosting.HomePortOptions>() is { } options)
+        {
+            AdminApi.SetupTokenStartup.Forget(options);
+        }
+
         await output.WriteLineAsync(outcome.Message);
         return 0;
     }

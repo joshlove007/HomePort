@@ -19,7 +19,8 @@ Admin > Access > **API tokens** (Admins only), **New token**:
 **For an AI agent** is the same form preset for an agent: say what runs it ("Claude Code on josh-pc") and the token is
 named "Claude Code on josh-pc for <you>"; it gets only admin API scopes (`read`, `config:plan` and `config:apply`
 ticked), 7 days by default and at most 30. Ticking `admin:high` asks for your two-factor code and makes it end after 24
-hours. See [admin-api.md](admin-api.md#agents) for what an agent token can and can never do. The same preset makes a
+hours (unticking it gives *Works for* back what it had). Without two-factor sign-in on your account, `admin:high` can't
+be ticked, and says where to turn it on. See [admin-api.md](admin-api.md#agents) for what an agent token can and can never do. The same preset makes a
 token for a **service integration** such as Rigging: choose *A service integration* and whose items it may change
 (Rigging's, or another service's); it's named "Rigging on nas for <you>", may only touch tabs and gated apps that
 owner has, and lasts 90 days by default ([admin-api.md](admin-api.md#owners)).

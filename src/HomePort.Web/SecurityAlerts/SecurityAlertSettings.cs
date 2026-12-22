@@ -31,6 +31,9 @@ internal sealed class SecurityAlertSettings
 
     public bool ImportRun { get; set; } = true;
 
+    /// <summary>A backup restore staged, and the restore applied at the next start.</summary>
+    public bool BackupRestore { get; set; } = true;
+
     public EmailChannel Email { get; set; } = new();
 
     public WebhookChannel Webhook { get; set; } = new();
@@ -46,6 +49,7 @@ internal sealed class SecurityAlertSettings
         SecurityEvent.NewDevice => NewDevice,
         SecurityEvent.ProtectionOff => ProtectionOff,
         SecurityEvent.ImportRun => ImportRun,
+        SecurityEvent.BackupRestore => BackupRestore,
         _ => true,
     };
 

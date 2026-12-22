@@ -26,7 +26,7 @@ public sealed class GateStandaloneTests
     public async Task WebSockets_pass_through_the_gate_for_allowed_users_only()
     {
         await using var backend = await GateBackend.StartAsync();
-        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl), (SharedCookie.Setting, SharedCookie.Domain)] };
         factory.UseKestrel(0);
         factory.StartServer();
         var user = await factory.AddUserAsync("ws-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
@@ -61,7 +61,7 @@ public sealed class GateStandaloneTests
     {
         const long size = 40L * 1024 * 1024;
         await using var backend = await GateBackend.StartAsync();
-        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl), (SharedCookie.Setting, SharedCookie.Domain)] };
         factory.UseKestrel(0);
         factory.StartServer();
         var user = await factory.AddUserAsync("up-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
@@ -81,8 +81,127 @@ public sealed class GateStandaloneTests
         Assert.Equal(size, body.GetProperty("bytes").GetInt64());
     }
 
+    [Fact]
+    public async Task An_upload_reaches_the_app_while_the_browser_is_still_sending_it()
+    {
+        await using var backend = await GateBackend.StartAsync();
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl), (SharedCookie.Setting, SharedCookie.Domain)] };
+        factory.UseKestrel(0);
+        factory.StartServer();
+        var user = await factory.AddUserAsync("st-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
+        await GateOnAsync(factory, new GatedApp { Host = "stream.example.com", BackendUrl = backend.Url, AllowLocalBackend = true, MinGroupId = GroupLevels.User });
+        var address = new Uri(factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
+        using var http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { BaseAddress = address };
+        using var signIn = await http.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
+        var session = SigninFixture.SetCookies(signIn).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal));
+
+        // The second half is only sent once the app has the first: if anything on the way held the body back until it
+        // was complete (buffering it), the app would never see a byte and this would time out.
+        var started = backend.NextUploadStarted();
+        var content = new SignalledContent(started, half: 256 * 1024);
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/upload", UriKind.Relative)) { Content = content };
+        request.Headers.Add("X-Forwarded-Host", "stream.example.com");
+        request.Headers.Add("Cookie", session);
+        using var response = await http.SendAsync(request, Cancel).WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        var body = System.Text.Json.JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel));
+
+        Assert.True(content.WaitedForTheApp);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(2 * 256 * 1024, body.GetProperty("bytes").GetInt64());
+    }
+
+    /// <summary>
+    /// Opt-in throughput check (<c>HOMEPORT_BENCH=1</c>): 1 GB uploads with a Content-Length, as browsers send them,
+    /// straight to the app and through the gate over loopback, best of three in MB/s. Not a pass/fail number; it shows
+    /// what the gate costs on this machine.
+    /// </summary>
+    [Fact]
+    public async Task Upload_throughput_straight_and_through_the_gate()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("HOMEPORT_BENCH") == "1", "Set HOMEPORT_BENCH=1 to measure upload throughput.");
+        const long size = 1024L * 1024 * 1024;
+        await using var backend = await GateBackend.StartAsync();
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        factory.UseKestrel(0);
+        factory.StartServer();
+        await GateOnAsync(factory, new GatedApp { Host = "bench.example.com", BackendUrl = backend.Url, AllowLocalBackend = true, Mode = GateMode.Open });
+        var address = new Uri(factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
+        using var http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(5) };
+
+        async Task<double> MeasureAsync(Uri url, string? host)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new ZeroContent(size, knownLength: true) };
+            if (host is not null)
+            {
+                request.Headers.Add("X-Forwarded-Host", host);
+            }
+
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            using var response = await http.SendAsync(request, Cancel);
+            response.EnsureSuccessStatusCode();
+            return size / 1024d / 1024d / watch.Elapsed.TotalSeconds;
+        }
+
+        // Best of three, alternating, so a busy machine skews both sides alike.
+        double straight = 0, gated = 0;
+        for (var i = 0; i < 3; i++)
+        {
+            straight = Math.Max(straight, await MeasureAsync(new Uri(new Uri(backend.Url), "/upload"), null));
+            gated = Math.Max(gated, await MeasureAsync(new Uri(address, "/upload"), "bench.example.com"));
+        }
+
+        TestContext.Current.SendDiagnosticMessage($"Upload: straight {straight:F0} MB/s, through the gate {gated:F0} MB/s");
+        Console.WriteLine($"BENCH upload: straight {straight:F0} MB/s, through the gate {gated:F0} MB/s");
+    }
+
+    [Fact]
+    public async Task An_app_with_an_upload_limit_refuses_bigger_bodies_with_413()
+    {
+        await using var backend = await GateBackend.StartAsync();
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        factory.UseKestrel(0);
+        factory.StartServer();
+        await GateOnAsync(factory, new GatedApp { Host = "small.example.com", BackendUrl = backend.Url, AllowLocalBackend = true, Mode = GateMode.Open, MaxRequestBodyMegabytes = 1 });
+        var address = new Uri(factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
+        using var http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { BaseAddress = address };
+
+        async Task<HttpStatusCode> UploadAsync(long size, bool knownLength)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/upload", UriKind.Relative)) { Content = new ZeroContent(size, knownLength) };
+            request.Headers.Add("X-Forwarded-Host", "small.example.com");
+            using var response = await http.SendAsync(request, Cancel);
+            return response.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.OK, await UploadAsync(512 * 1024, knownLength: true));
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, await UploadAsync(2 * 1024 * 1024, knownLength: true));
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, await UploadAsync(2 * 1024 * 1024, knownLength: false));
+    }
+
+    /// <summary>Sends <c>half</c> bytes, waits for <c>appHasIt</c> (at most 10 seconds), then the other half.</summary>
+    private sealed class SignalledContent(Task appHasIt, int half) : HttpContent
+    {
+        public bool WaitedForTheApp { get; private set; }
+
+        protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context)
+        {
+            var chunk = new byte[half];
+            await stream.WriteAsync(chunk);
+            await stream.FlushAsync();
+            await appHasIt.WaitAsync(TimeSpan.FromSeconds(10));
+            WaitedForTheApp = true;
+            await stream.WriteAsync(chunk);
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 2L * half;
+            return true;
+        }
+    }
+
     /// <summary>A request body of zeros written in chunks as it is sent, never held in memory, with no length up front.</summary>
-    private sealed class ZeroContent(long size) : HttpContent
+    private sealed class ZeroContent(long size, bool knownLength = false) : HttpContent
     {
         protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context)
         {
@@ -95,8 +214,8 @@ public sealed class GateStandaloneTests
 
         protected override bool TryComputeLength(out long length)
         {
-            length = 0;
-            return false;
+            length = knownLength ? size : 0;
+            return knownLength;
         }
     }
 
@@ -125,10 +244,10 @@ public sealed class GateStandaloneTests
     }
 
     [Fact]
-    public async Task A_new_app_lets_only_admins_in_until_someone_chooses_a_group()
+    public async Task A_new_app_lets_anyone_signed_in_through_the_host_cookie_handshake()
     {
         await using var backend = await GateBackend.StartAsync();
-        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl), (SharedCookie.Setting, SharedCookie.Domain)] };
         var admin = await factory.AddUserAsync("new-app-admin", GroupLevels.Admin);
         var user = await factory.AddUserAsync("new-app-user", GroupLevels.User);
         var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
@@ -139,18 +258,17 @@ public sealed class GateStandaloneTests
         Assert.Null(await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, true, null)));
         await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
 
-        Assert.Equal(GroupLevels.Admin, (await QueryAsync(factory, db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Host == "new.example.com", Cancel))).MinGroupId);
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(user));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(admin));
-
-        async Task<HttpStatusCode> StatusAsync(User who)
-        {
-            using var client = await factory.SignedInClientAsync(who);
-            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/", UriKind.Relative));
-            request.Headers.Host = "new.example.com";
-            using var response = await client.SendAsync(request, Cancel);
-            return response.StatusCode;
-        }
+        // HomePort's session cookie stays on its own host, so the app's host signs people in with the handshake rather
+        // than sending them round between the app and the sign-in page.
+        var app = await QueryAsync(factory, db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Host == "new.example.com", Cancel));
+        Assert.Equal((GroupLevels.AnySignedIn, true), (app.MinGroupId, app.HostOnlyCookie));
+        using var client = await factory.SignedInClientAsync(user);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/", UriKind.Relative));
+        request.Headers.Host = "new.example.com";
+        request.Headers.TryAddWithoutValidation("Accept", "text/html");
+        using var response = await client.SendAsync(request, Cancel);
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.StartsWith(PublicUrl + GateHandshake.PortalPath, response.Headers.Location?.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1,0 +1,66 @@
+using HomePort.Data;
+using HomePort.Web.Dock;
+
+namespace HomePort.Web.Tabs;
+
+/// <summary>
+/// Which tab changes are High risk for the admin API (docs/admin-api.md "Tabs, categories and groups"): showing a tab to
+/// people who couldn't see it before, letting the app in an iframe tab do more than before, and bringing back a Dock
+/// pairing. Like the gate's "lets more people in", these need <c>admin:high</c> from a token.
+/// </summary>
+internal static class TabRisk
+{
+    /// <summary>
+    /// Someone who couldn't see the tab before sees it now: a wider group range, <see cref="Tab.AddToAdmin"/>, or the tab
+    /// turned on. Decided by <see cref="TabVisibility.IsVisible"/> for every group level, so it's the portal's own rule.
+    /// </summary>
+    public static bool ShowsToMore(Tab before, Tab after)
+    {
+        for (var level = 0; level <= GroupLevels.Max; level++)
+        {
+            if (TabVisibility.IsVisible(after, level) && !TabVisibility.IsVisible(before, level))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The app in an iframe tab may do something it couldn't before: a <c>sandbox</c> token or an <c>allow</c> feature it
+    /// didn't have, or no sandbox at all. Compares what the portal would render (<see cref="Rendered"/>), its Dock
+    /// pairing's frame included; a tab that wasn't shown in a frame before is compared with Recommended, as a new tab is.
+    /// </summary>
+    public static bool LoosensFrame(Tab before, Tab after, PortalSettings portal, DockApp? dock)
+    {
+        if (after.Type != TabType.Iframe)
+        {
+            return false;
+        }
+
+        var old = before.Type == TabType.Iframe ? Rendered(before, portal, dock) : FramePolicy.Recommended;
+        var now = Rendered(after, portal, dock);
+        var sandbox = old.Sandbox is not null &&
+            (now.Sandbox is null || PortalSettings.Tokens(now.Sandbox).Except(PortalSettings.Tokens(old.Sandbox)).Any());
+        return sandbox || now.Features.Except(old.Features).Any();
+    }
+
+    /// <summary>
+    /// The frame the portal gives an iframe tab (<see cref="PortalMenu.FrameFor"/>): its Dock pairing's while that still
+    /// applies (<see cref="DockedTab.For"/>), else its preset's.
+    /// </summary>
+    private static FramePolicy Rendered(Tab tab, PortalSettings portal, DockApp? dock) =>
+        Docked(tab, dock) is { } docked ? docked.Frame : FramePolicy.For(tab, portal);
+
+    /// <summary>
+    /// A Dock pairing kept while the tab opened something else applies again (the tab opens in the portal again, or its
+    /// address is the app's again), bringing back everything it was granted: searching with people's rights, navigation.
+    /// </summary>
+    public static bool RestoresDock(Tab before, Tab after, DockApp? dock) => Docked(before, dock) is null && Docked(after, dock) is not null;
+
+    private static DockedTab? Docked(Tab tab, DockApp? dock) =>
+        dock is not null && DockApps.Applies(tab, dock) && DockManifest.FromSnapshot(dock.Manifest, dock.Origin) is { } manifest
+            ? new DockedTab(dock, manifest)
+            : null;
+}

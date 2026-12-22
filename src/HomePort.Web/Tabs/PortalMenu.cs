@@ -29,7 +29,7 @@ public sealed record MenuTab(Tab Tab, string Name, TabKind Kind, string? Url, Ta
     /// <summary>Shown inside the portal (as opposed to a new window or the admin area).</summary>
     public bool OpensInPortal => Kind is TabKind.Iframe or TabKind.Homepage or TabKind.Bookmarks or TabKind.Speedtest or TabKind.OtherInternal;
 
-    /// <summary>A new-window tab set to open in the portal's own window instead (experimental, <see cref="Tab.SameWindow"/>).</summary>
+    /// <summary>A new-window tab set to open in the portal's own window instead (<see cref="Tab.SameWindow"/>).</summary>
     public bool SameWindow => Kind == TabKind.NewWindow && Tab.SameWindow;
 }
 
@@ -110,8 +110,25 @@ internal sealed class PortalMenu
         }
     }
 
-    /// <summary>The <c>sandbox</c>, <c>allow</c> and <c>referrerpolicy</c> of an iframe tab's pane.</summary>
-    public FramePolicy FrameFor(MenuTab tab) => FramePolicy.For(tab.Tab, Settings);
+    /// <summary>The <c>sandbox</c>, <c>allow</c> and <c>referrerpolicy</c> of an iframe tab's pane: a docked tab's own (protocol §13.4), or its preset's.</summary>
+    public FramePolicy FrameFor(MenuTab tab) => DockFor(tab)?.Frame ?? FramePolicy.For(tab.Tab, Settings);
+
+    /// <summary>The docked tabs (Dock/DockApps.cs).</summary>
+    public Dock.DockApps Docks { get; init; } = new();
+
+    private readonly Dictionary<int, Dock.DockedTab?> _docked = [];
+
+    /// <summary>The tab's Dock side when it's docked and that still applies, else null.</summary>
+    public Dock.DockedTab? DockFor(MenuTab tab)
+    {
+        if (!_docked.TryGetValue(tab.Tab.Id, out var docked))
+        {
+            docked = Dock.DockedTab.For(tab, Docks);
+            _docked[tab.Tab.Id] = docked;
+        }
+
+        return docked;
+    }
 
     /// <summary>The tab opened at start-up: the default-flagged one, else the first, among tabs that open in the portal.</summary>
     public MenuTab? DefaultTab
@@ -196,6 +213,7 @@ internal sealed class PortalMenu
             DisplayName = user?.NameToShow ?? caller.Username ?? string.Empty,
             Avatar = AvatarUrl(user?.Image),
             Settings = settings,
+            Docks = await Dock.DockApps.LoadAsync(settingsStore, cancellationToken),
             Navigation = navigation,
             Tabs = visible,
             Unsorted = [.. visible.Where(tab => !knownIds.Contains(tab.Tab.CategoryId))],

@@ -69,6 +69,14 @@
                                 "Only on the local network" page (403), even when signed in.
                             </MudText>
                         }
+                        @if (Form.Mode == GateMode.Open)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2 hp-gate-warn">
+                                No sign-in: anyone who reaches this address opens the app, from anywhere. HomePort only routes and never tells the app
+                                who someone is. Only for apps with a sign-in of their own (Jellyfin, Immich, Plex); path rules can still put paths
+                                behind HomePort's sign-in.
+                            </MudAlert>
+                        }
                         @if (Form.Mode == GateMode.Paths)
                         {
                             <MudTextField T="string" Immediate="true" Label="Paths that need sign-in" @bind-Value="Form.PathPrefixes" HelperText="For example /admin, /settings. Every other path is open." />
@@ -76,17 +84,18 @@
                         @if (Form.Id is null)
                         {
                             <MudAlert Severity="Severity.Info" Dense="true" Class="my-2">
-                                New apps start as Admins only. Choose the highest group that should get in: for an app that was behind an
-                                nginx gate, the number its auth check asked for (<code>/api/v2/auth/4</code> is 4, User).
+                                New apps start open to anyone signed in. For an app that was behind an nginx gate, pick the group its auth
+                                check asked for (<code>/api/v2/auth/4</code> is Users and up). Apps that belong to a tab are easier to set
+                                up from the tab, in Admin > Tabs.
                             </MudAlert>
                         }
-                        <MudSelect T="int" Label="Highest group allowed" @bind-Value="Form.MinGroupId" Disabled="@(Form.TabId is not null)"
-                                   HelperText="@(Form.TabId is null ? "This group and every group with a lower number, once signed in." : "The tab's group: change who sees the tab in the tab editor.")">
-                            @foreach (var (id, name) in Groups.Where(g => g.Id < GroupLevels.AnySignedIn))
+                        <MudSelect T="int" Label="Who can open it" @bind-Value="Form.MinGroupId" Disabled="@(Form.TabId is not null)"
+                                   HelperText="@(Form.TabId is null ? "Signed in, in this group or a more trusted one." : "The tab's group: change who sees the tab in the tab editor.")">
+                            @foreach (var (id, _) in Groups.Where(g => g.Id < GroupLevels.AnySignedIn))
                             {
-                                <MudSelectItem Value="id">@id · @name</MudSelectItem>
+                                <MudSelectItem Value="id">@GroupLabels.AndAbove(id, GroupList)</MudSelectItem>
                             }
-                            <MudSelectItem Value="GroupLevels.AnySignedIn">998 · Anyone signed in</MudSelectItem>
+                            <MudSelectItem Value="GroupLevels.AnySignedIn">@GroupLabels.AnySignedIn</MudSelectItem>
                         </MudSelect>
                         <MudSelect T="int" Label="Also allow these users" MultiSelection="true" @bind-SelectedValues="Form.AllowedUserIds"
                                    ToStringFunc="@(id => Users.GetValueOrDefault(id, string.Empty))" HelperText="Let in even if their group is above the one allowed.">
@@ -99,7 +108,7 @@
                                    ToStringFunc="@(id => GateSummary.GroupLabel(id, Names))">
                             @foreach (var (id, name) in Groups)
                             {
-                                <MudSelectItem Value="id">@id · @name</MudSelectItem>
+                                <MudSelectItem Value="id">@name</MudSelectItem>
                             }
                         </MudSelect>
                         @if (Form.NeedsLanNetworks)
@@ -178,9 +187,17 @@
                         <MudSwitch T="bool" @bind-Value="Form.PreserveHost" Label="Send the public host name to the app" />
                         @if (Form.PathPrefix is null)
                         {
-                            <MudSwitch T="bool" @bind-Value="Form.HostOnlyCookie" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
+                            @if (HandshakeRequired)
+                            {
+                                <MudSwitch T="bool" Value="true" Disabled="true" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Signs in with a quick handshake, because HomePort's cookie doesn't reach this name.</MudText>
+                            }
+                            else
+                            {
+                                <MudSwitch T="bool" @bind-Value="Form.HostOnlyCookie" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
+                            }
                         }
-                        @foreach (var formWarning in new[] { GateAdmin.PortWarning(Form.Host, Form.HostOnlyCookie), GateAdmin.CrossSiteWarning(Form.Host, Form.HostOnlyCookie, Config.PortalHost, FramedTabs) }.OfType<string>())
+                        @foreach (var formWarning in new[] { GateAdmin.PortWarning(Form.Host, UsesHandshake), GateAdmin.CrossSiteWarning(Form.Host, UsesHandshake, Config.PortalHost, FramedTabs) }.OfType<string>())
                         {
                             <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2 hp-gate-warn">@formWarning</MudAlert>
                         }
@@ -203,6 +220,15 @@
                             does, other apps' sessions (Seerr's connect.sid) included; naming the cookies keeps those out. Safest is no shared
                             cookie domain, with a host-only cookie for each app (see docs/gate.md).
                         </MudText>
+                        <MudNumericField T="int" Immediate="true" Label="Idle timeout (seconds)" @bind-Value="Form.ActivityTimeoutSeconds" Class="mt-2"
+                                         Min="GateRules.MinActivityTimeoutSeconds" Max="GateRules.MaxActivityTimeoutSeconds"
+                                         HelperText="How long the app may send nothing before the gate gives up: 100 by default; more for long polling, quiet WebSockets or slow exports (up to 86400)." />
+                        <MudNumericField T="int?" Immediate="true" Label="Connect timeout (seconds)" @bind-Value="Form.ConnectTimeoutSeconds" Clearable="true"
+                                         Min="GateRules.MinConnectTimeoutSeconds" Max="GateRules.MaxConnectTimeoutSeconds"
+                                         HelperText="How long connecting to the app may take, 1 to 300. Empty: 5 seconds." />
+                        <MudNumericField T="int?" Immediate="true" Label="Upload limit (MB)" @bind-Value="Form.MaxRequestBodyMegabytes" Clearable="true"
+                                         Min="1" Max="GateRules.MaxRequestBodyMegabytes"
+                                         HelperText="The largest upload the gate passes on; bigger ones get a 413. Empty: no limit (Immich, Nextcloud and other upload apps)." />
                         <MudSwitch T="bool" @bind-Value="Form.Enabled" Color="Color.Primary" Label="Enabled" />
                         <MudSwitch T="bool" @bind-Value="Form.Maintenance" Color="Color.Warning" Label="Maintenance (show a maintenance page)" />
                         @if (Form.Maintenance)
@@ -223,7 +249,7 @@
 </MudFocusTrap>
 
 @code {
-    private static readonly GateMode[] Modes = [GateMode.Gate, GateMode.Lan, GateMode.LanOnly, GateMode.Paths];
+    private static readonly GateMode[] Modes = [GateMode.Gate, GateMode.Lan, GateMode.LanOnly, GateMode.Paths, GateMode.Open];
 
     /// <summary>The app as edited; the page saves it.</summary>
     [Parameter, EditorRequired]
@@ -231,6 +257,9 @@
 
     [Parameter, EditorRequired]
     public IReadOnlyList<(int Id, string Name)> Groups { get; set; } = [];
+
+    // The groups as GroupLabels takes them, for "Users and up" style labels.
+    private IReadOnlyList<Group> GroupList => [.. Groups.Select(g => new Group { Id = g.Id, Name = g.Name })];
 
     [Parameter, EditorRequired]
     public IReadOnlyDictionary<int, string> Users { get; set; } = new Dictionary<int, string>();
@@ -365,6 +394,11 @@
             _ => string.Empty,
         };
 
+    // No HomePort cookie reaches this host, so the handshake isn't a choice (GateConfig.UsesHandshake).
+    private bool HandshakeRequired => GateConfig.UsesHandshake(Form.Host ?? string.Empty, Form.PathPrefix, hostOnlyCookie: false, Config.SharedCookieDomain);
+
+    private bool UsesHandshake => Form.PathPrefix is null && (Form.HostOnlyCookie || HandshakeRequired);
+
     private string AdvancedHint
     {
         get
@@ -380,7 +414,7 @@
                 notes.Add("Maintenance");
             }
 
-            if (Form.HostOnlyCookie)
+            if (Form.HostOnlyCookie && !HandshakeRequired)
             {
                 notes.Add("Host-only cookie");
             }
@@ -390,7 +424,17 @@
                 notes.Add("Named cookies only");
             }
 
-            return notes.Count == 0 ? "Host name, cookies, maintenance" : string.Join(" · ", notes);
+            if (Form.ActivityTimeoutSeconds != GateRules.DefaultActivityTimeoutSeconds || Form.ConnectTimeoutSeconds is not null)
+            {
+                notes.Add("Own timeouts");
+            }
+
+            if (Form.MaxRequestBodyMegabytes is { } limit)
+            {
+                notes.Add($"Uploads up to {limit} MB");
+            }
+
+            return notes.Count == 0 ? "Host name, cookies, timeouts, maintenance" : string.Join(" · ", notes);
         }
     }
 

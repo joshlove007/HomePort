@@ -65,6 +65,9 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("HomePort:DataPath", _data.Path);
+        // Like an install that has its Admin: no setup token at startup, so /signin is the sign-in page whether or not a
+        // test has added anyone yet. The first-run tests turn it on.
+        builder.UseSetting("HomePort:Setup:Enabled", "false");
         foreach (var (key, value) in Settings)
         {
             builder.UseSetting(key, value);

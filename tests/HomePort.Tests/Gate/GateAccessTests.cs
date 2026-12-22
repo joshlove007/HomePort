@@ -26,7 +26,7 @@ public sealed class GateAccessFixture : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         Backend = await GateBackend.StartAsync();
-        Factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com")] };
+        Factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com"), (SharedCookie.Setting, SharedCookie.Domain)] };
         Client = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
         await Factory.UpdateAsync(async db =>
         {
@@ -512,6 +512,18 @@ public sealed class GateImportTests
         Assert.Equal(StatusCodes.Status422UnprocessableEntity, error?.Status);
         Assert.Equal(0, await QueryAsync(factory, db => db.GatedApps.CountAsync(Cancel)));
         Assert.False(await QueryAsync(factory, db => db.AuditLog.AnyAsync(a => a.Action.StartsWith("gate."), Cancel)));
+    }
+
+    [Fact]
+    public void An_unknown_user_name_is_reported_rather_than_read_as_user_0()
+    {
+        var problems = new List<string>();
+        var form = new GateAppForm();
+
+        GateImport.ApplyFields(new GateImportApp { AllowUsers = ["nobody-here", "alice"] }, form, [(5, "alice")], [], problems);
+
+        Assert.Equal(["there is no user \"nobody-here\"."], problems);
+        Assert.Equal([5], form.AllowedUserIds);
     }
 
     [Fact]

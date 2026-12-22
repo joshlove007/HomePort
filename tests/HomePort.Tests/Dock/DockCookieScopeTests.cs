@@ -1,0 +1,96 @@
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Dock;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Dock;
+
+/// <summary>The weaker-isolation rule (protocol §13.5): HomePort sign-ins that would reach the app need the admin's acceptance.</summary>
+public sealed class DockCookieScopeTests : IClassFixture<DockCookieScopeTests.Fixture>
+{
+    private readonly Fixture _fixture;
+
+    public DockCookieScopeTests(Fixture fixture) => _fixture = fixture;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public sealed class Fixture : IDisposable
+    {
+        public HomePortFactory Host { get; } = new() { Settings = [("HomePort:CookieDomain", ".example.test")] };
+
+        public void Dispose() => Host.Dispose();
+    }
+
+    private async Task<IReadOnlyList<ReachingCookie>> ReachingAsync(string host)
+    {
+        await using var scope = _fixture.Host.Services.CreateAsyncScope();
+        return await DockSites.ReachingCookiesAsync(scope.ServiceProvider, host, Ct);
+    }
+
+    private async Task SetHostOnlyAsync(bool hostOnly)
+    {
+        await using var scope = _fixture.Host.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var signin = await store.GetAsync<SigninSettings>(SigninSettings.Section, Ct);
+        signin.OrganizrCookieHostOnly = hostOnly;
+        await store.SaveAsync(SigninSettings.Section, signin, Ct);
+    }
+
+    [Fact]
+    public async Task The_compat_sign_in_on_the_cookie_domain_reaches_an_app_under_it_but_the_session_doesnt()
+    {
+        await SetHostOnlyAsync(false);
+
+        var cookies = await ReachingAsync("ship.example.test");
+
+        var signIn = Assert.Single(cookies, c => c.SignIn);
+        Assert.StartsWith("organizr_token_", signIn.Name, StringComparison.Ordinal);
+        Assert.Empty(await ReachingAsync("ship.elsewhere.test"));
+    }
+
+    [Fact]
+    public async Task Nothing_reaches_the_app_once_the_compat_cookie_is_host_only()
+    {
+        await SetHostOnlyAsync(true);
+        try
+        {
+            Assert.DoesNotContain(await ReachingAsync("ship.example.test"), c => c.SignIn);
+        }
+        finally
+        {
+            await SetHostOnlyAsync(false);
+        }
+    }
+
+    [Fact]
+    public async Task Pairing_needs_the_admins_acceptance_while_a_sign_in_reaches_the_app()
+    {
+        await SetHostOnlyAsync(false);
+        var user = await _fixture.Host.AddUserAsync("dock-cookie-" + Guid.NewGuid().ToString("N")[..6], GroupLevels.Admin);
+        using var client = await _fixture.Host.SignedInClientAsync(user);
+        string? session = null;
+        await _fixture.Host.UpdateAsync(async db => session = await db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).SingleAsync(Ct));
+        var admin = new CurrentUser(user.Id, user.Username, GroupLevels.Admin, session);
+        var manifest = DockManifest.Parse(FakeDockApp.DefaultManifest, FakeDockApp.Origin, out _)!;
+        var host = new Uri("https://homepage.example.test/");
+        var tab = new Tab { Name = "Cookie scope", Image = "dashboard-icons::ship" };
+
+        await using var scope = _fixture.Host.Services.CreateAsyncScope();
+        var refused = await DockConnect.StartAsync(scope.ServiceProvider, admin, host, manifest, new DockRequest(["theme"], [], [], false), tab, Ct);
+        var accepted = await DockConnect.StartAsync(scope.ServiceProvider, admin, host, manifest, new DockRequest(["theme"], [], [], true), tab, Ct);
+
+        Assert.Null(refused.Url);
+        Assert.NotNull(accepted.Url);
+    }
+
+    [Theory]
+    [InlineData("homepage.josh-nas.com", "ship.josh-nas.com", true)]
+    [InlineData("homepage.example.co.uk", "ship.example.co.uk", true)]
+    [InlineData("example.co.uk", "other.co.uk", false)]
+    [InlineData("homepage.example.com", "ship.example.net", false)]
+    [InlineData("192.168.1.10", "192.168.1.11", false)]
+    [InlineData("localhost", "ship.example.com", false)]
+    public void Same_site_is_a_heuristic_on_the_last_labels(string a, string b, bool same) =>
+        Assert.Equal(same, DockSites.SameSite(a, b));
+}

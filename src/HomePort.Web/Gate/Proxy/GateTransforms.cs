@@ -47,7 +47,7 @@ internal sealed partial class GateTransforms : ITransformProvider
 
         context.AddRequestTransform(TransformRequestAsync);
         context.AddResponseTransform(TransformResponseAsync);
-        // Experimental HomePort bar; last, because it may write the body (and with it the headers).
+        // The HomePort bar; last, because it may write the body (and with it the headers).
         context.AddRequestTransform(BarInjection.TransformRequestAsync);
         context.AddResponseTransform(BarInjection.TransformResponseAsync);
     }
@@ -175,7 +175,7 @@ internal sealed partial class GateTransforms : ITransformProvider
             return;
         }
 
-        Sso.Jellyfin.JellyfinHandoff.Apply(http, route, GateMiddleware.SessionId(http));
+        Sso.Jellyfin.JellyfinHandoff.Apply(http, route);
         GateValidators.TagResponse(headers, route.ValidatorTag);
         if (route.FixHttpRedirects && http.Request.IsHttps)
         {
@@ -283,7 +283,13 @@ internal sealed partial class GateTransforms : ITransformProvider
         GateHandshake.StateCookie,
         GateHandshake.SecurePrefix + GateHandshake.HostCookie,
         GateHandshake.SecurePrefix + GateHandshake.StateCookie,
-        Sso.Jellyfin.JellyfinHandoff.Cookie,
+        Sso.Jellyfin.JellyfinHandoff.LegacyCookie,
+        Sso.Jellyfin.JellyfinHandoff.HandoffCookie,
+        Sso.Jellyfin.JellyfinHandoff.BindingCookie,
+        Sso.Jellyfin.JellyfinHandshake.StateCookie,
+        GateHandshake.SecurePrefix + Sso.Jellyfin.JellyfinHandoff.HandoffCookie,
+        GateHandshake.SecurePrefix + Sso.Jellyfin.JellyfinHandoff.BindingCookie,
+        GateHandshake.SecurePrefix + Sso.Jellyfin.JellyfinHandshake.StateCookie,
     };
 
     /// <summary>

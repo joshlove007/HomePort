@@ -18,9 +18,13 @@ internal static class GateProxySetup
         services.AddSingleton<IForwarderHttpClientFactory, GateHttpClientFactory>();
         services.AddSingleton<GateConfig>();
         services.AddSingleton<GateDenials>();
+        services.AddSingleton<GateSignInLoops>();
         services.AddSingleton<GateResponseIssues>();
         services.AddSingleton<GateAppCookies>();
         services.AddSingleton<GateFrameHints>();
+        services.AddSingleton<UnknownHosts>();
+        services.AddSingleton<GateAccessLog>();
+        services.AddHostedService(provider => provider.GetRequiredService<GateAccessLog>());
         services.AddSingleton<GateHealth>();
         services.AddHostedService(provider => provider.GetRequiredService<GateHealth>());
         services.AddSingleton<WildcardProbes>();
@@ -51,6 +55,7 @@ internal static class GateProxySetup
         config.UseEndpoints(sources.Count == before + 1 ? sources.Last() : throw new InvalidOperationException("MapReverseProxy added no endpoint data source."));
 
         app.MapGet(GateHandshake.PortalPath, GateHandshake.IssueAsync);
+        app.MapGet(Sso.Jellyfin.JellyfinHandshake.PortalPath, Sso.Jellyfin.JellyfinHandshake.IssueAsync);
         app.MapBarAppsEndpoint();
         WildcardProbes.Map(app);
     }
@@ -74,13 +79,26 @@ internal static class GateProxySetup
         return handler;
     }
 
-    /// <summary>YARP's client factory with a short connect timeout, so an app that is down shows its page quickly.</summary>
-    private sealed class GateHttpClientFactory(ILogger<ForwarderHttpClientFactory> logger) : ForwarderHttpClientFactory(logger)
+    /// <summary>
+    /// YARP's client factory with a short connect timeout, so an app that is down shows its page quickly; an app may
+    /// have its own (<see cref="GateConfig.ConnectTimeoutMetadata"/> on its cluster).
+    /// </summary>
+    internal sealed class GateHttpClientFactory(ILogger<ForwarderHttpClientFactory> logger) : ForwarderHttpClientFactory(logger)
     {
         protected override void ConfigureHandler(ForwarderHttpClientContext context, SocketsHttpHandler handler)
         {
             base.ConfigureHandler(context, handler);
-            handler.ConnectTimeout = TimeSpan.FromSeconds(5);
+            handler.ConnectTimeout = ConnectTimeout(context.NewMetadata);
         }
+
+        protected override bool CanReuseOldClient(ForwarderHttpClientContext context) =>
+            base.CanReuseOldClient(context) && ConnectTimeout(context.OldMetadata) == ConnectTimeout(context.NewMetadata);
+
+        internal static TimeSpan ConnectTimeout(IReadOnlyDictionary<string, string>? metadata) =>
+            metadata?.GetValueOrDefault(GateConfig.ConnectTimeoutMetadata) is { } text &&
+            int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seconds) &&
+            GateRules.IsConnectTimeout(seconds)
+                ? TimeSpan.FromSeconds(seconds)
+                : TimeSpan.FromSeconds(GateRules.DefaultConnectTimeoutSeconds);
     }
 }

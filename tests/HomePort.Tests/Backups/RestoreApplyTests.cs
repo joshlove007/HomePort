@@ -1,4 +1,7 @@
 using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using System.Xml.Linq;
 using HomePort.Data;
 using HomePort.Web.Auth;
@@ -18,6 +21,7 @@ namespace HomePort.Tests.Backups;
 public sealed class RestoreApplyTests
 {
     private const string Passphrase = "synthetic passphrase for tests";
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -404,6 +408,9 @@ public sealed class RestoreApplyTests
         Assert.Null(await PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance, protection: null, stopAfter: RestoreStep.Swapped));
         var marker = PendingRestore.Read(data.Path)!;
         Assert.Equal(RestoreStep.Swapped, marker.Step);
+
+        // Its safety copy is an ordinary backup until a start after the swap notes it as the one to keep.
+        Assert.Equal(BackupNote.BeforeFailedRestore, BackupNote.Read(Path.Combine(data.Path, DatabaseSetup.BackupFolderName, marker.SafetyBackup!)).Kind);
         Assert.True(File.Exists(Path.Combine(tabs, "upload-later.png")));
         Assert.True(File.Exists(Path.Combine(data.Path, SecurityAlertState.FileName)));
         SqliteConnection.ClearAllPools();
@@ -488,7 +495,7 @@ public sealed class RestoreApplyTests
             services.AddDataProtection().SetApplicationName("HomePort").PersistKeysToFileSystem(new DirectoryInfo(foreign.Path));
             await using (var provider = services.BuildServiceProvider())
             {
-                var certificate = provider.GetRequiredService<IDataProtectionProvider>().CreateProtector(EntraCertificate.Purpose).Protect("synthetic pfx"u8.ToArray());
+                var certificate = provider.GetRequiredService<IDataProtectionProvider>().CreateProtector(EntraCertificate.Purpose).Protect(RsaPfx());
                 await File.WriteAllBytesAsync(Path.Combine(foreign.Path, EntraCertificate.FileName), certificate, Ct);
             }
 
@@ -516,6 +523,230 @@ public sealed class RestoreApplyTests
         Assert.True(File.Exists(Path.Combine(data.Path, "keys", EntraCertificate.FileName)));
         await using var scope = after.Services.CreateAsyncScope();
         Assert.Equal("synthetic-foreign-value", await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync("foreign.token", Ct));
+    }
+
+    [Fact]
+    public void Only_a_pkcs12_certificate_with_an_rsa_key_replaces_the_live_one()
+    {
+        using var folder = new TempDirectory();
+        var services = new ServiceCollection();
+        services.AddDataProtection().SetApplicationName("HomePort").PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(folder.Path, "ring")));
+        using var provider = services.BuildServiceProvider();
+        var live = provider.GetRequiredService<IDataProtectionProvider>();
+        var protector = live.CreateProtector(EntraCertificate.Purpose);
+        var liveFile = Path.Combine(folder.Path, EntraCertificate.FileName);
+        File.WriteAllBytes(liveFile, protector.Protect(RsaPfx()));
+        var working = File.ReadAllBytes(liveFile);
+        var previous = Directory.CreateDirectory(Path.Combine(folder.Path, "previous")).FullName;
+        var archived = Path.Combine(folder.Path, "archived.protected");
+
+        // Bytes that decrypt but aren't a certificate, and a certificate whose key isn't RSA: the working one stays.
+        using var ecdsa = ECDsa.Create();
+        using var ecCertificate = new CertificateRequest("CN=synthetic", ecdsa, HashAlgorithmName.SHA256)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        foreach (var payload in new[] { "synthetic pfx"u8.ToArray(), ecCertificate.Export(X509ContentType.Pkcs12) })
+        {
+            File.WriteAllBytes(archived, protector.Protect(payload));
+            Assert.False(ArchiveSecrets.Certificate(archived, liveFile, previous, null, live, install: false));
+            Assert.False(ArchiveSecrets.Certificate(archived, liveFile, previous, null, live, install: true));
+            Assert.Equal(working, File.ReadAllBytes(liveFile));
+        }
+
+        // Far too big to be one: not even read.
+        File.WriteAllBytes(archived, new byte[ArchiveSecrets.MaxCertificateBytes + 1]);
+        Assert.False(ArchiveSecrets.Certificate(archived, liveFile, previous, null, live, install: true));
+
+        File.WriteAllBytes(archived, protector.Protect(RsaPfx()));
+        Assert.True(ArchiveSecrets.Certificate(archived, liveFile, previous, null, live, install: true));
+        Assert.NotEqual(working, File.ReadAllBytes(liveFile));
+        Assert.Equal(working, File.ReadAllBytes(Path.Combine(previous, "keys", EntraCertificate.FileName)));
+    }
+
+    [Fact]
+    public async Task An_archive_whose_sessions_lack_a_column_fails_the_rehearsal()
+    {
+        using var data = new TempDirectory();
+        using var before = Factory(data);
+        var admin = await AdminAsync(before, "columns-admin");
+
+        // Only in the archive's copy: the live install still needs its sessions.
+        var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow, changeCopy: "ALTER TABLE Sessions DROP COLUMN Method;");
+        await using var scope = before.Services.CreateAsyncScope();
+        using var upload = new RestoreUpload(data.Path);
+        await upload.SaveAsync(new MemoryStream(archive), Ct);
+        Assert.Null((await BackupsAdmin.OpenAsync(scope.ServiceProvider, admin, upload, Passphrase, Ct)).Error);
+
+        var (report, _) = await BackupsAdmin.RehearseAsync(scope.ServiceProvider, admin, upload, Ct);
+
+        Assert.False(report!.Passed);
+        Assert.Contains(report.Problems, problem => problem.Contains("own model (Sessions)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_alerts_checkpoint_that_cannot_be_moved_aside_stops_startup_and_the_next_start_finishes()
+    {
+        using var data = new TempDirectory();
+        using (var before = Factory(data))
+        {
+            var admin = await AdminAsync(before, "alerts-blocked-admin");
+            await StageAsync(before, admin, await ArchiveAsync(data, data.Path, [], DateTime.UtcNow));
+            await before.Services.GetRequiredService<SecurityAlertWatcher>().ScanAsync(Ct);
+        }
+
+        SqliteConnection.ClearAllPools();
+        var checkpoint = Path.Combine(data.Path, SecurityAlertState.FileName);
+        Assert.True(File.Exists(checkpoint));
+        Assert.Null(await PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance, protection: null, stopAfter: RestoreStep.FilesMoved));
+        var previous = Path.Combine(data.Path, BackupFolders.PreviousFolderName, PendingRestore.Read(data.Path)!.Previous!);
+        SqliteConnection.ClearAllPools();
+
+        // A folder where the checkpoint has to go: moving it there fails, and the old checkpoint must not stay in use.
+        var blocker = Directory.CreateDirectory(Path.Combine(previous, SecurityAlertState.FileName)).FullName;
+        AssertStartupStops(data, "moving the security alerts checkpoint");
+        Assert.True(PendingRestore.Read(data.Path)!.Step < RestoreStep.AlertsReset);
+        Assert.True(File.Exists(checkpoint));
+
+        Directory.Delete(blocker);
+        SqliteConnection.ClearAllPools();
+        using var after = Factory(data);
+        _ = after.Services;
+
+        Assert.True(after.Services.GetRequiredService<RestoreOutcomes>().Last is { Applied: true });
+        Assert.True(File.Exists(Path.Combine(previous, SecurityAlertState.FileName)));
+        Assert.False(Directory.Exists(PendingRestore.Folder(data.Path)));
+    }
+
+    [Fact]
+    public void Rolling_a_swap_back_names_every_database_file_it_could_not_put_back()
+    {
+        using var folder = new TempDirectory();
+        var live = Path.Combine(folder.Path, DatabaseSetup.DatabaseFileName);
+        var previous = Directory.CreateDirectory(Path.Combine(folder.Path, "previous")).FullName;
+        File.WriteAllText(Path.Combine(previous, "homeport.db"), "main");
+        File.WriteAllText(Path.Combine(previous, "homeport.db-wal"), "last commits");
+
+        // Something took the WAL's place in the meantime.
+        Directory.CreateDirectory(live + "-wal");
+        var stuck = PendingRestore.RollBack([(live, Path.Combine(previous, "homeport.db")), (live + "-wal", Path.Combine(previous, "homeport.db-wal"))], previous);
+
+        Assert.Equal(["homeport.db-wal"], stuck);
+        Assert.Equal("main", File.ReadAllText(live));
+        Assert.Equal("last commits", File.ReadAllText(Path.Combine(previous, "homeport.db-wal")));
+    }
+
+    [Fact]
+    public async Task A_second_failed_swap_does_not_start_without_the_wal_an_earlier_one_left_aside()
+    {
+        using var data = new TempDirectory();
+        await StageExportAsync(data, "second-swap-admin", () => Task.CompletedTask);
+        SqliteConnection.ClearAllPools();
+
+        // What an earlier start left: it copied the database, its swap failed, the database went back but its WAL didn't.
+        var marker = PendingRestore.Read(data.Path)! with { Step = RestoreStep.Copied, Previous = "earlier" };
+        await File.WriteAllTextAsync(Path.Combine(PendingRestore.Folder(data.Path), PendingRestore.MarkerName),
+            JsonSerializer.Serialize(marker, WebJson), Ct);
+        var previous = Directory.CreateDirectory(Path.Combine(data.Path, BackupFolders.PreviousFolderName, "earlier")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(previous, "homeport.db-wal"), "last commits", Ct);
+
+        // This start's swap fails too: something sits where the database would be set aside.
+        Directory.CreateDirectory(Path.Combine(previous, "homeport.db"));
+        var stopped = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance, protection: null));
+
+        Assert.Contains("homeport.db-wal", stopped.Message, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName)));
+        Assert.Equal(RestoreStep.Copied, PendingRestore.Read(data.Path)!.Step);
+        Assert.False(File.Exists(Path.Combine(PendingRestore.Folder(data.Path), PendingRestore.FailedMarkerName)));
+    }
+
+    [Fact]
+    public async Task A_safety_copy_that_cannot_be_noted_after_the_swap_stops_startup_and_the_next_start_notes_it()
+    {
+        using var data = new TempDirectory();
+        await StageExportAsync(data, "unmarked-copy-admin", () => Task.CompletedTask);
+        SqliteConnection.ClearAllPools();
+
+        // The safety copy's note has nowhere to go, so the retention wouldn't know to spare the copy.
+        var clock = new FixedTime(new DateTimeOffset(2031, 2, 3, 4, 5, 6, TimeSpan.Zero));
+        var copy = Path.Combine(data.Path, DatabaseSetup.BackupFolderName, "homeport-20310203040506.db");
+        var blocked = Directory.CreateDirectory(BackupNote.PathFor(copy)).FullName;
+        var stopped = await Assert.ThrowsAsync<InvalidOperationException>(() => PendingRestore.ApplyAsync(data.Path, clock, NullLogger.Instance, protection: null));
+
+        Assert.Contains("noting homeport-20310203040506.db as the safety copy to keep", stopped.Message, StringComparison.Ordinal);
+        Assert.Equal(RestoreStep.Swapped, PendingRestore.Read(data.Path)!.Step);
+        Assert.True(File.Exists(copy));
+
+        Directory.Delete(blocked);
+        SqliteConnection.ClearAllPools();
+        var outcome = await PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance, protection: null);
+
+        Assert.True(outcome is { Applied: true });
+        Assert.Equal(BackupNote.BeforeRestore, BackupNote.Read(copy).Kind);
+    }
+
+    [Fact]
+    public async Task A_restore_that_is_not_applied_leaves_the_last_applied_restores_copy_as_the_one_kept()
+    {
+        using var data = new TempDirectory();
+        await StageExportAsync(data, "failed-swap-admin", () => Task.CompletedTask);
+        SqliteConnection.ClearAllPools();
+
+        // The way back from the last restore that was applied, and the copy this one took before its swap failed.
+        var backups = Directory.CreateDirectory(Path.Combine(data.Path, DatabaseSetup.BackupFolderName)).FullName;
+        var applied = Path.Combine(backups, "homeport-20200101000000.db");
+        var thisOne = Path.Combine(backups, "homeport-20200102000000.db");
+        await File.WriteAllTextAsync(applied, "synthetic backup", Ct);
+        new BackupNote(BackupNote.BeforeRestore, "test", null).Write(applied);
+        await File.WriteAllTextAsync(thisOne, "synthetic backup", Ct);
+        new BackupNote(BackupNote.BeforeFailedRestore, "test", null).Write(thisOne);
+
+        var marker = PendingRestore.Read(data.Path)! with { Step = RestoreStep.Copied, Previous = "failed", SafetyBackup = Path.GetFileName(thisOne) };
+        await File.WriteAllTextAsync(Path.Combine(PendingRestore.Folder(data.Path), PendingRestore.MarkerName), JsonSerializer.Serialize(marker, WebJson), Ct);
+
+        // Something sits where the database would be set aside, so the swap fails and nothing changes.
+        Directory.CreateDirectory(Path.Combine(data.Path, BackupFolders.PreviousFolderName, "failed", DatabaseSetup.DatabaseFileName));
+        var outcome = await PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance, protection: null);
+
+        Assert.True(outcome is { Applied: false });
+        Assert.Equal(BackupNote.BeforeFailedRestore, BackupNote.Read(thisOne).Kind);
+        Assert.Equal(BackupNote.BeforeRestore, BackupNote.Read(applied).Kind);
+        Assert.True(File.Exists(thisOne));
+    }
+
+    [Fact]
+    public async Task A_failed_restore_that_cannot_be_marked_failed_stops_startup_instead_of_being_retried_later()
+    {
+        using var data = new TempDirectory();
+        await StageExportAsync(data, "unrenamed-marker-admin", () => Task.CompletedTask);
+        SqliteConnection.ClearAllPools();
+        var marker = PendingRestore.Read(data.Path)! with { Step = RestoreStep.Copied, Previous = "failed" };
+        var markerPath = Path.Combine(PendingRestore.Folder(data.Path), PendingRestore.MarkerName);
+        await File.WriteAllTextAsync(markerPath, JsonSerializer.Serialize(marker, WebJson), Ct);
+
+        // The swap fails, and the failed marker can't take the marker's place: run on, the next start would try the
+        // restore again after the retention may have pruned this one's safety copy.
+        Directory.CreateDirectory(Path.Combine(data.Path, BackupFolders.PreviousFolderName, "failed", DatabaseSetup.DatabaseFileName));
+        Directory.CreateDirectory(Path.Combine(PendingRestore.Folder(data.Path), PendingRestore.FailedMarkerName, "in-the-way"));
+        var stopped = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance, protection: null));
+
+        Assert.Contains("couldn't mark it as failed", stopped.Message, StringComparison.Ordinal);
+        Assert.True(File.Exists(markerPath));
+        Assert.True(File.Exists(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName)));
+    }
+
+    private sealed class FixedTime(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    // A self-signed certificate with an RSA key, as EntraCertificate makes.
+    private static byte[] RsaPfx()
+    {
+        using var rsa = RSA.Create(2048);
+        using var certificate = new CertificateRequest("CN=synthetic", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        return certificate.Export(X509ContentType.Pkcs12);
     }
 
     // Starting HomePort fails with the restore's own message, which names the step.
@@ -575,11 +806,17 @@ public sealed class RestoreApplyTests
             await db.SaveChangesAsync(Ct);
         });
 
-    // An archive of the live database with the given keys from the foreign ring's folder.
-    private static async Task<byte[]> ArchiveAsync(TempDirectory data, string keyFolder, Guid[] keys, DateTime created, string[]? extraKeyFiles = null)
+    // An archive of the live database with the given keys from the foreign ring's folder; changeCopy is SQL run on the
+    // archive's copy of the database only.
+    private static async Task<byte[]> ArchiveAsync(TempDirectory data, string keyFolder, Guid[] keys, DateTime created, string[]? extraKeyFiles = null, string? changeCopy = null)
     {
         var copy = Path.Combine(data.Path, $"archive-{Guid.NewGuid():N}.db");
-        DatabaseSetup.BackUp(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName), copy);
+        // With retries, like the app's own backups: the running test server can hold the database for a moment.
+        await HomePort.Web.Compat.DatabaseBackups.BackUpAsync(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName), copy, TimeProvider.System, Ct);
+        if (changeCopy is not null)
+        {
+            ExecuteSql(copy, changeCopy);
+        }
         using var archive = new MemoryStream();
         await BackupArchive.WriteAsync(archive, Passphrase, copy,
             [.. keys.Select(id => (KeyEntry(id), Path.Combine(keyFolder, KeyFile(id)))), .. (extraKeyFiles ?? []).Select(entry => (entry, Path.Combine(keyFolder, Path.GetFileName(entry))))],

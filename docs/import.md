@@ -758,8 +758,11 @@ bag; the card's `refreshMs` defaults to `300000`.
 
 `urlOverride`, when set, is the full XML-RPC address the widget calls (and sends the password to), path, trailing
 slash and query kept as typed, instead of `<url>/RPC2`. Changing it to any other request URI, even on the same host,
-needs the password again. `ignoreLabel` may list several labels, comma separated. A `limit` of 0 lists up to 1,000
-torrents, as in Organizr.
+needs the password again. Organizr's other two forms become a full `urlOverride` on import: an `rTorrentURL` ending in
+`.php` (ruTorrent's httprpc plugin, which Organizr calls as it is) and an `rTorrentURLOverride` that is only a path
+(starting with `/`, which Organizr adds to the URL). When those don't make a usable address the report says so.
+`sortOrder` is read case-insensitively; one the settings page doesn't offer sorts (and shows) as `datea`.
+`ignoreLabel` may list several labels, comma separated. A `limit` of 0 lists up to 1,000 torrents, as in Organizr.
 
 | Property | Type | From | Organizr default |
 | --- | --- | --- | --- |
@@ -796,6 +799,8 @@ stay in the unmapped bag (as `unmapped.<key>` secrets).
 #### `homepage.jdownloader`
 
 `url` is the address of a MyJD-API bridge, not of JDownloader; `username` and the password are the bridge's login.
+The bridge is asked at `url` exactly as typed (`.../api/myjd` and `.../api/myjd/` are different addresses), and adding
+or dropping that trailing slash needs the password again.
 
 | Property | Type | From | Organizr default |
 | --- | --- | --- | --- |
@@ -1005,7 +1010,9 @@ HomePort-only property (no Organizr key, edited on the admin page): `currency` (
 For Prowlarr the lower-case keys are the ones Organizr reads; its defaults file also has `ProwlarrURL`, `ProwlarrToken`,
 `ProwlarrDisableCertCheck` and `ProwlarrUseCustomCertificate`, which stay in the unmapped bag (the token as the secret
 `unmapped.ProwlarrToken`). `blackholeDownload` lets Admins and Co-Admins send a search result on: Jackett saves it in
-its blackhole folder, Prowlarr hands it to its download client. `refreshMs` (how often the card reloads; unset uses the
+its blackhole folder, Prowlarr hands it to its download client. A Prowlarr result is sent with a token that only works
+for 30 minutes and only with the URL, certificate options and API key that found it, so changing those makes earlier
+results unsendable (search again). `refreshMs` (how often the card reloads; unset uses the
 widget's default) is HomePort's own and has no Organizr key.
 
 #### `homepage.octoprint`

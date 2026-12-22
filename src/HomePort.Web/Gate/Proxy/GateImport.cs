@@ -26,6 +26,35 @@ internal sealed class GateImportApp
     public bool? AllowLocalBackend { get; set; }
     public bool? PreserveHost { get; set; }
     public bool? Enabled { get; set; }
+
+    // Format 1.1 from here on.
+    public bool? HostOnlyCookie { get; set; }
+    public string? Framing { get; set; }
+    public List<string>? ExtraFrameAncestors { get; set; }
+    public bool? FixHttpRedirects { get; set; }
+    public bool? InjectBar { get; set; }
+    public string? ForwardCookies { get; set; }
+    public List<string>? CookieAllowList { get; set; }
+    public int? ActivityTimeoutSeconds { get; set; }
+
+    /// <summary>0 puts back the gate's default.</summary>
+    public int? ConnectTimeoutSeconds { get; set; }
+
+    /// <summary>0 means no limit.</summary>
+    public int? MaxRequestBodyMegabytes { get; set; }
+
+    /// <summary>The 1.1 fields this app uses, by their names in the file.</summary>
+    internal IEnumerable<string> NewerFields()
+    {
+        (string Name, bool Set)[] fields =
+        [
+            ("hostOnlyCookie", HostOnlyCookie is not null), ("framing", Framing is not null), ("extraFrameAncestors", ExtraFrameAncestors is not null),
+            ("fixHttpRedirects", FixHttpRedirects is not null), ("injectBar", InjectBar is not null), ("forwardCookies", ForwardCookies is not null),
+            ("cookieAllowList", CookieAllowList is not null), ("activityTimeoutSeconds", ActivityTimeoutSeconds is not null),
+            ("connectTimeoutSeconds", ConnectTimeoutSeconds is not null), ("maxRequestBodyMegabytes", MaxRequestBodyMegabytes is not null),
+        ];
+        return fields.Where(field => field.Set).Select(field => field.Name);
+    }
 }
 
 internal sealed class GateImportPath
@@ -43,7 +72,8 @@ internal sealed class GateImportFile
 }
 
 /// <summary>What an import does (or did) to one app: <c>Add</c>, <c>Update</c> or <c>No change</c>.</summary>
-public sealed record GateImportChange(string Host, string Action, string Details);
+/// <param name="ChangesAccess">The change decides who gets in: a new app, or an update to its mode, groups, allow lists, LAN networks or path rules.</param>
+public sealed record GateImportChange(string Host, string Action, string Details, bool ChangesAccess = false);
 
 /// <summary>The outcome of an import, previewed or applied. Nothing is applied while <see cref="Errors"/> has any.</summary>
 public sealed record GateImportPlan(IReadOnlyList<GateImportChange> Changes, string? LanChange, IReadOnlyList<string> Errors);
@@ -55,7 +85,11 @@ public sealed record GateImportPlan(IReadOnlyList<GateImportChange> Changes, str
 /// </summary>
 internal static class GateImport
 {
-    public const string Format = "homeport-gate/1";
+    /// <summary>The format this HomePort writes in examples and reads in full.</summary>
+    public const string Format = "homeport-gate/1.1";
+
+    /// <summary>The first format: everything but open mode and the fields <see cref="GateImportApp.NewerFields"/> lists.</summary>
+    public const string Format1 = "homeport-gate/1";
 
     /// <summary>The largest file, uploaded (streamed in chunks).</summary>
     public const int MaxLength = 1_000_000;
@@ -80,12 +114,17 @@ internal static class GateImport
     /// What importing <paramref name="text"/> would do, worked out by importing it inside a transaction that is always
     /// rolled back, so the preview runs exactly the checks the real import does.
     /// </summary>
-    public static async Task<GateImportPlan> PreviewAsync(HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, string? text)
+    public static async Task<GateImportPlan> PreviewAsync(HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, string? text) =>
+        (await PreviewAsync(db, caller, time, options, text, call: null)).Plan;
+
+    /// <summary><see cref="PreviewAsync(HomePortDb, CurrentUser, TimeProvider, HomePortOptions, string?)"/> through the admin API, with the refusal the import would answer.</summary>
+    public static async Task<(GateImportPlan Plan, AdminError? Error)> PreviewAsync(
+        HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, string? text, AdminCall? call)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
         try
         {
-            return (await ImportAsync(db, caller, time, options, text)).Plan;
+            return await ImportAsync(db, caller, time, options, text, call);
         }
         finally
         {
@@ -96,10 +135,26 @@ internal static class GateImport
 
     /// <summary>
     /// Imports <paramref name="text"/>. Run it in one transaction (<see cref="AdminWrite"/>): on any error the caller rolls
-    /// everything back. Returns the plan and, when nothing may be applied, the error.
+    /// everything back. Returns the plan and, when nothing may be applied, the error. Through the admin API
+    /// (<paramref name="call"/>), an app the call may not change (<see cref="AdminCall.MayChange"/>) refuses the whole file,
+    /// new apps belong to <see cref="AdminCall.OwnerForNew"/> and the audit entries say which token made them.
     /// </summary>
-    public static async Task<(GateImportPlan Plan, AdminError? Error)> ImportAsync(HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, string? text)
+    public static async Task<(GateImportPlan Plan, AdminError? Error)> ImportAsync(
+        HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, string? text, AdminCall? call = null)
     {
+        void Audit(string action, string detail)
+        {
+            if (call is null)
+            {
+                AdminAudit.Add(db, caller, time, action, detail);
+            }
+            else
+            {
+                AdminAudit.Add(call, action, detail);
+            }
+        }
+
+        AdminError? ownerRefusal = null;
         if (caller.GroupId != GroupLevels.Admin)
         {
             return (new GateImportPlan([], null, ["Only an Admin can import gate rules."]), AdminError.NotAuthorized);
@@ -168,6 +223,13 @@ internal static class GateImport
 
             // Only an app with a host of its own: path-mode apps share HomePort's host and are the tab editor's.
             var existing = await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Host == host && a.PathPrefix == null);
+            if (existing is not null && call?.MayChange(existing.Owner) is { } refusal)
+            {
+                ownerRefusal ??= refusal;
+                errors.Add($"{host}: {refusal.Message}");
+                continue;
+            }
+
             var form = existing is null
                 ? new GateAppForm { Host = host, MinGroupId = GroupLevels.Admin }
                 : GateAdmin.ToForm(existing, userIds, groupIds);
@@ -176,102 +238,7 @@ internal static class GateImport
                 problems.Add("a new app needs an upstream, such as http://192.168.1.10:8989.");
             }
 
-            form.BackendUrl = item.Upstream ?? form.BackendUrl;
-            form.AllowLocalBackend = item.AllowLocalBackend ?? form.AllowLocalBackend;
-            form.AcceptAnyCertificate = item.AcceptAnyCertificate ?? form.AcceptAnyCertificate;
-            form.PreserveHost = item.PreserveHost ?? form.PreserveHost;
-            form.Enabled = item.Enabled ?? form.Enabled;
-            if (item.Mode is not null)
-            {
-                if (ParseMode(item.Mode) is { } mode)
-                {
-                    form.Mode = mode;
-                }
-                else
-                {
-                    problems.Add($"mode \"{item.Mode}\" isn't gate, lan, lan-only or paths.");
-                }
-            }
-
-            if (item.Group is { } group)
-            {
-                if (GroupId(group, groups.Select(g => (g.Id, g.Name))) is { } id)
-                {
-                    form.MinGroupId = id;
-                }
-                else
-                {
-                    problems.Add($"group {group.GetRawText()} isn't a group number or name.");
-                }
-            }
-
-            if (item.AllowUsers is { } names)
-            {
-                var ids = new List<int>();
-                foreach (var name in names)
-                {
-                    if (users.FirstOrDefault(u => string.Equals(u.Username, name?.Trim(), StringComparison.OrdinalIgnoreCase)) is { } user)
-                    {
-                        ids.Add(user.Id);
-                    }
-                    else
-                    {
-                        problems.Add($"there is no user \"{name}\".");
-                    }
-                }
-
-                form.AllowedUserIds = ids;
-            }
-
-            if (item.AllowGroups is { } allowGroups)
-            {
-                var ids = new List<int>();
-                foreach (var entry in allowGroups)
-                {
-                    if (GroupId(entry, groups.Select(g => (g.Id, g.Name))) is { } id && groupIds.Contains(id))
-                    {
-                        ids.Add(id);
-                    }
-                    else
-                    {
-                        problems.Add($"there is no group {entry.GetRawText()}.");
-                    }
-                }
-
-                form.AllowedGroupIds = ids;
-            }
-
-            form.LanCidrs = item.LanNetworks is { } networks ? string.Join(", ", networks) : form.LanCidrs;
-            form.PathPrefixes = item.SignInPaths is { } prefixes ? string.Join(", ", prefixes) : form.PathPrefixes;
-            if (item.Paths is { } paths)
-            {
-                form.PathRules = [];
-                foreach (var path in paths)
-                {
-                    var access = ParseAccess(path.Access);
-                    int? ruleGroup = null;
-                    if (access is null)
-                    {
-                        problems.Add($"path {path.Prefix}: access \"{path.Access}\" isn't public, sign-in, lan-only or app.");
-                    }
-
-                    if (path.Group is { } value && access == GatePathAccess.SignIn)
-                    {
-                        ruleGroup = GroupId(value, groups.Select(g => (g.Id, g.Name)));
-                        if (ruleGroup is null)
-                        {
-                            problems.Add($"path {path.Prefix}: group {value.GetRawText()} isn't a group number or name.");
-                        }
-                    }
-                    else if (path.Group is not null)
-                    {
-                        problems.Add($"path {path.Prefix}: only sign-in paths take a group.");
-                    }
-
-                    form.PathRules.Add(new GatePathRule { Prefix = path.Prefix ?? string.Empty, Access = access ?? GatePathAccess.App, MinGroupId = ruleGroup });
-                }
-            }
-
+            ApplyFields(item, form, [.. users.Select(u => (u.Id, u.Username))], [.. groups.Select(g => (g.Id, g.Name))], problems);
             if (problems.Count > 0)
             {
                 errors.AddRange(problems.Select(problem => $"{host}: {problem}"));
@@ -291,21 +258,27 @@ internal static class GateImport
                 continue;
             }
 
+            if (changed is null && call is not null)
+            {
+                app!.Owner = call.OwnerForNew;
+            }
+
             await db.SaveChangesAsync();
-            AdminAudit.Add(db, caller, time, changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
+            Audit(changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
             changes.Add(changed is null
-                ? new GateImportChange(host, "Add", Summary(app, gateNames, gateLan))
-                : new GateImportChange(host, "Update", Changes(changed, app, gateNames, gateLan)));
+                ? new GateImportChange(host, "Add", Summary(app, gateNames, gateLan), ChangesAccess: true)
+                : new GateImportChange(host, "Update", Changes(changed, app, gateNames, gateLan), ChangesAccess: TouchesAccess(changed, app)));
         }
 
         if (errors.Count > 0)
         {
-            return Failed(changes, lanChange, errors);
+            var failed = Failed(changes, lanChange, errors);
+            return ownerRefusal is null ? failed : (failed.Item1, ownerRefusal);
         }
 
         var added = changes.Count(c => c.Action == "Add");
         var updated = changes.Count(c => c.Action == "Update");
-        AdminAudit.Add(db, caller, time, "gate.import", string.Create(CultureInfo.InvariantCulture,
+        Audit("gate.import", string.Create(CultureInfo.InvariantCulture,
             $"Imported gate rules: {added} added, {updated} updated, {changes.Count - added - updated} unchanged{(lanChange is null ? string.Empty : ", LAN networks replaced")}"));
         await db.SaveChangesAsync();
         return (new GateImportPlan(changes, lanChange, []), null);
@@ -354,6 +327,152 @@ internal static class GateImport
         return plan;
     }
 
+    /// <summary>
+    /// Puts the fields <paramref name="item"/> gives on <paramref name="form"/> (a field left out keeps the form's value),
+    /// in the import file's words; what can't be read goes to <paramref name="problems"/>. The form's own checks run later.
+    /// </summary>
+    internal static void ApplyFields(GateImportApp item, GateAppForm form, IReadOnlyList<(int Id, string Username)> users, IReadOnlyList<(int Id, string Name)> groups, List<string> problems)
+    {
+        var groupIds = groups.Select(g => g.Id).ToHashSet();
+        form.BackendUrl = item.Upstream ?? form.BackendUrl;
+        form.AllowLocalBackend = item.AllowLocalBackend ?? form.AllowLocalBackend;
+        form.AcceptAnyCertificate = item.AcceptAnyCertificate ?? form.AcceptAnyCertificate;
+        form.PreserveHost = item.PreserveHost ?? form.PreserveHost;
+        form.Enabled = item.Enabled ?? form.Enabled;
+        form.HostOnlyCookie = item.HostOnlyCookie ?? form.HostOnlyCookie;
+        form.FixHttpRedirects = item.FixHttpRedirects ?? form.FixHttpRedirects;
+        form.InjectBar = item.InjectBar ?? form.InjectBar;
+        form.ActivityTimeoutSeconds = item.ActivityTimeoutSeconds ?? form.ActivityTimeoutSeconds;
+        if (item.ConnectTimeoutSeconds is { } connect)
+        {
+            form.ConnectTimeoutSeconds = connect == 0 ? null : connect;
+        }
+
+        if (item.MaxRequestBodyMegabytes is { } megabytes)
+        {
+            form.MaxRequestBodyMegabytes = megabytes == 0 ? null : megabytes;
+        }
+
+        if (item.Framing is not null)
+        {
+            if (ParseFraming(item.Framing) is { } framing)
+            {
+                form.Framing = framing;
+            }
+            else
+            {
+                problems.Add($"framing \"{item.Framing}\" isn't app-decides, allow-homeport or only-homeport.");
+            }
+        }
+
+        if (item.ForwardCookies is not null)
+        {
+            if (ParseForwardCookies(item.ForwardCookies) is { } forwarding)
+            {
+                form.ForwardCookies = forwarding;
+            }
+            else
+            {
+                problems.Add($"forwardCookies \"{item.ForwardCookies}\" isn't all or only-named.");
+            }
+        }
+
+        form.ExtraFrameAncestors = JoinEntries(item.ExtraFrameAncestors, "extraFrameAncestors", problems) ?? form.ExtraFrameAncestors;
+        form.CookieAllowList = JoinEntries(item.CookieAllowList, "cookieAllowList", problems) ?? form.CookieAllowList;
+        if (item.Mode is not null)
+        {
+            if (ParseMode(item.Mode) is { } mode)
+            {
+                form.Mode = mode;
+            }
+            else
+            {
+                problems.Add($"mode \"{item.Mode}\" isn't gate, lan, lan-only, paths or open.");
+            }
+        }
+
+        if (item.Group is { } group)
+        {
+            if (GroupId(group, groups.Select(g => (g.Id, g.Name))) is { } id)
+            {
+                form.MinGroupId = id;
+            }
+            else
+            {
+                problems.Add($"group {group.GetRawText()} isn't a group number or name.");
+            }
+        }
+
+        if (item.AllowUsers is { } names)
+        {
+            var ids = new List<int>();
+            foreach (var name in names)
+            {
+                // Users are value tuples: FirstOrDefault would hand back (0, null) for a name nobody has.
+                if (users.Where(u => string.Equals(u.Username, name?.Trim(), StringComparison.OrdinalIgnoreCase)).Select(u => (int?)u.Id).FirstOrDefault() is { } userId)
+                {
+                    ids.Add(userId);
+                }
+                else
+                {
+                    problems.Add($"there is no user \"{name}\".");
+                }
+            }
+
+            form.AllowedUserIds = ids;
+        }
+
+        if (item.AllowGroups is { } allowGroups)
+        {
+            var ids = new List<int>();
+            foreach (var entry in allowGroups)
+            {
+                if (GroupId(entry, groups.Select(g => (g.Id, g.Name))) is { } id && groupIds.Contains(id))
+                {
+                    ids.Add(id);
+                }
+                else
+                {
+                    problems.Add($"there is no group {entry.GetRawText()}.");
+                }
+            }
+
+            form.AllowedGroupIds = ids;
+        }
+
+        form.LanCidrs = item.LanNetworks is { } networks ? string.Join(", ", networks) : form.LanCidrs;
+        form.PathPrefixes = item.SignInPaths is { } prefixes ? string.Join(", ", prefixes) : form.PathPrefixes;
+        if (item.Paths is { } paths)
+        {
+            form.PathRules = [];
+            foreach (var path in paths)
+            {
+                var access = ParseAccess(path.Access);
+                int? ruleGroup = null;
+                if (access is null)
+                {
+                    problems.Add($"path {path.Prefix}: access \"{path.Access}\" isn't public, sign-in, lan-only or app.");
+                }
+
+                if (path.Group is { } value && access == GatePathAccess.SignIn)
+                {
+                    ruleGroup = GroupId(value, groups.Select(g => (g.Id, g.Name)));
+                    if (ruleGroup is null)
+                    {
+                        problems.Add($"path {path.Prefix}: group {value.GetRawText()} isn't a group number or name.");
+                    }
+                }
+                else if (path.Group is not null)
+                {
+                    problems.Add($"path {path.Prefix}: only sign-in paths take a group.");
+                }
+
+                form.PathRules.Add(new GatePathRule { Prefix = path.Prefix ?? string.Empty, Access = access ?? GatePathAccess.App, MinGroupId = ruleGroup });
+            }
+        }
+
+    }
+
     /// <summary>The file, or why it can't be read.</summary>
     internal static (GateImportFile? File, string? Error) Read(string? text)
     {
@@ -380,9 +499,17 @@ internal static class GateImport
                 : "That isn't JSON. Check the brackets, quotes and commas.");
         }
 
-        if (file?.Format != Format)
+        if (file?.Format is not (Format or Format1))
         {
-            return (null, $"The file must say \"format\": \"{Format}\".");
+            return (null, $"The file must say \"format\": \"{Format}\" (or \"{Format1}\").");
+        }
+
+        // A first-format file means what it meant then: anything newer needs the newer format, so it can't be a typo.
+        if (file.Format == Format1 && (file.Apps ?? []).Select((app, i) => (app, i)).FirstOrDefault(entry =>
+                entry.app is not null && (entry.app.NewerFields().Any() || ParseMode(entry.app.Mode) == GateMode.Open)) is { app: { } newer } found)
+        {
+            var what = ParseMode(newer.Mode) == GateMode.Open ? "mode \"open\"" : newer.NewerFields().First();
+            return (null, $"apps[{found.i}] uses {what}, which needs \"format\": \"{Format}\".");
         }
 
         if ((file.Apps?.Count ?? 0) > GateRules.MaxApps)
@@ -391,6 +518,39 @@ internal static class GateImport
         }
 
         return NullEntry(file) is { } where ? (null, $"{where} is null; leave out what you don't need instead.") : (file, null);
+    }
+
+    /// <summary>
+    /// One app's fields in the import file's words, as <c>PATCH /api/v2/gate/apps/{id}</c> takes them (format 1.1), or
+    /// why they can't be read.
+    /// </summary>
+    internal static (GateImportApp? App, string? Error) ReadApp(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return (null, "Send the fields to change as a JSON object.");
+        }
+
+        GateImportApp? app;
+        try
+        {
+            app = JsonSerializer.Deserialize<GateImportApp>(text, Json);
+        }
+        catch (JsonException e)
+        {
+            return (null, e.Path is { Length: > 0 } path
+                ? $"The body can't be read at {path}: an unknown field, a typo, or a value of the wrong kind (text, number, true/false, list)."
+                : "That isn't JSON. Check the brackets, quotes and commas.");
+        }
+
+        if (app is null)
+        {
+            return (null, "Send the fields to change as a JSON object.");
+        }
+
+        return NullEntry(new GateImportFile { Format = Format, Apps = [app] }) is { } where
+            ? (null, $"{where["apps[0].".Length..]} is null; leave out what you don't need instead.")
+            : (app, null);
     }
 
     /// <summary>The first list entry that is JSON <c>null</c>, as a path such as <c>apps[2].paths[0]</c>, or null when there is none.</summary>
@@ -416,7 +576,12 @@ internal static class GateImport
                 (_, { } n, _, _) => $"signInPaths[{n}]",
                 (_, _, { } n, _) => $"allowUsers[{n}]",
                 (_, _, _, { } n) => $"paths[{n}]",
-                _ => null,
+                _ => (FirstNull(item.ExtraFrameAncestors), FirstNull(item.CookieAllowList)) switch
+                {
+                    ({ } n, _) => $"extraFrameAncestors[{n}]",
+                    (_, { } n) => $"cookieAllowList[{n}]",
+                    _ => null,
+                },
             };
             if (where is not null)
             {
@@ -433,8 +598,43 @@ internal static class GateImport
         "lan" => GateMode.Lan,
         "lan-only" => GateMode.LanOnly,
         "paths" => GateMode.Paths,
+        "open" => GateMode.Open,
         _ => null,
     };
+
+    internal static GateFraming? ParseFraming(string? text) => text?.Trim().ToLowerInvariant() switch
+    {
+        "app-decides" => GateFraming.AppDecides,
+        "allow-homeport" => GateFraming.AllowHomePort,
+        "only-homeport" => GateFraming.OnlyHomePort,
+        _ => null,
+    };
+
+    internal static GateCookieForwarding? ParseForwardCookies(string? text) => text?.Trim().ToLowerInvariant() switch
+    {
+        "all" => GateCookieForwarding.All,
+        "only-named" => GateCookieForwarding.OnlyNamed,
+        _ => null,
+    };
+
+    /// <summary>
+    /// A list from the file as the form's text, or null when the file leaves it out. One value per entry: an entry with a
+    /// comma or a space would turn into more than one when the form splits the text, so it's a problem instead.
+    /// </summary>
+    private static string? JoinEntries(List<string>? entries, string field, List<string> problems)
+    {
+        if (entries is null)
+        {
+            return null;
+        }
+
+        if (entries.FirstOrDefault(entry => entry.Trim().Any(c => c == ',' || char.IsWhiteSpace(c))) is { } bad)
+        {
+            problems.Add($"{field}: one value per entry, not \"{bad}\".");
+        }
+
+        return string.Join(", ", entries);
+    }
 
     internal static GatePathAccess? ParseAccess(string? text) => text?.Trim().ToLowerInvariant() switch
     {
@@ -446,7 +646,7 @@ internal static class GateImport
     };
 
     /// <summary>A group as a number (0 to 998), a group's name (ignoring case), or <c>"anyone signed in"</c> (998).</summary>
-    private static int? GroupId(JsonElement value, IEnumerable<(int Id, string Name)> groups) => value.ValueKind switch
+    internal static int? GroupId(JsonElement value, IEnumerable<(int Id, string Name)> groups) => value.ValueKind switch
     {
         JsonValueKind.Number when value.TryGetInt32(out var number) => number,
         JsonValueKind.String when value.GetString()!.Trim().Equals("anyone signed in", StringComparison.OrdinalIgnoreCase) => GroupLevels.AnySignedIn,
@@ -462,6 +662,17 @@ internal static class GateImport
     private static string Summary(GatedApp app, GateNames names, IReadOnlyList<System.Net.IPNetwork> gateLan) =>
         $"{GateSummary.ModeLabel(app.Mode)} · {app.BackendUrl} · {GateSummary.For(app, gateLan, names).Text}";
 
+    /// <summary>
+    /// Whether a change to <paramref name="app"/> (its changed field names, as <see cref="GateAdmin.StageAppAsync"/> lists
+    /// them) may let more people reach something: who gets in, where the app points (an open app pointed at another
+    /// service publishes that one; so does another host name, or the host sent to an upstream that routes by it), or the
+    /// app turned back on.
+    /// </summary>
+    internal static bool TouchesAccess(IEnumerable<string> changed, GatedApp app) => changed.Select(field => field.Split(' ')[0]).Any(field =>
+        AccessFields.Contains(field) ||
+        field is nameof(GatedApp.BackendUrl) or nameof(GatedApp.AllowLocalBackend) or nameof(GatedApp.Host) or nameof(GatedApp.PreserveHost) ||
+        (field == nameof(GatedApp.Enabled) && app.Enabled));
+
     // The fields that change who gets in; an update that touches any of them says who gets in now.
     private static readonly HashSet<string> AccessFields =
     [
@@ -473,7 +684,7 @@ internal static class GateImport
     /// What an update changes, in words with the new values: "upstream: http://…, mode: LAN skips sign-in, who gets in now:
     /// On your LAN (…): anyone, no sign-in · Elsewhere: Admin → User, signed in".
     /// </summary>
-    private static string Changes(List<string> changed, GatedApp app, GateNames names, IReadOnlyList<System.Net.IPNetwork> gateLan)
+    internal static string Changes(List<string> changed, GatedApp app, GateNames names, IReadOnlyList<System.Net.IPNetwork> gateLan)
     {
         var fields = changed.Select(field => field.Split(' ')[0]).ToList();
         var words = fields.Select(field => field switch
@@ -489,6 +700,20 @@ internal static class GateImport
             nameof(GatedApp.AcceptAnyCertificate) => app.AcceptAnyCertificate ? "accepts any certificate" : "checks the certificate",
             nameof(GatedApp.AllowLocalBackend) => app.AllowLocalBackend ? "local backend allowed" : "no local backend",
             nameof(GatedApp.Enabled) => app.Enabled ? "turned on" : "turned off",
+            nameof(GatedApp.HostOnlyCookie) => app.HostOnlyCookie ? "host-only cookie" : "shared portal session",
+            nameof(GatedApp.Framing) => $"showing inside HomePort: {FramingName(app.Framing)}",
+            nameof(GatedApp.ExtraFrameAncestors) => $"other sites allowed to embed it: {(app.ExtraFrameAncestors.Count == 0 ? "none" : string.Join(", ", app.ExtraFrameAncestors))}",
+            nameof(GatedApp.FixHttpRedirects) => app.FixHttpRedirects ? "fixes http:// redirects" : "leaves http:// redirects",
+            nameof(GatedApp.InjectBar) => app.InjectBar ? "HomePort bar on" : "HomePort bar off",
+            nameof(GatedApp.ForwardCookies) => app.ForwardCookies == GateCookieForwarding.OnlyNamed ? "only the named cookies reach the app" : "all cookies reach the app",
+            nameof(GatedApp.CookieAllowList) => $"cookie names: {(app.CookieAllowList.Count == 0 ? "none" : string.Join(", ", app.CookieAllowList))}",
+            nameof(GatedApp.ActivityTimeoutSeconds) => string.Create(CultureInfo.InvariantCulture, $"idle timeout: {app.ActivityTimeoutSeconds} s"),
+            nameof(GatedApp.ConnectTimeoutSeconds) => app.ConnectTimeoutSeconds is { } seconds
+                ? string.Create(CultureInfo.InvariantCulture, $"connect timeout: {seconds} s")
+                : "connect timeout: the default",
+            nameof(GatedApp.MaxRequestBodyMegabytes) => app.MaxRequestBodyMegabytes is { } megabytes
+                ? string.Create(CultureInfo.InvariantCulture, $"upload limit: {megabytes} MB")
+                : "no upload limit",
             var other => other,
         }).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
         if (fields.Any(AccessFields.Contains))
@@ -498,6 +723,14 @@ internal static class GateImport
 
         return string.Join(", ", words);
     }
+    /// <summary>Framing as the import file writes it.</summary>
+    public static string FramingName(GateFraming framing) => framing switch
+    {
+        GateFraming.AllowHomePort => "allow-homeport",
+        GateFraming.OnlyHomePort => "only-homeport",
+        _ => "app-decides",
+    };
+
     /// <summary>The mode as the import file writes it.</summary>
     public static string ModeName(GateMode mode) => mode == GateMode.LanOnly ? "lan-only" : mode.ToString().ToLowerInvariant();
 

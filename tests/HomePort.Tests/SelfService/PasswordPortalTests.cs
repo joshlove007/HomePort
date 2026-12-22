@@ -250,7 +250,7 @@ public sealed class PasswordPortalTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
-    public async Task The_banner_is_plain_text_without_a_portal_and_off_at_zero_days()
+    public async Task Without_a_portal_the_banner_says_where_to_change_it_and_its_off_at_zero_days()
     {
         await UseAsync(Directory(), new PasswordPortalSettings());
         AddDirectoryPerson("expiring-plain", DateTime.UtcNow.AddDays(3.5));
@@ -263,6 +263,7 @@ public sealed class PasswordPortalTests : IClassFixture<SigninFixture>
 
         Assert.Contains("Your password expires in 3 days.", plain, StringComparison.Ordinal);
         Assert.DoesNotContain("Change it in", plain, StringComparison.Ordinal);
+        Assert.Contains("Change it on a work computer: press Ctrl+Alt+Del, then Change a password.", plain, StringComparison.Ordinal);
         Assert.DoesNotContain("Your password expires", off, StringComparison.Ordinal);
     }
 

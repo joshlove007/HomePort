@@ -1,0 +1,46 @@
+@* A gated app kept sending a signed-in browser back to sign in (GateSignInLoops): say so, instead of another round. *@
+<section class="hp-card hp-signin hp-signin-loop">
+    <h1>Signed in, but @Host didn't get it</h1>
+    <p class="hp-signin-intro">
+        You're signed in to HomePort, but @Host sent you back to sign in several times in a row, so HomePort stopped here
+        instead of sending you round again.
+    </p>
+    @if (IsAdmin)
+    {
+        <p class="hp-signin-hint">@AdminHint</p>
+    }
+    else
+    {
+        <p class="hp-signin-hint">Try again in a moment. If it keeps happening, tell your HomePort Admin: they'll see "Sign-in loops" next to this app.</p>
+    }
+
+    <a class="hp-button" href="@RetryUrl" data-enhance-nav="false">Try again</a>
+    <p class="hp-signin-links">
+        @if (IsAdmin)
+        {
+            <a href="/admin/gate">Open the app's settings</a>
+        }
+        <a href="/">Go to HomePort</a>
+    </p>
+</section>
+
+@code {
+    /// <summary>The app's host name.</summary>
+    [Parameter, EditorRequired]
+    public string Host { get; set; } = default!;
+
+    /// <summary>The app signs in with the handshake rather than the shared cookie.</summary>
+    [Parameter]
+    public bool UsesHandshake { get; set; }
+
+    [Parameter]
+    public bool IsAdmin { get; set; }
+
+    /// <summary>The app's address on HomePort's scheme, where "Try again" goes.</summary>
+    [Parameter, EditorRequired]
+    public string RetryUrl { get; set; } = default!;
+
+    private string AdminHint => UsesHandshake
+        ? $"{Host} signs in with a quick handshake, and its cookie didn't stick. Open it in its own window rather than inside a HomePort tab on another site, and give it an address without a port number through your reverse proxy."
+        : $"{Host} reads HomePort's shared cookie, and it didn't arrive. In the app's settings, under Advanced, turn on \"Use a cookie of this host only\" so it signs in with a quick handshake instead.";
+}

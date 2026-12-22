@@ -55,12 +55,13 @@ public sealed class RTorrentWidgetTests : IDisposable
         var torrents = content.GetProperty("queueItems").EnumerateArray().ToList();
         Assert.Equal(["EEE555", "BBB222", "CCC333"], torrents.Select(t => t.GetProperty("hash").GetString()));
         Assert.Equal(1500, torrents[1].GetProperty("ratio").GetInt64());
-        // Organizr's row: on/off state, size in bytes, connected leechers and seeders, the date.
+        // Organizr's row: on/off state, size in bytes, download and upload rates (bytes/s) as leech and seed, the date.
         var ubuntu = torrents[1];
-        Assert.Equal(("on", 1_610_612_736L, 3L, 7L, 1_700_000_100L, "Seeding"),
+        Assert.Equal(("on", 1_610_612_736L, 0L, 20_480L, 1_700_000_100L, "Seeding"),
             (ubuntu.GetProperty("state").GetString(), ubuntu.GetProperty("size").GetInt64(), ubuntu.GetProperty("leech").GetInt64(),
              ubuntu.GetProperty("seed").GetInt64(), ubuntu.GetProperty("date").GetInt64(), ubuntu.GetProperty("status").GetString()));
-        Assert.Equal("off", torrents[2].GetProperty("state").GetString());
+        // A stopped, complete torrent is Finished on this route, as Organizr calls it, and Completed on the card.
+        Assert.Equal(("off", "Finished"), (torrents[2].GetProperty("state").GetString(), torrents[2].GetProperty("status").GetString()));
         Assert.Equal(["d.multicall2", "d.multicall2"], _app.RTorrent.Methods);
         foreach (var text in new[] { body, compat.Data.GetRawText() })
         {
@@ -99,6 +100,19 @@ public sealed class RTorrentWidgetTests : IDisposable
         var torrents = (await CompatCalls.GetAsync(user, QueuePath)).Data.GetProperty("content").GetProperty("queueItems").EnumerateArray();
 
         Assert.Equal(expected, torrents.Select(t => t.GetProperty(order.StartsWith("label", StringComparison.Ordinal) ? "label" : "hash").GetString()));
+    }
+
+    [Fact]
+    public async Task An_imported_sort_order_sorts_as_the_settings_page_shows_it()
+    {
+        // The page doesn't offer "addedd", so it shows (and the card sorts by) the default, oldest first.
+        await SetUpAsync(Settings(s => s.SortOrder = "addedd"));
+        using var user = await _app.UserAsync();
+
+        var torrents = (await CompatCalls.GetAsync(user, QueuePath)).Data.GetProperty("content").GetProperty("queueItems").EnumerateArray();
+
+        Assert.Equal(["EEE555", "BBB222", "CCC333", "AAA111", "DDD444"], torrents.Select(t => t.GetProperty("hash").GetString()));
+        Assert.Equal(RTorrentSettings.DefaultSortOrder, RTorrentSettings.SortKey("addedd"));
     }
 
     [Fact]
@@ -181,6 +195,10 @@ public sealed class RTorrentWidgetTests : IDisposable
         "<methodResponse><params><param><value><array><data></data></array></value></param><param><value><string>x</string></value></param></params></methodResponse>",
         "<methodResponse><fault><value><struct><member><name>faultCode</name><value><i4>-506</i4></value></member></struct></value>",
         "<methodResponse><params><param><value><array><data><value><i8>not a number</i8></value></data></array></value></param></params></methodResponse>",
+        // Elements inside a scalar (which would also dodge the nesting limit), and a nil that isn't empty.
+        "<methodResponse><params><param><value><base64><array><data><value><string>x</string></value></data></array></base64></value></param></params></methodResponse>",
+        "<methodResponse><params><param><value><string><b/></string></value></param></params></methodResponse>",
+        "<methodResponse><params><param><value><nil>x</nil></value></param></params></methodResponse>",
     };
 
     [Theory]
@@ -222,9 +240,9 @@ public sealed class RTorrentWidgetTests : IDisposable
     {
         var answer = XmlRpc.Read(Encoding.UTF8.GetBytes(
             "<methodResponse><params><param><value><array><data><value>Tom &amp; Jerry</value><value><i4>-3</i4></value><value><boolean>1</boolean></value>" +
-            "<value><double>1.5</double></value><value/><value><nil/></value></data></array></value></param></params></methodResponse>"), 10_000);
+            "<value><double>1.5</double></value><value/><value><nil/></value><value><nil></nil></value><value><base64>eA==</base64></value></data></array></value></param></params></methodResponse>"), 10_000);
 
-        Assert.Equal(["Tom & Jerry", -3L, true, 1.5, string.Empty, null], (List<object?>)answer.Value!);
+        Assert.Equal(["Tom & Jerry", -3L, true, 1.5, string.Empty, null, null, null], (List<object?>)answer.Value!);
         Assert.Throws<FormatException>(() => XmlRpc.Read(Encoding.UTF8.GetBytes(
             "<methodResponse><params><param><value><string>" + new string('x', 200) + "</string></value></param></params></methodResponse>"), 100));
     }

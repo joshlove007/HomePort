@@ -12,6 +12,22 @@ internal static class GateRules
     public const int MaxPathPrefixes = 50;
     public const int MaxAllowed = 100;
 
+    public const int DefaultActivityTimeoutSeconds = 100;
+    public const int MinActivityTimeoutSeconds = 10;
+    public const int MaxActivityTimeoutSeconds = 86_400;
+    public const int DefaultConnectTimeoutSeconds = 5;
+    public const int MinConnectTimeoutSeconds = 1;
+    public const int MaxConnectTimeoutSeconds = 300;
+
+    public static bool IsActivityTimeout(int seconds) => seconds is >= MinActivityTimeoutSeconds and <= MaxActivityTimeoutSeconds;
+
+    public static bool IsConnectTimeout(int seconds) => seconds is >= MinConnectTimeoutSeconds and <= MaxConnectTimeoutSeconds;
+
+    /// <summary>The highest per-app upload limit, 1 TB in MB; above that "no limit" is the honest setting.</summary>
+    public const int MaxRequestBodyMegabytes = 1_048_576;
+
+    public static bool IsBodyLimit(int megabytes) => megabytes is >= 1 and <= MaxRequestBodyMegabytes;
+
     /// <summary>Signed in, and at or below the group <paramref name="access"/> asks for, or on one of the app's allow lists when it counts them.</summary>
     public static bool IsAllowed(GateRoute route, ForwardAuthIdentity caller, GateAccess access) =>
         caller.UserId is { } id &&

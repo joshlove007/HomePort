@@ -28,7 +28,16 @@
                 <MudCard Outlined="true">
                     <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Password reset by email</MudText></MudCardHeader>
                     <MudCardContent>
-                        <MudSwitch T="bool" @bind-Value="_settings.RecoveryEnabled" Color="Color.Primary" Label="Let people reset their HomePort password by email" />
+                        @if (_mailReady)
+                        {
+                            <MudSwitch T="bool" @bind-Value="_settings.RecoveryEnabled" Color="Color.Primary" Label="Let people reset their HomePort password by email" />
+                        }
+                        else
+                        {
+                            @* Shown as it works now: the saved choice is kept for when email is set up. *@
+                            <MudSwitch T="bool" Value="false" Disabled="true" Color="Color.Primary" Label="Let people reset their HomePort password by email" />
+                            <MudText Typo="Typo.body2" Class="mb-2">Off until email is set up. <MudLink Href="/admin/email">Set up email</MudLink></MudText>
+                        }
                         <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
                             The sign-in page's "Forgot password?" opens HomePort's reset page. Whatever is typed there, the page
                             answers the same way. Accounts with a HomePort password get a link that works once, for
@@ -36,7 +45,7 @@
                             two-factor sign-in on. Directory and single sign-on accounts get an email saying where to reset their
                             password instead@(_externalReset is null ? "." : $" (the sign-in page's link, {_externalReset}).")
                         </MudText>
-                        <MudSwitch T="bool" @bind-Value="_settings.RecoveryForAdmins" Color="Color.Warning" Label="Admins and Co-Admins too" />
+                        <MudSwitch T="bool" @bind-Value="_settings.RecoveryForAdmins" Color="Color.Warning" Label="Admins and Co-Admins too" Disabled="!_mailReady" />
                         <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
                             Off by default: anyone who can read an admin's mailbox could take over HomePort. Two-factor sign-in still applies.
                         </MudText>

@@ -39,7 +39,7 @@ internal sealed record GateRoute(
 {
     public string RouteId => string.Create(CultureInfo.InvariantCulture, $"{GateConfig.RoutePrefix}{Id}-r{Revision}");
 
-    /// <summary>Experimental HomePort bar on the app's pages (<see cref="BarInjection"/>).</summary>
+    /// <summary>The HomePort bar on the app's pages (<see cref="BarInjection"/>).</summary>
     public bool InjectBar { get; init; }
 
     /// <summary>How the bar looks while <see cref="InjectBar"/> is on.</summary>
@@ -81,6 +81,15 @@ internal sealed record GateRoute(
 
     /// <summary>The app's path rules, longest prefix first (<see cref="GatePathRules"/>).</summary>
     public IReadOnlyList<GateRouteRule> PathRules { get; init; } = [];
+
+    /// <summary>How long the app may stay silent (or not take what is sent) before the gate gives up (YARP's activity timeout).</summary>
+    public TimeSpan ActivityTimeout { get; init; } = TimeSpan.FromSeconds(GateRules.DefaultActivityTimeoutSeconds);
+
+    /// <summary>How long connecting to the app may take.</summary>
+    public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(GateRules.DefaultConnectTimeoutSeconds);
+
+    /// <summary>The largest request body in bytes, or null for no limit.</summary>
+    public long? MaxRequestBodyBytes { get; init; }
 }
 
 /// <summary>
@@ -88,10 +97,13 @@ internal sealed record GateRoute(
 /// config provider (one route and one cluster per app) and keeps the same apps by host for <see cref="GateMiddleware"/>.
 /// Admin changes call <see cref="ReloadAsync"/>; nothing is read from appsettings.
 /// </summary>
-internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryConfigProvider proxy, HomePortOptions options, ILogger<GateConfig> logger) : IDisposable
+internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryConfigProvider proxy, HomePortOptions options, GateSignInLoops loops, ILogger<GateConfig> logger) : IDisposable
 {
     public const string RoutePrefix = "homeport-gate-";
     public const string AppIdMetadata = "homeport.gateAppId";
+
+    /// <summary>Cluster metadata: the connect timeout in seconds, read by the gate's HTTP client factory.</summary>
+    public const string ConnectTimeoutMetadata = "homeport.connectTimeout";
 
     // Ahead of every HomePort endpoint, should routing ever pick one of these for a gated host.
     private const int RouteOrder = -100_000;
@@ -99,6 +111,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     private readonly SemaphoreSlim _reloading = new(1, 1);
     private long _revision;
     private Snapshot _current = Snapshot.Off;
+    private string? _sharedCookieDomain;
     private EndpointDataSource? _endpoints;
     private EndpointIndex? _index;
 
@@ -148,6 +161,24 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 
     public GateRoute? Find(int id) => Routes.FirstOrDefault(route => route.Id == id);
 
+    /// <summary>
+    /// The domain the Organizr-compatible cookie is shared on (<c>HomePort__CookieDomain</c>), or null when it stays on
+    /// HomePort's host (no cookie domain, or <c>signin.organizrCookieHostOnly</c>). As of the last reload.
+    /// </summary>
+    public string? SharedCookieDomain => Volatile.Read(ref _sharedCookieDomain);
+
+    /// <summary>
+    /// Whether an app on <paramref name="host"/> signs people in with the handshake (<see cref="GateHandshake"/>): when
+    /// it asks to, and always when no HomePort cookie reaches its host. HomePort's own session cookie never leaves
+    /// HomePort's host, so without the shared Organizr cookie the app would send the browser to sign in forever.
+    /// Path-mode apps live on HomePort's host and never need it.
+    /// </summary>
+    public static bool UsesHandshake(string host, string? pathPrefix, bool hostOnlyCookie, string? sharedCookieDomain) =>
+        pathPrefix is null && (hostOnlyCookie || !AppAddresses.CookieReaches(sharedCookieDomain, GateSettings.NormalizeHostName(host).Split(':')[0]));
+
+    /// <inheritdoc cref="UsesHandshake(string, string?, bool, string?)"/>
+    public bool UsesHandshake(GatedApp app) => UsesHandshake(app.Host, app.PathPrefix, app.HostOnlyCookie, SharedCookieDomain);
+
     /// <summary>Reads the apps and settings again and hands YARP the new routes and clusters.</summary>
     public async Task ReloadAsync(CancellationToken cancellationToken = default)
     {
@@ -164,6 +195,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
                 gate = new GateSettings();
             }
             var enabled = gate.ProxyEnabled && PortalHost is not null;
+            var signin = await ReadAsync<Auth.SigninSettings>(scope.ServiceProvider, Auth.SigninSettings.Section, cancellationToken);
+            var sharedCookieDomain = signin.OrganizrCookieHostOnly || string.IsNullOrWhiteSpace(options.CookieDomain) ? null : options.CookieDomain.Trim();
+            Volatile.Write(ref _sharedCookieDomain, sharedCookieDomain);
             var apps = enabled
                 ? await db.GatedApps.AsNoTracking().Where(a => a.Enabled).OrderBy(a => a.Id).ToListAsync(cancellationToken)
                 : [];
@@ -198,6 +232,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 
                 if (ToRoute(app, globalLan, PortalOrigin, HomePortFrameAncestors, revision) is { } route && route.Host != PortalHost)
                 {
+                    route = route with { HostOnlyCookie = UsesHandshake(route.Host, null, route.HostOnlyCookie, sharedCookieDomain) };
                     byHost.TryAdd(route.Host, route.Host == jellyfinHost ? route with { JellyfinHost = true, JellyfinSsoEnabled = jellyfinEnabled } : route);
                 }
                 else
@@ -210,6 +245,8 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             proxy.Update([.. routes.Select(ToRouteConfig)], [.. routes.Select(ToClusterConfig)]);
             // Longest prefix first, so /apps/x wins over a (never reserved, but possible) /apps.
             Volatile.Write(ref _current, new Snapshot(enabled, byHost.ToFrozenDictionary(StringComparer.Ordinal), [.. byPrefix.OrderByDescending(route => route.PathPrefix!.Length)]));
+            // Whatever changed (an app, the gate, where the shared cookie goes) may have fixed a loop: count afresh.
+            loops.ForgetAll();
             LogReloaded(logger, enabled ? "on" : "off", routes.Count);
         }
         finally
@@ -322,6 +359,10 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             CookieAllowList = [.. app.CookieAllowList],
             ValidatorTag = GateValidators.Tag(app.Framing, portalOrigin, extraOrigins),
             PathRules = GatePathRules.Compile(app.PathRules),
+            // Out of range (a row from before the setting existed reads 0): the defaults.
+            ActivityTimeout = TimeSpan.FromSeconds(GateRules.IsActivityTimeout(app.ActivityTimeoutSeconds) ? app.ActivityTimeoutSeconds : GateRules.DefaultActivityTimeoutSeconds),
+            ConnectTimeout = TimeSpan.FromSeconds(app.ConnectTimeoutSeconds is { } connect && GateRules.IsConnectTimeout(connect) ? connect : GateRules.DefaultConnectTimeoutSeconds),
+            MaxRequestBodyBytes = app.MaxRequestBodyMegabytes is { } megabytes && GateRules.IsBodyLimit(megabytes) ? megabytes * 1024L * 1024 : null,
         };
     }
 
@@ -330,8 +371,8 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         RouteId = route.RouteId,
         ClusterId = route.RouteId,
         Order = RouteOrder,
-        // No limit: apps behind the gate take uploads of any size, streamed through (Kestrel's default stops at 30 MB).
-        MaxRequestBodySize = -1,
+        // No limit unless the app has one: uploads of any size stream through (Kestrel's default stops at 30 MB).
+        MaxRequestBodySize = route.MaxRequestBodyBytes ?? -1,
         Match = new RouteMatch { Hosts = [route.Host], Path = route.PathPrefix + "/{**catch-all}" },
         Metadata = new Dictionary<string, string> { [AppIdMetadata] = route.Id.ToString(CultureInfo.InvariantCulture) },
         Transforms = route.PathPrefix is { } prefix
@@ -371,8 +412,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         ClusterId = route.RouteId,
         Destinations = new Dictionary<string, DestinationConfig> { ["backend"] = new() { Address = route.Backend.AbsoluteUri } },
         HttpClient = new HttpClientConfig { DangerousAcceptAnyServerCertificate = route.AcceptAnyCertificate },
-        // Long enough for long polling; a backend that sends nothing for this long is treated as down.
-        HttpRequest = new ForwarderRequestConfig { ActivityTimeout = TimeSpan.FromSeconds(100) },
+        // The app's own idle limit (100 s unless an admin chose otherwise): a backend that sends nothing for this long is treated as down.
+        HttpRequest = new ForwarderRequestConfig { ActivityTimeout = route.ActivityTimeout },
+        Metadata = new Dictionary<string, string> { [ConnectTimeoutMetadata] = route.ConnectTimeout.TotalSeconds.ToString(CultureInfo.InvariantCulture) },
     };
 
     private static string? PublicOrigin(string? publicUrl) =>
