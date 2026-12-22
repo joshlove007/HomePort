@@ -213,7 +213,8 @@
 }
 
 /* One destructive style across admin: a grey outline icon (or menu item) that turns red only when pointed at or focused;
-   the confirm dialog's button is the red one (UserConfirmDialog, via AdminPage.ConfirmAsync). */
+   the confirm dialog's button is the red one (UserConfirmDialog, via AdminPage.ConfirmAsync), MudBlazor's filled error
+   button: its colour and text come from the theme the dialog is drawn in, so they always match its surface. */
 .hp-menu-danger,
 .hp-menu-danger .mud-icon-root,
 .hp-danger-icon.mud-button-root {
@@ -227,11 +228,6 @@
 .hp-danger-icon.mud-button-root:hover,
 .hp-danger-icon.mud-button-root:focus-visible {
   color: var(--mud-palette-error);
-}
-
-.hp-danger-button.mud-button-filled:not(:disabled) {
-  background: var(--hp-error);
-  color: var(--mud-palette-surface);
 }
 
 .hp-list-empty {
@@ -506,7 +502,7 @@
 }
 
 .hp-frame-choices .hp-choice-name {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--hp-font-mono);
   font-size: .8125rem;
 }
 
@@ -652,7 +648,7 @@ a.hp-list-title {
 }
 
 .hp-dock-origin {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--hp-font-mono);
   font-size: 1rem;
   font-weight: 600;
   overflow-wrap: anywhere;

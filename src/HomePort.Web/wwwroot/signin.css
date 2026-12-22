@@ -13,7 +13,7 @@
 
 .hp-signin-form input:not([type="checkbox"]):not([type="hidden"]) {
   padding: .55rem .7rem;
-  border: 1px solid var(--hp-border);
+  border: 1px solid var(--hp-input-border);
   border-radius: 8px;
   background: var(--hp-bg);
   color: var(--hp-text);
@@ -22,8 +22,8 @@
 }
 
 .hp-signin-form input:focus-visible {
-  outline: 2px solid var(--hp-blue);
-  outline-offset: 1px;
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 0;
 }
 
 .hp-signin-form .hp-signin-remember {
@@ -108,7 +108,7 @@
 
 .hp-account-key,
 .hp-account-codes {
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-family: var(--hp-font-mono);
   word-break: break-all;
 }
 
@@ -122,8 +122,8 @@
    colours are app.css's tokens; only what the sign-in card adds is defined here. */
 .hp-signin-page {
   --hp-signin-field-border: #7b8794;
-  --hp-signin-link: var(--hp-blue);
-  --hp-signin-focus: var(--hp-blue);
+  --hp-signin-link: #1d4ed8;
+  --hp-signin-focus: #1d4ed8;
   --hp-signin-glass: rgba(255, 255, 255, .82);
   --hp-signin-glass-border: rgba(255, 255, 255, .55);
   --hp-signin-shadow: 0 1px 2px rgba(15, 23, 42, .06), 0 12px 32px rgba(15, 23, 42, .10);
@@ -156,8 +156,8 @@
   --hp-muted: #475569;
   --hp-border: #e2e8f0;
   --hp-signin-field-border: #7b8794;
-  --hp-signin-link: var(--hp-blue);
-  --hp-signin-focus: var(--hp-blue);
+  --hp-signin-link: #1d4ed8;
+  --hp-signin-focus: #1d4ed8;
   --hp-signin-glass: rgba(255, 255, 255, .82);
   --hp-signin-glass-border: rgba(255, 255, 255, .55);
   --hp-signin-shadow: 0 1px 2px rgba(15, 23, 42, .06), 0 12px 32px rgba(15, 23, 42, .10);
@@ -295,7 +295,7 @@
 
 .hp-signin-theme button:focus-visible {
   outline: 2px solid var(--hp-signin-focus);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 .hp-signin-page .hp-card {
   box-sizing: border-box;
@@ -354,8 +354,9 @@
   margin: 0;
   font-family: var(--hp-heading-font);
   font-size: 1.5rem;
+  font-weight: 650;
   line-height: 1.25;
-  letter-spacing: -.02em;
+  letter-spacing: -.01em;
 }
 
 .hp-signin-intro {

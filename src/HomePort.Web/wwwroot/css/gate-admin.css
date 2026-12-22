@@ -42,7 +42,7 @@
 }
 
 .hp-gate-import-text .mud-input > textarea.mud-input-root {
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--hp-font-mono);
   font-size: 0.8125rem;
 }
 

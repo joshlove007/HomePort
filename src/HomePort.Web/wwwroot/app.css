@@ -19,7 +19,9 @@
   /* Buttons use a slightly deeper teal so white labels keep WCAG AA contrast (4.5:1) across the whole gradient. */
   --hp-action-gradient: linear-gradient(135deg, var(--hp-blue), #0f766e);
   --hp-font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --hp-font-mono: ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --hp-heading-font: var(--hp-font);
+  /* Corners (docs/branding/tokens.md): cards, menus and dialogs 12px; inputs, buttons and menu items 8px. */
   --hp-radius: 12px;
 
   /* The header contract (docs/development.md, "Header"): the admin app bar matches these. */
@@ -33,11 +35,13 @@
   --hp-header-bg: #ffffff;
   --hp-header-text: #0f172a;
   --hp-header-border: #e2e8f0;
-  /* Hover, the selected tab (a brand-tinted pill) and keyboard focus, in menus and the launcher. */
+  /* Hover, the selected tab (a brand-tinted pill) and keyboard focus, in menus and the launcher. The focus ring is the
+     primary colour; a field's outline (--hp-input-border) is 3:1 on the surface and the page. */
   --hp-hover: rgba(15, 23, 42, .06);
   --hp-selected-bg: rgba(37, 99, 235, .12);
   --hp-selected-text: #1d4ed8;
-  --hp-focus: #2563eb;
+  --hp-focus: #1d4ed8;
+  --hp-input-border: #7b8794;
   --hp-shadow: 0 12px 32px rgba(15, 23, 42, .18), 0 2px 6px rgba(15, 23, 42, .08);
   /* The shade at the edge of a list that scrolls on (the launcher). */
   --hp-scroll-shadow: rgba(15, 23, 42, .16);
@@ -71,6 +75,7 @@
     --hp-selected-bg: rgba(96, 165, 250, .18);
     --hp-selected-text: #bfdbfe;
     --hp-focus: #60a5fa;
+    --hp-input-border: #64748b;
     --hp-shadow: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);
     --hp-scroll-shadow: rgba(0, 0, 0, .6);
     --hp-icon-tile: #1c2740;
@@ -101,7 +106,8 @@
   --hp-hover: rgba(15, 23, 42, .06);
   --hp-selected-bg: rgba(37, 99, 235, .12);
   --hp-selected-text: #1d4ed8;
-  --hp-focus: #2563eb;
+  --hp-focus: #1d4ed8;
+  --hp-input-border: #7b8794;
   --hp-shadow: 0 12px 32px rgba(15, 23, 42, .18), 0 2px 6px rgba(15, 23, 42, .08);
   --hp-scroll-shadow: rgba(15, 23, 42, .16);
   --hp-icon-tile: #f1f5f9;
@@ -131,6 +137,7 @@
   --hp-selected-bg: rgba(96, 165, 250, .18);
   --hp-selected-text: #bfdbfe;
   --hp-focus: #60a5fa;
+  --hp-input-border: #64748b;
   --hp-shadow: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);
   --hp-scroll-shadow: rgba(0, 0, 0, .6);
   --hp-icon-tile: #1c2740;
@@ -902,7 +909,7 @@ html[data-hp-install-hint] .hp-usermenu-hint {
 
 .hp-launcher-filter:has(input:focus-visible) {
   outline: 2px solid var(--hp-focus);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 .hp-launcher-filter svg {
@@ -1951,7 +1958,8 @@ html[data-hp-install-hint] .hp-usermenu-hint {
 .hp-hero h1,
 .hp-card h1 {
   font-family: var(--hp-heading-font);
-  letter-spacing: -.02em;
+  font-weight: 650;
+  letter-spacing: -.01em;
 }
 
 /* Low specificity, so .hp-stack's spacing wins where both apply. */
@@ -2000,6 +2008,12 @@ html[data-hp-install-hint] .hp-usermenu-hint {
 .hp-button:hover,
 .mud-button-filled.mud-button-filled-primary:not(:disabled):hover {
   filter: brightness(.92);
+}
+
+/* MudBlazor's buttons and outlined fields take its 12px default; the shared tokens give them 8px. */
+.mud-button,
+.mud-input.mud-input-outlined .mud-input-outlined-border {
+  border-radius: 8px;
 }
 
 .hp-scrim {
