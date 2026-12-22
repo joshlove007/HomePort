@@ -453,14 +453,15 @@
       fitHeight(target, 'min-height');
       fitHeight(target, 'height');
     };
-    fitShell(html);
-    const shells = [document.body, ...document.body.children].flatMap(child => [child, ...child.children]);
-    for (const target of new Set(shells)) {
+    // Innermost first: a window-high child would otherwise hold its parent at the window's height while it's measured.
+    const shells = [...new Set([document.body, ...document.body.children].flatMap(child => [child, ...child.children]))].reverse();
+    for (const target of shells) {
       if (target === host || !(target instanceof HTMLElement) || /^(fixed|absolute|sticky)$/.test(getComputedStyle(target).position)) {
         continue;
       }
       fitShell(target);
     }
+    fitShell(html);
     // A drawer as high as the window (top 0, height 100vh) that moved down would end below it: it ends at the bottom.
     // Fixed elements only: a sticky one's place depends on the scrolling, and it stays in the page's flow.
     const fitDrawer = target => {
