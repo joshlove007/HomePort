@@ -387,8 +387,11 @@
   };
 
   // A sticky element moves with the window's scrolling only when no ancestor scrolls by itself.
+  // <body> counts too when <html> doesn't scroll (overflow hidden on <html>, a scrolling <body>): then the body's own
+  // scrolling doesn't belong to the window, and a sticky header in it already moves with the shifted body.
   const sticksToWindow = target => {
-    for (let parent = target.parentElement; parent && parent !== document.body && parent !== html; parent = parent.parentElement) {
+    const bodyScrollsAlone = !/^(visible|clip)$/.test(getComputedStyle(html).overflowY);
+    for (let parent = target.parentElement; parent && parent !== html && (bodyScrollsAlone || parent !== document.body); parent = parent.parentElement) {
       const style = getComputedStyle(parent);
       if (!/^(visible|clip)$/.test(style.overflowY) || !/^(visible|clip)$/.test(style.overflowX)) {
         return false;
@@ -637,16 +640,19 @@
 
   // The choice is HomePort's own (its theme cookie, through HomePort), so HomePort and every app's bar follow it. An
   // answer to a request sent before the latest choice doesn't get to undo it.
+  // Writes go one after another, so the last choice is the one HomePort keeps.
   let themeChoices = 0;
+  let themeWrites = Promise.resolve();
   const chooseTheme = choice => {
     themeChoices++;
     profile.theme = choice;
     remember();
     applyTheme();
-    fetch(`${config.theme}&theme=${choice}`, { method: 'POST', credentials: 'include', mode: 'cors', cache: 'no-store', redirect: 'error' })
-      .catch(() => {
-        // The choice still holds for this app; HomePort keeps its own until the next try.
-      });
+    themeWrites = themeWrites.then(() =>
+      fetch(`${config.theme}&theme=${choice}`, { method: 'POST', credentials: 'include', mode: 'cors', cache: 'no-store', redirect: 'error' })
+        .catch(() => {
+          // The choice still holds for this app; HomePort keeps its own until the next try.
+        }));
   };
 
   // Under the tiles: light or dark, and (in the pill, which has no room for them) the account and settings links.
