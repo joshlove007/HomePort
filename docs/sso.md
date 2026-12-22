@@ -187,6 +187,10 @@ website were taken over, it could publish a key of its own and sign tokens for a
   groups for the token) and, when other addresses are read, its `otherMails`: those come from Microsoft Graph, whose
   address is fixed in HomePort (`https://graph.microsoft.com`) rather than read from the provider's website, so a
   taken-over discovery document can't redirect them.
+- For Entra, **Use only the signed ID token (never ask Microsoft Graph)** removes those exceptions too: other addresses
+  come from the token's claims like any provider's, and someone whose token reports a group overage can't sign in
+  (their groups can't be known). Set the app registration's token configuration to send only *Groups assigned to the
+  application* so the token always lists them. Off by default.
 - Several keys can be pinned, for rotation. When the provider publishes a key that isn't pinned, the card warns: *Your
   provider announced a new key: pin it before it starts signing.* Pin the new key, and remove the old pin once the
   provider has stopped using it. A key the provider shows you before publishing it can be pinned by typing its
@@ -200,7 +204,8 @@ website were taken over, it could publish a key of its own and sign tokens for a
 ### Two-factor from the provider
 
 HomePort records how the provider says someone signed in. Each single sign-on session stores the ID token's `amr`
-(RFC 8176 methods), `acr`, `auth_time` and the provider's session id `sid`.
+(RFC 8176 methods), `acr`, `auth_time` and the provider's session id `sid` (one longer than 200 characters as
+`sha256:` and its hash, which logout requests are matched against too).
 
 The second step counts as proved when `amr` contains `mfa`, or a password (`pwd`) together with `otp`, `hwk`, `swk`,
 `fido` or `sms`, or when `acr` equals the **acr value that means multi-factor** set on the page (optional).

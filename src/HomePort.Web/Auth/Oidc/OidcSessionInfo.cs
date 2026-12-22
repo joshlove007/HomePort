@@ -25,7 +25,7 @@ internal sealed record OidcSessionInfo(string ProviderId, string? Amr, string? A
             seconds is > 0 and < 253402300800
                 ? DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime
                 : null,
-            Cut(OidcHttp.StringOf(idClaims, "sid")),
+            StoredSid(OidcHttp.StringOf(idClaims, "sid")),
             secondFactor,
             protectedIdToken);
     }
@@ -75,6 +75,18 @@ internal sealed record OidcSessionInfo(string ProviderId, string? Amr, string? A
     public override string ToString() => $"OidcSessionInfo {{ Provider = {ProviderId}, SecondFactor = {SecondFactor} }}";
 
     internal static string? Cut(string? value) => value is null ? null : value.Length <= MaxClaimLength ? value : value[..MaxClaimLength];
+
+    private const string HashedSidPrefix = "sha256:";
+
+    /// <summary>
+    /// The provider's <c>sid</c> as <see cref="Session.ProviderSid"/> keeps it: as it is when it fits, else
+    /// <c>sha256:</c> and its SHA-256 (hex), so two long ids that start the same never stand for each other. Logout
+    /// requests are matched through this too.
+    /// </summary>
+    internal static string? StoredSid(string? sid) =>
+        sid is null ? null
+        : sid.Length <= MaxClaimLength && !sid.StartsWith(HashedSidPrefix, StringComparison.Ordinal) ? sid
+        : HashedSidPrefix + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sid)));
 
     private static IDataProtector Protector(IServiceProvider services) =>
         services.GetRequiredService<IDataProtectionProvider>().CreateProtector("HomePort.Oidc.IdTokenHint");

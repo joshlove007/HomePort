@@ -299,6 +299,41 @@ public sealed partial class OidcLogoutTests : IDisposable
         Assert.Null((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).IdTokenHint);
     }
 
+    [Fact]
+    public async Task A_long_sid_ends_only_its_own_session_even_when_another_shares_its_first_200_characters()
+    {
+        var start = new string('s', 200);
+        await _test.ConfigureAsync(provider: p => p.BackChannelLogout = true);
+        foreach (var sid in new[] { start + "-one", start + "-two" })
+        {
+            _test.Idp.Claims["sid"] = sid;
+            using var client = _test.Client();
+            using var signedIn = await _test.SignInAsync(client);
+            Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        }
+
+        using var response = await PostLogoutAsync(_test.Idp.LogoutToken(new() { ["sid"] = start + "-two" }));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var sessions = await _test.WithDbAsync(db => db.Sessions.ToListAsync(Ct));
+        Assert.Equal(2, sessions.Count);
+        Assert.All(sessions, s => Assert.StartsWith("sha256:", s.ProviderSid, StringComparison.Ordinal));
+        Assert.Single(sessions, s => s.Revoked);
+    }
+
+    [Fact]
+    public async Task A_session_from_before_long_sids_were_hashed_still_ends_by_its_sid()
+    {
+        var sid = new string('t', 250);
+        await SignedInAsync(p => p.BackChannelLogout = true);
+        await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.ProviderSid, sid[..200]), Ct));
+
+        using var response = await PostLogoutAsync(_test.Idp.LogoutToken(new() { ["sid"] = sid }));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(await RevokedAsync());
+    }
+
     // Alice signs in with the fake provider, which names its session sid-1.
     private async Task<HttpClient> SignedInAsync(Action<OidcProviderSettings>? provider = null)
     {

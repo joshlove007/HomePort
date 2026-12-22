@@ -301,8 +301,10 @@ internal static partial class OidcLogout
 
         if (sid is not null)
         {
-            var stored = OidcSessionInfo.Cut(sid);
-            sessions = sessions.Where(s => s.ProviderSid == stored);
+            var stored = OidcSessionInfo.StoredSid(sid);
+            // Sessions from before long ids were hashed kept their first 200 characters; they end within RememberMeDays.
+            var cut = OidcSessionInfo.Cut(sid);
+            sessions = cut == sid ? sessions.Where(s => s.ProviderSid == stored) : sessions.Where(s => s.ProviderSid == stored || s.ProviderSid == cut);
         }
 
         var ended = await sessions.Select(s => new { s.Id, s.UserId, s.User!.Username }).ToListAsync(cancellationToken);

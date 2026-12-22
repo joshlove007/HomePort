@@ -190,14 +190,16 @@ internal static partial class OidcFlow
         }
 
         // What the provider says about the person's display name, principal name and addresses (the identity mapping).
+        // With IdTokenOnly the provider can't use Graph, so other addresses come from the token's claims as for any provider.
+        var identityDefaults = provider.IdTokenOnly ? IdentitySources.Defaults(preset) with { CanUseGraph = false } : IdentitySources.Defaults(preset);
         IReadOnlyList<string>? graphOtherMails = null;
-        if (provider.Attributes.ReadsGraphOtherMails(IdentitySources.Defaults(preset)) && identity.IdentifiersVouched && !string.IsNullOrEmpty(tokens.AccessToken))
+        if (provider.Attributes.ReadsGraphOtherMails(identityDefaults) && identity.IdentifiersVouched && !string.IsNullOrEmpty(tokens.AccessToken))
         {
             graphOtherMails = await Client(http).GetEntraOtherMailsAsync(tokens.AccessToken, cancellationToken);
         }
 
         var attributes = IdentityValues.FromClaims(
-            claims, provider.Attributes, IdentitySources.Defaults(preset), identity.IdentifiersVouched, identity.TrustedEmail, graphOtherMails);
+            claims, provider.Attributes, identityDefaults, identity.IdentifiersVouched, identity.TrustedEmail, graphOtherMails);
 
         // With picture sync on, the signed-in hook downloads the picture. A new account doesn't start with the bare claim
         // URL: once the provider's URL changes, sync would take that for a picture somebody picked and never retry.
@@ -427,6 +429,12 @@ internal static partial class OidcFlow
         var groups = identity.Groups;
         if (preset.IsEntra && OidcIdentity.HasGroupOverage(claims, groupClaim))
         {
+            if (provider.IdTokenOnly)
+            {
+                throw new OidcSignInException(
+                    "Your account is in more groups than Microsoft can list in a sign-in, and HomePort is set to use only what the sign-in says, so it can't tell which group you belong in. An admin can have the app registration send only the groups assigned to the application, or turn off \"Use only the signed ID token\".");
+            }
+
             groups = (string.IsNullOrEmpty(tokens.AccessToken) ? null : await client.GetEntraGroupsAsync(tokens.AccessToken, cancellationToken))
                 ?? throw new OidcProviderUnreachableException(
                     "Your group memberships couldn't be read in full from Microsoft Graph, so HomePort can't tell which group you belong in. Try again in a moment; if it keeps happening, an admin should check that the app registration has GroupMember.Read.All.");

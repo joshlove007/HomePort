@@ -258,6 +258,47 @@ internal static class PasswordRecovery
         return await CheckRowAsync(services, row, cancellationToken);
     }
 
+    /// <summary>
+    /// What the page a reset link opens shows: the account while the link works, or null. Nothing is used up (mail scanners
+    /// open links too), but a link that doesn't work counts toward the address's bad links and is audited, as on the form;
+    /// past <see cref="BadLinksPerAddress"/>, <c>Limited</c> is true and nothing is looked up.
+    /// </summary>
+    public static async Task<(User? User, bool Limited)> OpenLinkAsync(HttpContext http, string? token)
+    {
+        if (string.IsNullOrEmpty(token))
+        {
+            return (null, false);
+        }
+
+        var services = http.RequestServices;
+        var limits = services.GetRequiredService<RequestLimits>();
+        var ip = PasswordSignIn.ClientIp(http);
+        if (limits.IsLimited(LinkLimitKey(ip), BadLinksPerAddress, AddressWindow))
+        {
+            return (null, true);
+        }
+
+        if (await CheckLinkAsync(services, token, http.RequestAborted) is { } user)
+        {
+            return (user, false);
+        }
+
+        await RejectLinkAsync(services, limits, ip, ResetAction + ".rejected", "reset link expired, used or unknown (opened)", http.RequestAborted);
+        return (null, false);
+    }
+
+    /// <summary>The key every emailed link (reset and registration) counts its failures under.</summary>
+    internal static string LinkLimitKey(string? ip) => $"link-ip:{ip}";
+
+    /// <summary>Counts a link that didn't work against the address and audits it.</summary>
+    internal static async Task RejectLinkAsync(IServiceProvider services, RequestLimits limits, string? ip, string action, string what, CancellationToken cancellationToken)
+    {
+        limits.Hit(LinkLimitKey(ip));
+        var db = services.GetRequiredService<HomePortDb>();
+        Audit(db, services.GetRequiredService<TimeProvider>(), null, action, $"{what}; ip={ip}");
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
     private static async Task<User?> CheckRowAsync(IServiceProvider services, AccountToken row, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
@@ -287,7 +328,7 @@ internal static class PasswordRecovery
         var time = services.GetRequiredService<TimeProvider>();
         var limits = services.GetRequiredService<RequestLimits>();
         var ip = PasswordSignIn.ClientIp(http);
-        var limitKey = $"link-ip:{ip}";
+        var limitKey = LinkLimitKey(ip);
         if (limits.IsLimited(limitKey, BadLinksPerAddress, AddressWindow))
         {
             return ResetResult.Limited;

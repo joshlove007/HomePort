@@ -176,6 +176,27 @@ public sealed class OidcAttributeTests : IDisposable
     }
 
     [Fact]
+    public async Task Entra_using_only_the_id_token_never_asks_graph_for_other_mails()
+    {
+        const string Tenant = "11111111-0000-4000-8000-00000000abd0";
+        _test.Idp.TokenIssuer = $"{FakeIdp.Issuer}/{Tenant}/v2.0";
+        await _test.ConfigureAsync("entra", provider: p =>
+        {
+            p.TenantId = Tenant;
+            p.IdTokenOnly = true;
+            p.Attributes.GraphOtherMails = true;
+            p.Attributes.SetSyncs(IdentityField.OtherEmails, true);
+        });
+        _test.Idp.Claims = new() { ["sub"] = "m3", ["oid"] = "o-strict-mails", ["tid"] = Tenant, ["name"] = "Strict Member", ["preferred_username"] = "strict.mails@example.test" };
+        _test.Idp.GraphProfile = new { otherMails = new[] { "strict.home@example.test" } };
+
+        await SignInAsync("entra");
+
+        Assert.Empty(_test.Idp.GraphRequests);
+        Assert.Null(await OtherEmailsAsync(_test.SignIns[^1].User.Id));
+    }
+
+    [Fact]
     public async Task Entra_other_mails_from_graph_are_saved_and_kept_when_graph_fails_or_answers_something_else()
     {
         const string Tenant = "11111111-0000-4000-8000-00000000abcf";
