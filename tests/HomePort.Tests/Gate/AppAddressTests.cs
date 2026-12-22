@@ -356,6 +356,16 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
     public void Locations_are_mapped_under_the_prefix(string location, bool strip, string expected) =>
         Assert.Equal(expected, GatePathPrefix.Location(location, "/app", strip, "https://portal.example.com", new Uri("http://192.168.1.10:8096/")));
 
+    [Theory]
+    [InlineData("http://upstream/base/login", true, "https://portal.example.com/app/login")]
+    [InlineData("http://upstream/base", true, "https://portal.example.com/app/")]
+    [InlineData("http://upstream/base/app/login", false, "https://portal.example.com/app/login")]
+    [InlineData("/base/login?x=1", true, "/app/login?x=1")]
+    [InlineData("/login", true, "/app/login")]
+    [InlineData("http://upstream/elsewhere", true, "http://upstream/elsewhere")]
+    public void Redirects_lose_the_backends_base_path_before_getting_the_prefix(string location, bool strip, string expected) =>
+        Assert.Equal(expected, GatePathPrefix.Location(location, "/app", strip, "https://portal.example.com", new Uri("http://upstream/base/")));
+
     [Fact]
     public async Task The_wildcard_probe_knows_its_own_answer()
     {
@@ -412,6 +422,8 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
             ["/away/"] = (302, "text/plain", "", "https://elsewhere.example.net/"),
             ["/base/"] = (200, "text/html", "<base href=\"/\"><a href=\"x\">x</a>", null),
             ["/hostcookie/"] = (200, "text/html", "COOKIE:__Host-sid=1; Path=/; Secure\n<html><a href=\"x\">x</a></html>", null),
+            ["/relative/"] = (302, "text/plain", "", "login"),
+            ["/relative/login"] = (200, "text/html", "<html><title>Sign in</title></html>", null),
         });
         // Like HomePort's own client for it: redirects are the test's to follow, through the gate's rewrite.
         using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false });
@@ -425,7 +437,9 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
         var away = await test.RunAsync(backend.Url, portal, "/away", strip: false, "App", Cancel);
         var baseTag = await test.RunAsync(backend.Url, portal, "/base", strip: false, "App", Cancel);
         var hostCookie = await test.RunAsync(backend.Url, portal, "/hostcookie", strip: false, "Jellyfin", Cancel);
+        var relative = await test.RunAsync(backend.Url, portal, "/relative", strip: false, "App", Cancel);
 
+        Assert.True(relative.Works, relative.Summary);
         Assert.True(good.Works, good.Summary);
         Assert.Equal("Works", good.Summary);
         Assert.False(rootLinks.Works);

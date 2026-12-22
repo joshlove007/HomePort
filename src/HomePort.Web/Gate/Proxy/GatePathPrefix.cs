@@ -54,22 +54,39 @@ internal static class GatePathPrefix
     /// <summary>
     /// A redirect as people must follow it: a path at the app's root (<c>/login</c>) or an absolute URL on the app's own
     /// backend address or on the public host becomes a path under the prefix on the public host. With the prefix kept
-    /// (the app knows its base URL) a path already under it stays as it is. Anything else (another site, a relative
-    /// path) is left alone.
+    /// (the app knows its base URL) a path already under it stays as it is. A backend with a base path
+    /// (<c>http://upstream/base/</c>) gets it back on every forwarded request, so a redirect under it loses it first
+    /// (<c>http://upstream/base/login</c> is <c>/login</c> to the app); one on the backend outside it can't be reached
+    /// through the gate and is left alone. Anything else (another site, a relative path) is left alone.
     /// </summary>
     internal static string Location(string location, string prefix, bool strip, string publicOrigin, Uri backend)
     {
+        var basePath = backend.AbsolutePath.TrimEnd('/');
         if (Uri.TryCreate(location, UriKind.Absolute, out var absolute) && absolute.Scheme is "http" or "https")
         {
             var onBackend = string.Equals(absolute.Authority, backend.Authority, StringComparison.OrdinalIgnoreCase);
             var onPublic = string.Equals(Hosting.SecurityHeaders.Origin(absolute), publicOrigin, StringComparison.OrdinalIgnoreCase);
-            return onBackend || onPublic ? publicOrigin + UnderPrefix(absolute.PathAndQuery + absolute.Fragment, prefix, strip && onBackend) : location;
+            if (onBackend)
+            {
+                return WithoutBase(absolute.PathAndQuery + absolute.Fragment, basePath) is { } appPath
+                    ? publicOrigin + UnderPrefix(appPath, prefix, strip)
+                    : location;
+            }
+
+            return onPublic ? publicOrigin + UnderPrefix(absolute.PathAndQuery + absolute.Fragment, prefix, strip: false) : location;
         }
 
         return location.StartsWith('/') && !location.StartsWith("//", StringComparison.Ordinal) && !location.StartsWith("/\\", StringComparison.Ordinal)
-            ? UnderPrefix(location, prefix, strip)
+            ? UnderPrefix(WithoutBase(location, basePath) ?? location, prefix, strip)
             : location;
     }
+
+    /// <summary>A backend path without the backend's base path (<c>/base/login</c> is <c>/login</c>); null when it isn't under it.</summary>
+    private static string? WithoutBase(string path, string basePath) =>
+        basePath.Length == 0 ? path
+        : !IsUnder(path, basePath) ? null
+        : path.Length == basePath.Length || path[basePath.Length] != '/' ? "/" + path[basePath.Length..]
+        : path[basePath.Length..];
 
     /// <summary>
     /// A cookie's <c>Path</c> under the prefix, so an app's cookies never reach HomePort's own pages or another app's: with

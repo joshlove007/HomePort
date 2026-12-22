@@ -54,7 +54,8 @@ internal sealed partial class AppAddressTest(HttpClient client)
             if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location && hop < MaxRedirects)
             {
                 var target = GatePathPrefix.Location(location.OriginalString, prefix, strip, publicOrigin, backend);
-                var next = Uri.TryCreate(publicUri, target, out var resolved) ? resolved : null;
+                // A relative redirect ("login") is relative to the page that sent it, as browsers resolve it.
+                var next = Uri.TryCreate(new Uri(publicOrigin + path), target, out var resolved) ? resolved : null;
                 var onPublic = next is not null && string.Equals(Hosting.SecurityHeaders.Origin(next), publicOrigin, StringComparison.OrdinalIgnoreCase);
                 if (next is null || !onPublic || !GatePathPrefix.IsUnder(next.AbsolutePath, prefix))
                 {

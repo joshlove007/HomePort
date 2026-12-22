@@ -505,7 +505,9 @@ By default the app gets the whole path, prefix included (`/jellyfin/web/index.ht
 `/jellyfin` (see [per-app notes](#per-app-notes)). **Strip the prefix** (tab editor, path mode) sends `/web/index.html`
 instead, for apps that only use relative links. Either way the gate sends `X-Forwarded-Prefix: /jellyfin`, rewrites
 the app's redirects so they stay under the prefix (`Location: /login` becomes `/jellyfin/login`; redirects to the
-app's own backend address or HomePort's host become paths under the prefix), and keeps its cookies' `Path` under it.
+app's own backend address or HomePort's host become paths under the prefix, without the backend's own base path:
+with the backend `http://nas/base/`, `http://nas/base/login` becomes `/jellyfin/login`), and keeps its cookies' `Path`
+under it.
 Page bodies, HTML and JavaScript are never rewritten: that breaks in subtle ways. Instead HomePort tests.
 
 ### The test after saving
