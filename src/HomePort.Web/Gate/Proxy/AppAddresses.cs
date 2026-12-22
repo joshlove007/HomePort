@@ -563,6 +563,10 @@ internal static class AppAddresses
         return (true, null);
     }
 
+    /// <summary>Whether a cookie set for <paramref name="cookieDomain"/> (<c>.example.com</c>) is sent to <paramref name="host"/>.</summary>
+    internal static bool CookieReaches(string? cookieDomain, string host) =>
+        cookieDomain?.Trim().TrimStart('.').ToLowerInvariant() is { Length: > 0 } domain && (host == domain || host.EndsWith("." + domain, StringComparison.Ordinal));
+
     /// <summary>A full Admin, as every gate change needs: an API token scoped below admin never counts, whatever its level.</summary>
     public static bool IsAdmin(CurrentUser caller) => caller.GroupId == GroupLevels.Admin && !caller.IsScopedToken;
 

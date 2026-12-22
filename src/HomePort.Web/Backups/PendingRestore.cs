@@ -222,6 +222,11 @@ internal static partial class PendingRestore
                 }
 
                 LogFailed(logger, exception);
+                if (marker?.SafetyBackup is { } safetyCopy)
+                {
+                    UnmarkSafetyCopy(dataPath, safetyCopy, logger);
+                }
+
                 TryMove(markerPath, Path.Combine(folder, FailedMarkerName));
                 return new RestoreOutcome(marker, Applied: false, marker?.SafetyBackup,
                     "The restore couldn't be applied, so nothing changed. The details are in HomePort's log.", []);
@@ -610,6 +615,24 @@ internal static partial class PendingRestore
         return new InvalidOperationException(
             $"A restore stopped part way, while {step}. HomePort didn't start, so it can finish the restore at the next start; " +
             $"the staged files are kept in {folder}. Fix the cause (the inner error says what failed) and start HomePort again.", exception);
+    }
+
+    // The restore didn't happen, so its safety copy is an ordinary backup now: left marked, it would take the place the
+    // retention keeps for the way back from the last restore that did.
+    private static void UnmarkSafetyCopy(string dataPath, string name, ILogger logger)
+    {
+        var path = Path.Combine(dataPath, DatabaseSetup.BackupFolderName, name);
+        try
+        {
+            if (DatabaseBackups.IsBackupName(name) && File.Exists(path) && BackupNote.Read(path) is { Kind: BackupNote.BeforeRestore } note)
+            {
+                (note with { Kind = BackupNote.BeforeFailedRestore }).Save(path);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            LogWarning(logger, $"the safety copy {name} of a restore that wasn't applied couldn't be relabelled, so the retention keeps it in place of an older one; delete it on the Backups page");
+        }
     }
 
     private static void PrunePrevious(string dataPath)

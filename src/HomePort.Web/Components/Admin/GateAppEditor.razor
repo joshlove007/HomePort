@@ -187,9 +187,17 @@
                         <MudSwitch T="bool" @bind-Value="Form.PreserveHost" Label="Send the public host name to the app" />
                         @if (Form.PathPrefix is null)
                         {
-                            <MudSwitch T="bool" @bind-Value="Form.HostOnlyCookie" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
+                            @if (HandshakeRequired)
+                            {
+                                <MudSwitch T="bool" Value="true" Disabled="true" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Signs in with a quick handshake, because HomePort's cookie doesn't reach this name.</MudText>
+                            }
+                            else
+                            {
+                                <MudSwitch T="bool" @bind-Value="Form.HostOnlyCookie" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
+                            }
                         }
-                        @foreach (var formWarning in new[] { GateAdmin.PortWarning(Form.Host, Form.HostOnlyCookie), GateAdmin.CrossSiteWarning(Form.Host, Form.HostOnlyCookie, Config.PortalHost, FramedTabs) }.OfType<string>())
+                        @foreach (var formWarning in new[] { GateAdmin.PortWarning(Form.Host, UsesHandshake), GateAdmin.CrossSiteWarning(Form.Host, UsesHandshake, Config.PortalHost, FramedTabs) }.OfType<string>())
                         {
                             <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2 hp-gate-warn">@formWarning</MudAlert>
                         }
@@ -386,6 +394,11 @@
             _ => string.Empty,
         };
 
+    // No HomePort cookie reaches this host, so the handshake isn't a choice (GateConfig.UsesHandshake).
+    private bool HandshakeRequired => GateConfig.UsesHandshake(Form.Host ?? string.Empty, Form.PathPrefix, hostOnlyCookie: false, Config.SharedCookieDomain);
+
+    private bool UsesHandshake => Form.PathPrefix is null && (Form.HostOnlyCookie || HandshakeRequired);
+
     private string AdvancedHint
     {
         get
@@ -401,7 +414,7 @@
                 notes.Add("Maintenance");
             }
 
-            if (Form.HostOnlyCookie)
+            if (Form.HostOnlyCookie && !HandshakeRequired)
             {
                 notes.Add("Host-only cookie");
             }

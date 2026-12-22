@@ -26,7 +26,7 @@ public sealed class GateSummaryFixture : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         Backend = await GateBackend.StartAsync();
-        Factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com")] };
+        Factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com"), (SharedCookie.Setting, SharedCookie.Domain)] };
         Client = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
         Callers.Add(("nobody", null, GroupLevels.Guest, null));
         foreach (var (name, group) in new[] { ("admin", GroupLevels.Admin), ("coadmin", GroupLevels.CoAdmin), ("power", GroupLevels.PowerUser), ("user", GroupLevels.User), ("friend", GroupLevels.Guest) })

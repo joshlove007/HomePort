@@ -117,7 +117,5 @@ internal static class DockSites
     }
 
     /// <summary>Whether a cookie set for <paramref name="domain"/> (<c>.example.com</c>) is sent to <paramref name="host"/>.</summary>
-    internal static bool Covers(string? domain, string host) =>
-        domain?.Trim().TrimStart('.').ToLowerInvariant() is { Length: > 0 } parent &&
-        host.ToLowerInvariant() is var name && (name == parent || name.EndsWith("." + parent, StringComparison.Ordinal));
+    internal static bool Covers(string? domain, string host) => Gate.Proxy.AppAddresses.CookieReaches(domain, host.ToLowerInvariant());
 }

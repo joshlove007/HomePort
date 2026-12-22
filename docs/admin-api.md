@@ -10,8 +10,9 @@ as it is for Organizr's scripts and apps.
 - An [OpenAPI document](#openapi) at `/openapi/v1.json`.
 - A [setup token](#setup-token) so a fresh install can be set up without a browser.
 
-This page covers the foundation: authentication, scopes, errors, concurrency, the setup token, tokens, the overview and
-diagnostics. Resources (people, tabs, settings, ...) are added area by area and listed in the OpenAPI document.
+This page covers the foundation (authentication, scopes, errors, concurrency, the setup token, tokens, the overview and
+diagnostics) and the resources so far: [tabs, categories and groups](#tabs-categories-and-groups) and the
+[gate](#gate). More (people, settings, ...) are added area by area and listed in the OpenAPI document.
 
 ## Agents
 
@@ -98,6 +99,9 @@ Tabs and gated apps have an **owner**: `homeport` (people in HomePort, the defau
 - what it creates belongs to that owner;
 - it never gets `admin:high`.
 
+Categories show an owner too, but don't have one of their own yet: they're all `homeport`'s, so a token limited to one
+owner reads them and changes none.
+
 Make one on *Admin > API tokens > For an AI agent*, choosing *A service integration* and its owner, or with
 `admin create-token --for <you> --service "Rigging on nas" --owns rigging` (default scopes `read,config:plan`, 90
 days).
@@ -140,10 +144,12 @@ Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail
 | `auth.required` | 401 | No token and no session. |
 | `auth.token-refused` | 401 | The token is unknown, ended, revoked, not allowed from this address, or its Admin can't sign in. |
 | `auth.scope` | 403 | The token lacks the endpoint's scope. |
-| `auth.high-risk` | 403 | A High-risk endpoint needs `admin:high`. |
+| `auth.high-risk` | 403 | A High-risk endpoint or change needs `admin:high`. |
 | `auth.level` | 403 | The session's group is too low (some endpoints are Admins only). |
 | `auth.antiforgery` | 403 | A write with a session cookie but no antiforgery header. |
-| `not-found` | 404 | No such route or resource. |
+| `owner.not-yours` | 403 | A token limited to one owner reached for someone else's item ([Owners](#owners)). |
+| `not-found`, `*.not-found` | 404 | No such route or resource. |
+| `conflict` | 409 | The change clashes with what's there (a name already taken, say). |
 | `precondition-failed` | 412 | [`If-Match`](#etags) doesn't match: read again. |
 | `validation`, `*.invalid-<field>` | 422 | A value isn't valid. |
 | `rate-limited` | 429 | Too many requests: wait `Retry-After` seconds. |
@@ -202,8 +208,10 @@ Use it with POST /api/admin/v1/setup (see docs/admin-api.md), or run: docker exe
 - It works **once**: the first successful setup ends it for good. A refused setup (a weak password, say) leaves it for
   the next try.
 - It works for **60 minutes**. A restart while there's still no Admin makes a new one (and replaces the file).
-- It only works on `POST /api/admin/v1/setup`, and only **while no Admin exists**: once there is one, however it was made
-  (`admin create-admin`, an import), setup is closed.
+- It only works on `POST /api/admin/v1/setup` and on the first-run card of a fresh install's sign-in page (which makes
+  the first Admin with it and signs them in; same checks, and wrong tokens there count towards the sign-in lockout for
+  that address), and only **while no Admin exists**: once there is one, however it was made (`admin create-admin`, an
+  import), setup is closed.
 - Only from **loopback and private addresses** (10/8, 172.16/12, 192.168/16, fc00::/7, link-local) by default, so an
   install reachable from the internet can't be claimed from outside. `HomePort__Setup__AllowFrom__0=100.64.0.0/10`
   adds a network. Through a reverse proxy, HomePort judges the client's address, so the proxy must be in
@@ -214,11 +222,12 @@ Use it with POST /api/admin/v1/setup (see docs/admin-api.md), or run: docker exe
   the address it arrives from (on a Docker host, a call to `localhost` arrives from the container network's gateway),
   so a proxy that sends none of them would pass as that address. The same goes for a token's *Only from* networks.
 - At most 5 setup calls per address in 15 minutes.
-- Only its hash is kept, in memory. The file (mode 600) is deleted once setup is done.
+- Only its hash is kept, in memory. The file (mode 600) is deleted once there's an Admin (setup, `admin create-admin`,
+  or the next start).
 
 | Setting | Default | |
 | --- | --- | --- |
-| `HomePort__Setup__Enabled` | `true` | `false`: no setup token; the first Admin comes from `admin create-admin` or an import. |
+| `HomePort__Setup__Enabled` | `true` | `false`: no setup token and no first-run card (a fresh install shows the plain sign-in form); the first Admin comes from `admin create-admin` or an import. |
 | `HomePort__Setup__TokenInLog` | `true` | `false` keeps it out of the log (then it's only in the file). |
 | `HomePort__Setup__TokenFile` | `true` | Write `<data folder>/setup-token`. |
 | `HomePort__Setup__AllowFrom__0..n` | none | More networks the setup call is accepted from. |
@@ -306,6 +315,75 @@ The built-in gate's apps, health, settings and import; details and examples in
 | `GET /gate/settings` | `gate:read` (Admins) | On or off, LAN networks, and the read-only environment settings, with an `ETag`. |
 | `PUT /gate/settings` | `gate:write`, High (Admins) | Turn the gate on or off, set the LAN networks. Takes `If-Match`. |
 | `POST /gate/import?preview=` | `gate:write` (Admins) | The import, previewed by default. Takes `Idempotency-Key`. Applying new apps or access changes needs `admin:high`. |
+
+## Tabs, categories and groups
+
+The portal's menu, with the same rules as *Admin > Tabs* and the Organizr-compatible `/api/v2/tabs` routes. Sessions
+need Co-Admin, like those.
+
+| Route | Scope | |
+| --- | --- | --- |
+| `GET /tabs` | `read` | Every tab in menu order: `{ "items": [...] }`. |
+| `GET /tabs/{id}` | `read` | One tab, with its `ETag`. |
+| `POST /tabs` | `config:apply` | Add a tab (enabled unless the body says otherwise, last in order). `201` with `Location` and `ETag`. Takes `Idempotency-Key`. |
+| `PATCH /tabs/{id}` | `config:apply` | Change the fields the body gives. Takes `If-Match`. Answers `{ "message": "Updated: ...", "tab": {...} }`. |
+| `DELETE /tabs/{id}` | `config:apply` | Delete a tab. Takes `If-Match`. `204`. |
+| `GET /tabs/order` | `read` | `{ "ids": [...] }`: every tab's id in menu order, with an `ETag`. |
+| `PUT /tabs/order` | `config:apply` | The same shape: every tab's id once, in the new order. Takes `If-Match`. |
+| `GET /categories`, `GET /categories/{id}` | `read` | Categories in menu order; one with its `ETag`. `{id}` is the row id. |
+| `POST /categories` | `config:apply` | `{ "name", "image", "default" }`. Takes `Idempotency-Key`. |
+| `PATCH`, `DELETE /categories/{id}` | `config:apply` | Take `If-Match`. A deleted category's tabs stay and show as Unsorted. |
+| `GET`, `PUT /categories/order` | `read`, `config:apply` | As for tabs, with category ids. |
+| `GET /groups`, `GET /groups/{id}` | `read` | Groups by level (`id`: 0 Admin, 1 Co-Admin ... 999 Guest), most privileged first. Read only for now. |
+
+A tab as read (and, without `id`, `order`, `owner`, `gatedAppId` and `docked`, as written):
+
+```json
+{
+  "id": 12, "name": "Plex", "url": "https://plex.example.com/", "localUrl": null, "image": "plugins/images/tabs/plex.png",
+  "categoryId": 2, "opens": "portal", "group": 4, "groupMax": 0, "addToAdmin": false, "enabled": true, "default": false,
+  "order": 3, "ping": true, "pingUrl": "http://192.168.1.10:32400/identity", "preload": false, "timeout": "none", "timeoutMs": 0,
+  "frameSecurity": "recommended", "sandbox": null, "allow": null, "referrerPolicy": null,
+  "owner": "rigging", "ownerRef": "app-42", "gatedAppId": null, "docked": false
+}
+```
+
+- `opens`: `portal` (inside HomePort), `new-window`, `this-window` (with a HomePort bar) or `homeport-page`.
+- `categoryId` is the category's `categoryId` (what tabs point at), not its row `id`; `0` is none (Unsorted).
+- `group` is the least privileged group that sees the tab and `groupMax` the most privileged one, each a level or a
+  group's name (`"User"`). `addToAdmin` also shows it to Admins and Co-Admins outside that range.
+- `frameSecurity`: `recommended`, `strict`, `compatible` or `custom`; `sandbox`, `allow` and `referrerPolicy` are
+  Custom's.
+- A field left out stays as it is. `null` or `""` clears a text field (`localUrl`, `pingUrl`, `ownerRef`, ...); the
+  rules then say whether it may be empty. A field the API doesn't know is refused.
+- `ownerRef` is only for a service's tabs. A tab made by a token limited to an owner belongs to that owner.
+- The `ETag` leaves out `order`, so a reorder doesn't make your next `PATCH` stale.
+
+What the API checks, with the tab editor's own code:
+
+- **The tab rules**: a name (unique, ignoring case, at most 50 characters), an address, an icon, a sensible group
+  range, one default tab. The refusals read as the compat routes' (`409` for a name already taken).
+- **High risk** (`admin:high` from a token, `403` `auth.high-risk` without it): a change that shows an existing tab to
+  people who couldn't see it before (a wider group range, `addToAdmin`, turning it on), and a frame that lets the app do
+  more than before (a sandbox token or feature it didn't have, or on a new tab or one that starts opening in the
+  portal, more than Recommended), and a change that makes a kept Dock pairing apply again (the tab opens in the portal
+  again, or its address is the app's again). Narrowing who sees a tab, hiding it and tightening its frame are Normal.
+- **A tab with an app address on the gate** (`gatedAppId`, made by "This window, with a HomePort bar" in the tab
+  editor): its address stays the app's, and only an Admin's session may change how it opens or who sees it, or delete
+  it (`403` for a token, whatever its scopes). Its app follows, and the gate reloads.
+- **A docked tab** (`docked`): its `url` and frame security belong to Dock; changing them is `409` `tab.docked`. Undock
+  it in the tab editor first.
+- **Owners**: a token limited to one owner changes, deletes and reorders only that owner's tabs (the others keep
+  their order among themselves) and can't take the default from someone else's tab. Categories have no owner of their
+  own yet, so such a token changes none.
+
+```bash
+hp_curl -s https://homeport.example.com/api/admin/v1/tabs -X POST -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  --data '{ "name": "Sonarr", "url": "https://sonarr.example.com/", "image": "plugins/images/tabs/sonarr.png", "group": "Power User" }'
+```
+
+Every change is audited (`tab.create`, `tab.update`, `tab.delete`, `tab.reorder`, `category.*`) with the token in `Via`.
 
 ## Overview and diagnostics
 

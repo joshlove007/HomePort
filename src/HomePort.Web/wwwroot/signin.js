@@ -1,5 +1,5 @@
 // Sign-in pages (Components/Layout/SignInLayout.razor): the Light / Dark / Auto row, a busy state for submitted
-// forms, and on the sign-in page itself the password field's helpers, #local and auto-redirect.
+// forms, copy buttons, and on the sign-in page itself the password field's helpers, #local and auto-redirect.
 // An address ending in #local shows the password form (SSO-first and SSO-only layouts), whether the page was opened
 // that way or #local was added afterwards. With auto-redirect on, the page goes straight on to the single sign-on
 // provider unless the address has #local or #noredirect (docs/spec/auth-and-sso.md §6.3).
@@ -169,9 +169,67 @@
     window.location.replace(target);
   }
 
+  // Copy buttons next to commands (the first-run card). A fresh install is often opened over plain http on a LAN
+  // address, where the clipboard API isn't offered, so the older copy command stands in; failing both, the command is
+  // left selected for Ctrl+C.
+  function copyText(source) {
+    if (navigator.clipboard && window.isSecureContext) {
+      // The browser may still refuse (a permission prompt said no): then the older way, as over http.
+      return navigator.clipboard.writeText(source.textContent).catch(function () {
+        return copyBySelection(source);
+      });
+    }
+
+    return copyBySelection(source);
+  }
+
+  function copyBySelection(source) {
+    var range = document.createRange();
+    range.selectNodeContents(source);
+    var selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    var copied = false;
+    try {
+      copied = document.execCommand('copy');
+    } catch (e) {
+      copied = false;
+    }
+
+    if (copied) {
+      selection.removeAllRanges();
+      return Promise.resolve();
+    }
+
+    return Promise.reject(new Error('copy'));
+  }
+
+  function setUpCopyButtons() {
+    document.querySelectorAll('[data-hp-copy]').forEach(function (button) {
+      var source = document.getElementById(button.getAttribute('data-hp-copy'));
+      if (!source) {
+        return;
+      }
+
+      button.hidden = false;
+      button.addEventListener('click', function () {
+        copyText(source).then(function () {
+          button.textContent = 'Copied';
+        }, function () {
+          button.textContent = 'Press Ctrl+C';
+        }).then(function () {
+          window.setTimeout(function () {
+            button.textContent = 'Copy';
+          }, 2000);
+        });
+      });
+    });
+  }
+
   setUpThemeSwitch();
   setUpBusyButtons();
   setUpPasswordField();
+  setUpCopyButtons();
   // Only when someone opens it: a disclosure the server sent open already has its focus.
   var summary = document.querySelector('details#local > summary');
   if (summary) {

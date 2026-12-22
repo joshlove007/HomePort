@@ -124,6 +124,10 @@ public sealed class AdminOverviewTests : IDisposable
     [InlineData("signin.failed", null, "Failed sign-in (unknown account)")]
     [InlineData("audit.prune", null, "HomePort cleared old audit entries")]
     [InlineData("something.new", "bob", "bob did something.new")]
+    [InlineData("database.backup", "bob", "bob made a backup")]
+    [InlineData("signin.selfservice.update", "bob", "bob changed Recovery & sign-up")]
+    [InlineData("apitoken.create", "bob", "bob made an API token")]
+    [InlineData("apitoken.update", "bob", "bob changed an API token")]
     public void Audit_actions_read_as_sentences(string action, string? user, string expected) =>
         Assert.Equal(expected, ActivityText.Describe(action, user));
 
@@ -333,6 +337,7 @@ public sealed class AdminOverviewTests : IDisposable
     [InlineData("user.create", 1, 1, "bob added a user 1 time")]
     [InlineData("invite.create", 2, 1, "bob added an invite 2 times")]
     [InlineData("category.delete", 3, 1, "bob deleted a category 3 times")]
+    [InlineData("apitoken.create", 3, 3, "bob added 3 API tokens")]
     public void Folded_changes_use_the_article_the_noun_needs(string family, int total, int things, string expected) =>
         Assert.Equal(expected, ActivityText.DescribeMany(family, "bob", total, things));
 

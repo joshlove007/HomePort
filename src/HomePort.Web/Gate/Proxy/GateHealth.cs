@@ -17,6 +17,9 @@ internal sealed partial class GateHealth(GateConfig config, IHttpClientFactory c
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
+    /// <summary>The <see cref="GateBackendStatus.Problem"/> of a backend that didn't answer within <see cref="Timeout"/>.</summary>
+    public const string TimedOut = "timed out";
+
     private readonly ConcurrentDictionary<int, GateBackendStatus> _status = new();
 
     public GateBackendStatus? Status(int appId) => _status.GetValueOrDefault(appId);
@@ -67,7 +70,7 @@ internal sealed partial class GateHealth(GateConfig config, IHttpClientFactory c
         }
         catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            var problem = e is OperationCanceledException ? "timed out" : "unreachable";
+            var problem = e is OperationCanceledException ? TimedOut : "unreachable";
             LogDown(logger, route.Host, problem);
             return new GateBackendStatus(false, null, problem, time.GetUtcNow());
         }

@@ -39,7 +39,7 @@ internal static partial class SsoSignIn
         if (jellyfin.Enabled)
         {
             SsoCookies.DeleteIfPresent(http, JellyfinSso.CredentialsCookie);
-            SsoCookies.DeleteIfPresent(http, JellyfinHandoff.Cookie);
+            JellyfinHandoff.Delete(http);
         }
 
         if (seerr.Enabled)
@@ -65,7 +65,7 @@ internal static partial class SsoSignIn
     /// </summary>
     public static async Task ClearStaleCookiesAsync(HttpContext http, RequestDelegate next)
     {
-        var hasJellyfin = http.Request.Cookies.ContainsKey(JellyfinSso.CredentialsCookie) || http.Request.Cookies.ContainsKey(JellyfinHandoff.Cookie);
+        var hasJellyfin = http.Request.Cookies.ContainsKey(JellyfinSso.CredentialsCookie) || JellyfinHandoff.IsPresent(http);
         var hasSeerr = http.Request.Cookies.ContainsKey(SeerrSso.SessionCookie);
         if (hasJellyfin || hasSeerr)
         {
@@ -74,7 +74,7 @@ internal static partial class SsoSignIn
             if (hasJellyfin && !(mayKeep && (await store.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, http.RequestAborted)).Enabled))
             {
                 SsoCookies.DeleteIfPresent(http, JellyfinSso.CredentialsCookie);
-                SsoCookies.DeleteIfPresent(http, JellyfinHandoff.Cookie);
+                JellyfinHandoff.Delete(http);
             }
 
             if (hasSeerr && !(mayKeep && (await store.GetAsync<SeerrSsoSettings>(SeerrSsoSettings.Section, http.RequestAborted)).Enabled))
@@ -95,7 +95,7 @@ internal static partial class SsoSignIn
 
         // Also when the feature was turned off since: the browser still holds what an earlier sign-in set.
         ClearOnSignOut(http, JellyfinSso.CredentialsCookie, jellyfinEnabled);
-        SsoCookies.DeleteIfPresent(http, JellyfinHandoff.Cookie);
+        JellyfinHandoff.Delete(http);
         ClearOnSignOut(http, SeerrSso.SessionCookie, seerrEnabled);
 
         // Organizr also set user-<JellyfinUserId>-<ServerId> for same-origin setups; clear any it left behind.

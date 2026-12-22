@@ -29,6 +29,20 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
         new(null, days, scopes) { Kind = ApiToken.KindAgent, AgentName = "Claude Code on josh-pc" };
 
     [Fact]
+    public void Ticking_admin_high_on_the_form_shows_one_day_and_unticking_it_gives_the_days_back()
+    {
+        var form = new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentDefaults);
+
+        form.Toggle(AgentScopes.AdminHigh, on: true);
+        var whileHigh = form.Days;
+        form.Toggle(AgentScopes.AdminHigh, on: false);
+
+        Assert.Equal(1, whileHigh);
+        Assert.Equal(ApiTokensAdmin.AgentDefaultDays, form.Days);
+        Assert.Equal(AgentScopes.AgentDefaults.Order(), form.Scopes.Order());
+    }
+
+    [Fact]
     public async Task An_agent_token_is_named_for_its_admin_and_kept_narrow_and_short()
     {
         var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
