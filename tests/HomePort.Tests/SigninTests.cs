@@ -349,6 +349,9 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         _fixture.Ldap.Accounts["guid.person@corp.test"] = "Dir-pass-1";
         _fixture.Ldap.People["guid.person"] = new LdapPerson("guid.person@corp.test", "Guid Person", null, DirectoryObjectId: objectId);
         _fixture.Ldap.Accounts["guid.copycat@corp.test"] = "Dir-pass-2";
+        _fixture.Ldap.People["guid.copycat"] = new LdapPerson("guid.copycat@corp.test", "Copycat", null, DirectoryObjectId: Guid.NewGuid());
+        using var own = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "guid.copycat"), ("password", "Dir-pass-2"));
+        // Now signing in as an entry whose id another account already has: the copycat keeps neither.
         _fixture.Ldap.People["guid.copycat"] = new LdapPerson("guid.copycat@corp.test", "Copycat", null, DirectoryObjectId: objectId);
 
         using var first = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "guid.person"), ("password", "Dir-pass-1"));

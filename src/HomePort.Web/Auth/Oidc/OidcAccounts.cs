@@ -7,9 +7,10 @@ namespace HomePort.Web.Auth.Oidc;
 
 /// <summary>
 /// What a single sign-on saves on the account just before its session starts: the group mapping for the identity
-/// <paramref name="Issuer"/>/<paramref name="Subject"/>, held back until any second step is done.
+/// <paramref name="Issuer"/>/<paramref name="Subject"/>, held back until any second step is done. <paramref name="Started"/>
+/// is when the sign-in began (a logout naming the person after that ends it).
 /// </summary>
-internal sealed record OidcAccountUpdate(string Issuer, string Subject, int? MappedGroup, bool UpdateGroups);
+internal sealed record OidcAccountUpdate(string Issuer, string Subject, int? MappedGroup, bool UpdateGroups, DateTimeOffset Started);
 
 /// <summary>
 /// Finds, links or creates the HomePort user for an SSO identity. Follows docs/spec/auth-and-sso.md §6.2 step 7 with
@@ -38,18 +39,19 @@ internal static partial class OidcAccounts
     /// <summary>
     /// A re-check of a signed-in session, or a sign-in about to start its session: the identity must still be linked to
     /// <paramref name="userId"/>, the account may still sign in (with <paramref name="expectedStamp"/>, its security stamp
-    /// must still be that one; with <paramref name="liveSessionId"/>, that session must not have been revoked), and the
-    /// group mapping applies. Returns the account's group afterwards. Throws <see cref="OidcSignInException"/> otherwise,
-    /// having changed nothing.
+    /// must still be that one; with <paramref name="liveSessionId"/>, that session must not have been revoked; with
+    /// <paramref name="loggedOut"/>, the provider mustn't have logged this sign-in out), and the group mapping applies.
+    /// Returns the account's group afterwards. Throws <see cref="OidcSignInException"/> otherwise, having changed nothing.
     /// </summary>
     public static Task<int> RefreshAsync(
         HomePortDb db, OidcSettings settings, string providerId, string providerName, string issuer, string subject, int? mappedGroup, bool updateGroups, int userId, DateTime now, ILogger logger, CancellationToken cancellationToken,
-        string? expectedStamp = null, string? liveSessionId = null) =>
+        string? expectedStamp = null, string? liveSessionId = null, Func<bool>? loggedOut = null) =>
         InWriteLockAsync(db, async () =>
         {
             // Inside the write lock, so a password reset, "sign out everywhere" or logout committed meanwhile can't be undone by the mapping.
-            if (expectedStamp is not null &&
-                await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) != expectedStamp)
+            if ((expectedStamp is not null &&
+                 await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) != expectedStamp) ||
+                loggedOut?.Invoke() == true)
             {
                 throw new OidcSignInException(OidcFlow.EndedWhileFinishing);
             }

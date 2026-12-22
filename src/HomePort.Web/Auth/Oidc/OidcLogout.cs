@@ -181,7 +181,11 @@ internal static partial class OidcLogout
 
         if (request.Sid is { } endedSid)
         {
-            services.GetRequiredService<OidcEndedSids>().Note(provider, endedSid, signed: true);
+            services.GetRequiredService<OidcRecentLogouts>().Note(provider, endedSid, signed: true);
+        }
+        else if (request.Sub is { } endedSubject)
+        {
+            services.GetRequiredService<OidcRecentLogouts>().NoteSubject(provider, endedSubject);
         }
 
         await RevokeAsync(services.GetRequiredService<HomePortDb>(), provider, discovery.Issuer!, request.Sid, request.Sub, "signout.oidc-backchannel", Now(services).UtcDateTime, cancellationToken);
@@ -247,7 +251,7 @@ internal static partial class OidcLogout
 
         // Nothing proves a front-channel request came from the provider, so one that ends nothing is counted as noise
         // (and not written to the audit log).
-        services.GetRequiredService<OidcEndedSids>().Note(provider, sid, signed: false);
+        services.GetRequiredService<OidcRecentLogouts>().Note(provider, sid, signed: false);
         if (await RevokeAsync(services.GetRequiredService<HomePortDb>(), provider, issuer, sid, null, "signout.oidc-frontchannel", Now(services).UtcDateTime, cancellationToken) == 0)
         {
             services.GetRequiredService<OidcLogoutLimiter>().RecordFailure(http.Connection.RemoteIpAddress);
@@ -407,19 +411,23 @@ internal sealed class OidcLogoutReplay(TimeProvider time)
 }
 
 /// <summary>
-/// Provider sessions (<c>sid</c>) a logout ended lately. A sign-in from one of them that was still waiting for its
-/// two-factor code, or finishing as the logout ran, had no session yet for the logout to end, so it checks here once
-/// its session exists (<see cref="OidcFlow.FinishSignInAsync"/>).
+/// What logouts ended lately: provider sessions (<c>sid</c>), and people a signed logout named without a session
+/// (<c>sub</c>), with when. A sign-in from one of them that was still waiting for its two-factor code, or finishing as
+/// the logout ran, had no session yet for the logout to end, so it checks here before saving anything and once its
+/// session exists (<see cref="OidcFlow.FinishSignInAsync"/>, <see cref="OidcRecheck"/>).
 /// </summary>
-internal sealed class OidcEndedSids(TimeProvider time)
+internal sealed class OidcRecentLogouts(TimeProvider time)
 {
     // Longer than a sign-in waits for its two-factor code (five minutes).
     private static readonly TimeSpan Keep = TimeSpan.FromMinutes(15);
+    private const int MaxSubjects = 20_000;
 
     // Signed (back-channel) logouts are kept apart: anyone can send front-channel ones, and filling that list mustn't
     // push the provider's real logouts out.
     private readonly OidcConsumedStates _signed = new(time, 20_000);
     private readonly OidcConsumedStates _unsigned = new(time, 20_000);
+    private readonly Lock _lock = new();
+    private readonly Dictionary<string, DateTimeOffset> _subjects = new(StringComparer.Ordinal);
 
     public void Note(string providerId, string sid, bool signed) =>
         (signed ? _signed : _unsigned).TryConsume(Key(providerId, sid), time.GetUtcNow() + Keep);
@@ -427,7 +435,37 @@ internal sealed class OidcEndedSids(TimeProvider time)
     public bool Has(string providerId, string? sid) =>
         sid is not null && (_signed.Contains(Key(providerId, sid)) || _unsigned.Contains(Key(providerId, sid)));
 
-    private static string Key(string providerId, string sid) => providerId + "\n" + OidcSessionInfo.Cut(sid);
+    /// <summary>A signed logout named <paramref name="subject"/> without a session: their sign-ins started before now end.</summary>
+    public void NoteSubject(string providerId, string subject)
+    {
+        var now = time.GetUtcNow();
+        lock (_lock)
+        {
+            if (_subjects.Count >= MaxSubjects)
+            {
+                foreach (var old in _subjects.Where(pair => now - pair.Value >= Keep).Select(pair => pair.Key).ToList())
+                {
+                    _subjects.Remove(old);
+                }
+            }
+
+            if (_subjects.Count < MaxSubjects || _subjects.ContainsKey(Key(providerId, subject)))
+            {
+                _subjects[Key(providerId, subject)] = now;
+            }
+        }
+    }
+
+    /// <summary>Whether a signed logout named <paramref name="subject"/> after a sign-in of theirs <paramref name="started"/>.</summary>
+    public bool SubjectEndedSince(string providerId, string subject, DateTimeOffset started)
+    {
+        lock (_lock)
+        {
+            return _subjects.TryGetValue(Key(providerId, subject), out var ended) && ended >= started && time.GetUtcNow() - ended < Keep;
+        }
+    }
+
+    private static string Key(string providerId, string value) => providerId + "\n" + OidcSessionInfo.Cut(value);
 }
 
 /// <summary>

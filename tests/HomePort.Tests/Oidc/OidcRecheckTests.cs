@@ -228,7 +228,7 @@ public sealed class OidcRecheckTests : IDisposable
 
         var authorize = await StartRecheckAsync(client, "/account/security");
         _test.Idp.Claims["sid"] = "sid-new";
-        _test.App.Services.GetRequiredService<OidcEndedSids>().Note("keycloak", "sid-new", signed: true);
+        _test.App.Services.GetRequiredService<OidcRecentLogouts>().Note("keycloak", "sid-new", signed: true);
         using var back = await CallbackAsync(client, authorize, $"code={_test.Idp.Approve(authorize)}");
 
         Assert.True((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).Revoked);

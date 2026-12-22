@@ -212,7 +212,7 @@ internal static partial class OidcFlow
             services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken);
         var stamp = user.SecurityStamp;
         var group = await OidcAccounts.GroupAfterMappingAsync(db, settings, user, redeemed.MappedGroup, updateGroups, cancellationToken);
-        var account = new OidcAccountUpdate(identity.Issuer, identity.Subject, redeemed.MappedGroup, updateGroups);
+        var account = new OidcAccountUpdate(identity.Issuer, identity.Subject, redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeSeconds(pending.Created));
         var syncLogger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(IdentitySync));
         if (await IdentitySync.ApplyAsync(
                 services.GetRequiredService<IServiceScopeFactory>(), user.Id, providerId, new IdentityLink(providerId, identity.Issuer, identity.Subject), attributes, syncLogger, cancellationToken) is { } snapshot)
@@ -280,9 +280,9 @@ internal static partial class OidcFlow
     /// <summary>
     /// Saves the group mapping (<paramref name="account"/>), starts the session (with what the provider said about the
     /// sign-in) and runs the signed-in hooks. The account's security stamp must still be <paramref name="expectedStamp"/>
-    /// (as when the sign-in or its two-factor challenge was checked), and its provider session must not have been logged
-    /// out (<see cref="OidcEndedSids"/>): both are checked once the session exists, and otherwise (signed out everywhere,
-    /// a logout from the provider, blocked meanwhile) that session is revoked at once and false returned. Throws
+    /// (as when the sign-in or its two-factor challenge was checked), and the provider mustn't have logged it out meanwhile
+    /// (<see cref="OidcRecentLogouts"/>, its sid or the person): both are checked before the mapping is saved and again
+    /// once the session exists, which is then revoked at once and false returned. Throws
     /// <see cref="OidcSignInException"/> when the account can't sign in any more, or the group it lands in needs a second
     /// step this sign-in didn't have.
     /// </summary>
@@ -296,9 +296,11 @@ internal static partial class OidcFlow
         var config = await OidcConfig.LoadAsync(store, cancellationToken);
         var provider = config.GetProvider(info.ProviderId);
         var name = OidcPresets.Find(info.ProviderId)?.NameFor(provider) ?? info.ProviderId;
+        var logouts = services.GetRequiredService<OidcRecentLogouts>();
+        bool LoggedOut() => logouts.Has(info.ProviderId, info.Sid) || logouts.SubjectEndedSince(info.ProviderId, account.Subject, account.Started);
         var group = await OidcAccounts.RefreshAsync(
             db, config.Global, info.ProviderId, name, account.Issuer, account.Subject, account.MappedGroup, account.UpdateGroups, user.Id, now,
-            services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp);
+            services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp, loggedOut: LoggedOut);
         // The last-Admin rule may have decided differently by the time the mapping was saved.
         if (info.SecondFactor is null && OidcAssurance.Requires(provider.TwoFactor, group))
         {
@@ -312,7 +314,7 @@ internal static partial class OidcFlow
             describe: session => info.ApplyTo(session, now));
         // Read again now the session exists: a logout or "sign out everywhere" that ran meanwhile can't have missed it.
         var stampNow = await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken);
-        if (stampNow != expectedStamp || services.GetRequiredService<OidcEndedSids>().Has(info.ProviderId, info.Sid))
+        if (stampNow != expectedStamp || LoggedOut())
         {
             await db.Sessions.Where(s => s.Id == session.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
             await http.SignOutAsync(AuthSetup.Scheme);

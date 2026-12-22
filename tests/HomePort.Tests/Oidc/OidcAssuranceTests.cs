@@ -251,17 +251,31 @@ public sealed class OidcAssuranceTests : IDisposable
     }
 
     [Fact]
-    public async Task A_provider_session_logged_out_before_the_session_exists_revokes_it()
+    public async Task A_provider_session_already_logged_out_starts_no_session()
     {
         var (scope, http, user, account) = await FinishingAsync();
         await using var _ = scope;
-        _test.App.Services.GetRequiredService<OidcEndedSids>().Note("keycloak", "sid-waiting", signed: true);
+        _test.App.Services.GetRequiredService<OidcRecentLogouts>().Note("keycloak", "sid-waiting", signed: true);
 
-        var finished = await OidcFlow.FinishSignInAsync(
-            http, user, new OidcSessionInfo("keycloak", null, null, null, "sid-waiting", OidcAssurance.ByHomePort, null), [], account, user.SecurityStamp, Ct);
+        await Assert.ThrowsAsync<OidcSignInException>(() => OidcFlow.FinishSignInAsync(
+            http, user, new OidcSessionInfo("keycloak", null, null, null, "sid-waiting", OidcAssurance.ByHomePort, null), [], account, user.SecurityStamp, Ct));
 
-        Assert.False(finished);
-        Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => !s.Revoked, Ct)));
+        Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task A_logout_naming_the_person_after_their_sign_in_began_ends_it()
+    {
+        var (scope, http, user, account) = await FinishingAsync();
+        await using var _ = scope;
+        var info = new OidcSessionInfo("keycloak", null, null, null, null, null, null);
+        _test.App.Services.GetRequiredService<OidcRecentLogouts>().NoteSubject("keycloak", account.Subject);
+
+        await Assert.ThrowsAsync<OidcSignInException>(() => OidcFlow.FinishSignInAsync(http, user, info, [], account, user.SecurityStamp, Ct));
+        Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(Ct)));
+
+        // A sign-in that began after the logout goes ahead.
+        Assert.True(await OidcFlow.FinishSignInAsync(http, user, info, [], account with { Started = _test.Time.GetUtcNow().AddSeconds(1) }, user.SecurityStamp, Ct));
     }
 
     // Alice signed in once (one session, her link made); then what finishing another sign-in of hers needs.
@@ -276,7 +290,7 @@ public sealed class OidcAssuranceTests : IDisposable
         var link = await _test.WithDbAsync(db => db.ExternalLogins.SingleAsync(Ct));
         var scope = _test.App.Services.CreateAsyncScope();
         var user = await scope.ServiceProvider.GetRequiredService<HomePortDb>().Users.SingleAsync(u => u.Id == link.UserId, Ct);
-        return (scope, new DefaultHttpContext { RequestServices = scope.ServiceProvider }, user, new OidcAccountUpdate(link.Issuer, link.Subject, null, false));
+        return (scope, new DefaultHttpContext { RequestServices = scope.ServiceProvider }, user, new OidcAccountUpdate(link.Issuer, link.Subject, null, false, _test.Time.GetUtcNow().AddMinutes(-1)));
     }
 
     [Fact]

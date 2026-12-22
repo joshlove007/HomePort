@@ -27,6 +27,9 @@ internal static partial class DirectoryObjectIds
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
             if (await db.Users.AnyAsync(u => u.Id != userId && u.DirectoryObjectId == id, cancellationToken))
             {
+                // Whatever id this account had is no longer the entry it signs in as, so it mustn't keep it either.
+                await db.Users.Where(u => u.Id == userId && u.DirectoryObjectId != null)
+                    .ExecuteUpdateAsync(u => u.SetProperty(x => x.DirectoryObjectId, (Guid?)null), cancellationToken);
                 LogTaken(logger, userId);
                 return;
             }
@@ -51,7 +54,7 @@ internal static partial class DirectoryObjectIds
         }
     }
 
-    [LoggerMessage(EventId = 430, Level = LogLevel.Warning, Message = "Directory: the entry user {UserId} signed in as has an id another HomePort account already has; it isn't stored for this one")]
+    [LoggerMessage(EventId = 430, Level = LogLevel.Warning, Message = "Directory: the entry user {UserId} signed in as has an id another HomePort account already has; it isn't stored for this one, and any id it had is cleared")]
     private static partial void LogTaken(ILogger logger, int userId);
 
     [LoggerMessage(EventId = 431, Level = LogLevel.Warning, Message = "Directory: user {UserId} now signs in as a different directory entry (its objectGUID or entryUUID changed); the new id is stored")]
