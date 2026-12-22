@@ -153,7 +153,7 @@ public sealed class GatedApp
     /// <summary>On https requests, turns the app's <c>Location: http://&lt;its host&gt;/...</c> redirects into https (mixed content inside an https frame).</summary>
     public bool FixHttpRedirects { get; set; }
     /// <summary>
-    /// Experimental: adds the HomePort bar to the app's pages when they're opened in a window of their own
+    /// Adds the HomePort bar to the app's pages when they're opened in a window of their own
     /// (docs/gate.md). Off by default; <see cref="BarStyle"/> says how it looks.
     /// </summary>
     public bool InjectBar { get; set; }

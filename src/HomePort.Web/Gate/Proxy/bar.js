@@ -1,10 +1,12 @@
 // The HomePort bar the built-in gate adds to the pages of an app that opted in (docs/gate.md, "HomePort bar"): a pill
 // in a bottom corner or a bar across the top, both with HomePort's app launcher. It runs inside the app's page and under
 // the app's control. The script itself carries only HomePort's address, the app's host and its bar settings. The
-// launcher's tiles come from one request to HomePort (<portal>/api/bar/apps), sent with the browser's HomePort cookie
-// when the launcher first opens; the script never reads cookies, holds no tokens and reads nothing from the page.
-// Styles go through CSSOM (a constructed style sheet and style objects), which a CSP without 'unsafe-inline' allows;
-// markup is built with DOM calls only, so Trusted Types pages accept it too. BarScript.cs fills in the configuration.
+// launcher's tiles, HomePort's light/dark choice and the profile picture come from one request to HomePort
+// (<portal>/api/bar/apps), sent with the browser's HomePort cookie when the page loads; the script never reads cookies,
+// holds no tokens and reads nothing from the page but the layout it makes room in (the top bar). Everything it shows is
+// drawn in a closed shadow root with its own inline SVG icons, no fonts and none of the page's CSS. Styles go through
+// CSSOM (a constructed style sheet and style objects), which a CSP without 'unsafe-inline' allows; markup is built with
+// DOM calls only, so Trusted Types pages accept it too. BarScript.cs fills in the configuration.
 (config => {
   'use strict';
   if (window.top !== window || !document.documentElement) {
@@ -13,6 +15,7 @@
 
   const svgNs = 'http://www.w3.org/2000/svg';
   const maxReattach = 20;
+  const maxFights = 200;
   const barHeight = 56;
   const filterFrom = 12;
   const refreshAfter = 30000;
@@ -20,24 +23,28 @@
   const launcherOn = document.currentScript?.dataset.homeportLauncher !== 'off';
   const topStyle = config.style === 'top';
 
+  // HomePort's dark colours, for its "Dark" choice and for "System" on a dark system.
+  const darkColors = `
+    color-scheme: dark;
+    --bg: #0b1220; --surface: #111a2e; --text: #e2e8f0; --muted: #94a3b8; --border: #1e293b; --pill-border: #334155;
+    --hover: rgba(226, 232, 240, .08); --selected-bg: rgba(96, 165, 250, .18); --selected-text: #bfdbfe; --focus: #60a5fa;
+    --tile: #1c2740; --tile-border: transparent; --warn: #fbbf24; --warn-bg: #2e2410;
+    --shadow: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);`;
+
   const css = `
-    :host { color-scheme: light dark; }
     .root {
+      color-scheme: light;
       --bg: #ffffff; --surface: #ffffff; --text: #0f172a; --muted: #475569; --border: #e2e8f0; --pill-border: #cbd5e1;
       --hover: rgba(15, 23, 42, .06); --selected-bg: rgba(37, 99, 235, .12); --selected-text: #1d4ed8; --focus: #2563eb;
       --tile: #f1f5f9; --tile-border: #e2e8f0; --warn: #b45309; --warn-bg: #fffbeb;
       --shadow: 0 12px 32px rgba(15, 23, 42, .18), 0 2px 6px rgba(15, 23, 42, .08);
       --action: linear-gradient(135deg, #2563eb, #0f766e);
-      font: 400 14px/1.4 "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+      font: 400 14px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
       color: var(--text); -webkit-font-smoothing: antialiased; text-align: left; letter-spacing: normal;
     }
+    .root.dark { ${darkColors} }
     @media (prefers-color-scheme: dark) {
-      .root {
-        --bg: #0b1220; --surface: #111a2e; --text: #e2e8f0; --muted: #94a3b8; --border: #1e293b; --pill-border: #334155;
-        --hover: rgba(226, 232, 240, .08); --selected-bg: rgba(96, 165, 250, .18); --selected-text: #bfdbfe; --focus: #60a5fa;
-        --tile: #1c2740; --tile-border: transparent; --warn: #fbbf24; --warn-bg: #2e2410;
-        --shadow: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);
-      }
+      .root.system { ${darkColors} }
     }
     *, *::before, *::after { box-sizing: border-box; }
     a, button, input { font: inherit; color: inherit; margin: 0; }
@@ -73,8 +80,10 @@
       position: relative; display: flex; align-items: center; gap: 4px; height: ${barHeight}px; padding: 0 8px;
       background: var(--bg); border-bottom: 1px solid var(--border); font-size: 16px;
     }
-    .top > button, .top > .account { justify-content: center; width: 40px; height: 40px; padding: 0; border-radius: 50%; }
-    .top > button .icon, .top > .account .icon { width: 24px; height: 24px; }
+    .top > button, .top > .account, .top > .settings { justify-content: center; width: 40px; height: 40px; padding: 0; border-radius: 50%; }
+    .top > button .icon, .top > .account .icon, .top > .settings .icon { width: 24px; height: 24px; }
+    .avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; background: var(--tile); }
+    .footer .avatar { width: 24px; height: 24px; }
     .top > a:hover, .top > button:hover, .top > button[aria-expanded="true"] { background: var(--hover); }
     .brand { flex: none; gap: 10px; padding: 4px 6px; border-radius: 8px; font-weight: 700; font-size: 18px; letter-spacing: .02em; }
     .brand .mark { width: 28px; height: 28px; }
@@ -130,6 +139,19 @@
       border: 1px solid var(--tile-border); border-radius: 12px; background: var(--tile); font-weight: 700; font-size: 16px;
     }
     .tile-icon img { width: 36px; height: 36px; object-fit: contain; }
+    .tile-icon .glyph { width: 28px; height: 28px; fill: currentColor; }
+    .footer {
+      display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px;
+      border-top: 1px solid var(--border); color: var(--muted); font-size: 13px;
+    }
+    .footer > a { gap: 6px; padding: 6px 10px; border-radius: 999px; color: var(--text); font-weight: 600; }
+    .footer > a:hover { background: var(--hover); }
+    .footer .icon { width: 20px; height: 20px; }
+    .theme { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+    .segmented { display: inline-flex; padding: 2px; border: 1px solid var(--border); border-radius: 999px; }
+    .segmented button { padding: 4px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+    .segmented button:hover { background: var(--hover); }
+    .segmented button[aria-pressed="true"] { background: var(--selected-bg); color: var(--selected-text); }
     .tile .external { position: absolute; top: 7px; right: 9px; width: 14px; height: 14px; fill: currentColor; color: var(--muted); }
     .name {
       display: -webkit-box; max-width: 100%; overflow: hidden; font-size: 12.8px; line-height: 1.3; text-align: center;
@@ -180,6 +202,7 @@
     collapse: 'M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z',
     search: 'M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
     external: 'M9 5v2h6.59L4 18.59 5.41 20 17 8.41V15h2V5z',
+    settings: 'M19.43 12.98c.04-.32.07-.64.07-.98 0-.34-.03-.66-.07-.98l2.11-1.65c.19-.15.24-.42.12-.64l-2-3.46c-.09-.16-.26-.25-.44-.25-.06 0-.12.01-.17.03l-2.49 1c-.52-.4-1.08-.73-1.69-.98l-.38-2.65C14.46 2.18 14.25 2 14 2h-4c-.25 0-.46.18-.49.42l-.38 2.65c-.61.25-1.17.59-1.69.98l-2.49-1c-.06-.02-.12-.03-.18-.03-.17 0-.34.09-.43.25l-2 3.46c-.13.22-.07.49.12.64l2.11 1.65c-.04.32-.07.65-.07.98 0 .33.03.66.07.98l-2.11 1.65c-.19.15-.24.42-.12.64l2 3.46c.09.16.26.25.44.25.06 0 .12-.01.17-.03l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.03.24.24.42.49.42h4c.25 0 .46-.18.49-.42l.38-2.65c.61-.25 1.17-.59 1.69-.98l2.49 1c.06.02.12.03.18.03.17 0 .34-.09.43-.25l2-3.46c.12-.22.07-.49-.12-.64l-2.11-1.65zm-1.98-1.71c.04.31.05.52.05.73 0 .21-.02.43-.05.73l-.14 1.13.89.7 1.08.84-.7 1.21-1.27-.51-1.04-.42-.9.68c-.43.32-.84.56-1.25.73l-1.06.43-.16 1.13-.2 1.35h-1.4l-.19-1.35-.16-1.13-1.06-.43c-.43-.18-.83-.41-1.23-.71l-.91-.7-1.06.43-1.27.51-.7-1.21 1.08-.84.89-.7-.14-1.13c-.03-.31-.05-.54-.05-.74s.02-.43.05-.73l.14-1.13-.89-.7-1.08-.84.7-1.21 1.27.51 1.04.42.9-.68c.43-.32.84-.56 1.25-.73l1.06-.43.16-1.13.2-1.35h1.39l.19 1.35.16 1.13 1.06.43c.43.18.83.41 1.23.71l.91.7 1.06-.43 1.27-.51.7 1.21-1.07.85-.89.7.14 1.13zM12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm0 6c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z',
   };
 
   // HomePort's mark (wwwroot/homeport-logo.svg). Ids are numbered: the shadow root may hold more than one mark over time.
@@ -274,31 +297,164 @@
     }
   })();
 
-  // --- Pushing the page down (top bar) -------------------------------------------------------------------------------
-  // A margin on <html> moves every normal-flow page down by the bar's height; the page's own value comes back when the
-  // bar folds into the pill. Elements the app fixes to the top of the window don't move (docs/gate.md).
-  const html = document.documentElement;
-  const pushed = { on: false, margin: '', marginPriority: '', padding: '', paddingPriority: '' };
-  const applyPush = () => {
-    html.style.setProperty('margin-top', `${barHeight}px`, 'important');
-    html.style.setProperty('scroll-padding-top', `${barHeight}px`, 'important');
+  // HomePort's light/dark choice, the person's picture and the settings page (Co-Admins and Admins), as HomePort last
+  // said, so the next page shows them before HomePort answers again: the theme in the app's local storage, the rest only
+  // for this browser tab (session storage), so it never outlives the tab for the next person on the computer.
+  const themes = ['system', 'light', 'dark'];
+  const read = (storage, key) => {
+    try {
+      return window[storage].getItem('homeport.bar.' + key);
+    } catch {
+      return null;
+    }
   };
-  const setPushed = on => {
-    if (on === pushed.on) {
+  const write = (storage, key, value) => {
+    try {
+      if (value) {
+        window[storage].setItem('homeport.bar.' + key, value);
+      } else {
+        window[storage].removeItem('homeport.bar.' + key);
+      }
+    } catch {
+      // Without storage each page starts from the system's light or dark until HomePort answers.
+    }
+  };
+  const profile = {
+    theme: themes.includes(read('localStorage', 'theme')) ? read('localStorage', 'theme') : 'system',
+    avatar: safeUrl(read('sessionStorage', 'avatar')),
+    admin: safeUrl(read('sessionStorage', 'admin')),
+  };
+  const remember = () => {
+    write('localStorage', 'theme', profile.theme === 'system' ? null : profile.theme);
+    write('sessionStorage', 'avatar', profile.avatar);
+    write('sessionStorage', 'admin', profile.admin);
+  };
+
+  // --- Making room for the top bar ---------------------------------------------------------------------------------
+  // A margin on <html> moves the page down by the bar's height. That alone leaves what the app pins to the top of the
+  // window (Jellyfin's header, toasts, drawers) under the bar, and pushes the bottom of a page sized to the window out of
+  // sight. So the bar also looks for those, after every change to the page (a few times a second at most), and moves
+  // them: a fixed or sticky element held from the top in the upper half of the window gets the bar's height added to
+  // its top; <html> and an element exactly as high as the window (100vh, 100% of <html>) lose it. Everything goes back
+  // when the bar folds into the pill. A page that keeps undoing it is left alone after a while (docs/gate.md).
+  const html = document.documentElement;
+  const room = { on: false, changed: new Map(), timer: 0, fights: 0 };
+
+  // Sets a style property with !important, remembering the page's own value; what's stored is what the browser read back.
+  const override = (target, property, value) => {
+    const key = room.changed.get(target) || {};
+    // First time, or the page set its own value since: that's the one to give back.
+    if (!key[property] || target.style.getPropertyValue(property) !== key[property].set) {
+      key[property] = { value: target.style.getPropertyValue(property), priority: target.style.getPropertyPriority(property) };
+    }
+    target.style.setProperty(property, value, 'important');
+    key[property].set = target.style.getPropertyValue(property);
+    room.changed.set(target, key);
+  };
+
+  const restoreAll = () => {
+    for (const [target, properties] of room.changed) {
+      for (const [property, saved] of Object.entries(properties)) {
+        if (target.style.getPropertyValue(property) === saved.set) {
+          target.style.setProperty(property, saved.value, saved.priority);
+        }
+      }
+    }
+    room.changed.clear();
+  };
+
+  // A sticky element moves with the window's scrolling only when no ancestor scrolls by itself.
+  const sticksToWindow = target => {
+    for (let parent = target.parentElement; parent && parent !== document.body && parent !== html; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (!/^(visible|clip)$/.test(style.overflowY) || !/^(visible|clip)$/.test(style.overflowX)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const ours = (target, property) => room.changed.get(target)?.[property]?.set === target.style.getPropertyValue(property);
+
+  const fitPage = () => {
+    room.timer = 0;
+    if (!room.on || !document.body) {
       return;
     }
-    if (on) {
-      pushed.margin = html.style.getPropertyValue('margin-top');
-      pushed.marginPriority = html.style.getPropertyPriority('margin-top');
-      pushed.padding = html.style.getPropertyValue('scroll-padding-top');
-      pushed.paddingPriority = html.style.getPropertyPriority('scroll-padding-top');
-      applyPush();
-    } else {
-      html.style.setProperty('margin-top', pushed.margin, pushed.marginPriority);
-      html.style.setProperty('scroll-padding-top', pushed.padding, pushed.paddingPriority);
+    const windowHeight = window.innerHeight;
+    if (!ours(html, 'margin-top')) {
+      override(html, 'margin-top', `${barHeight}px`);
+      override(html, 'scroll-padding-top', `${barHeight}px`);
     }
-    pushed.on = on;
+    // Pages sized to the window: <html> at 100% (Sonarr, qBittorrent) and shells at 100vh (Tailwind's h-screen).
+    const fitHeight = (target, property) => {
+      const value = getComputedStyle(target)[property === 'height' ? 'height' : 'minHeight'];
+      if (!ours(target, property) && Math.abs(parseFloat(value) - windowHeight) < 1) {
+        override(target, property, `calc(100vh - ${barHeight}px)`);
+      }
+    };
+    fitHeight(html, 'height');
+    const shells = [document.body, ...document.body.children].flatMap(child => [child, ...child.children]);
+    for (const target of new Set(shells)) {
+      if (target === host || !(target instanceof HTMLElement) || /^(fixed|absolute|sticky)$/.test(getComputedStyle(target).position)) {
+        continue;
+      }
+      fitHeight(target, 'height');
+      fitHeight(target, 'min-height');
+    }
+    for (const target of document.body.getElementsByTagName('*')) {
+      if (target === host || !(target instanceof HTMLElement) || ours(target, 'top')) {
+        continue;
+      }
+      const style = getComputedStyle(target);
+      if (style.position !== 'fixed' && style.position !== 'sticky') {
+        continue;
+      }
+      const top = parseFloat(style.top);
+      if (style.top === 'auto' || Number.isNaN(top) || top >= windowHeight / 2 || (style.position === 'sticky' && !sticksToWindow(target))) {
+        continue;
+      }
+      override(target, 'top', `${top + barHeight}px`);
+    }
   };
+
+  const refit = () => {
+    if (room.on && !room.timer) {
+      room.timer = window.setTimeout(fitPage, 150);
+    }
+  };
+
+  const setRoom = on => {
+    if (on === room.on) {
+      return;
+    }
+    room.on = on;
+    if (on) {
+      fitPage();
+      pageWatcher.observe(html, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+    } else {
+      pageWatcher.disconnect();
+      window.clearTimeout(room.timer);
+      room.timer = 0;
+      restoreAll();
+    }
+  };
+
+  // The page changes (a single-page app draws a new view, opens a drawer) or the window resizes: look again. An element
+  // whose top the app set again since gets moved again; one the page keeps resetting every time is given up on.
+  const pageWatcher = new MutationObserver(records => {
+    if (!room.on) {
+      return;
+    }
+    const undone = records.some(record => record.type === 'attributes' && record.target instanceof HTMLElement && room.changed.has(record.target) &&
+      Object.keys(room.changed.get(record.target)).some(property => !ours(record.target, property)));
+    if (undone && ++room.fights > maxFights) {
+      pageWatcher.disconnect();
+      return;
+    }
+    refit();
+  });
+  window.addEventListener('resize', refit);
 
   // --- The launcher ------------------------------------------------------------------------------------------------
   let answer = null;
@@ -326,13 +482,108 @@
       row.append(...actions);
       box.append(row);
     }
-    panel.replaceChildren(box);
+    panel.replaceChildren(box, footer());
   };
 
   const link = (className, href, text) => {
     const created = element('a', className, text);
     created.href = href;
     return created;
+  };
+
+  // The account button: the person's picture when HomePort has one, else the generic icon (also if it can't load).
+  const accountLink = (className, text) => {
+    const created = element('a', className);
+    created.href = safeUrl(config.account) || config.portal;
+    if (profile.avatar) {
+      const picture = element('img', 'avatar');
+      picture.alt = '';
+      picture.decoding = 'async';
+      picture.referrerPolicy = 'no-referrer';
+      picture.addEventListener('error', () => picture.replaceWith(icon(paths.account)), { once: true });
+      picture.src = profile.avatar;
+      created.append(picture);
+    } else {
+      created.append(icon(paths.account));
+    }
+    if (text) {
+      created.append(element('span', '', text));
+    }
+    label(created, 'Your HomePort account');
+    return created;
+  };
+
+  // HomePort's settings (Admin), for the people HomePort's own header shows the gear to.
+  const settingsLink = (className, text) => {
+    if (!profile.admin) {
+      return null;
+    }
+    const created = element('a', className);
+    created.href = profile.admin;
+    created.append(icon(paths.settings));
+    if (text) {
+      created.append(element('span', '', text));
+    }
+    label(created, 'HomePort settings');
+    return created;
+  };
+
+  const applyTheme = () => {
+    container.classList.remove(...themes);
+    container.classList.add(profile.theme);
+    panel.querySelectorAll('[data-theme]').forEach(choice => choice.setAttribute('aria-pressed', String(choice.dataset.theme === profile.theme)));
+  };
+
+  // The choice is HomePort's own (its theme cookie, through HomePort), so HomePort and every app's bar follow it.
+  const chooseTheme = choice => {
+    profile.theme = choice;
+    remember();
+    applyTheme();
+    fetch(`${config.theme}&theme=${choice}`, { method: 'POST', credentials: 'include', mode: 'cors', cache: 'no-store', redirect: 'error' })
+      .catch(() => {
+        // The choice still holds for this app; HomePort keeps its own until the next try.
+      });
+  };
+
+  // Under the tiles: light or dark, and (in the pill, which has no room for them) the account and settings links.
+  const footer = () => {
+    const box = element('div', 'footer');
+    if ((!topStyle || state.mini) && answer?.signedIn === true) {
+      box.append(...[accountLink('', 'Account'), settingsLink('', 'Settings')].filter(Boolean));
+    }
+    const group = element('div', 'theme');
+    group.setAttribute('role', 'group');
+    label(group, 'Theme');
+    group.removeAttribute('title');
+    const choices = element('div', 'segmented');
+    for (const [value, text] of [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]) {
+      const choice = element('button', '', text);
+      choice.type = 'button';
+      choice.dataset.theme = value;
+      choice.setAttribute('aria-pressed', String(profile.theme === value));
+      choice.addEventListener('click', () => chooseTheme(value));
+      choices.append(choice);
+    }
+    group.append(element('span', '', 'Theme'), choices);
+    box.append(group);
+    return box;
+  };
+
+  // What HomePort says about the person: kept for the next page, and the bar redrawn when it changed.
+  const learn = data => {
+    const signedIn = data.signedIn === true;
+    const next = {
+      theme: themes.includes(data.theme) ? data.theme : 'system',
+      avatar: signedIn ? safeUrl(data.avatar) : null,
+      admin: signedIn ? safeUrl(data.admin) : null,
+    };
+    const redraw = next.avatar !== profile.avatar || next.admin !== profile.admin;
+    Object.assign(profile, next);
+    remember();
+    applyTheme();
+    if (redraw) {
+      render(true);
+    }
   };
 
   const showLoading = () => {
@@ -365,6 +616,9 @@
       image.addEventListener('error', letters, { once: true });
       image.src = source;
       box.append(image);
+    } else if (typeof app.glyph === 'string' && app.glyph) {
+      // An icon-font icon, drawn from its outline: the app's page has none of HomePort's fonts.
+      box.append(svg('svg', { class: 'glyph', viewBox: '0 0 48 48', 'aria-hidden': 'true', focusable: 'false' }, [svg('path', { d: app.glyph })]));
     } else {
       letters();
     }
@@ -461,7 +715,7 @@
       box.append(icon(paths.search), field);
       parts.push(box);
     }
-    parts.push(body);
+    parts.push(body, footer());
     panel.replaceChildren(...parts);
   };
 
@@ -475,13 +729,14 @@
     (target || panel.querySelector('a, button') || panel).focus();
   };
 
+  // On each page (for the theme, the picture and the settings link) and again when the launcher opens after a while.
   const load = retrying => {
-    if (loading) {
-      return;
-    }
-    if (!answer || retrying) {
+    if (isOpen() && (!answer || retrying)) {
       showLoading();
       panel.focus();
+    }
+    if (loading) {
+      return;
     }
     loading = true;
     fetch(config.apps, { credentials: 'include', cache: 'no-store', mode: 'cors', redirect: 'error' })
@@ -498,6 +753,7 @@
         const hadAnswer = Boolean(answer);
         answer = data;
         fetchedAt = Date.now();
+        learn(data);
         // A refresh of a list already shown waits for the next opening, so the tiles never jump under the pointer.
         if (isOpen() && !hadAnswer) {
           showApps(data);
@@ -625,16 +881,12 @@
       bar.append(launcherButton);
     }
     const name = element('span', 'app', config.name || config.app || '');
-    const account = element('a', 'account');
-    account.href = safeUrl(config.account) || config.portal;
-    account.append(icon(paths.account));
-    label(account, 'Your HomePort account');
     const shrink = button('shrink', paths.shrink, 'Make the HomePort bar smaller');
     shrink.addEventListener('click', () => {
       toggleState('mini');
       render(true);
     });
-    bar.append(homeLink('brand', true), name, element('span', 'spacer'), account, shrink);
+    bar.append(...[homeLink('brand', true), name, element('span', 'spacer'), settingsLink('settings'), accountLink('account'), shrink].filter(Boolean));
     if (launcherOn) {
       bar.append(panel);
     }
@@ -693,6 +945,7 @@
   }
   const container = element('div', 'root');
   root.append(container);
+  applyTheme();
 
   const place = asTop => {
     const style = host.style;
@@ -722,7 +975,7 @@
     const asTop = topStyle && !state.mini;
     place(asTop);
     container.replaceChildren(asTop ? buildTop() : buildPill());
-    setPushed(asTop && config.pushDown === true);
+    setRoom(asTop && config.pushDown === true);
     if (active) {
       const again = container.querySelector(`.${active.split(' ')[0]}`) || container.querySelector('button, a');
       again?.focus();
@@ -765,24 +1018,20 @@
   // Under <html>, not <body>: single-page apps replace their body, which would take the bar with it.
   html.append(host);
 
-  // Put it back if the page removes it (or its push-down margin), but give up on a page that keeps doing so rather than
-  // fight it.
+  // Put it back if the page removes it, but give up on a page that keeps doing so rather than fight it.
   let reattached = 0;
   const observer = new MutationObserver(() => {
-    const lostMargin = pushed.on && html.style.getPropertyValue('margin-top') !== `${barHeight}px`;
-    if (host.isConnected && !lostMargin) {
+    if (host.isConnected) {
       return;
     }
     if (++reattached > maxReattach) {
       observer.disconnect();
       return;
     }
-    if (!host.isConnected) {
-      html.append(host);
-    }
-    if (lostMargin) {
-      applyPush();
-    }
+    html.append(host);
   });
-  observer.observe(html, { childList: true, attributes: true, attributeFilter: ['style'] });
+  observer.observe(html, { childList: true });
+  if (launcherOn) {
+    load(false);
+  }
 })(__HOMEPORT_BAR_CONFIG__);

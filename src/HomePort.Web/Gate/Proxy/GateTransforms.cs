@@ -47,7 +47,7 @@ internal sealed partial class GateTransforms : ITransformProvider
 
         context.AddRequestTransform(TransformRequestAsync);
         context.AddResponseTransform(TransformResponseAsync);
-        // Experimental HomePort bar; last, because it may write the body (and with it the headers).
+        // The HomePort bar; last, because it may write the body (and with it the headers).
         context.AddRequestTransform(BarInjection.TransformRequestAsync);
         context.AddResponseTransform(BarInjection.TransformResponseAsync);
     }

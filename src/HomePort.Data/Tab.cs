@@ -60,7 +60,7 @@ public sealed class Tab
     public TabType Type { get; set; } = TabType.Iframe;
 
     /// <summary>
-    /// Experimental, only for <see cref="TabType.NewWindow"/>: open the app in the portal's own window instead of a new
+    /// Only for <see cref="TabType.NewWindow"/>: open the app in the portal's own window instead of a new
     /// one (the gate can add the HomePort bar to it). Organizr-compatible routes keep reporting type 2.
     /// </summary>
     public bool SameWindow { get; set; }

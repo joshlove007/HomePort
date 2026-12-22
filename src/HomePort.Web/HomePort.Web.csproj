@@ -39,9 +39,10 @@
   <ItemGroup>
     <!-- Icon-font name lists (Icons/IconFonts.cs) and the notices that ship with the bundled fonts. -->
     <EmbeddedResource Include="Icons\Fonts\*.txt" LogicalName="IconFonts.%(Filename).txt" />
+    <EmbeddedResource Include="Icons\Fonts\glyphs\*.txt.gz" LogicalName="IconGlyphs.%(Filename)%(Extension)" />
     <!-- dashboard-icons logo names the admin icon picker searches (Icons/DashboardIcons.cs). -->
     <EmbeddedResource Include="Icons\DashboardIcons\dashboard-icons.txt" LogicalName="DashboardIcons.txt" />
-    <!-- The experimental HomePort bar the gate serves on opted-in hosts (Gate/Proxy/BarScript.cs). -->
+    <!-- The HomePort bar the gate serves on opted-in hosts (Gate/Proxy/BarScript.cs). -->
     <EmbeddedResource Include="Gate\Proxy\bar.js" LogicalName="GateBar.js" />
     <!-- The service worker /sw.js serves, and the one that removes it when the installable app is off (Pwa/PwaEndpoints.cs). -->
     <EmbeddedResource Include="Pwa\service-worker.js" LogicalName="PwaWorker.js" />

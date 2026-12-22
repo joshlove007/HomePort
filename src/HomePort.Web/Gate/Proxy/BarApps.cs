@@ -1,8 +1,10 @@
 using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Components.Layout;
 using HomePort.Web.Components.Portal;
 using HomePort.Web.Hosting;
+using HomePort.Web.Icons;
 using HomePort.Web.Tabs;
 using Microsoft.Net.Http.Headers;
 
@@ -19,23 +21,92 @@ namespace HomePort.Web.Gate.Proxy;
 /// filled in (<c>{username}</c>, <c>{email}</c>, the raw <c>{komga}</c> cookie...). A tab is either its address as
 /// stored, without variables, or a link to HomePort's <c>/tab/&lt;name&gt;</c>, which fills them in on HomePort's side
 /// when it's opened. So the answer holds no ids, tokens, session, user name or email, and nothing a tab URL variable
-/// would put there. Read-only.
+/// would put there. Read-only, apart from <c>POST /api/bar/theme</c>, the bar's light/dark choice, which sets HomePort's
+/// own theme cookie so the portal and every app's bar share it.
 /// </summary>
 internal static class BarApps
 {
     public const string Path = "/api/bar/apps";
 
-    public static void MapBarAppsEndpoint(this IEndpointRouteBuilder app) => app.MapGet(Path, ServeAsync);
+    public const string ThemePath = "/api/bar/theme";
+
+    public static void MapBarAppsEndpoint(this IEndpointRouteBuilder app)
+    {
+        app.MapGet(Path, ServeAsync);
+        app.MapPost(ThemePath, SetTheme);
+    }
 
     private static async Task ServeAsync(HttpContext http, GateConfig gate, HomePortOptions options)
+    {
+        var response = http.Response;
+        if (Authorize(http, gate, options) is not { } app)
+        {
+            return;
+        }
+
+        var caller = CurrentUser.From(http);
+        if (!caller.IsSignedIn)
+        {
+            await response.WriteAsJsonAsync(new SignedOut(false, SignInLinks.SignInUrl(http, app.Address), HeaderTheme.From(http)), http.RequestAborted);
+            return;
+        }
+
+        var portal = SignInLinks.PortalBase(http);
+        var menu = await PortalMenu.GetAsync(http);
+        await response.WriteAsJsonAsync(new SignedIn(true, portal + "/", portal + "/account", Groups(menu, portal, app.IsCurrent))
+        {
+            Theme = HeaderTheme.From(http),
+            Avatar = menu.Avatar is { } avatar && Uri.TryCreate(new Uri(portal + "/"), avatar, out var image) &&
+                     image.Scheme is "http" or "https" ? image.AbsoluteUri : null,
+            Admin = menu.Caller.Meets(GroupLevels.CoAdmin) ? portal + "/admin" : null,
+        }, http.RequestAborted);
+    }
+
+    /// <summary>
+    /// <c>POST ?host=|?path=&amp;theme=light|dark|system</c>: the bar's theme choice becomes HomePort's own
+    /// (<see cref="HeaderTheme.Cookie"/>, as js/header.js writes it), for HomePort's pages and every app's bar. Only from a
+    /// gated app's page with the bar on, like the list; nothing else changes.
+    /// </summary>
+    private static IResult SetTheme(HttpContext http, GateConfig gate, HomePortOptions options, string? theme)
+    {
+        if (Authorize(http, gate, options) is null)
+        {
+            return Results.Empty;
+        }
+
+        if (theme is not (HeaderTheme.Light or HeaderTheme.Dark or HeaderTheme.System))
+        {
+            return Results.BadRequest();
+        }
+
+        var cookie = new CookieOptions { Path = "/", SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Lax, Secure = http.Request.IsHttps, HttpOnly = false };
+        if (theme == HeaderTheme.System)
+        {
+            http.Response.Cookies.Delete(HeaderTheme.Cookie, cookie);
+        }
+        else
+        {
+            cookie.MaxAge = TimeSpan.FromDays(365);
+            http.Response.Cookies.Append(HeaderTheme.Cookie, theme, cookie);
+        }
+
+        return Results.NoContent();
+    }
+
+    /// <summary>The gated app asking, by its <c>?host=</c> or <c>?path=</c>, with the response's CORS headers set.</summary>
+    private sealed record Asker(string Address, Func<Uri, bool> IsCurrent);
+
+    /// <summary>
+    /// Which app is asking: a CORS request whose <c>Origin</c> is exactly a gated app with the bar on, naming that app's
+    /// host, or for a path-mode app a same-origin request. Anything else gets a 403 without CORS headers (null).
+    /// </summary>
+    private static Asker? Authorize(HttpContext http, GateConfig gate, HomePortOptions options)
     {
         var response = http.Response;
         response.Headers.CacheControl = "no-store";
         response.Headers.Vary = HeaderNames.Origin;
         var portal = SignInLinks.PortalBase(http);
         var origin = http.Request.Headers.Origin.ToString();
-        string appAddress;
-        Func<Uri, bool> isCurrent;
         if (http.Request.Query.ContainsKey("path"))
         {
             // Path mode: the app shares HomePort's origin, so only a same-origin request may ask (no CORS).
@@ -44,36 +115,23 @@ internal static class BarApps
                 gate.Routes.FirstOrDefault(route => route.InjectBar && string.Equals(route.PathPrefix, path, StringComparison.OrdinalIgnoreCase)) is not { } pathRoute)
             {
                 response.StatusCode = StatusCodes.Status403Forbidden;
-                return;
+                return null;
             }
 
-            appAddress = portal + pathRoute.PathPrefix + "/";
-            isCurrent = url => url.AbsoluteUri.StartsWith(appAddress, StringComparison.OrdinalIgnoreCase);
+            var appAddress = portal + pathRoute.PathPrefix + "/";
+            return new Asker(appAddress, url => url.AbsoluteUri.StartsWith(appAddress, StringComparison.OrdinalIgnoreCase));
         }
-        else
+
+        var host = GateSettings.NormalizeHostName(http.Request.Query["host"].ToString());
+        if (AllowedOrigin(origin, gate, options.PublicUrl) is not { } allowed || allowed.Host != host)
         {
-            var host = GateSettings.NormalizeHostName(http.Request.Query["host"].ToString());
-            if (AllowedOrigin(origin, gate, options.PublicUrl) is not { } allowed || allowed.Host != host)
-            {
-                response.StatusCode = StatusCodes.Status403Forbidden;
-                return;
-            }
-
-            response.Headers.AccessControlAllowOrigin = origin;
-            response.Headers.AccessControlAllowCredentials = "true";
-            appAddress = origin + "/";
-            isCurrent = url => GateSettings.NormalizeHostName(url.IdnHost) == host;
+            response.StatusCode = StatusCodes.Status403Forbidden;
+            return null;
         }
 
-        var caller = CurrentUser.From(http);
-        if (!caller.IsSignedIn)
-        {
-            await response.WriteAsJsonAsync(new SignedOut(false, SignInLinks.SignInUrl(http, appAddress)), http.RequestAborted);
-            return;
-        }
-
-        var menu = await PortalMenu.GetAsync(http);
-        await response.WriteAsJsonAsync(new SignedIn(true, portal + "/", portal + "/account", Groups(menu, portal, isCurrent)), http.RequestAborted);
+        response.Headers.AccessControlAllowOrigin = origin;
+        response.Headers.AccessControlAllowCredentials = "true";
+        return new Asker(origin + "/", url => GateSettings.NormalizeHostName(url.IdnHost) == host);
     }
 
     /// <summary>
@@ -124,7 +182,8 @@ internal static class BarApps
         };
         var opens = tab.Kind != TabKind.NewWindow ? "portal" : tab.SameWindow ? "this-window" : "new-window";
         var current = stored is not null && isCurrent(new Uri(stored));
-        return new BarApp(tab.Name, IconUrl(tab.Icon, portal), IconText(tab), url, opens, current);
+        var glyph = tab.Icon.Glyph is { } font ? IconGlyphPaths.For(font) : null;
+        return new BarApp(tab.Name, IconUrl(tab.Icon, portal), IconText(tab), url, opens, current) { Glyph = glyph };
     }
 
     /// <summary>
@@ -147,19 +206,34 @@ internal static class BarApps
             ? absolute.AbsoluteUri
             : null;
 
-    // Icon fonts aren't loaded on the app's page, so a glyph shows as the name's first letter.
+    // Icon fonts aren't loaded on the app's page: a glyph comes as its outline (Glyph), or the name's first letter.
     private static string IconText(MenuTab tab) =>
         tab.Icon.Text is { Length: > 0 } text ? text : tab.Name.Trim() is { Length: > 0 } name ? name[..1].ToUpperInvariant() : "?";
 
     internal sealed record SignedOut(
         [property: JsonPropertyName("signedIn")] bool IsSignedIn,
-        [property: JsonPropertyName("signInUrl")] string SignInUrl);
+        [property: JsonPropertyName("signInUrl")] string SignInUrl,
+        [property: JsonPropertyName("theme")] string Theme);
 
+    /// <summary>
+    /// The launcher's answer for someone signed in. <see cref="Theme"/> is HomePort's light/dark choice; <see cref="Avatar"/>
+    /// their profile picture's address; <see cref="Admin"/> the settings page, for Co-Admins and Admins only.
+    /// </summary>
     internal sealed record SignedIn(
         [property: JsonPropertyName("signedIn")] bool IsSignedIn,
         [property: JsonPropertyName("portal")] string Portal,
         [property: JsonPropertyName("account")] string Account,
-        [property: JsonPropertyName("groups")] List<BarGroup> Groups);
+        [property: JsonPropertyName("groups")] List<BarGroup> Groups)
+    {
+        [JsonPropertyName("theme")]
+        public string Theme { get; init; } = HeaderTheme.System;
+
+        [JsonPropertyName("avatar")]
+        public string? Avatar { get; init; }
+
+        [JsonPropertyName("admin")]
+        public string? Admin { get; init; }
+    }
 
     internal sealed record BarGroup(
         [property: JsonPropertyName("heading")] string? Heading,
@@ -172,5 +246,10 @@ internal static class BarApps
         [property: JsonPropertyName("text")] string Text,
         [property: JsonPropertyName("url")] string Url,
         [property: JsonPropertyName("opens")] string Opens,
-        [property: JsonPropertyName("current")] bool Current);
+        [property: JsonPropertyName("current")] bool Current)
+    {
+        /// <summary>A font icon's outline (SVG path data in <see cref="IconGlyphPaths.ViewBox"/>), drawn by the bar itself.</summary>
+        [JsonPropertyName("glyph")]
+        public string? Glyph { get; init; }
+    }
 }

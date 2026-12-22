@@ -8,7 +8,7 @@ using Yarp.ReverseProxy.Transforms;
 namespace HomePort.Web.Gate.Proxy;
 
 /// <summary>
-/// Experimental HomePort bar (docs/gate.md): for apps with <see cref="GateRoute.InjectBar"/> on, appends
+/// The HomePort bar (docs/gate.md): for apps with <see cref="GateRoute.InjectBar"/> on, appends
 /// a script tag for <c>/.homeport/bar.js</c> (absolute, on the page's origin) to pages opened top-level. Only a <c>GET</c> with
 /// <c>Sec-Fetch-Dest: document</c> and no <c>Range</c> is a candidate; the backend is asked for an uncompressed answer,
 /// and only a <c>200 text/html</c> that isn't a download is changed: decoded if the backend compressed it anyway,
