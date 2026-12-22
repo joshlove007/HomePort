@@ -12,7 +12,10 @@ using Microsoft.EntityFrameworkCore;
 namespace HomePort.Web.Homepage.Widgets.Plex;
 
 /// <summary>What the Plex settings page submits: the settings, and the two secrets as typed (<c>***Secure***</c> = unchanged).</summary>
-internal sealed record PlexForm(PlexSettings Settings, string? Token, string? MachineId);
+internal sealed record PlexForm(PlexSettings Settings, string? Token, string? MachineId, PlexSearch? Search = null);
+
+/// <summary>The card's search box: on or off, and the highest group id that gets it.</summary>
+internal sealed record PlexSearch(bool On, int GroupId);
 
 /// <summary>What a connection test found.</summary>
 internal sealed record PlexTestResult(string? MachineId, IReadOnlyList<PlexLibrarySection> Sections);
@@ -71,6 +74,11 @@ internal static partial class PlexAdmin
                 {
                     changed.Add("machineId");
                     await secrets.ApplyAsync(PlexSettings.MachineIdSecret, machineId, cancellationToken);
+                }
+
+                if (form.Search is { } search && await SaveSearchAsync(db, store, search, cancellationToken))
+                {
+                    changed.Add("search");
                 }
             }
 
@@ -225,12 +233,40 @@ internal static partial class PlexAdmin
             return AdminError.Invalid("cacheImageSize");
         }
 
-        int[] groups = [settings.StreamsGroupId, settings.RecentGroupId, settings.PlaylistGroupId, settings.ShowStreamNamesGroupId, settings.ShowStreamNamesWithoutIpGroupId];
+        int[] groups = [settings.StreamsGroupId, settings.RecentGroupId, settings.PlaylistGroupId, settings.ShowStreamNamesGroupId, settings.ShowStreamNamesWithoutIpGroupId,
+            form.Search?.GroupId ?? GroupLevels.AnySignedIn];
         var known = await db.Groups.AsNoTracking().Select(group => group.Id).ToListAsync(cancellationToken);
         return groups.All(id => id == GroupLevels.AnySignedIn || known.Contains(id)) ? null : AdminError.Invalid("Group");
     }
 
     private static bool IsRefresh(int ms) => ms == 0 || ms is >= HomepageCards.MinRefreshMs and <= MaxRefreshMs;
+
+    /// <summary>
+    /// The card's search box, kept where the search route and <c>/api/v2/launch</c> read it: Organizr's media search
+    /// keys (<c>mediaSearch</c>, <c>mediaSearchAuth</c>) in the settings HomePort keeps as imported. Switching it on
+    /// also names Plex as the search server when none is set. True when something changed.
+    /// </summary>
+    private static async Task<bool> SaveSearchAsync(HomePortDb db, SettingsStore store, PlexSearch search, CancellationToken cancellationToken)
+    {
+        var (on, level) = await PlexEndpoints.ReadMediaSearchAsync(db, cancellationToken);
+        if (on == search.On && (!search.On || level == search.GroupId))
+        {
+            return false;
+        }
+
+        var bag = await store.GetAsync<Dictionary<string, JsonNode?>>(HomePort.Import.SettingsMap.UnmappedSection, cancellationToken);
+        bag[PlexEndpoints.MediaSearchKey] = search.On;
+        bag[PlexEndpoints.MediaSearchAuthKey] = search.GroupId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (search.On && string.IsNullOrWhiteSpace(bag.GetValueOrDefault(MediaSearchTypeKey)?.ToString()))
+        {
+            bag[MediaSearchTypeKey] = "plex";
+        }
+
+        await store.SaveAsync(HomePort.Import.SettingsMap.UnmappedSection, bag, cancellationToken);
+        return true;
+    }
+
+    private const string MediaSearchTypeKey = "mediaSearchType";
 
     /// <summary>The stored settings with what the caller may change taken from the form.</summary>
     private static PlexSettings Merge(PlexSettings stored, PlexSettings form, bool isAdmin)
