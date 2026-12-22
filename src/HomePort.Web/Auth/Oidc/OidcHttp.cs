@@ -138,19 +138,19 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
 
         RequireSecure(jwksUri, "jwks_uri");
         // One read at a time per key list, shared by everyone who needs it meanwhile and never cancelled by one of them
-        // giving up (HttpClient's timeout still bounds it).
+        // giving up (HttpClient's timeout still bounds it). Lazy, so the read only starts once the cache holds it.
         var reading = cache.GetOrCreate(("oidc-jwks-reading", jwksUri), entry =>
         {
             entry.AbsoluteExpirationRelativeToNow = Timeout + TimeSpan.FromSeconds(5);
-            return ReadKeysAsync(jwksUri, fresh);
+            Lazy<Task<IList<SecurityKey>>> lazy = null!;
+            lazy = new(() => ReadKeysAsync(jwksUri, fresh, lazy));
+            return lazy;
         })!;
-        return await reading.WaitAsync(cancellationToken);
+        return await reading.Value.WaitAsync(cancellationToken);
     }
 
-    private async Task<IList<SecurityKey>> ReadKeysAsync(string jwksUri, bool fresh)
+    private async Task<IList<SecurityKey>> ReadKeysAsync(string jwksUri, bool fresh, Lazy<Task<IList<SecurityKey>>> self)
     {
-        // Never finishes before GetOrCreate has stored it, so the Remove below always finds it.
-        await Task.Yield();
         try
         {
             var keys = await FetchAsync(
@@ -165,7 +165,11 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
         }
         finally
         {
-            cache.Remove(("oidc-jwks-reading", jwksUri));
+            // Only this read's entry: two callers that both missed the cache each store and run their own.
+            if (cache.TryGetValue(("oidc-jwks-reading", jwksUri), out Lazy<Task<IList<SecurityKey>>>? current) && ReferenceEquals(current, self))
+            {
+                cache.Remove(("oidc-jwks-reading", jwksUri));
+            }
         }
     }
 
