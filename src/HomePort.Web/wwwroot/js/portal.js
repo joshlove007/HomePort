@@ -374,8 +374,11 @@
     })
       .then(response => (response.ok ? response.json() : null))
       .then(body => {
-        if (body?.verdict === 'allowed' && pane.dataset.state === 'failed' && pane.dataset.reason === 'blocked') {
-          delete pane.dataset.frameHint;
+        if (body?.verdict !== 'allowed') {
+          return;
+        }
+        delete pane.dataset.frameHint;
+        if (pane.dataset.state === 'failed' && pane.dataset.reason === 'blocked') {
           navigate(pane, false);
         }
       })
@@ -418,7 +421,9 @@
       pane.dataset.state = 'loaded';
       return;
     }
-    // The first load of another site's page: it stays covered while the server is asked, but not for long.
+    // The first load of another site's page: it stays covered while the server is asked, but not for long. After a
+    // timeout, a page the server hasn't called up gets the "Not loading?" bar, since it may be the browser's error page.
+    const doubtful = state => state === 'unknown' || (navigation?.timedOut && state !== 'up');
     const stillAsking = () => navigations.get(pane) === navigation && pane.dataset.state !== 'failed';
     watches.set(pane, [
       setTimeout(() => {
@@ -434,6 +439,8 @@
         }
         if (coverLocal(pane, frame)) {
           fail(pane, 'local');
+        } else if (doubtful(null)) {
+          showUnknown(pane, frame);
         } else {
           pane.dataset.state = 'loaded';
         }
@@ -447,9 +454,10 @@
         fail(pane, 'down');
       } else {
         stopWatch(pane);
-        if (state === 'unknown') {
+        if (doubtful(state)) {
           showUnknown(pane, frame);
         } else {
+          clearHint(pane);
           pane.dataset.state = 'loaded';
         }
       }
