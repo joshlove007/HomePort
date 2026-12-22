@@ -83,7 +83,7 @@ that can be `http://homeport:8080`; anywhere else it must be HTTPS ([section 10]
 
 ### 2.2 Attributes
 
-Every attribute is required except `subject` and `delivered`. They may come in any order, and JSON whitespace between tokens is
+Every attribute is required except `subject`, `delivered` and `critical`. They may come in any order, and JSON whitespace between tokens is
 allowed: the signature covers the bytes as sent, so the layout doesn't matter.
 
 | Attribute | Exact form |
@@ -98,6 +98,7 @@ allowed: the signature covers the bytes as sent, so the layout doesn't matter.
 | `severity` | `"info"`, `"warning"` or `"alert"`: the source's suggestion. [Section 9](#9-what-homeport-shows-and-does) says what HomePort does with each. |
 | `data` | A JSON object, as [2.4](#24-strict-parsing) and the type allow |
 | `delivered` | Optional, from any sender kind: a top-level CloudEvents extension attribute named `delivered` (lowercase), whose only allowed value is `"source"`. It says the source has already notified its own people about this event itself ([Who delivers an app's alerts](#who-delivers-an-apps-alerts)). Any other value is `invalid-envelope`. It's part of the body, so the signature covers it. |
+| `critical` | Optional, from any sender kind: a top-level CloudEvents extension attribute named `critical` (lowercase), whose only allowed values are `"integration"` (exception A, the trust of the integration) and `"tier0"` (exception B, tier-0 changes). A sender must set it on its A/B exceptions and only on those ([Who delivers an app's alerts](#who-delivers-an-apps-alerts)). An event with `critical` always has `"severity": "alert"`. Any other value, or `critical` with another severity, is `invalid-envelope`. It's part of the body, so the signature covers it. |
 
 **`type`** is `io.`, then three words and a version, separated by dots:
 
@@ -163,8 +164,10 @@ HomePort parses the bytes whose signature it verified, never another copy. It re
   number sends it as a string;
 - a string holds a lone surrogate, written directly or through `\u` escapes;
 - `data` nests more than 8 levels deep (`data` itself is level 1, and each object or array inside it adds a level);
+- `critical` is present and `severity` isn't `"alert"` (for any type, known or not);
 - the type is one HomePort knows, and `data` isn't exactly the members that type lists, each in its exact form, or the
-  event's `severity` or `subject` isn't what the type allows, or a rule the type states across its members fails.
+  event's `severity`, `subject` or `critical` (present with the type's value, or absent) isn't what the type allows,
+  or a rule the type states across its members fails.
 
 "Exact form" here means syntax only: the forms in the tables of this page and of each type. Rules that compare a value
 with HomePort's state (the registration's source, the current key, the generation) are steps of their own in the
@@ -173,8 +176,8 @@ check tables, with their own answers.
 **Known and unknown types.** HomePort knows the shared types of [section 8](#8-shared-event-types) and every sender
 type it has implemented from that sender's catalogue. A type it doesn't know (a new type, or a newer version of a
 known one, such as a `v2` when HomePort knows `v1`) skips only the per-type `data` check of the last bullet. Every
-other rule above still applies to it: the envelope, plain unescaped and unrepeated member names, integers only, no
-`null`, and at most 8 levels. It's stored and shown generically ([section 9](#9-what-homeport-shows-and-does)), so a
+other rule above still applies to it: the envelope (including `critical` only on an alert), plain unescaped and
+unrepeated member names, integers only, no `null`, and at most 8 levels. It's stored and shown generically ([section 9](#9-what-homeport-shows-and-does)), so a
 sender may start sending a new type before HomePort knows it, and nothing is lost.
 
 A sender must only send bodies that pass. HomePort keeps its own small parser held to the test vectors; it doesn't
@@ -537,7 +540,14 @@ pairing again.
 
 The sender keeps its queue, asks the Admin to pair again, and keeps the earlier registration's keys until the new one
 is approved, so a forged `revoked` costs nothing. After the new approval it re-signs the queued events with the new
-key. A sender's own "Disconnect" deletes its keys, its token and its queue.
+key.
+
+A sender's own "Disconnect" deletes its keys, its token and its queue, but first it releases any held A/B events
+without `delivered`, queues its own exception A event for the disconnect, and sends every queued `critical` event,
+deleting only once HomePort has accepted or refused each of them for good. If HomePort doesn't take them within about
+a minute (no answer, or a pause), the sender tells its admin that these critical events would never reach HomePort and
+disconnects only after the admin confirms. This is the one way a sender gives up a `critical` event other than a
+refusal for good.
 
 ## 7. Delivery
 
@@ -577,6 +587,12 @@ Each sender's doc gives its own queue size, admission rule and age limit. Every 
 - age entries out by when they were queued locally, never by the event's `time` (more than 7 days is pointless,
   [7.4](#74-time-ahead-and-clock-limits));
 - send one event request at a time, with the backoff of [section 4](#4-answers-and-what-a-sender-does);
+- never drop, evict or age out an event that carries or will carry `critical` (except on a confirmed Disconnect,
+  [6.3](#63-revocation-and-ending)): admit it even when the queue is full, evicting an
+  ordinary entry if it must, and keep it until HomePort accepts it or refuses it for good (one stamped behind becomes
+  `too-old` within 7 days; one stamped ahead waits until HomePort's clock reaches it);
+- send queued `critical` events, once released ([Who delivers an app's alerts](#who-delivers-an-apps-alerts)), before
+  any ordinary ones;
 - count every event it gives up on as a loss ([7.5](#75-losses)).
 
 Delivery is **at least once, for the events a sender keeps**, with no ordering: HomePort sorts by `time`.
@@ -597,7 +613,8 @@ A queued event keeps the `time` it was signed with: fixing the sender's clock do
 delivery.
 
 - An event stamped ahead (the sender's clock was fast) gets `time-ahead` until HomePort's clock reaches its `time`
-  minus 5 minutes, and ages out of the queue if that's further away than the sender's age limit.
+  minus 5 minutes. An ordinary one ages out of the queue if that's further away than the sender's age limit; a
+  `critical` one stays set aside until HomePort accepts it or refuses it for good (7.3).
 - An event stamped more than 7 days behind (the clock was slow), or one that waits until it falls out of the window,
   gets `too-old` and is dropped as a loss.
 - A fixed clock lets new events through at once.
@@ -609,7 +626,9 @@ as `too-old`.
 ### 7.5 Losses
 
 A **loss** is an event the sender made that HomePort will never accept: dropped when the queue was full, evicted,
-aged out, or refused for good (`invalid-envelope`, `too-old`, `413`). Heartbeats are never losses.
+aged out, or refused for good (`invalid-envelope`, `too-old`, `413`). An event with `critical` can only be lost by
+being refused for good, or on a confirmed Disconnect ([6.3](#63-revocation-and-ending)), never by the queue filling,
+eviction or age (7.3). Heartbeats are never losses.
 
 - Every loss adds to durable counters per severity, kept outside the queue.
 - When the queue has room and no loss report is queued, the sender queues one `io.logbook.events.dropped.v1`
@@ -679,7 +698,7 @@ unknown types alike:
 
 | Severity | HomePort |
 | --- | --- |
-| `alert` | Stored in the Logbook and raised as a HomePort [security alert](development.md#security-alerts), sent wherever security alerts go (email, webhook, ntfy), unless the event carries `delivered` ([below](#who-delivers-an-apps-alerts)). Each sender kind has its own switch on *Admin > System > Security alerts*, named after the app: "Alerts from Rigging", "Alerts from SHIP", on by default. With the switch off, the event is still stored and marked as an alert, but no security alert is raised or sent. |
+| `alert` | Stored in the Logbook and raised as a HomePort [security alert](development.md#security-alerts), sent wherever security alerts go (email, webhook, ntfy), unless the event carries `delivered` ([below](#who-delivers-an-apps-alerts)). Each sender kind has its own switch on *Admin > System > Security alerts*, named after the app: "Alerts from Rigging", "Alerts from SHIP", on by default. With the switch off, the event is still stored and marked as an alert, but no security alert is raised or sent, except for `critical` events (below). Turning a kind's switch off is itself a security event in HomePort: it is audited and emailed to the Admins, and it never silences `critical` events. |
 | `warning` | Stored in the Logbook with a badge |
 | `info` | Stored in the Logbook |
 
@@ -689,8 +708,18 @@ next 60 minutes are only counted, and the next one sent after that says how many
 notifications an hour go out per source; past that, alerts still show in HomePort, and the next notification that
 goes out says how many weren't sent.
 
-These alerts go through HomePort's usual security alert delivery (its channels, bounded queue and retries) as ordinary
-alerts, not urgent ones. The throttle HomePort applies to its own alerts (per event and account or address) doesn't
+**Critical events.** An event with `critical` and without `delivered` is always sent, through every security alert
+channel, email included. It ignores the kind's alerts switch, the deduplication per `(source, type, subject)` and the
+ordinary limit of 10 an hour, and isn't counted towards them. It has its own, higher cap instead: 30 an hour per
+source. Above that, HomePort sends one summary an hour per source, through every security alert channel, with the
+count of critical events it didn't send. So a compromised sender can't send critical notifications without limit, but it can't hide a critical event behind
+ordinary ones either. An event with `critical` and `"delivered": "source"` is recorded and shown, marked "Also
+delivered by <app>", and not sent.
+
+These alerts go through HomePort's usual security alert delivery (its channels, bounded queue and retries): ordinary
+alerts as ordinary ones, and `critical` events as urgent ones. A `critical` event within its cap is never counted
+into that queue's "held back" summary: when the queue has no room, it waits for room and is then sent as an alert of
+its own. The throttle HomePort applies to its own alerts (per event and account or address) doesn't
 apply to them: the deduplication and limit above take its place. How intake hands them to that delivery is HomePort's
 own business.
 
@@ -714,6 +743,7 @@ its schema is refused with `invalid-envelope`.
 | Events (not heartbeats) | 60 a minute and 600 an hour | `429 rate-limited` |
 | Heartbeats | 2 a minute | `429 rate-limited` |
 | Alert notifications | 10 an hour | not sent; counted in the next one |
+| Critical alert notifications (`critical`, without `delivered`) | 30 an hour | not sent; one summary an hour, through every channel, with the count |
 | Acceptance records (not heartbeats) | 100,000 | `503 store-full` |
 
 Each rate limit is a token bucket that starts full: the per-token bucket holds 300 and refills 5 a second; events take
@@ -739,11 +769,13 @@ This is the OwnWaters rule for every sender:
    Logbook without it, and HomePort notifies as usual.
 3. **Two exceptions, always delivered by the app as well.** The app delivers these itself, at once, through whatever
    channels it has, and also sends them to the Logbook, because they are exactly the changes that could cut HomePort
-   out. They are always sent with `"severity": "alert"` (each sender's doc gives its A/B types that severity). The app
+   out. They are always sent with `"severity": "alert"` and with `critical` set to `"integration"` (A) or `"tier0"`
+   (B); each sender's doc gives its A/B types that severity and value, and no other event carries `critical`. The app
    marks them `"delivered": "source"` **only** when its own delivery counts (below) and has succeeded. A sender whose
    only channel is an in-app banner, or whose own delivery failed or hasn't finished in time, sends them **without**
-   `delivered`, so HomePort notifies as it does any alert (subject to the kind's switch, and the deduplication and
-   hourly limit of section 9). The lists are the minimum every sender covers; each sender's own doc may add to them:
+   `delivered`, so HomePort sends them as critical events (section 9): always, whatever the kind's switch, the
+   deduplication or the ordinary hourly limit. The lists are the minimum every sender covers; each sender's own doc
+   may add to them:
    - **A. The integration's own trust:** Dock pairing changes, Logbook source pairing or key rotation changes, framing
      or embedding changes, and changes to HomePort's own sign-in client at the app.
    - **B. Tier-0 changes:** protected groups, the app's own admin group, and break-glass or local admin use.
@@ -752,10 +784,13 @@ This is the OwnWaters rule for every sender:
    with `"delivered": "source"`, and HomePort records it without emailing again; a sender that only showed a banner
    sends it without `delivered`, and HomePort emails it.
 
-   **Timing.** An A/B event is written to the queue as usual (in the same transaction as the change), but held back
-   until the app's own delivery has resolved, for at most about 1 minute. Only then does the app fix its body, with
-   `delivered` if that delivery succeeded and counts, or without it otherwise, sign it and start sending it. Since the
-   body hasn't been sent before, this isn't a change to a queued body in the sense of 7.3.
+   **Timing.** An A/B event is written to the queue in the same transaction as the change, and admitted and kept as a
+   `critical` event under 7.3 from that moment, even when the queue is full. It is held back
+   until the app's own delivery has resolved, for at most about 1 minute; the rest of the queue keeps flowing
+   meanwhile. Only then does the app fix its body, with `delivered` if that delivery succeeded and counts, or without
+   it otherwise, sign it and start sending it. If the app restarts before its own delivery has resolved, it sends the
+   event without `delivered`, so HomePort emails it: a second email is better than none. Since the body hasn't been
+   sent before, this isn't a change to a queued body in the sense of 7.3.
 
 **The `delivered` attribute.** `"delivered": "source"` says the source has already notified its own people about this
 event: one of the exceptions, or a fallback event that reaches the Logbook late. A sender sets it only when it really
@@ -765,8 +800,8 @@ HomePort:
 
 - stores and shows it as usual, in the Logbook and, for an alert, among its security alerts, marked "Also delivered by
   <app>" (the app name of the source's kind);
-- doesn't send it through its own email, webhook or ntfy, whatever its severity, and doesn't count it towards the
-  notification deduplication or limit.
+- doesn't send it through its own email, webhook or ntfy, whatever its severity and whether or not it is `critical`,
+  and doesn't count it towards the notification deduplication or limits.
 
 Events without `delivered` follow HomePort's normal severity routing above, email included.
 
@@ -791,6 +826,9 @@ each side; that is the accepted cost.
 - **The token alone, or the key alone**, gives no accepted event and no rotation: both are needed.
 - **`delivered`** lets a source stop HomePort's notifications for its own events. A compromised sender gains nothing
   by it that it couldn't get by not sending them at all, and the events still show in HomePort.
+- **`critical`** can't be buried: a sender's admin can't raise ordinary alerts until the limit or the deduplication
+  holds back the next email, or switch the kind's alerts off, and then make a tier-0 change quietly. A compromised
+  sender that marks everything `critical` gets at most 30 emails an hour, plus a summary, per source.
 - **Another source's credentials** can't speak for this source: keys are looked up through the token's registration,
   and the body's `source` must match it. **Another kind's token** can't speak for this kind: the kind comes from the
   token's owner, and both `source` and `type` are bound to it.
@@ -852,7 +890,7 @@ All binary values are standard base64 unless a member name says otherwise.
     {
       "name": "valid-unknown-type",
       "description": "An unknown type with a valid envelope is accepted and stored generically.",
-      "given": { "registrations": ["rigging-a"], "records": [], "heartbeatIds": [], "recordCap": null },
+      "given": { "registrations": ["rigging-a"], "records": [], "heartbeatIds": [], "recordCap": null, "alertsOff": [] },
       "requests": [
         {
           "received": "2026-12-22T14:30:10.000Z",
@@ -884,13 +922,14 @@ All binary values are standard base64 unless a member name says otherwise.
 ```
 
 - A case is a sequence of requests against the state in `given`: the registrations in place, `records` and
-  `heartbeatIds` (each `{ "source", "id", "time" }`) already accepted, and `recordCap`, a smaller cap for the test in
-  place of 100,000 (or `null`). Each request carries the HomePort clock to use (`received`) and whether HomePort
+  `heartbeatIds` (each `{ "source", "id", "time" }`) already accepted, `recordCap`, a smaller cap for the test in
+  place of 100,000 (or `null`), and `alertsOff`, the sender kinds whose alerts switch is off (`[]` when none). Each request carries the HomePort clock to use (`received`) and whether HomePort
   restarts just before it (`restartBefore`), and its `expect` gives the `status`, and either `code` (for problem
   answers) or `json` (for other answers). Where a body parses, `parsed` is the object
   HomePort must get; `known` says whether HomePort applies a type schema; `link` is the link HomePort builds, or
   `null`; `notified` is `true` only when HomePort sends a notification for this event: a newly accepted `alert`
-  without `delivered`, with its switch on, that the deduplication and hourly limit of section 9 don't hold back.
+  without `delivered` that either has `critical` and is within the critical cap, or has no `critical`, its switch on,
+  and isn't held back by the deduplication or the hourly limit of section 9.
 - `signedWith` names the key that made the signature, or is `null` when the header is made up. Registration, status
   and rotation requests use the same request shape with their own paths.
 - `parserCase` is `true` for an event request whose outcome a strict parser alone decides, given the kind of the
@@ -906,8 +945,9 @@ All binary values are standard base64 unless a member name says otherwise.
 
 - **Valid:** each shared type; an unknown type; an alert with `"delivered": "source"` (accepted, `notified` false) and
   the same without it (`notified` true); an A/B exception (a change to the app's own admin group, severity `alert`,
-  its switch on, nothing held back) sent with `"delivered": "source"`, as from a sender that emailed it (`notified`
-  false), and the same sent without it, as from a banner-only sender (`notified` true); the same `id` first without and then with `delivered` (the second is
+  `"critical": "tier0"`) sent with `"delivered": "source"`, as from a sender that emailed it (`notified` false), and
+  the same sent without it, as from a banner-only sender (`notified` true, also with the kind's switch off and after 10
+  ordinary alerts in the hour); `"critical": "integration"` on an alert; the same `id` first without and then with `delivered` (the second is
   `duplicate`, and the stored copy stays the first); a body with whitespace and members in another order; the most deeply
   nested `data` allowed (8 levels); `charset=utf-8` on the content type; a body of exactly 16,384 bytes; untrusted text
   at 128 code points and with non-ASCII letters, and a name at 64; event `time` at both edges of the window; a heartbeat
@@ -933,7 +973,9 @@ All binary values are standard base64 unless a member name says otherwise.
   unknown attribute; an extra and a missing `data` member of a known type; a `null`; `data` nested 9 levels; an
   uppercase `id`; a `time` with an offset, without milliseconds, and on February 30; integers written `1.0`, `1e2`,
   `-0`, `01` and `2147483648`; invalid UTF-8; a lone surrogate, written directly and as `\ud800`; a byte order mark; a
-  shared type with the wrong severity; `delivered` set to `"homeport"`, to `"Source"`, to `""` and to `true`.
+  shared type with the wrong severity; `delivered` set to `"homeport"`, to `"Source"`, to `""` and to `true`; `critical` set to `"tier-0"`, to `"Tier0"`, to
+  `""` and to `true`, and a valid `critical` on a `warning` and on an `info` of an unknown type (`400 invalid-envelope`); a known A/B type sent without
+  `critical`, and a known type that isn't A/B sent as an alert with `critical`.
 - **Request:** a body of 16,385 bytes (`413 request.too-large`, before any token check); another content type, another
   parameter, a trailing `;`, and a `Content-Encoding` (`415 request.media-type`); no token, and a refused token (`401`,
   any code); a token with another scope (`403 auth.scope`); a token over the per-token limit (`429`, before the scope
@@ -958,7 +1000,9 @@ This is contract 1.0. The tags (`logbook/event/v1`, `logbook/key-rotation/v1`, `
 `events-v1.json` carry the wire version, 1. Within 1.x, HomePort may add shared types, codes and limits. A sender
 treats a code it doesn't know as the table of [section 4](#4-answers-and-what-a-sender-does) says ("anything else",
 or by its status). A new attribute, or a change to signing or parsing, is a new wire version. An existing type
-version never gains a member: a new shape is a new `v<n>` ([2.2](#22-attributes)).
+version never gains a member: a new shape is a new `v<n>` ([2.2](#22-attributes)). A type's `severity`, `subject` and
+`critical` rules are part of its version too: changing any of them, including adding an existing type to a sender's
+A/B lists, means a new `v<n>`.
 
 ## 13. Open questions
 
@@ -1030,3 +1074,6 @@ binding, the dedupe key, unknown types, heartbeat ids, token expiry); this list 
     body.
 16. Events carry names and ids only, never secrets; HomePort hides text that looks like a credential rather than
     refusing the event ([2.5](#25-names-and-untrusted-text)).
+17. New optional attribute `critical` (`"integration"` or `"tier0"`), which senders must set on their A/B exceptions.
+    Without `delivered`, HomePort always sends those, past the alerts switch, the deduplication and the ordinary limit,
+    up to 30 an hour per source with an hourly summary beyond. Turning a kind's alerts switch off is a security event.
