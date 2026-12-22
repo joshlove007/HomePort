@@ -443,17 +443,16 @@
     // Pages sized to the window: <html> at 100% (Sonarr, qBittorrent) and shells at 100vh (Tailwind's h-screen). A shell
     // that's only at least the window high (min-height) keeps growing with its content: only its minimum changes.
     const fitHeight = (target, property) => {
-      if (ours(target, property)) {
-        return true;
-      }
       const value = getComputedStyle(target)[property === 'height' ? 'height' : 'minHeight'];
-      if (Math.abs(parseFloat(value) - windowHeight) < 1) {
+      if (!ours(target, property) && Math.abs(parseFloat(value) - windowHeight) < 1) {
         override(target, property, `calc(100vh - ${barHeight}px)`);
-        return true;
       }
-      return false;
     };
-    const fitShell = target => fitHeight(target, 'min-height') || fitHeight(target, 'height');
+    // The minimum first: a shell that's only at least the window high then no longer measures as the window's height.
+    const fitShell = target => {
+      fitHeight(target, 'min-height');
+      fitHeight(target, 'height');
+    };
     fitShell(html);
     const shells = [document.body, ...document.body.children].flatMap(child => [child, ...child.children]);
     for (const target of new Set(shells)) {
