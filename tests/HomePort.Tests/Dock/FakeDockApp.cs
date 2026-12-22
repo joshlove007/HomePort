@@ -60,6 +60,8 @@ public sealed class FakeDockApp : IAsyncDisposable
         _app.MapGet("/signin", (HttpContext http) => Page(http, "Sign in"));
         _app.MapGet("/", (HttpContext http) => RootRedirects > 0 ? Results.Redirect(RedirectTarget) : Page(http, "Home"));
         _app.MapGet("/hop/{n:int}", (int n) => Results.Redirect(n <= 1 ? "/" : $"/hop/{n - 1}"));
+        // Like SHIP's sign-in for a frame: a relative redirect, with no CSP of its own, to a page that has one.
+        _app.MapGet("/to-own-window", () => Results.Redirect("in-own-window?page=/signin"));
         _app.MapGet("/connect/dock", (HttpContext http) =>
         {
             http.Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'";

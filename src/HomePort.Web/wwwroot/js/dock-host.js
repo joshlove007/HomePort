@@ -29,9 +29,9 @@
   const encoder = new TextEncoder();
 
   // --- Values (§6, §9) -------------------------------------------------------------------------------------------
-  // Control characters, bidi overrides and isolates, and zero-width characters go; whitespace collapses. Null when
-  // nothing is left or it's longer than the limit (in characters, as [...text] counts them).
-  const REMOVED = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u200b-\u200f\ufeff]/g;
+  // Tab, LF and CR become a space; other control characters, bidi overrides and isolates, and zero-width characters go;
+  // whitespace collapses. Null when nothing is left or it's longer than the limit (in characters, as [...text] counts them).
+  const REMOVED = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u200b-\u200f\ufeff]/g;
   const cleanText = (value, limit) => {
     if (typeof value !== 'string') {
       return null;
