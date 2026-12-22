@@ -27,8 +27,9 @@ services:
     environment:
       HomePort__DataPath: /config
       HomePort__PublicUrl: https://homepage.example.com
-      # Empty means HomePort's cookies stay on its own host. If you set a parent domain (.example.com), the browser
-      # sends HomePort's session to SHIP's host too: see "Cookies on the parent domain" in the guide.
+      # Empty keeps all of HomePort's cookies on its own host. Its session cookie never leaves that host anyway; with a
+      # parent domain (.example.com) the browser also sends the Organizr-compatible and single sign-on cookies to
+      # SHIP's host: see "Cookies on the parent domain" in the guide.
       HomePort__CookieDomain: ""
       # A reverse proxy on the host reaches the container from this network's gateway.
       HomePort__TrustedProxyNetworks__0: 10.250.80.0/24

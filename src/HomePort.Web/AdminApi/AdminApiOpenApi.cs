@@ -14,6 +14,7 @@ internal static class AdminApiOpenApi
     public const string DocumentName = "v1";
     public const string Path = "/openapi/{documentName}.json";
     private const string BearerScheme = "bearer";
+    private const string SetupScheme = "setupToken";
 
     public static void AddAdminApiOpenApi(this IServiceCollection services) => services.AddOpenApi(DocumentName, options =>
     {
@@ -40,6 +41,13 @@ internal static class AdminApiOpenApi
                 BearerFormat = "HomePort API token (hp_...)",
                 Description = "An API token from Admin > API tokens (\"For an AI agent\"), admin create-token, or the setup call.",
             };
+            document.Components.SecuritySchemes[SetupScheme] = new OpenApiSecurityScheme
+            {
+                Type = SecuritySchemeType.Http,
+                Scheme = BearerScheme,
+                BearerFormat = "HomePort setup token (hps_...)",
+                Description = "The one-time setup token of a fresh install, from the container log or <data>/setup-token. Only for the setup call.",
+            };
             document.Security = [new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference(BearerScheme, document)] = [] }];
             return Task.CompletedTask;
         });
@@ -57,7 +65,7 @@ internal static class AdminApiOpenApi
             {
                 operation.Extensions["x-homeport-scope"] = new JsonNodeExtension(JsonValue.Create("setup token (hps_...)"));
                 operation.Extensions["x-homeport-risk"] = new JsonNodeExtension(JsonValue.Create(nameof(AdminRisk.High)));
-                operation.Security = [];
+                operation.Security = [new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference(SetupScheme, context.Document)] = [] }];
             }
 
             return Task.CompletedTask;

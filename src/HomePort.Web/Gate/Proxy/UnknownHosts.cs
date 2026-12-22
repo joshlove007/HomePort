@@ -10,18 +10,22 @@ namespace HomePort.Web.Gate.Proxy;
 /// loopback. Behind a wildcard proxy rule every name under the domain reaches HomePort; one that is none of these and no
 /// gated app's gets a plain 404 (or a redirect to <c>PublicUrl</c>), never HomePort's portal, sign-in page or cookies,
 /// which on a foreign name would look like phishing and leave host-only cookies there. Requests that must work whatever
-/// the host stay open: <c>/healthz</c>, the wildcard probe and forward auth (a proxy calls it by an internal name, or
-/// with the protected app's name in <c>X-Forwarded-Host</c>). Without a <c>PublicUrl</c> every host is HomePort's.
+/// the host stay open: <c>/healthz</c>, the wildcard probe and forward auth (a proxy calls it by an internal name, and
+/// names the protected app in <c>X-Forwarded-Host</c>). Without a <c>PublicUrl</c> every host is HomePort's. The host is
+/// always the request's <c>Host</c> header, never <c>X-Forwarded-Host</c> (see <see cref="TrustedProxy"/>).
 /// </summary>
-internal sealed class UnknownHosts
+internal sealed partial class UnknownHosts
 {
     private readonly string? _portalHost;
     private readonly FrozenSet<string> _additional;
     private readonly UnknownHostAnswer _answer;
     private readonly string? _home;
+    private readonly ILogger<UnknownHosts> _logger;
+    private int _warnedForwardedHost;
 
-    public UnknownHosts(HomePortOptions options)
+    public UnknownHosts(HomePortOptions options, ILogger<UnknownHosts> logger)
     {
+        _logger = logger;
         _answer = Enum.IsDefined(options.UnknownHosts) ? options.UnknownHosts : UnknownHostAnswer.NotFound;
         if (Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal))
         {
@@ -67,6 +71,13 @@ internal sealed class UnknownHosts
             return false;
         }
 
+        // A proxy that rewrites Host and names the browser's host only in X-Forwarded-Host worked before HomePort stopped
+        // reading that header for its own pages. Say so once, since everything through that proxy now ends up here.
+        if (TrustedProxy.ForwardedHost(http) is { } forwarded && Interlocked.Exchange(ref _warnedForwardedHost, 1) == 0)
+        {
+            LogForwardedHostIgnored(_logger, http.Request.Host.Value ?? string.Empty, forwarded);
+        }
+
         if (http.Features.Get<IStatusCodePagesFeature>() is { } statusPages)
         {
             statusPages.Enabled = false;
@@ -105,4 +116,10 @@ internal sealed class UnknownHosts
     internal static bool IsLoopback(string name) =>
         name == "localhost" || name.EndsWith(".localhost", StringComparison.Ordinal) ||
         (IPAddress.TryParse(name, out var address) && IPAddress.IsLoopback(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address));
+
+    [LoggerMessage(EventId = 925, Level = LogLevel.Warning, Message =
+        "Refused a request for the unknown host {Host}, which a trusted proxy sent with X-Forwarded-Host {ForwardedHost}. HomePort " +
+        "goes by the Host header and only reads X-Forwarded-Host on the forward-auth endpoints: if the proxy rewrites Host, have " +
+        "it pass the browser's Host on (nginx: proxy_set_header Host $host). This is only logged once.")]
+    private static partial void LogForwardedHostIgnored(ILogger logger, string host, string forwardedHost);
 }

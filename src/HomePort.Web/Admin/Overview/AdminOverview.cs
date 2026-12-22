@@ -50,7 +50,8 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
     public bool SetupDone => Setup.All(step => step.Done || step.Optional);
 
     /// <param name="caller">As they are now (<c>AdminPage.ResolveCallerAsync</c>).</param>
-    internal static async Task<AdminOverview> LoadAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken)
+    /// <param name="withActivity">Also read the activity list (the page shows it; the admin API doesn't).</param>
+    internal static async Task<AdminOverview> LoadAsync(IServiceProvider services, CurrentUser caller, bool withActivity, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
         var settings = services.GetRequiredService<SettingsStore>();
@@ -127,6 +128,11 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         }
 
         health.Add(new("Built-in gate", gate.ProxyEnabled ? $"On, {HumanText.Count(gatedApps, "app")}" : "Off", HealthLevel.Neutral, Href: "/admin/gate", LinkText: "Gate"));
+
+        if (!withActivity)
+        {
+            return new AdminOverview(isAdmin, setup, health, []);
+        }
 
         var entries = await db.AuditLog.AsNoTracking()
             .OrderByDescending(entry => entry.Time).ThenByDescending(entry => entry.Id)
