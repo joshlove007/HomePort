@@ -764,8 +764,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   uses the gate's own health check (`GateHealth`, once a minute; unknown before its first check and when that check
   timed out) and contacts nothing. A pane showing the `down` card that then gets its `load` asks again with
   `?fresh=1` (and, while the answer is still `down` or missing, 6 and then 31 seconds later, once the kept answers
-  have run out), and shows the app if the answer is now `up`, or with the "Not loading?" bar if it's `unknown` (a page
-  from HomePort's own origin is shown at once). Answers are kept 30 seconds per tab,
+  have run out). On the first question an `up` shows the page that arrived, and `unknown` shows it with the "Not
+  loading?" bar; an app that only answers on a later question came back after that page arrived (which may have been
+  Chromium's error page), so the pane loads it again. A page from HomePort's own origin is shown at once. Answers are kept 30 seconds per tab,
   shared by everyone, and a tab is probed at most once every 5 seconds whoever asks (`fresh` included). Each caller (a
   user by id, a guest by address, IPv6 by its /64) may start 20 checks a minute; the counts start afresh each minute
   and hold at most 4096 callers (newcomers past that get 429 until the next minute). The answer is only

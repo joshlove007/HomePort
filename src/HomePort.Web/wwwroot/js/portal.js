@@ -415,24 +415,28 @@
         pane.dataset.state = 'loaded';
       } else if (pane.dataset.reason === 'down' && pane.dataset.tabId) {
         // The server keeps answers for a while (5 seconds for a fresh question, 30 otherwise), so a "down" may be an
-        // old one: it asks again once each of those has run out, then leaves it to Try again.
+        // old one: it asks again once each of those has run out, then leaves it to Try again. An app that only answers
+        // on a later question came back after this page arrived, which may have been the browser's error page, so it's
+        // loaded again rather than shown.
         const stillDown = () => navigations.get(pane) === navigation && pane.dataset.state === 'failed' && pane.dataset.reason === 'down';
-        const recheck = waits => {
+        const recheck = (waits, first) => {
           fresh.add(pane);
           askServer(pane).then(state => {
             if (!stillDown()) {
               return;
             }
-            if (state === 'up') {
+            if ((state === 'up' || state === 'unknown') && !first) {
+              navigate(pane, false);
+            } else if (state === 'up') {
               pane.dataset.state = 'loaded';
             } else if (state === 'unknown') {
               showUnknown(pane, frame);
             } else if (waits.length) {
-              setTimeout(() => stillDown() && recheck(waits.slice(1)), waits[0]);
+              setTimeout(() => stillDown() && recheck(waits.slice(1), false), waits[0]);
             }
           });
         };
-        recheck([6000, 31000]);
+        recheck([6000, 31000], true);
       }
       return;
     }
