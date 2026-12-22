@@ -143,7 +143,8 @@ internal static class PlansAdmin
             {
                 _ when !PlanOps.All.Contains(op) => $"op is one of {string.Join(", ", PlanOps.All)}.",
                 _ when PlanOps.HasId(op) != (step.Id is not null) => PlanOps.HasId(op) ? $"{op} needs the item's id." : $"{op} takes no id.",
-                _ when PlanOps.HasBody(op) != (step.Body is { ValueKind: JsonValueKind.Object }) =>
+                // A delete takes no body at all: not an empty object, a list or a value it would quietly ignore.
+                _ when (PlanOps.HasBody(op) ? step.Body is not { ValueKind: JsonValueKind.Object } : step.Body is { ValueKind: not JsonValueKind.Null }) =>
                     PlanOps.HasBody(op) ? $"{op} needs a body object." : $"{op} takes no body.",
                 _ when step.Category is not null && op is not (PlanOps.TabCreate or PlanOps.TabUpdate) => "Only tab steps take a category by name.",
                 _ when step.IfMatch?.Length > 200 => "ifMatch is an ETag, as the item's GET answered it.",

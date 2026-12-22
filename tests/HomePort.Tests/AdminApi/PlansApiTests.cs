@@ -255,10 +255,15 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
 
         using var notYours = await PostAsync(rigging, Steps(new { op = "gate.app.delete", id = fixture.GatedAppId }));
         using var withBody = await PostAsync(rigging, Steps(new { op = "gate.app.delete", id = appId, body = new { } }));
+        using var withList = await PostAsync(rigging, """{ "steps": [ { "op": "gate.app.delete", "id": 1, "body": [] } ] }""");
+        using var withText = await PostAsync(rigging, """{ "steps": [ { "op": "gate.app.delete", "id": 1, "body": "ignored" } ] }""");
+        using var withNull = await PostAsync(rigging, $$"""{ "steps": [ { "op": "gate.app.delete", "id": {{appId}}, "body": null } ] }""");
         using var created = await PostAsync(rigging, Steps(new { op = "gate.app.delete", id = appId }));
 
         Assert.Equal(("owner.not-yours", 1), (await CodeAsync(notYours), (await ProblemAsync(notYours)).GetProperty("step").GetInt32()));
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, withBody.StatusCode);
+        Assert.Equal((HttpStatusCode.UnprocessableEntity, HttpStatusCode.UnprocessableEntity, HttpStatusCode.UnprocessableEntity),
+            (withBody.StatusCode, withList.StatusCode, withText.StatusCode));
+        Assert.Equal(HttpStatusCode.Created, withNull.StatusCode);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var plan = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel));
         Assert.Equal("Normal", plan.GetProperty("risk").GetString());
@@ -277,6 +282,55 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
             await db.Tabs.Where(t => t.Id == tab).Select(t => new ValueTuple<string?, bool>(t.Url, t.SameWindow)).SingleAsync(Cancel)));
         Assert.Equal(["tab.update", "gate.app.delete", "plan.apply"],
             await Factory.QueryAsync(db => db.AuditLog.Where(a => a.Via == "plan:" + id).OrderBy(a => a.Id).Select(a => a.Action).ToListAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task Deleting_an_app_that_changes_someone_elses_tab_is_refused()
+    {
+        var (rigging, _, _) = await ServiceTokenAsync(AgentScopes.Read, AgentScopes.ConfigPlan, AgentScopes.GateWrite);
+        var host = Unique("mixed") + ".example.com";
+        async Task<(int Tab, int App)> LinkedAsync(ItemOwner tabOwner) => await Factory.QueryAsync(async db =>
+        {
+            var row = new Tab
+            {
+                Name = Unique("Mixed"), Url = $"https://{host}/", Image = "x.png", Enabled = true, GroupId = GroupLevels.User,
+                Type = TabType.NewWindow, SameWindow = true, Owner = tabOwner,
+            };
+            db.Tabs.Add(row);
+            await db.SaveChangesAsync(Cancel);
+            var app = new GatedApp { Host = host, BackendUrl = "http://192.168.0.62/", TabId = row.Id, MinGroupId = GroupLevels.User, Owner = ItemOwner.Rigging };
+            db.GatedApps.Add(app);
+            await db.SaveChangesAsync(Cancel);
+            return (row.Id, app.Id);
+        });
+
+        // Rigging's app, made for HomePort's tab.
+        var (tab, appId) = await LinkedAsync(ItemOwner.HomePort);
+        using var direct = await SendAsync(HttpMethod.Delete, $"/gate/apps/{appId}", rigging);
+        using var planned = await PostAsync(rigging, Steps(new { op = "gate.app.delete", id = appId }));
+
+        Assert.Equal("owner.not-yours", await CodeAsync(direct));
+        Assert.Equal(("owner.not-yours", 1), (await CodeAsync(planned), (await ProblemAsync(planned)).GetProperty("step").GetInt32()));
+        Assert.True(await Factory.QueryAsync(db => db.GatedApps.AnyAsync(a => a.Id == appId, Cancel)));
+        Assert.True(await Factory.QueryAsync(db => db.Tabs.Where(t => t.Id == tab).Select(t => t.SameWindow).SingleAsync(Cancel)));
+
+        // Both Rigging's when planned; the tab is HomePort's by the time an Admin approves.
+        await Factory.UpdateAsync(async db =>
+        {
+            await db.GatedApps.Where(a => a.Id == appId).ExecuteDeleteAsync(Cancel);
+            await db.Tabs.Where(t => t.Id == tab).ExecuteDeleteAsync(Cancel);
+        });
+        var (ownTab, ownApp) = await LinkedAsync(ItemOwner.Rigging);
+        using var created = await PostAsync(rigging, Steps(new { op = "gate.app.delete", id = ownApp }));
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        await Factory.UpdateAsync(db => db.Tabs.Where(t => t.Id == ownTab).ExecuteUpdateAsync(s => s.SetProperty(t => t.Owner, ItemOwner.HomePort), Cancel));
+        var (admin, _) = await AdminAsync(withTwoFactor: false);
+
+        var outcome = await ApproveAsync(admin, id, null);
+
+        Assert.False(outcome.Applied);
+        Assert.True(await Factory.QueryAsync(db => db.GatedApps.AnyAsync(a => a.Id == ownApp, Cancel)));
+        Assert.True(await Factory.QueryAsync(db => db.Tabs.Where(t => t.Id == ownTab).Select(t => t.SameWindow).SingleAsync(Cancel)));
     }
 
     [Fact]
