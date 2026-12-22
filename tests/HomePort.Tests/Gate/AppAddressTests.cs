@@ -649,6 +649,35 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
     }
 
     [Fact]
+    public async Task The_bar_names_the_app_after_its_own_tab_even_with_another_tab_on_the_same_address()
+    {
+        var (admin, tab) = await SetUpAsync("Own Tab " + Suffix(), gateOn: true, lan: false, wildcard: true);
+        Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest())).Error);
+        var address = (await TabAsync(tab.Id)).Url!;
+        // A shortcut listed first, on the same address: "current" too, but not the app's own tab.
+        await Factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Aaa shortcut " + Suffix(), Url = address + "web/", Type = TabType.NewWindow, Enabled = true, GroupId = GroupLevels.User, Order = -1 });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await Factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
+        var user = await Factory.AddUserAsync("here-" + Suffix(), GroupLevels.User);
+        using var client = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        using var signIn = await client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
+        var session = SigninFixture.OverHttps(SigninFixture.SetCookies(signIn).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal)));
+        var host = new Uri(address).Host;
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"{BarApps.Path}?host={host}", UriKind.Relative));
+        request.Headers.Host = "portal.example.com";
+        request.Headers.TryAddWithoutValidation("Origin", $"https://{host}");
+        request.Headers.TryAddWithoutValidation("Cookie", session);
+
+        using var response = await client.SendAsync(request, Cancel);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Cancel));
+
+        Assert.Equal(tab.Name, json.RootElement.GetProperty("here").GetProperty("name").GetString());
+    }
+
+    [Fact]
     public async Task A_name_taken_on_the_gate_or_used_elsewhere_on_the_network_is_refused_with_a_free_one()
     {
         var name = "busy-x" + Suffix();

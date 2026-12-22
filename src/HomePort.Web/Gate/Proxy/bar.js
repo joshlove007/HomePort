@@ -440,21 +440,27 @@
       override(html, 'margin-top', `${barHeight}px`);
       override(html, 'scroll-padding-top', `${barHeight}px`);
     }
-    // Pages sized to the window: <html> at 100% (Sonarr, qBittorrent) and shells at 100vh (Tailwind's h-screen).
+    // Pages sized to the window: <html> at 100% (Sonarr, qBittorrent) and shells at 100vh (Tailwind's h-screen). A shell
+    // that's only at least the window high (min-height) keeps growing with its content: only its minimum changes.
     const fitHeight = (target, property) => {
-      const value = getComputedStyle(target)[property === 'height' ? 'height' : 'minHeight'];
-      if (!ours(target, property) && Math.abs(parseFloat(value) - windowHeight) < 1) {
-        override(target, property, `calc(100vh - ${barHeight}px)`);
+      if (ours(target, property)) {
+        return true;
       }
+      const value = getComputedStyle(target)[property === 'height' ? 'height' : 'minHeight'];
+      if (Math.abs(parseFloat(value) - windowHeight) < 1) {
+        override(target, property, `calc(100vh - ${barHeight}px)`);
+        return true;
+      }
+      return false;
     };
-    fitHeight(html, 'height');
+    const fitShell = target => fitHeight(target, 'min-height') || fitHeight(target, 'height');
+    fitShell(html);
     const shells = [document.body, ...document.body.children].flatMap(child => [child, ...child.children]);
     for (const target of new Set(shells)) {
       if (target === host || !(target instanceof HTMLElement) || /^(fixed|absolute|sticky)$/.test(getComputedStyle(target).position)) {
         continue;
       }
-      fitHeight(target, 'height');
-      fitHeight(target, 'min-height');
+      fitShell(target);
     }
     // A drawer as high as the window (top 0, height 100vh) that moved down would end below it: it ends at the bottom.
     // Fixed elements only: a sticky one's place depends on the scrolling, and it stays in the page's flow.
@@ -537,8 +543,9 @@
   document.addEventListener('transitionend', refit, true);
   document.addEventListener('animationend', refit, true);
 
-  // A resize can change what's window-sized (a shell at 100vh on a wide screen, auto on a narrow one): the heights are
-  // given back and measured again from the app's own styles, in the same frame so nothing jumps.
+  // A resize can change what's window-sized (a shell at 100vh on a wide screen, auto on a narrow one) and what's held at
+  // the top (a toolbar that moves to the bottom on a phone): everything is given back and measured again from the app's
+  // own styles, in the same frame, so nothing jumps.
   let resizing = 0;
   window.addEventListener('resize', () => {
     if (!room.on || resizing) {
@@ -546,17 +553,7 @@
     }
     resizing = window.requestAnimationFrame(() => {
       resizing = 0;
-      for (const [target, properties] of room.changed) {
-        for (const property of ['height', 'min-height']) {
-          if (properties[property]) {
-            restore(target, { [property]: properties[property] });
-            delete properties[property];
-          }
-        }
-        if (Object.keys(properties).length === 0) {
-          room.changed.delete(target);
-        }
-      }
+      restoreAll();
       window.clearTimeout(room.timer);
       fitPage();
     });
@@ -684,9 +681,12 @@
   // What HomePort says about the person: kept for the next page, and the bar redrawn when it changed.
   const learn = (data, themeFresh) => {
     const signedIn = data.signedIn === true;
-    const here = signedIn && Array.isArray(data.groups)
-      ? data.groups.flatMap(group => (Array.isArray(group?.apps) ? group.apps : [])).find(app => app?.current === true)
-      : null;
+    // The app's own tab when HomePort knows it (an app made from a tab), else the first tile on this app's address.
+    const here = !signedIn ? null
+      : data.here && typeof data.here === 'object' ? data.here
+      : Array.isArray(data.groups)
+        ? data.groups.flatMap(group => (Array.isArray(group?.apps) ? group.apps : [])).find(app => app?.current === true)
+        : null;
     const next = {
       theme: !themeFresh ? profile.theme : themes.includes(data.theme) ? data.theme : 'system',
       avatar: signedIn ? safeUrl(data.avatar) : null,

@@ -440,8 +440,8 @@ How it works:
   `Vary: Origin` and `Cache-Control: no-store`; any other origin, or none, gets a `403` without CORS headers, so no
   other site can read it. Signed in, the answer is the person's visible tabs by the portal menu's rules (names, icon
   addresses, the address to open, how it opens, the categories), HomePort's address, its theme choice
-  (`homeport_theme`), the address of the person's profile picture and, for Co-Admins and Admins, of HomePort's
-  settings; signed out, only `{ "signedIn": false, "signInUrl": ..., "theme": ... }`. The picture is an ordinary image
+  (`homeport_theme`), the address of the person's profile picture, for Co-Admins and Admins the address of HomePort's
+  settings, and for an app made from a tab that tab's tile (the top bar's title and icon); signed out, only `{ "signedIn": false, "signInUrl": ..., "theme": ... }`. The picture is an ordinary image
   from HomePort (`/images/avatars/...`, sent with HomePort's cookie like any image on the same site, and marked
   `Cross-Origin-Resource-Policy: cross-origin` so app pages may show it) or the directory's own address. Addresses are the tabs' as stored, never filled in: a tab whose address
   uses a [URL variable](spec/api/tabs.md#url-variables) (`{username}`, `{email}`, `{komga}`...) links to HomePort's `/tab/<name>` instead,

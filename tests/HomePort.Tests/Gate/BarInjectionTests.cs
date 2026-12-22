@@ -632,7 +632,8 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
             .ToDictionary(entry => entry.App.GetProperty("name").GetString()!, entry => entry);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(["signedIn", "portal", "account", "groups", "theme", "avatar", "admin"], json.RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["signedIn", "portal", "account", "groups", "theme", "avatar", "admin", "here"], json.RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("here").ValueKind);
         Assert.Equal("system", json.RootElement.GetProperty("theme").GetString());
         Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("admin").ValueKind);
         Assert.Equal(["Frame " + suffix, "Here " + suffix, "Window " + suffix], apps.Keys.Order(StringComparer.Ordinal));

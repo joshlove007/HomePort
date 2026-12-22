@@ -55,6 +55,9 @@ internal static class BarApps
         var menu = await PortalMenu.GetAsync(http);
         await response.WriteAsJsonAsync(new SignedIn(true, portal + "/", portal + "/account", Groups(menu, portal, app.IsCurrent))
         {
+            // The tab the app was made for, when the person sees it: the top bar's title and icon. Several tabs may point at
+            // the same host; this one is the app's own.
+            Here = app.TabId is { } tabId && menu.Tabs.FirstOrDefault(tab => tab.Tab.Id == tabId) is { } own ? ToApp(own, portal, app.IsCurrent) : null,
             Theme = HeaderTheme.From(http),
             Avatar = menu.Avatar is { } avatar && Uri.TryCreate(new Uri(portal + "/"), avatar, out var image) &&
                      image.Scheme is "http" or "https" ? image.AbsoluteUri : null,
@@ -94,7 +97,7 @@ internal static class BarApps
     }
 
     /// <summary>The gated app asking, by its <c>?host=</c> or <c>?path=</c>, with the response's CORS headers set.</summary>
-    private sealed record Asker(string Address, Func<Uri, bool> IsCurrent);
+    private sealed record Asker(string Address, Func<Uri, bool> IsCurrent, int? TabId);
 
     /// <summary>
     /// Which app is asking: a CORS request whose <c>Origin</c> is exactly a gated app with the bar on, naming that app's
@@ -119,7 +122,7 @@ internal static class BarApps
             }
 
             var appAddress = portal + pathRoute.PathPrefix + "/";
-            return new Asker(appAddress, url => url.AbsoluteUri.StartsWith(appAddress, StringComparison.OrdinalIgnoreCase));
+            return new Asker(appAddress, url => url.AbsoluteUri.StartsWith(appAddress, StringComparison.OrdinalIgnoreCase), pathRoute.TabId);
         }
 
         var host = GateSettings.NormalizeHostName(http.Request.Query["host"].ToString());
@@ -131,7 +134,7 @@ internal static class BarApps
 
         response.Headers.AccessControlAllowOrigin = origin;
         response.Headers.AccessControlAllowCredentials = "true";
-        return new Asker(origin + "/", url => GateSettings.NormalizeHostName(url.IdnHost) == host);
+        return new Asker(origin + "/", url => GateSettings.NormalizeHostName(url.IdnHost) == host, allowed.TabId);
     }
 
     /// <summary>
@@ -233,6 +236,9 @@ internal static class BarApps
 
         [JsonPropertyName("admin")]
         public string? Admin { get; init; }
+
+        [JsonPropertyName("here")]
+        public BarApp? Here { get; init; }
     }
 
     internal sealed record BarGroup(
