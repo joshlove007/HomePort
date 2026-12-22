@@ -322,7 +322,17 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   `invite-create:<user id>`, `chat-user:<user id>`, `healthchecks-run:<user id>` and `shuckstop-run:<user id>`; the
   compat 2FA routes add `2fa-setup:<user id>` and `2fa-code:<user id>`.
 - **Sign-in page links**: `SelfServiceLinks.ForSignInAsync` picks "Forgot password?" (HomePort's reset page while it
-  works, else `loginResetUrl`) and "Create account" (`loginRegisterUrl` when set, else HomePort's form while open).
+  works, else `loginResetUrl`, else the password portal's forgot page) and "Create account" (`loginRegisterUrl` when
+  set, else HomePort's form while open, else the portal's register page).
+- **Password portal** (`SelfService/PasswordPortalSettings.cs`, `passwordPortal` in `signin.selfservice`): an optional
+  outside site for directory passwords. Its links (`ChangeLink`, `ForgotLink`, `RegisterLink`) re-check the address
+  every time they're read (https, or http to a LAN host; no credentials), so only `Problem()` decides what saves.
+  `PasswordRecovery.DirectoryResetLink` is `loginResetUrl`, else the portal's forgot page.
+- **Password expiry** (`SelfService/PasswordExpiry.cs`): an Active Directory sign-in also asks for
+  `msDS-UserPasswordExpiryTimeComputed` in the lookup it does as the person; `PasswordCheck.PasswordExpires` (kept
+  across the two-factor step in `TwoFactorPending.Entry`) lands in `Session.PasswordExpires`, and
+  `Components/Layout/PasswordExpiryBanner.razor` in the portal layout reads only that column. Dismissing sets a
+  browser-session cookie derived from the session id (`js/password-expiry.js`).
 - The pages (`Components/Portal/RecoverPassword.razor`, `ResetPassword.razor`, `Register.razor`,
   `ConfirmRegistration.razor`) are static sign-in pages. Blazor only runs a form handler when that form is on the
   page, so each renders its form on every POST before the handler decides what to show. Admin docs:
@@ -1195,6 +1205,7 @@ For a body of unknown size, `CappedResponse.SendAsync(http, request, maxBytes, c
 client's timeout (the body included) and gives no body for anything too big, undecodable or cut off. `CappedJson.SendAsync` does the same for a JSON API and gives a `JsonAnswer` (status, parsed body or none, `IsRejected` for 401/403). A widget whose
 data every viewer asks for can share one reading with `UpstreamCache<T>` (a singleton per widget, see
 `Homepage/UpstreamCache.cs`): one fetch at a time, with its own timeout, cached for a few seconds, failures too.
+`PrometheusText.Parse` reads an app's Prometheus metrics page (Uptime Kuma, SHIP), skipping what it can't read.
 
 ### Homepage widgets
 
@@ -1220,7 +1231,8 @@ doesn't render its own title, loading state or error message.
 
 The attribute is the registration; widgets are found at startup. Its `Type` is the widget's id (`HomepageItem.Type`,
 lower case, the importer's names: `plex`, `emby`, `jellyfin`, `speedtest`, `unifi`, `qbittorrent`, `tautulli`, `bookmarks`). Optional
-properties: `Order` (position until an admin orders the homepage), `RefreshSeconds` (default interval, 0 = load once),
+properties: `Order` (position until an admin orders the homepage), `DefaultGroupId` (who sees the card until an admin
+picks a group, User by default; SHIP's card starts at Admin), `RefreshSeconds` (default interval, 0 = load once),
 `SettingsSection` (default `homepage.<type>`), `RefreshSetting` (the property in that section holding the interval in
 ms, default `refreshMs`), `EnabledKey` (Organizr's key named in "module is not enabled", for example
 `homepagePlexEnabled`), `SettingsPage` (the widget's admin page, linked from the card's "Fix in settings"), `Script`

@@ -37,6 +37,17 @@ internal static class SelfServiceAdmin
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "New accounts can't join that group. Choose one below Co-Admin.");
         }
 
+        submitted.PasswordPortal.Normalize();
+        if (submitted.PasswordPortal.Problem() is { } portalProblem)
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, portalProblem);
+        }
+
+        if (submitted.PasswordExpiryNoticeDays is < 0 or > SelfServiceSettings.MaxExpiryNoticeDays)
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Warn between 0 (off) and {SelfServiceSettings.MaxExpiryNoticeDays} days before a password expires.");
+        }
+
         var secrets = services.GetRequiredService<SecretStore>();
         if (!SecretStore.KeepsStored(registrationPassword) && registrationPassword.Length > PasswordSignIn.MaxPasswordLength)
         {
@@ -54,8 +65,10 @@ internal static class SelfServiceAdmin
 
         await services.GetRequiredService<SettingsStore>().SaveAsync(SelfServiceSettings.Section, submitted);
         await secrets.ApplyAsync(SelfServiceSettings.RegistrationPasswordSecret, registrationPassword);
+        var portal = PasswordPortalSettings.ParseBase(submitted.PasswordPortal.Url) is { } portalUrl ? $"password portal {portalUrl.Authority}" : "no password portal";
+        var expiry = submitted.PasswordExpiryNoticeDays > 0 ? $"expiry notice {submitted.PasswordExpiryNoticeDays.ToString(System.Globalization.CultureInfo.InvariantCulture)} days" : "expiry notice off";
         AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "signin.selfservice.update",
-            $"Recovery {(submitted.RecoveryEnabled ? "on" : "off")}{(submitted.RecoveryForAdmins ? " (admins too)" : string.Empty)}; registration {submitted.Registration}" +
+            $"Recovery {(submitted.RecoveryEnabled ? "on" : "off")}{(submitted.RecoveryForAdmins ? " (admins too)" : string.Empty)}; registration {submitted.Registration}; {portal}; {expiry}" +
             (SecretStore.KeepsStored(registrationPassword) ? string.Empty : "; registration password changed"));
         await db.SaveChangesAsync();
         return null;

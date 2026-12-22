@@ -2,6 +2,7 @@
 @attribute [RequireGroup(GroupLevels.AnySignedIn)]
 @attribute [AccountLink("Security", "Your password and two-factor sign-in", Order = 10, Icon = Icons.Material.Outlined.Shield)]
 @using HomePort.Web.Components.Layout
+@using HomePort.Web.SelfService
 @using HomePort.Web.Users
 @using Microsoft.AspNetCore.DataProtection
 @using Microsoft.EntityFrameworkCore
@@ -88,6 +89,10 @@
                     @:Your account has no HomePort password. Ask an admin to set one if you need it.
                 }
             </p>
+            @if (_offer == PasswordChangeOffer.Directory && _portalChange is not null)
+            {
+                <p><a class="hp-account-link" href="@_portalChange" target="_blank" rel="noopener noreferrer">Change it in @_portalName</a></p>
+            }
             @if (_resetUrl is not null)
             {
                 <p><a class="hp-account-link" href="@_resetUrl" rel="noopener noreferrer" target="@(_resetNewTab ? "_blank" : null)">@_resetText</a></p>
@@ -194,6 +199,8 @@
     private string? _resetUrl;
     private string _resetText = "Forgot password?";
     private bool _resetNewTab;
+    private string? _portalChange;
+    private string _portalName = PasswordPortalSettings.DefaultName;
     private bool _passwordChanged;
     private string? _passwordError;
 
@@ -236,6 +243,9 @@
             _resetUrl = SafeLink(signin.ResetUrl);
             _resetText = string.IsNullOrWhiteSpace(signin.ResetText) ? "Reset your password" : signin.ResetText.Trim();
             _resetNewTab = signin.NewTab;
+            var portal = (await Settings.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, Aborted)).PasswordPortal;
+            _portalChange = portal.ChangeLink;
+            _portalName = portal.DisplayName;
         }
 
         // Only on the page loaded after a change: any form posted from it (the page's address still has ?password=changed)

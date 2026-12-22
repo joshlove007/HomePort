@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.SelfService;
 
 namespace HomePort.Web.Auth;
 
@@ -25,16 +26,21 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore sec
         }
 
         var bindName = ldap.UserPrefix + username + ldap.UserSuffix;
+        // Active Directory also says when the password expires, read here while bound as the person (never later, and
+        // never with the lookup account). Other directories have no such attribute.
+        var activeDirectory = ldap.DirectoryType is not ("openLdap" or "freeIpa");
+        IReadOnlyList<string> attributes = activeDirectory ? [.. ldap.AttributeNames(), PasswordExpiry.Attribute] : ldap.AttributeNames();
         var lookup = string.IsNullOrWhiteSpace(ldap.BaseDn) && !bindName.Contains('=', StringComparison.Ordinal)
             ? null
             : new LdapLookup(
-                bindName.Contains('=', StringComparison.Ordinal) ? bindName : null, username, ldap.BaseDn, IncludePhoto: true, ldap.AttributeNames(), ldap.Groups.Query(ldap));
+                bindName.Contains('=', StringComparison.Ordinal) ? bindName : null, username, ldap.BaseDn, IncludePhoto: true, attributes, ldap.Groups.Query(ldap));
 
         var result = await gateway.BindAsync(ldap, bindName, password, lookup, cancellationToken);
         switch (result.Status)
         {
             case LdapBindStatus.Ok:
-                return new LdapSignIn(result.Person ?? new LdapPerson(null, null, null), result.Status);
+                return new LdapSignIn(
+                    result.Person ?? new LdapPerson(null, null, null), result.Status, activeDirectory ? PasswordExpiry.FromDirectory(result.Person?.Values) : null);
             case LdapBindStatus.InvalidCredentials:
                 return new LdapSignIn(null, result.Status);
             default:
@@ -99,5 +105,8 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore sec
     private static partial void LogDirectoryError(ILogger logger, LdapBindStatus status, string? error);
 }
 
-/// <summary>A directory sign-in: the person when the directory accepted the password, and how it answered.</summary>
-internal sealed record LdapSignIn(LdapPerson? Person, LdapBindStatus Status);
+/// <summary>
+/// A directory sign-in: the person when the directory accepted the password, and how it answered.
+/// <see cref="PasswordExpires"/>: when Active Directory said the password expires (UTC), null for never or unknown.
+/// </summary>
+internal sealed record LdapSignIn(LdapPerson? Person, LdapBindStatus Status, DateTime? PasswordExpires = null);

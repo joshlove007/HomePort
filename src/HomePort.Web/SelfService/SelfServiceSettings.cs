@@ -19,6 +19,9 @@ internal sealed class SelfServiceSettings
     public const string RegistrationOpen = "open";
     public const string RegistrationPassword = "password";
 
+    public const int DefaultExpiryNoticeDays = 14;
+    public const int MaxExpiryNoticeDays = 365;
+
     /// <summary>
     /// "Forgot password?" emails a reset link to local accounts (the inverse of <c>disableRecoverPass</c>). Only works
     /// once email is set up.
@@ -45,6 +48,18 @@ internal sealed class SelfServiceSettings
 
     /// <summary>A new account only exists once its owner opened the link emailed to them. Needs email set up.</summary>
     public bool RegistrationVerifyEmail { get; set; } = true;
+
+    /// <summary>
+    /// <c>passwordPortal</c>: an outside page where directory accounts change or reset their password. The account page
+    /// links to it, and the sign-in page and reset emails fall back to it when <c>loginResetUrl</c>/<c>loginRegisterUrl</c> are empty.
+    /// </summary>
+    public PasswordPortalSettings PasswordPortal { get; set => field = value ?? new(); } = new();
+
+    /// <summary>
+    /// <c>passwordExpiryNoticeDays</c>: the portal warns Active Directory accounts this many days before their password
+    /// expires (<see cref="PasswordExpiry"/>). 0 turns the banner off.
+    /// </summary>
+    public int PasswordExpiryNoticeDays { get; set; } = DefaultExpiryNoticeDays;
 
     /// <summary>Properties other code (or a newer version) wrote, kept when this section is saved again.</summary>
     [JsonExtensionData]

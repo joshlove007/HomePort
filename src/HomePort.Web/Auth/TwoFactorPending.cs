@@ -30,8 +30,9 @@ internal sealed class TwoFactorPending(TimeProvider time, IDataProtectionProvide
     /// <summary>
     /// What a challenge remembers. <see cref="SecurityStamp"/> is the user's stamp when it was issued: if it changed
     /// since (password changed, signed out everywhere, 2FA reset, locked or disabled), the challenge is void.
+    /// <see cref="PasswordExpires"/> is the password's expiry a directory sign-in read, for the session.
     /// </summary>
-    internal sealed record Entry(int UserId, string Method, bool Created, bool Remember, string ReturnUrl, string SecurityStamp);
+    internal sealed record Entry(int UserId, string Method, bool Created, bool Remember, string ReturnUrl, string SecurityStamp, DateTime? PasswordExpires = null);
 
     private sealed record Stored(Entry Entry, string ProtectedPassword, DateTimeOffset Expires, DirectoryPhoto? Photo);
 
