@@ -1,11 +1,15 @@
 @page "/signin"
 @layout SignInLayout
 @using HomePort.Web.Auth.Oidc
+@using Microsoft.EntityFrameworkCore
 @inject PasswordSignIn PasswordSignIn
 @inject SignInHooks Hooks
 @inject TwoFactorPending Pending
 @inject HomePortDb Db
 @inject NavigationManager Navigation
+@inject HomePort.Web.Gate.Proxy.GateConfig Gate
+@inject HomePort.Web.Gate.Proxy.GateSignInLoops Loops
+@inject HomePort.Web.AdminApi.SetupOptions Setup
 
 <PageTitle>Sign in · HomePort</PageTitle>
 
@@ -13,6 +17,17 @@
 
 @* One primary (filled) button per step: the first single sign-on button when single sign-on comes first, else the
    password form's. Everything else is outlined or a link. *@
+@if (_loop is not null)
+{
+    <SignInLoopCard Host="@_loop.Host" UsesHandshake="_loop.HostOnlyCookie" IsAdmin="@(CurrentUser.From(HttpContext).GroupId <= GroupLevels.Admin)" RetryUrl="@LoopRetryUrl" />
+}
+else if (_firstRun)
+{
+    <PageTitle>Finish setting up · HomePort</PageTitle>
+    <FirstRunSetup />
+}
+else
+{
 <section class="hp-card hp-signin" data-auto-redirect="@_autoRedirect">
     @if (_pendingKey is not null)
     {
@@ -100,6 +115,7 @@
         </p>
     }
 </section>
+}
 
 @code {
     private RenderFragment PasswordForm => @<form method="post" @formname="signin" @onsubmit="SignInAsync" class="hp-signin-form">
@@ -152,6 +168,9 @@
     [SupplyParameterFromQuery(Name = "local")]
     private string? Local { get; set; }
 
+    [SupplyParameterFromQuery(Name = HomePort.Web.Gate.Proxy.GateHandshake.LoopParameter)]
+    private string? LoopApp { get; set; }
+
     [SupplyParameterFromForm(FormName = "signin")]
     private string? Username { get; set; }
 
@@ -184,6 +203,8 @@
     private string? _notice;
     private string? _pendingKey;
     private string? _singleSignOnName;
+    private HomePort.Web.Gate.Proxy.GateRoute? _loop;
+    private bool _firstRun;
     private HomePort.Web.SelfService.SignInLink? _resetLink;
     private HomePort.Web.SelfService.SignInLink? _registerLink;
 
@@ -192,6 +213,11 @@
     private string? LinkTarget => _settings.NewTab ? "_blank" : null;
 
     private string? LinkRel => _settings.NewTab ? "noopener noreferrer" : null;
+
+    // The app's address on HomePort's scheme, as the handshake uses it.
+    private string LoopRetryUrl => Uri.TryCreate(HomePort.Web.Gate.SignInLinks.PortalBase(HttpContext), UriKind.Absolute, out var portal)
+        ? $"{portal.Scheme}://{_loop!.Host}/"
+        : "/";
 
     // Back to the password form (or the plain sign-in page after single sign-on), keeping where to go afterwards.
     private string StartOverUrl
@@ -262,8 +288,50 @@
         if (HttpMethods.IsGet(HttpContext.Request.Method) && CurrentUser.From(HttpContext).IsSignedIn)
         {
             var crossSite = HttpContext.Request.Headers["Sec-Fetch-Site"].ToString() == "cross-site";
+            _loop = LoopingApp(crossSite);
+            if (_loop is not null)
+            {
+                return;
+            }
+
             Navigation.NavigateTo(crossSite ? SignInContinue.AfterPost(_returnTo) : _returnTo);
         }
+
+        // A fresh install, no accounts at all: nobody could set HomePort up from a sign-in form, so the setup token's
+        // first-run card takes its place (HomePort__Setup__Enabled=false turns both off). ?local=1 still shows the form.
+        // A setup post always gets the card, so its handler runs and says so even if someone finished setup meanwhile.
+        _firstRun = Local != "1" && Setup.Enabled && (await IsSetupPostAsync() || !await Db.Users.AnyAsync(Aborted));
+    }
+
+    private async Task<bool> IsSetupPostAsync() =>
+        HttpMethods.IsPost(HttpContext.Request.Method) && HttpContext.Request.HasFormContentType &&
+        (await HttpContext.Request.ReadFormAsync(Aborted))["_handler"] == "setup";
+
+    /// <summary>
+    /// The gated app this signed-in session keeps being sent back here from, if it's a loop (<see cref="HomePort.Web.Gate.Proxy.GateSignInLoops"/>):
+    /// one named by the handshake, or the app the return address is on. A trip from another site isn't counted: the
+    /// gate ignores the shared cookie on those, and the landing page starts a fresh one.
+    /// </summary>
+    private HomePort.Web.Gate.Proxy.GateRoute? LoopingApp(bool crossSite)
+    {
+        if (CurrentUser.From(HttpContext).SessionId is not { } sessionId)
+        {
+            return null;
+        }
+
+        if (LoopApp is not null)
+        {
+            return int.TryParse(LoopApp, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var appId) &&
+                   Loops.IsLooping(appId, sessionId)
+                ? Gate.Find(appId)
+                : null;
+        }
+
+        return !crossSite && Uri.TryCreate(_returnTo, UriKind.Absolute, out var target) &&
+               Gate.Match(new HostString(target.Authority)) is { HostOnlyCookie: false } route &&
+               Loops.Note(route.Id, sessionId)
+            ? route
+            : null;
     }
 
     private async Task SignInAsync()

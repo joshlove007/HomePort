@@ -280,9 +280,16 @@ public sealed class AdminCliTests : IDisposable
     [Fact]
     public async Task Create_admin_makes_a_first_admin_who_can_sign_in()
     {
+        // A setup token HomePort wrote at startup, as there was no Admin.
+        _ = _factory.Services;
+        var tokenFile = Path.Combine(_factory.DataPath, "setup-token");
+        await File.WriteAllTextAsync(tokenFile, "hps_made-at-startup", Ct);
+
         var (code, output) = await RunAsync("First-admin-pass-1\n", "create-admin", "root", "--email", "root@example.test");
 
         Assert.Equal(0, code);
+        // The token is dead now, so its file goes too.
+        Assert.False(File.Exists(tokenFile));
         Assert.Contains("Created the Admin account root", output, StringComparison.Ordinal);
         Assert.Contains("Next steps:", output, StringComparison.Ordinal);
         Assert.Contains("Moving from Organizr? Its import keeps Organizr's user ids", output, StringComparison.Ordinal);
