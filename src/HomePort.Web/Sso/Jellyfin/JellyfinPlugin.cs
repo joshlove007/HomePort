@@ -18,7 +18,7 @@ internal static class JellyfinPlugin
 
     public const string NotConfigured = "Set the Jellyfin API URL and API key first";
 
-    /// <summary>The oldest Jellyfin the plugin's releases are built for (their manifest's <c>targetAbi</c>).</summary>
+    /// <summary>The oldest Jellyfin the plugin's releases are built for (the lowest <c>targetAbi</c> in its manifest).</summary>
     public const string MinimumJellyfin = "10.11";
 
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
@@ -103,12 +103,14 @@ internal static class JellyfinPlugin
             }
             catch (IntegrationException exception) when (exception.Status == StatusCodes.Status404NotFound)
             {
-                // Jellyfin only installs a release built for its own version, and says 404 when the repository has none.
+                // Jellyfin only installs a release built for its own version, and says 404 when the repository has none
+                // (or when it couldn't read the repository at all).
                 var version = (await client.GetSystemInfoAsync(admin, cancellationToken)).Version;
-                var running = Version.TryParse(version, out var parsed) ? $"Jellyfin {parsed}" : "Jellyfin";
                 return new Result(
                     StatusCodes.Status500InternalServerError,
-                    $"{running} found no release of {Name} it can install: the plugin is built for newer Jellyfin versions ({MinimumJellyfin} and up when this HomePort came out). Also check that Jellyfin can download the plugin repository.");
+                    Version.TryParse(version, out var parsed) && parsed < Version.Parse(MinimumJellyfin)
+                        ? $"Jellyfin {parsed} is too old for {Name}: its releases are built for Jellyfin {MinimumJellyfin} and newer. Update Jellyfin first."
+                        : $"Jellyfin found no release of {Name} it can install. Check the plugin repository address and that Jellyfin can download it.");
             }
 
             step = "waiting for the install";

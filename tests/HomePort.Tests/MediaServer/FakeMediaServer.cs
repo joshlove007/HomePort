@@ -83,6 +83,9 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
     /// <summary>Kid can't open the music library.</summary>
     public bool KidWithoutMusic { get; set; }
 
+    /// <summary>Kid can't see the album for its parental rating.</summary>
+    public bool AlbumRated { get; set; }
+
     /// <summary>
     /// Latest episodes come grouped, as Jellyfin groups several new episodes of one show: the show first (it has the
     /// newest episode, but its own date is old), then another show's single newer episode.
@@ -199,7 +202,7 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
     private bool Sees(string? user, string id) => LibrariesOf(user).Contains(Library.GetValueOrDefault(id, FilmsLibraryId)) && !Blocked(user, id);
 
     /// <summary>Hidden from kid by its parental rating, whatever the library.</summary>
-    private static bool Blocked(string? user, string id) => user == KidId && id == RatedMovieId;
+    private bool Blocked(string? user, string id) => user == KidId && (id == RatedMovieId || (AlbumRated && id == AlbumId));
 
     private static readonly Dictionary<string, string> Library = new()
     {

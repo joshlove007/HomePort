@@ -469,24 +469,29 @@ public sealed class MediaServerWidgetTests
     }
 
     [Theory]
-    [InlineData("jellyfin", false)]
-    [InlineData("jellyfin", true)]
-    [InlineData("emby", false)]
-    [InlineData("emby", true)]
-    public async Task Music_albums_show_only_when_the_account_can_open_their_library_also_on_emby_where_they_have_no_ancestors(string type, bool withoutMusic)
+    [InlineData("jellyfin", false, false)]
+    [InlineData("jellyfin", true, false)]
+    [InlineData("jellyfin", false, true)]
+    [InlineData("emby", false, false)]
+    [InlineData("emby", true, false)]
+    [InlineData("emby", false, true)]
+    public async Task Music_albums_show_only_when_the_account_may_see_them_also_on_emby_where_they_have_no_ancestors(string type, bool withoutMusic, bool rated)
     {
         using var app = new MediaTestApp(type);
         await app.SetUpAsync();
         using var user = await app.ClientAsync("album", GroupLevels.User);
         app.Fake.KidWithoutMusic = withoutMusic;
+        app.Fake.AlbumRated = rated;
+        var shown = !withoutMusic && !rated;
 
         var metadata = await CompatCalls.PostAsync(user, $"/api/v2/homepage/{type}/metadata", new { key = FakeMediaServer.AlbumId });
         var image = await ImageAsync(user, type, FakeMediaServer.AlbumId);
 
         metadata.AssertSuccess(null);
-        Assert.Equal(withoutMusic ? 0 : 1, metadata.Data.GetProperty("content").GetArrayLength());
-        Assert.Equal(withoutMusic ? HomepageImages.Placeholder : FakeMediaServer.Jpeg, image);
-        // Emby: one query asking for albums by type per library the account can open, and the answer is kept.
+        Assert.Equal(shown ? 1 : 0, metadata.Data.GetProperty("content").GetArrayLength());
+        Assert.Equal(shown ? FakeMediaServer.Jpeg : HomepageImages.Placeholder, image);
+        Assert.Equal(shown ? 1 : 0, app.Fake.Count($"/Items/{FakeMediaServer.AlbumId}/Images/Primary"));
+        // Emby: one query as the account asking for albums by type per library it can open, and the answer is kept.
         var typed = app.Fake.Requests.Where(request => request.PathAndQuery.Contains("IncludeItemTypes=MusicAlbum", StringComparison.Ordinal)).ToList();
         Assert.Equal(type == "jellyfin" ? 0 : withoutMusic ? 2 : 3, typed.Count);
         Assert.All(typed, request =>

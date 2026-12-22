@@ -161,23 +161,23 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
         Assert.True(_app.Jellyfin.Called("POST /Packages/Installed/HomePort%20SSO"));
     }
 
-    [Fact]
-    public async Task Installing_on_a_jellyfin_no_release_is_built_for_says_so()
+    [Theory]
+    [InlineData("10.8.13", "Jellyfin 10.8.13 is too old for HomePort SSO: its releases are built for Jellyfin 10.11 and newer. Update Jellyfin first.")]
+    [InlineData("12.4.0", "Jellyfin found no release of HomePort SSO it can install. Check the plugin repository address and that Jellyfin can download it.")]
+    public async Task Installing_when_jellyfin_finds_no_release_for_itself_says_why(string version, string message)
     {
         await _app.ResetAsync();
         HealthyInstall();
         // As Jellyfin 10.8.13 answers when the manifest has no release for its version (HomePort SSO targets 10.11).
         _app.Jellyfin.On("POST /Packages/Installed/HomePort%20SSO", _ => FakeApp.Json(
             """{"type":"https://tools.ietf.org/html/rfc7231#section-6.5.4","title":"Not Found","status":404}""", HttpStatusCode.NotFound));
-        _app.Jellyfin.On("GET /System/Info", _ => FakeApp.Json("""{"ServerName":"media","Version":"10.8.13","Id":"server-1","HasPendingRestart":false}"""));
-        using var coAdmin = await _app.SignedInBrowserAsync(await _app.AddUserAsync("old-jellyfin-coadmin", groupId: GroupLevels.CoAdmin));
+        _app.Jellyfin.On("GET /System/Info", _ => FakeApp.Json($$"""{"ServerName":"media","Version":"{{version}}","Id":"server-1","HasPendingRestart":false}"""));
+        using var coAdmin = await _app.SignedInBrowserAsync(await _app.AddUserAsync($"no-release-coadmin-{version.Replace('.', '-')}", groupId: GroupLevels.CoAdmin));
 
         using var response = await coAdmin.PostAsync(new Uri(PluginPath, UriKind.Relative), null, Ct);
 
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
-        Assert.StartsWith(
-            $"Jellyfin 10.8.13 found no release of HomePort SSO it can install: the plugin is built for newer Jellyfin versions ({JellyfinPlugin.MinimumJellyfin} and up",
-            (await EnvelopeAsync(response)).GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(message, (await EnvelopeAsync(response)).GetProperty("message").GetString());
         Assert.False(_app.Jellyfin.Called("POST /System/Restart"));
     }
 
