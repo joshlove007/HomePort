@@ -553,9 +553,10 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
         var refusing = new Tab { Name = "Sweep Refuses", Url = "https://sweep-refuses.example.test/", Type = TabType.Iframe, Enabled = true };
         var fine = new Tab { Name = "Sweep Fine", Url = "https://sweep-fine.example.test/", Type = TabType.Iframe, Enabled = true };
         var personal = new Tab { Name = "Sweep Personal", Url = "https://sweep-refuses.example.test/{username}/", Type = TabType.Iframe, Enabled = true };
+        var local = new Tab { Name = "Sweep Local", Url = "http://localhost:8123/", Type = TabType.Iframe, Enabled = true };
         await _factory.Host.UpdateAsync(async db =>
         {
-            db.Tabs.AddRange(refusing, fine, personal);
+            db.Tabs.AddRange(refusing, fine, personal, local);
             await db.SaveChangesAsync(Ct);
         });
         _factory.App.Respond = (request, _) =>
@@ -571,11 +572,13 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
         var admin = await _factory.Host.AddUserAsync("sweep-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
 
         await TabFrameSweep.RunAsync(_factory.Host.Services.GetRequiredService<IServiceScopeFactory>(), new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null),
-            FrameCheckTests.LocalPortal, [refusing.Id, fine.Id, personal.Id], "a test", Ct);
+            new Uri("https://homeport.example.test"), [refusing.Id, fine.Id, personal.Id, local.Id], "a test", Ct);
 
-        Assert.True(await HintAsync(refusing));
+        Assert.True(await HintAsync(refusing, new Uri("https://homeport.example.test")));
         Assert.False(await AnyHintAsync(fine));
-        // An address with variables opens somewhere else for each person, so it isn't contacted.
+        // An app on this computer would read as http:// under https:// (mixed content), which browsers allow for it.
+        Assert.False(await AnyHintAsync(local));
+        // Neither it nor an address with variables (somewhere else for each person) is contacted.
         Assert.Equal(2, _factory.App.Requests.Count);
         await using var scope = _factory.Host.Services.CreateAsyncScope();
         var entry = Assert.Single(scope.ServiceProvider.GetRequiredService<HomePortDb>().AuditLog.Where(e => e.Action == "tab.framecheck" && e.UserId == admin.Id));

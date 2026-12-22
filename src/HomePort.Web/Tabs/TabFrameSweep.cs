@@ -50,7 +50,9 @@ internal static partial class TabFrameSweep
         var refusing = 0;
         foreach (var tab in tabs)
         {
-            if (!TabFrameHints.Rememberable(tab.Url) || !FrameCheck.IsCheckableUrl(tab.Url, out _))
+            // An app on the viewer's own computer is never contacted, and an http:// one there isn't mixed content for
+            // browsers (portal.js lets people show it), so a check could only record a wrong "blocked".
+            if (!TabFrameHints.Rememberable(tab.Url) || !FrameCheck.IsCheckableUrl(tab.Url, out var address) || IsLoopback(address))
             {
                 continue;
             }
@@ -68,6 +70,10 @@ internal static partial class TabFrameSweep
             await db.SaveChangesAsync(cancellationToken);
         }
     }
+
+    /// <summary>The hosts browsers treat as this computer: localhost, *.localhost and loopback addresses (portal.js's list).</summary>
+    internal static bool IsLoopback(Uri address) =>
+        address.IsLoopback || address.IdnHost.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
 
     [LoggerMessage(EventId = 1401, Level = LogLevel.Warning, Message = "Frame check after {After} stopped ({Error})")]
     private static partial void LogFailed(ILogger logger, string after, string error);

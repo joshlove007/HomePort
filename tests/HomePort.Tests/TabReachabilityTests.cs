@@ -104,17 +104,11 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
     [InlineData("unavailable")]
     public async Task A_refusal_or_a_proxy_saying_the_app_is_gone_is_down(string behaviour)
     {
-        _factory.App.Respond = async (_, cancellationToken) =>
+        _factory.App.Respond = (_, _) => behaviour switch
         {
-            switch (behaviour)
-            {
-                case "refused":
-                    throw new HttpRequestException(HttpRequestError.ConnectionError, "synthetic refusal");
-                case "bad-gateway":
-                    return new HttpResponseMessage(HttpStatusCode.BadGateway);
-                default:
-                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
-            }
+            "refused" => throw new HttpRequestException(HttpRequestError.ConnectionError, "synthetic refusal"),
+            "bad-gateway" => Answer(HttpStatusCode.BadGateway),
+            _ => Answer(HttpStatusCode.ServiceUnavailable),
         };
         var tab = await AddTabAsync($"{behaviour}.example.test");
         using var client = await UserAsync();
