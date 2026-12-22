@@ -46,6 +46,7 @@ internal static class AdminCommands
         ["unlink", var user, var provider, "--force"] => new("unlink", user, provider.ToLowerInvariant(), Force: true),
         ["set-ldap-ca", var path] when path.Length > 0 => new("set-ldap-ca", CertificatePath: path),
         ["create-token", .. var rest] when AdminTokenCommand.Parse(rest) is { } token => new("create-token", Token: token),
+        ["setup-token"] => new("setup-token"),
         _ => null,
     };
 
@@ -78,6 +79,11 @@ internal static class AdminCommands
         if (command.Name == "create-token")
         {
             return await AdminTokenCommand.RunAsync(command, services, output);
+        }
+
+        if (command.Name == "setup-token")
+        {
+            return await SetupTokenAsync(services, command, output);
         }
 
         // Asked before the write transaction starts (typing takes a while, and so may the identity provider), and only
@@ -600,6 +606,44 @@ internal static class AdminCommands
         value.Length == 0 || value.Any(char.IsControl) ? null
         : value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or '@' or '+' or ',' or ':' or '/') ? value
         : "'" + value.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+
+    /// <summary>
+    /// Prints the setup token from the data folder's setup-token file while no Admin exists (the image has no <c>cat</c>),
+    /// alone on standard output. Audited without the token.
+    /// </summary>
+    private static async Task<int> SetupTokenAsync(IServiceProvider services, Command command, TextWriter output)
+    {
+        if (await InScopeAsync(services, (_, db) => db.Users.AnyAsync(u => u.GroupId == GroupLevels.Admin)))
+        {
+            return await RefuseAsync(services, command, output,
+                "HomePort has an Admin, so setup is closed and there's no setup token. Make an API token with create-token instead.");
+        }
+
+        var path = AdminApi.SetupOptions.TokenPath(services.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>());
+        var token = File.Exists(path) ? (await File.ReadAllTextAsync(path)).Trim() : string.Empty;
+        if (!token.StartsWith(AdminApi.SetupToken.Prefix, StringComparison.Ordinal))
+        {
+            return await RefuseAsync(services, command, output,
+                "There's no setup-token file. HomePort writes one at startup while no Admin exists, unless HomePort__Setup__Enabled or " +
+                "HomePort__Setup__TokenFile is false. Restart HomePort, or use create-admin.");
+        }
+
+        var ends = File.GetLastWriteTimeUtc(path) + AdminApi.SetupToken.Lifetime;
+        if (ends <= services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime)
+        {
+            return await RefuseAsync(services, command, output,
+                "The setup token ran out (it works for an hour after HomePort starts). Restart HomePort for a new one, or use create-admin.");
+        }
+
+        await InScopeAsync(services, async (scope, db) =>
+        {
+            AdminAudit.Add(db, Caller, scope.GetRequiredService<TimeProvider>(), "admin-cli.setup-token", "The setup token was read from the data folder");
+            return await db.SaveChangesAsync();
+        });
+        await Console.Error.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"The setup token, valid until {ends:HH:mm} UTC, for POST /api/admin/v1/setup:"));
+        await output.WriteLineAsync(token);
+        return 0;
+    }
 
     /// <summary>Prints why, and records the refusal in a transaction of its own (the command's was rolled back).</summary>
     internal static async Task<int> RefuseAsync(IServiceProvider services, Command command, TextWriter output, string message)
