@@ -12,7 +12,10 @@ internal sealed record BackupNote(string Kind, string? Version, string? Migratio
     public const string Scheduled = "scheduled";
     public const string BeforeRestore = "before-restore";
 
-    /// <summary>A safety copy taken before a restore that then wasn't applied: an ordinary backup of the database as it was.</summary>
+    /// <summary>
+    /// A safety copy taken before a restore whose database swap hasn't happened (yet, or ever, when it wasn't applied): an
+    /// ordinary backup of the database as it was. It becomes <see cref="BeforeRestore"/> once the swap is done.
+    /// </summary>
     public const string BeforeFailedRestore = "before-failed-restore";
 
     /// <summary>What a backup without a note is: the copy taken before migrations.</summary>
