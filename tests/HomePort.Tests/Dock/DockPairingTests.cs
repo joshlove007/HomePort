@@ -1,0 +1,378 @@
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Dock;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Dock;
+
+/// <summary>Pairing (protocol §10) end to end against the fake app: state, the intersection of grants and the framing proof.</summary>
+public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
+{
+    private static readonly Uri Host = new("https://homepage.example.test/");
+
+    private readonly Fixture _fixture;
+
+    public DockPairingTests(Fixture fixture)
+    {
+        _fixture = fixture;
+        fixture.App.RootRedirects = 0;
+        fixture.App.RedirectTarget = "/signin";
+        fixture.App.CspOverride = null;
+        while (fixture.App.FrameAncestors.TryTake(out _))
+        {
+        }
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public sealed class Fixture : IAsyncDisposable
+    {
+        public FakeDockApp App { get; } = new();
+
+        public HomePortFactory Host { get; }
+
+        public Fixture() => Host = new HomePortFactory
+        {
+            TestServices = services => services.AddSingleton(new DockFetchSettings(TimeSpan.FromMinutes(5), (_, _) => new KeptHandler(App.Handler))),
+        };
+
+        public async ValueTask DisposeAsync()
+        {
+            await Host.DisposeAsync();
+            await App.DisposeAsync();
+        }
+    }
+
+    /// <summary>A signed-in user of <paramref name="group"/> as the admin pages see them, with their live session.</summary>
+    private async Task<CurrentUser> SignInAsync(int group = GroupLevels.Admin)
+    {
+        var user = await _fixture.Host.AddUserAsync("dock-" + Guid.NewGuid().ToString("N")[..8], group);
+        using var client = await _fixture.Host.SignedInClientAsync(user);
+        string? session = null;
+        await _fixture.Host.UpdateAsync(async db => session = await db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).SingleAsync(Ct));
+        return new CurrentUser(user.Id, user.Username, group, session);
+    }
+
+    private async Task<T> InScopeAsync<T>(Func<IServiceProvider, Task<T>> work)
+    {
+        await using var scope = _fixture.Host.Services.CreateAsyncScope();
+        return await work(scope.ServiceProvider);
+    }
+
+    private static Tab Draft(string name) => new() { Name = name, Image = "dashboard-icons::ship", Enabled = true, GroupId = GroupLevels.User };
+
+    private Task<DockManifest> ManifestAsync(CurrentUser admin) =>
+        InScopeAsync(async services => (await DockConnect.FindAsync(services, admin, FakeDockApp.Origin, Host, Ct)).Value ?? throw new InvalidOperationException("No manifest"));
+
+    private static DockRequest Everything(DockManifest manifest) => new(
+        [.. DockGrants.Known(manifest.Capabilities, DockGrants.Capabilities)], manifest.Permissions, manifest.Sandbox, WeakerIsolationAccepted: false);
+
+    /// <summary>Starts pairing and returns the approval page's address and its parameters.</summary>
+    private async Task<(Uri Url, Dictionary<string, string> Query)> StartAsync(CurrentUser admin, DockManifest manifest, DockRequest request, Tab draft)
+    {
+        var (url, error) = await InScopeAsync(services => DockConnect.StartAsync(services, admin, Host, manifest, request, draft, Ct));
+        Assert.True(url is not null, error);
+        var uri = new Uri(url!);
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query).ToDictionary(p => p.Key, p => p.Value.ToString());
+        return (uri, query);
+    }
+
+    private Task<DockOutcome> FinishAsync(CurrentUser admin, string? state, string result, string capabilities) =>
+        InScopeAsync(services => DockConnect.FinishAsync(services, admin, state, result, capabilities, Ct));
+
+    private Task<(Tab? Tab, DockApp? Dock)> SavedAsync(string name) => InScopeAsync(async services =>
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var tab = await db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Name == name, Ct);
+        return (tab, tab is null ? null : await DockApps.FindAsync(services.GetRequiredService<SettingsStore>(), tab.Id, Ct));
+    });
+
+    [Fact]
+    public async Task Pairing_opens_the_apps_page_with_the_specs_parameters()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+
+        var (url, query) = await StartAsync(admin, manifest, Everything(manifest), Draft("Pair params"));
+
+        Assert.Equal("https://ship.example.test/connect/dock", url.GetLeftPart(UriPartial.Path));
+        Assert.Equal("1", query["dock"]);
+        Assert.Equal("https://homepage.example.test", query["host_origin"]);
+        Assert.Equal("https://homepage.example.test/admin/dock/return", query["return_uri"]);
+        Assert.Equal("theme navigate sections badge search shortcuts", query["capabilities"]);
+        Assert.Matches("^[A-Za-z0-9_-]{43}$", query["state"]);
+    }
+
+    [Fact]
+    public async Task Finishing_grants_only_what_both_sides_approved_once_framing_is_allowed()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        var request = Everything(manifest) with { Capabilities = ["theme", "navigate", "sections"] };
+        var (_, query) = await StartAsync(admin, manifest, request, Draft("Pair ok"));
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+
+        // A forged return can only narrow: "search" wasn't asked for, "telepathy" isn't a thing.
+        var outcome = await FinishAsync(admin, query["state"], "allowed", "theme sections search telepathy");
+
+        Assert.True(outcome.Succeeded, outcome.Message);
+        var (tab, dock) = await SavedAsync("Pair ok");
+        Assert.Equal(TabType.Iframe, tab!.Type);
+        Assert.Equal("https://ship.example.test/", tab.Url);
+        Assert.Equal("theme sections", dock!.Grants);
+        Assert.Equal("clipboard-write", dock.Permissions);
+        Assert.Equal("allow-downloads", dock.Sandbox);
+        Assert.Equal(FakeDockApp.Origin, dock.Origin);
+        Assert.False(dock.Manual);
+        Assert.Equal(manifest.Json, dock.Manifest);
+        Assert.Equal("https://ship.example.test/", dock.ManifestBase);
+    }
+
+    [Fact]
+    public async Task State_is_used_once()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        var (_, query) = await StartAsync(admin, manifest, Everything(manifest), Draft("Pair once"));
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+
+        Assert.True((await FinishAsync(admin, query["state"], "allowed", "theme")).Succeeded);
+        Assert.False((await FinishAsync(admin, query["state"], "allowed", "theme")).Succeeded);
+    }
+
+    [Fact]
+    public async Task State_only_works_for_the_admin_and_session_that_started_it()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        var (_, query) = await StartAsync(admin, manifest, Everything(manifest), Draft("Pair bound"));
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var otherAdmin = await SignInAsync();
+        var sameUserOtherSession = admin with { SessionId = otherAdmin.SessionId };
+
+        Assert.False((await FinishAsync(otherAdmin, query["state"], "allowed", "theme")).Succeeded);
+        Assert.False((await FinishAsync(sameUserOtherSession, query["state"], "allowed", "theme")).Succeeded);
+        Assert.False((await FinishAsync(admin, query["state"] + "x", "allowed", "theme")).Succeeded);
+        Assert.True((await FinishAsync(admin, query["state"], "allowed", "theme")).Succeeded);
+    }
+
+    [Fact]
+    public async Task Nothing_is_saved_when_the_app_doesnt_allow_HomePort_yet()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        var (_, query) = await StartAsync(admin, manifest, Everything(manifest), Draft("Pair unproven"));
+
+        var outcome = await FinishAsync(admin, query["state"], "allowed", "theme");
+
+        Assert.False(outcome.Succeeded);
+        Assert.Contains("frame-ancestors", outcome.Message, StringComparison.Ordinal);
+        Assert.Null((await SavedAsync("Pair unproven")).Tab);
+    }
+
+    [Fact]
+    public async Task A_denial_changes_nothing()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        var (_, query) = await StartAsync(admin, manifest, Everything(manifest), Draft("Pair denied"));
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+
+        Assert.False((await FinishAsync(admin, query["state"], "denied", "theme")).Succeeded);
+        Assert.Null((await SavedAsync("Pair denied")).Tab);
+    }
+
+    [Fact]
+    public async Task The_apps_approval_page_sends_the_admin_back_with_a_303()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        var (_, query) = await StartAsync(admin, manifest, Everything(manifest), Draft("Pair page"));
+        using var app = new HttpClient(new KeptHandler(_fixture.App.Handler)) { BaseAddress = new Uri(FakeDockApp.Origin) };
+
+        using var approve = await app.PostAsync(new Uri("/connect/dock", UriKind.Relative), new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["return_uri"] = query["return_uri"],
+            ["state"] = query["state"],
+            ["host_origin"] = query["host_origin"],
+            ["capabilities"] = "theme navigate",
+        }), Ct);
+
+        Assert.Equal(System.Net.HttpStatusCode.SeeOther, approve.StatusCode);
+        var back = approve.Headers.Location!;
+        Assert.StartsWith("https://homepage.example.test/admin/dock/return?", back.AbsoluteUri, StringComparison.Ordinal);
+        var returned = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(back.Query);
+        Assert.True((await FinishAsync(admin, returned["state"], returned["result"]!, returned["capabilities"]!)).Succeeded);
+        Assert.Equal("theme navigate", (await SavedAsync("Pair page")).Dock!.Grants);
+    }
+
+    [Fact]
+    public async Task Opening_the_return_page_changes_nothing()
+    {
+        var user = await _fixture.Host.AddUserAsync("dock-get-" + Guid.NewGuid().ToString("N")[..6], GroupLevels.Admin);
+        using var client = await _fixture.Host.SignedInClientAsync(user);
+
+        using var page = await client.GetAsync(new Uri("/admin/dock/return?state=whatever&result=allowed&capabilities=theme", UriKind.Relative), Ct);
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, page.StatusCode);
+        Assert.Equal("no-referrer", page.Headers.GetValues("Referrer-Policy").Single());
+        Assert.Contains("expired", await page.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Pairing_by_hand_still_needs_the_framing_proof()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+
+        var refused = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("By hand"), Ct));
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var allowed = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("By hand"), Ct));
+
+        Assert.False(refused.Succeeded);
+        Assert.True(allowed.Succeeded, allowed.Message);
+        Assert.True((await SavedAsync("By hand")).Dock!.Manual);
+    }
+
+    [Fact]
+    public async Task Only_admins_dock_apps()
+    {
+        var coAdmin = await SignInAsync(GroupLevels.CoAdmin);
+
+        var found = await InScopeAsync(services => DockConnect.FindAsync(services, coAdmin, FakeDockApp.Origin, Host, Ct));
+
+        Assert.Null(found.Value);
+        Assert.Equal(DockConnect.AdminsOnly.Message, found.Error);
+    }
+
+    [Theory]
+    [InlineData("https://homepage.example.test/")]
+    [InlineData("https://homepage.example.test/ship/")]
+    [InlineData("https://homepage.example.test:8443/")]
+    [InlineData("https://HOMEPAGE.example.test./")]
+    public async Task HomePorts_own_origin_is_never_docked(string address)
+    {
+        var admin = await SignInAsync();
+
+        var found = await InScopeAsync(services => DockConnect.FindAsync(services, admin, address, Host, Ct));
+
+        Assert.Null(found.Value);
+        Assert.Contains("HomePort's own address", found.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_app_behind_HomePorts_gate_is_never_docked()
+    {
+        var admin = await SignInAsync();
+        await _fixture.Host.UpdateAsync(async db =>
+        {
+            db.GatedApps.Add(new GatedApp { Host = "gated.example.test", BackendUrl = "http://10.0.0.9" });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        var found = await InScopeAsync(services => DockConnect.FindAsync(services, admin, "https://gated.example.test/", Host, Ct));
+        var dotted = await InScopeAsync(services => DockConnect.FindAsync(services, admin, "https://gated.example.test./", Host, Ct));
+
+        Assert.Null(found.Value);
+        Assert.Contains("gate", found.Error, StringComparison.Ordinal);
+        Assert.Contains("gate", dotted.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_new_embed_page_from_an_update_needs_its_own_framing_proof()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Moved embed"), Ct))).TabId!.Value;
+        var original = _fixture.App.Manifest;
+        try
+        {
+            _fixture.App.Manifest = original.Replace("\"url\": \"/\"", "\"url\": \"/signin\"", StringComparison.Ordinal);
+            var fresh = await ManifestAsync(admin);
+            while (_fixture.App.FrameAncestors.TryTake(out _))
+            {
+            }
+
+            var refused = await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, fresh, Host, Ct));
+            Assert.NotNull(refused);
+            Assert.Equal("https://ship.example.test/", (await SavedAsync("Moved embed")).Tab!.Url);
+
+            _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+            Assert.Null(await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, fresh, Host, Ct)));
+            Assert.Equal("https://ship.example.test/signin", (await SavedAsync("Moved embed")).Tab!.Url);
+        }
+        finally
+        {
+            _fixture.App.Manifest = original;
+        }
+    }
+
+    [Fact]
+    public async Task Undocking_keeps_the_tab()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var outcome = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Undock me"), Ct));
+
+        Assert.Null(await InScopeAsync(services => DockConnect.UndockAsync(services, admin, outcome.TabId!.Value, Ct)));
+        var (tab, dock) = await SavedAsync("Undock me");
+        Assert.NotNull(tab);
+        Assert.Null(dock);
+    }
+
+    [Fact]
+    public async Task Check_again_marks_the_tab_blocked_only_when_the_app_says_no()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Check again"), Ct))).TabId!.Value;
+        while (_fixture.App.FrameAncestors.TryTake(out _))
+        {
+        }
+
+        // An answer HomePort can't use (a redirect elsewhere) says nothing about browsers.
+        _fixture.App.RootRedirects = 1;
+        _fixture.App.RedirectTarget = "https://elsewhere.example.test/";
+        Assert.False((await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct))).Succeeded);
+        Assert.False(await BlockedAsync(tabId));
+
+        // A bare page without framing headers (a proxy's error page while the app restarts) isn't a refusal either.
+        _fixture.App.RootRedirects = 0;
+        _fixture.App.CspOverride = string.Empty;
+        Assert.False((await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct))).Succeeded);
+        Assert.False(await BlockedAsync(tabId));
+
+        _fixture.App.CspOverride = null;
+        Assert.False((await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct))).Succeeded);
+        Assert.True(await BlockedAsync(tabId));
+        Assert.False((await SavedAsync("Check again")).Dock!.LastCheckAllowed);
+    }
+
+    private Task<bool> BlockedAsync(int tabId) => InScopeAsync(async services =>
+    {
+        var tab = await services.GetRequiredService<HomePortDb>().Tabs.AsNoTracking().SingleAsync(t => t.Id == tabId, Ct);
+        return (await HomePort.Web.Tabs.TabFrameHints.LoadAsync(services.GetRequiredService<SettingsStore>(), Ct)).IsBlocked(tab, Host);
+    });
+}
+/// <summary>The pairing store on its own: expiry and the single use.</summary>
+public sealed class DockPairingStoreTests
+{
+    [Fact]
+    public void A_pairing_expires_after_ten_minutes()
+    {
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var pairing = new DockPairing(clock);
+        var admin = new CurrentUser(1, "admin", GroupLevels.Admin, "session-1");
+        var manifest = DockManifest.Parse(FakeDockApp.DefaultManifest, FakeDockApp.Origin, out _)!;
+        var state = pairing.Start(admin, new Uri("https://homepage.example.test/"), manifest, new DockRequest([], [], [], false), new Tab { Name = "x" });
+
+        clock.Advance(TimeSpan.FromMinutes(9));
+        Assert.NotNull(pairing.Peek(state, admin));
+        clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Null(pairing.Take(state, admin));
+    }
+}

@@ -6,6 +6,7 @@ using HomePort.Integrations;
 using HomePort.Integrations.Arr;
 using HomePort.Integrations.Sabnzbd;
 using HomePort.Integrations.HealthChecks;
+using HomePort.Integrations.JDownloader;
 using HomePort.Integrations.JellyStat;
 using HomePort.Integrations.RTorrent;
 using HomePort.Integrations.Pihole;
@@ -60,7 +61,7 @@ internal static class CredentialBindings
         new("homepage.deluge", ["homepage.deluge.password"], [], IntegrationAddress),
         new("homepage.rtorrent", ["homepage.rtorrent.password"], [], IntegrationAddress, Resolve: RTorrentTarget),
         new("homepage.utorrent", ["homepage.utorrent.password"], [], IntegrationAddress),
-        new("homepage.jdownloader", ["homepage.jdownloader.password"], [], IntegrationAddress),
+        new("homepage.jdownloader", ["homepage.jdownloader.password"], [], url => JDownloaderSettings.EndpointFor(url)?.AbsoluteUri),
         new("homepage.tautulli", ["homepage.tautulli.apiKey"], [], TautulliAddress),
         new("homepage.uptimekuma", ["homepage.uptimekuma.apiKey"], [], IntegrationAddress),
         new("homepage.ship", ["homepage.ship.metricsToken"], ["tokenFile"], IntegrationAddress),

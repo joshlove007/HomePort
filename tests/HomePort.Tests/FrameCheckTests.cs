@@ -293,6 +293,8 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
         Assert.False(request.Headers.Contains("Cookie"));
         Assert.Null(request.Headers.Authorization);
         Assert.Equal(HttpMethod.Get, request.Method);
+        // Asked as a frame, as a browser would: some apps refuse only windows.
+        Assert.Equal("iframe", request.Headers.GetValues("Sec-Fetch-Dest").Single());
     }
 
     [Fact]

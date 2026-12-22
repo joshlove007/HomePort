@@ -109,9 +109,11 @@ public static partial class DatabaseSetup
     }
 
     /// <summary>
-    /// Gives a finished copy its backup name, <c>homeport-&lt;yyyyMMddHHmmss&gt;.db</c> (UTC), or the next free one with
-    /// <c>-2</c> to <c>-99</c> when backups land in the same second, and never replaces one: every backup HomePort makes
-    /// (before migrations, before a restore, by hand, scheduled) comes through here. Returns the full path.
+    /// Gives a finished copy its backup name, <c>homeport-&lt;yyyyMMddHHmmss&gt;.db</c> (UTC), or with <c>-2</c> to
+    /// <c>-99</c> when backups land in the same second, and never replaces one: every backup HomePort makes (before
+    /// migrations, before a restore, by hand, scheduled) comes through here. The number comes after the highest one that
+    /// second already has, never in a gap a deleted backup left, so the numbers keep the order the backups were made in
+    /// (the retention sorts by them). Returns the full path.
     /// </summary>
     /// <remarks>
     /// <see cref="File.Move(string, string, bool)"/> without overwrite is only atomic on Windows: on Linux .NET checks
@@ -126,7 +128,13 @@ public static partial class DatabaseSetup
         await BackupNaming.WaitAsync(cancellationToken);
         try
         {
-            for (var n = 1; n <= 99; n++)
+            var first = 1;
+            foreach (var existing in Directory.EnumerateFiles(folder, $"homeport-{stamp}*.db"))
+            {
+                first = Math.Max(first, BackupNumber(Path.GetFileName(existing)) + 1);
+            }
+
+            for (var n = first; n <= 99; n++)
             {
                 var name = n == 1 ? $"homeport-{stamp}.db" : $"homeport-{stamp}-{n.ToString(System.Globalization.CultureInfo.InvariantCulture)}.db";
                 var path = Path.Combine(folder, name);
@@ -154,6 +162,17 @@ public static partial class DatabaseSetup
         }
 
         throw new IOException("Too many backups in one second.");
+    }
+
+    /// <summary>The number in a backup's name: 1 for <c>homeport-&lt;stamp&gt;.db</c>, n for <c>homeport-&lt;stamp&gt;-n.db</c>.</summary>
+    public static int BackupNumber(string name)
+    {
+        // "homeport-" and the 14-digit stamp, then "-n".
+        var stem = Path.GetFileNameWithoutExtension(name);
+        return stem.Length > 24 && stem[23] == '-' &&
+            int.TryParse(stem.AsSpan(24), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number)
+            ? number
+            : 1;
     }
 
     /// <summary>

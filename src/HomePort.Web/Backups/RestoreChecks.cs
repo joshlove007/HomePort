@@ -200,10 +200,11 @@ internal static class RestoreChecks
             problems.Add("The database is damaged (SQLite's integrity check failed).");
         }
 
-        var orphans = await db.Database.SqlQueryRaw<string>("SELECT \"table\" AS Value FROM pragma_foreign_key_check").ToListAsync(cancellationToken);
-        if (orphans.Count > 0)
+        var orphans = await db.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM pragma_foreign_key_check").SingleAsync(cancellationToken);
+        if (orphans > 0)
         {
-            problems.Add($"{orphans.Count} rows point at rows that don't exist ({string.Join(", ", orphans.Distinct(StringComparer.Ordinal))}).");
+            var tables = await db.Database.SqlQueryRaw<string>("SELECT DISTINCT \"table\" AS Value FROM pragma_foreign_key_check").ToListAsync(cancellationToken);
+            problems.Add($"{orphans} rows point at rows that don't exist ({string.Join(", ", tables)}).");
         }
     }
 
@@ -225,23 +226,43 @@ internal static class RestoreChecks
         }
     }
 
-    // Reads the main tables through HomePort's own model, so a value it can't map shows up here rather than after a restart.
+    // Reads the main tables through HomePort's own model, so a value it can't map shows up here rather than after a
+    // restart. The sign-in tables are empty by now, but reading them still checks their columns (an archive whose
+    // Sessions has no Method column would let nobody sign in). Rows are streamed: a big table is never held in memory.
     private static async Task CheckReadableAsync(HomePortDb db, List<string> problems, CancellationToken cancellationToken)
     {
-        try
+        var unreadable = new List<string>();
+        await ReadAsync("Users", db.Users);
+        await ReadAsync("Groups", db.Groups);
+        await ReadAsync("Categories", db.Categories);
+        await ReadAsync("Tabs", db.Tabs);
+        await ReadAsync("HomepageItems", db.HomepageItems);
+        await ReadAsync("GatedApps", db.GatedApps);
+        await ReadAsync("ApiTokens", db.ApiTokens);
+        await ReadAsync("Settings", db.Settings);
+        await ReadAsync("Sessions", db.Sessions);
+        await ReadAsync("AccountTokens", db.AccountTokens);
+        await ReadAsync("GateHandshakeCodes", db.GateHandshakeCodes);
+        await ReadAsync("AgentPlans", db.AgentPlans);
+        await ReadAsync("IdempotencyKeys", db.IdempotencyKeys);
+        if (unreadable.Count > 0)
         {
-            await db.Users.AsNoTracking().ToListAsync(cancellationToken);
-            await db.Groups.AsNoTracking().ToListAsync(cancellationToken);
-            await db.Categories.AsNoTracking().ToListAsync(cancellationToken);
-            await db.Tabs.AsNoTracking().ToListAsync(cancellationToken);
-            await db.HomepageItems.AsNoTracking().ToListAsync(cancellationToken);
-            await db.GatedApps.AsNoTracking().ToListAsync(cancellationToken);
-            await db.ApiTokens.AsNoTracking().ToListAsync(cancellationToken);
-            await db.Settings.AsNoTracking().ToListAsync(cancellationToken);
+            problems.Add($"HomePort can't read the restored data with its own model ({string.Join(", ", unreadable)}).");
         }
-        catch (Exception exception) when (exception is InvalidOperationException or InvalidCastException or FormatException or SqliteException)
+
+        async Task ReadAsync<T>(string table, IQueryable<T> rows)
+            where T : class
         {
-            problems.Add("HomePort can't read the restored data with its own model.");
+            try
+            {
+                await foreach (var _ in rows.AsNoTracking().AsAsyncEnumerable().WithCancellation(cancellationToken))
+                {
+                }
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or InvalidCastException or FormatException or SqliteException)
+            {
+                unreadable.Add(table);
+            }
         }
     }
 

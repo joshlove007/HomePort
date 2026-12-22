@@ -173,14 +173,18 @@ public static class DownloaderHttp
     private static HttpRequestException Undecodable(Exception inner) => new("The response couldn't be decoded.", inner);
 
     /// <summary>
-    /// <see cref="JsonNode.Parse(string, JsonNodeOptions?, JsonDocumentOptions)"/> builds objects lazily, so a repeated
-    /// property name only throws when the object is first read. Reading every object here makes that happen inside the
-    /// parse's error handling instead of wherever the data is used.
+    /// <see cref="JsonNode.Parse(string, JsonNodeOptions?, JsonDocumentOptions)"/> builds objects lazily and decodes
+    /// strings only when they're read, so a repeated property name or an unpaired surrogate escape (<c>"\uD800"</c>) only
+    /// throws then. Reading every object and string here makes that happen inside the parse's error handling instead of
+    /// wherever the data is used.
     /// </summary>
     private static void Materialize(JsonNode? node)
     {
         switch (node)
         {
+            case JsonValue value when value.GetValueKind() == JsonValueKind.String:
+                _ = value.GetValue<string>();
+                break;
             case JsonObject json:
                 foreach (var property in json)
                 {

@@ -91,6 +91,10 @@ public sealed partial class OrganizrImport
 
         MapLdapBackend(run, sections["ldap"]);
         MapSelfService(run, sections);
+        if (SettingsMap.MapRTorrentEndpoint(sections["homepage.rtorrent"]) is { } rtorrentNote)
+        {
+            run.Report.Warn(rtorrentNote);
+        }
         await MapMailAsync(run, sections, cancellationToken);
         WarnAboutWeakSettings(run, sections);
         ReportIgnoredSettings(run);

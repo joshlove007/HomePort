@@ -43,6 +43,12 @@ internal static partial class AuditAlerts
     /// <summary>Written when an admin generates a new API key.</summary>
     public const string ApiKeyAction = "config.apikey";
 
+    /// <summary>Written when an admin stages a backup restore for the next start (<c>BackupsAdmin.StageAsync</c>).</summary>
+    public const string RestoreStagedAction = "database.restore.staged";
+
+    /// <summary>Written by the start that applied a staged restore (<c>BackupsAdmin.AuditOutcomeAsync</c>).</summary>
+    public const string RestoreAppliedAction = "database.restore";
+
     public static async Task ClassifyAsync(ScanContext scan, AuditEntry entry, CancellationToken cancellationToken)
     {
         switch (entry.Action)
@@ -89,6 +95,19 @@ internal static partial class AuditAlerts
                     $"{(entry.Username is null ? "The import command" : Name(entry.Username))} imported data from Organizr. Accounts, groups and " +
                     "settings may have changed: check the Users page and the audit log.",
                     entry.Time, "import", entry.Username));
+                break;
+            case RestoreStagedAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.BackupRestore, "Backup restore staged",
+                    $"{By(entry)} staged a restore from a backup archive. At HomePort's next start, accounts, groups, passwords and settings go " +
+                    "back to the archive's. Cancel it on the Backup & restore page if this wasn't planned.",
+                    entry.Time, "restore:staged:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
+                break;
+            case RestoreAppliedAction:
+                // Written by HomePort itself at the start that applied it; its entry names no one.
+                scan.Raise(new SecurityAlert(SecurityEvent.BackupRestore, "Database restored from a backup",
+                    "HomePort started with its database restored from a backup archive: accounts, groups, passwords and settings are now as " +
+                    "they were in the archive. The audit log shows who staged it.",
+                    entry.Time, "restore:applied:" + entry.Id.ToString(CultureInfo.InvariantCulture)));
                 break;
         }
     }

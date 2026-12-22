@@ -225,6 +225,7 @@ internal static class TabsCompatEndpoints
         }
 
         await TabFrameHints.ForgetAsync(db, settings, id, cancellationToken);
+        await Dock.DockApps.ForgetAsync(db, settings, id, cancellationToken);
         return OrganizrResponse.Success(message: "Tab deleted", statusCode: StatusCodes.Status204NoContent);
     }
 
