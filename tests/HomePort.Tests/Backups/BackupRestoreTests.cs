@@ -188,7 +188,7 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
         var admin = await AdminCallerAsync("restore-newer");
         using var temp = new TempDirectory();
         var copy = Path.Combine(temp.Path, "newer.db");
-        DatabaseSetup.BackUp(factory.DatabasePath, copy);
+        await DatabaseBackups.BackUpAsync(factory.DatabasePath, copy, TimeProvider.System, Ct);
         using (var connection = new SqliteConnection($"Data Source={copy};Pooling=False"))
         {
             connection.Open();
@@ -393,7 +393,7 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
         var image = Path.Combine(tabs, "upload-background.png");
         await File.WriteAllTextAsync(image, "synthetic image", Ct);
         var database = Path.Combine(data.Path, DatabaseSetup.DatabaseFileName);
-        DatabaseSetup.BackUp(factory.DatabasePath, database);
+        await DatabaseBackups.BackUpAsync(factory.DatabasePath, database, TimeProvider.System, Ct);
 
         // Another connection holds the database, so the snapshot waits (on the clock below) and tries again; meanwhile
         // the image goes, as if an admin removed it right after the snapshot read the setting that names it.
@@ -487,6 +487,55 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
             Interlocked.Exchange(ref _action, null)?.Invoke();
             return System.CreateTimer(callback, state, dueTime, period);
         }
+    }
+
+    [Fact]
+    public async Task The_newest_safety_copy_from_before_a_restore_is_kept_out_of_the_retention_until_a_newer_one()
+    {
+        using var data = new TempDirectory();
+        using var own = new HomePortFactory { Settings = [("HomePort:DataPath", data.Path)] };
+        var (admin, client) = await AdminAsync(own, "safety-copy-admin");
+        using var disposeClient = client;
+        Assert.Null(await InScopeAsync(own, services => BackupsAdmin.SaveSettingsAsync(services, admin, new BackupSettings { KeepLast = 1 }, Ct)));
+        var folder = Directory.CreateDirectory(await own.QueryAsync(db => Task.FromResult(DatabaseBackups.Folder(db)))).FullName;
+        var olderCopy = await PlantAsync(folder, new DateTime(2020, 1, 1, 12, 0, 0, DateTimeKind.Utc), BackupNote.BeforeRestore);
+        var safetyCopy = await PlantAsync(folder, new DateTime(2020, 1, 2, 12, 0, 0, DateTimeKind.Utc), BackupNote.BeforeRestore);
+        var manual = await PlantAsync(folder, new DateTime(2020, 1, 3, 12, 0, 0, DateTimeKind.Utc), BackupNote.Manual);
+
+        // A note that can't be read could be a safety copy's: the retention leaves that backup alone.
+        var unreadable = await PlantAsync(folder, new DateTime(2019, 6, 1, 12, 0, 0, DateTimeKind.Utc), BackupNote.Manual);
+        await File.WriteAllTextAsync(BackupNote.PathFor(Path.Combine(folder, unreadable)), "{ not json", Ct);
+
+        var (made, _) = await InScopeAsync(own, services => BackupsAdmin.CreateBackupAsync(services, admin, Ct));
+
+        // Keep the newest one, plus the newest safety copy on top; the older safety copy follows the retention.
+        Assert.Equal([made!.Name, safetyCopy, unreadable], (await own.QueryAsync(db => Task.FromResult(BackupCatalog.List(db)))).Select(b => b.Name));
+        Assert.False(File.Exists(Path.Combine(folder, olderCopy)));
+        Assert.False(File.Exists(Path.Combine(folder, manual)));
+        var html = await client.GetStringAsync(new Uri("/admin/backups", UriKind.Relative), Ct);
+        Assert.Contains(">Thu 2 Jan 2020</time>, kept until the next restore", html, StringComparison.Ordinal);
+        Assert.Contains("Safety copy from before the restore on <time", html, StringComparison.Ordinal);
+
+        // A newer restore's copy takes its place, and the one it replaced is pruned like any other.
+        var newerCopy = await PlantAsync(folder, new DateTime(2020, 1, 4, 12, 0, 0, DateTimeKind.Utc), BackupNote.BeforeRestore);
+        var (next, _) = await InScopeAsync(own, services => BackupsAdmin.CreateBackupAsync(services, admin, Ct));
+        Assert.Equal([next!.Name, newerCopy, unreadable], (await own.QueryAsync(db => Task.FromResult(BackupCatalog.List(db)))).Select(b => b.Name));
+
+        // An admin can still delete it by hand.
+        Assert.Null(await InScopeAsync(own, services => BackupsAdmin.DeleteBackupAsync(services, admin, newerCopy, Ct)));
+        Assert.False(File.Exists(Path.Combine(folder, newerCopy)));
+    }
+
+    // A backup file with its note, made at a given time. Its file time is a later copy's, as after moving the data folder:
+    // the order and the dates shown come from the name.
+    private static async Task<string> PlantAsync(string folder, DateTime time, string kind)
+    {
+        var name = $"homeport-{time.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture)}.db";
+        var path = Path.Combine(folder, name);
+        await File.WriteAllTextAsync(path, "synthetic backup", Ct);
+        File.SetLastWriteTimeUtc(path, new DateTime(2025, 6, 1, 12, 0, 0, DateTimeKind.Utc));
+        new BackupNote(kind, "test", null).Write(path);
+        return name;
     }
 
     private Task<(string Path, BackupManifest Manifest)> ExportWithAsync(int maxEntries = BackupArchive.MaxEntries, long maxBytes = BackupArchive.MaxExtractedBytes, long maxArchiveBytes = RestoreUpload.MaxArchiveBytes) =>
