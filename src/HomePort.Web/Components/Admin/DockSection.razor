@@ -276,7 +276,7 @@
         try
         {
             await using var scope = Scopes.CreateAsyncScope();
-            var found = await DockConnect.FindAsync(scope.ServiceProvider, await CallerAsync(), Tab.Url, Host, CancellationToken.None);
+            var found = await DockConnect.FindAsync(scope.ServiceProvider, await CallerAsync(), _dock!.ManifestBase ?? _dock.Origin + "/", Host, CancellationToken.None);
             if (found.Value is not { } manifest)
             {
                 Say(found.Error!, failed: true);
@@ -380,7 +380,7 @@
         try
         {
             await using var scope = Scopes.CreateAsyncScope();
-            var found = await DockConnect.FindAsync(scope.ServiceProvider, await CallerAsync(), Tab.Url, Host, CancellationToken.None);
+            var found = await DockConnect.FindAsync(scope.ServiceProvider, await CallerAsync(), _dock!.ManifestBase ?? _dock.Origin + "/", Host, CancellationToken.None);
             if (found.Value is not { } fresh || _snapshot is null)
             {
                 Say(found.Error ?? "HomePort couldn't read the manifest it stored.", failed: true);

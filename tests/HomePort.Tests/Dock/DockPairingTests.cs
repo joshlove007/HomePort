@@ -16,6 +16,8 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
     public DockPairingTests(Fixture fixture)
     {
         _fixture = fixture;
+        fixture.App.RootRedirects = 0;
+        fixture.App.RedirectTarget = "/signin";
         while (fixture.App.FrameAncestors.TryTake(out _))
         {
         }
@@ -123,6 +125,7 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.Equal(FakeDockApp.Origin, dock.Origin);
         Assert.False(dock.Manual);
         Assert.Equal(manifest.Json, dock.Manifest);
+        Assert.Equal("https://ship.example.test/", dock.ManifestBase);
     }
 
     [Fact]
@@ -284,8 +287,36 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.NotNull(tab);
         Assert.Null(dock);
     }
-}
 
+    [Fact]
+    public async Task Check_again_marks_the_tab_blocked_only_when_the_app_says_no()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Check again"), Ct))).TabId!.Value;
+        while (_fixture.App.FrameAncestors.TryTake(out _))
+        {
+        }
+
+        // An answer HomePort can't use (a redirect elsewhere) says nothing about browsers.
+        _fixture.App.RootRedirects = 1;
+        _fixture.App.RedirectTarget = "https://elsewhere.example.test/";
+        Assert.False((await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct))).Succeeded);
+        Assert.False(await BlockedAsync(tabId));
+
+        _fixture.App.RootRedirects = 0;
+        Assert.False((await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct))).Succeeded);
+        Assert.True(await BlockedAsync(tabId));
+        Assert.False((await SavedAsync("Check again")).Dock!.LastCheckAllowed);
+    }
+
+    private Task<bool> BlockedAsync(int tabId) => InScopeAsync(async services =>
+    {
+        var tab = await services.GetRequiredService<HomePortDb>().Tabs.AsNoTracking().SingleAsync(t => t.Id == tabId, Ct);
+        return (await HomePort.Web.Tabs.TabFrameHints.LoadAsync(services.GetRequiredService<SettingsStore>(), Ct)).IsBlocked(tab, Host);
+    });
+}
 /// <summary>The pairing store on its own: expiry and the single use.</summary>
 public sealed class DockPairingStoreTests
 {

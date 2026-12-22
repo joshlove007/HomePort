@@ -24,6 +24,9 @@ internal sealed class DockManifest
 
     public required string Origin { get; init; }
 
+    /// <summary>The app's base address the manifest was found under (<c>https://apps.example/ship/</c>), when it was fetched.</summary>
+    public string? Base { get; init; }
+
     /// <summary>The manifest exactly as fetched, kept as the snapshot.</summary>
     public required string Json { get; init; }
 
@@ -63,7 +66,7 @@ internal sealed class DockManifest
     public string EmbedUrl => Origin + EmbedPath;
 
     /// <summary>Parses and checks <paramref name="json"/> for the app on <paramref name="origin"/>; null with the problems when it fails.</summary>
-    public static DockManifest? Parse(string json, string origin, out IReadOnlyList<string> errors)
+    public static DockManifest? Parse(string json, string origin, out IReadOnlyList<string> errors, string? baseAddress = null)
     {
         var problems = new List<string>();
         errors = problems;
@@ -71,7 +74,7 @@ internal sealed class DockManifest
         {
             using var document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
             var reader = new Reader(origin, problems);
-            var manifest = reader.Manifest(document.RootElement, json);
+            var manifest = reader.Manifest(document.RootElement, json, baseAddress);
             return problems.Count == 0 ? manifest : null;
         }
         catch (JsonException)
@@ -87,7 +90,7 @@ internal sealed class DockManifest
     /// <summary>Walks the JSON, collecting every problem with where it is.</summary>
     private sealed class Reader(string origin, List<string> problems)
     {
-        public DockManifest? Manifest(JsonElement root, string json)
+        public DockManifest? Manifest(JsonElement root, string json, string? baseAddress)
         {
             if (root.ValueKind != JsonValueKind.Object)
             {
@@ -155,6 +158,7 @@ internal sealed class DockManifest
             return new DockManifest
             {
                 Origin = origin,
+                Base = baseAddress,
                 Json = json,
                 SupportedVersions = versions,
                 Id = id ?? string.Empty,

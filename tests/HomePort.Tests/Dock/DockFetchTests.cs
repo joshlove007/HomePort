@@ -147,4 +147,35 @@ public sealed class DockFetchTests : IAsyncLifetime
         Assert.Null((await _fetch.FramingAsync(App, Host, sameSite: true, Ct)).Value);
         Assert.All(_app.Requests, request => Assert.DoesNotContain("evil", request.PathAndQuery, StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task A_manifest_trickled_out_slowly_still_ends_at_the_time_limit()
+    {
+        var fetch = new DockFetch(new DockFetchSettings(TimeSpan.FromMilliseconds(300), (_, _) => new StallingBody()), NullLogger<DockFetch>.Instance);
+
+        var result = await fetch.ManifestAsync(App, Host, Ct);
+
+        Assert.Null(result.Value);
+        Assert.Contains("in time", result.Error, StringComparison.Ordinal);
+    }
+
+    /// <summary>Sends the headers at once, then a body that never finishes until the fetch gives up.</summary>
+    private sealed class StallingBody : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(new Stalling()) };
+            response.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+            return Task.FromResult(response);
+        }
+
+        private sealed class Stalling : MemoryStream
+        {
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken)
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+                return 0;
+            }
+        }
+    }
 }

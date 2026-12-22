@@ -172,9 +172,10 @@ internal static class DockConnect
         }
 
         var check = await FramingAsync(services, admin, host, manifest, cancellationToken);
-        if (check.Error == FrameCheckGate.LimitMessage)
+        if (check.Value is null && !check.Refused)
         {
-            return DockOutcome.Failed(check.Error);
+            // No usable answer (a timeout, an address HomePort can't reach): that says nothing about what browsers see.
+            return DockOutcome.Failed(check.Error!);
         }
 
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
@@ -246,6 +247,7 @@ internal static class DockConnect
                 }
 
                 dock.Manifest = fresh.Json;
+                dock.ManifestBase = fresh.Base ?? dock.ManifestBase;
                 dock.ManifestFetched = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
                 dock.Grants = DockRules.Join(DockRules.Tokens(dock.Grants).Where(fresh.Capabilities.Contains));
                 dock.Permissions = DockRules.Join(DockRules.Tokens(dock.Permissions).Where(fresh.Permissions.Contains));
@@ -321,6 +323,7 @@ internal static class DockConnect
             var dock = new DockApp
             {
                 Origin = manifest.Origin,
+                ManifestBase = manifest.Base,
                 Manifest = manifest.Json,
                 ManifestFetched = now,
                 Grants = DockRules.Join(DockGrants.Known(request.Capabilities, DockGrants.Capabilities).Where(manifest.Capabilities.Contains)),

@@ -22,6 +22,9 @@ public sealed class DockApp
     /// <summary>Granted extra sandbox tokens (<c>allow-downloads allow-modals</c>), space-separated.</summary>
     public string Sandbox { get; set; } = string.Empty;
 
+    /// <summary>The app's base address its manifest is under, for "Check for updates".</summary>
+    public string? ManifestBase { get; set; }
+
     /// <summary>The manifest as fetched at pairing (at most 64 KiB). HomePort uses only this, never a fresh copy.</summary>
     public string Manifest { get; set; } = string.Empty;
 

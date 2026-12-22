@@ -17,7 +17,11 @@ internal sealed record DockFetchSettings(TimeSpan Timeout, Func<bool, Action, Ht
 }
 
 /// <summary>What a fetch found: the value, or a sentence for the admin saying what went wrong.</summary>
-internal sealed record DockFetchResult<T>(T? Value, string? Error) where T : class;
+internal sealed record DockFetchResult<T>(T? Value, string? Error) where T : class
+{
+    /// <summary>The app answered and said no (framing refused), as opposed to no usable answer at all.</summary>
+    public bool Refused { get; init; }
+}
 
 /// <summary>
 /// The fetches HomePort makes to an app it docks, only when an admin acts (protocol §10, §11.4): the manifest, its icon
@@ -51,11 +55,13 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
     }
 
     /// <summary>Where the manifest is for an app at <paramref name="address"/>: its base path (the address's folder) plus the well-known name.</summary>
-    public static Uri ManifestUrl(Uri address)
+    public static Uri ManifestUrl(Uri address) => new(BaseOf(address), ManifestPath);
+
+    /// <summary>The app's base address: <paramref name="address"/> up to its last <c>/</c>, without query or fragment.</summary>
+    public static Uri BaseOf(Uri address)
     {
         var path = address.AbsolutePath;
-        var folder = path.EndsWith('/') ? path : path[..(path.LastIndexOf('/') + 1)];
-        return new Uri(address, folder + ManifestPath);
+        return new Uri(address, path[..(path.LastIndexOf('/') + 1)]);
     }
 
     /// <summary>
@@ -71,7 +77,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
 
         var url = ManifestUrl(address);
         var origin = DockRules.Origin(address);
-        return await SendAsync(url, null, async response =>
+        return await SendAsync(url, null, async (response, budget) =>
         {
             if ((int)response.StatusCode is >= 300 and < 400)
             {
@@ -91,7 +97,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
                 return new(null, "The app's manifest isn't sent as JSON in UTF-8 (Content-Type: application/json).");
             }
 
-            if (await ReadAsync(response, DockManifest.MaxBytes, cancellationToken) is not { } bytes)
+            if (await ReadAsync(response, DockManifest.MaxBytes, budget) is not { } bytes)
             {
                 return new(null, "The app's manifest is bigger than 64 KiB.");
             }
@@ -106,7 +112,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
                 return new(null, "The app's manifest isn't valid UTF-8.");
             }
 
-            return DockManifest.Parse(json, origin, out var errors) is { } manifest
+            return DockManifest.Parse(json, origin, out var errors, BaseOf(address).AbsoluteUri) is { } manifest
                 ? new(manifest, null)
                 : new(null, "The app's manifest has problems: " + string.Join(" ", errors.Take(5)));
         }, cancellationToken);
@@ -121,9 +127,9 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
             return null;
         }
 
-        var result = await SendAsync(url, null, async response =>
+        var result = await SendAsync(url, null, async (response, budget) =>
             response.StatusCode == HttpStatusCode.OK && response.Content.Headers.ContentType?.MediaType == "image/png" &&
-            await ReadAsync(response, MaxIconBytes, cancellationToken) is { } bytes
+            await ReadAsync(response, MaxIconBytes, budget) is { } bytes
                 ? new DockFetchResult<byte[]>(bytes, null)
                 : new DockFetchResult<byte[]>(null, "No usable icon."), cancellationToken);
         return result.Value;
@@ -146,7 +152,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         for (var hop = 0; hop <= FrameCheck.MaxRedirects; hop++)
         {
             var next = default(Uri);
-            var result = await SendAsync(url, sameSite ? "same-site" : "cross-site", response =>
+            var result = await SendAsync(url, sameSite ? "same-site" : "cross-site", (response, _) =>
             {
                 if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
                 {
@@ -179,12 +185,12 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         var lists = FrameCheck.FrameAncestors(policies);
         if (lists.Count == 0)
         {
-            return new(null, $"The app doesn't list {DockRules.Origin(host)} in its Content-Security-Policy frame-ancestors yet. Pair it on the app's side, then check again.");
+            return new(null, $"The app doesn't list {DockRules.Origin(host)} in its Content-Security-Policy frame-ancestors yet. Pair it on the app's side, then check again.") { Refused = true };
         }
 
         if (!lists.All(sources => FrameCheck.SourcesAllow(sources, app, host)))
         {
-            return new(null, $"The app doesn't allow {DockRules.Origin(host)} to show it (Content-Security-Policy frame-ancestors). Pair it on the app's side, then check again.");
+            return new(null, $"The app doesn't allow {DockRules.Origin(host)} to show it (Content-Security-Policy frame-ancestors). Pair it on the app's side, then check again.") { Refused = true };
         }
 
         // Allowed, but maybe by a wildcard that lets any site show it.
@@ -201,7 +207,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         _ => "Only http:// and https:// addresses can be docked.",
     };
 
-    private async Task<DockFetchResult<T>> SendAsync<T>(Uri url, string? frameSite, Func<HttpResponseMessage, Task<DockFetchResult<T>>> read,
+    private async Task<DockFetchResult<T>> SendAsync<T>(Uri url, string? frameSite, Func<HttpResponseMessage, CancellationToken, Task<DockFetchResult<T>>> read,
         CancellationToken cancellationToken) where T : class
     {
         var certificateRefused = false;
@@ -225,7 +231,8 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         try
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token);
-            return await read(response);
+            // The same budget covers the body: an app trickling it out still ends at the time limit.
+            return await read(response, budget.Token);
         }
         catch (Exception exception) when (FrameCheck.IsBlockedAddress(exception))
         {
