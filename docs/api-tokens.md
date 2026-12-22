@@ -62,7 +62,8 @@ Only the keys listed here are accepted. Any other key, in the same request or al
   `adGuardPassword`, `promPageToken`, `youtubeAPI`, `jackettToken`, `prowlarrToken`, `octoprintToken`,
   `uptimeKumaToken`, `healthChecksToken`, `couchpotatoToken`, `sickrageToken`, `traktClientSecret`, `jellyStatApikey`.
 - Look and wording: `title`, `unsortedTabs`, `expandCategoriesByDefault`, `autoCollapseCategories`,
-  `autoExpandNavBar`; the sign-in page's `oidcLoginLayout`, `loginResetText`, `loginRegisterText`, `loginLinksNewTab`;
+  `autoExpandNavBar`; the sign-in page's `oidcLoginLayout`, `loginResetText`, `loginForgotUsernameText`,
+  `loginRegisterText`, `loginLinksNewTab`;
   the card headers and refresh times `homepageBookmarksHeader`, `homepageBookmarksHeaderToggle`,
   `homepageBookmarksRefresh`, `speedtestHeader`, `speedtestHeaderToggle`, `homepageSpeedtestRefresh`; the Pi-hole and
   AdGuard Home card options `homepagePiholeCombine`, `piholeHeaderToggle`, `homepagePiholeRefresh`,
@@ -76,9 +77,10 @@ a `config:write` token can't change addresses, it can only replace the credentia
 Never with `config:write`, even where a Co-Admin may: the API key (`organizrAPI`) and `organizrHash`; sign-in and trust
 settings (`authBackend`, the directory's settings and `ldapBindPassword`, the identity providers' other settings and
 the SSO auto-redirect, group mappings, `registrationPassword` and self-service, remember-me and lockout); any address
-(`<app>URL` such as `speedtestURL`, the sign-in page's `loginResetUrl` and `loginRegisterUrl`, the calendar's iCal
-links); who sees what or whether it's on (the widgets' `homepage...Enabled` and `homepage...Auth` keys, the plugins'
-`...-enabled` and `...-Auth-include` keys); the iframe policy (`sandbox`, `iframeAllow`); certificate options
+(`<app>URL` such as `speedtestURL`, the sign-in page's `loginResetUrl`, `loginForgotUsernameUrl` and
+`loginRegisterUrl`, the calendar's iCal links); who sees what or whether it's on (the widgets' `homepage...Enabled` and
+`homepage...Auth` keys, the plugins' `...-enabled` and `...-Auth-include` keys); the iframe policy (`sandbox`,
+`iframeAllow`); certificate options
 (`<app>DisableCertCheck`, `<app>UseCustomCertificate`); payment keys (`homepageDonateSecretToken`,
 `homepageDonatePublicToken`); the Plex server id (`plexID`); Trakt's own access and refresh tokens; and any key
 HomePort doesn't know. Use a token with `admin` (or the admin pages) for those.

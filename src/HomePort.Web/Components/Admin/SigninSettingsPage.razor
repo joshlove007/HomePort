@@ -88,6 +88,13 @@
                         <MudTextField T="string" Immediate="true" Label="Its text" @bind-Value="_signin.ResetText" Placeholder="Forgot password?" />
                     </MudItem>
                     <MudItem xs="12" md="6">
+                        <MudTextField T="string" Immediate="true" Label="Forgot username link (https://...)" @bind-Value="_signin.ForgotUsernameUrl"
+                                      HelperText="Empty: no link." />
+                    </MudItem>
+                    <MudItem xs="12" md="6">
+                        <MudTextField T="string" Immediate="true" Label="Its text" @bind-Value="_signin.ForgotUsernameText" Placeholder="Forgot username?" />
+                    </MudItem>
+                    <MudItem xs="12" md="6">
                         <MudTextField T="string" Immediate="true" Label="Create account link (https://...)" @bind-Value="_signin.RegisterUrl"
                                       HelperText="Empty: HomePort's form while open, else the password portal's page." />
                     </MudItem>

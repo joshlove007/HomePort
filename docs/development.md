@@ -335,8 +335,9 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   `invite-create:<user id>`, `chat-user:<user id>`, `healthchecks-run:<user id>` and `shuckstop-run:<user id>`; the
   compat 2FA routes add `2fa-setup:<user id>` and `2fa-code:<user id>`.
 - **Sign-in page links**: `SelfServiceLinks.ForSignInAsync` picks "Forgot password?" (HomePort's reset page while it
-  works, else `loginResetUrl`, else the password portal's forgot page) and "Create account" (`loginRegisterUrl` when
-  set, else HomePort's form while open, else the portal's register page).
+  works, else `loginResetUrl`, else the password portal's forgot page), "Forgot username?" (`loginForgotUsernameUrl`
+  when it's an http(s) address, else none) and "Create account" (`loginRegisterUrl` when set, else HomePort's form
+  while open, else the portal's register page).
 - **Password portal** (`SelfService/PasswordPortalSettings.cs`, `passwordPortal` in `signin.selfservice`): an optional
   outside site for directory passwords. Its links (`ChangeLink`, `ForgotLink`, `RegisterLink`) re-check the address
   every time they're read (https, or http to a LAN host; no credentials), so only `Problem()` decides what saves.

@@ -68,6 +68,10 @@ then opens HomePort's reset page (`/signin/recover`).
 
 The optional *Text on the reset page* replaces the page's short explanation.
 
+HomePort has no username reminder of its own. If another site offers one (SHIP's `/forgot-username`, for example), set
+*Forgot username link* on *Admin > Sign-in* and the sign-in page shows **Forgot username?** (or *Its text*) next to the
+other links. It's hidden while the link is empty, and only `http(s)://` addresses are shown.
+
 ## Self-registration
 
 **Off by default.** On *Recovery & sign-up*, choose who can create an account:
