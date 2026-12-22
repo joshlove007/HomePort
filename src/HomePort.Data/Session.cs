@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 namespace HomePort.Data;
 
 /// <summary>A server-side sign-in session. The cookie only carries its id, so it can be revoked at any time.</summary>
+[Microsoft.EntityFrameworkCore.Index(nameof(ProviderSid))]
 public sealed class Session
 {
     /// <summary>Random, URL-safe.</summary>
@@ -44,4 +45,35 @@ public sealed class Session
     /// sign-ins, other directories and passwords that never expire. Only the portal's expiry banner reads it.
     /// </summary>
     public DateTime? PasswordExpires { get; set; }
+
+    /// <summary>Single sign-on only: the ID token's <c>amr</c> values (RFC 8176), space separated. Null when it had none.</summary>
+    [MaxLength(200)]
+    public string? Amr { get; set; }
+
+    /// <summary>Single sign-on only: the ID token's <c>acr</c>.</summary>
+    [MaxLength(200)]
+    public string? Acr { get; set; }
+
+    /// <summary>Single sign-on only: when the person last proved who they are at the provider (<c>auth_time</c>), refreshed by a re-check.</summary>
+    public DateTime? AuthTime { get; set; }
+
+    /// <summary>Single sign-on only: the provider's session id (<c>sid</c>), which its logout requests name.</summary>
+    [MaxLength(200)]
+    public string? ProviderSid { get; set; }
+
+    /// <summary>
+    /// Who checked the second step of this sign-in: <c>provider</c> (the identity provider said so in <c>amr</c> or
+    /// <c>acr</c>), <c>homeport</c> (HomePort's own code) or null (nobody, or a session from before this was recorded).
+    /// </summary>
+    [MaxLength(20)]
+    public string? SecondFactor { get; set; }
+
+    /// <summary>
+    /// Single sign-on only, and only while the provider's "sign out at the provider too" is on: the raw ID token,
+    /// encrypted with Data Protection, sent back as <c>id_token_hint</c> when this session signs out.
+    /// </summary>
+    public string? IdTokenHint { get; set; }
+
+    /// <summary>Single sign-on only: when the provider last confirmed this session (the sign-in or a re-check).</summary>
+    public DateTime? ProviderCheckedAt { get; set; }
 }

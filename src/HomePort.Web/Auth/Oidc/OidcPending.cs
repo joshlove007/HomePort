@@ -20,6 +20,15 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
 
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
 
+    /// <summary>This attempt already asked the provider once more for a second step, so it isn't asked again.</summary>
+    public bool Retried { get; init; }
+
+    /// <summary>Set for a re-check (<c>prompt=none</c>) of the session with this handle (<c>SessionConsole.Handle</c>) rather than a sign-in.</summary>
+    public string? Recheck { get; init; }
+
+    /// <summary>When this attempt began, in milliseconds (<see cref="Created"/> is whole seconds): a logout from then on ends it.</summary>
+    public long StartedMs { get; init; }
+
     // Longer than Lifetime so a late callback hears "took longer than 10 minutes" rather than "already used".
     private static readonly TimeSpan KeepFor = TimeSpan.FromHours(1);
 
@@ -31,7 +40,10 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
         Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)),
         now.ToUnixTimeSeconds(),
         returnUrl,
-        linkUserId);
+        linkUserId)
+    {
+        StartedMs = now.ToUnixTimeMilliseconds(),
+    };
 
     /// <summary>The PKCE S256 challenge: base64url of the verifier's SHA-256, no padding.</summary>
     [JsonIgnore]

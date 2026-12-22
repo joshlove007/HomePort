@@ -42,6 +42,7 @@ internal static partial class OidcEndpoints
             }
         }).RequireGroup(GroupLevels.AnySignedIn);
 
+        app.MapOidcLogoutEndpoints();
         return app;
     }
 
