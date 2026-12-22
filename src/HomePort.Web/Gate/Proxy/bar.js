@@ -513,7 +513,30 @@
     }
     refit();
   });
-  window.addEventListener('resize', refit);
+  // A resize can change what's window-sized (a shell at 100vh on a wide screen, auto on a narrow one): the heights are
+  // given back and measured again from the app's own styles, in the same frame so nothing jumps.
+  let resizing = 0;
+  window.addEventListener('resize', () => {
+    if (!room.on || resizing) {
+      return;
+    }
+    resizing = window.requestAnimationFrame(() => {
+      resizing = 0;
+      for (const [target, properties] of room.changed) {
+        for (const property of ['height', 'min-height']) {
+          if (properties[property]) {
+            restore(target, { [property]: properties[property] });
+            delete properties[property];
+          }
+        }
+        if (Object.keys(properties).length === 0) {
+          room.changed.delete(target);
+        }
+      }
+      window.clearTimeout(room.timer);
+      fitPage();
+    });
+  });
 
   // --- The launcher ------------------------------------------------------------------------------------------------
   let answer = null;
