@@ -377,6 +377,11 @@ else
             await using var scope = Scopes.CreateAsyncScope();
             var error = await PlansAdmin.RejectAsync(AdminCall.ForPage(scope.ServiceProvider, Caller), _plan.Id, _reason, CancellationToken.None);
             Snackbar.Add(error?.Message ?? "Rejected. The agent sees it when it checks the plan.", error is null ? Severity.Success : Severity.Error);
+            if (error is null)
+            {
+                Changes.Raise(this);
+            }
+
             await LoadAsync();
         }
         finally

@@ -140,14 +140,10 @@ internal static class PlanRunner
             default:
                 // An import: each app it names as it is now (or that it isn't there), and the gate's LAN networks if it sets them.
                 var (file, _) = GateImport.Read(step.BodyText);
-                List<string?> apps = [];
-                foreach (var host in (file?.Apps ?? []).Select(a => GateRules.NormalizeAppHost(a.Host)).OfType<string>())
-                {
-                    var existing = await db.GatedApps.AsNoTracking().Where(a => a.Host == host && a.PathPrefix == null).Select(a => (int?)a.Id).FirstOrDefaultAsync(cancellationToken);
-                    apps.Add(host + "=" + (existing is { } appId
-                        ? (await PlanSnapshots.ReadAsync(call, [new ItemRef(ItemRef.App, appId)], createdCategories, cancellationToken)).Single().Identity
-                        : Absent));
-                }
+                var named = await PlanSnapshots.ImportedAppsAsync(call, file, cancellationToken);
+                var found = (await PlanSnapshots.ReadAsync(call, named.Select(n => n.Value).OfType<int>().Select(appId => new ItemRef(ItemRef.App, appId)),
+                    createdCategories, cancellationToken)).ToDictionary(s => s.Key.Id, s => s.Identity);
+                List<string> apps = [.. named.Select(n => n.Key + "=" + (n.Value is { } appId ? found[appId] : Absent))];
 
                 var lan = file?.LanNetworks is null
                     ? null

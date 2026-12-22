@@ -281,6 +281,43 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     }
 
     [Fact]
+    public async Task A_gate_import_applies_through_a_plan_and_the_gates_lan_counts_for_apps()
+    {
+        var host = Unique("imported") + ".example.com";
+        var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.GateWrite);
+        var (admin, secret) = await AdminAsync(withTwoFactor: true);
+        using var import = await PostAsync(token, Steps(new
+        {
+            op = "gate.import",
+            body = new { format = "homeport-gate/1.1", apps = new[] { new { host, upstream = "http://192.168.0.40:8080", group = "User" } } },
+        }));
+        var importPlan = JsonElement.Parse(await import.Content.ReadAsStringAsync(Cancel));
+
+        var imported = await ApproveAsync(admin, importPlan.GetProperty("id").GetString()!, Totp.Code(secret!, Totp.StepAt(DateTimeOffset.UtcNow)));
+
+        Assert.Equal("High", importPlan.GetProperty("risk").GetString());
+        Assert.True(imported.Applied, imported.Message);
+        Assert.True(await Factory.QueryAsync(db => db.GatedApps.AnyAsync(a => a.Host == host, Cancel)));
+
+        await SetGateLanAsync(["10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24"]);
+        try
+        {
+            using var lanOnly = await PostAsync(token, Steps(new { op = "gate.app.update", id = fixture.GatedAppId, body = new { mode = "lan-only" } }));
+            var lanOnlyId = JsonElement.Parse(await lanOnly.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+            // The third network changes after review: who that app lets in without signing in changes with it.
+            await SetGateLanAsync(["10.0.1.0/24", "10.0.2.0/24", "10.9.9.0/24"]);
+
+            var drifted = await ApproveAsync(admin, lanOnlyId, Totp.Code(secret!, Totp.StepAt(DateTimeOffset.UtcNow) + 1));
+
+            Assert.Equal("plan.stale", drifted.Error?.Code);
+        }
+        finally
+        {
+            await SetGateLanAsync([]);
+        }
+    }
+
+    [Fact]
     public void A_change_underneath_the_same_words_still_shows_as_a_change()
     {
         var key = new ItemRef(ItemRef.TabOrder, 0);
@@ -506,6 +543,14 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     }
 
     private static string Steps(params object[] steps) => JsonSerializer.Serialize(new { steps });
+
+    private Task SetGateLanAsync(List<string> networks) => Factory.UpdateAsync(async db =>
+    {
+        var store = new SettingsStore(db, TimeProvider.System);
+        var gate = await store.GetAsync<HomePort.Web.Gate.GateSettings>(HomePort.Web.Gate.GateSettings.Section, Cancel);
+        gate.LanNetworks = networks;
+        await store.SaveAsync(HomePort.Web.Gate.GateSettings.Section, gate, Cancel);
+    });
 
     private Task SetDefaultGroupAsync(int groupId) => Factory.UpdateAsync(async db =>
     {

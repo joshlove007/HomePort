@@ -6,6 +6,7 @@
 @inject IJSRuntime JS
 @inject IServiceScopeFactory Scopes
 @inject TimeProvider Time
+@inject AdminChanges Changes
 
 @* Interactive (the admin pages set @rendermode InteractiveServer), so MudBlazor's providers work. The header is the
    portal's own (HomePortHeader, docs/development.md "Header"), so admin and portal are one app; light or dark is its
@@ -157,10 +158,23 @@
         _folded = ParseFolded(NavFolded, AdminNav.Arrange(_visibleItems).Select(group => group.Group).OfType<string>());
         if (user.Meets(GroupLevels.Admin))
         {
-            await using var scope = Scopes.CreateAsyncScope();
-            _pendingPlans = await Plans.PlansAdmin.CountPendingAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), Time.GetUtcNow().UtcDateTime, CancellationToken.None);
+            await CountPlansAsync();
+            // The layout outlives page changes: a plan approved or rejected on its page updates the count.
+            Changes.Saved += OnSaved;
         }
     }
+
+    private async Task CountPlansAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        _pendingPlans = await Plans.PlansAdmin.CountPendingAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), Time.GetUtcNow().UtcDateTime, CancellationToken.None);
+    }
+
+    private void OnSaved(object sender) => _ = InvokeAsync(async () =>
+    {
+        await CountPlansAsync();
+        StateHasChanged();
+    });
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -262,6 +276,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        Changes.Saved -= OnSaved;
         if (_themeScript is not null)
         {
             try

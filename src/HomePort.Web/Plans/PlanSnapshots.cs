@@ -123,14 +123,7 @@ internal static class PlanSnapshots
                 break;
             default:
                 var (file, _) = GateImport.Read(step.BodyText);
-                foreach (var host in (file?.Apps ?? []).Select(a => GateRules.NormalizeAppHost(a.Host)).OfType<string>().Distinct())
-                {
-                    if (await db.GatedApps.AsNoTracking().Where(a => a.Host == host && a.PathPrefix == null).Select(a => (int?)a.Id).FirstOrDefaultAsync(cancellationToken) is { } appId)
-                    {
-                        refs.Add(new(ItemRef.App, appId));
-                    }
-                }
-
+                refs.AddRange((await ImportedAppsAsync(call, file, cancellationToken)).Select(n => n.Value).OfType<int>().Select(appId => new ItemRef(ItemRef.App, appId)));
                 if (file?.LanNetworks is not null)
                 {
                     refs.Add(new(ItemRef.GateLan, 0));
@@ -166,9 +159,11 @@ internal static class PlanSnapshots
                     found.Add(Read(item, "Category", category.Name, category, category with { Id = 0, Order = 0, CategoryId = key }, CategoryLabels, names));
                     break;
                 case ItemRef.App when await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == item.Id, cancellationToken) is { } app:
-                    // Allowed people by account as well as by name: a name given to someone else since is a different grant.
+                    // Allowed people by account as well as by name (a name given to someone else since is a different grant), and
+                    // the gate's LAN networks in full: an app without its own takes them, and the summary only names a few.
                     var view = GateApiEndpoints.View(app, names.Gate);
-                    found.Add(Read(item, "Gated app", app.Host, view, new { app = view with { Id = 0, Health = null }, users = app.AllowedUserIds }, GateLabels, names));
+                    var identity = new { app = view with { Id = 0, Health = null }, users = app.AllowedUserIds, lan = names.Gate.GateLan.Select(n => n.ToString()).ToList() };
+                    found.Add(Read(item, "Gated app", app.Host, view, identity, GateLabels, names));
                     break;
                 case ItemRef.TabOrder:
                     var tabs = await db.Tabs.AsNoTracking().OrderBy(t => t.Order).ThenBy(t => t.Id).Select(t => t.Name).ToListAsync(cancellationToken);
@@ -197,6 +192,15 @@ internal static class PlanSnapshots
     /// </summary>
     public static string Outcome(IEnumerable<Snapshot> before, IEnumerable<Snapshot> after) =>
         AdminApi.ETags.For(new { before = before.Select(s => s.Identity).ToList(), after = after.Select(s => s.Identity).ToList() });
+
+    /// <summary>The apps an import file names, by host in the file's order, with the id of the one there now (or null), in one query.</summary>
+    public static async Task<List<KeyValuePair<string, int?>>> ImportedAppsAsync(AdminCall call, GateImportFile? file, CancellationToken cancellationToken)
+    {
+        var hosts = (file?.Apps ?? []).Select(a => GateRules.NormalizeAppHost(a.Host)).OfType<string>().Distinct().ToList();
+        var ids = await call.Db.GatedApps.AsNoTracking().Where(a => hosts.Contains(a.Host) && a.PathPrefix == null)
+            .Select(a => new { a.Host, a.Id }).ToListAsync(cancellationToken);
+        return [.. hosts.Select(host => new KeyValuePair<string, int?>(host, ids.FirstOrDefault(a => a.Host == host)?.Id))];
+    }
 
     /// <summary>A list one per line, numbered, so names with commas in them can't run together.</summary>
     private static string Numbered(List<string> names) =>
