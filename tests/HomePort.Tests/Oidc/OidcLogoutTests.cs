@@ -55,6 +55,17 @@ public sealed partial class OidcLogoutTests : IDisposable
         Assert.NotEqual(before, await _test.WithDbAsync(db => db.Users.Select(u => u.SecurityStamp).SingleAsync(Ct)));
     }
 
+    [Fact]
+    public async Task A_logout_token_for_homeport_and_another_app_is_accepted_without_azp()
+    {
+        await SignedInAsync(p => p.BackChannelLogout = true);
+
+        using var response = await PostLogoutAsync(_test.Idp.LogoutToken(new() { ["sid"] = "sid-1", ["aud"] = new[] { FakeIdp.ClientId, "another-app" } }));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(await RevokedAsync());
+    }
+
     public static TheoryData<string, bool> BadTokens => new()
     {
         { "signed by a key the provider doesn't publish", true },

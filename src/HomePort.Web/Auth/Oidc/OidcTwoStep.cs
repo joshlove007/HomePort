@@ -32,7 +32,7 @@ internal static class OidcTwoStep
             JsonSerializer.Serialize(state))
             ?? throw new OidcSignInException(OidcErrors.TooManySignIns);
         http.Response.Cookies.Append(Cookie, key, Options(http, Lifetime));
-        return $"{AuthSetup.SignInPath}?{QueryFlag}=1";
+        return $"{http.Request.PathBase}{AuthSetup.SignInPath}?{QueryFlag}=1";
     }
 
     /// <summary>The waiting challenge this browser was sent to the sign-in page with, if any.</summary>

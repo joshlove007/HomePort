@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
@@ -11,7 +12,7 @@ using Microsoft.IdentityModel.Tokens;
 namespace HomePort.Tests.Oidc;
 
 /// <summary>Signing-key pins and two-factor from the provider (amr, acr), against the fake provider.</summary>
-public sealed class OidcAssuranceTests : IDisposable
+public sealed partial class OidcAssuranceTests : IDisposable
 {
     private readonly OidcTestApp _test = new();
 
@@ -371,6 +372,36 @@ public sealed class OidcAssuranceTests : IDisposable
 
         Assert.Contains("href=\"/signin?rd=%2Ftabs%2F2\">Start over</a>", page, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Homeports_code_finishes_the_sign_in_with_the_held_back_group_and_return_address()
+    {
+        await _test.ConfigureAsync(
+            global: g => (g.GroupMappings, g.UpdateGroupsOnLogin) = (new() { ["Owners"] = GroupLevels.PowerUser }, true),
+            provider: p => p.TrustProviderTwoFactor = false);
+        _test.Idp.Claims["groups"] = new[] { "Owners" };
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User, "alice@example.test");
+        await AddTotpAsync(alice);
+        using var client = _test.Client();
+        using var start = await client.GetAsync(new Uri("/api/v2/oidc/keycloak/authorize?rd=%2Ftabs%2F2", UriKind.Relative), Ct);
+        using var callback = await CallbackAsync(client, start.Headers.Location!);
+        Assert.Equal(GroupLevels.User, await _test.WithDbAsync(db => db.Users.Where(u => u.Id == alice.Id).Select(u => u.GroupId).SingleAsync(Ct)));
+
+        var page = new Uri(callback.Headers.Location!.OriginalString, UriKind.Relative);
+        var html = await client.GetStringAsync(page, Ct);
+        var code = Totp.Code("JBSWY3DPEHPK3PXP", Totp.StepAt(_test.Time.GetUtcNow()));
+        using var done = await SigninFixture.PostFormAsync(client, "203.0.113.7", page, html, "signin-2fa", ("PendingKey", PendingKey().Match(html).Groups[1].Value), ("Code", code));
+
+        Assert.Equal(HttpStatusCode.Redirect, done.StatusCode);
+        Assert.EndsWith("/tabs/2", done.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        var session = await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct));
+        Assert.Equal(OidcAssurance.ByHomePort, session.SecondFactor);
+        Assert.Equal(GroupLevels.PowerUser, await _test.WithDbAsync(db => db.Users.Where(u => u.Id == alice.Id).Select(u => u.GroupId).SingleAsync(Ct)));
+        Assert.Null(_test.App.Services.GetRequiredService<TwoFactorPending>().Get(PendingKey().Match(html).Groups[1].Value));
+    }
+
+    [GeneratedRegex("name=\"PendingKey\" value=\"([^\"]+)\"")]
+    private static partial Regex PendingKey();
 
     private Task ConfigureAdminsRequiredAsync(Action<OidcProviderSettings>? more = null)
     {

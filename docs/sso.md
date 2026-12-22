@@ -248,7 +248,8 @@ session.
 checks:
 
 - the signature, with the provider's keys and pins;
-- `iss` (the provider's issuer) and `aud` (HomePort's client id, plus `azp` when there are several audiences);
+- `iss` (the provider's issuer) and `aud` (HomePort's client id, among others or alone; an `azp`, when there is one,
+  must be HomePort's client id too);
 - `iat` within the last five minutes (two minutes of clock skew allowed), and `exp` when present;
 - `events` holds `http://schemas.openid.net/event/backchannel-logout`;
 - there's no `nonce`, so an ID token can't be passed off as a logout token;

@@ -39,7 +39,9 @@ internal static class OidcLogoutToken
     /// <summary>The claim checks, after the signature, issuer and audience checked out.</summary>
     internal static LogoutRequest Check(JsonWebToken token, JsonElement claims, string clientId, DateTimeOffset now)
     {
-        if (!IdTokenValidator.AuthorizedPartyMatches(token, claims, clientId))
+        // Unlike an ID token, a logout token for several audiences needn't name an authorized party (Back-Channel Logout
+        // §2.4, the audience already checked out); one that names another application is still refused.
+        if (claims.TryGetProperty("azp", out var authorizedParty) && (authorizedParty.ValueKind != JsonValueKind.String || authorizedParty.GetString() != clientId))
         {
             throw Invalid("it was issued for a different application");
         }
