@@ -207,8 +207,8 @@
   // by tab id only): "up", "down", or "unknown" for an app it won't contact (on this computer, say). Only a clear
   // "down" shows the failure card; "unknown" (and "up" after a timeout) leaves the app showing and, 8 seconds after it
   // started loading, adds a bar with the ways out unless someone has clicked into the app by then. No answer from
-  // HomePort, or too many questions, changes nothing. Each navigation gets a number, so an answer about an earlier one
-  // is dropped.
+  // HomePort, or too many questions (null), changes nothing. Each navigation gets a number, so an answer about an
+  // earlier one is dropped.
   const askGrace = 1500;
   const navigations = new WeakMap();
   const fresh = new WeakSet();
@@ -224,8 +224,8 @@
       headers: { Accept: 'application/json' },
     })
       .then(response => (response.ok ? response.json() : null))
-      .then(body => (body?.state === 'down' || body?.state === 'unknown' ? body.state : 'up'))
-      .catch(() => 'up');
+      .then(body => (['up', 'down', 'unknown'].includes(body?.state) ? body.state : null))
+      .catch(() => null);
   };
 
   // --- Apps on this computer's own address (loopback) ------------------------------------------------------------
@@ -300,7 +300,8 @@
 
   // No load in time: the app may be down, or only slow (a busy server, a big app that keeps loading). The server is
   // asked: a clear "down" shows that card; anything else, or no answer within the grace period, shows the page as far
-  // as it got with the "Not loading?" bar, rather than covering an app that may already be working.
+  // as it got with the "Not loading?" bar, rather than covering an app that may already be working. The bar goes once
+  // the page has loaded and the server has said the app is up; a late load alone may be the browser's error page.
   const timedOut = pane => {
     const navigation = navigations.get(pane);
     const frame = frameOf(pane);
@@ -313,8 +314,11 @@
     };
     watches.set(pane, [setTimeout(showSoFar, askGrace)]);
     askServer(pane).then(state => {
+      navigation.answer = state;
       if (state === 'down' && current()) {
         fail(pane, 'down');
+      } else if (state === 'up' && navigation.loadSeen && current()) {
+        clearHint(pane);
       } else {
         showSoFar();
       }
@@ -405,10 +409,10 @@
     if (pane.dataset.state === 'failed') {
       return;
     }
-    // Later loads are the app's own navigation; a page from this site has already been looked into. A slow app that
-    // got there in the end no longer needs the "Not loading?" bar.
+    // Later loads are the app's own navigation; a page from this site has already been looked into. A slow app the
+    // server has called up and that got there in the end no longer needs the "Not loading?" bar.
     if (pane.dataset.state === 'loaded' || !pane.dataset.tabId || !crossOrigin(frame)) {
-      if (navigation?.timedOut) {
+      if (navigation?.timedOut && (navigation.answer === 'up' || !crossOrigin(frame))) {
         clearHint(pane);
       }
       pane.dataset.state = 'loaded';

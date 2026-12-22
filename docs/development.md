@@ -717,7 +717,8 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   stays covered while it asks, for 1.5 seconds at most) and when a tab has no `load` in 8 seconds, `portal.js` asks
   `GET /api/tabs/{id}/reachable` (`Tabs/TabReachability.cs`) and shows the `down` card on `{"state": "down"}`. A slow
   app isn't covered by a card: after the timeout any other answer (or none within 1.5 seconds) shows the page as far
-  as it got with the "Not loading?" bar below, which goes away when its `load` arrives. On
+  as it got with the "Not loading?" bar below, which goes away once its `load` has arrived and the server has said
+  `up` (a late `load` alone may be Chromium's error page, so for an `unknown` app the bar stays). On
   `{"state": "unknown"}` (an address the server won't contact, below) the app shows as usual and, if nobody has clicked
   into it 8 seconds after it started loading (focus moving into its frame counts), a bar at the bottom of the pane says
   "Not loading? Open <app> in a new window · Try again" with a dismiss button (`.hp-pane-hint` in
