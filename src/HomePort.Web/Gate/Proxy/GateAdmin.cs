@@ -56,6 +56,8 @@ public sealed class GateAppForm
 
     public bool FixHttpRedirects { get; set; }
 
+    public bool SendIdentityHeaders { get; set; } = true;
+
     /// <summary>The HomePort bar is on; <see cref="BarStyle"/> says how it looks. <see cref="Bar"/> is both as one choice.</summary>
     public bool InjectBar { get; set; }
 
@@ -488,6 +490,7 @@ internal static class GateAdmin
         app.Framing = Enum.IsDefined(form.Framing) ? form.Framing : GateFraming.AppDecides;
         app.ExtraFrameAncestors = ancestors;
         app.FixHttpRedirects = form.FixHttpRedirects;
+        app.SendIdentityHeaders = form.SendIdentityHeaders;
         app.InjectBar = form.InjectBar;
         app.BarStyle = Enum.IsDefined(form.BarStyle) ? form.BarStyle : GateBarStyle.Pill;
         app.BarOverlapsPage = !form.BarPushDown;
@@ -506,8 +509,24 @@ internal static class GateAdmin
         stored.Count == wanted.Count &&
         stored.Zip(wanted).All(pair => pair.First.Prefix == pair.Second.Prefix && pair.First.Access == pair.Second.Access && pair.First.MinGroupId == pair.Second.MinGroupId);
 
-    public static async Task<AdminError?> DeleteAppAsync(HomePortDb db, CurrentUser caller, TimeProvider time, int id)
+    /// <summary>
+    /// Deletes app <paramref name="id"/>, as the gate page and (with <paramref name="call"/>, whose Via the audit entries
+    /// get) the admin API and plans do. An app made for a tab gives the tab its own address back, in a new window.
+    /// </summary>
+    public static async Task<AdminError?> DeleteAppAsync(HomePortDb db, CurrentUser caller, TimeProvider time, int id, AdminCall? call = null)
     {
+        void Audit(string action, string detail)
+        {
+            if (call is null)
+            {
+                AdminAudit.Add(db, caller, time, action, detail);
+            }
+            else
+            {
+                AdminAudit.Add(call, action, detail);
+            }
+        }
+
         if (caller.GroupId != GroupLevels.Admin)
         {
             return AdminError.NotAuthorized;
@@ -525,10 +544,10 @@ internal static class GateAdmin
         {
             tab.Url = app.BackendUrl;
             tab.SameWindow = false;
-            AdminAudit.Add(db, caller, time, "tab.update", AdminAudit.Describe("Tab", tab.Id, tab.Name, ["Url", "SameWindow"]));
+            Audit("tab.update", AdminAudit.Describe("Tab", tab.Id, tab.Name, ["Url", "SameWindow"]));
         }
 
-        AdminAudit.Add(db, caller, time, "gate.app.delete", AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix));
+        Audit("gate.app.delete", AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix));
         await db.SaveChangesAsync();
         return null;
     }
@@ -559,6 +578,7 @@ internal static class GateAdmin
         Framing = app.Framing,
         ExtraFrameAncestors = string.Join(", ", app.ExtraFrameAncestors),
         FixHttpRedirects = app.FixHttpRedirects,
+        SendIdentityHeaders = app.SendIdentityHeaders,
         InjectBar = app.InjectBar,
         BarStyle = Enum.IsDefined(app.BarStyle) ? app.BarStyle : GateBarStyle.Pill,
         BarPushDown = !app.BarOverlapsPage,

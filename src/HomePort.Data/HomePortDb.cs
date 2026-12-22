@@ -228,6 +228,7 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         {
             plan.HasIndex(p => new { p.Status, p.Expires });
             plan.HasIndex(p => p.CreatedByTokenId);
+            plan.HasIndex(p => new { p.CreatedByTokenId, p.ClientRef }).IsUnique().HasFilter("\"ClientRef\" IS NOT NULL");
         });
 
         modelBuilder.Entity<Announcement>(announcement =>

@@ -134,7 +134,7 @@ internal static class PlanRunner
             case PlanOps.CategoryOrder:
                 var categoryOrder = ETags.For(await CategoriesApiEndpoints.OrderAsync(db, cancellationToken));
                 return (categoryOrder, categoryOrder);
-            case PlanOps.GateAppUpdate:
+            case PlanOps.GateAppUpdate or PlanOps.GateAppDelete:
                 var app = await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
                 return (app is null ? Missing : GateApiEndpoints.View(app, await GateApiEndpoints.ContextAsync(call, cancellationToken)).ETag, await IdentityAsync(ItemRef.App));
             default:
@@ -233,6 +233,12 @@ internal static class PlanRunner
             case PlanOps.CategoryDelete:
                 return (await CategoriesApiEndpoints.DeleteCategoryAsync(call, id, ifMatch: null, cancellationToken), null, false);
 
+            case PlanOps.GateAppDelete:
+            {
+                var error = await GateApiEndpoints.DeleteAppAsync(call, id, ifMatch: null, cancellationToken);
+                return (error, null, error is null);
+            }
+
             case PlanOps.GateAppUpdate:
             {
                 var (patch, readError) = GateImport.ReadApp(step.BodyText);
@@ -254,7 +260,7 @@ internal static class PlanRunner
                 var (imported, error) = await GateImport.ImportAsync(call.Db, call.Caller, call.Time, options, step.BodyText, call);
                 error ??= imported.Errors.Count > 0
                     ? new AdminError(StatusCodes.Status422UnprocessableEntity, string.Join(" ", imported.Errors), Code: "validation")
-                    : GateApiEndpoints.IsHighRisk(imported) ? GateApiEndpoints.HighRisk(call, "Adding apps or changing who gets in") : null;
+                    : GateApiEndpoints.IsHighRisk(imported) ? GateApiEndpoints.HighRisk(call, GateApiEndpoints.ImportRisk) : null;
                 return (error, null, error is null);
             }
         }

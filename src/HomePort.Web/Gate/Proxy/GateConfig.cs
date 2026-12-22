@@ -42,6 +42,9 @@ internal sealed record GateRoute(
     /// <summary>The HomePort bar on the app's pages (<see cref="BarInjection"/>).</summary>
     public bool InjectBar { get; init; }
 
+    /// <summary>The app is told who's signed in (<see cref="GatedApp.SendIdentityHeaders"/>, <see cref="GateTransforms"/>).</summary>
+    public bool SendIdentityHeaders { get; init; } = true;
+
     /// <summary>How the bar looks while <see cref="InjectBar"/> is on.</summary>
     public GateBarStyle BarStyle { get; init; }
 
@@ -350,6 +353,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             revision)
         {
             InjectBar = app.InjectBar,
+            SendIdentityHeaders = app.SendIdentityHeaders,
             BarStyle = Enum.IsDefined(app.BarStyle) ? app.BarStyle : GateBarStyle.Pill,
             BarOverlapsPage = app.BarOverlapsPage,
             PathPrefix = app.PathPrefix,

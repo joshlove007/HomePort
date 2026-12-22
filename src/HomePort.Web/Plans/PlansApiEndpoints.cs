@@ -29,7 +29,7 @@ internal static class PlansApiEndpoints
 
     /// <summary>A plan as its maker reads it. <see cref="Hash"/> is HomePort's, of the stored steps; an approval is for exactly these.</summary>
     internal sealed record PlanView(
-        string Id, string Status, string Risk, bool PlanOnly, string Hash, DateTime Created, DateTime Expires, DateTime? Approved, DateTime? Applied,
+        string Id, string? ClientRef, string Status, string Risk, bool PlanOnly, string Hash, DateTime Created, DateTime Expires, DateTime? Approved, DateTime? Applied,
         string? Reason, string ApprovalUrl, string? Text, IReadOnlyList<PlanStepView> Steps);
 
     internal sealed record PlanList(IReadOnlyList<PlanView> Items);
@@ -52,7 +52,7 @@ internal static class PlansApiEndpoints
         plans.MapGet("/", ListAsync)
             .RequireAdminApi(AgentScopes.ConfigPlan, GroupLevels.Admin)
             .WithName("plans.list")
-            .WithSummary("The plans you made, newest first (a session sees everyone's)")
+            .WithSummary("The plans you made, newest first (a session sees everyone's); ?clientRef= finds yours with that clientRef, however old")
             .Produces<PlanList>();
 
         plans.MapGet("/{id}", GetAsync)
@@ -98,6 +98,11 @@ internal static class PlansApiEndpoints
         var (plan, error, step) = await PlansAdmin.CreateAsync(call, body, cancellationToken);
         if (error is not null)
         {
+            if (error.Data is PlansAdmin.ClientRefTaken taken)
+            {
+                return AdminProblem.Result(error.Status, error.Code!, error.Message, extra: new Dictionary<string, object?> { ["planId"] = taken.PlanId });
+            }
+
             if (step is not { } number)
             {
                 return error.ToProblem();
@@ -113,11 +118,13 @@ internal static class PlansApiEndpoints
         return TypedResults.Created($"{AdminApiEndpoints.BasePath}/plans/{view.Id}", view);
     }
 
-    private static async Task<IResult> ListAsync(AdminCall call, CancellationToken cancellationToken)
+    private static async Task<IResult> ListAsync(AdminCall call, string? clientRef, CancellationToken cancellationToken)
     {
         var tokenId = call.Via.TokenId;
+        var wanted = clientRef?.Trim();
         var plans = await call.Db.AgentPlans.AsNoTracking()
             .Where(p => tokenId == null || p.CreatedByTokenId == tokenId)
+            .Where(p => wanted == null || p.ClientRef == wanted)
             .OrderByDescending(p => p.Created).Take(50).ToListAsync(cancellationToken);
         return TypedResults.Ok(new PlanList([.. plans.Select(plan => View(plan, call))]));
     }
@@ -142,7 +149,7 @@ internal static class PlansApiEndpoints
         var steps = PlanDocument.Parse(plan.Operations)?.Steps ?? [];
         var publicUrl = call.Services.GetRequiredService<HomePortOptions>().PublicUrl?.TrimEnd('/') ?? string.Empty;
         return new PlanView(
-            plan.Id, PlansAdmin.StatusOf(plan, call.Now), plan.Risk, plan.PlanOnly, "sha256:" + plan.Hash, plan.Created, plan.Expires, plan.Approved,
+            plan.Id, plan.ClientRef, PlansAdmin.StatusOf(plan, call.Now), plan.Risk, plan.PlanOnly, "sha256:" + plan.Hash, plan.Created, plan.Expires, plan.Approved,
             plan.Applied, plan.Reason, $"{publicUrl}{PlansAdmin.ApprovalPath}/{plan.Id}", plan.Text,
             [.. steps.Select((s, i) => new PlanStepView(i + 1, s.Op, s.Id, s.Category, s.Body, s.Precondition, s.Risk, s.Reasons))]);
     }
