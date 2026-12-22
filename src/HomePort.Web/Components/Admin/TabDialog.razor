@@ -22,8 +22,28 @@
         else
         {
             <div class="hp-dialog-sections">
-                @* Other features add answers to the first question through TabOpensChoice's MoreChoices slot (Docked). *@
-                <TabOpensChoice Tab="Tab" Changed="() => _frame = null" />
+                @* "Docked" joins the answers when the address serves a Dock manifest (docs/docking.md); what the app asks
+                   for and pairing with it follow under the cards. *@
+                <TabOpensChoice Tab="Tab" Changed="OpensChanged" Elsewhere="DockedAnswer" Locked="_docked">
+                    <MoreChoices>
+                        @if (_docked || _dockFound is not null)
+                        {
+                            <label class="@($"hp-open-card{(DockedAnswer ? " hp-open-card-on" : null)}")" data-hp-open-docked>
+                                <input type="radio" name="tab-opens" value="docked" checked="@DockedAnswer" @onchange="ChooseDocked" />
+                                <span class="hp-open-card-title">Docked</span>
+                                <span class="hp-open-card-hint">Inside HomePort and part of it: @(_dockFound?.Name ?? Tab.Name)'s pages in HomePort's top bar, its results in search, HomePort's theme.</span>
+                            </label>
+                        }
+                    </MoreChoices>
+                </TabOpensChoice>
+                <DockSection Tab="Tab" IsAdmin="IsAdmin" Detect="true" Show="DockedAnswer" Detected="DockDetected" DockedChanged="docked => _docked = docked"
+                             Changed="StateHasChanged" Saved="DockSavedAsync" />
+                @if (_submitted && NotPairedYet)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" role="alert">
+                        Docking happens when you pair with @_dockFound!.Name above. To add it as an ordinary tab instead, pick another answer.
+                    </MudAlert>
+                }
 
                 <section aria-labelledby="tab-basics">
                     <h3 id="tab-basics" class="hp-dialog-section-title">Basics</h3>
@@ -43,7 +63,7 @@
                                     HomePort is on https, so browsers will block this http:// address inside it as mixed content. Use the app's https address, or open it in a new window.
                                 </MudAlert>
                             }
-                            @if (CanCheckFrame)
+                            @if (CanCheckFrame && !DockedAnswer)
                             {
                                 <div class="hp-frame-check">
                                     <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Filled.FactCheck"
@@ -64,7 +84,6 @@
                                     }
                                 </div>
                             }
-                            <DockSection Tab="Tab" IsAdmin="IsAdmin" DockedChanged="docked => _docked = docked" Changed="StateHasChanged" Saved="DockSavedAsync" />
                         </MudItem>
                         <MudItem xs="12" sm="6">
                             <MudSelect T="int" @bind-Value="Tab.CategoryId" Label="Category" Variant="Variant.Outlined" Margin="Margin.Dense">
@@ -164,7 +183,7 @@
                                                   HelperText="host, host:port or a URL" />
                                 </MudItem>
                             }
-                            @if (Tab.Type == TabType.Iframe && !_docked)
+                            @if (Tab.Type == TabType.Iframe && !DockedAnswer)
                             {
                                 <MudItem xs="12">
                                     <MudSelect T="IframeSecurity" Value="Tab.IframeSecurity" ValueChanged="SetSecurityAsync" Label="Security inside HomePort"
@@ -283,6 +302,39 @@
 
     // Docked tabs keep the app's address and Dock's own frame security (DockSection).
     private bool _docked;
+
+    // The Dock manifest found at the address (DockSection looks on its own), and whether "Docked" is the answer picked.
+    private HomePort.Web.Dock.DockManifest? _dockFound;
+    private bool _dockChosen;
+
+    private bool DockedAnswer => _docked || (_dockChosen && _dockFound is not null);
+
+    // "Docked" is picked but not paired: saving would make an ordinary tab with frame settings the editor isn't showing.
+    private bool NotPairedYet => !_docked && _dockChosen && _dockFound is not null;
+
+    private void OpensChanged()
+    {
+        _frame = null;
+        _dockChosen = false;
+    }
+
+    private void ChooseDocked()
+    {
+        // A docked app is shown inside HomePort.
+        Tab.Type = TabType.Iframe;
+        Tab.SameWindow = false;
+        _frame = null;
+        _dockChosen = true;
+    }
+
+    private void DockDetected(HomePort.Web.Dock.DockManifest? found)
+    {
+        _dockFound = found;
+        if (found is null)
+        {
+            _dockChosen = false;
+        }
+    }
 
     private async Task DockSavedAsync()
     {
@@ -530,7 +582,7 @@
     private async Task SaveAsync()
     {
         _submitted = true;
-        if (NameError is not null || UrlError is not null || IconError is not null)
+        if (NameError is not null || UrlError is not null || IconError is not null || NotPairedYet)
         {
             return;
         }

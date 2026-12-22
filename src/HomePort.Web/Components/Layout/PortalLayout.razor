@@ -10,8 +10,10 @@
 @* Also before the markup: keeps a hidden sidebar hidden from the first paint, and notes tab iframes that finish loading
    before portal.js runs at the end of the page. *@
 <script src="@Assets["js/portal-start.js"]" data-hp-store="@_storeKey"></script>
+@* Before the markup too: a docked app's hello can arrive before the page has finished (docs/dock/protocol.md §7). *@
+<script src="@Assets["js/dock-host.js"]"></script>
 <div class="hp-portal" data-theme="@(_header.Theme == HeaderTheme.System ? null : _header.Theme)" data-nav="@_menu.Navigation"
-     data-icon-tiles="@(_menu.Settings.SubtleIconTiles ? "subtle" : null)" data-enhance-nav="false">
+     data-icon-tiles="@(_menu.Settings.SubtleIconTiles ? "subtle" : null)" data-hp-app-search="@(_menu.NoAppSearch ? "off" : null)" data-enhance-nav="false">
     @* The first stop for the keyboard: straight past the header and the menu (portal.js focuses the content). *@
     <a class="hp-skip-link" href="#hp-main" data-hp-skip>Skip to content</a>
     <HomePortHeader Model="_header" />
@@ -80,6 +82,7 @@
 <script src="@Assets["js/header.js"]"></script>
 <script src="@Assets["js/portal.js"]"></script>
 <script src="@Assets["js/palette.js"]"></script>
+<script src="@Assets["js/dock-ui.js"]"></script>
 
 @code {
 

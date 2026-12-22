@@ -1,0 +1,326 @@
+// The docked apps' place in HomePort's chrome (docs/dock/protocol.md §8.2): the open app's sections after its name in
+// the header, and its badge on its tab's links. Everything comes from dock-host.js's "hp:dock" events, already
+// checked; it's drawn with textContent and fixed attribute names only, inside these bounded spots. Plain JavaScript.
+(() => {
+  'use strict';
+
+  const dock = window.HomePortDock;
+  const nav = document.querySelector('[data-hp-dock-nav]');
+  if (!dock || !document.querySelector('[data-hp-shell]')) {
+    return;
+  }
+
+  const live = new WeakMap();
+  const badges = new WeakMap();
+  const panes = () => [...document.querySelectorAll('.hp-pane[data-dock-origin]')];
+  const shownPane = () => panes().find(pane => !pane.hidden) || null;
+  // What the app has now: after its hello, the capabilities both sides agreed on; before it, what the admin approved.
+  const has = (pane, capability) => {
+    const now = dock.state(pane);
+    return now.welcomed ? now.granted.includes(capability) : (pane.dataset.dockGrants || '').split(' ').includes(capability);
+  };
+  const tabHref = (pane, path) => '/#' + encodeURIComponent(pane.dataset.tab) + path;
+
+  // Before the app sends its live list: the manifest's sections without "requires" (Home.razor), checked again here.
+  const manifestSections = pane => {
+    try {
+      const items = JSON.parse(pane.dataset.dockSections || '[]');
+      return Array.isArray(items)
+        ? items.map(item => ({ id: item.id, label: dock.cleanText(item.label, 40), path: dock.cleanPath(item.path, pane.dataset.dockOrigin) }))
+          .filter(item => item.label && item.path !== null).slice(0, 8)
+        : [];
+    } catch {
+      return [];
+    }
+  };
+  const sectionsOf = pane => live.get(pane) || { items: manifestSections(pane), current: null };
+
+  // --- Sections, after the open tab's name: up to 4 inline, the rest under More (on phones, all under the menu) -----
+  const link = (pane, item, current, className) => {
+    const a = document.createElement('a');
+    a.className = className;
+    a.href = tabHref(pane, item.path);
+    a.dataset.hpDockPath = item.path;
+    a.textContent = item.label;
+    if (item.id === current) {
+      a.setAttribute('aria-current', 'page');
+    }
+    return a;
+  };
+
+  const renderSections = () => {
+    if (!nav) {
+      return;
+    }
+    const pane = shownPane();
+    nav.replaceChildren();
+    const { items, current } = pane && has(pane, 'sections') ? sectionsOf(pane) : { items: [], current: null };
+    nav.hidden = items.length === 0;
+    if (items.length === 0) {
+      return;
+    }
+    nav.setAttribute('aria-label', `${pane.dataset.tab} sections`);
+    // Only the inline strip clips (the More menu hangs below the header, so the nav itself can't).
+    const strip = document.createElement('span');
+    strip.className = 'hp-dock-strip';
+    items.slice(0, 4).forEach(item => strip.append(link(pane, item, current, 'hp-dock-link')));
+    nav.append(strip);
+    const more = document.createElement('details');
+    more.className = items.length > 4 ? 'hp-dock-more' : 'hp-dock-more hp-dock-more-narrow';
+    more.dataset.hpPopup = '';
+    const summary = document.createElement('summary');
+    summary.className = 'hp-dock-summary';
+    const wide = document.createElement('span');
+    wide.className = 'hp-dock-summary-wide';
+    wide.textContent = 'More';
+    const narrow = document.createElement('span');
+    narrow.className = 'hp-dock-summary-narrow';
+    narrow.textContent = 'Sections';
+    summary.append(wide, narrow);
+    const panel = document.createElement('div');
+    panel.className = 'hp-usermenu-panel hp-dock-menu';
+    items.forEach((item, index) => panel.append(link(pane, item, current, index < 4 ? 'hp-dock-menu-link hp-dock-inline-too' : 'hp-dock-menu-link')));
+    more.append(summary, panel);
+    nav.append(more);
+    fit();
+  };
+
+  // Inline links that don't fit beside the header's buttons move under More, last first.
+  const fit = () => {
+    if (!nav || nav.hidden) {
+      return;
+    }
+    const strip = nav.querySelector('.hp-dock-strip');
+    const inline = [...nav.querySelectorAll('.hp-dock-link')];
+    const listed = [...nav.querySelectorAll('.hp-dock-menu-link')];
+    const more = nav.querySelector('.hp-dock-more');
+    inline.forEach((a, i) => {
+      a.classList.remove('hp-dock-overflow');
+      listed[i]?.classList.remove('hp-dock-shown');
+    });
+    more?.classList.toggle('hp-dock-more-narrow', listed.length <= inline.length);
+    for (let i = inline.length - 1; i >= 0 && strip && strip.scrollWidth > strip.clientWidth; i--) {
+      inline[i].classList.add('hp-dock-overflow');
+      listed[i]?.classList.add('hp-dock-shown');
+      more?.classList.remove('hp-dock-more-narrow');
+    }
+  };
+  window.addEventListener('resize', fit);
+
+  nav?.addEventListener('click', event => {
+    const target = event.target instanceof Element ? event.target.closest('a[data-hp-dock-path]') : null;
+    const pane = shownPane();
+    if (!target || !pane || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    target.closest('details')?.removeAttribute('open');
+    dock.navigate(pane, target.dataset.hpDockPath);
+  });
+
+  // --- Badges, on the tab's links (sidebar, launcher, switcher) and a dot on the Apps button -------------------------
+  // HomePort's own password reminder already says when a password expires, so the app's badge for that waits.
+  const hidden = badge => badge.reason === 'password-expiry' && document.querySelector('[data-hp-password-notice]');
+
+  const renderBadge = pane => {
+    const badge = badges.get(pane);
+    document.querySelectorAll('a[data-hp-tab]').forEach(a => {
+      if (a.dataset.hpTab !== pane.dataset.tab) {
+        return;
+      }
+      a.querySelectorAll('.hp-dock-badge, .hp-dock-badge-label').forEach(old => old.remove());
+      if (!badge || hidden(badge)) {
+        return;
+      }
+      const mark = document.createElement('span');
+      mark.className = 'hp-dock-badge';
+      mark.dataset.tone = badge.tone;
+      mark.title = badge.label;
+      mark.setAttribute('aria-hidden', 'true');
+      if (Number.isInteger(badge.count)) {
+        mark.textContent = badge.count > 99 ? '99+' : String(badge.count);
+      }
+      const label = document.createElement('span');
+      label.className = 'hp-visually-hidden hp-dock-badge-label';
+      label.textContent = ` (${badge.label})`;
+      a.append(mark, label);
+    });
+    const any = panes().some(other => badges.get(other) && !hidden(badges.get(other)));
+    document.querySelectorAll('[data-hp-launcher-toggle]').forEach(button => button.toggleAttribute('data-hp-badged', any));
+  };
+
+  document.addEventListener('hp:dock', event => {
+    const { pane, kind } = event.detail;
+    if (kind === 'sections') {
+      live.set(pane, { items: event.detail.items, current: event.detail.current });
+    } else if (kind === 'badge') {
+      if (event.detail.badge) {
+        badges.set(pane, event.detail.badge);
+      } else {
+        badges.delete(pane);
+      }
+      renderBadge(pane);
+    } else if (kind === 'reset') {
+      live.delete(pane);
+      if (badges.delete(pane)) {
+        renderBadge(pane);
+      }
+    } else if (kind === 'shortcut') {
+      document.dispatchEvent(new CustomEvent('hp:paletteopen'));
+    }
+    if ((kind === 'sections' || kind === 'reset' || kind === 'ready') && pane === shownPane()) {
+      renderSections();
+    }
+  });
+
+  // --- Ctrl+K: the apps' sections, and what the apps find (protocol §8, §12.4) --------------------------------------
+  // Grouped under the tab's name, after HomePort's own rows. A query goes out only while the switcher is open, after a
+  // 200 ms pause, and not at all when the person turned app search off; results are dropped when it closes.
+  const palette = document.getElementById('hp-palette');
+  const list = palette?.querySelector('[role="listbox"]');
+  const searchOff = document.querySelector('.hp-portal')?.dataset.hpAppSearch === 'off';
+  let query = '';
+  // The query last sent to the apps: only answers to it are shown (an earlier answer to the same text may still come).
+  let asked = null;
+  let pause = 0;
+  let rows = 0;
+
+  const fold = text => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const tileOf = pane => [...document.querySelectorAll('a[data-hp-tab]')].find(a => a.dataset.hpTab === pane.dataset.tab)?.querySelector('.hp-icon-tile');
+  const announce = () => document.dispatchEvent(new CustomEvent('hp:paletterows'));
+  const clearRows = () => list?.querySelectorAll('li[data-hp-dock-row]').forEach(li => li.remove());
+
+  const heading = text => {
+    const li = document.createElement('li');
+    li.setAttribute('role', 'presentation');
+    li.className = 'hp-palette-group';
+    li.dataset.hpDockRow = '';
+    li.textContent = text;
+    return li;
+  };
+
+  const row = (pane, label, detail, path) => {
+    const li = document.createElement('li');
+    li.setAttribute('role', 'presentation');
+    li.dataset.hpDockRow = '';
+    const a = document.createElement('a');
+    a.className = 'hp-palette-option';
+    a.id = `hp-dock-option-${++rows}`;
+    a.setAttribute('role', 'option');
+    a.setAttribute('aria-selected', 'false');
+    a.tabIndex = -1;
+    a.href = tabHref(pane, path);
+    a.dataset.hpDockOpen = pane.dataset.tab;
+    a.dataset.hpDockPath = path;
+    const tile = tileOf(pane);
+    if (tile) {
+      a.append(tile.cloneNode(true));
+    }
+    const name = document.createElement('span');
+    name.className = 'hp-palette-name';
+    name.textContent = label;
+    a.append(name);
+    if (detail) {
+      const extra = document.createElement('span');
+      extra.className = 'hp-palette-detail';
+      extra.textContent = detail;
+      a.append(extra);
+    }
+    li.append(a);
+    return li;
+  };
+
+  // Sections whose name matches: instant, from what each app last said (or its manifest).
+  const sectionRows = () => {
+    const wanted = fold(query);
+    if (!wanted || !list) {
+      return;
+    }
+    panes().filter(pane => has(pane, 'sections')).forEach(pane => {
+      const matches = sectionsOf(pane).items.filter(item => fold(item.label).includes(wanted));
+      if (matches.length > 0) {
+        list.append(heading(`${pane.dataset.tab} \u00b7 Sections`));
+        matches.forEach(item => list.append(row(pane, item.label, null, item.path)));
+      }
+    });
+  };
+
+  const kindLabel = kind => kind.charAt(0).toUpperCase() + kind.slice(1);
+
+  const showResults = (pane, detail) => {
+    if (!list || palette.hidden || asked === null || detail.query !== asked) {
+      return;
+    }
+    if (detail.late) {
+      const li = heading(`${pane.dataset.tab} didn't answer`);
+      li.classList.add('hp-palette-late');
+      list.append(li);
+      announce();
+      return;
+    }
+    const kinds = [...new Set(detail.items.map(item => item.kind))];
+    kinds.forEach(kind => {
+      list.append(heading(`${pane.dataset.tab} \u00b7 ${kindLabel(kind)}`));
+      detail.items.filter(item => item.kind === kind).forEach(item => list.append(row(pane, item.label, item.detail, item.path)));
+    });
+    announce();
+  };
+
+  document.addEventListener('hp:palettequery', event => {
+    // Cut as dock-host.js cuts what it sends (100 characters), so answers can be matched to it.
+    query = [...(event.detail?.query || '').trim()].slice(0, 100).join('').trim();
+    asked = null;
+    clearTimeout(pause);
+    dock.dropQueued();
+    clearRows();
+    sectionRows();
+    announce();
+    if (query && !searchOff) {
+      pause = setTimeout(() => {
+        asked = query;
+        dock.search(query);
+      }, 200);
+    }
+  });
+
+  document.addEventListener('hp:paletteclose', () => {
+    query = '';
+    asked = null;
+    clearTimeout(pause);
+    clearRows();
+    dock.cancelSearch();
+  });
+
+  // A row opens its app at that page (portal.js shows the tab); the switcher closes itself.
+  palette?.addEventListener('click', event => {
+    const target = event.target instanceof Element ? event.target.closest('a[data-hp-dock-open]') : null;
+    if (!target || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    document.dispatchEvent(new CustomEvent('hp:dockopen', { detail: { tab: target.dataset.hpDockOpen, path: target.dataset.hpDockPath } }));
+  });
+
+  document.addEventListener('hp:dock', event => {
+    if (event.detail.kind === 'results') {
+      showResults(event.detail.pane, event.detail);
+    }
+  });
+
+  // What the apps sent before this script ran.
+  panes().forEach(pane => {
+    const { sections, badge } = dock.state(pane);
+    if (sections) {
+      live.set(pane, sections);
+    }
+    if (badge) {
+      badges.set(pane, badge);
+      renderBadge(pane);
+    }
+  });
+
+  document.addEventListener('hp:tabshown', renderSections);
+  // The reminder is gone, so a password-expiry badge it was standing in for shows now.
+  document.addEventListener('hp:passwordnoticeclosed', () => panes().forEach(renderBadge));
+  renderSections();
+})();

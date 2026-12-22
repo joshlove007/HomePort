@@ -344,6 +344,17 @@
   line-height: 1.35;
 }
 
+/* A docked tab keeps its answer until it's undocked. */
+.hp-open-card:has(input:disabled),
+.hp-open-quiet:has(input:disabled) {
+  opacity: .55;
+  cursor: default;
+}
+
+.hp-open-card:has(input:disabled):hover {
+  background: none;
+}
+
 .hp-open-quiet {
   display: inline-flex;
   align-items: center;

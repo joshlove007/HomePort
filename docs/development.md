@@ -868,7 +868,10 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 
 HomePort is a Dock host: wire version 1, document revision 1.0 of [the Dock protocol](dock/protocol.md) (the spec;
 the admin guide is [docking.md](docking.md)). Everything is in `Dock/`, plus `Components/Admin/DockSection.razor` (the
-tab editor's part) and `DockReturnPage.razor` (`/admin/dock/return`).
+tab editor's part) and `DockReturnPage.razor` (`/admin/dock/return`). In the tab editor, `DockSection` (`Detect`) looks
+for a manifest once the address has settled for 600 ms (an Admin only; each look counts against the frame check's
+rate), and when it finds one `TabDialog` adds **Docked** to `TabOpensChoice`'s cards; picking it shows the section's
+summary and pairing under the cards. A docked tab keeps that answer (the other cards are disabled) until it's undocked.
 
 - **Data.** The settings section `tabs.dock` (`DockApps`, a few apps, so no table): per tab id, the app's origin, the
   granted capabilities, browser features and extra sandbox tokens (space-separated), the manifest snapshot, who paired
@@ -897,6 +900,34 @@ tab editor's part) and `DockReturnPage.razor` (`/admin/dock/return`).
   own origin, never a host the gate serves. Cookie scope (`DockSites.ReachingCookiesAsync`): anything on
   `HomePort__CookieDomain` that covers the app's host is listed, and a HomePort sign-in among it needs the admin's
   "weaker isolation" acceptance. Same site is the last-two-labels heuristic (three under well-known two-level suffixes).
+- **The pane** (`Home.razor`, `DockedTab`, only while `DockApps.Applies`): `sandbox` is the base set
+  (`allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox`) plus only the approved
+  `allow-downloads`/`allow-modals`, never top navigation; `allow` is the approved features then `'none'` for every
+  restricted one; `referrerpolicy="no-referrer"`; `name="dock-v1"`. The section carries `data-dock-origin`,
+  `data-dock-grants`, `data-dock-search` (`max`, `timeout` capped at 20 and 1,500) and `data-dock-sections` (manifest
+  sections without `requires`). `/tab/<name>?at=<path>` starts the pane at that page when the path passes §9 (and
+  survives the sign-in redirect).
+- **`js/dock-host.js`** (loaded before the markup, so an early hello isn't missed) is the protocol: a message counts
+  only from that pane's `iframe.contentWindow` and exactly its origin, as a plain object under 16 KiB with an integer
+  `dock` and a `dock:` type, granted after the handshake, with every field checked (text rules, §9 paths, limits;
+  a wrong type drops the message) and the §6 rates (token buckets per pane). It answers each hello (5 a document) with
+  the intersection of the hello's capabilities and the pane's grants, sends `dock:theme` on `hp:themechange`, and
+  posts only to the pane's origin. It raises `hp:dock` events (`ready`, `location`, `sections`, `badge`, `results`,
+  `shortcut`, `reset` on a new document, `nohello` 4 s after a load without one) and offers `window.HomePortDock`
+  (`navigate`, which falls back to loading the page without the grant; `search`, one request per app origin and one
+  in flight, dropped after `min(timeoutMs, 1500)`; `cancelSearch`; `cleanPath`). Its rules are tested in Node by
+  `tests/HomePort.Tests/Dock/dock-host.test.mjs` (`DockHostScriptTests`, skipped without Node; `HOMEPORT_NODE` names it).
+- **`portal.js`**: the hash is `#<encoded tab>/<path>` (a whole hash that is a tab's name wins); a docked pane skips
+  the reachability question, stays covered until its first `location` (1.5 s at most), keeps the address in step with
+  `replaceState` only, pushes the tab's last page when switching to it, and sets the title and the header's Open in a
+  new window from the page. `nohello` shows the hint bar (`data-hint="dock"`, "<app> didn't connect").
+- **`js/dock-ui.js`** draws, with `textContent` only: the sections in `[data-hp-dock-nav]` after the header title (4
+  inline at most, the rest and anything that doesn't fit under More; one Sections menu at 700px and below), the badge on
+  the tab's `a[data-hp-tab]` links and a dot on the Apps button (`password-expiry` waits while
+  `PasswordExpiryBanner` shows), and the Ctrl+K rows: matching sections at once, then results after a 200 ms pause
+  under "<tab> · <Kind>" (`hp:palettequery`, `hp:paletterows`, `hp:paletteclose` from `palette.js`; nothing is sent
+  when the person turned it off, `UserPortalSettings.NoAppSearch`, `data-hp-app-search="off"`). `dock:shortcut` opens
+  the switcher (`hp:paletteopen`), and focus goes back to the frame when it closes.
 
 ### Iframe security
 
@@ -990,7 +1021,7 @@ exactly) so moving between the portal and admin feels like one app.
 | --- | --- |
 | Height | 64px (`--hp-header-height`; MudBlazor `AppbarHeight`). |
 | Colours | Light: `--hp-surface` (#ffffff) background, `--hp-text` (#0f172a) text, 1px `--hp-border` (#e2e8f0) bottom divider. Dark: #0b1220 background, #e2e8f0 text, 1px #1e293b divider. Tokens `--hp-header-bg`, `--hp-header-text`, `--hp-header-border`. |
-| Order | `[menu (hamburger), sidebar navigation only] [apps 9-dot, launcher navigation only; never in the admin] [logo 32px + "HomePort" (+ open tab name on narrow screens; open tab logo and name after a divider on wide screens, in both navigation styles)] [spacer] [reload + open in new window, while an iframe tab is open; reload on wide screens only] [Search pill on wide screens, a 40px round Search button at 900px and below, when the page has a quick switcher (portal and admin)] [admin gear, Co-Admin and up, portal only (`ShowAdminButton`): in the admin the drawer leads to the Overview] [avatar menu]`. The admin puts its drawer button (phones) and "← Portal" first (`Leading`). Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. Portal pages put a "Skip to content" link before the header. |
+| Order | `[menu (hamburger), sidebar navigation only] [apps 9-dot, launcher navigation only; never in the admin] [logo 32px + "HomePort" (+ open tab name on narrow screens; open tab logo and name after a divider on wide screens, in both navigation styles)] [a docked app's sections, [data-hp-dock-nav]] [spacer] [reload + open in new window, while an iframe tab is open; reload on wide screens only] [Search pill on wide screens, a 40px round Search button at 900px and below, when the page has a quick switcher (portal and admin)] [admin gear, Co-Admin and up, portal only (`ShowAdminButton`): in the admin the drawer leads to the Overview] [avatar menu]`. The admin puts its drawer button (phones) and "← Portal" first (`Leading`). Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. Portal pages put a "Skip to content" link before the header. |
 | Brand | `a.hp-brand` to `/`: `homeport-logo.svg` at 32x32, then `span.hp-brand-name` "HomePort" (Inter 700, 1.25rem), optional `span.hp-brand-tag` (e.g. "Admin"). |
 | Icon buttons | `.hp-icon-button`: 40px circle, Material icon at 24px (`currentColor`), hover and open state `--hp-hover`, focus ring 2px `--hp-focus`, `aria-label` and `title` on each. |
 | Account menu | `details.hp-usermenu[data-hp-popup]`, avatar 32px; panel `.hp-usermenu-panel` (240px, radius 12px, `--hp-shadow`): name, Account, Admin, speed test, chat, Install HomePort (only when `js/pwa.js` offers it, see [Installable app](#installable-app)), Theme, Sign out. |
