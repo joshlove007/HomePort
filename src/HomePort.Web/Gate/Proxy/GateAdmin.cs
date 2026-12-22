@@ -1,5 +1,7 @@
+using System.Globalization;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Admin.Audit;
 using HomePort.Web.Auth;
 using HomePort.Web.Hosting;
 using Microsoft.EntityFrameworkCore;
@@ -136,6 +138,11 @@ internal static class GateAdmin
 
         var settings = new SettingsStore(db, time);
         var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
+        if (GateRules.TooWideError(lan, gate.LanNetworks) is { } tooWide)
+        {
+            return Invalid(tooWide);
+        }
+
         gate.ProxyEnabled = proxyEnabled;
         gate.LanNetworks = lan;
         var detail = $"Built-in gate {(proxyEnabled ? "on" : "off")}, {lan.Count} LAN network(s)";
@@ -206,12 +213,12 @@ internal static class GateAdmin
             return error;
         }
 
-        var madePublic = BecomesPublic(db, app!);
+        var opening = await OpeningAsync(db, app!);
         await db.SaveChangesAsync();
         AdminAudit.Add(db, caller, time, changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
-        if (madePublic)
+        if (opening is not null)
         {
-            AdminAudit.Add(db, caller, time, PublicAction, PublicDetail(app));
+            AdminAudit.Add(db, caller, time, opening.Action, opening.Detail(app));
         }
 
         await db.SaveChangesAsync();
@@ -225,6 +232,12 @@ internal static class GateAdmin
     public const string PublicAction = "gate.app.public";
 
     /// <summary>
+    /// Written instead of <see cref="PublicAction"/> when a save made some paths of an app that isn't public public (path
+    /// rules); the security alerts raise "A path on … was made public" from it.
+    /// </summary>
+    public const string PublicPathsAction = "gate.app.public-paths";
+
+    /// <summary>
     /// Whether an app in <paramref name="mode"/> lets anyone open its front page without signing in to HomePort: No
     /// sign-in mode, or sign-in on some paths unless one of them is <c>/</c> (which covers every path).
     /// </summary>
@@ -232,21 +245,47 @@ internal static class GateAdmin
         mode == GateMode.Open || (mode == GateMode.Paths && !pathPrefixes.Contains("/"));
 
     /// <summary>
-    /// Whether saving the tracked <paramref name="app"/> makes it public (<see cref="IsPublic"/>) when it wasn't: a new app
-    /// that is, or a change of mode or paths that makes it so. Call it before the save, while the entry still knows what
-    /// the app was; then add <see cref="PublicAction"/> with <see cref="PublicDetail"/>.
+    /// What saving the tracked <paramref name="app"/> opens to anyone that wasn't open before, or null: the whole app
+    /// when it becomes public (<see cref="IsPublic"/>), or else the paths the gate now lets anyone reach and didn't before
+    /// (a rule added or changed to <c>public</c>, a sign-in rule or path dropped), asked of the gate's own rules
+    /// (<see cref="GatePathRules.Access"/>) for each path a rule or the paths mode names, then and now. So a rule under a
+    /// path that was already public, or on a LAN-only app, opens nothing. Call it before the save, while the database
+    /// still holds the app as it was; then add the opening's action and detail after it, once per save.
     /// </summary>
-    internal static bool BecomesPublic(HomePortDb db, GatedApp app)
+    internal static async Task<GateOpening?> OpeningAsync(HomePortDb db, GatedApp app)
     {
-        var entry = db.Entry(app);
-        return IsPublic(app.Mode, app.PathPrefixes) &&
-               (entry.State == EntityState.Added ||
-                !IsPublic(entry.Property(a => a.Mode).OriginalValue, entry.Property(a => a.PathPrefixes).OriginalValue));
+        var before = db.Entry(app).State == EntityState.Added ? null : await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == app.Id);
+        if (IsPublic(app.Mode, app.PathPrefixes) && (before is null || !IsPublic(before.Mode, before.PathPrefixes)))
+        {
+            return new GateOpening([]);
+        }
+
+        var now = GateConfig.ToRoute(app, [], null, [], 0);
+        var then = before is null ? null : GateConfig.ToRoute(before, [], null, [], 0);
+        IEnumerable<string> named = [.. app.PathRules.Select(rule => rule.Prefix), .. before?.PathRules.Select(rule => rule.Prefix) ?? [], .. before?.PathPrefixes ?? []];
+        List<string> opened = [.. named.Where(path => path.StartsWith('/')).Distinct(StringComparer.Ordinal).Where(path => IsOpen(now, path) && !IsOpen(then, path))];
+        return opened.Count > 0 ? new GateOpening(opened) : null;
+
+        static bool IsOpen(GateRoute? route, string path) => route is not null && GatePathRules.Access(route, new PathString(path)).IsPublic;
     }
 
     /// <summary>The <see cref="PublicAction"/> entry's detail: the app by id and address (the alert reads the address).</summary>
     internal static string PublicDetail(GatedApp app) =>
         AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix) + ": anyone who finds it can reach it without signing in to HomePort";
+
+    /// <summary>
+    /// The <see cref="PublicPathsAction"/> entry's detail: the app by id and address, how many paths, and up to three of
+    /// them, so a long list can't be cut short in the log. A path that looks like it holds a secret (a webhook token) is
+    /// only counted, never written.
+    /// </summary>
+    internal static string PublicPathsDetail(GatedApp app, IReadOnlyList<string> paths)
+    {
+        List<string> shown = [.. paths.Where(path => !AuditRedaction.LooksSecret(path)).Take(3)];
+        var rest = paths.Count - shown.Count;
+        var list = shown.Count == 0 ? string.Empty : ": " + string.Join(", ", shown) + (rest > 0 ? $" and {rest} more" : string.Empty);
+        return AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix) +
+               string.Create(CultureInfo.InvariantCulture, $": {paths.Count} {(paths.Count == 1 ? "path" : "paths")} made public, open without signing in to HomePort{list}");
+    }
 
     /// <summary>
     /// Checks <paramref name="form"/> and puts it on a tracked app (new or existing) without saving. Returns the app and
@@ -330,6 +369,12 @@ internal static class GateAdmin
         if (GateRules.ParseNetworks(lan).Invalid is { } badNetwork)
         {
             return Fail($"Not a LAN network: {badNetwork}");
+        }
+
+        var savedLan = form.Id is { } lanAppId ? await db.GatedApps.AsNoTracking().Where(a => a.Id == lanAppId).Select(a => a.LanCidrs).FirstOrDefaultAsync() : null;
+        if (GateRules.TooWideError(lan, savedLan ?? []) is { } tooWide)
+        {
+            return Fail(tooWide);
         }
 
         var (prefixes, badPrefix) = GateRules.ParsePathPrefixes(form.PathPrefixes);
@@ -601,5 +646,26 @@ internal static class GateAdmin
             ? $"{host.Trim()} names a port, but host-only cookie apps are reached on the default port only (443 for https). Leave the port out and serve the app there through your reverse proxy."
             : null;
 
+    /// <summary>
+    /// A warning when LAN networks saved before HomePort refused ones that cover too much (<see cref="GateRules.TooWide"/>)
+    /// still do: <paramref name="whose"/> names the list ("The gate's", "sonarr.example.com's"). They keep working until
+    /// someone removes them. Null when nothing is wrong.
+    /// </summary>
+    public static string? LanWarning(string whose, IEnumerable<string?>? lan) =>
+        GateRules.TooWideEntries(lan) is { Count: > 0 } wide
+            ? $"{whose} LAN networks include {string.Join(", ", wide)}, which cover far more than a home network: anyone there gets in as if they were at home. LAN lists are for your own networks; remove {(wide.Count == 1 ? "it" : "them")}."
+            : null;
+
     private static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message);
+}
+
+/// <summary>
+/// What one save opens to anyone without HomePort's sign-in (<see cref="GateAdmin.OpeningAsync"/>): the whole app when
+/// <see cref="Paths"/> is empty, else those paths. One audit entry, so one security alert, however many paths.
+/// </summary>
+internal sealed record GateOpening(IReadOnlyList<string> Paths)
+{
+    public string Action => Paths.Count == 0 ? GateAdmin.PublicAction : GateAdmin.PublicPathsAction;
+
+    public string Detail(GatedApp app) => Paths.Count == 0 ? GateAdmin.PublicDetail(app) : GateAdmin.PublicPathsDetail(app, Paths);
 }
