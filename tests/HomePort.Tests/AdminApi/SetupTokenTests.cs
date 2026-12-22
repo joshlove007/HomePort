@@ -61,7 +61,7 @@ public sealed class SetupTokenTests
         var token = await TokenFileAsync(factory);
         Assert.StartsWith(SetupToken.Prefix, token, StringComparison.Ordinal);
 
-        using var response = await SetupAsync(factory, token, Body(agentToken: new { agentName = "Claude Code on nas", scopes = AgentScopes, days = 1 }));
+        using var response = await SetupAsync(factory, token, Body(agentToken: new { agentName = "Claude Code on nas", days = 1 }));
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
@@ -69,6 +69,8 @@ public sealed class SetupTokenTests
         Assert.Equal("josh", result.GetProperty("admin").GetProperty("username").GetString());
         var agentToken = result.GetProperty("agentToken").GetProperty("token").GetString()!;
         Assert.Equal("Claude Code on nas for josh", result.GetProperty("agentToken").GetProperty("name").GetString());
+        // No scopes named: the agent reads and proposes, and a person approves every change.
+        Assert.Equal(["read", "config:plan"], result.GetProperty("agentToken").GetProperty("scopes").EnumerateArray().Select(s => s.GetString()));
         Assert.DoesNotContain(Password, result.ToString(), StringComparison.Ordinal);
 
         var admin = await factory.QueryAsync(db => db.Users.SingleAsync(u => u.Username == "josh", Cancel));

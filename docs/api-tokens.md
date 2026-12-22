@@ -18,7 +18,8 @@ Admin > Access > **API tokens** (Admins only), **New token**:
 
 **For an AI agent** is the same form preset for an agent: say what runs it ("Claude Code on josh-pc") and the token is
 named "Claude Code on josh-pc for <you>"; it gets only admin API scopes, 7 days by default and at most 30. It starts
-with `read` and `config:plan` ticked, so it reads and proposes, and every change waits for your approval; tick
+with `read` and `config:plan` ticked, so it reads and proposes, and every change waits for your approval on Admin > Access > **Agent plans**
+(`admin create-token --agent` and the setup call start from the same two); tick
 `config:apply` ("Make everyday changes without asking") to let it make Normal-risk changes itself. Those three come
 first, and the rest are under **More permissions**. The page names each scope in plain words ("Propose changes for you
 to approve"), with the scope's own name small next to it. Ticking `admin:high` asks for your two-factor code and makes it end after 24

@@ -72,9 +72,10 @@ users of the machine could read it. The examples below write this as `hp_curl`:
 | `backups` | Backups and exports. |
 | `admin:high` | High-risk changes without a plan approval. See [below](#adminhigh). |
 
-The "For an AI agent" form ticks `read` and `config:plan`: the agent proposes, and you approve every change.
-`config:apply` is one more tick there. `admin create-token` and the setup call still default to `read`, `config:plan`
-and `config:apply` when no scopes are named. An agent token only gets the scopes above,
+The "For an AI agent" form, `admin create-token --agent` and the setup call all start an agent token with `read` and
+`config:plan` when no scopes are named: the agent proposes, and you approve every change in Admin > Access > **Agent
+plans**. `config:apply` ("Make everyday changes without asking") has to be asked for: one more tick on the form, or
+named in `--scopes` or the setup call's `scopes`. An agent token only gets the scopes above,
 never `/api/v2`'s (`admin`, `config:write`, ...). A script token may have both kinds.
 
 No scope lets a token make or change tokens (except revoking itself), read a secret's value or the Organizr API key, or
@@ -258,7 +259,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$SETUP_TOKEN" |
     -H "Content-Type: application/json" \
     --data '{
       "admin": { "username": "josh", "email": "josh@example.com", "passwordFile": "/run/secrets/homeport_admin_pw" },
-      "agentToken": { "agentName": "Claude Code on josh-pc", "scopes": ["read", "config:plan", "config:apply"], "days": 1 }
+      "agentToken": { "agentName": "Claude Code on josh-pc", "scopes": ["read", "config:plan"], "days": 1 }
     }'
 ```
 
@@ -266,7 +267,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$SETUP_TOKEN" |
 {
   "admin": { "id": 1, "username": "josh" },
   "signIn": "https://homeport.example.com/signin?local=1",
-  "agentToken": { "id": 1, "name": "Claude Code on josh-pc for josh", "token": "hp_...", "expires": "2026-12-23T06:00:00Z", "scopes": ["read", "config:plan", "config:apply"] },
+  "agentToken": { "id": 1, "name": "Claude Code on josh-pc for josh", "token": "hp_...", "expires": "2026-12-23T06:00:00Z", "scopes": ["read", "config:plan"] },
   "next": ["Sign in and turn on two-factor sign-in at /account/security ...", "..."]
 }
 ```
@@ -274,7 +275,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$SETUP_TOKEN" |
 - The password comes from `passwordFile` (a file in `/run/secrets`, a [Docker secret](deploy.md#6-secrets)), or from
   `password` in the body over HTTPS or from a loopback or private address. It's checked like any password (at least 8
   characters) and never repeated, logged or audited.
-- `agentToken` is optional; `scopes` defaults to the agent preset, `days` to 7 (at most 30). `admin:high` is refused.
+- `agentToken` is optional; `scopes` defaults to `read` and `config:plan` (add `config:apply` for changes without approval), `days` to 7 (at most 30). `admin:high` is refused.
 - `agentToken.kind` `service` makes a service integration's token instead (Rigging, say): it must name whose items it
   may change in `ownerScope` (`rigging` or `external`, see [Owners](#owners)); `scopes` defaults to `read` and
   `config:plan`, `days` to 90.
@@ -295,7 +296,7 @@ With a shell on the server, an agent token can be made without the API:
 
 ```bash
 docker exec homeport dotnet HomePort.Web.dll admin create-token --for josh --agent "Claude Code on nas" \
-  --scopes read,config:plan,config:apply --days 1 > ~/.homeport/token
+  --scopes read,config:plan --days 1 > ~/.homeport/token
 ```
 
 Standard output gets only the token (the description goes to standard error), or `--out <file>` writes it to a file
@@ -334,7 +335,7 @@ The built-in gate's apps, health, settings and import; details and examples in
 | --- | --- | --- |
 | `GET /gate/apps` | `gate:read` (Admins) | Every app: its settings in the import file's words, `whoGetsIn`, `health` and `owner`/`ownerRef`. |
 | `GET /gate/apps/{id}` | `gate:read` (Admins) | One app, with its `ETag`. |
-| `PATCH /gate/apps/{id}` | `gate:write` (Admins) | Change the fields the body gives. Takes `If-Match`. Changing who gets in needs `admin:high`. |
+| `PATCH /gate/apps/{id}` | `gate:write` (Admins) | Change the fields the body gives. Takes `If-Match`. Changing who gets in needs `admin:high`. Switching to `"mode": "open"` (here, in an import or through a plan) raises the "An app was made public" security alert. |
 | `GET /gate/health` | `gate:read` (Admins) | Each app's backend: `up`, `down` or `unknown`, and the status code. |
 | `GET /gate/settings` | `gate:read` (Admins) | On or off, LAN networks, and the read-only environment settings, with an `ETag`. |
 | `PUT /gate/settings` | `gate:write`, High (Admins) | Turn the gate on or off, set the LAN networks. Takes `If-Match`. |
