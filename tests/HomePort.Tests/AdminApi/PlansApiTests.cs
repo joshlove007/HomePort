@@ -304,6 +304,9 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         {
             using var lanOnly = await PostAsync(token, Steps(new { op = "gate.app.update", id = fixture.GatedAppId, body = new { mode = "lan-only" } }));
             var lanOnlyId = JsonElement.Parse(await lanOnly.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+            // The page names every network that gets in, not only the two "who gets in" mentions.
+            var shown = Assert.Single(Assert.Single(await PreviewAsync(admin, lanOnlyId)).Changes).Fields;
+            Assert.Contains(shown, f => f.Label == "LAN networks in effect" && f.After == "10.0.1.0/24, 10.0.2.0/24, 10.0.3.0/24");
             // The third network changes after review: who that app lets in without signing in changes with it.
             await SetGateLanAsync(["10.0.1.0/24", "10.0.2.0/24", "10.9.9.0/24"]);
 
@@ -314,6 +317,30 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         finally
         {
             await SetGateLanAsync([]);
+        }
+    }
+
+    [Fact]
+    public async Task A_compatible_frame_follows_the_portal_settings_it_was_planned_with()
+    {
+        var tab = await TabAsync();
+        var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.ConfigApply);
+        using var created = await PostAsync(token, Steps(new { op = "tab.update", id = tab, body = new { frameSecurity = "compatible" } }));
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        var sandbox = await PortalSandboxAsync(null);
+        // Narrowed here; widened the same way, it would let the app do more than the Admin was shown.
+        await PortalSandboxAsync("allow-scripts,allow-same-origin");
+        try
+        {
+            var (admin, secret) = await AdminAsync(withTwoFactor: true);
+
+            var outcome = await ApproveAsync(admin, id, Totp.Code(secret!, Totp.StepAt(DateTimeOffset.UtcNow)));
+
+            Assert.Equal("plan.stale", outcome.Error?.Code);
+        }
+        finally
+        {
+            await PortalSandboxAsync(sandbox);
         }
     }
 
@@ -551,6 +578,24 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         gate.LanNetworks = networks;
         await store.SaveAsync(HomePort.Web.Gate.GateSettings.Section, gate, Cancel);
     });
+
+    /// <summary>Sets the portal-wide sandbox when <paramref name="sandbox"/> is given; returns the one before.</summary>
+    private async Task<string> PortalSandboxAsync(string? sandbox)
+    {
+        var before = string.Empty;
+        await Factory.UpdateAsync(async db =>
+        {
+            var store = new SettingsStore(db, TimeProvider.System);
+            var portal = await store.GetAsync<PortalSettings>(PortalSettings.Section, Cancel);
+            before = portal.Sandbox;
+            if (sandbox is not null)
+            {
+                portal.Sandbox = sandbox;
+                await store.SaveAsync(PortalSettings.Section, portal, Cancel);
+            }
+        });
+        return before;
+    }
 
     private Task SetDefaultGroupAsync(int groupId) => Factory.UpdateAsync(async db =>
     {

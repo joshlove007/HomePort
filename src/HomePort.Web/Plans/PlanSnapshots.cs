@@ -152,7 +152,9 @@ internal static class PlanSnapshots
                 case ItemRef.Tab when await TabsApiEndpoints.ViewAsync(call, item.Id, cancellationToken) is { } tab:
                     var home = names.CategoryRows.GetValueOrDefault(tab.CategoryId);
                     var inCategory = home is null ? "none" : created.Contains(home.Value) ? "new:" + names.Categories[tab.CategoryId] : "row:" + home;
-                    found.Add(Read(item, "Tab", tab.Name, tab, new { tab = tab with { Id = 0, Order = 0, CategoryId = 0 }, inCategory }, TabLabels, names));
+                    // The frame it gets in effect too: Compatible follows the portal-wide settings.
+                    var frame = FramePolicy.For(await db.Tabs.AsNoTracking().FirstAsync(t => t.Id == item.Id, cancellationToken), names.Portal);
+                    found.Add(Read(item, "Tab", tab.Name, tab, new { tab = tab with { Id = 0, Order = 0, CategoryId = 0 }, inCategory, frame }, TabLabels, names));
                     break;
                 case ItemRef.Category when await CategoriesApiEndpoints.ViewAsync(db, item.Id, cancellationToken) is { } category:
                     var key = created.Contains(category.Id) ? 0 : category.CategoryId;
@@ -160,10 +162,12 @@ internal static class PlanSnapshots
                     break;
                 case ItemRef.App when await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == item.Id, cancellationToken) is { } app:
                     // Allowed people by account as well as by name (a name given to someone else since is a different grant), and
-                    // the gate's LAN networks in full: an app without its own takes them, and the summary only names a few.
+                    // the LAN networks in effect in full (an app without its own takes the gate's; "who gets in" names only a few).
                     var view = GateApiEndpoints.View(app, names.Gate);
-                    var identity = new { app = view with { Id = 0, Health = null }, users = app.AllowedUserIds, lan = names.Gate.GateLan.Select(n => n.ToString()).ToList() };
-                    found.Add(Read(item, "Gated app", app.Host, view, identity, GateLabels, names));
+                    List<string> lanInEffect = app.LanCidrs.Count > 0 ? [.. app.LanCidrs] : [.. names.Gate.GateLan.Select(n => n.ToString())];
+                    var identity = new { app = view with { Id = 0, Health = null }, users = app.AllowedUserIds, lan = lanInEffect };
+                    found.Add(Read(item, "Gated app", app.Host, view, identity, GateLabels, names,
+                        (LanInEffect, lanInEffect.Count == 0 ? None : string.Join(", ", lanInEffect))));
                     break;
                 case ItemRef.TabOrder:
                     var tabs = await db.Tabs.AsNoTracking().OrderBy(t => t.Order).ThenBy(t => t.Id).Select(t => t.Name).ToListAsync(cancellationToken);
@@ -202,6 +206,9 @@ internal static class PlanSnapshots
         return [.. hosts.Select(host => new KeyValuePair<string, int?>(host, ids.FirstOrDefault(a => a.Host == host)?.Id))];
     }
 
+    /// <summary>A gated app's LAN networks in effect, shown with any change to the app, as who gets in may depend on them.</summary>
+    private const string LanInEffect = "LAN networks in effect";
+
     /// <summary>A list one per line, numbered, so names with commas in them can't run together.</summary>
     private static string Numbered(List<string> names) =>
         names.Count == 0 ? None : string.Join("\n", names.Select((name, index) => $"{index + 1}. {name}"));
@@ -229,7 +236,8 @@ internal static class PlanSnapshots
                 // Changed underneath what's shown (an account behind the same name): then every field, rather than nothing.
                 if (differ.Count > 0 || was.Identity != now.Identity)
                 {
-                    changes.Add(new(was.Kind, was.Name, "change", differ.Count > 0 ? differ : fields));
+                    List<FieldChange> shown = differ.Count > 0 ? [.. differ, .. fields.Where(f => f.Label == LanInEffect && f.Before == f.After)] : fields;
+                    changes.Add(new(was.Kind, was.Name, "change", shown));
                 }
             }
         }
@@ -239,7 +247,8 @@ internal static class PlanSnapshots
 
     /// <summary>Group and category names, and what a gated app's view needs, for values in words.</summary>
     private sealed record Names(
-        Dictionary<int, string> Groups, Dictionary<int, string> Categories, Dictionary<int, int?> CategoryRows, GateApiEndpoints.ViewContext Gate);
+        Dictionary<int, string> Groups, Dictionary<int, string> Categories, Dictionary<int, int?> CategoryRows, GateApiEndpoints.ViewContext Gate,
+        PortalSettings Portal);
 
     private static async Task<Names> NamesAsync(AdminCall call, CancellationToken cancellationToken)
     {
@@ -248,10 +257,12 @@ internal static class PlanSnapshots
             await call.Db.Groups.AsNoTracking().ToDictionaryAsync(g => g.Id, g => g.Name, cancellationToken),
             categories.ToDictionary(c => c.CategoryId, c => c.Name),
             categories.ToDictionary(c => c.CategoryId, c => (int?)c.Id),
-            await GateApiEndpoints.ContextAsync(call, cancellationToken));
+            await GateApiEndpoints.ContextAsync(call, cancellationToken),
+            await new SettingsStore(call.Db, call.Time).GetAsync<PortalSettings>(PortalSettings.Section, cancellationToken));
     }
 
-    private static Snapshot Read<T>(ItemRef key, string kind, string name, T view, object identity, Dictionary<string, string> labels, Names names)
+    private static Snapshot Read<T>(
+        ItemRef key, string kind, string name, T view, object identity, Dictionary<string, string> labels, Names names, params (string, string)[] extra)
     {
         var element = JsonSerializer.SerializeToElement(view, Json);
         var fields = new List<(string, string)>();
@@ -263,6 +274,7 @@ internal static class PlanSnapshots
             }
         }
 
+        fields.AddRange(extra);
         return new(key, kind, name, fields, AdminApi.ETags.For(identity));
     }
 
