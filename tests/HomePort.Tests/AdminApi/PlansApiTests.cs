@@ -328,7 +328,9 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
 
         var outcome = await ApproveAsync(admin, id, null);
 
-        Assert.False(outcome.Applied);
+        // Refused by the owner check inside the apply transaction, not merely found stale.
+        Assert.Equal("plan.step-refused", outcome.Error?.Code);
+        Assert.Contains("only changes items owned by rigging", outcome.Message, StringComparison.Ordinal);
         Assert.True(await Factory.QueryAsync(db => db.GatedApps.AnyAsync(a => a.Id == ownApp, Cancel)));
         Assert.True(await Factory.QueryAsync(db => db.Tabs.Where(t => t.Id == ownTab).Select(t => t.SameWindow).SingleAsync(Cancel)));
     }
