@@ -7,7 +7,7 @@
 | Status | Version 1 final since 2026-12-21. Revision 1.1.0, 2026-12-22, adds the docked layout principle, surfaces, status reads, re-approval in place, the `agent` field and a framed-password exception (§12.2), and withdraws one browser permission (§17). Revision 1.2.0, a draft from 2026-12-22, adds gated docking for apps the host's own gate serves (§13.7), badges without a loaded frame (§8.5) and typed surface subjects (§8.3) |
 | Licence | Apache-2.0 (this document, the schema and `dock.js`) |
 | Files | `protocol.md` (this document), `dock-app.schema.json` (manifest schema), `example-dock-app.json`, `dock.js` (helper), `conformance.md` |
-| Where it lives | In HomePort's `docs/dock/` while version 1 settles. It moves, unchanged, to a standalone repository (proposed: `joshlove007/dock-protocol`) when `dock.js` first ships. Every link inside this folder is relative, so the folder moves as a unit (§19) |
+| Where it lives | In HomePort's `docs/dock/` for now. Once revision 1.2.0 merges, it moves, unchanged, to `joshlove007/OwnWaters-Dock`, the Dock repository of OwnWaters, and HomePort's and SHIP's copies become links to it. Every link inside this folder is relative, so the folder moves as a unit (§19) |
 | Implementations | Host: HomePort. Apps: SHIP; Rigging (planned, docked gated, §13.7). Each records the wire version and document revision it implements in its own docs (SHIP in `docs/integration-contract.md`) |
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT, MAY and RECOMMENDED are used as in RFC 2119 and RFC 8174.
@@ -1249,14 +1249,15 @@ These are open sets. New values arrive with a document revision.
 
 ## 19. Where this document lives
 
-- **Now.** While version 1 settles, the canonical copy is HomePort's `docs/dock/` (this folder). SHIP links to it, or
-  keeps an identical copy, and records "Dock protocol 1, revision 1.1.0" in its own contract file.
+- **Now.** The canonical copy is HomePort's `docs/dock/` (this folder). SHIP links to it, or keeps an identical copy,
+  and records "Dock protocol 1, revision 1.1.0" in its own contract file.
 - **Later.**
-  - When `dock.js` first ships, the folder moves unchanged to a standalone repository (proposed name:
-    `joshlove007/dock-protocol`).
-  - There it gets tagged releases of the spec and schema, `dock.js` (with SHA-256 and Subresource Integrity values for
-    vendoring), the static test host, a conformance test suite, and the provisional IANA registration of the
-    `dock-app.json` well-known URI.
+  - Once revision 1.2.0 merges, the folder moves, unchanged, to `joshlove007/OwnWaters-Dock`, the Dock repository of
+    OwnWaters (OwnWaters' own docs live in `joshlove007/OwnWaters`). HomePort's and SHIP's copies then become links
+    to it.
+  - There it gets tagged releases of the spec and schema, `dock.js` when it first ships (with SHA-256 and Subresource
+    Integrity values for vendoring), the static test host, a conformance test suite, and the provisional IANA
+    registration of the `dock-app.json` well-known URI.
   - HomePort and SHIP then point to a tagged release.
 - **Stable identifiers.** The schema's `$id` is a URN, so it doesn't change when the folder moves.
 
@@ -1279,6 +1280,8 @@ These are open sets. New values arrive with a document revision.
     that list them in the manifest's new `subjects`; names outside the standard set are app-namespaced, such as
     `rigging.wire` (§6, §8.1, §12.1, §17). A20, H16.
   - §13.5: session cookies may be `SameSite=Strict` as well as `Lax` (A14, H9).
+  - §19 and the header: once 1.2.0 merges, this folder moves unchanged to `joshlove007/OwnWaters-Dock`, and HomePort's
+    and SHIP's copies become links to it.
   - §12.1: the host's pages that take its own credentials refuse to render in a frame, so no docked frame, gated or
     not, can show the host's sign-in form. §13.3: the host's `connect-src` covers badges reads, and its `frame-src`
     includes `'self'` when it has a gated docking.
