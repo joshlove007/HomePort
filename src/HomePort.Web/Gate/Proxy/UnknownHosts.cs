@@ -93,9 +93,11 @@ internal sealed class UnknownHosts
 
     private static bool WorksOnAnyHost(HttpContext http)
     {
+        // Exactly the health check and a probe (one nonce segment), not paths under them that no endpoint answers.
         var path = http.Request.Path;
-        return path.StartsWithSegments("/healthz", StringComparison.OrdinalIgnoreCase) ||
-               path.StartsWithSegments(WildcardProbe.PathPrefix.TrimEnd('/'), StringComparison.OrdinalIgnoreCase) ||
+        return path.Equals("/healthz", StringComparison.OrdinalIgnoreCase) ||
+               (path.StartsWithSegments(WildcardProbe.PathPrefix.TrimEnd('/'), StringComparison.OrdinalIgnoreCase, out var nonce) &&
+                nonce.Value is { Length: > 1 } rest && rest.IndexOf('/', 1) < 0) ||
                ForwardAuthSetup.IsForwardAuth(http.GetEndpoint());
     }
 

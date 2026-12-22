@@ -142,6 +142,8 @@ public sealed class GateEdgeTests(GateEdgeFixture fixture) : IClassFixture<GateE
     [InlineData("stranger.example.com", "/signin")]
     [InlineData("stranger.example.com", "/edgeapp/")]
     [InlineData("portal.example.com.evil.test", "/")]
+    [InlineData("stranger.example.com", "/healthz/anything")]
+    [InlineData("stranger.example.com", "/.homeport/probe/nonce/extra")]
     public async Task An_unknown_host_gets_a_plain_404_with_nothing_of_homeports(string host, string path)
     {
         using var response = await SendAsync(host, path, html: true);

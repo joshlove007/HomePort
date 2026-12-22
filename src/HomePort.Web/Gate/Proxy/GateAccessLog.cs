@@ -26,6 +26,8 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
     public const int MaxQueued = 10_000;
     public const string Guest = "guest";
 
+    private const string LoggedItem = "homeport:gate-access-logged";
+
     private const int MaxHost = 255;
     private const int MaxMethod = 20;
     private const int MaxPath = 2000;
@@ -48,7 +50,7 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
     /// </summary>
     public Measure? Start(HttpContext http)
     {
-        if (!Enabled)
+        if (!Enabled || IsLogged(http))
         {
             return null;
         }
@@ -60,25 +62,20 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
     }
 
     /// <summary>
-    /// Puts the response body back as it was and queues the line for a request <see cref="Start"/> measured, unless it
-    /// <paramref name="failed"/> before answering: then the error page's pass through the gate writes the one line, with the final status
-    /// and the path that was asked for.
+    /// Puts the response body back as it was and queues the line for a request <see cref="Start"/> measured. One that
+    /// <paramref name="failed"/> before answering is written once its error page has gone out, with that status and the
+    /// path that was asked for.
     /// </summary>
     public void Finish(HttpContext http, GateRoute route, Measure measure, IReadOnlyList<System.Net.IPNetwork> trustedProxies, bool failed)
     {
         http.Features.Set(measure.Body);
-        if (failed && !http.Response.HasStarted)
-        {
-            return;
-        }
-
         var request = http.Request;
         var client = GateRules.ClientAddress(http);
         var entry = new GateAccessEntry(
             measure.Started,
             Cut(request.Host.Value ?? string.Empty, MaxHost),
             Cut(request.Method, MaxMethod),
-            Cut((http.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerPathFeature>()?.Path ?? (request.PathBase + request.Path).Value) ?? "/", MaxPath),
+            Cut((request.PathBase + request.Path).Value ?? "/", MaxPath),
             http.Response.StatusCode,
             measure.Counter.Bytes,
             (long)Stopwatch.GetElapsedTime(measure.Timestamp).TotalMilliseconds,
@@ -86,6 +83,32 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
             GateRules.IsLan(route, http, trustedProxies),
             Cut(GateMiddleware.UserName(http) ?? Guest, MaxUser),
             route.Id);
+        if (failed && !http.Response.HasStarted)
+        {
+            // The error page is still to come (HomePort's, on another path): write the line once it has gone out, with
+            // its status, and keep the error page's pass from writing a second one.
+            http.Items[LoggedItem] = true;
+            http.Response.OnCompleted(() =>
+            {
+                Queue(entry with
+                {
+                    Status = http.Response.StatusCode,
+                    Bytes = http.Response.ContentLength ?? 0,
+                    DurationMs = (long)Stopwatch.GetElapsedTime(measure.Timestamp).TotalMilliseconds,
+                });
+                return Task.CompletedTask;
+            });
+            return;
+        }
+
+        Queue(entry);
+    }
+
+    /// <summary>A request whose line is already taken care of (a failed one, written when its error page has gone out).</summary>
+    public static bool IsLogged(HttpContext http) => http.Items.ContainsKey(LoggedItem);
+
+    private void Queue(GateAccessEntry entry)
+    {
         if (!_queue.Writer.TryWrite(entry))
         {
             Interlocked.Increment(ref _dropped);

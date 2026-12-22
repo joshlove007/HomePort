@@ -127,12 +127,45 @@ internal static class GateApiEndpoints
 
         gate.MapPost("/import", ImportAsync)
             .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin)
+            .AddEndpointFilter(LimitImportBodyAsync)
             .WithIdempotency()
             .WithName("gate.import")
             .WithSummary("Import gate rules (homeport-gate/1 or /1.1). ?preview=true (the default) changes nothing; ?preview=false applies")
             .Produces<ImportResult>()
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+    }
+
+    /// <summary>The most an import body may be in bytes: a 1 MB file of text, at up to 4 bytes a character.</summary>
+    public const long MaxImportBytes = 4L * GateImport.MaxLength;
+
+    /// <summary>
+    /// Caps the import's body before anything reads it (the idempotency key's hash reads it whole): a <c>413</c> at once
+    /// when the length says so, else when Kestrel stops reading at the cap.
+    /// </summary>
+    private static async ValueTask<object?> LimitImportBodyAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var http = context.HttpContext;
+        if (http.Request.ContentLength > MaxImportBytes)
+        {
+            return TooLarge();
+        }
+
+        if (http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+        {
+            limit.MaxRequestBodySize = MaxImportBytes;
+        }
+
+        try
+        {
+            return await next(context);
+        }
+        catch (Microsoft.AspNetCore.Http.BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            return TooLarge();
+        }
+
+        static IResult TooLarge() => AdminProblem.Result(StatusCodes.Status413PayloadTooLarge, "request.too-large", "The file is larger than 1 MB.");
     }
 
     private static async Task<IResult> ListAsync(AdminCall call, CancellationToken cancellationToken)

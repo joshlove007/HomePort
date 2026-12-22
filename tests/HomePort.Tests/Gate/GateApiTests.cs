@@ -131,6 +131,10 @@ public sealed class GateApiTests(GateApiFixture fixture) : IClassFixture<GateApi
         var audit = await Factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Via == $"api:{highId}").Select(a => a.Action).ToListAsync(Cancel));
         Assert.Equal(["gate.app.create", "gate.import"], audit);
 
+        using var huge = await SendAsync(HttpMethod.Post, "/import", high, new string(' ', (int)GateApiEndpoints.MaxImportBytes + 1), idempotencyKey: "huge-" + host);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, huge.StatusCode);
+        Assert.Equal("request.too-large", await CodeAsync(huge));
+
         using var oldFormat = await SendAsync(HttpMethod.Post, "/import?preview=false", high,
             """{ "format": "homeport-gate/1", "apps": [{ "host": "x.example.com", "upstream": "http://192.168.0.2/", "injectBar": true }] }""");
         Assert.Equal(HttpStatusCode.UnprocessableEntity, oldFormat.StatusCode);
