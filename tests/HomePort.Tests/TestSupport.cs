@@ -68,6 +68,8 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
         // Like an install that has its Admin: no setup token at startup, so /signin is the sign-in page whether or not a
         // test has added anyone yet. The first-run tests turn it on.
         builder.UseSetting("HomePort:Setup:Enabled", "false");
+        // Tests never ask Docker Hub for a newer image (UpdateCheckTests drive the check themselves).
+        builder.UseSetting("HomePort:UpdateCheck", "false");
         foreach (var (key, value) in Settings)
         {
             builder.UseSetting(key, value);

@@ -143,4 +143,87 @@ public sealed class DatabaseTests
         var audit = await db.AuditLog.SingleAsync(a => a.Action == "user.update" && a.Detail!.Contains("had-guest-email"), cancel);
         Assert.Contains(User.GuestEmail, audit.Detail, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Plans_rigging_tokens_made_before_sharing_become_shared_once_per_client_ref()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), $"homeport-shared-plans-{Guid.NewGuid():N}.db");
+        try
+        {
+            var options = new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={path};Pooling=False").Options;
+            await using (var db = new HomePortDb(options))
+            {
+                var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+                var all = db.Database.GetMigrations().ToList();
+                var sharing = all.FindIndex(m => m.EndsWith("_ShareRiggingPlans", StringComparison.Ordinal));
+                Assert.True(sharing > 0, "The shared plans migration is missing");
+                await migrator.MigrateAsync(all[sharing - 1], cancel);
+
+                var connection = db.Database.GetDbConnection();
+                await connection.OpenAsync(cancel);
+                await ExecuteAsync(connection, "PRAGMA foreign_keys = OFF", cancel);
+                foreach (var (id, kind, owner) in new[] { (1, "service", "rigging"), (2, "service", "rigging"), (3, "agent", "rigging"), (4, "service", "external") })
+                {
+                    await InsertAsync(connection, "ApiTokens", new() { ["Id"] = id, ["Kind"] = kind, ["OwnerScope"] = owner, ["Name"] = $"t{id}", ["TokenHash"] = $"h{id}" }, cancel);
+                }
+
+                foreach (var (id, token, clientRef) in new (string, int, string?)[] { ("a", 1, "x"), ("b", 2, "x"), ("c", 3, "x"), ("d", 4, "y"), ("e", 1, null) })
+                {
+                    await InsertAsync(connection, "AgentPlans", new() { ["Id"] = id, ["CreatedByTokenId"] = token, ["ClientRef"] = clientRef }, cancel);
+                }
+
+                await connection.CloseAsync();
+                await migrator.MigrateAsync(cancellationToken: cancel);
+            }
+
+            await using (var db = new HomePortDb(options))
+            {
+                var shared = await db.AgentPlans.OrderBy(p => p.Id).Select(p => p.SharedOwner).ToListAsync(cancel);
+                Assert.Equal(["rigging", null, null, null, "rigging"], shared);
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            File.Delete(path);
+        }
+    }
+
+    private static async Task ExecuteAsync(System.Data.Common.DbConnection connection, string sql, CancellationToken cancel)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync(cancel);
+    }
+
+    /// <summary>Inserts a row as an older schema had it: the given values, and 0 in every other required column.</summary>
+    private static async Task InsertAsync(System.Data.Common.DbConnection connection, string table, Dictionary<string, object?> values, CancellationToken cancel)
+    {
+        var columns = new List<string>(values.Keys);
+        await using (var info = connection.CreateCommand())
+        {
+            info.CommandText = $"SELECT name FROM pragma_table_info('{table}') WHERE \"notnull\" = 1 AND dflt_value IS NULL AND pk = 0";
+            await using var reader = await info.ExecuteReaderAsync(cancel);
+            while (await reader.ReadAsync(cancel))
+            {
+                if (!values.ContainsKey(reader.GetString(0)))
+                {
+                    columns.Add(reader.GetString(0));
+                }
+            }
+        }
+
+        await using var insert = connection.CreateCommand();
+        insert.CommandText = $"INSERT INTO \"{table}\" ({string.Join(", ", columns.Select(c => $"\"{c}\""))}) VALUES ({string.Join(", ", columns.Select((_, i) => $"@p{i}"))})";
+        for (var i = 0; i < columns.Count; i++)
+        {
+            var parameter = insert.CreateParameter();
+            parameter.ParameterName = $"@p{i}";
+            parameter.Value = values.TryGetValue(columns[i], out var value) ? value ?? DBNull.Value : 0;
+            insert.Parameters.Add(parameter);
+        }
+
+        await insert.ExecuteNonQueryAsync(cancel);
+    }
 }

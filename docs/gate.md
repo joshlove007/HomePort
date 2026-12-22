@@ -922,7 +922,7 @@ look like phishing and leave host-only cookies there. Path-mode apps answer only
 
 These work on any name, as before:
 
-- `/healthz`, for probes;
+- `/healthz` and `/healthz/ready`, for probes, and `/metrics` (it needs its API token anyway);
 - `/.homeport/probe/...`, the [wildcard test](#homeport-bar-and-app-addresses);
 - the [forward-auth endpoints](forward-auth.md) (`/auth/check`, `/api/v2/auth/...`): a proxy calls them by an internal
   name (`homeport:8080`) and names the protected app in `X-Forwarded-Host`, which only these endpoints read (from a
