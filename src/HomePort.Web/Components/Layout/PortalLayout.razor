@@ -1,4 +1,4 @@
-@inherits LayoutComponentBase
+@inherits StaticLayout
 @using HomePort.Web.Components.Portal
 @using HomePort.Web.Tabs
 
@@ -81,9 +81,6 @@
 <script src="@Assets["js/palette.js"]"></script>
 
 @code {
-
-    [CascadingParameter]
-    private HttpContext HttpContext { get; set; } = default!;
 
     private PortalMenu _menu = default!;
     private HeaderModel _header = default!;
