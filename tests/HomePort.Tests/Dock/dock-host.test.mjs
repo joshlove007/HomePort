@@ -434,3 +434,16 @@ test('a query cut back below the minimum or dropped never goes out later', () =>
 
   same(sent(pane).filter(s => s.message.type === 'dock:search').map(s => s.message.query), ['ab', 'xy']);
 });
+
+test('a new page\'s badge isn\'t lost to the last page\'s rate', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  const badge = { dock: 1, type: 'dock:badge', badge: { tone: 'info', label: 'Recovery not set up' } };
+  host.receive(hello());
+  host.receive(badge);
+
+  host.receive(hello());
+  host.receive(badge);
+
+  assert.equal(host.of('badge').length, 2);
+});

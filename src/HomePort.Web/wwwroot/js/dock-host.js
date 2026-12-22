@@ -158,6 +158,8 @@
     // page, sections and badge; the app sends them again after each welcome (§7.4, §7.7).
     s.welcomed = true;
     s.location = null;
+    // The new page's first badge always gets through (the limit is for changes within a page).
+    s.badgeRate = bucket(1, 1);
     emit(pane, 'reset', {});
     const welcome = { type: 'dock:welcome', version: s.version, host: { name: 'HomePort' }, granted: [...s.granted] };
     if (s.granted.includes('theme')) {
