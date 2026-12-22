@@ -75,8 +75,9 @@ from scratch in C# on .NET 11, runs as one small container with a SQLite databas
 **Admin and security**
 - Admin pages for users, groups, tabs, the homepage, sign-in, single sign-on, the gate, email and plugins, with an
   overview of what's left to set up.
-- No plaintext secrets: API keys and passwords are encrypted at rest, write-only in the UI and API, and can come from
-  Docker secret files instead.
+- No plaintext secrets: API keys and passwords are encrypted at rest and write-only in the UI and API. Single sign-on
+  client secrets, the email password, the Jellyfin and Seerr API keys and the Seerr fallback password can also come
+  from Docker secret files (see [deploy.md](docs/deploy.md#6-secrets)).
 - Audit log, security alerts by email, webhook or ntfy (new admins, attacks on sign-in, protection turned off),
   scoped API tokens that expire, and backups with encrypted exports and restore.
 - Plugins: Bookmarks, Speed test, Invites, Chat, Health checks and ShuckStop.
