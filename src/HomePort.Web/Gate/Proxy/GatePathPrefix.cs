@@ -62,7 +62,15 @@ internal static class GatePathPrefix
     internal static string Location(string location, string prefix, bool strip, string publicOrigin, Uri backend)
     {
         var basePath = backend.AbsolutePath.TrimEnd('/');
-        if (Uri.TryCreate(location, UriKind.Absolute, out var absolute) && absolute.Scheme is "http" or "https")
+        // Scheme-relative (//host/path, or /\host as browsers read it): resolve it as the browser would, so one pointing
+        // at the backend or the public host is rewritten like an absolute URL. Any other host is left alone.
+        var resolved = location;
+        if (location.Length > 1 && location[0] is '/' or '\\' && location[1] is '/' or '\\')
+        {
+            resolved = publicOrigin[..publicOrigin.IndexOf(':')] + "://" + location[2..].Replace('\\', '/');
+        }
+
+        if (Uri.TryCreate(resolved, UriKind.Absolute, out var absolute) && absolute.Scheme is "http" or "https")
         {
             var onBackend = string.Equals(absolute.Authority, backend.Authority, StringComparison.OrdinalIgnoreCase);
             var onPublic = string.Equals(Hosting.SecurityHeaders.Origin(absolute), publicOrigin, StringComparison.OrdinalIgnoreCase);

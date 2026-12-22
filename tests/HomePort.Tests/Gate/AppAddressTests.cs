@@ -362,6 +362,9 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
     [InlineData("https://other.example.net/x", true, "https://other.example.net/x")]
     [InlineData("next", true, "next")]
     [InlineData("//evil.example.net/", true, "//evil.example.net/")]
+    [InlineData("//portal.example.com/login", true, "https://portal.example.com/app/login")]
+    [InlineData("/\\portal.example.com/login", false, "https://portal.example.com/app/login")]
+    [InlineData("//192.168.1.10:8096/web/", true, "https://portal.example.com/app/web/")]
     public void Locations_are_mapped_under_the_prefix(string location, bool strip, string expected) =>
         Assert.Equal(expected, GatePathPrefix.Location(location, "/app", strip, "https://portal.example.com", new Uri("http://192.168.1.10:8096/")));
 
@@ -372,6 +375,7 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
     [InlineData("/base/login?x=1", true, "/app/login?x=1")]
     [InlineData("/login", true, "/app/login")]
     [InlineData("http://upstream/elsewhere", true, "http://upstream/elsewhere")]
+    [InlineData("//upstream/base/login", true, "https://portal.example.com/app/login")]
     public void Redirects_lose_the_backends_base_path_before_getting_the_prefix(string location, bool strip, string expected) =>
         Assert.Equal(expected, GatePathPrefix.Location(location, "/app", strip, "https://portal.example.com", new Uri("http://upstream/base/")));
 
