@@ -20,6 +20,7 @@ internal static partial class GateMiddleware
     private const string IdentityItem = "homeport:gate-identity";
     private const string PrivateItem = "homeport:gate-private";
     private const string SessionItem = "homeport:gate-session";
+    private const string UserItem = "homeport:gate-user";
 
     // What HomePort's own middleware put on every response; the app's response brings its own.
     private static readonly string[] HomePortResponseHeaders =
@@ -30,67 +31,96 @@ internal static partial class GateMiddleware
     {
         var config = app.Services.GetRequiredService<GateConfig>();
         var options = app.Services.GetRequiredService<HomePortOptions>();
+        var hosts = app.Services.GetRequiredService<UnknownHosts>();
+        var accessLog = app.Services.GetRequiredService<GateAccessLog>();
         app.Use(async (context, next) =>
         {
-            // An app with a host of its own, or a path-mode app under its prefix on any other host (HomePort's): such a
-            // request never reaches HomePort's own pages, so none of them is ever served under an app's prefix.
-            if ((config.Match(context.Request.Host) ?? config.MatchPath(context.Request.Path)) is not { } route)
+            // An app with a host of its own, or a path-mode app under its prefix on one of HomePort's own names: such a
+            // request never reaches HomePort's own pages, so none of them is ever served under an app's prefix. Any other
+            // name gets nothing of HomePort's (UnknownHosts).
+            var route = config.Match(context.Request.Host);
+            if (route is null)
+            {
+                if (await hosts.RefuseAsync(context))
+                {
+                    return;
+                }
+
+                route = config.MatchPath(context.Request.Path);
+            }
+
+            if (route is null)
             {
                 await next(context);
                 return;
             }
 
-            if (context.Features.Get<IStatusCodePagesFeature>() is { } statusPages)
+            var measure = accessLog.Start(context);
+            try
             {
-                statusPages.Enabled = false;
+                await HandleAsync(context, route, config, options);
             }
-
-            foreach (var header in HomePortResponseHeaders)
+            finally
             {
-                context.Response.Headers.Remove(header);
+                if (measure is not null)
+                {
+                    accessLog.Finish(context, route, measure, options.GetTrustedProxyNetworks());
+                }
             }
-
-            // The exception handler runs the rest of the pipeline again for its error page; don't proxy that.
-            if (context.Features.Get<IExceptionHandlerFeature>() is not null)
-            {
-                await GatePages.ErrorAsync(context);
-                return;
-            }
-
-            SetRoute(context, route);
-
-            // A LAN-only app or path has nothing for anyone else, the gate's own paths (handshake, bar script) included.
-            var appPath = route.AppPath(context.Request.Path);
-            var lanOnly = GatePathRules.Access(route, appPath).LanOnly;
-            if (lanOnly && !GateRules.IsLan(route, context, options.GetTrustedProxyNetworks()))
-            {
-                await RefuseOffLanAsync(context, route);
-                return;
-            }
-
-            if (route.PathPrefix is null && context.Request.Path.Equals(HandshakePath, StringComparison.OrdinalIgnoreCase))
-            {
-                await GateHandshake.RedeemAsync(context, route);
-                return;
-            }
-
-            if (BarScript.IsRequest(appPath))
-            {
-                await BarScript.ServeAsync(context, route, lanOnly);
-                return;
-            }
-
-            if (config.EndpointFor(route) is not { RequestDelegate: { } proxy } endpoint)
-            {
-                await GatePages.UnavailableAsync(context);
-                return;
-            }
-
-            context.SetEndpoint(endpoint);
-            await proxy(context);
         });
     }
 
+    private static async Task HandleAsync(HttpContext context, GateRoute route, GateConfig config, HomePortOptions options)
+    {
+        if (context.Features.Get<IStatusCodePagesFeature>() is { } statusPages)
+        {
+            statusPages.Enabled = false;
+        }
+
+        foreach (var header in HomePortResponseHeaders)
+        {
+            context.Response.Headers.Remove(header);
+        }
+
+        // The exception handler runs the rest of the pipeline again for its error page; don't proxy that.
+        if (context.Features.Get<IExceptionHandlerFeature>() is not null)
+        {
+            await GatePages.ErrorAsync(context);
+            return;
+        }
+
+        SetRoute(context, route);
+
+        // A LAN-only app or path has nothing for anyone else, the gate's own paths (handshake, bar script) included.
+        var appPath = route.AppPath(context.Request.Path);
+        var lanOnly = GatePathRules.Access(route, appPath).LanOnly;
+        if (lanOnly && !GateRules.IsLan(route, context, options.GetTrustedProxyNetworks()))
+        {
+            await RefuseOffLanAsync(context, route);
+            return;
+        }
+
+        if (route.PathPrefix is null && context.Request.Path.Equals(HandshakePath, StringComparison.OrdinalIgnoreCase))
+        {
+            await GateHandshake.RedeemAsync(context, route);
+            return;
+        }
+
+        if (BarScript.IsRequest(appPath))
+        {
+            await BarScript.ServeAsync(context, route, lanOnly);
+            return;
+        }
+
+        if (config.EndpointFor(route) is not { RequestDelegate: { } proxy } endpoint)
+        {
+            await GatePages.UnavailableAsync(context);
+            return;
+        }
+
+        context.SetEndpoint(endpoint);
+        await proxy(context);
+    }
     internal static void SetRoute(HttpContext http, GateRoute route) => http.Items[RouteItem] = route;
 
     /// <summary>The gated app this request is for (set by <see cref="UseGate"/>), or null.</summary>
@@ -104,6 +134,9 @@ internal static partial class GateMiddleware
 
     /// <summary>The HomePort session of the caller the gate let through (allowed or not, when the mode let them pass), or null for a guest. Server-side only.</summary>
     public static string? SessionId(HttpContext http) => http.Items.TryGetValue(SessionItem, out var value) ? value as string : null;
+
+    /// <summary>The user name of the signed-in caller the gate saw (allowed or not), or null for a guest; for the access log only.</summary>
+    public static string? UserName(HttpContext http) => http.Items.TryGetValue(UserItem, out var value) ? value as string : null;
 
     /// <summary>
     /// The first step of every gate route's YARP pipeline: maintenance, then the access decision for the app's mode, then
@@ -152,6 +185,11 @@ internal static partial class GateMiddleware
             : await ForwardAuthCaller.ResolveAsync(http, allowApiKey: false, allowCompatCookie: !crossSite, http.RequestAborted);
         var allowed = GateRules.IsAllowed(route, caller, access);
         var needsSignIn = access.NeedsSignIn(lan);
+        if (caller.UserId is not null)
+        {
+            http.Items[UserItem] = caller.Username;
+        }
+
         if (needsSignIn && !allowed)
         {
             LogDenied(logger, route.Host, caller.Username);
@@ -161,7 +199,8 @@ internal static partial class GateMiddleware
         }
 
         LogAllowed(logger, route.Host, caller.Username, needsSignIn);
-        if (allowed)
+        // Open mode only routes: the app is told who someone is only on a path a rule put behind sign-in.
+        if (allowed && (route.Mode != Data.GateMode.Open || needsSignIn))
         {
             http.Items[IdentityItem] = caller;
         }
@@ -181,7 +220,20 @@ internal static partial class GateMiddleware
             http.Items[PrivateItem] = true;
         }
 
+        // An upload over the app's limit gets a plain 413: at once when its length says so, else when Kestrel stops it.
+        if (route.MaxRequestBodyBytes is { } limit && http.Request.ContentLength > limit)
+        {
+            GatePages.Status(http, StatusCodes.Status413PayloadTooLarge);
+            return;
+        }
+
         await next(http);
+
+        if (http.GetForwarderErrorFeature() is { Exception: { } error } && IsTooLarge(error) && !http.Response.HasStarted)
+        {
+            GatePages.Status(http, StatusCodes.Status413PayloadTooLarge);
+            return;
+        }
 
         if (http.GetForwarderErrorFeature() is not null && !http.Response.HasStarted &&
             http.Response.StatusCode is StatusCodes.Status502BadGateway or StatusCodes.Status503ServiceUnavailable or StatusCodes.Status504GatewayTimeout)
@@ -189,6 +241,15 @@ internal static partial class GateMiddleware
             await GatePages.UnavailableAsync(http);
         }
     }
+
+    // YARP notes Kestrel's "request body too large" as a client error, alone or with the failed copy to the app (inner exceptions included).
+    private static bool IsTooLarge(Exception? e) => e switch
+    {
+        null => false,
+        Microsoft.AspNetCore.Http.BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge } => true,
+        AggregateException all => all.InnerExceptions.Any(IsTooLarge),
+        _ => IsTooLarge(e.InnerException),
+    };
 
     private static async Task DenyAsync(HttpContext http, GateRoute route, ForwardAuthIdentity caller)
     {

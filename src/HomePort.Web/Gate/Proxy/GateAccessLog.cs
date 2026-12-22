@@ -1,0 +1,239 @@
+using System.Buffers;
+using System.Diagnostics;
+using System.IO.Pipelines;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Channels;
+using HomePort.Web.Hosting;
+using Microsoft.AspNetCore.Http.Features;
+
+namespace HomePort.Web.Gate.Proxy;
+
+/// <summary>One request through the built-in gate, as <see cref="GateAccessLog"/> writes it.</summary>
+internal sealed record GateAccessEntry(
+    DateTimeOffset Time, string Host, string Method, string Path, int Status, long Bytes, long DurationMs, string? Client, bool Lan, string User, int App);
+
+/// <summary>
+/// The gate's access log (docs/gate.md "Access log"), on with <c>HomePort__GateAccessLog=true</c>: one JSON line per
+/// request on a gated host (or under a path-mode app's prefix) on standard output, where <c>docker logs</c> finds it.
+/// Only time, host, method, the path without its query string, status, bytes sent, duration, client address, whether
+/// it counts as the LAN, the user name (or <c>guest</c>) and the app's id; never cookies, query strings or other
+/// headers. Lines are queued and written by one background task, so a request never waits for the console; when the
+/// queue is full, lines are dropped and counted. Nothing goes to the database.
+/// </summary>
+internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvider time, ILogger<GateAccessLog> logger) : BackgroundService
+{
+    public const int MaxQueued = 10_000;
+    public const string Guest = "guest";
+
+    private const int MaxHost = 255;
+    private const int MaxMethod = 20;
+    private const int MaxPath = 2000;
+    private const int MaxUser = 255;
+
+    private readonly Channel<GateAccessEntry> _queue = Channel.CreateBounded<GateAccessEntry>(
+        new BoundedChannelOptions(MaxQueued) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
+
+    private long _dropped;
+
+    public bool Enabled => options.GateAccessLog;
+
+    /// <summary>Where the lines go: standard output (tests swap it).</summary>
+    internal TextWriter Output { get; set; } = Console.Out;
+
+    /// <summary>
+    /// Starts measuring a request the gate handles: counts the bytes of the response body. Returns null while the log is
+    /// off; otherwise <see cref="Finish"/> must run once the request is done.
+    /// </summary>
+    public Measure? Start(HttpContext http)
+    {
+        if (!Enabled)
+        {
+            return null;
+        }
+
+        var body = http.Features.Get<IHttpResponseBodyFeature>()!;
+        var counter = new CountingBody(body);
+        http.Features.Set<IHttpResponseBodyFeature>(counter);
+        return new Measure(body, counter, time.GetUtcNow(), Stopwatch.GetTimestamp());
+    }
+
+    /// <summary>Queues the line for a request <see cref="Start"/> measured, and puts the response body back as it was.</summary>
+    public void Finish(HttpContext http, GateRoute route, Measure measure, IReadOnlyList<System.Net.IPNetwork> trustedProxies)
+    {
+        http.Features.Set(measure.Body);
+        var request = http.Request;
+        var client = GateRules.ClientAddress(http);
+        var entry = new GateAccessEntry(
+            measure.Started,
+            Cut(request.Host.Value ?? string.Empty, MaxHost),
+            Cut(request.Method, MaxMethod),
+            Cut((request.PathBase + request.Path).Value ?? "/", MaxPath),
+            http.Response.StatusCode,
+            measure.Counter.Bytes,
+            (long)Stopwatch.GetElapsedTime(measure.Timestamp).TotalMilliseconds,
+            client is null ? null : (client.IsIPv4MappedToIPv6 ? client.MapToIPv4() : client).ToString(),
+            GateRules.IsLan(route, http, trustedProxies),
+            Cut(GateMiddleware.UserName(http) ?? Guest, MaxUser),
+            route.Id);
+        if (!_queue.Writer.TryWrite(entry))
+        {
+            Interlocked.Increment(ref _dropped);
+        }
+    }
+
+    /// <summary>
+    /// The line for <paramref name="entry"/>: compact JSON whose strings are escaped (control characters and anything
+    /// outside ASCII included), so a host, path or name can never start a line of its own.
+    /// </summary>
+    internal static string Format(GateAccessEntry entry)
+    {
+        var buffer = new ArrayBufferWriter<byte>(256);
+        using (var json = new Utf8JsonWriter(buffer))
+        {
+            json.WriteStartObject();
+            json.WriteString("time", entry.Time.UtcDateTime);
+            json.WriteString("host", entry.Host);
+            json.WriteString("method", entry.Method);
+            json.WriteString("path", entry.Path);
+            json.WriteNumber("status", entry.Status);
+            json.WriteNumber("bytes", entry.Bytes);
+            json.WriteNumber("durationMs", entry.DurationMs);
+            json.WriteString("client", entry.Client);
+            json.WriteBoolean("lan", entry.Lan);
+            json.WriteString("user", entry.User);
+            json.WriteNumber("app", entry.App);
+            json.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var reader = _queue.Reader;
+        try
+        {
+            while (await reader.WaitToReadAsync(stoppingToken))
+            {
+                var output = Output;
+                while (reader.TryRead(out var entry))
+                {
+                    await output.WriteLineAsync(Format(entry).AsMemory(), stoppingToken);
+                }
+
+                await output.FlushAsync(stoppingToken);
+                if (Interlocked.Exchange(ref _dropped, 0) is > 0 and var dropped)
+                {
+                    LogDropped(logger, dropped);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Shutting down: lines still queued are lost.
+        }
+    }
+
+    private static string Cut(string value, int max) => value.Length <= max ? value : value[..max];
+
+    [LoggerMessage(EventId = 920, Level = LogLevel.Warning, Message = "The gate's access log dropped {Count} line(s): standard output couldn't keep up")]
+    private static partial void LogDropped(ILogger logger, long count);
+
+    /// <summary>A request being measured: the original response body, the counter in its place, when it started.</summary>
+    internal sealed record Measure(IHttpResponseBodyFeature Body, CountingBody Counter, DateTimeOffset Started, long Timestamp);
+
+    /// <summary>The response body as it was, counting the bytes written through its stream, its pipe or a file sent.</summary>
+    internal sealed class CountingBody(IHttpResponseBodyFeature inner) : IHttpResponseBodyFeature
+    {
+        private long _bytes;
+        private Stream? _stream;
+        private PipeWriter? _writer;
+
+        public long Bytes => Interlocked.Read(ref _bytes);
+
+        public Stream Stream => _stream ??= new CountingStream(inner.Stream, this);
+
+        public PipeWriter Writer => _writer ??= new CountingWriter(inner.Writer, this);
+
+        public void DisableBuffering() => inner.DisableBuffering();
+
+        public Task StartAsync(CancellationToken cancellationToken = default) => inner.StartAsync(cancellationToken);
+
+        public Task CompleteAsync() => inner.CompleteAsync();
+
+        public Task SendFileAsync(string path, long offset, long? count, CancellationToken cancellationToken = default)
+        {
+            Add(count ?? Math.Max(0, new FileInfo(path).Length - offset));
+            return inner.SendFileAsync(path, offset, count, cancellationToken);
+        }
+
+        private void Add(long bytes) => Interlocked.Add(ref _bytes, bytes);
+
+        private sealed class CountingWriter(PipeWriter inner, CountingBody counter) : PipeWriter
+        {
+            public override void Advance(int bytes)
+            {
+                inner.Advance(bytes);
+                counter.Add(bytes);
+            }
+
+            public override Memory<byte> GetMemory(int sizeHint = 0) => inner.GetMemory(sizeHint);
+
+            public override Span<byte> GetSpan(int sizeHint = 0) => inner.GetSpan(sizeHint);
+
+            public override ValueTask<FlushResult> FlushAsync(CancellationToken cancellationToken = default) => inner.FlushAsync(cancellationToken);
+
+            public override void CancelPendingFlush() => inner.CancelPendingFlush();
+
+            public override void Complete(Exception? exception = null) => inner.Complete(exception);
+
+            public override ValueTask CompleteAsync(Exception? exception = null) => inner.CompleteAsync(exception);
+        }
+
+        private sealed class CountingStream(Stream inner, CountingBody counter) : Stream
+        {
+            public override bool CanRead => false;
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                inner.Write(buffer, offset, count);
+                counter.Add(count);
+            }
+
+            public override void Write(ReadOnlySpan<byte> buffer)
+            {
+                inner.Write(buffer);
+                counter.Add(buffer.Length);
+            }
+
+            public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                await inner.WriteAsync(buffer, cancellationToken);
+                counter.Add(buffer.Length);
+            }
+
+            public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+                WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+            public override void Flush() => inner.Flush();
+
+            public override Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
+
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+            public override void SetLength(long value) => throw new NotSupportedException();
+        }
+    }
+}
