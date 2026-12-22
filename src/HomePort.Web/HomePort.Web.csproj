@@ -7,6 +7,11 @@
     <!-- The SDK only adds the package with blazor.web.js when it sees .razor files at restore time. The Dockerfile
          restores before copying sources (for layer caching), so say it explicitly or the image ships without it. -->
     <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
+    <!-- Minimal API handlers are bound by code generated at compile time rather than compiled from expression trees each
+         time the app starts, which was most of a start on Linux. Handlers passed through a helper (RDG002) are still
+         bound at run time, as before. -->
+    <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
+    <NoWarn>$(NoWarn);RDG002</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
