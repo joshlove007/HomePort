@@ -507,3 +507,10 @@ test('a search asked of the last page never goes to the next one', () => {
   assert.equal(sent(pane).filter(s => s.message.type === 'dock:search').length, 1);
   assert.equal(host.of('results').length, 0);
 });
+test('tab, LF and CR become a space and other control characters go (§6)', () => {
+  const host = page(new FakePane('SHIP', APP, ALL));
+
+  assert.equal(host.dock.cleanText('a\nb\r\nc\td', 40), 'a b c d');
+  assert.equal(host.dock.cleanText('Bell\u0007and\u000bform\u000cfeed\u0085', 40), 'Bellandformfeed');
+  assert.equal(host.dock.cleanText('\n\r\t', 40), null);
+});

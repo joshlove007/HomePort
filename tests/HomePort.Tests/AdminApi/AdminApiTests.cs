@@ -246,6 +246,16 @@ public sealed class AdminApiTests : IClassFixture<HomePortFactory>
             Assert.Equal("request.media-type", (await ProblemAsync(response)).GetProperty("code").GetString());
         }
 
+        // A chunked body with no Content-Type has no length to go by either (JsonContent doesn't compute one).
+        using var chunked = Request(HttpMethod.Post, "/api/admin/v1/setup", null);
+        chunked.Content = JsonContent.Create(new { });
+        chunked.Content.Headers.ContentType = null;
+        using (var response = await client.SendAsync(chunked, Cancel))
+        {
+            Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+            Assert.Equal("request.media-type", (await ProblemAsync(response)).GetProperty("code").GetString());
+        }
+
         using (var response = await SendAsync(HttpMethod.Get, "/api/admin/v1/tokens?limit=lots", token))
         {
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);

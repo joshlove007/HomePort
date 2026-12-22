@@ -575,7 +575,8 @@ Refresh intervals (`homepageStreamRefresh`, `homepageRecentRefresh`), `homepageR
 `homepage.plex`. `libraryUser` (whose libraries the card shows; empty = the first administrator) is HomePort's own.
 It limits the card to the libraries that account can open, grouped views included (checked through each item's parent
 folders, failing closed), and to the items it may see there: each item is looked up as that account within its library,
-so the account's parental rating and blocked tags apply on Jellyfin 10.8 too.
+so the account's parental rating and blocked tags apply on Jellyfin 10.8 too. Emby names no parent folders for a music
+album, so an album is looked up as that account by type in each library the account can open instead.
 
 | Property | Type | From | Organizr default |
 | --- | --- | --- | --- |

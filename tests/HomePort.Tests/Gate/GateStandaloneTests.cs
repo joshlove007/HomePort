@@ -164,18 +164,38 @@ public sealed class GateStandaloneTests
         await GateOnAsync(factory, new GatedApp { Host = "small.example.com", BackendUrl = backend.Url, AllowLocalBackend = true, Mode = GateMode.Open, MaxRequestBodyMegabytes = 1 });
         var address = new Uri(factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
         using var http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { BaseAddress = address };
+        using var small = new HttpRequestMessage(HttpMethod.Post, new Uri("/upload", UriKind.Relative)) { Content = new ZeroContent(512 * 1024, knownLength: true) };
+        small.Headers.Host = "small.example.com";
+        using var allowed = await http.SendAsync(small, Cancel);
 
-        async Task<HttpStatusCode> UploadAsync(long size, bool knownLength)
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/upload", UriKind.Relative)) { Content = new ZeroContent(size, knownLength) };
-            request.Headers.Host = "small.example.com";
-            using var response = await http.SendAsync(request, Cancel);
-            return response.StatusCode;
-        }
+        // The refused uploads are sent by hand. HttpClient sends the whole body before it reads the answer, and Kestrel
+        // closes the connection after a 413, so on a busy machine the client could get a reset instead of the answer.
+        // Here nothing is sent after the bytes that make the gate refuse, so the answer always arrives.
+        // A length over the limit is refused before any of the body is sent.
+        var announced = await PostByHandAsync(address, "small.example.com", "Content-Length: 2097152", []);
 
-        Assert.Equal(HttpStatusCode.OK, await UploadAsync(512 * 1024, knownLength: true));
-        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, await UploadAsync(2 * 1024 * 1024, knownLength: true));
-        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, await UploadAsync(2 * 1024 * 1024, knownLength: false));
+        // Kestrel counts a chunked body's framing toward the limit: a 7-byte chunk header ("FFFFA\r\n") and 0xFFFFA bytes
+        // come to exactly one byte over 1 MB, and the body ends there, unfinished.
+        var chunked = await PostByHandAsync(address, "small.example.com", "Transfer-Encoding: chunked", [.. "FFFFA\r\n"u8, .. new byte[0xFFFFA]]);
+
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, announced);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, chunked);
+    }
+
+    /// <summary>Writes a POST to <c>/upload</c> straight onto a connection, with one extra header and the raw body bytes, and returns the answer's status.</summary>
+    private static async Task<HttpStatusCode> PostByHandAsync(Uri address, string host, string header, byte[] body)
+    {
+        using var connection = new System.Net.Sockets.TcpClient();
+        await connection.ConnectAsync(address.Host, address.Port, Cancel);
+        var stream = connection.GetStream();
+        await stream.WriteAsync(Encoding.ASCII.GetBytes($"POST /upload HTTP/1.1\r\nHost: {host}\r\n{header}\r\n\r\n"), Cancel);
+        await stream.WriteAsync(body, Cancel);
+
+        // "HTTP/1.1 413 Payload Too Large". The time limit only turns a hang into a failure.
+        using var reader = new StreamReader(stream, Encoding.ASCII);
+        var statusLine = await reader.ReadLineAsync(Cancel).AsTask().WaitAsync(TimeSpan.FromMinutes(1), Cancel);
+        return (HttpStatusCode)int.Parse(statusLine!.Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture);
     }
 
     /// <summary>Sends <c>half</c> bytes, waits for <c>appHasIt</c> (at most 10 seconds), then the other half.</summary>

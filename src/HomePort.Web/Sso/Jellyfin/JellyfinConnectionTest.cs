@@ -26,6 +26,10 @@ internal static class JellyfinConnectionTest
             checks.Add(quickConnect
                 ? new SsoCheck(true, "Quick Connect is on.")
                 : new SsoCheck(!settings.QuickConnectForOidc, "Quick Connect is off in Jellyfin, so people who use single sign-on can't be signed in to Jellyfin or Seerr."));
+            if (quickConnect && settings.QuickConnectForOidc && !JellyfinClient.ApprovesQuickConnectForOthers(info.Version))
+            {
+                checks.Add(new SsoCheck(false, JellyfinClient.QuickConnectTooOld(info.Version!) + " Password sign-ins still work."));
+            }
         }
         catch (Exception exception) when (SsoAdmin.IsAppFailure(exception, cancellationToken))
         {

@@ -9,7 +9,8 @@ namespace HomePort.Web.Homepage.Widgets.MediaServer;
 /// block can't step through ids to items from libraries the account hasn't got. An item counts as visible only when one
 /// of its ancestors (as the account sees them) is one of the libraries the account can open (grouped ones included) and
 /// a query as the account rooted in that library finds it, which applies the account's parental rating and blocked
-/// tags; anything else, unknown included, counts as hidden. Answers are kept briefly per server and account in a
+/// tags (Emby's music albums have no ancestors, so for those a query rooted in each of those libraries has to find
+/// them); anything else, unknown included, counts as hidden. Answers are kept briefly per server and account in a
 /// size-limited cache; failures aren't kept.
 /// </summary>
 internal sealed class MediaLibraryAccess : IDisposable
@@ -81,6 +82,7 @@ internal sealed class MediaLibraryAccess : IDisposable
         // Which allowed library each item is in, by its ancestors.
         var libraries = await LibrariesAsync(source, userId, cancellationToken);
         var inLibrary = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var unplaced = new List<string>();
         foreach (var chunk in unknown.Chunk(Parallel))
         {
             var answers = await Task.WhenAll(chunk.Select(async id =>
@@ -103,6 +105,11 @@ internal sealed class MediaLibraryAccess : IDisposable
 
                     ids.Add(id);
                 }
+                else if (source.Auth.Kind == MediaServerKind.Emby && ancestors.Count == 0)
+                {
+                    // Emby's music albums aren't folders on disk, so it names no ancestors for them at all.
+                    unplaced.Add(id);
+                }
                 else
                 {
                     Keep(prefix + id, false);
@@ -115,7 +122,7 @@ internal sealed class MediaLibraryAccess : IDisposable
         foreach (var chunk in inLibrary.Chunk(Parallel))
         {
             var answers = await Task.WhenAll(chunk.Select(async entry =>
-                (Ids: entry.Value, Found: await source.Client.GetItemsInLibraryAsync(source.Auth, userId, entry.Key, entry.Value, cancellationToken))));
+                (Ids: entry.Value, Found: await source.Client.GetItemsInLibraryAsync(source.Auth, userId, entry.Key, entry.Value, null, cancellationToken))));
             foreach (var (ids, found) in answers)
             {
                 // An error hides these items without keeping the answer, as above.
@@ -136,7 +143,54 @@ internal sealed class MediaLibraryAccess : IDisposable
             }
         }
 
+        if (unplaced.Count > 0)
+        {
+            await FindAlbumsAsync(source, userId, libraries, unplaced, prefix, visible, cancellationToken);
+        }
+
         return visible;
+    }
+
+    /// <summary>
+    /// Emby's music albums, which have no ancestors: one query as the account per library it can open, asking for albums
+    /// by type (Emby leaves them out of a recursive query otherwise). Emby keeps a query with <c>Ids=</c> to the library
+    /// it's rooted in, and applies the account's parental rating and blocked tags as above. Jellyfin names every item's
+    /// library among its ancestors and ignores <c>ParentId</c> next to <c>Ids=</c>, so it never comes here. An album
+    /// none of the answers has is hidden; when one of the queries failed, that isn't kept.
+    /// </summary>
+    private async Task FindAlbumsAsync(
+        MediaSource source, string userId, IReadOnlySet<string> libraries, List<string> albumIds, string prefix, HashSet<string> visible, CancellationToken cancellationToken)
+    {
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        var failed = false;
+        foreach (var chunk in libraries.Chunk(Parallel))
+        {
+            foreach (var answer in await Task.WhenAll(chunk.Select(library =>
+                         source.Client.GetItemsInLibraryAsync(source.Auth, userId, library, albumIds, "MusicAlbum", cancellationToken))))
+            {
+                if (answer is null)
+                {
+                    failed = true;
+                }
+                else
+                {
+                    found.UnionWith(answer);
+                }
+            }
+        }
+
+        foreach (var id in albumIds)
+        {
+            if (found.Contains(MediaServerClient.SameItem(id)))
+            {
+                Keep(prefix + id, true);
+                visible.Add(id);
+            }
+            else if (!failed)
+            {
+                Keep(prefix + id, false);
+            }
+        }
     }
 
     /// <summary>

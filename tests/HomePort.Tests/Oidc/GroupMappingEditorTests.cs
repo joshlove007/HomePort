@@ -135,6 +135,20 @@ public sealed class GroupMappingEditorTests
     }
 
     [Fact]
+    public void The_directory_preview_lists_twin_keys_since_directory_sign_in_checks_every_key()
+    {
+        var stored = new Dictionary<string, int> { ["Family"] = GroupLevels.User, [" family "] = 7, ["Staff"] = 7 };
+        var directory = new HomePort.Web.Auth.DirectoryGroups.DirectoryGroupSettings { Mappings = stored };
+
+        var (destinations, ignored) = GroupMappingRows.Destinations(GroupMappingRows.Effective(GroupMappingRows.From(stored), null), firstKeyWins: false);
+        var decision = HomePort.Web.Auth.DirectoryGroups.DirectoryGroupMapper.Decide(directory, new LdapGroups([new LdapGroup("CN=Family,DC=example,DC=com", ["Family"])]));
+
+        Assert.Empty(ignored);
+        Assert.Equal(["4: Family", "7: family, Staff"], destinations.Select(d => $"{d.GroupId}: {string.Join(", ", d.Sources)}"));
+        Assert.Equal(["Family", " family "], decision.Matches.Select(m => m.Key));
+    }
+
+    [Fact]
     public async Task A_provider_page_previews_the_global_mappings_and_default_group_it_falls_back_to()
     {
         using var test = new OidcTestApp();

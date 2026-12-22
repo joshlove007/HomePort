@@ -41,9 +41,11 @@ public sealed class DockRulesTests
     [InlineData("  My   profile ", "My profile")]
     [InlineData("SHIP \u202enimdA", "SHIP nimdA")]
     [InlineData("Zero\u200bwidth\ufeff", "Zerowidth")]
-    [InlineData("Tab\tand\u0085line", "Tabandline")]
+    [InlineData("Tab\tand\u0085line", "Tab andline")]
+    [InlineData("a\nb\r\nc", "a b c")]
+    [InlineData("Bell\u0007and\u000bform\u000cfeed", "Bellandformfeed")]
     [InlineData("Isolate\u2066d\u2069", "Isolated")]
-    public void Text_loses_control_bidi_and_zero_width_characters(string raw, string expected) =>
+    public void Text_turns_line_breaks_into_spaces_and_loses_other_control_bidi_and_zero_width_characters(string raw, string expected) =>
         Assert.Equal(expected, DockRules.Text(raw, 40));
 
     [Fact]

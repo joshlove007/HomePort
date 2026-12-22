@@ -393,6 +393,9 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
         var image = Path.Combine(tabs, "upload-background.png");
         await File.WriteAllTextAsync(image, "synthetic image", Ct);
         var database = Path.Combine(data.Path, DatabaseSetup.DatabaseFileName);
+
+        // The shared host only puts its database in place when it starts, and this test may be the class's first.
+        _ = factory.Services;
         await DatabaseBackups.BackUpAsync(factory.DatabasePath, database, TimeProvider.System, Ct);
 
         // Another connection holds the database, so the snapshot waits (on the clock below) and tries again; meanwhile

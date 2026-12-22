@@ -161,6 +161,43 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
         Assert.True(_app.Jellyfin.Called("POST /Packages/Installed/HomePort%20SSO"));
     }
 
+    [Theory]
+    [InlineData("10.8.13", "Jellyfin 10.8.13 is too old for HomePort SSO: its releases are built for Jellyfin 10.11 and newer. Update Jellyfin first.")]
+    [InlineData("12.4.0", "Jellyfin found no release of HomePort SSO it can install. Check the plugin repository address and that Jellyfin can download it.")]
+    public async Task Installing_when_jellyfin_finds_no_release_for_itself_says_why(string version, string message)
+    {
+        await _app.ResetAsync();
+        HealthyInstall();
+        // As Jellyfin 10.8.13 answers when the manifest has no release for its version (HomePort SSO targets 10.11).
+        _app.Jellyfin.On("POST /Packages/Installed/HomePort%20SSO", _ => FakeApp.Json(
+            """{"type":"https://tools.ietf.org/html/rfc7231#section-6.5.4","title":"Not Found","status":404}""", HttpStatusCode.NotFound));
+        _app.Jellyfin.On("GET /System/Info", _ => FakeApp.Json($$"""{"ServerName":"media","Version":"{{version}}","Id":"server-1","HasPendingRestart":false}"""));
+        using var coAdmin = await _app.SignedInBrowserAsync(await _app.AddUserAsync($"no-release-coadmin-{version.Replace('.', '-')}", groupId: GroupLevels.CoAdmin));
+
+        using var response = await coAdmin.PostAsync(new Uri(PluginPath, UriKind.Relative), null, Ct);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal(message, (await EnvelopeAsync(response)).GetProperty("message").GetString());
+        Assert.False(_app.Jellyfin.Called("POST /System/Restart"));
+    }
+
+    [Fact]
+    public async Task The_test_says_single_sign_on_cant_use_quick_connect_on_jellyfin_10_8()
+    {
+        await _app.ResetAsync();
+        _app.Jellyfin.On("GET /System/Info/Public", _ => FakeApp.Json("""{"ServerName":"media","Version":"10.8.13","ProductName":"Jellyfin Server","Id":"server-1"}"""));
+        _app.Jellyfin.On("GET /QuickConnect/Enabled", _ => FakeApp.Json("true"));
+
+        var checks = await _app.WithScopeAsync(services => JellyfinConnectionTest.RunAsync(services, Ct));
+
+        Assert.Contains(new SsoCheck(true, "Quick Connect is on."), checks);
+        Assert.False(Assert.Single(checks, check => check.Text.StartsWith("Jellyfin 10.8.13 can't approve Quick Connect", StringComparison.Ordinal)).Ok);
+        Assert.Contains(new SsoCheck(true, "The API key works."), checks);
+
+        _app.Jellyfin.On("GET /System/Info/Public", _ => FakeApp.Json("""{"ServerName":"media","Version":"10.9.0","Id":"server-1"}"""));
+        Assert.DoesNotContain(await _app.WithScopeAsync(services => JellyfinConnectionTest.RunAsync(services, Ct)), check => !check.Ok);
+    }
+
     [Fact]
     public async Task Installing_from_another_site_is_refused()
     {
