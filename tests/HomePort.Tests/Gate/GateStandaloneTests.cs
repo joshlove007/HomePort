@@ -366,10 +366,11 @@ public sealed class GateStandaloneTests
         Assert.Null(await RunAsync(factory, db => GateAdmin.DeleteAppAsync(db, caller, TimeProvider.System, saved.Id)));
 
         var audit = await QueryAsync(factory, db => db.AuditLog.AsNoTracking().Where(a => a.Action.StartsWith("gate.")).OrderBy(a => a.Id).Select(a => new { a.Action, a.Detail }).ToListAsync(Cancel));
-        Assert.Equal(["gate.app.create", "gate.app.create", "gate.app.update", "gate.proxy", "gate.app.delete"], audit.Select(a => a.Action));
-        Assert.Contains("Maintenance", audit[2].Detail, StringComparison.Ordinal);
-        Assert.Contains("PathPrefixes", audit[2].Detail, StringComparison.Ordinal);
-        Assert.DoesNotContain("BackendUrl", audit[2].Detail, StringComparison.Ordinal);
+        // The first app only asks for sign-in on some paths, so it was made public.
+        Assert.Equal(["gate.app.create", GateAdmin.PublicAction, "gate.app.create", "gate.app.update", "gate.proxy", "gate.app.delete"], audit.Select(a => a.Action));
+        Assert.Contains("Maintenance", audit[3].Detail, StringComparison.Ordinal);
+        Assert.Contains("PathPrefixes", audit[3].Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("BackendUrl", audit[3].Detail, StringComparison.Ordinal);
     }
 
     [Fact]
