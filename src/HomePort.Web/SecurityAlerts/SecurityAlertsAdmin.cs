@@ -232,11 +232,22 @@ internal static partial class SecurityAlertsAdmin
         }
 
         var results = new List<ChannelResult>();
-        foreach (var to in recipients)
+        var sender = services.GetRequiredService<SecurityAlertSender>();
+        sender.TestStarted(alert.Id);
+        try
         {
-            var result = await services.GetRequiredService<SecurityAlertChannels>().SendAsync(channel, alert, config, to, cancellationToken);
-            await SecurityAlertSender.RecordAsync(scopes, time, channel, alert, result, attempts: 1, audit: false, target: null, cancellationToken);
-            results.Add(result);
+            var channels = services.GetRequiredService<SecurityAlertChannels>();
+            var mail = channel == AlertChannel.Email ? await channels.ReadMailAsync(cancellationToken) : null;
+            foreach (var to in recipients)
+            {
+                var result = await channels.SendAsync(channel, alert, config, to, mail, cancellationToken);
+                await SecurityAlertSender.RecordAsync(scopes, time, channel, alert, result, attempts: 1, audit: false, target: null, cancellationToken);
+                results.Add(result);
+            }
+        }
+        finally
+        {
+            sender.TestFinished(alert.Id);
         }
 
         var sent = results.All(r => r.Delivered);
