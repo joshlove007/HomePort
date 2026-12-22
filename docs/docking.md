@@ -165,9 +165,9 @@ HomePort tab is a warning sign.
 
 Some apps sit behind HomePort's own gate on purpose, such as Rigging, the OwnWaters app that wires the others up, which
 only Admins reach. Every page of such an app already passes through HomePort, so **HomePort can see everything it
-shows**. Docking it adds no separation, and HomePort says so before you pair, in words you tick: "HomePort serves Rigging through its own gate, so HomePort can
-see everything Rigging shows. Docking adds no separation between them." Rigging then shows "Docked in HomePort
-(proxied)".
+shows**. Docking it adds no separation, and HomePort says so before you pair, in words you tick: "HomePort serves
+Rigging through its own gate, so HomePort can see everything Rigging shows. Docking adds no separation between them."
+Rigging then shows "Docked in HomePort (proxied)".
 
 - The app has to allow it. SHIP never does, because it takes passwords and must never pass through HomePort.
 - The app and HomePort must share a site, over https.
@@ -175,21 +175,25 @@ see everything Rigging shows. Docking adds no separation between them." Rigging 
   HomePort's framing changes. It only takes HomePort's own cookies out, both ways, and may tell browsers to check
   access again before reusing a page. It tells the app who you are only when the gate app's **Send who's signed in to
   the app** is on.
-- The gate app needs **Send the public host name** on, the **HomePort bar** off, **Showing inside HomePort** on
-  **Let the app decide**, and **Fix http:// redirects** and **Pass the Organizr cookie** off (picking a framing choice
-  once may have ticked the redirect fix for you). HomePort won't pair, and stops docking the app, while one of them
-  differs.
+- HomePort won't pair, and stops docking the app, until these are set:
+  - on the app's gate entry: **Send the public host name** and **Host-only cookie** on; the **HomePort bar** off;
+    **Showing inside HomePort** on **Let the app decide**; **Fix http:// redirects** and **Pass the Organizr cookie**
+    off (picking a framing choice once may have ticked the redirect fix for you);
+  - on **Admin > Sign-in**: **Where the Organizr cookie signs people in** on **Only for forward auth** (or
+    **Automatic** with a shared cookie domain set), so a sign-in cookie the app's pages plant on the shared domain
+    can't sign anyone in to HomePort.
+- The pairing screen also shows which cookies the gate passes the app, and other gate apps that still read the shared
+  sign-in cookie. Naming the cookies in **Cookies the app gets** is recommended; if you do, include the app's own
+  cookies or it breaks: Rigging needs `__Host-rigging*`, `rigging_theme` and `.AspNetCore.Antiforgery.*`. That keeps the cookies HomePort sets for other
+  apps from its server, though its pages can still read the Plex and Jellyfin sign-in cookies HomePort puts on the
+  shared domain; only no shared cookie domain keeps those from it entirely.
 - Turning the gate off, or disabling or removing the app's gate entry, undocks the tab until you pair it again. So
   does HomePort finding that something other than its gate answers the app's address.
-- With a shared cookie domain, set **Cookies the app gets** to only the app's own cookies, so its server doesn't get
-  the ones HomePort sets for other apps. Its pages can still read the Plex and Jellyfin sign-in cookies HomePort puts
-  on the shared domain; only no shared cookie domain keeps those from it entirely.
-- Set **Where the Organizr cookie signs people in** to **Only for forward auth** (Admin > Sign-in) and keep
-  **Host-only cookie** on for every gate app, so a sign-in cookie the app's pages plant signs nobody in to HomePort or
-  its gate.
 - If your HomePort sign-in has run out, the tab shows **Sign in to HomePort**. It opens HomePort's sign-in in a new
   browser tab and brings you back. Dock 1.2 keeps HomePort's own sign-in out of every tab, gated or not.
-- The app's own sign-in, codes, tokens and approvals can still open in their own window.
+- The app's own sign-in, codes and tokens can still open in their own window, and its approvals happen only there
+  (Rigging's agent plans are approved on its host's command line). An "approve" button inside the tab is a warning
+  sign.
 - An admin page may hand the app's small panels what's on screen: Rigging's wiring panel, say, gets the host name
   you're adding on **Admin > Gate** once you've typed it.
 - An app can be gated and also take passwords inside HomePort, if its admin allows that. It hides nothing more from
