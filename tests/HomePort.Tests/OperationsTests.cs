@@ -91,7 +91,10 @@ public sealed partial class OperationsTests(HomePortFactory factory) : IClassFix
                 Stored("homepage.donate.publicKey", now.AddDays(-500)),
                 Stored(LdapSettings.BindPasswordSecret, now.AddDays(-30)),
                 Stored($"users.{owner.Id}.totpSecret", now.AddDays(-800)),
-                Stored(CompatKeys.HashSecret, now.AddDays(-800)));
+                Stored(CompatKeys.HashSecret, now.AddDays(-800)),
+                // Read from a Docker secret file now: the old row is unused.
+                Stored("sso.jellyfin.apiKey", now.AddDays(-400)));
+            db.Settings.Add(new SettingsSection { Name = "sso.jellyfin", Json = """{"apiKeyFile":"file:/run/secrets/jellyfin"}""", Updated = now });
             await db.SaveChangesAsync(Ct);
         });
 
@@ -106,7 +109,7 @@ public sealed partial class OperationsTests(HomePortFactory factory) : IClassFix
         Assert.DoesNotContain(due, text => text.Contains("ops later", StringComparison.Ordinal) || text.Contains("ops revoked", StringComparison.Ordinal) ||
             text.Contains("ops short", StringComparison.Ordinal) || text.Contains("ops agent", StringComparison.Ordinal));
         Assert.DoesNotContain(due, text => text.Contains("directory", StringComparison.OrdinalIgnoreCase) || text.Contains("machine", StringComparison.OrdinalIgnoreCase) ||
-            text.Contains("public", StringComparison.OrdinalIgnoreCase));
+            text.Contains("public", StringComparison.OrdinalIgnoreCase) || text.Contains("Jellyfin", StringComparison.Ordinal));
         Assert.Equal(3, due.Count);
 
         // Each is written to the audit log once; the next look finds them reminded already.

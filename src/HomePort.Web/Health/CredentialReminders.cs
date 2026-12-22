@@ -45,7 +45,8 @@ internal static partial class CredentialReminders
             .OrderBy(s => s.Updated)
             .Select(s => new { s.Name, s.Updated })
             .ToListAsync(cancellationToken);
-        foreach (var secret in secrets)
+        var fromFiles = await ReadFromFilesAsync(db, cancellationToken);
+        foreach (var secret in secrets.Where(s => !fromFiles.Contains(s.Name)))
         {
             if (Describe(secret.Name, widgets) is { } stored)
             {
@@ -54,6 +55,34 @@ internal static partial class CredentialReminders
         }
 
         return due;
+    }
+
+    // Settings that can read their credential from a file (file:/run/secrets/...) instead: the file wins, so a row
+    // stored before the switch is unused and rotating the file is the admin's own business.
+    private static readonly (string Secret, string Section, string FileProperty)[] FileReferences =
+    [
+        (MailSettings.PasswordSecret, MailSettings.Section, "passwordFile"),
+        ("homepage.ship.metricsToken", "homepage.ship", "tokenFile"),
+        ("sso.jellyfin.apiKey", "sso.jellyfin", "apiKeyFile"),
+        ("sso.seerr.apiKey", "sso.seerr", "apiKeyFile"),
+        ("sso.seerr.fallbackPassword", "sso.seerr", "fallbackPasswordFile"),
+    ];
+
+    private static async Task<HashSet<string>> ReadFromFilesAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        var sections = FileReferences.Select(f => f.Section).Distinct().ToList();
+        var saved = await db.Settings.AsNoTracking().Where(s => sections.Contains(s.Name)).ToDictionaryAsync(s => s.Name, s => s.Json, cancellationToken);
+        var fromFiles = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (secret, section, property) in FileReferences)
+        {
+            if (saved.TryGetValue(section, out var json) && System.Text.Json.Nodes.JsonNode.Parse(json) is System.Text.Json.Nodes.JsonObject values &&
+                values[property] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<string>(out var file) && file.Trim().Length > 0)
+            {
+                fromFiles.Add(secret);
+            }
+        }
+
+        return fromFiles;
     }
 
     /// <summary>
