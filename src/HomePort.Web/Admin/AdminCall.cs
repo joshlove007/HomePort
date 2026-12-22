@@ -104,10 +104,17 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
         }
 
         var trimmed = value?.Trim() ?? string.Empty;
-        return trimmed.Length > OwnerRefLimit || trimmed.Any(char.IsControl)
+        return trimmed.Length > OwnerRefLimit || trimmed.Any(NotPrintable)
             ? new AdminError(StatusCodes.Status422UnprocessableEntity, $"ownerRef is at most {OwnerRefLimit} printable characters.", Code: "validation")
             : null;
     }
+
+    // Nothing invisible or that turns text around (a zero-width space, a right-to-left override), which could make an id
+    // look like another on the approval page.
+    private static bool NotPrintable(char c) => char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Control
+        or System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.LineSeparator
+        or System.Globalization.UnicodeCategory.ParagraphSeparator or System.Globalization.UnicodeCategory.PrivateUse
+        or System.Globalization.UnicodeCategory.OtherNotAssigned;
 
     /// <summary>An <c>ownerRef</c> as it's stored: trimmed, null when blank.</summary>
     public static string? OwnerRefValue(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
