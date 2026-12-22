@@ -285,9 +285,9 @@ else
 
     private string Zone(Tab tab) => _categories.Any(c => c.CategoryId == tab.CategoryId) ? Key(tab.CategoryId) : UnsortedZone;
 
-    private const string ThisWindowHint = "This window, with a HomePort button (experimental)";
+    private const string ThisWindowHint = "This window, with a HomePort bar (experimental)";
 
-    /// <summary>The experimental "this window, with a HomePort button" (a new-window tab with <see cref="Tab.SameWindow"/>).</summary>
+    /// <summary>The experimental "this window, with a HomePort bar" (a new-window tab with <see cref="Tab.SameWindow"/>).</summary>
     internal static bool IsThisWindow(Tab tab) => tab.Type == TabType.NewWindow && tab.SameWindow;
 
     // Name, address, category or how it opens ("this window", "experimental" finds the experimental ones).

@@ -33,7 +33,7 @@ internal static class GateProxySetup
             Task.FromResult(http.RequestServices.GetRequiredService<GateConfig>().Routes.Select(route => route.Host)));
     }
 
-    /// <summary>Loads the routes, maps YARP's route endpoints (run by <see cref="GateMiddleware.UseGate"/>) and the handshake.</summary>
+    /// <summary>Loads the routes, maps YARP's route endpoints (run by <see cref="GateMiddleware.UseGate"/>), the handshake and the bar's app list.</summary>
     public static void MapGateEndpoints(this WebApplication app)
     {
         var config = app.Services.GetRequiredService<GateConfig>();
@@ -45,6 +45,7 @@ internal static class GateProxySetup
         config.UseEndpoints(sources.Count == before + 1 ? sources.Last() : throw new InvalidOperationException("MapReverseProxy added no endpoint data source."));
 
         app.MapGet(GateHandshake.PortalPath, GateHandshake.IssueAsync);
+        app.MapBarAppsEndpoint();
     }
 
     private static SocketsHttpHandler HealthHandler(bool acceptAnyCertificate)

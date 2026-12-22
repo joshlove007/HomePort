@@ -8,13 +8,15 @@ using Yarp.ReverseProxy.Transforms;
 namespace HomePort.Web.Gate.Proxy;
 
 /// <summary>
-/// Experimental HomePort button (docs/gate.md): for apps with <see cref="GateRoute.InjectBar"/> on, appends
+/// Experimental HomePort bar (docs/gate.md): for apps with <see cref="GateRoute.InjectBar"/> on, appends
 /// a script tag for <c>/.homeport/bar.js</c> (absolute, on the page's origin) to pages opened top-level. Only a <c>GET</c> with
 /// <c>Sec-Fetch-Dest: document</c> and no <c>Range</c> is a candidate; the backend is asked for an uncompressed answer,
 /// and only a <c>200 text/html</c> that isn't a download is changed: decoded if the backend compressed it anyway,
 /// streamed through as it arrives (never buffered whole) with the tag after the last byte, without <c>ETag</c> and
 /// <c>Content-Length</c>. The app's CSP is never changed: the tag reuses the page's nonce, and a page whose policy
-/// wouldn't run a same-origin script is left alone (<c>X-HomePort-Bar: skipped-csp</c>).
+/// wouldn't run a same-origin script is left alone (<c>X-HomePort-Bar: skipped-csp</c>). A page whose policy wouldn't let
+/// it fetch the app list from HomePort (<c>connect-src</c>) gets the bar without its launcher, a plain link to HomePort
+/// instead (<c>injected-no-launcher</c>).
 /// </summary>
 internal static class BarInjection
 {
@@ -131,8 +133,10 @@ internal static class BarInjection
             response.Headers.Remove(header);
         }
 
+        var launcher = ConnectAllowed(response.Headers.ContentSecurityPolicy, SignInLinks.PortalBase(http) + BarApps.Path, origin);
+        var route = GateMiddleware.Route(http)!;
         context.SuppressResponseBody = true;
-        await CopyWithTagAsync(http, upstream, encoding, Encoding.UTF8.GetBytes(Tag(nonce, origin)));
+        await CopyWithTagAsync(http, upstream, encoding, Encoding.UTF8.GetBytes(Tag(nonce, origin, BarScript.Version(route), launcher)), launcher ? "injected" : "injected-no-launcher");
     }
 
     /// <summary>
@@ -144,7 +148,7 @@ internal static class BarInjection
         start.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF]) ||
         start.StartsWith((ReadOnlySpan<byte>)[0x00, 0x00, 0xFE, 0xFF]);
 
-    private static async Task CopyWithTagAsync(HttpContext http, HttpResponseMessage upstream, string encoding, byte[] tag)
+    private static async Task CopyWithTagAsync(HttpContext http, HttpResponseMessage upstream, string encoding, byte[] tag, string status)
     {
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
         idle.CancelAfter(IdleTimeout);
@@ -170,7 +174,7 @@ internal static class BarInjection
             }
 
             var wide = HasWideByteOrderMark(buffer.AsSpan(0, read));
-            http.Response.Headers[StatusHeader] = wide ? "skipped-charset" : "injected";
+            http.Response.Headers[StatusHeader] = wide ? "skipped-charset" : status;
             while (read > 0)
             {
                 await output.WriteAsync(buffer.AsMemory(0, read), idle.Token);
@@ -194,13 +198,15 @@ internal static class BarInjection
     /// <summary>
     /// The tag appended to the page, with the page's nonce when its CSP has one. The script's URL is absolute on the page's
     /// own <paramref name="origin"/>: a relative one would follow the page's <c>&lt;base href&gt;</c>, possibly to another site.
+    /// <paramref name="version"/> changes with the app's bar settings, so a changed style shows at once despite caching.
+    /// Without <paramref name="launcher"/> the bar draws no launcher (the page may not fetch from HomePort).
     /// </summary>
-    internal static string Tag(string? nonce, string origin)
+    internal static string Tag(string? nonce, string origin, string version, bool launcher = true)
     {
-        var source = WebUtility.HtmlEncode(origin + BarScript.Path);
-        return nonce is null
-            ? $"<script src=\"{source}\" async></script>"
-            : $"<script src=\"{source}\" nonce=\"{WebUtility.HtmlEncode(nonce)}\" async></script>";
+        var source = WebUtility.HtmlEncode($"{origin}{BarScript.Path}?v={version}");
+        var nonceAttribute = nonce is null ? string.Empty : $" nonce=\"{WebUtility.HtmlEncode(nonce)}\"";
+        var launcherAttribute = launcher ? string.Empty : " data-homeport-launcher=\"off\"";
+        return $"<script src=\"{source}\"{nonceAttribute}{launcherAttribute} async></script>";
     }
 
     /// <summary>
@@ -244,8 +250,75 @@ internal static class BarInjection
         return true;
     }
 
+    /// <summary>
+    /// Whether every enforced policy lets the page fetch <paramref name="target"/> (the bar's app list on HomePort):
+    /// <c>connect-src</c>, else <c>default-src</c>, allows it by <c>*</c>, its scheme, or a host source matching its
+    /// host, port and path. <c>'self'</c> never does (HomePort is another origin). Anything unclear counts as blocked: the
+    /// bar then just links to HomePort.
+    /// </summary>
+    internal static bool ConnectAllowed(StringValues csp, string target, string pageOrigin)
+    {
+        if (!Uri.TryCreate(target, UriKind.Absolute, out var url) || !Uri.TryCreate(pageOrigin, UriKind.Absolute, out var page))
+        {
+            return false;
+        }
+
+        return csp.SelectMany(value => (value ?? string.Empty).Split(','))
+            .Select(policy => Sources(policy, "connect-src", "default-src"))
+            .All(sources => sources is null || sources.Any(source => SourceAllows(source, url, page)));
+    }
+
+    /// <summary>One CSP source expression against a URL other than the page's own (<c>'self'</c> and keywords never match).</summary>
+    internal static bool SourceAllows(string source, Uri url, Uri page)
+    {
+        if (source == "*")
+        {
+            return url.Scheme is "http" or "https";
+        }
+
+        if (source.StartsWith('\''))
+        {
+            return source.Equals("'self'", StringComparison.OrdinalIgnoreCase) &&
+                   string.Equals(Hosting.SecurityHeaders.Origin(url), Hosting.SecurityHeaders.Origin(page), StringComparison.Ordinal);
+        }
+
+        var schemeEnd = source.IndexOf("://", StringComparison.Ordinal);
+        if (schemeEnd < 0 && source.EndsWith(':'))
+        {
+            return SchemeMatches(source[..^1], url);
+        }
+
+        var scheme = schemeEnd < 0 ? page.Scheme : source[..schemeEnd];
+        var rest = schemeEnd < 0 ? source : source[(schemeEnd + 3)..];
+        var slash = rest.IndexOf('/', StringComparison.Ordinal);
+        var path = slash < 0 ? string.Empty : Uri.UnescapeDataString(rest[slash..]);
+        var authority = slash < 0 ? rest : rest[..slash];
+        var colon = authority.LastIndexOf(':');
+        var host = (colon < 0 ? authority : authority[..colon]).ToLowerInvariant();
+        var port = colon < 0 ? null : authority[(colon + 1)..];
+        var target = url.IdnHost.ToLowerInvariant();
+
+        var hostMatches = host.StartsWith("*.", StringComparison.Ordinal) ? target.EndsWith(host[1..], StringComparison.Ordinal) : host == target;
+        var portMatches = port switch
+        {
+            null => url.IsDefaultPort,
+            "*" => true,
+            _ => int.TryParse(port, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) &&
+                 (number == url.Port || (number == 80 && url.Scheme == "https" && url.Port == 443)),
+        };
+        var pathMatches = path.Length == 0 || (path.EndsWith('/') ? url.AbsolutePath.StartsWith(path, StringComparison.Ordinal) : url.AbsolutePath == path);
+        return SchemeMatches(scheme, url) && hostMatches && portMatches && pathMatches;
+    }
+
+    // An http source also allows https (browsers upgrade the match).
+    private static bool SchemeMatches(string scheme, Uri url) =>
+        scheme.Equals(url.Scheme, StringComparison.OrdinalIgnoreCase) || (scheme.Equals("http", StringComparison.OrdinalIgnoreCase) && url.Scheme == "https");
+
     /// <summary>The source list that governs <c>&lt;script src&gt;</c> in one policy, or null when it doesn't restrict scripts.</summary>
-    private static List<string>? ScriptSources(string policy)
+    private static List<string>? ScriptSources(string policy) => Sources(policy, "script-src-elem", "script-src", "default-src");
+
+    /// <summary>The source list of the first of <paramref name="names"/> one policy has (its fallback order), or null.</summary>
+    private static List<string>? Sources(string policy, params string[] names)
     {
         var directives = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var directive in policy.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
@@ -255,7 +328,7 @@ internal static class BarInjection
             directives.TryAdd(parts[0], [.. parts.Skip(1)]);
         }
 
-        return directives.GetValueOrDefault("script-src-elem") ?? directives.GetValueOrDefault("script-src") ?? directives.GetValueOrDefault("default-src");
+        return names.Select(directives.GetValueOrDefault).FirstOrDefault(sources => sources is not null);
     }
 
     private static string? NonceOf(string source)

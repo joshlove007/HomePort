@@ -152,7 +152,7 @@
                                 }
                             </div>
                         }
-                        <GateBarOption @bind-Value="Form.InjectBar" />
+                        <GateBarOption Form="Form" Changed="StateHasChanged" />
                     </ChildContent>
                 </MudExpansionPanel>
 
@@ -339,7 +339,12 @@
             GateFraming.AllowHomePort => "HomePort may show it",
             GateFraming.OnlyHomePort => "Only HomePort may show it",
             _ => "The app decides",
-        }) + (Form.InjectBar ? " · HomePort button" : string.Empty);
+        }) + Form.Bar switch
+        {
+            GateBarChoice.Pill => " · HomePort pill",
+            GateBarChoice.TopBar => " · HomePort top bar",
+            _ => string.Empty,
+        };
 
     private string AdvancedHint
     {

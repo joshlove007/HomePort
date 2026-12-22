@@ -2,13 +2,15 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using HomePort.Data;
 
 namespace HomePort.Web.Gate.Proxy;
 
 /// <summary>
-/// Serves <c>/.homeport/bar.js</c>, the experimental HomePort button (<see cref="BarInjection"/>), on gated hosts whose
+/// Serves <c>/.homeport/bar.js</c>, the experimental HomePort bar (<see cref="BarInjection"/>), on gated hosts whose
 /// app has <see cref="GateRoute.InjectBar"/> on, and a 404 on every other gated host. The script is the same for
-/// everyone on a host: HomePort's address and the app's name, nothing about the person asking. So it needs no sign-in.
+/// everyone on a host: HomePort's address, the app's host and name and its bar settings, nothing about the person
+/// asking. So it needs no sign-in; the person's apps come from <see cref="BarApps"/> when the launcher opens.
 /// </summary>
 internal static class BarScript
 {
@@ -43,7 +45,7 @@ internal static class BarScript
             return;
         }
 
-        var script = Encoding.UTF8.GetBytes(Build(SignInLinks.PortalBase(http) + "/", route.Host));
+        var script = Encoding.UTF8.GetBytes(Build(SignInLinks.PortalBase(http), route));
         var etag = $"\"{Convert.ToHexStringLower(SHA256.HashData(script))[..16]}\"";
         var headers = response.Headers;
         headers.ContentType = "text/javascript; charset=utf-8";
@@ -64,11 +66,45 @@ internal static class BarScript
         }
     }
 
-    /// <summary>The script for one app. Both values are JSON-encoded, which also escapes <c>&lt;</c>, quotes and line separators.</summary>
-    internal static string Build(string portalUrl, string appName) =>
-        Template.Value.Replace(ConfigToken, JsonSerializer.Serialize(new BarConfig(portalUrl, appName)), StringComparison.Ordinal);
+    /// <summary>The script for one app (<paramref name="portalBase"/> without a trailing slash).</summary>
+    internal static string Build(string portalBase, GateRoute route) =>
+        Build(new BarConfig(
+            portalBase + "/",
+            route.Host,
+            AppName(route.Host),
+            route.BarStyle == GateBarStyle.TopBar ? "top" : "pill",
+            !route.BarOverlapsPage,
+            $"{portalBase}{BarApps.Path}?host={Uri.EscapeDataString(route.Host)}",
+            portalBase + "/account"));
 
-    private sealed record BarConfig(
+    /// <summary>Every value is JSON-encoded, which also escapes <c>&lt;</c>, quotes and line separators.</summary>
+    internal static string Build(BarConfig config) =>
+        Template.Value.Replace(ConfigToken, JsonSerializer.Serialize(config), StringComparison.Ordinal);
+
+    /// <summary>Changes with everything the script holds for an app, for the tag's <c>?v=</c> (see <see cref="BarInjection.Tag"/>).</summary>
+    internal static string Version(GateRoute route) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{route.Host}|{route.BarStyle}|{route.BarOverlapsPage}|{route.PortalOrigin}|{TemplateHash.Value}")))[..12];
+
+    private static readonly Lazy<string> TemplateHash = new(() => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Template.Value)))[..12]);
+
+    /// <summary>
+    /// The name the top bar shows for an app: its host's first label in words (<c>home-assistant.example.com</c> is "Home
+    /// Assistant"). Gated apps have no name of their own, and a tab's name would tell anyone who loads the script which
+    /// tabs exist.
+    /// </summary>
+    internal static string AppName(string host)
+    {
+        var label = host.Split('.')[0];
+        var words = label.Split(['-', '_'], StringSplitOptions.RemoveEmptyEntries).Select(word => char.ToUpperInvariant(word[0]) + word[1..]);
+        return string.Join(' ', words) is { Length: > 0 } name ? name : host;
+    }
+
+    internal sealed record BarConfig(
         [property: JsonPropertyName("portal")] string Portal,
-        [property: JsonPropertyName("app")] string App);
+        [property: JsonPropertyName("app")] string App,
+        [property: JsonPropertyName("name")] string Name,
+        [property: JsonPropertyName("style")] string Style,
+        [property: JsonPropertyName("pushDown")] bool PushDown,
+        [property: JsonPropertyName("apps")] string Apps,
+        [property: JsonPropertyName("account")] string Account);
 }

@@ -39,8 +39,14 @@ internal sealed record GateRoute(
 {
     public string RouteId => string.Create(CultureInfo.InvariantCulture, $"{GateConfig.RoutePrefix}{Id}-r{Revision}");
 
-    /// <summary>Experimental HomePort button on the app's pages (<see cref="BarInjection"/>).</summary>
+    /// <summary>Experimental HomePort bar on the app's pages (<see cref="BarInjection"/>).</summary>
     public bool InjectBar { get; init; }
+
+    /// <summary>How the bar looks while <see cref="InjectBar"/> is on.</summary>
+    public GateBarStyle BarStyle { get; init; }
+
+    /// <summary>The top bar lies over the page instead of pushing it down.</summary>
+    public bool BarOverlapsPage { get; init; }
 
     /// <summary>Which of the browser's cookies the app gets (<see cref="GateCookiePolicy"/>).</summary>
     public GateCookieForwarding ForwardCookies { get; init; }
@@ -258,6 +264,8 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             revision)
         {
             InjectBar = app.InjectBar,
+            BarStyle = Enum.IsDefined(app.BarStyle) ? app.BarStyle : GateBarStyle.Pill,
+            BarOverlapsPage = app.BarOverlapsPage,
             ForwardCookies = Enum.IsDefined(app.ForwardCookies) ? app.ForwardCookies : GateCookieForwarding.OnlyNamed,
             CookieAllowList = [.. app.CookieAllowList],
             ValidatorTag = GateValidators.Tag(app.Framing, portalOrigin, extraOrigins),

@@ -495,7 +495,7 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   makes it keyboard reachable), one line of `.hp-list-sub` cut with an ellipsis (full text in `title`), at most one
   visible action (a switch), everything else in a kebab `MudMenu` with Delete last as `.hp-menu-danger` (grey until
   pointed at, always confirmed). Below 600px rows drop the columns and show `.hp-list-sub-mobile` instead. The Tabs
-  list's Opens column shows the experimental "this window, with a HomePort button" mode as "This window" with a flask
+  list's Opens column shows the experimental "this window, with a HomePort bar" mode as "This window" with a flask
   and a tooltip, and its search matches how a tab opens ("this window", "experimental"). A list or table with nothing
   in it shows the `EmptyState` alone, not column headings over nothing (the gate's apps).
 - The tab editor (`Components/Admin/TabDialog.razor`) has Basics, Who sees it and Advanced; fields only say what's
@@ -752,14 +752,23 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Same-window tabs (experimental).** `Tab.SameWindow` only counts for new-window tabs (`MenuTab.SameWindow`):
   `TabLink` renders a plain link (no `target`, `rel="noopener noreferrer"`, no new-window arrow) and the quick switcher
   opens it in place. The tab editor's "Opens" choice is `Components/Admin/TabDisplaySelect.razor`, which also says
-  whether the address's host is a gated app with the HomePort button on (`GateConfig.Routes`, `GateRoute.InjectBar`).
+  whether the address's host is a gated app with the HomePort bar on, and in which style (`GateConfig.Routes`,
+  `GateRoute.InjectBar`, `GateRoute.BarStyle`).
   Organizr-compatible rows (`CompatRows.Tab`) never show `SameWindow`.
-- **HomePort button (experimental, docs/gate.md).** `Gate/Proxy/BarInjection.cs` holds the gate's request and
+- **HomePort bar (experimental, docs/gate.md).** `Gate/Proxy/BarInjection.cs` holds the gate's request and
   response transforms (registered last in `GateTransforms.Apply`, because writing the body sends the headers; any
-  transform that changes headers must run before it) and `ScriptAllowed`, the CSP check. `Gate/Proxy/BarScript.cs`
-  serves `/.homeport/bar.js` from `UseGate`; the script itself is `Gate/Proxy/bar.js`, embedded as the `GateBar.js`
-  resource, with `__HOMEPORT_BAR_CONFIG__` replaced by JSON (`{"portal": ..., "app": ...}`). Keep it to DOM calls and
-  CSSOM (no `innerHTML`, no inline `style` attributes, no requests), so strict CSP and Trusted Types pages run it.
+  transform that changes headers must run before it), `ScriptAllowed` (can the page run the script) and
+  `ConnectAllowed` (can it fetch the app list; if not, the tag gets `data-homeport-launcher="off"`). The style is
+  `GatedApp.InjectBar` (on/off, kept from the first version) plus `GatedApp.BarStyle` (`Pill` 0, `TopBar` 1) and
+  `GatedApp.BarOverlapsPage` (false: the top bar pushes the page down); the editor shows them as one choice,
+  `GateAppForm.Bar` (`Components/Admin/GateBarOption.razor`). `Gate/Proxy/BarScript.cs` serves `/.homeport/bar.js` from
+  `UseGate`; the script itself is `Gate/Proxy/bar.js`, embedded as the `GateBar.js` resource, with
+  `__HOMEPORT_BAR_CONFIG__` replaced by JSON (`portal`, `app`, `name`, `style`, `pushDown`, `apps`, `account`), and the
+  tag's `?v=` (`BarScript.Version`) changes with all of it. The launcher's tiles come from `Gate/Proxy/BarApps.cs`
+  (`GET /api/bar/apps?host=`), built from `PortalMenu.LauncherGroups` so the rules are the portal's, with CORS only for
+  the exact origins of bar-enabled gated apps. Keep bar.js to DOM calls and CSSOM (no `innerHTML`, no inline `style`
+  attributes) so strict CSP and Trusted Types pages run it, and to that one `fetch` with `credentials: 'include'` and
+  no headers of its own (a simple request, no preflight); it never touches `document.cookie`. Tests check that.
 
 ### Iframe security
 

@@ -26,7 +26,7 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 
 **Add app**, or an app's pencil, opens it in a panel on the right, in five sections: **Where it runs** (host, backend,
 certificate, local backend), **Who gets in** (mode, group, allow lists, LAN networks), **Path rules**, **Inside HomePort**
-(framing, redirect fix, the HomePort button) and **Advanced** (host name, cookies, enabled, maintenance). Who gets in opens
+(framing, redirect fix, the HomePort bar) and **Advanced** (host name, cookies, enabled, maintenance). Who gets in opens
 first, with a summary at its top that is worked out again as the fields change: who gets in on the LAN and elsewhere,
 and for every path rule (`On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere: Admin → User, plus bob, signed
 in · /admin: Admins only, signed in, even on your LAN`). It asks the gate's own rules what each path needs, so it says
@@ -51,7 +51,7 @@ the panel closes it, asking first if something changed; focus goes back to the b
 | Showing inside HomePort | Let the app decide (default), Allow HomePort to show it, or Only HomePort may show it; see [below](#showing-inside-homeport). |
 | Other sites allowed to embed it | Extra origins for the two framing choices, such as `https://dash.example.com`. |
 | Fix http:// redirects to https | Off by default (ticked for you when you pick a framing choice); see [below](#fix-http-redirects). |
-| Show the HomePort button | Experimental, off by default; see [below](#homeport-button-experimental). |
+| HomePort bar | Experimental: Off (default), Pill or Top bar, and for the top bar **Push the page down**; see [below](#homeport-bar-experimental). |
 | Enabled, Maintenance | A disabled app is HomePort's again; maintenance shows a 503 page with your message. |
 
 ### Modes
@@ -83,7 +83,7 @@ app's `/api` is public. Each rule is a path prefix and what it needs:
 | --- | --- |
 | **Sign-in needed, even on the LAN** | Someone signed in and allowed: by the app's group and allow lists, or by the group the rule names (then the allow lists don't count, so `/admin` can be Admins only). LAN clients sign in too. |
 | **Public** | Everyone, signed in or not (an anonymous answer keeps the app's own caching, as open `paths` pages do). |
-| **LAN only** | Only LAN clients, without signing in; everyone else gets the `403` of `lan-only` mode, also for the gate's own paths under the prefix (a rule for `/.homeport` covers the HomePort button's script and the host-cookie handshake). |
+| **LAN only** | Only LAN clients, without signing in; everyone else gets the `403` of `lan-only` mode, also for the gate's own paths under the prefix (a rule for `/.homeport` covers the HomePort bar's script and the host-cookie handshake). |
 | **Same as the app** | Whatever the mode says, to carve a longer path out of a shorter rule (`/admin` signed in, `/admin/assets` as the app). |
 
 How a request finds its rule:
@@ -308,57 +308,97 @@ from an opaque origin, without the HomePort sign-in cookie, and the gate answers
 The cookie names the session, so signing out or revoking the session ends it too. Return URLs never leave the app's
 host. `/.homeport/` on a gated host belongs to the gate.
 
-## HomePort button (experimental)
+## HomePort bar (experimental)
 
-Some apps can't be shown inside HomePort, and a new window leaves people without a way back. With **Show the HomePort
-button (experimental)** on for an app, the gate adds a small "HomePort" button to the app's pages when they're opened
-in a window of their own. It sits in the bottom-left corner (people can move it to the right or shrink it to the logo;
-the choice lasts for the browser tab) and links to `<PublicUrl>/`. It's off by default, and with it off nothing about
-the app's responses changes.
+Some apps can't be shown inside HomePort, and a new window leaves people without a way back. With the **HomePort bar
+(experimental)** choice on an app (Admin > Gate > the app > Inside HomePort: **Off**, **Pill** or **Top bar**), the gate
+adds HomePort's own controls to the app's pages when they're opened in a window of their own:
 
-> **The button runs inside the app's pages.** A misbehaving app can hide it or change where it points, so it's only a
-> shortcut: HomePort's sign-in page is always at your `PublicUrl`. Turn it off if the app misbehaves.
+- **Pill** (the default style): a small button in the bottom-left corner with the logo, "HomePort" and the 9-dot app
+  launcher. People can move it to the right or shrink it to the logo; the choice lasts for the browser tab.
+- **Top bar**: HomePort's header across the top of the page (56px high): the app launcher, the logo and "HomePort", the
+  app's name (its host's first label in words: `home-assistant.example.com` shows "Home Assistant"), and an account
+  button that links to HomePort's account page. People can fold it into the pill and back.
+
+The launcher lists the same tabs, grouped the same way, as the launcher in HomePort's own header, for the person
+signed in. Choosing a tab goes where the portal would: a tab shown inside HomePort opens the portal at that tab, a
+new-window tab opens its address in a new window, and a "this window" tab replaces the page. Off is the default, and
+with it off nothing about the app's responses changes.
+
+**Push the page down** (top bar only, on by default) adds a margin of the bar's height to the page's `<html>` element,
+so pages laid out in normal flow start below the bar. Parts an app pins to the top of the window with
+`position: fixed` stay where they are, under the bar: **Jellyfin is one** (its own header is fixed), and so are many
+single-page apps. For those, turn **Push the page down** off and let people fold the bar into the pill when it's in
+the way, or use the pill. An auto-hiding bar (one that folds itself into the pill as the page scrolls) was considered
+and left out: at the top of the page, where the app's fixed header is, it would still cover it.
+
+> **The bar runs inside the app's pages, and the app can read the launcher's list.** The bar's script runs with the
+> app's own scripts, so a misbehaving app can hide the bar or change where it points: HomePort's sign-in page is always
+> at your `PublicUrl`. The launcher's list of tabs comes from HomePort through the browser, inside the app's page, so the
+> app's scripts can read it too (tab names, icons and addresses; never a session, a token, a user name or an email).
+> That is acceptable because the gated apps are your own trusted containers, and only the hosts of gated apps with the
+> bar on get the list. Leave the bar off for any app you don't trust that much.
 
 A tab can open such an app in the portal's own window: in the tab editor choose **Opens: This window, with a HomePort
-button (experimental)** (stored as a new-window tab, type 2, with `SameWindow`; Organizr-compatible routes keep
-reporting type 2). The editor says when the address's host isn't a gated app with the button on, and that an
-`http://` address never gets it (browsers send `Sec-Fetch-Dest` to https sites only).
+bar (experimental)** (stored as a new-window tab, type 2, with `SameWindow`; Organizr-compatible routes keep
+reporting type 2). The editor says which style the app's host shows, when the host isn't a gated app with the bar on,
+and that an `http://` address never gets it (browsers send `Sec-Fetch-Dest` to https sites only).
 
 How it works:
 
 - Only a `GET` for a top-level page (`Sec-Fetch-Dest: document`, no `Range`, no `Cache-Control: no-transform`) is a
-  candidate. Browsers send `Sec-Fetch-Dest` to https sites only, so the button needs the app on https. Frames, scripts,
+  candidate. Browsers send `Sec-Fetch-Dest` to https sites only, so the bar needs the app on https. Frames, scripts,
   API calls, `HEAD`, WebSockets and HomePort's own host are never touched.
 - For candidates the gate asks the app for the whole page, uncompressed (`Accept-Encoding: identity`, without the
-  browser's `If-None-Match` and `If-Modified-Since`, so a copy cached before the button was on isn't kept). Only a
+  browser's `If-None-Match` and `If-Modified-Since`, so a copy cached before the bar was on isn't kept). Only a
   `200` with `Content-Type: text/html` in an ASCII-compatible encoding (no UTF-16 or UTF-32 charset, including the
   other names browsers know UTF-16 by: `unicode`, `unicodefeff`, `unicodefffe`, `csunicode`, `ucs-2`,
   `iso-10646-ucs-2`, and no UTF-16 or UTF-32 byte order
   mark) that isn't a download (`Content-Disposition: attachment`) or marked `Cache-Control: no-transform` is changed:
   decoded if the app compressed it anyway (gzip, br, deflate), passed on as it arrives (never held back whole) and
-  followed by `<script src="https://<app host>/.homeport/bar.js" async></script>` after its last byte (absolute, so a
-  `<base href>` on the page can't send it elsewhere). `ETag`, `Content-Length`, `Accept-Ranges` and digests are
-  dropped (the bytes differ from the app's); compression is up to your reverse proxy. HTML answers and `304`s of such
-  apps get `Vary: Sec-Fetch-Dest, Cache-Control` (a frame, and a request asking for `no-transform`, get the page
-  unchanged).
+  followed by `<script src="https://<app host>/.homeport/bar.js?v=<version>" async></script>` after its last byte
+  (absolute, so a `<base href>` on the page can't send it elsewhere; the version changes with the app's bar settings, so
+  a new style shows at once). `ETag`, `Content-Length`, `Accept-Ranges` and digests are dropped (the bytes differ from
+  the app's); compression is up to your reverse proxy. HTML answers and `304`s of such apps get
+  `Vary: Sec-Fetch-Dest, Cache-Control` (a frame, and a request asking for `no-transform`, get the page unchanged).
 - **The app's Content-Security-Policy is never changed.** If it has a nonce, the tag carries the same nonce. If its
   policy wouldn't run a script from the app's own origin (`'strict-dynamic'` without a nonce, hash-only lists, no
   `'self'`, two policies with different nonces), the page is left alone and the answer says
-  `X-HomePort-Bar: skipped-csp`. Changed pages say `X-HomePort-Bar: injected`.
-- `/.homeport/bar.js` is the same for everyone: HomePort's address and the app's host name, nothing else. It sends no
-  requests, reads no cookies and carries no tokens. The gate serves it on hosts with the button on, and answers 404 on
-  every other gated host. The button lives in a closed shadow root under `<html>` (so single-page apps that replace
-  their `<body>` keep it), is styled without inline styles, works with the keyboard and follows the system's light or
-  dark mode and reduced motion. If the page removes it, it comes back, up to 20 times.
+  `X-HomePort-Bar: skipped-csp`. If it would run the script but its `connect-src` (or `default-src`) wouldn't let the
+  page fetch from HomePort's address, the bar comes without its launcher, a plain "Open HomePort" link instead, and the
+  answer says `X-HomePort-Bar: injected-no-launcher` (the tag carries `data-homeport-launcher="off"`). Changed pages
+  otherwise say `X-HomePort-Bar: injected`.
+- `/.homeport/bar.js` is the same for everyone: HomePort's address, the app's host and name and its bar settings,
+  nothing about the person asking. It reads no cookies, carries no tokens and reads nothing from the page. The gate
+  serves it on hosts with the bar on, and answers 404 on every other gated host. The bar lives in a closed shadow root
+  under `<html>` (so single-page apps that replace their `<body>` keep it), is styled without inline styles, works with
+  the keyboard (the launcher opens on the Apps button, the arrow keys move between tiles, Escape closes it and puts
+  focus back on the button, a click elsewhere or focus leaving closes it), follows the system's light or dark mode (the
+  app's page can't read HomePort's theme cookie) and reduced motion, and sits above everything (`z-index` 2147483647).
+  If the page removes it, or its push-down margin, it comes back, up to 20 times.
+- **The launcher's list** comes from one request, `GET <PublicUrl>/api/bar/apps?host=<app host>`, sent with
+  `fetch(..., { credentials: 'include' })` when the launcher first opens (again on an opening more than 30 seconds
+  later). The browser adds HomePort's session cookie on its own: HomePort's cookie is `SameSite=Lax`, and a request from
+  `jellyfin.example.com` to `homeport.example.com` is *same-site* (same registrable domain), so Lax cookies go along.
+  When the app is on another registrable domain than HomePort (say `jellyfin.example.net` and `homeport.example.com`)
+  the cookie stays home, and the launcher shows only a "Sign in to HomePort" link. HomePort answers only a request
+  whose `Origin` is exactly a gated app with the bar on (HomePort's scheme and port with the app's host, and `host=`
+  naming that same app), with `Access-Control-Allow-Origin: <that origin>`, `Access-Control-Allow-Credentials: true`,
+  `Vary: Origin` and `Cache-Control: no-store`; any other origin, or none, gets a `403` without CORS headers, so no
+  other site can read it. Signed in, the answer is the person's visible tabs by the portal menu's rules (names, icon
+  addresses, the address to open, how it opens, the categories) and HomePort's address; signed out, only
+  `{ "signedIn": false, "signInUrl": ... }`. Icon fonts aren't loaded on the app's page, so tabs with a font icon show
+  their first letter.
 
 Known limits:
 
-- A CSP in a `<meta>` tag can't be seen by the gate; it silently blocks the button (the page works as before).
+- A CSP in a `<meta>` tag can't be seen by the gate. If it blocks scripts, the bar silently doesn't show (the page works
+  as before); if it blocks the request to HomePort, the launcher says it couldn't load the apps and offers Retry and
+  "Open HomePort".
 - Pages whose policy uses hashes with `'strict-dynamic'` are skipped.
-- The app's own scripts run first and can hide the button, move it or point it elsewhere (a lab test re-pointed it to
-  a fake sign-in page). Treat it as a convenience, never as the way to reach HomePort's sign-in.
-- HomePort's code now runs on every page of the app; a bug in `bar.js` would be a bug in every app that has the button
-  on.
+- The app's own scripts run first and can hide the bar, move it, point it elsewhere (a lab test re-pointed it to a fake
+  sign-in page) or read the launcher's list. Treat it as a convenience, never as the way to reach HomePort's sign-in.
+- HomePort's code now runs on every page of the app; a bug in `bar.js` would be a bug in every app that has the bar on.
 
 ## Health, maintenance and logs
 

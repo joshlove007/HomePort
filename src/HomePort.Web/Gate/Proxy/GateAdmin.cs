@@ -48,10 +48,41 @@ public sealed class GateAppForm
     public string? ExtraFrameAncestors { get; set; }
 
     public bool FixHttpRedirects { get; set; }
+
+    /// <summary>The HomePort bar is on; <see cref="BarStyle"/> says how it looks. <see cref="Bar"/> is both as one choice.</summary>
     public bool InjectBar { get; set; }
+
+    public GateBarStyle BarStyle { get; set; }
+
+    /// <summary>The top bar pushes the page down (on by default); stored inverted, as <see cref="GatedApp.BarOverlapsPage"/>.</summary>
+    public bool BarPushDown { get; set; } = true;
+
+    /// <summary>Off, the pill or the top bar: the editor's one choice for <see cref="InjectBar"/> and <see cref="BarStyle"/>.</summary>
+    public GateBarChoice Bar
+    {
+        get => !InjectBar ? GateBarChoice.Off : BarStyle == GateBarStyle.TopBar ? GateBarChoice.TopBar : GateBarChoice.Pill;
+        set
+        {
+            InjectBar = value != GateBarChoice.Off;
+            // Off keeps the style, so turning the bar back on brings back the one chosen before.
+            if (value != GateBarChoice.Off)
+            {
+                BarStyle = value == GateBarChoice.TopBar ? GateBarStyle.TopBar : GateBarStyle.Pill;
+            }
+        }
+    }
+
     public bool Enabled { get; set; } = true;
     public bool Maintenance { get; set; }
     public string? MaintenanceMessage { get; set; }
+}
+
+/// <summary>The HomePort bar setting as the gate editor offers it.</summary>
+public enum GateBarChoice
+{
+    Off,
+    Pill,
+    TopBar,
 }
 
 /// <summary>
@@ -127,7 +158,7 @@ internal static class GateAdmin
             return (app, null, null);
         }
 
-        var changed = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name is nameof(GatedApp.Framing) or nameof(GatedApp.ForwardCookies) or nameof(GatedApp.Mode)
+        var changed = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name is nameof(GatedApp.Framing) or nameof(GatedApp.ForwardCookies) or nameof(GatedApp.Mode) or nameof(GatedApp.BarStyle)
             ? $"{p.Metadata.Name} ({p.OriginalValue} -> {p.CurrentValue})"
             : p.Metadata.Name).ToList();
         if (entry.ComplexCollection(a => a.PathRules).IsModified)
@@ -281,6 +312,8 @@ internal static class GateAdmin
         app.ExtraFrameAncestors = ancestors;
         app.FixHttpRedirects = form.FixHttpRedirects;
         app.InjectBar = form.InjectBar;
+        app.BarStyle = Enum.IsDefined(form.BarStyle) ? form.BarStyle : GateBarStyle.Pill;
+        app.BarOverlapsPage = !form.BarPushDown;
         app.Enabled = form.Enabled;
         app.Maintenance = form.Maintenance;
         app.MaintenanceMessage = string.IsNullOrEmpty(message) ? null : message;
@@ -339,6 +372,8 @@ internal static class GateAdmin
         ExtraFrameAncestors = string.Join(", ", app.ExtraFrameAncestors),
         FixHttpRedirects = app.FixHttpRedirects,
         InjectBar = app.InjectBar,
+        BarStyle = Enum.IsDefined(app.BarStyle) ? app.BarStyle : GateBarStyle.Pill,
+        BarPushDown = !app.BarOverlapsPage,
         Enabled = app.Enabled,
         Maintenance = app.Maintenance,
         MaintenanceMessage = app.MaintenanceMessage,
