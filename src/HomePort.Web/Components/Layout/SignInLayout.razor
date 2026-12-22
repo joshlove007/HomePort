@@ -1,4 +1,4 @@
-@inherits LayoutComponentBase
+@inherits StaticLayout
 @using HomePort.Web.Sso.Plex
 @inject SigninBackground Background
 
@@ -25,9 +25,6 @@
 <script src="@Assets["signin.js"]"></script>
 
 @code {
-    [CascadingParameter]
-    private HttpContext HttpContext { get; set; } = default!;
-
     private string? _theme;
     private string? _plexSso;
     private string? _backgroundUrl;

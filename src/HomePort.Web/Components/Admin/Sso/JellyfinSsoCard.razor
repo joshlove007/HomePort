@@ -10,7 +10,7 @@
     <AppSignOnHeader Id="jellyfin" Name="Jellyfin" Logo="jellyfin" Status="_status">
         Signs people in to Jellyfin when they sign in to HomePort: with their password, or with Quick Connect when they use
         single sign-on. Jellyfin's web client picks the session up from the <code>jellyfin_credentials</code> cookie through
-        the Organizr SSO plugin. The plugin reads it with scripts, so put Jellyfin's public address behind the built-in gate
+        the HomePort SSO plugin (formerly Organizr SSO). The plugin reads it with scripts, so put Jellyfin's public address behind the built-in gate
         (Admin > Gate): then only Jellyfin's own host gets that cookie, not every app under the cookie domain.
     </AppSignOnHeader>
     @if (string.IsNullOrWhiteSpace(Options.CookieDomain))
@@ -80,10 +80,11 @@
 
         <MudCard Outlined="true" Class="mb-6">
             <MudCardContent>
-                <MudText Typo="Typo.h6" HtmlTag="h2">Organizr SSO plugin</MudText>
+                <MudText Typo="Typo.h6" HtmlTag="h2">HomePort SSO plugin</MudText>
                 <MudText Class="mud-text-secondary">
                     Jellyfin needs this plugin to read the cookie on its own subdomain. Installing adds the repository, installs
-                    the plugin and restarts Jellyfin unless someone is watching.
+                    the plugin and restarts Jellyfin unless someone is watching. It used to be called Organizr SSO; an install
+                    under that name counts, and Jellyfin offers the renamed version as an update.
                 </MudText>
                 @if (_plugin is { } plugin)
                 {
