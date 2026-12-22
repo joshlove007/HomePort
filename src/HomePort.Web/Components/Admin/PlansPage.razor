@@ -35,7 +35,14 @@ else
             <MudTd DataLabel="Plan"><MudLink Href="@($"/admin/plans/{context.Plan.Id}")">@context.Plan.Id</MudLink></MudTd>
             <MudTd DataLabel="Status"><PlanStatusBadge Status="@PlansAdmin.StatusOf(context.Plan, _now)" /></MudTd>
             <MudTd DataLabel="Risk"><PlanRiskBadge High="@(context.Plan.Risk == "High")" /></MudTd>
-            <MudTd DataLabel="Made by"><span class="hp-plan-untrusted">@(context.TokenName ?? "a person, through the API")</span></MudTd>
+            <MudTd DataLabel="Made by">@if (context.TokenName is { } tokenName)
+                {
+                    <span class="hp-plan-untrusted">@tokenName</span>
+                }
+                else
+                {
+                    <span>@(context.Plan.CreatedByTokenId is null ? "A person, through the API" : "A token that no longer exists")</span>
+                }</MudTd>
             <MudTd DataLabel="Made"><LocalTime Value="context.Plan.Created" Focusable="false" /></MudTd>
             <MudTd DataLabel="Expires"><LocalTime Value="context.Plan.Expires" Focusable="false" /></MudTd>
         </RowTemplate>

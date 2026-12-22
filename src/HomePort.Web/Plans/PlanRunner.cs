@@ -51,6 +51,10 @@ internal static class PlanRunner
             var (error, createdId, reloadsGate) = await ExecuteAsync(call with { HighRiskNotes = notes }, step, cancellationToken);
             var after = error is null ? await PlanSnapshots.ReadAsync(call, step, createdId, cancellationToken) : before;
             results.Add(new(i + 1, step, now, changed, error, [.. notes.Distinct()], PlanSnapshots.Diff(before, after), reloadsGate));
+
+            // Each step saved what it changed. The next one reads rows afresh, as a request of its own would: some writes
+            // (clearing another default) bypass tracked copies, which would otherwise be stale.
+            call.Db.ChangeTracker.Clear();
             if (error is not null)
             {
                 break;

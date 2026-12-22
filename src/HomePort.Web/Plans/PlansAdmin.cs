@@ -267,9 +267,9 @@ internal static class PlansAdmin
                 return new AdminError(StatusCodes.Status409Conflict, "This isn't the plan the page showed. Reload the page and check it again.", Code: "plan.changed");
             }
 
-            // A token revoked since (lost, or misbehaving): nothing it asked for applies.
+            // A token revoked since (lost, or misbehaving), or revoked and cleared away: nothing it asked for applies.
             var maker = await MakerAsync(db, plan, cancellationToken);
-            if (maker?.Revoked is not null)
+            if (maker?.Revoked is not null || (plan.CreatedByTokenId is not null && maker is null))
             {
                 return new AdminError(StatusCodes.Status409Conflict, "The token that made this plan was revoked, so the plan can't be approved.", Code: "plan.token-revoked");
             }

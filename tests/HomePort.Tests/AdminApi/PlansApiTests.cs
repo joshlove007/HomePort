@@ -271,9 +271,43 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         var (admin, _) = await AdminAsync(withTwoFactor: false);
 
         var outcome = await ApproveAsync(admin, id, null);
+        // "Clear these" on the API tokens page deletes revoked tokens; their plans stay refused.
+        await Factory.UpdateAsync(db => db.ApiTokens.Where(t => t.Id == tokenId).ExecuteDeleteAsync(Cancel));
+        var afterClear = await ApproveAsync(admin, id, null);
 
-        Assert.Equal("plan.token-revoked", outcome.Error?.Code);
+        Assert.Equal(("plan.token-revoked", "plan.token-revoked"), (outcome.Error?.Code, afterClear.Error?.Code));
         Assert.False(await Factory.QueryAsync(db => db.Tabs.Where(t => t.Id == tab).Select(t => t.Ping).SingleAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task Later_steps_see_what_earlier_ones_did_so_the_preview_is_what_applies()
+    {
+        var old = Unique("Old default");
+        var fresh = Unique("New default");
+        var oldId = await Factory.QueryAsync(async db =>
+        {
+            await db.Categories.ExecuteUpdateAsync(s => s.SetProperty(c => c.IsDefault, false), Cancel);
+            var category = await CategoryRules.NewAsync(db, Cancel);
+            (category.Name, category.Image, category.IsDefault) = (old, "x.png", true);
+            db.Categories.Add(category);
+            await db.SaveChangesAsync(Cancel);
+            return category.Id;
+        });
+        var order = await Factory.QueryAsync(db => db.Categories.OrderBy(c => c.Order).ThenBy(c => c.Id).Select(c => c.Id).ToListAsync(Cancel));
+        var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.ConfigApply);
+        using var created = await PostAsync(token, Steps(
+            new { op = "category.order", body = new { ids = order } },
+            new { op = "category.create", body = new { name = fresh, image = "x.png", @default = true } },
+            new { op = "category.update", id = oldId, body = new { name = old + "!" } }));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        var (admin, _) = await AdminAsync(withTwoFactor: false);
+
+        var outcome = await ApproveAsync(admin, id, null);
+
+        Assert.True(outcome.Applied, outcome.Message);
+        var defaults = await Factory.QueryAsync(db => db.Categories.Where(c => c.IsDefault).Select(c => c.Name).ToListAsync(Cancel));
+        Assert.Equal([fresh], defaults);
     }
 
     [Fact]

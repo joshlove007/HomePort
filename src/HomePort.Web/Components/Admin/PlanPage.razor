@@ -60,6 +60,11 @@ else
                                 <MudLink Href="/admin/api-tokens" Typo="Typo.body2">See or revoke the token</MudLink>
                             }
                         }
+                        else if (_plan.CreatedByTokenId is not null)
+                        {
+                            <span>A token that no longer exists</span>
+                            <div class="hp-plan-blocked">It was revoked and cleared.</div>
+                        }
                         else
                         {
                             <span>A person, through the admin API</span>
@@ -168,7 +173,7 @@ else
         {
             <section class="hp-plan-card hp-plan-decide" aria-labelledby="plan-decide">
                 <MudText Typo="Typo.h6" HtmlTag="h2" id="plan-decide">Your decision</MudText>
-                @if (_maker?.Revoked is not null)
+                @if (TokenGone)
                 {
                     <MudAlert Severity="Severity.Warning" Class="mb-3">The token that made this plan was revoked, so the plan can't be approved. Reject it.</MudAlert>
                 }
@@ -245,7 +250,10 @@ else
 
     private bool Blocked => _results.Count < _stepCount || _results.Any(r => r.Changed || r.Error is not null);
 
-    private bool CanApprove => !Blocked && _maker?.Revoked is null && (High ? _hasTwoFactor && !string.IsNullOrWhiteSpace(_code) : _confirmed);
+    // The token that asked was revoked (or revoked and cleared away since).
+    private bool TokenGone => _maker?.Revoked is not null || (_plan?.CreatedByTokenId is not null && _maker is null);
+
+    private bool CanApprove => !Blocked && !TokenGone && (High ? _hasTwoFactor && !string.IsNullOrWhiteSpace(_code) : _confirmed);
 
     private int ChangeCount => _results.Sum(r => r.Changes.Count);
 
