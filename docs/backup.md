@@ -118,7 +118,8 @@ At the next start, before anything opens the database:
   baseline from the restored database;
 - then the migrations run as on every start, the watcher takes that baseline, and the restored audit log gets a
   `database.restore` entry (*Restored from a backup archive*) starting with the restore's id and naming who staged it,
-  the safety copy and any warnings, the first entry the watcher reads afterwards.
+  the safety copy and any warnings, the first entry the watcher reads afterwards. It raises a *Restore* security alert
+  (staging one does too), so the admins hear about a restore they didn't plan.
 
 Each of these steps is recorded in `restore.json` (written to a temporary file and moved over it) as soon as it's
 done, together with the warnings so far (names of secrets that couldn't be read, never values), and the marker only
