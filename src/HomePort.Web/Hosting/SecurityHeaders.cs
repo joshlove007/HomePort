@@ -36,9 +36,9 @@ internal static class SecurityHeaders
     /// inline styles). Images may come from anywhere because tabs show their apps' icons. Frames may too, unless
     /// <paramref name="frameSources"/> lists the only origins the page may frame (the portal's <c>frameSources</c> setting).
     /// </summary>
-    internal static string BuildContentSecurityPolicy(IEnumerable<string> frameAncestors, IEnumerable<string>? frameSources = null)
+    internal static string BuildContentSecurityPolicy(IEnumerable<string> frameAncestors, IEnumerable<string>? frameSources = null, bool topLevelOnly = false)
     {
-        var ancestors = string.Join(' ', ["'self'", .. frameAncestors.Select(NormalizeOrigin)]);
+        var ancestors = topLevelOnly ? "'none'" : string.Join(' ', ["'self'", .. frameAncestors.Select(NormalizeOrigin)]);
         var frames = frameSources is null
             ? "'self' http: https:"
             : string.Join(' ', ["'self'", .. ValidOrigins(frameSources)]);
@@ -95,9 +95,19 @@ internal static class SecurityHeaders
     private static IEnumerable<string> ValidOrigins(IEnumerable<string> values) =>
         values.Select(value => TryNormalizeOrigin(value, out var origin) ? origin : null).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Pages that are never shown inside another page, not even HomePort's own: approving an agent's plan, where a frame
+    /// could dress up what the Admin sees or clicks.
+    /// </summary>
+    internal static readonly string[] TopLevelOnlyPaths = ["/admin/plans"];
+
+    internal static bool IsTopLevelOnly(PathString path) =>
+        TopLevelOnlyPaths.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
+
     internal static IApplicationBuilder UseHomePortSecurityHeaders(this IApplicationBuilder app, HomePortOptions options)
     {
         var csp = BuildContentSecurityPolicy(options.FrameAncestors);
+        var topLevelCsp = BuildContentSecurityPolicy([], topLevelOnly: true);
         var allowFramingElsewhere = options.FrameAncestors.Count > 0;
 
         return app.Use((context, next) =>
@@ -108,7 +118,12 @@ internal static class SecurityHeaders
             headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
             headers[PermissionsPolicyHeader] = DefaultPermissionsPolicy;
             // X-Frame-Options can't express a list of origins, so only send it when framing is limited to HomePort itself.
-            if (!allowFramingElsewhere)
+            if (IsTopLevelOnly(context.Request.Path))
+            {
+                headers.ContentSecurityPolicy = topLevelCsp;
+                headers.XFrameOptions = "DENY";
+            }
+            else if (!allowFramingElsewhere)
             {
                 headers.XFrameOptions = "SAMEORIGIN";
             }

@@ -18,10 +18,17 @@ internal static class AdminAudit
         });
 
     /// <summary>
-    /// Adds the entry for a change made through <paramref name="call"/>: who (the token's owner for a token) and through
-    /// what (<see cref="AdminVia.Stamp"/>, so the log says which token, plan or channel made it).
+    /// Adds the entry for a change made through <paramref name="call"/>: who (the token's owner for a token, the approving
+    /// Admin for a plan) and through what (<see cref="AdminVia.Stamp"/>, so the log says which token, plan or channel made
+    /// it). A plan's changes also name the token that asked for them, at the end of the detail.
     /// </summary>
-    public static void Add(AdminCall call, string action, string detail) =>
+    public static void Add(AdminCall call, string action, string detail)
+    {
+        if (call.Via is { Kind: AdminVia.Plan, TokenName: { } token })
+        {
+            detail = $"{detail}; asked for by token '{token}'";
+        }
+
         call.Db.AuditLog.Add(new AuditEntry
         {
             Time = call.Now,
@@ -31,6 +38,7 @@ internal static class AdminAudit
             Detail = detail.Length > 2000 ? detail[..2000] : detail,
             Via = call.Via.Stamp,
         });
+    }
 
     /// <summary>
     /// "; in group 4", after a new account's description: the group it starts in, so the Overview can tell a new Admin

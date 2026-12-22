@@ -179,6 +179,7 @@
                         <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">An import can add accounts and change groups and settings.</MudText>
 
                         <MudSwitch T="bool" @bind-Value="_settings.BackupRestore" Color="Color.Primary" Label="A backup restore is staged or applied" />
+                        <MudSwitch T="bool" @bind-Value="_settings.AgentPlan" Color="Color.Primary" Label="An AI agent or service asked for a change (a plan waits for approval)" />
                         <MudText Typo="Typo.body2" Class="mud-text-secondary">A restore puts accounts, groups, passwords and settings back to the archive's at the next start.</MudText>
                     </MudCardContent>
                 </MudCard>

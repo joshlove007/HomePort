@@ -1,0 +1,26 @@
+@using HomePort.Web.Plans
+@* A plan's status in the admin pages' status words (StatusBadge). *@
+<StatusBadge Status="@Kind" Label="@Words" />
+
+@code {
+    [Parameter, EditorRequired]
+    public string Status { get; set; } = string.Empty;
+
+    private AdminStatus Kind => Status switch
+    {
+        PlansAdmin.Pending => AdminStatus.NeedsSetup,
+        PlansAdmin.Applied => AdminStatus.Ok,
+        PlansAdmin.Stale => AdminStatus.Problem,
+        _ => AdminStatus.Off,
+    };
+
+    private string Words => Status switch
+    {
+        PlansAdmin.Pending => "Waiting for approval",
+        PlansAdmin.Applied => "Applied",
+        PlansAdmin.Stale => "Out of date",
+        PlansAdmin.Rejected => "Rejected",
+        PlansAdmin.Cancelled => "Cancelled",
+        _ => "Expired",
+    };
+}

@@ -1,0 +1,70 @@
+@page "/admin/plans"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Agent plans", Icon = Icons.Material.Outlined.FactCheck, Group = "Access", Parent = "/admin/api-tokens", Order = 44)]
+@inherits AdminPage
+@using HomePort.Web.Plans
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Agent plans · Admin · HomePort</PageTitle>
+
+<AdminPageShell Title="Agent plans" Wide="true" Docs="admin-api.md#approving-an-agents-plan"
+                Description="Changes an AI agent or a service like Rigging asked for. Nothing changes until an Admin approves a plan here.">
+<ChildContent>
+<BrowserZone>
+@if (_plans is null)
+{
+    <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="160px" aria-label="Loading plans" />
+}
+else if (_plans.Count == 0)
+{
+    <MudText Class="mud-text-secondary">No plans yet. When a token makes one with <code>POST /api/admin/v1/plans</code>, it waits here for you.</MudText>
+}
+else
+{
+    <MudTable T="PlanRow" Items="_plans" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
+        <HeaderContent>
+            <MudTh>Plan</MudTh>
+            <MudTh>Status</MudTh>
+            <MudTh>Risk</MudTh>
+            <MudTh>Made by</MudTh>
+            <MudTh>Made</MudTh>
+            <MudTh>Expires</MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd DataLabel="Plan"><MudLink Href="@($"/admin/plans/{context.Plan.Id}")">@context.Plan.Id</MudLink></MudTd>
+            <MudTd DataLabel="Status"><PlanStatusBadge Status="@PlansAdmin.StatusOf(context.Plan, _now)" /></MudTd>
+            <MudTd DataLabel="Risk"><PlanRiskBadge High="@(context.Plan.Risk == "High")" /></MudTd>
+            <MudTd DataLabel="Made by"><span class="hp-plan-untrusted">@(context.TokenName ?? "a person, through the API")</span></MudTd>
+            <MudTd DataLabel="Made"><LocalTime Value="context.Plan.Created" Focusable="false" /></MudTd>
+            <MudTd DataLabel="Expires"><LocalTime Value="context.Plan.Expires" Focusable="false" /></MudTd>
+        </RowTemplate>
+    </MudTable>
+}
+</BrowserZone>
+<link rel="stylesheet" href="@Assets["css/plans.css"]" />
+</ChildContent>
+</AdminPageShell>
+
+@code {
+    private sealed record PlanRow(AgentPlan Plan, string? TokenName);
+
+    private List<PlanRow>? _plans;
+    private DateTime _now;
+
+    private protected override async Task LoadAsync()
+    {
+        _now = Time.GetUtcNow().UtcDateTime;
+        var since = _now.AddDays(-30);
+        _plans = await ReadAsync(async db =>
+        {
+            var plans = await db.AgentPlans.AsNoTracking().Where(p => p.Created >= since || p.Status == PlansAdmin.Pending)
+                .OrderByDescending(p => p.Created).Take(100).ToListAsync();
+            var tokenIds = plans.Select(p => p.CreatedByTokenId).OfType<int>().Distinct().ToList();
+            var names = await db.ApiTokens.AsNoTracking().Where(t => tokenIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, t => t.Name);
+            // Waiting ones first, then the newest.
+            return plans.OrderBy(p => PlansAdmin.StatusOf(p, _now) == PlansAdmin.Pending ? 0 : 1).ThenByDescending(p => p.Created)
+                .Select(p => new PlanRow(p, p.CreatedByTokenId is { } id ? names.GetValueOrDefault(id) : null)).ToList();
+        });
+    }
+}

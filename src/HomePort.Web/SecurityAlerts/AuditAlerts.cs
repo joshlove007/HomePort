@@ -40,6 +40,9 @@ internal static partial class AuditAlerts
     /// <summary>In a lockout's detail: the address's limit was reached; the entry names no account.</summary>
     public const string LockedAddress = "locked=address";
 
+    /// <summary>Written when a plan is made (<c>PlansAdmin.CreateAsync</c>); by a token, its Via is <c>api:&lt;id&gt;</c>.</summary>
+    public const string PlansCreatedAction = "plan.create";
+
     /// <summary>Written when an admin generates a new API key.</summary>
     public const string ApiKeyAction = "config.apikey";
 
@@ -89,6 +92,12 @@ internal static partial class AuditAlerts
                 break;
             case "config.update" when ConfigKeys(entry.Detail).Contains(ConfigUpdate.ApiKeyKey, StringComparer.OrdinalIgnoreCase):
                 ApiKey(scan, entry);
+                break;
+            case PlansCreatedAction when entry.Via?.StartsWith("api:", StringComparison.Ordinal) == true:
+                scan.Raise(new SecurityAlert(SecurityEvent.AgentPlan, "An agent asked for a change",
+                    $"An API token of {Name(entry.Username)} made a plan. Nothing changes until an Admin approves it: review it on " +
+                    "Admin > API tokens > Agent plans, and reject it if you didn't expect it.",
+                    entry.Time, "agent-plan:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
                 break;
             case "import.organizr":
                 scan.Raise(new SecurityAlert(SecurityEvent.ImportRun, "Organizr import run",

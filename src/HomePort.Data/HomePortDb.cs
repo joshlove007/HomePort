@@ -87,7 +87,7 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     /// <summary>
     /// <c>Owner</c> (stored as <c>homeport</c>, <c>rigging</c> or <c>external</c>, <c>homeport</c> by default) and
-    /// <c>OwnerRef</c> of a tab or gated app, indexed together so an owner's items are found by its own ids.
+    /// <c>OwnerRef</c> of a tab, category or gated app, indexed together so an owner's items are found by its own ids.
     /// </summary>
     private static void OwnedBy<T>(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T> entity)
         where T : class
@@ -127,6 +127,7 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
             category.HasIndex(c => c.CategoryId).IsUnique();
             category.Property(c => c.Name).UseCollation("NOCASE");
             category.HasIndex(c => c.Name).IsUnique();
+            OwnedBy(category);
         });
 
         modelBuilder.Entity<Tab>(tab =>

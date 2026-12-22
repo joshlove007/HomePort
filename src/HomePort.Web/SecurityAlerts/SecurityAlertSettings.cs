@@ -34,6 +34,9 @@ internal sealed class SecurityAlertSettings
     /// <summary>A backup restore staged, and the restore applied at the next start.</summary>
     public bool BackupRestore { get; set; } = true;
 
+    /// <summary>An API token (an AI agent, a service like Rigging) made a plan that waits for an Admin.</summary>
+    public bool AgentPlan { get; set; } = true;
+
     public EmailChannel Email { get; set; } = new();
 
     public WebhookChannel Webhook { get; set; } = new();
@@ -50,6 +53,7 @@ internal sealed class SecurityAlertSettings
         SecurityEvent.ProtectionOff => ProtectionOff,
         SecurityEvent.ImportRun => ImportRun,
         SecurityEvent.BackupRestore => BackupRestore,
+        SecurityEvent.AgentPlan => AgentPlan,
         _ => true,
     };
 

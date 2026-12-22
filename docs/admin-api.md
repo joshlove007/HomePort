@@ -11,8 +11,9 @@ as it is for Organizr's scripts and apps.
 - A [setup token](#setup-token) so a fresh install can be set up without a browser.
 
 This page covers the foundation (authentication, scopes, errors, concurrency, the setup token, tokens, the overview and
-diagnostics) and the resources so far: [tabs, categories and groups](#tabs-categories-and-groups) and the
-[gate](#gate). More (people, settings, ...) are added area by area and listed in the OpenAPI document.
+diagnostics), the resources so far: [tabs, categories and groups](#tabs-categories-and-groups) and the
+[gate](#gate), and [plans](#plans), which an Admin [approves](#approving-an-agents-plan). More (people, settings, ...)
+are added area by area and listed in the OpenAPI document.
 
 ## Agents
 
@@ -25,9 +26,11 @@ Telling an AI agent "set up HomePort for me" is the point of this API. What keep
   with one. A token can revoke itself, nothing more.
 - **A service integration** such as Rigging (the suite's wiring service) gets the same kind of token, "Rigging on nas
   for josh", limited to its own items: it may only change the tabs and gated apps it owns ([Owners](#owners)).
-- **High-risk changes need you.** Granting Admin, sign-in providers and LDAP, anything that lets more people through
-  the gate, turning off 2FA: until plans with approval exist, these need the interim [`admin:high`](#adminhigh) scope,
-  which only you can put on a token, with your two-factor code, for at most 24 hours.
+- **Changes can wait for you.** An agent can [make a plan](#plans) instead of changing things: it applies only when
+  you approve it on `/admin/plans/{id}`, seeing every change, and a High-risk plan (anything that shows a tab to more
+  people or lets more people through the gate, for example) takes your two-factor code. Without a plan, High-risk
+  changes need the interim [`admin:high`](#adminhigh) scope, which only you can put on a token, with your two-factor
+  code, for at most 24 hours.
 - **Secrets are write-only.** No response, error, diagnostics bundle or log line contains a secret's value.
 - **Everything is audited** with the token that did it ([Audit](#audit)).
 
@@ -85,8 +88,8 @@ when either is true, decided when it's made:
   every step waits for approval, Normal-risk ones such as tabs too;
 - any step is **High risk**, whoever made it.
 
-The plan records who made it (`createdByTokenId`, through what) and whether it was plan-only. Plans and their routes
-come with the plan engine; this is the rule it follows.
+The plan records who made it (`createdByTokenId`, through what) and whether it was plan-only. In this version an
+Admin approves every plan, whatever its risk; [Plans](#plans) has the routes.
 
 ### Owners
 
@@ -94,13 +97,12 @@ Tabs and gated apps have an **owner**: `homeport` (people in HomePort, the defau
 `ownerRef`, the owner's own id for it (a Rigging app id). A token can be limited to one owner (`ownerScope`); a
 **service token** always is:
 
-- it may only change, delete or plan changes to items of that owner. Anything else, HomePort's own items included, is
-  `403` `owner.not-yours`;
+- it may only change, delete, reorder or plan changes to items of that owner (tabs, categories, gated apps). Anything
+  else, HomePort's own items included, is `403` `owner.not-yours`;
 - what it creates belongs to that owner;
 - it never gets `admin:high`.
 
-Categories show an owner too, but don't have one of their own yet: they're all `homeport`'s, so a token limited to one
-owner reads them and changes none.
+Categories have an owner and `ownerRef` too, so Rigging can add a category of its own and put its tabs in it.
 
 Make one on *Admin > API tokens > For an AI agent*, choosing *A service integration* and its owner, or with
 `admin create-token --for <you> --service "Rigging on nas" --owns rigging` (default scopes `read,config:plan`, 90
@@ -331,7 +333,7 @@ need Co-Admin, like those.
 | `GET /tabs/order` | `read` | `{ "ids": [...] }`: every tab's id in menu order, with an `ETag`. |
 | `PUT /tabs/order` | `config:apply` | The same shape: every tab's id once, in the new order. Takes `If-Match`. |
 | `GET /categories`, `GET /categories/{id}` | `read` | Categories in menu order; one with its `ETag`. `{id}` is the row id. |
-| `POST /categories` | `config:apply` | `{ "name", "image", "default" }`. Takes `Idempotency-Key`. |
+| `POST /categories` | `config:apply` | `{ "name", "image", "default", "ownerRef" }`. Takes `Idempotency-Key`. |
 | `PATCH`, `DELETE /categories/{id}` | `config:apply` | Take `If-Match`. A deleted category's tabs stay and show as Unsorted. |
 | `GET`, `PUT /categories/order` | `read`, `config:apply` | As for tabs, with category ids. |
 | `GET /groups`, `GET /groups/{id}` | `read` | Groups by level (`id`: 0 Admin, 1 Co-Admin ... 999 Guest), most privileged first. Read only for now. |
@@ -373,9 +375,9 @@ What the API checks, with the tab editor's own code:
   it (`403` for a token, whatever its scopes). Its app follows, and the gate reloads.
 - **A docked tab** (`docked`): its `url` and frame security belong to Dock; changing them is `409` `tab.docked`. Undock
   it in the tab editor first.
-- **Owners**: a token limited to one owner changes, deletes and reorders only that owner's tabs (the others keep
-  their order among themselves) and can't take the default from someone else's tab. Categories have no owner of their
-  own yet, so such a token changes none.
+- **Owners**: a token limited to one owner changes, deletes and reorders only that owner's tabs and categories (the
+  others keep their order among themselves) and can't take the default from someone else's. What it adds is that
+  owner's; a category takes an `ownerRef` as a tab does.
 
 ```bash
 hp_curl -s https://homeport.example.com/api/admin/v1/tabs -X POST -H "Content-Type: application/json" \
@@ -384,6 +386,91 @@ hp_curl -s https://homeport.example.com/api/admin/v1/tabs -X POST -H "Content-Ty
 ```
 
 Every change is audited (`tab.create`, `tab.update`, `tab.delete`, `tab.reorder`, `category.*`) with the token in `Via`.
+
+## Plans
+
+A plan is a list of changes an agent (or a service like Rigging) asks for, which an Admin approves before anything
+happens. Each step is one of the writes above, run by the same code, with the same rules, owners and risk:
+
+| `op` | Needs | Like |
+| --- | --- | --- |
+| `tab.create` | `body` | `POST /tabs` |
+| `tab.update`, `tab.delete` | `id` (and `body` to update) | `PATCH`, `DELETE /tabs/{id}` |
+| `tab.order` | `body`: `{ "ids": [...] }` | `PUT /tabs/order` |
+| `category.create` | `body` | `POST /categories` |
+| `category.update`, `category.delete` | `id` (and `body` to update) | `PATCH`, `DELETE /categories/{id}` |
+| `category.order` | `body`: `{ "ids": [...] }` | `PUT /categories/order` |
+| `gate.app.update` | `id`, `body` (and `gate:write`) | `PATCH /gate/apps/{id}` |
+| `gate.import` | `body`: the import file (and `gate:write`) | `POST /gate/import?preview=false` |
+
+| Route | Scope | |
+| --- | --- | --- |
+| `POST /plans` | `config:plan` (Admins) | Make a plan. `201` with the plan. Takes `Idempotency-Key`. |
+| `GET /plans` | `config:plan` | Your plans, newest first (a session sees everyone's). |
+| `GET /plans/{id}` | `config:plan` | One of your plans and its `status`. |
+| `POST /plans/{id}/cancel` | `config:plan` | Withdraw a pending plan you made. |
+
+There's no route that approves or applies a plan: that's an Admin on the [approval page](#approving-an-agents-plan),
+never a token, whatever its scopes.
+
+```bash
+hp_curl -s https://homeport.example.com/api/admin/v1/plans -X POST -H "Content-Type: application/json" --data '{
+  "note": "Add Sonarr under Media",
+  "steps": [
+    { "op": "category.create", "body": { "name": "Media", "image": "plugins/images/categories/media.png" } },
+    { "op": "tab.create", "category": "Media", "body": { "name": "Sonarr", "url": "https://sonarr.example.com/", "image": "plugins/images/tabs/sonarr.png" } },
+    { "op": "tab.update", "id": 12, "ifMatch": "\"k3J...\"", "body": { "group": "User" } }
+  ] }'
+```
+
+- **Checked when it's made.** HomePort runs the steps, in order, in a transaction it throws away, so a step the direct
+  write would refuse is refused now: `422`, `403` or `409` with `step` (its number) in the problem. A step may send
+  `ifMatch`, the ETag it read; if the item changed since, that's `412` too.
+- **Preconditions.** Each step keeps what it depends on: the item's ETag then, or "must not exist" for a create (by
+  name), or the order's ETag. When an Admin approves, every precondition is checked again inside the transaction that
+  applies the plan. If anything changed (someone edited the tab meanwhile), nothing is applied and the plan becomes
+  `stale`: make it again from what's there now.
+- **Risk.** HomePort works out each step's risk with the direct writes' own rules (`Normal` or `High`, with its
+  reasons) and the plan's risk is the highest. Nothing in the request can set it.
+- **Owners.** A token limited to one owner plans only changes to that owner's items, and what its plan adds belongs to
+  that owner, when it's applied too.
+- **`category`** (tab steps): the tab's category by name, so a plan can add a category and its tabs together.
+- **The hash.** `hash` is HomePort's SHA-256 of the stored steps. An approval is for exactly those; there's no field
+  to send one (an unknown field such as `hash` is `422`).
+- **Limits.** At most 50 steps. A plan waits 24 hours, then it's `expired`.
+- **Status:** `pending`, `applied`, `stale`, `rejected` (with the Admin's `reason`), `cancelled` or `expired`. Poll
+  `GET /plans/{id}` and tell the person its `approvalUrl`.
+- **The note** is shown to the Admin folded away, as "the agent's own words, not checked by HomePort". Describe the
+  plan there if you like; the Admin decides by the changes HomePort shows.
+- Steps can't refer to an id an earlier step creates (except a category by name), and an order step lists ids that
+  exist when it's made.
+
+A plan made by a token raises the "An AI agent or service asked for a change" security alert (Admin > Security
+alerts).
+
+## Approving an agent's plan
+
+For Admins. When an agent made a plan, it tells you its link (`/admin/plans/pl_...`). Plans waiting for you are
+also counted beside *API tokens* in the admin menu and on the Overview, and listed on *Admin > API tokens > Agent
+plans*.
+
+1. Open the link. The page only opens as a page of its own, never inside another page (it sends
+   `frame-ancestors 'none'` and `X-Frame-Options: DENY`).
+2. Check **who asked**: the token's name, its kind and scopes, the Admin it acts for, when the plan was made and when
+   it expires. You can revoke the token from there; a revoked token's plan can't be approved.
+3. Check **each step**. HomePort works out the real change now, from your data, with the field names the admin pages
+   use: each item, each field before and after. Names and values come from the agent or other people, so they're
+   shown in dashed boxes, as data. High-risk steps come first, in red, with why they're High. The agent's own note is
+   folded away at the end and isn't checked by HomePort: decide by the changes, never by the note.
+4. A step marked **Changed since the plan was made** (or one HomePort would refuse now) blocks the whole plan. Reject
+   it; the agent makes it again.
+5. **Approve**: tick "I checked these changes" for a Normal plan, or type the current code from your authenticator app
+   for a High one (turn on two-factor sign-in first if you haven't). *Apply N changes now* applies every step at once,
+   as you, or none of them if anything changed meanwhile. It applies once: a second click, or another Admin at the
+   same time, changes nothing and says so. There's no automatic undo; the audit log has each change with
+   `Via plan:<id>`.
+6. **Reject** with an optional reason (say what to change, or ask it to split the plan). The agent reads it in the
+   plan's `reason`.
 
 ## Overview and diagnostics
 
@@ -411,8 +498,9 @@ hp_curl -s https://homeport.example.com/openapi/v1.json | jq '.paths | keys'
 ## Audit
 
 Every change is an audit entry with **who** (the token's Admin) and **through what** (`Via` on the entry): `ui` (an
-admin page), `api:12` (API token 12; `api` for a session), `cli` (the admin command), `setup` (the setup token), later
-`mcp:12` and `plan:<id>`. Reads aren't one entry each: once an hour each token that read something gets one
+admin page), `api:12` (API token 12; `api` for a session), `cli` (the admin command), `setup` (the setup token),
+`plan:<id>` (a plan an Admin approved: the entry names that Admin, and its detail ends with the token that asked for
+it), later `mcp:12`. Plans add `plan.create`, `plan.apply`, `plan.reject` and `plan.cancel`. Reads aren't one entry each: once an hour each token that read something gets one
 `api.reads` entry ("214 read(s) of overview, tokens"). Refusals are `api.refused` (a scope or level a token lacked) and
 `apitoken.refused` (a token that stopped working).
 
@@ -445,8 +533,12 @@ internal sealed record AdminVia(string Kind, int? TokenId = null, string? TokenN
   `secrets:write`).
 - **Owned items** (tabs, gated apps): before changing, deleting or planning a change to one, return
   `call.MayChange(item.Owner)` when it isn't null; give new ones `Owner = call.OwnerForNew`.
-- **Plans:** `PlanRules.New(call, ...)` records the creator and whether it's plan-only (`call.IsPlanOnly`); approval
-  checks `call.MayApprove` (people only).
+- **High risk:** return `call.HighRisk("Showing a tab to more people", refusal)` when it isn't null: it refuses a token
+  without `admin:high`, and while a plan is being made it notes the risk instead, so the plan says why it's High.
+- **Plans:** a write that should be a plan step takes the call and runs inside the caller's transaction (no
+  `AdminWrite.RunAsync` of its own, no gate reload), like `TabsApiEndpoints.UpdateTabAsync`; `PlanRunner` runs it to
+  make, preview and apply plans. `PlanRules.New(call, ...)` records the creator and whether it's plan-only
+  (`call.IsPlanOnly`); approval checks `call.MayApprove` (people only).
 
 An endpoint:
 

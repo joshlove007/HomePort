@@ -33,19 +33,37 @@ internal static class ApiBody
         try
         {
             using var document = JsonDocument.Parse(text, new JsonDocumentOptions { AllowTrailingCommas = true, MaxDepth = 8 });
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return (null, [], Invalid("Send a JSON object with the fields to set."));
-            }
+            var (body, sent, error) = Parse<T>(document.RootElement);
+            return (body, sent, error is null ? null : Invalid(error));
+        }
+        catch (JsonException)
+        {
+            return (null, [], Invalid("That isn't JSON. Check the brackets, quotes and commas."));
+        }
+    }
 
-            var sent = document.RootElement.EnumerateObject().Select(field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return (document.RootElement.Deserialize<T>(Json), sent, null);
+    /// <summary>
+    /// <paramref name="element"/> as <typeparamref name="T"/> with the fields it gave, as <see cref="ReadAsync{T}"/> reads a
+    /// body (a plan's step carries one), or why it can't be used.
+    /// </summary>
+    public static (T? Body, HashSet<string> Sent, string? Error) Parse<T>(JsonElement element)
+        where T : class
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return (null, [], "Send a JSON object with the fields to set.");
+        }
+
+        try
+        {
+            var sent = element.EnumerateObject().Select(field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return (element.Deserialize<T>(Json), sent, null);
         }
         catch (JsonException e)
         {
-            return (null, [], Invalid(e.Path is { Length: > 1 } path
+            return (null, [], e.Path is { Length: > 1 } path
                 ? $"The body can't be read at {path}: an unknown field, a typo, or a value of the wrong kind (text, number, true/false, list)."
-                : "That isn't JSON. Check the brackets, quotes and commas."));
+                : "That isn't JSON. Check the brackets, quotes and commas.");
         }
     }
 

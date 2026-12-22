@@ -122,37 +122,12 @@ internal static class TabsApiEndpoints
             return problem!;
         }
 
-        var db = call.Db;
         Tab? tab = null;
         Dictionary<string, string[]>? errors = null;
-        var error = await AdminWrite.RunAsync(db, async () =>
+        var error = await AdminWrite.RunAsync(call.Db, async () =>
         {
-            tab = await TabRules.NewForEditorAsync(db, cancellationToken);
-            tab.Owner = call.OwnerForNew;
-            errors = body.ApplyTo(tab, sent, await GroupsAsync(db, cancellationToken));
-            if (errors.Count > 0)
-            {
-                return Unusable;
-            }
-
-            TabRules.NormalizeFrameSecurity(tab);
-            var refused = await TabRules.ValidateAsync(db, tab, cancellationToken)
-                ?? await CheckCategoryAsync(db, tab.CategoryId, cancellationToken)
-                // A new tab starts from Recommended, as in the tab editor.
-                ?? (TabRisk.LoosensFrame(new Tab { Name = string.Empty }, tab, await PortalAsync(call, cancellationToken), dock: null)
-                    ? HighRisk(call, "Frame security looser than Recommended") : null)
-                ?? await MayTakeDefaultAsync(call, tab, cancellationToken);
-            if (refused is not null)
-            {
-                return refused;
-            }
-
-            await TabRules.ClearOtherDefaultsAsync(db, tab, cancellationToken);
-            db.Tabs.Add(tab);
-            await db.SaveChangesAsync(cancellationToken);
-            AdminAudit.Add(call, "tab.create", AdminAudit.Describe("Tab", tab.Id, tab.Name));
-            await db.SaveChangesAsync(cancellationToken);
-            return null;
+            (tab, var refused, errors) = await CreateTabAsync(call, body, sent, cancellationToken);
+            return refused;
         }, cancellationToken);
         if (error is not null)
         {
@@ -161,6 +136,42 @@ internal static class TabsApiEndpoints
 
         var view = (await ContextAsync(call, cancellationToken)).View(tab!);
         return ETags.With(TypedResults.Created($"{AdminApiEndpoints.BasePath}/tabs/{view.Id}", view), view.ETag);
+    }
+
+    /// <summary>
+    /// Adds a tab from <paramref name="body"/> (the fields in <paramref name="sent"/>), inside the caller's transaction: the
+    /// rules, the risk, the owner and the audit entry, as <c>POST /tabs</c> and a plan's <c>tab.create</c> step make it.
+    /// </summary>
+    internal static async Task<(Tab? Tab, AdminError? Error, Dictionary<string, string[]>? Errors)> CreateTabAsync(
+        AdminCall call, TabBody body, HashSet<string> sent, CancellationToken cancellationToken)
+    {
+        var db = call.Db;
+        var tab = await TabRules.NewForEditorAsync(db, cancellationToken);
+        tab.Owner = call.OwnerForNew;
+        var errors = body.ApplyTo(tab, sent, await GroupsAsync(db, cancellationToken));
+        if (errors.Count > 0)
+        {
+            return (null, Unusable, errors);
+        }
+
+        TabRules.NormalizeFrameSecurity(tab);
+        var refused = await TabRules.ValidateAsync(db, tab, cancellationToken)
+            ?? await CheckCategoryAsync(db, tab.CategoryId, cancellationToken)
+            // A new tab starts from Recommended, as in the tab editor.
+            ?? (TabRisk.LoosensFrame(new Tab { Name = string.Empty }, tab, await PortalAsync(call, cancellationToken), dock: null)
+                ? HighRisk(call, "Frame security looser than Recommended") : null)
+            ?? await MayTakeDefaultAsync(call, tab, cancellationToken);
+        if (refused is not null)
+        {
+            return (null, refused, null);
+        }
+
+        await TabRules.ClearOtherDefaultsAsync(db, tab, cancellationToken);
+        db.Tabs.Add(tab);
+        await db.SaveChangesAsync(cancellationToken);
+        AdminAudit.Add(call, "tab.create", AdminAudit.Describe("Tab", tab.Id, tab.Name));
+        await db.SaveChangesAsync(cancellationToken);
+        return (tab, null, null);
     }
 
     private static async Task<IResult> PatchAsync(
@@ -173,88 +184,18 @@ internal static class TabsApiEndpoints
         }
 
         var db = call.Db;
-        List<string> changed = [];
-        Dictionary<string, string[]>? errors = null;
-        var gateChanged = false;
+        TabEdit? edit = null;
         var error = await AdminWrite.RunAsync(db, async () =>
         {
-            if (await db.Tabs.FirstOrDefaultAsync(t => t.Id == id, cancellationToken) is not { } tab)
-            {
-                return NotFound;
-            }
-
-            var context = await ContextAsync(call, cancellationToken);
-            var current = context.View(tab);
-            if (ETags.Mismatch(current.ETag, ifMatch) is { } changedSince)
-            {
-                return changedSince;
-            }
-
-            if (call.MayChange(tab.Owner) is { } notYours)
-            {
-                return notYours;
-            }
-
-            // Both copies normalized, so only what the body changes counts as a change.
-            var before = Copy(db, tab);
-            var edited = Copy(db, tab);
-            TabRules.NormalizeFrameSecurity(before);
-            errors = body.ApplyTo(edited, sent, await GroupsAsync(db, cancellationToken));
-            if (errors.Count > 0)
-            {
-                return Unusable;
-            }
-
-            TabRules.NormalizeFrameSecurity(edited);
-            var refused = (sent.Contains("name") ? await TabRules.CheckNameAsync(db, edited.Name, edited.Id, cancellationToken) : null)
-                ?? (sent.Contains("url") || sent.Contains("localUrl") ? TabRules.CheckUrls(edited) : null)
-                ?? (sent.Contains("image") ? TabRules.CheckImage(edited.Image) : null)
-                ?? TabRules.CheckRange(edited)
-                ?? (sent.Contains("categoryId") ? await CheckCategoryAsync(db, edited.CategoryId, cancellationToken) : null)
-                ?? TabRules.CheckDocked(before, edited, current.Docked)
-                ?? (TabRisk.ShowsToMore(before, edited) ? HighRisk(call, "Showing a tab to more people") : null)
-                ?? (TabRisk.LoosensFrame(before, edited, await PortalAsync(call, cancellationToken), context.Docks.Apps.GetValueOrDefault(id))
-                    ? HighRisk(call, "Loosening a tab's frame security") : null)
-                ?? (TabRisk.RestoresDock(before, edited, context.Docks.Apps.GetValueOrDefault(id)) ? HighRisk(call, "Bringing back a tab's Dock pairing") : null)
-                ?? await MayTakeDefaultAsync(call, edited, cancellationToken);
-            if (refused is not null)
-            {
-                return refused;
-            }
-
-            await TabRules.ClearOtherDefaultsAsync(db, edited, cancellationToken);
-            changed = TabRules.ApplyEdit(db, tab, edited);
-            if (changed.Count == 0)
-            {
-                return null;
-            }
-
-            var lastAudit = await LastAuditIdAsync(db, cancellationToken);
-            await db.SaveChangesAsync(cancellationToken);
-            // A tab with an app address on the gate: kept in step, and only an Admin may change how it opens or who sees it.
-            (gateChanged, var addressError) = await AppAddresses.SyncFromApiAsync(db, call.Services, call.Caller, call.Time, tab);
-            if (addressError is not null)
-            {
-                return addressError;
-            }
-
-            if (tab.Url != edited.Url && !changed.Contains(nameof(Tab.Url)))
-            {
-                // The tab got its app's own address back when its app address went.
-                changed.Add(nameof(Tab.Url));
-            }
-
-            await StampViaAsync(call, lastAudit, cancellationToken);
-            AdminAudit.Add(call, "tab.update", AdminAudit.Describe("Tab", tab.Id, tab.Name, changed));
-            await db.SaveChangesAsync(cancellationToken);
-            return null;
+            edit = await UpdateTabAsync(call, id, body, sent, ifMatch, cancellationToken);
+            return edit.Error;
         }, cancellationToken);
         if (error is not null)
         {
-            return Refusal(error, errors);
+            return Refusal(error, edit?.Errors);
         }
 
-        if (gateChanged)
+        if (edit!.GateChanged)
         {
             // Saved: the gate must follow even if the caller has gone.
             await call.Services.GetRequiredService<GateConfig>().ReloadAsync(CancellationToken.None);
@@ -263,48 +204,100 @@ internal static class TabsApiEndpoints
         db.ChangeTracker.Clear();
         var saved = await db.Tabs.AsNoTracking().FirstAsync(t => t.Id == id, cancellationToken);
         var view = (await ContextAsync(call, cancellationToken)).View(saved);
-        var message = changed.Count == 0 ? "No change" : "Updated: " + string.Join(", ", changed.Select(ApiName).Distinct());
+        var message = edit.Changed.Count == 0 ? "No change" : "Updated: " + string.Join(", ", edit.Changed.Select(ApiName).Distinct());
         return ETags.With(TypedResults.Ok(new TabChange(message, view)), view.ETag);
+    }
+
+    /// <summary>What <see cref="UpdateTabAsync"/> did: the columns it changed, whether the gate must reload, or why not.</summary>
+    internal sealed record TabEdit(List<string> Changed, bool GateChanged, AdminError? Error, Dictionary<string, string[]>? Errors = null);
+
+    /// <summary>
+    /// Changes tab <paramref name="id"/> as <c>PATCH /tabs/{id}</c> and a plan's <c>tab.update</c> step do, inside the
+    /// caller's transaction. The caller reloads the gate after the commit when <see cref="TabEdit.GateChanged"/>.
+    /// </summary>
+    internal static async Task<TabEdit> UpdateTabAsync(
+        AdminCall call, int id, TabBody body, HashSet<string> sent, string? ifMatch, CancellationToken cancellationToken)
+    {
+        var db = call.Db;
+        if (await db.Tabs.FirstOrDefaultAsync(t => t.Id == id, cancellationToken) is not { } tab)
+        {
+            return new([], false, NotFound);
+        }
+
+        var context = await ContextAsync(call, cancellationToken);
+        var current = context.View(tab);
+        if (ETags.Mismatch(current.ETag, ifMatch) is { } changedSince)
+        {
+            return new([], false, changedSince);
+        }
+
+        if (call.MayChange(tab.Owner) is { } notYours)
+        {
+            return new([], false, notYours);
+        }
+
+        // Both copies normalized, so only what the body changes counts as a change.
+        var before = Copy(db, tab);
+        var edited = Copy(db, tab);
+        TabRules.NormalizeFrameSecurity(before);
+        var errors = body.ApplyTo(edited, sent, await GroupsAsync(db, cancellationToken));
+        if (errors.Count > 0)
+        {
+            return new([], false, Unusable, errors);
+        }
+
+        TabRules.NormalizeFrameSecurity(edited);
+        var refused = (sent.Contains("name") ? await TabRules.CheckNameAsync(db, edited.Name, edited.Id, cancellationToken) : null)
+            ?? (sent.Contains("url") || sent.Contains("localUrl") ? TabRules.CheckUrls(edited) : null)
+            ?? (sent.Contains("image") ? TabRules.CheckImage(edited.Image) : null)
+            ?? TabRules.CheckRange(edited)
+            ?? (sent.Contains("categoryId") ? await CheckCategoryAsync(db, edited.CategoryId, cancellationToken) : null)
+            ?? TabRules.CheckDocked(before, edited, current.Docked)
+            ?? (TabRisk.ShowsToMore(before, edited) ? HighRisk(call, "Showing a tab to more people") : null)
+            ?? (TabRisk.LoosensFrame(before, edited, await PortalAsync(call, cancellationToken), context.Docks.Apps.GetValueOrDefault(id))
+                ? HighRisk(call, "Loosening a tab's frame security") : null)
+            ?? (TabRisk.RestoresDock(before, edited, context.Docks.Apps.GetValueOrDefault(id)) ? HighRisk(call, "Bringing back a tab's Dock pairing") : null)
+            ?? await MayTakeDefaultAsync(call, edited, cancellationToken);
+        if (refused is not null)
+        {
+            return new([], false, refused);
+        }
+
+        await TabRules.ClearOtherDefaultsAsync(db, edited, cancellationToken);
+        var changed = TabRules.ApplyEdit(db, tab, edited);
+        if (changed.Count == 0)
+        {
+            return new(changed, false, null);
+        }
+
+        var lastAudit = await LastAuditIdAsync(db, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        // A tab with an app address on the gate: kept in step, and only an Admin may change how it opens or who sees it.
+        var (gateChanged, addressError) = await AppAddresses.SyncFromApiAsync(db, call.Services, call.Caller, call.Time, tab);
+        if (addressError is not null)
+        {
+            return new(changed, false, addressError);
+        }
+
+        if (tab.Url != edited.Url && !changed.Contains(nameof(Tab.Url)))
+        {
+            // The tab got its app's own address back when its app address went.
+            changed.Add(nameof(Tab.Url));
+        }
+
+        await StampViaAsync(call, lastAudit, cancellationToken);
+        AdminAudit.Add(call, "tab.update", AdminAudit.Describe("Tab", tab.Id, tab.Name, changed));
+        await db.SaveChangesAsync(cancellationToken);
+        return new(changed, gateChanged, null);
     }
 
     private static async Task<IResult> DeleteAsync(AdminCall call, int id, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
     {
-        var db = call.Db;
-        var settings = call.Services.GetRequiredService<SettingsStore>();
         var gateChanged = false;
-        var error = await AdminWrite.RunAsync(db, async () =>
+        var error = await AdminWrite.RunAsync(call.Db, async () =>
         {
-            if (await db.Tabs.FirstOrDefaultAsync(t => t.Id == id, cancellationToken) is not { } tab)
-            {
-                return NotFound;
-            }
-
-            if (ETags.Mismatch((await ContextAsync(call, cancellationToken)).View(tab).ETag, ifMatch) is { } changedSince)
-            {
-                return changedSince;
-            }
-
-            if (call.MayChange(tab.Owner) is { } notYours)
-            {
-                return notYours;
-            }
-
-            var lastAudit = await LastAuditIdAsync(db, cancellationToken);
-            // Its app address on the gate goes with it, which only an Admin may do (as in the tab editor).
-            (gateChanged, var refused) = await AppAddresses.RemoveForDeletedTabAsync(db, call.Caller, call.Time, tab);
-            if (refused is not null)
-            {
-                return refused;
-            }
-
-            db.Tabs.Remove(tab);
-            await db.SaveChangesAsync(cancellationToken);
-            await StampViaAsync(call, lastAudit, cancellationToken);
-            AdminAudit.Add(call, "tab.delete", AdminAudit.Describe("Tab", tab.Id, tab.Name));
-            await db.SaveChangesAsync(cancellationToken);
-            await TabFrameHints.ForgetAsync(db, settings, id, cancellationToken);
-            await DockApps.ForgetAsync(db, settings, id, cancellationToken);
-            return null;
+            (gateChanged, var refused) = await DeleteTabAsync(call, id, ifMatch, cancellationToken);
+            return refused;
         }, cancellationToken);
         if (error is not null)
         {
@@ -317,6 +310,47 @@ internal static class TabsApiEndpoints
         }
 
         return TypedResults.NoContent();
+    }
+
+    /// <summary>
+    /// Deletes tab <paramref name="id"/> as <c>DELETE /tabs/{id}</c> and a plan's <c>tab.delete</c> step do, inside the
+    /// caller's transaction; the caller reloads the gate after the commit when it says so.
+    /// </summary>
+    internal static async Task<(bool GateChanged, AdminError? Error)> DeleteTabAsync(AdminCall call, int id, string? ifMatch, CancellationToken cancellationToken)
+    {
+        var db = call.Db;
+        if (await db.Tabs.FirstOrDefaultAsync(t => t.Id == id, cancellationToken) is not { } tab)
+        {
+            return (false, NotFound);
+        }
+
+        if (ETags.Mismatch((await ContextAsync(call, cancellationToken)).View(tab).ETag, ifMatch) is { } changedSince)
+        {
+            return (false, changedSince);
+        }
+
+        if (call.MayChange(tab.Owner) is { } notYours)
+        {
+            return (false, notYours);
+        }
+
+        var lastAudit = await LastAuditIdAsync(db, cancellationToken);
+        // Its app address on the gate goes with it, which only an Admin may do (as in the tab editor).
+        var (gateChanged, refused) = await AppAddresses.RemoveForDeletedTabAsync(db, call.Caller, call.Time, tab);
+        if (refused is not null)
+        {
+            return (false, refused);
+        }
+
+        var settings = call.Services.GetRequiredService<SettingsStore>();
+        db.Tabs.Remove(tab);
+        await db.SaveChangesAsync(cancellationToken);
+        await StampViaAsync(call, lastAudit, cancellationToken);
+        AdminAudit.Add(call, "tab.delete", AdminAudit.Describe("Tab", tab.Id, tab.Name));
+        await db.SaveChangesAsync(cancellationToken);
+        await TabFrameHints.ForgetAsync(db, settings, id, cancellationToken);
+        await DockApps.ForgetAsync(db, settings, id, cancellationToken);
+        return (gateChanged, null);
     }
 
     private static async Task<IResult> GetOrderAsync(AdminCall call, CancellationToken cancellationToken)
@@ -340,36 +374,7 @@ internal static class TabsApiEndpoints
         }
 
         var db = call.Db;
-        var error = await AdminWrite.RunAsync(db, async () =>
-        {
-            var current = await OrderAsync(db, cancellationToken);
-            if (ETags.Mismatch(ETags.For(current), ifMatch) is { } changedSince)
-            {
-                return changedSince;
-            }
-
-            if (ids.Count != current.Ids.Count || ids.Distinct().Count() != ids.Count || ids.Except(current.Ids).Any())
-            {
-                return new AdminError(StatusCodes.Status422UnprocessableEntity, "Send every tab's id once, in the new order.", Code: "validation");
-            }
-
-            // A call limited to one owner moves only that owner's tabs: everyone else's keep their order among themselves.
-            if (call.OwnerScope is { } only)
-            {
-                var owners = await db.Tabs.AsNoTracking().ToDictionaryAsync(t => t.Id, t => t.Owner, cancellationToken);
-                var others = ids.Where(tabId => owners[tabId] != only).ToList();
-                var mismatch = others.Zip(current.Ids.Where(tabId => owners[tabId] != only)).FirstOrDefault(pair => pair.First != pair.Second);
-                if (mismatch != default)
-                {
-                    return call.MayChange(owners[mismatch.First]);
-                }
-            }
-
-            await TabRules.ReorderAsync(db, ids, cancellationToken);
-            AdminAudit.Add(call, "tab.reorder", $"{ids.Count} tab(s)");
-            await db.SaveChangesAsync(cancellationToken);
-            return null;
-        }, cancellationToken);
+        var error = await AdminWrite.RunAsync(db, () => ReorderTabsAsync(call, ids, ifMatch, cancellationToken), cancellationToken);
         if (error is not null)
         {
             return error.ToProblem();
@@ -378,6 +383,40 @@ internal static class TabsApiEndpoints
         var order = await OrderAsync(db, cancellationToken);
         return ETags.With(TypedResults.Ok(order), ETags.For(order));
     }
+
+    /// <summary>Puts the tabs in the order <paramref name="ids"/> gives, as <c>PUT /tabs/order</c> and a plan's <c>tab.order</c> step do.</summary>
+    internal static async Task<AdminError?> ReorderTabsAsync(AdminCall call, IReadOnlyList<int> ids, string? ifMatch, CancellationToken cancellationToken)
+    {
+        var db = call.Db;
+        var current = await OrderAsync(db, cancellationToken);
+        if (ETags.Mismatch(ETags.For(current), ifMatch) is { } changedSince)
+        {
+            return changedSince;
+        }
+
+        if (ids.Count != current.Ids.Count || ids.Distinct().Count() != ids.Count || ids.Except(current.Ids).Any())
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, "Send every tab's id once, in the new order.", Code: "validation");
+        }
+
+        // A call limited to one owner moves only that owner's tabs: everyone else's keep their order among themselves.
+        if (call.OwnerScope is not null &&
+            call.MayReorder(ids, current.Ids, await db.Tabs.AsNoTracking().ToDictionaryAsync(t => t.Id, t => t.Owner, cancellationToken)) is { } notYours)
+        {
+            return notYours;
+        }
+
+        await TabRules.ReorderAsync(db, ids, cancellationToken);
+        AdminAudit.Add(call, "tab.reorder", $"{ids.Count} tab(s)");
+        await db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    /// <summary>Tab <paramref name="id"/> as the API shows it, or null; for plans' preconditions and their before and after.</summary>
+    internal static async Task<TabView?> ViewAsync(AdminCall call, int id, CancellationToken cancellationToken) =>
+        await call.Db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id, cancellationToken) is { } tab
+            ? (await ContextAsync(call, cancellationToken)).View(tab)
+            : null;
 
     /// <summary>What a tab's view needs besides the tab: the gated apps made for tabs, and the docked tabs.</summary>
     private sealed record ViewContext(Dictionary<int, int> GatedApps, DockApps Docks)
@@ -394,7 +433,7 @@ internal static class TabsApiEndpoints
         return new ViewContext(apps.GroupBy(a => a.TabId).ToDictionary(g => g.Key, g => g.Min(a => a.Id)), docks);
     }
 
-    private static async Task<TabOrder> OrderAsync(HomePortDb db, CancellationToken cancellationToken) =>
+    internal static async Task<TabOrder> OrderAsync(HomePortDb db, CancellationToken cancellationToken) =>
         new(await db.Tabs.AsNoTracking().OrderBy(t => t.Order).ThenBy(t => t.Id).Select(t => t.Id).ToListAsync(cancellationToken));
 
     private static async Task<List<(int Id, string Name)>> GroupsAsync(HomePortDb db, CancellationToken cancellationToken) =>
@@ -423,11 +462,9 @@ internal static class TabsApiEndpoints
         return owners.Select(call.MayChange).FirstOrDefault(refusal => refusal is not null);
     }
 
-    /// <summary>A token without <c>admin:high</c> is refused; people (sessions) may, as in the tab editor.</summary>
+    /// <summary>A token without <c>admin:high</c> is refused; people (sessions) may, as in the tab editor. A plan notes it.</summary>
     private static AdminError? HighRisk(AdminCall call, string what) =>
-        call.IsToken && !call.Allows(AgentScopes.AdminHigh)
-            ? new AdminError(StatusCodes.Status403Forbidden, $"{what} is High risk: it needs a token with admin:high, or a person in the tab editor.", Code: "auth.high-risk")
-            : null;
+        call.HighRisk(what, $"{what} is High risk: it needs a token with admin:high, or a person in the tab editor.");
 
     private static async Task<long> LastAuditIdAsync(HomePortDb db, CancellationToken cancellationToken) =>
         await db.AuditLog.MaxAsync(a => (long?)a.Id, cancellationToken) ?? 0;

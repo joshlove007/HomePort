@@ -1,0 +1,388 @@
+@page "/admin/plans/{Id}"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@inherits AdminPage
+@using HomePort.Web.Admin
+@using HomePort.Web.Plans
+@inject IJSRuntime JS
+
+<PageTitle>Plan @Id · Admin · HomePort</PageTitle>
+
+@* What an agent asked for, from HomePort's own data: every step's real before and after, worked out now. Names and
+   values came from the agent or other people, so they're shown as fenced data (Razor escapes them; nothing here is
+   markup or an instruction). The agent's own note is folded away and marked as not checked. *@
+<AdminPageShell Title="@($"Plan {Id}")" Parent="/admin/plans" Wide="true" Docs="admin-api.md#approving-an-agents-plan"
+                Description="Check each change below. Nothing changes until you approve; then all of it applies at once, or none of it.">
+<ChildContent>
+<BrowserZone>
+@if (_ended)
+{
+    <MudAlert Severity="Severity.Warning">Your session ended or you're no longer an Admin. Sign in again.</MudAlert>
+}
+else if (_loading)
+{
+    <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="240px" aria-label="Loading the plan" />
+}
+else if (_plan is null)
+{
+    <MudAlert Severity="Severity.Info">There's no plan @Id. <MudLink Href="/admin/plans">See all plans</MudLink>.</MudAlert>
+}
+else
+{
+    var status = PlansAdmin.StatusOf(_plan, _now);
+    <MudStack Spacing="4">
+        <section class="hp-plan-card" aria-labelledby="plan-who">
+            <MudText Typo="Typo.h6" HtmlTag="h2" id="plan-who">Who asked</MudText>
+            <dl class="hp-plan-facts">
+                <div>
+                    <dt>Made by</dt>
+                    <dd>
+                        @if (_maker is { } maker)
+                        {
+                            <span class="hp-plan-untrusted" title="The token's name">@maker.Name</span>
+                            <span class="mud-text-secondary"> · @KindWords(maker.Kind) token of @maker.Owner</span>
+                            @if (_plan.PlanOnly)
+                            {
+                                <span class="hp-token-scope hp-plan-chip">plan only</span>
+                            }
+                            <div class="hp-token-scopes mt-1" aria-label="Its scopes">
+                                @foreach (var scope in maker.Scopes)
+                                {
+                                    <span class="hp-token-scope">@scope</span>
+                                }
+                            </div>
+                            @if (maker.Revoked is not null)
+                            {
+                                <div class="hp-plan-blocked">This token was revoked.</div>
+                            }
+                            else
+                            {
+                                <MudLink Href="/admin/api-tokens" Typo="Typo.body2">See or revoke the token</MudLink>
+                            }
+                        }
+                        else
+                        {
+                            <span>A person, through the admin API</span>
+                        }
+                    </dd>
+                </div>
+                <div><dt>Made</dt><dd><LocalTime Value="_plan.Created" /></dd></div>
+                <div><dt>@(status == PlansAdmin.Expired ? "Expired" : "Expires")</dt><dd><LocalTime Value="_plan.Expires" /></dd></div>
+                <div><dt>Status</dt><dd><PlanStatusBadge Status="@status" />@if (_plan.Reason is { } why) {<span class="hp-plan-reason">@why</span>}</dd></div>
+                <div><dt>Risk</dt><dd><PlanRiskBadge High="@High" /></dd></div>
+                <div><dt>Fingerprint</dt><dd><code class="hp-token-prefix" title="SHA-256 of the plan's steps, worked out by HomePort">sha256:@_plan.Hash[..16]…</code></dd></div>
+            </dl>
+        </section>
+
+        <section aria-labelledby="plan-steps">
+            <MudText Typo="Typo.h6" HtmlTag="h2" id="plan-steps" Class="mb-2">@StepsHeading</MudText>
+            @if (_results.Count == 0)
+            {
+                <MudAlert Severity="Severity.Error">HomePort can't read this plan's steps.</MudAlert>
+            }
+            <ol class="hp-plan-steps">
+                @* High-risk steps first, each keeping its number: they run in that order. *@
+                @foreach (var result in _results.OrderBy(r => r.Step.Risk == "High" || r.HighRisks.Count > 0 ? 0 : 1).ThenBy(r => r.Number))
+                {
+                    var high = result.Step.Risk == "High" || result.HighRisks.Count > 0;
+                    <li class="@($"hp-plan-step{(high ? " hp-plan-step-high" : null)}{(result.Changed || result.Error is not null ? " hp-plan-step-blocked" : null)}")" value="@result.Number">
+                        <div class="hp-plan-step-head">
+                            <span class="hp-plan-step-number">Step @result.Number</span>
+                            <span class="hp-plan-step-op">@OpWords(result.Step.Op)</span>
+                            <PlanRiskBadge High="high" />
+                        </div>
+                        @if (high)
+                        {
+                            <ul class="hp-plan-reasons">
+                                @foreach (var reason in result.HighRisks.Count > 0 ? result.HighRisks : result.Step.Reasons)
+                                {
+                                    <li>@reason</li>
+                                }
+                            </ul>
+                        }
+                        @if (result.Changed)
+                        {
+                            <p class="hp-plan-blocked" role="alert">Changed since the plan was made. What's there now is shown below; the agent has to make the plan again.</p>
+                        }
+                        else if (result.Error is { } error)
+                        {
+                            <p class="hp-plan-blocked" role="alert">HomePort would refuse this step now: @error.Message</p>
+                        }
+                        @foreach (var item in result.Changes)
+                        {
+                            <div class="hp-plan-item">
+                                <div class="hp-plan-item-head">
+                                    @ActionWords(item.Action) @item.Kind.ToLowerInvariant() <span class="hp-plan-untrusted">@item.Name</span>
+                                </div>
+                                @if (item.Fields.Count > 0)
+                                {
+                                    <table class="hp-plan-diff">
+                                        <thead><tr><th scope="col">Field</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
+                                        <tbody>
+                                            @foreach (var field in item.Fields)
+                                            {
+                                                <tr>
+                                                    <th scope="row">@field.Label</th>
+                                                    <td>@if (field.Before is { } before) {<span class="hp-plan-value hp-plan-before">@before</span>} else {<span class="mud-text-secondary">(not there)</span>}</td>
+                                                    <td>@if (field.After is { } after) {<span class="hp-plan-value hp-plan-after">@after</span>} else {<span class="mud-text-secondary">(removed)</span>}</td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                }
+                            </div>
+                        }
+                        @if (result.Changes.Count == 0 && result.Error is null && !result.Changed)
+                        {
+                            <p class="mud-text-secondary">No change: it's already like this.</p>
+                        }
+                    </li>
+                }
+                @foreach (var number in Enumerable.Range(_results.Count + 1, Math.Max(0, _stepCount - _results.Count)))
+                {
+                    <li class="hp-plan-step" value="@number"><span class="hp-plan-step-number">Step @number</span> <span class="mud-text-secondary">not checked: an earlier step is refused.</span></li>
+                }
+            </ol>
+        </section>
+
+        @if (_note is { } note)
+        {
+            <details class="hp-plan-note">
+                <summary>The agent's own words (not checked by HomePort)</summary>
+                <p class="mud-text-secondary">Written by the agent. It may be wrong or try to talk you into something: decide by the changes above, never by this.</p>
+                <pre class="hp-plan-untrusted-block">@note</pre>
+            </details>
+        }
+
+        @if (status == PlansAdmin.Pending && _topLevel is null)
+        {
+            <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="120px" aria-label="Loading your decision" />
+        }
+        else if (status == PlansAdmin.Pending && _topLevel == false)
+        {
+            <MudAlert Severity="Severity.Warning">
+                This page is inside another page. Open <MudLink Href="@($"/admin/plans/{Id}")" Target="_blank" rel="noopener">the plan in a window of its own</MudLink> to approve or reject it.
+            </MudAlert>
+        }
+        else if (status == PlansAdmin.Pending)
+        {
+            <section class="hp-plan-card hp-plan-decide" aria-labelledby="plan-decide">
+                <MudText Typo="Typo.h6" HtmlTag="h2" id="plan-decide">Your decision</MudText>
+                @if (_maker?.Revoked is not null)
+                {
+                    <MudAlert Severity="Severity.Warning" Class="mb-3">The token that made this plan was revoked, so the plan can't be approved. Reject it.</MudAlert>
+                }
+                else if (Blocked)
+                {
+                    <MudAlert Severity="Severity.Warning" Class="mb-3">
+                        @(_results.Any(r => r.Changed) ? "Something this plan changes was changed since it was made." : "HomePort would refuse a step of this plan now.")
+                        It can't be approved; reject it so the agent makes it again.
+                    </MudAlert>
+                }
+                else
+                {
+                    <MudText Class="mb-2">All or nothing: if any step fails, none apply. There's no automatic undo; the audit log records each change.</MudText>
+                    @if (High)
+                    {
+                        @if (!_hasTwoFactor)
+                        {
+                            <MudAlert Severity="Severity.Warning" Class="mb-3">
+                                A High-risk plan is approved with your two-factor code. Turn on two-factor sign-in at <MudLink Href="/account/security">Account › Security</MudLink> first.
+                            </MudAlert>
+                        }
+                        else
+                        {
+                            <MudTextField T="string" @bind-Value="_code" Immediate="true" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric"
+                                          HelperText="High risk: confirm with the current code from your authenticator app." Class="hp-plan-code"
+                                          UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
+                        }
+                    }
+                    else
+                    {
+                        <MudCheckBox T="bool" @bind-Value="_confirmed" Color="Color.Primary" Label="I checked these changes" />
+                    }
+                    <MudButton Variant="Variant.Filled" Color="@(High ? Color.Error : Color.Primary)" Class="mt-2" OnClick="ApproveAsync"
+                               Disabled="@(_busy || !CanApprove)" id="hp-plan-approve">@ApplyWords</MudButton>
+                }
+
+                <div class="hp-plan-reject">
+                    <MudTextField T="string" @bind-Value="_reason" Label="Reason for the agent (optional)" MaxLength="@PlansAdmin.ReasonLimit"
+                                  HelperText="Say what to change, or ask it to split the plan." />
+                    <MudButton Variant="Variant.Outlined" OnClick="RejectAsync" Disabled="_busy" id="hp-plan-reject">Reject</MudButton>
+                </div>
+            </section>
+        }
+    </MudStack>
+}
+</BrowserZone>
+<link rel="stylesheet" href="@Assets["css/api-tokens.css"]" />
+<link rel="stylesheet" href="@Assets["css/plans.css"]" />
+</ChildContent>
+</AdminPageShell>
+
+@code {
+    [Parameter]
+    public string Id { get; set; } = string.Empty;
+
+    private AgentPlan? _plan;
+    private PlansAdmin.Maker? _maker;
+    private string? _note;
+    private int _stepCount;
+    private List<StepResult> _results = [];
+    private DateTime _now;
+    private bool _loading = true;
+    private bool _ended;
+    private bool _busy;
+    private bool _hasTwoFactor;
+    private bool _confirmed;
+    private string? _code;
+    private string? _reason;
+
+    // Until the live page has checked it's not inside a frame (prerendering can't tell), it offers no decision.
+    private bool? _topLevel;
+
+    private bool High => _plan?.Risk == "High" || _results.Any(r => r.HighRisks.Count > 0);
+
+    private bool Blocked => _results.Count < _stepCount || _results.Any(r => r.Changed || r.Error is not null);
+
+    private bool CanApprove => !Blocked && _maker?.Revoked is null && (High ? _hasTwoFactor && !string.IsNullOrWhiteSpace(_code) : _confirmed);
+
+    private int ChangeCount => _results.Sum(r => r.Changes.Count);
+
+    private string StepsHeading => _stepCount == 1 ? "1 step" : $"{_stepCount} steps";
+
+    private string ApplyWords => ChangeCount == 1 ? "Apply 1 change now" : $"Apply {ChangeCount} changes now";
+
+    private string? _loadedFor;
+
+    // Another plan's address in the same page (a link from the list): load that one.
+    protected override Task OnParametersSetAsync() => _loadedFor == Id ? Task.CompletedTask : LoadAsync();
+
+    private protected override async Task LoadAsync()
+    {
+        _loading = true;
+        _loadedFor = Id;
+        _now = Time.GetUtcNow().UtcDateTime;
+        await using var scope = Scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<HomePortDb>();
+        if (await ResolveCallerAsync(db, Caller, _now, CancellationToken.None) is not { GroupId: GroupLevels.Admin } caller)
+        {
+            (_ended, _loading) = (true, false);
+            return;
+        }
+
+        _plan = await PlansAdmin.FindAsync(db, Id, null, CancellationToken.None);
+        if (_plan is not null)
+        {
+            var document = PlanDocument.Parse(_plan.Operations);
+            _maker = await PlansAdmin.MakerAsync(db, _plan, CancellationToken.None);
+            _note = document?.Note;
+            _stepCount = document?.Steps.Count ?? 0;
+            // Worked out again on every load, from the data as it is now.
+            _results = await PlansAdmin.PreviewAsync(AdminCall.ForPage(services, caller), _plan, CancellationToken.None);
+            var secret = caller.Id is { } id ? await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(id)) : null;
+            _hasTwoFactor = Totp.IsUsableSecret(secret);
+        }
+
+        _loading = false;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await base.OnAfterRenderAsync(firstRender);
+        if (!firstRender)
+        {
+            return;
+        }
+
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", $"./{Assets["js/admin-plans.js"]}");
+            _topLevel = await module.InvokeAsync<bool>("isTopLevel");
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            _topLevel = false;
+        }
+
+        StateHasChanged();
+    }
+
+    private async Task ApproveAsync()
+    {
+        if (_plan is null || _busy || _topLevel != true)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var outcome = await PlansAdmin.ApproveAsync(AdminCall.ForPage(scope.ServiceProvider, Caller), _plan.Id, _plan.Hash, _code, CancellationToken.None);
+            // A code works once; the next try needs the next one.
+            _code = null;
+            Snackbar.Add(outcome.Message, outcome.Applied ? Severity.Success : outcome.Error is null ? Severity.Info : Severity.Error);
+            if (outcome.Applied)
+            {
+                Changes.Raise(this);
+            }
+
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RejectAsync()
+    {
+        if (_plan is null || _busy || _topLevel != true)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var error = await PlansAdmin.RejectAsync(AdminCall.ForPage(scope.ServiceProvider, Caller), _plan.Id, _reason, CancellationToken.None);
+            Snackbar.Add(error?.Message ?? "Rejected. The agent sees it when it checks the plan.", error is null ? Severity.Success : Severity.Error);
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string KindWords(string kind) => kind switch
+    {
+        ApiToken.KindAgent => "AI agent",
+        ApiToken.KindService => "Service",
+        _ => "Script",
+    };
+
+    private static string OpWords(string op) => op switch
+    {
+        PlanOps.TabCreate => "Add a tab",
+        PlanOps.TabUpdate => "Change a tab",
+        PlanOps.TabDelete => "Delete a tab",
+        PlanOps.TabOrder => "Reorder the tabs",
+        PlanOps.CategoryCreate => "Add a category",
+        PlanOps.CategoryUpdate => "Change a category",
+        PlanOps.CategoryDelete => "Delete a category",
+        PlanOps.CategoryOrder => "Reorder the categories",
+        PlanOps.GateAppUpdate => "Change a gated app",
+        _ => "Import gate rules",
+    };
+
+    private static string ActionWords(string action) => action switch
+    {
+        "add" => "Adds",
+        "remove" => "Removes",
+        _ => "Changes",
+    };
+}

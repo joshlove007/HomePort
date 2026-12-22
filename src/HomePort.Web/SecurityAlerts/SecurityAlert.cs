@@ -9,6 +9,7 @@ internal enum SecurityEvent
     ProtectionOff,
     ImportRun,
     BackupRestore,
+    AgentPlan,
     Test,
 }
 
@@ -45,6 +46,7 @@ internal sealed record SecurityAlert(
         SecurityEvent.ProtectionOff => "protection-off",
         SecurityEvent.ImportRun => "import",
         SecurityEvent.BackupRestore => "restore",
+        SecurityEvent.AgentPlan => "agent-plan",
         _ => "test",
     };
 
@@ -56,6 +58,7 @@ internal sealed record SecurityAlert(
         SecurityEvent.ProtectionOff => "Protection turned off",
         SecurityEvent.ImportRun => "Import",
         SecurityEvent.BackupRestore => "Restore",
+        SecurityEvent.AgentPlan => "Agent plan",
         _ => "Test",
     };
 }

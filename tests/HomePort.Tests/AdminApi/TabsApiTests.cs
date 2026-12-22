@@ -250,7 +250,7 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
     }
 
     [Fact]
-    public async Task A_token_limited_to_rigging_changes_only_riggings_tabs_and_no_categories()
+    public async Task A_token_limited_to_rigging_changes_only_riggings_tabs_and_categories()
     {
         var (rigging, _) = await ServiceTokenAsync(AgentScopes.Read, AgentScopes.ConfigApply);
         var (josh, _) = await AgentAsync(AgentScopes.ConfigApply);
@@ -262,7 +262,9 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
         using var notYours = await SendAsync(HttpMethod.Patch, $"/tabs/{fixture.Tabs["Plain"]}", rigging, """{ "ping": true }""");
         using var notYoursToDelete = await SendAsync(HttpMethod.Delete, $"/tabs/{fixture.Tabs["Plain"]}", rigging);
         using var own = await SendAsync(HttpMethod.Patch, $"/tabs/{mineId}", rigging, """{ "ownerRef": "app-10" }""");
-        using var category = await SendAsync(HttpMethod.Post, "/categories", rigging, """{ "name": "Rigging", "image": "x.png" }""");
+        using var category = await SendAsync(HttpMethod.Post, "/categories", rigging, $$"""{ "name": "{{Unique("Rigging")}}", "image": "x.png", "ownerRef": "group-1" }""");
+        var mediaId = await Factory.QueryAsync(db => db.Categories.Where(c => c.Name == "Media").Select(c => c.Id).SingleAsync(Cancel));
+        using var notYourCategory = await SendAsync(HttpMethod.Patch, $"/categories/{mediaId}", rigging, """{ "image": "y.png" }""");
         using var homePortRef = await SendAsync(HttpMethod.Post, "/tabs", josh, $$"""{ "name": "{{Unique("ref")}}", "url": "https://x.example.com/", "image": "x.png", "ownerRef": "x" }""");
 
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
@@ -270,7 +272,10 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
         Assert.Equal("owner.not-yours", await CodeAsync(notYours));
         Assert.Equal("owner.not-yours", await CodeAsync(notYoursToDelete));
         Assert.Equal(HttpStatusCode.OK, own.StatusCode);
-        Assert.Equal("owner.not-yours", await CodeAsync(category));
+        Assert.Equal(HttpStatusCode.Created, category.StatusCode);
+        var ownCategory = JsonElement.Parse(await category.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal(("rigging", "group-1"), (ownCategory.GetProperty("owner").GetString(), ownCategory.GetProperty("ownerRef").GetString()));
+        Assert.Equal("owner.not-yours", await CodeAsync(notYourCategory));
         Assert.True((await ProblemAsync(homePortRef)).GetProperty("errors").TryGetProperty("ownerRef", out _));
 
         // Taking the default from a HomePort tab changes that tab too.

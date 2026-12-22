@@ -27,6 +27,7 @@ internal static partial class AuditText
         new("apitoken.", "API tokens", MudBlazor.Icons.Material.Outlined.Token),
         new("api.", "Admin API", MudBlazor.Icons.Material.Outlined.SmartToy),
         new("setup.", "Setup", MudBlazor.Icons.Material.Outlined.RocketLaunch),
+        new("plan.", "Agent plans", MudBlazor.Icons.Material.Outlined.FactCheck),
         new("tab.", "Tabs", MudBlazor.Icons.Material.Outlined.Tab),
         new("category.", "Categories", MudBlazor.Icons.Material.Outlined.Category),
         new("group.", "Groups", MudBlazor.Icons.Material.Outlined.Groups),
@@ -184,6 +185,10 @@ internal static partial class AuditText
         ["api.refused"] = "Admin API call refused",
         ["api.reads"] = "Read through the admin API",
         ["setup.complete"] = "Set up HomePort with the setup token",
+        ["plan.create"] = "Made an agent plan",
+        ["plan.apply"] = "Approved and applied an agent plan",
+        ["plan.reject"] = "Rejected an agent plan",
+        ["plan.cancel"] = "Cancelled an agent plan",
     };
 
     // Media requests from the homepage widgets: homepage.request.<verb>.

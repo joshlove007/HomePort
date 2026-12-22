@@ -34,6 +34,18 @@ else
 {
     <div class="hp-overview">
         <div class="hp-overview-main">
+            @if (_pendingPlans > 0)
+            {
+                @* Never a toast: a plan is approved on its own page, after reading it. *@
+                <section class="hp-overview-card" aria-labelledby="overview-plans">
+                    <div class="hp-overview-card-head">
+                        <MudText Typo="Typo.h6" HtmlTag="h2" id="overview-plans">@(_pendingPlans == 1 ? "1 plan waits for you" : $"{_pendingPlans} plans wait for you")</MudText>
+                        <MudLink Href="/admin/plans" Typo="Typo.body2">Review</MudLink>
+                    </div>
+                    <MudText Class="mud-text-secondary">An AI agent or a service asked for changes. Nothing changes until an Admin approves.</MudText>
+                </section>
+            }
+
             @if (!Overview.SetupDone)
             {
                 var done = Overview.Setup.Count(step => step.Done && !step.Optional);
@@ -168,6 +180,7 @@ else
 
     private bool _loading;
     private bool _ended;
+    private int _pendingPlans;
     private IReadOnlyList<AdminNavItem> _links = [];
 
     /// <summary>Read while prerendering and carried over to the live connection, so the page doesn't load twice.</summary>
@@ -178,6 +191,11 @@ else
 
     private protected override async Task LoadAsync()
     {
+        if (Caller.Meets(GroupLevels.Admin))
+        {
+            _pendingPlans = await ReadAsync(db => Plans.PlansAdmin.CountPendingAsync(db, Now, CancellationToken.None));
+        }
+
         if (Overview is not null)
         {
             _links = QuickLinksFor(Caller);
