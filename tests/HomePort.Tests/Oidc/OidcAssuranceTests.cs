@@ -274,8 +274,8 @@ public sealed class OidcAssuranceTests : IDisposable
         await Assert.ThrowsAsync<OidcSignInException>(() => OidcFlow.FinishSignInAsync(http, user, info, [], account, user.SecurityStamp, Ct));
         Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(Ct)));
 
-        // A sign-in that began after the logout goes ahead.
-        Assert.True(await OidcFlow.FinishSignInAsync(http, user, info, [], account with { Started = _test.Time.GetUtcNow().AddSeconds(1) }, user.SecurityStamp, Ct));
+        // A sign-in that began after the logout goes ahead, even within the same second.
+        Assert.True(await OidcFlow.FinishSignInAsync(http, user, info, [], account with { Started = _test.Time.GetUtcNow().AddMilliseconds(5) }, user.SecurityStamp, Ct));
     }
 
     // Alice signed in once (one session, her link made); then what finishing another sign-in of hers needs.

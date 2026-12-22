@@ -212,7 +212,7 @@ internal static partial class OidcFlow
             services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken);
         var stamp = user.SecurityStamp;
         var group = await OidcAccounts.GroupAfterMappingAsync(db, settings, user, redeemed.MappedGroup, updateGroups, cancellationToken);
-        var account = new OidcAccountUpdate(identity.Issuer, identity.Subject, redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeSeconds(pending.Created));
+        var account = new OidcAccountUpdate(identity.Issuer, identity.Subject, redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs));
         var syncLogger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(IdentitySync));
         if (await IdentitySync.ApplyAsync(
                 services.GetRequiredService<IServiceScopeFactory>(), user.Id, providerId, new IdentityLink(providerId, identity.Issuer, identity.Subject), attributes, syncLogger, cancellationToken) is { } snapshot)
