@@ -1025,7 +1025,9 @@ publish):
 
 - `Icons/IconFonts.cs` resolves a reference to a glyph: case doesn't matter, class-style names and modifiers
   (`fa-fw`, `mdi-24px`) are fine, and Font Awesome 4/5 names and renamed Material Design icons find today's icon (`cog`
-  is `gear`, `home` is `house`, `envelope-o` the regular envelope). A name a set doesn't have shows the generic icon.
+  is `gear`, `home` is `house`, `envelope-o` the regular envelope). Where newer Font Awesome reuses a v4 name for
+  another icon, the v4 meaning wins (`battery-2` is half full, `dashboard` the gauge it was in v4). A name a set
+  doesn't have shows the generic icon.
 - `TabIconView` renders the glyph as text in a `<span>` with the set's class from `wwwroot/css/icon-fonts.css`, so it
   takes the text colour (light and dark alike) and sits in the same 20px box as image icons. The glyph and class come
   from HomePort's own name lists, never from the stored name, so imported data can't add markup or CSS. A browser
