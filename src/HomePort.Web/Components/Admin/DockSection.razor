@@ -249,14 +249,27 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        if (!Detect || !IsAdmin || _dock is not null || !Dockable || Tab.Url == _detectedFor)
+        if (!Detect || !IsAdmin || _dock is not null || Tab.Url == _detectedFor)
         {
             return;
         }
 
-        // Typing changes the address on every key: look only once it has stayed the same for a moment.
+        // Typing changes the address on every key: look only once it has stayed the same for a moment, and drop any
+        // look still running for an earlier address.
         _detectedFor = Tab.Url;
         _detecting?.Cancel();
+        _busy = false;
+        if (!Dockable)
+        {
+            if (_manifest is not null)
+            {
+                _manifest = null;
+                await Detected.InvokeAsync(null);
+            }
+
+            return;
+        }
+
         _detecting = new CancellationTokenSource();
         var settled = _detecting.Token;
         try
@@ -268,8 +281,11 @@
             return;
         }
 
-        await FindAsync(quiet: true);
-        await Detected.InvokeAsync(_manifest);
+        await FindAsync(quiet: true, settled);
+        if (!settled.IsCancellationRequested)
+        {
+            await Detected.InvokeAsync(_manifest);
+        }
     }
 
     private async Task LoadAsync()
@@ -308,14 +324,19 @@
 
     private async Task<CurrentUser> CallerAsync() => CurrentUser.From((await AuthenticationState).User);
 
-    private async Task FindAsync(bool quiet = false)
+    private async Task FindAsync(bool quiet = false, CancellationToken superseded = default)
     {
         _busy = true;
         _message = null;
         try
         {
             await using var scope = Scopes.CreateAsyncScope();
-            var found = await DockConnect.FindAsync(scope.ServiceProvider, await CallerAsync(), Tab.Url, Host, CancellationToken.None);
+            var found = await DockConnect.FindAsync(scope.ServiceProvider, await CallerAsync(), Tab.Url, Host, superseded);
+            if (superseded.IsCancellationRequested)
+            {
+                return;
+            }
+
             if (found.Value is not { } manifest)
             {
                 _manifest = null;
@@ -348,15 +369,27 @@
 
             if (string.IsNullOrWhiteSpace(Tab.Image))
             {
-                Tab.Image = await DockConnect.CopyIconAsync(scope.ServiceProvider, manifest, Host, CancellationToken.None)
-                            ?? (HomePort.Web.Icons.DashboardIcons.Suggest(Tab.Name) is { } logo ? HomePort.Web.Icons.IconFiles.DashboardIconsPrefix + logo : TabIcon.FallbackUrl);
+                var icon = await DockConnect.CopyIconAsync(scope.ServiceProvider, manifest, Host, superseded);
+                if (superseded.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                Tab.Image = icon ?? (HomePort.Web.Icons.DashboardIcons.Suggest(Tab.Name) is { } logo ? HomePort.Web.Icons.IconFiles.DashboardIconsPrefix + logo : TabIcon.FallbackUrl);
             }
 
             await Changed.InvokeAsync();
         }
+        catch (OperationCanceledException) when (superseded.IsCancellationRequested)
+        {
+            // A newer address took over; its own look decides.
+        }
         finally
         {
-            _busy = false;
+            if (!superseded.IsCancellationRequested)
+            {
+                _busy = false;
+            }
         }
     }
 

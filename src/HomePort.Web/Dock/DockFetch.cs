@@ -188,7 +188,11 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         var lists = FrameCheck.FrameAncestors(policies);
         if (lists.Count == 0)
         {
-            return new(null, $"The app doesn't list {DockRules.Origin(host)} in its Content-Security-Policy frame-ancestors yet. Pair it on the app's side, then check again.") { Refused = true };
+            // No proof for pairing, but only X-Frame-Options can make it a refusal (a bare error page during a restart isn't one).
+            return new(null, $"The app doesn't list {DockRules.Origin(host)} in its Content-Security-Policy frame-ancestors yet. Pair it on the app's side, then check again.")
+            {
+                Refused = FrameCheck.Evaluate(response, app, host).Verdict == FrameVerdict.Blocked,
+            };
         }
 
         if (!lists.All(sources => FrameCheck.SourcesAllow(sources, app, host)))

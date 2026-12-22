@@ -18,6 +18,7 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         _fixture = fixture;
         fixture.App.RootRedirects = 0;
         fixture.App.RedirectTarget = "/signin";
+        fixture.App.CspOverride = null;
         while (fixture.App.FrameAncestors.TryTake(out _))
         {
         }
@@ -305,7 +306,13 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.False((await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct))).Succeeded);
         Assert.False(await BlockedAsync(tabId));
 
+        // A bare page without framing headers (a proxy's error page while the app restarts) isn't a refusal either.
         _fixture.App.RootRedirects = 0;
+        _fixture.App.CspOverride = string.Empty;
+        Assert.False((await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct))).Succeeded);
+        Assert.False(await BlockedAsync(tabId));
+
+        _fixture.App.CspOverride = null;
         Assert.False((await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct))).Succeeded);
         Assert.True(await BlockedAsync(tabId));
         Assert.False((await SavedAsync("Check again")).Dock!.LastCheckAllowed);
