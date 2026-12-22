@@ -125,6 +125,41 @@ public sealed class BackupArchiveTests
         Assert.DoesNotContain(Directory.EnumerateFiles(temp.Path, "*", SearchOption.AllDirectories), f => new FileInfo(f).Length > 64 * 1024);
     }
 
+    [Fact]
+    public async Task An_entra_certificate_far_larger_than_one_is_refused_while_unpacking()
+    {
+        using var temp = new TempDirectory();
+        var certificate = "keys/" + HomePort.Web.Auth.Oidc.EntraCertificate.FileName;
+        var fits = Craft([("database/homeport.db", "db"u8.ToArray()), (certificate, new byte[ArchiveSecrets.MaxCertificateBytes])], includesKeyRing: true);
+        var huge = Craft([("database/homeport.db", "db"u8.ToArray()), (certificate, new byte[ArchiveSecrets.MaxCertificateBytes + 1])], includesKeyRing: true);
+
+        await BackupArchive.ExtractAsync(new MemoryStream(fits), Passphrase, Fresh(temp), Ct);
+        var target = Fresh(temp);
+        var refused = await Assert.ThrowsAsync<BackupArchiveException>(() => BackupArchive.ExtractAsync(new MemoryStream(huge), Passphrase, target, Ct));
+
+        Assert.Contains("certificate", refused.Message, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(target, "keys", HomePort.Web.Auth.Oidc.EntraCertificate.FileName)));
+    }
+
+    [Fact]
+    public async Task The_writer_refuses_what_the_reader_would_a_manifest_over_its_cap_or_over_the_byte_budget()
+    {
+        using var temp = new TempDirectory();
+        var database = Path.Combine(temp.Path, "source.db");
+        await File.WriteAllTextAsync(database, "not really a database", Ct);
+        var size = new FileInfo(database).Length;
+
+        Task Write(long maxBytes, int maxManifestBytes) => BackupArchive.WriteAsync(new MemoryStream(), Passphrase, database, [],
+            new BackupManifest { Created = DateTime.UtcNow, HomePortVersion = "test" }, Ct, BackupCrypto.MinIterations, maxBytes, maxManifestBytes);
+
+        var manifest = await Assert.ThrowsAsync<BackupArchiveException>(() => Write(BackupArchive.MaxExtractedBytes, maxManifestBytes: 64));
+        Assert.Contains("too many for a restore", manifest.Message, StringComparison.Ordinal);
+
+        // The files alone fit, but the reader counts the manifest too.
+        var budget = await Assert.ThrowsAsync<BackupArchiveException>(() => Write(maxBytes: size + 1, BackupArchive.MaxManifestBytes));
+        Assert.Contains("unpacks at most", budget.Message, StringComparison.Ordinal);
+    }
+
     private static string Fresh(TempDirectory temp) => Directory.CreateDirectory(Path.Combine(temp.Path, Guid.NewGuid().ToString("N"))).FullName;
 
     private static async Task<byte[]> WriteAsync(TempDirectory temp, params (string Entry, byte[] Content)[] files)
@@ -146,7 +181,7 @@ public sealed class BackupArchiveTests
     }
 
     /// <summary>An archive written by hand, so it can break the rules; the manifest lists <paramref name="listed"/> (default: every file).</summary>
-    private static byte[] Craft((string Name, byte[] Content)[] files, Action<TarWriter>? after = null, string[]? listed = null, BackupManifestFile[]? manifestFiles = null)
+    private static byte[] Craft((string Name, byte[] Content)[] files, Action<TarWriter>? after = null, string[]? listed = null, BackupManifestFile[]? manifestFiles = null, bool includesKeyRing = false)
     {
         using var output = new MemoryStream();
         using (var encrypted = BackupCrypto.Encrypt(output, Passphrase, BackupCrypto.MinIterations))
@@ -161,6 +196,7 @@ public sealed class BackupArchiveTests
             var manifest = new BackupManifest
             {
                 Created = DateTime.UtcNow,
+                IncludesKeyRing = includesKeyRing,
                 Files = manifestFiles is not null
                     ? [.. manifestFiles]
                     : [.. files.Where(f => listed is null || listed.Contains(f.Name)).Select(f => new BackupManifestFile(f.Name, f.Content.Length))],

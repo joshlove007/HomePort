@@ -68,10 +68,19 @@ internal static class BackupsAdmin
             return (null, new AdminError(StatusCodes.Status500InternalServerError, "The backup failed; nothing was kept. Try again."));
         }
 
-        AdminAudit.Add(db, admin, time, "database.backup", $"Backup {backup.Name}");
-        await PruneAsync(services, admin, cancellationToken);
-        await db.SaveChangesAsync(cancellationToken);
+        await KeepAsync(services, admin, backup, cancellationToken);
         return (backup, null);
+    }
+
+    /// <summary>
+    /// After a backup made by hand (this page or <c>POST /api/v2/backup</c>): audits it, applies the retention and saves.
+    /// </summary>
+    internal static async Task KeepAsync(IServiceProvider services, CurrentUser caller, BackupFile backup, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "database.backup", $"Backup {backup.Name}");
+        await PruneAsync(services, caller, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
     }
 
     /// <summary>Applies the retention after a new backup, audited in the caller's next save.</summary>
@@ -103,7 +112,17 @@ internal static class BackupsAdmin
         }
 
         var db = services.GetRequiredService<HomePortDb>();
-        if (!DatabaseBackups.Delete(db, name))
+        bool deleted;
+        try
+        {
+            deleted = DatabaseBackups.Delete(db, name);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return new AdminError(StatusCodes.Status500InternalServerError, "That backup couldn't be deleted. Check that HomePort can write to its backups folder.");
+        }
+
+        if (!deleted)
         {
             return new AdminError(StatusCodes.Status404NotFound, "That backup is gone already.");
         }

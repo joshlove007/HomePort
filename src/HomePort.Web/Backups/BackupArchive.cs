@@ -40,14 +40,20 @@ internal static partial class BackupArchive
     public const string DatabasePath = "database/homeport.db";
     public const int MaxEntries = 20_000;
     public const long MaxExtractedBytes = 2L * 1024 * 1024 * 1024;
-    private const int MaxManifestBytes = 4 * 1024 * 1024;
+    public const int MaxManifestBytes = 4 * 1024 * 1024;
+    private const string CertificatePath = "keys/" + Auth.Oidc.EntraCertificate.FileName;
 
     /// <summary>Folders under the data folder whose files an export carries (top level only).</summary>
     public static readonly string[] FileFolders = ["images/tabs", "images/avatars", "images/signin", "certs"];
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
-    /// <summary>The files of <paramref name="dataPath"/> an export takes: archive path and full path.</summary>
+    /// <summary>
+    /// The files of <paramref name="dataPath"/> an export takes: archive path and full path. A file HomePort serves whose
+    /// name is a Windows device name (an imported <c>CON.png</c>) refuses the export, since a restore would refuse it
+    /// (and leaving it out would lose it); other names outside the layout (temporary <c>.upload-*.tmp</c> files) are
+    /// skipped.
+    /// </summary>
     public static List<(string Entry, string Source)> CollectFiles(string dataPath, bool includeKeyRing)
     {
         var files = new List<(string, string)>();
@@ -74,18 +80,39 @@ internal static partial class BackupArchive
             foreach (var file in directory.EnumerateFiles().OrderBy(f => f.Name, StringComparer.Ordinal))
             {
                 var entry = $"{folder}/{file.Name}";
-                if (wanted(file.Name) && IsAllowedPath(entry))
+                if (!wanted(file.Name))
+                {
+                    continue;
+                }
+
+                if (IsAllowedPath(entry))
                 {
                     files.Add((entry, file.FullName));
+                }
+                else if (PlainName().IsMatch(file.Name) && IsDeviceName(file.Name))
+                {
+                    throw new BackupArchiveException(
+                        $"{entry} can't go into an export: {file.Name.Split('.')[0]} is a reserved device name, so a restore would refuse it. " +
+                        "Rename it in the data folder (and point the tab or profile that uses it at the new name) or delete it, then try again.");
                 }
             }
         }
     }
 
-    /// <summary>Writes the encrypted archive: the database copy, <paramref name="files"/>, then the manifest.</summary>
+    /// <summary>Why an export that would unpack to <paramref name="bytes"/> is refused.</summary>
+    public static BackupArchiveException TooLarge(long bytes, long maxBytes) => new(
+        $"This export would unpack to {Components.Shared.DropZone.FormatSize(bytes)}, but a restore unpacks at most {Components.Shared.DropZone.FormatSize(maxBytes)}. Delete unused images, or old audit entries (shorter audit retention), and try again.");
+
+    /// <summary>
+    /// Writes the encrypted archive: the database copy, <paramref name="files"/>, then the manifest. Refuses (with
+    /// <see cref="BackupArchiveException"/>) an archive <see cref="ExtractAsync"/> would refuse for its size: a manifest
+    /// over its cap, or more than <paramref name="maxBytes"/> to unpack, the manifest included. The limits are
+    /// parameters for tests only.
+    /// </summary>
     public static async Task<BackupManifest> WriteAsync(
         Stream output, string passphrase, string databaseCopy, IReadOnlyList<(string Entry, string Source)> files, BackupManifest manifest,
-        CancellationToken cancellationToken, int iterations = BackupCrypto.DefaultIterations)
+        CancellationToken cancellationToken, int iterations = BackupCrypto.DefaultIterations, long maxBytes = MaxExtractedBytes,
+        int maxManifestBytes = MaxManifestBytes)
     {
         var written = new List<BackupManifestFile>();
         await using (var encrypted = BackupCrypto.Encrypt(output, passphrase, iterations))
@@ -107,6 +134,18 @@ internal static partial class BackupArchive
 
             manifest = manifest with { Files = written, IncludesKeyRing = written.Any(f => f.Path.StartsWith("keys/", StringComparison.Ordinal)) };
             var json = JsonSerializer.SerializeToUtf8Bytes(manifest, Json);
+            if (json.Length > maxManifestBytes)
+            {
+                throw new BackupArchiveException(
+                    $"This export would list {written.Count:N0} files, too many for a restore to read the list. Delete unused tab images or profile pictures and try again.");
+            }
+
+            var bytes = written.Sum(f => f.Size) + json.Length;
+            if (bytes > maxBytes)
+            {
+                throw TooLarge(bytes, maxBytes);
+            }
+
             await tar.WriteEntryAsync(new PaxTarEntry(TarEntryType.RegularFile, ManifestPath)
             {
                 Mode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
@@ -163,6 +202,11 @@ internal static partial class BackupArchive
                 if (entry.Length < 0 || entry.Length > maxBytes - total)
                 {
                     throw new BackupArchiveException("The archive is too large to restore.");
+                }
+
+                if (entry.Name == CertificatePath && entry.Length > ArchiveSecrets.MaxCertificateBytes)
+                {
+                    throw new BackupArchiveException("The archive's Entra certificate is far larger than one can be; refused.");
                 }
 
                 if (entry.Name == ManifestPath)

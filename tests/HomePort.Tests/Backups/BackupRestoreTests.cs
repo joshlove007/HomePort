@@ -1,5 +1,6 @@
 using System.Net;
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Backups;
 using HomePort.Web.Compat;
@@ -359,6 +360,133 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
         form.Discard();
         Assert.Equal((BackupSettings.Off, 5), (form.Settings.Schedule, form.Settings.KeepLast));
         Assert.False(form.IsDirty);
+    }
+
+    [Fact]
+    public async Task An_image_with_a_device_name_refuses_the_export_instead_of_being_left_out()
+    {
+        using var data = new TempDirectory();
+        var tabs = Directory.CreateDirectory(Path.Combine(data.Path, "images", "tabs")).FullName;
+
+        // Windows only makes such a file through the \\?\ prefix; Linux, where an import can produce one, doesn't mind.
+        var image = Path.Combine(tabs, "CON.png");
+        await File.WriteAllTextAsync(OperatingSystem.IsWindows() ? @"\\?\" + image : image, "synthetic image", Ct);
+        try
+        {
+            var refused = await Assert.ThrowsAsync<BackupArchiveException>(() =>
+                BackupExport.CreateAsync(factory.DatabasePath, data.Path, Passphrase, includeKeyRing: false, TimeProvider.System, Ct, BackupCrypto.MinIterations));
+
+            Assert.Contains("images/tabs/CON.png", refused.Message, StringComparison.Ordinal);
+            Assert.Contains("try again", refused.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(OperatingSystem.IsWindows() ? @"\\?\" + image : image);
+        }
+    }
+
+    [Fact]
+    public async Task An_image_removed_while_the_snapshot_is_taken_refuses_the_export()
+    {
+        using var data = new TempDirectory();
+        var tabs = Directory.CreateDirectory(Path.Combine(data.Path, "images", "tabs")).FullName;
+        var image = Path.Combine(tabs, "upload-background.png");
+        await File.WriteAllTextAsync(image, "synthetic image", Ct);
+        var database = Path.Combine(data.Path, DatabaseSetup.DatabaseFileName);
+        DatabaseSetup.BackUp(factory.DatabasePath, database);
+
+        // Another connection holds the database, so the snapshot waits (on the clock below) and tries again; meanwhile
+        // the image goes, as if an admin removed it right after the snapshot read the setting that names it.
+        using var holder = new SqliteConnection($"Data Source={database};Pooling=False");
+        holder.Open();
+        Execute(holder, "PRAGMA journal_mode = DELETE; BEGIN EXCLUSIVE;");
+        var time = new OnFirstTimer(() =>
+        {
+            File.Delete(image);
+            Execute(holder, "COMMIT;");
+            holder.Dispose();
+        });
+
+        var refused = await Assert.ThrowsAsync<BackupArchiveException>(() =>
+            BackupExport.CreateAsync(database, data.Path, Passphrase, includeKeyRing: false, time, Ct, BackupCrypto.MinIterations));
+
+        Assert.Contains("removed while the export", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(Directory.EnumerateFiles(Path.Combine(data.Path, BackupFolders.WorkFolderName), "export-*"));
+    }
+
+    [Fact]
+    public async Task A_backup_that_cannot_be_deleted_is_an_admin_error_not_a_crash()
+    {
+        Assert.SkipWhen(!OperatingSystem.IsWindows() && Environment.UserName == "root", "root deletes from read-only folders");
+        var admin = await AdminCallerAsync("backup-delete-blocked");
+        var (backup, _) = await InScopeAsync(factory, services => BackupsAdmin.CreateBackupAsync(services, admin, Ct));
+        var folder = await factory.QueryAsync(db => Task.FromResult(DatabaseBackups.Folder(db)));
+        var path = Path.Combine(folder, backup!.Name);
+
+        // Windows doesn't delete a file that's open; elsewhere a read-only folder stops it (not for root, who can).
+        AdminError? error;
+        if (OperatingSystem.IsWindows())
+        {
+            using var open = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            error = await InScopeAsync(factory, services => BackupsAdmin.DeleteBackupAsync(services, admin, backup.Name, Ct));
+        }
+        else
+        {
+            var mode = File.GetUnixFileMode(folder);
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            try
+            {
+                error = await InScopeAsync(factory, services => BackupsAdmin.DeleteBackupAsync(services, admin, backup.Name, Ct));
+            }
+            finally
+            {
+                File.SetUnixFileMode(folder, mode);
+            }
+        }
+
+        Assert.Equal(StatusCodes.Status500InternalServerError, error!.Status);
+        Assert.True(File.Exists(path));
+        Assert.DoesNotContain(await factory.AuditAsync("database.backup.delete"), a => a.Detail == $"Backup {backup.Name}");
+        Assert.Null(await InScopeAsync(factory, services => BackupsAdmin.DeleteBackupAsync(services, admin, backup.Name, Ct)));
+    }
+
+    [Fact]
+    public async Task Backups_through_the_compat_route_are_audited_and_pruned_like_the_pages()
+    {
+        using var data = new TempDirectory();
+        using var own = new HomePortFactory { Settings = [("HomePort:DataPath", data.Path)] };
+        var (admin, client) = await AdminAsync(own, "compat-retention");
+        using var disposeClient = client;
+        Assert.Null(await InScopeAsync(own, services => BackupsAdmin.SaveSettingsAsync(services, admin, new BackupSettings { KeepLast = 1 }, Ct)));
+
+        var first = await CompatCalls.PostAsync(client, "/api/v2/backup", new { });
+        var second = await CompatCalls.PostAsync(client, "/api/v2/backup", new { });
+
+        first.AssertSuccess("Backup created");
+        second.AssertSuccess("Backup created");
+        var kept = Assert.Single(await own.QueryAsync(db => Task.FromResult(DatabaseBackups.List(db))));
+        Assert.Equal(second.Data.GetProperty("name").GetString(), kept.Name);
+        Assert.Equal(2, (await own.AuditAsync("database.backup")).Count(a => a.UserId == admin.Id));
+        Assert.Contains(await own.AuditAsync("database.backup.prune"), a => a.UserId == admin.Id && a.Detail!.Contains(first.Data.GetProperty("name").GetString()!, StringComparison.Ordinal));
+    }
+
+    private static void Execute(SqliteConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    // Runs an action when the first timer is made (a retry's wait), then lets the timers run as usual.
+    private sealed class OnFirstTimer(Action action) : TimeProvider
+    {
+        private Action? _action = action;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Interlocked.Exchange(ref _action, null)?.Invoke();
+            return System.CreateTimer(callback, state, dueTime, period);
+        }
     }
 
     private Task<(string Path, BackupManifest Manifest)> ExportWithAsync(int maxEntries = BackupArchive.MaxEntries, long maxBytes = BackupArchive.MaxExtractedBytes, long maxArchiveBytes = RestoreUpload.MaxArchiveBytes) =>
