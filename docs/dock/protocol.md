@@ -532,8 +532,9 @@ tells its admin which tab already docks that origin.
      `&surfaces=<approved surface names>` when `surfaces` was requested, and `&gated=1` when the pairing is gated.
 
    On `result=allowed` the app always sends `capabilities`, empty if it approved none, `surfaces` likewise when it
-   was requested, and `gated=1` when it was. Otherwise it redirects with `result=denied` or `result=error` and none of
-   them. It adds nothing else, and never approves automatically.
+   was requested, and `gated=1` when it treats the pairing as gated, whether or not the request carried it. Otherwise
+   it redirects with `result=denied` or `result=error` and none of them. It adds nothing else, and never approves
+   automatically.
 4. **The host finishes.** The host MUST:
    - consume `state`: same session, still an admin, not expired, used once, compared in constant time;
    - ignore every other parameter except `result`, `capabilities`, `surfaces` and `gated`;
