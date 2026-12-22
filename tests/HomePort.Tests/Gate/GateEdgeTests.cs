@@ -187,6 +187,28 @@ public sealed class GateEdgeTests(GateEdgeFixture fixture) : IClassFixture<GateE
     }
 
     [Fact]
+    public async Task A_proxy_that_names_the_host_only_in_x_forwarded_host_is_refused_with_one_warning()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", GateEdgeFixture.PublicUrl)] };
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+
+        async Task<HttpStatusCode> SendAsync()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin", UriKind.Relative));
+            request.Headers.Host = "homeport-internal";
+            request.Headers.Add(HomePortFactory.RemoteAddressHeader, "127.0.0.1");
+            request.Headers.Add("X-Forwarded-Host", "portal.example.com");
+            using var response = await client.SendAsync(request, Cancel);
+            return response.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.NotFound, await SendAsync());
+        Assert.Equal(HttpStatusCode.NotFound, await SendAsync());
+        var warning = Assert.Single(factory.Logs.Entries, e => e.Category == typeof(UnknownHosts).FullName);
+        Assert.Contains("X-Forwarded-Host portal.example.com", warning.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_redirect_answer_sends_unknown_hosts_to_the_public_url()
     {
         using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", GateEdgeFixture.PublicUrl), ("HomePort:UnknownHosts", "Redirect")] };

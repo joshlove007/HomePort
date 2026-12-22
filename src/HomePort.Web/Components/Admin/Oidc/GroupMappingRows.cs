@@ -133,9 +133,27 @@ internal static class GroupMappingRows
         return $"new accounts join {(chosen ? name : $"the default group, {name}")}, and people who already have an account keep their group.";
     }
 
-    /// <summary>The stored keys (trimmed, blank ones left out) whose group no longer exists, in order.</summary>
-    public static List<string> Stale(IReadOnlyDictionary<string, int> mappings, IReadOnlyList<Group> groups) =>
-        [.. mappings.Where(m => m.Key.Trim().Length > 0 && groups.All(g => g.Id != m.Value)).Select(m => m.Key.Trim())];
+    /// <summary>
+    /// The stored keys (trimmed, blank ones left out) whose group no longer exists, in order. With
+    /// <paramref name="firstKeyWins"/> (single sign-on, <c>GroupMapper.Map</c>) keys are taken the way sign-in takes them:
+    /// trimmed, without case, the first one winning, so a later twin that sign-in ignores never counts. The directory
+    /// mapping checks every key (<c>DirectoryGroupMapper.Decide</c>), so there every key counts.
+    /// </summary>
+    public static List<string> Stale(IReadOnlyDictionary<string, int> mappings, IReadOnlyList<Group> groups, bool firstKeyWins = true)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var stale = new List<string>();
+        foreach (var (key, id) in mappings)
+        {
+            var source = key.Trim();
+            if (source.Length > 0 && (seen.Add(source) || !firstKeyWins) && groups.All(g => g.Id != id))
+            {
+                stale.Add(source);
+            }
+        }
+
+        return stale;
+    }
 
     /// <summary>
     /// The mappings sign-in would use with the rows as they are now (OidcFlow): the valid rows under their stored keys,

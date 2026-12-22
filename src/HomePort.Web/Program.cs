@@ -82,12 +82,13 @@ await app.MigrateHomePortDataAsync();
 app.UseHomePortHosting(options);
 app.UseGate();
 app.UseForwardAuth();
+app.UseHomePortAdminApi();
 app.UseAuthentication();
 app.UseHomePortSso();
 app.UsePlexSso();
+app.UseHomePortAdminApiLimits();
 app.UseAuthorization();
 app.UseAntiforgery();
-app.UseHomePortAdminApi();
 
 app.MapHealthChecks("/healthz");
 app.MapCompatEndpoints();

@@ -6,13 +6,18 @@
 @inject HomePortOptions Options
 
 @* The tab editor's Dock part (docs/dock/protocol.md §10): for an app with a Dock manifest, what it asks for in plain
-   words, then pairing with it. For a docked tab: what it was granted, Check again, Check for updates and Undock. *@
+   words, then pairing with it. For a docked tab: what it was granted, Check again, Check for updates and Undock.
+   The tab editor uses it with Detect: it looks on its own and shows the app's part once the answer is "Docked". *@
 <div class="hp-dock mt-2" data-hp-dock>
     @if (_dock is { } dock)
     {
         <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Dense="true" Icon="@Icons.Material.Filled.Link">
             <div><strong>Docked with @(_snapshot?.Name ?? dock.Origin)</strong> at <span class="hp-dock-origin">@dock.Origin</span>@(dock.Manual ? " (paired by hand)" : null).</div>
             <div class="mt-1">@Granted(dock)</div>
+            @if (Detect)
+            {
+                <div class="mt-1 mud-text-secondary">To open it another way, undock it first.</div>
+            }
             @if (_weaker)
             {
                 <div class="mt-1"><span class="hp-chip hp-chip-warning">Weaker isolation</span> HomePort's sign-in still reaches this app's address (HomePort__CookieDomain).</div>
@@ -54,7 +59,7 @@
             </MudAlert>
         }
     }
-    else if (_manifest is { } manifest)
+    else if (_manifest is { } manifest && (!Detect || Show))
     {
         <section class="hp-dock-connect" aria-label="@($"Dock {manifest.Name}")">
             @* The origin is what the admin really approves; the rest is what the app says about itself. *@
@@ -148,7 +153,10 @@
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="!Ready" OnClick="PairAsync">Pair with @manifest.Name</MudButton>
                 }
                 <MudButton Variant="Variant.Text" Color="Color.Primary" Disabled="!Ready" OnClick="ConnectManuallyAsync">@manifest.Name already allows HomePort</MudButton>
-                <MudButton Variant="Variant.Text" OnClick="Forget">Cancel</MudButton>
+                @if (!Detect)
+                {
+                    <MudButton Variant="Variant.Text" OnClick="Forget">Cancel</MudButton>
+                }
             </div>
             <p class="hp-choice-hint mb-0">
                 @(manifest.PairingPath is null
@@ -157,7 +165,7 @@
             </p>
         </section>
     }
-    else if (Dockable)
+    else if (Dockable && !Detect)
     {
         @if (IsAdmin)
         {
@@ -167,8 +175,14 @@
             <span class="hp-choice-hint">For apps that support Dock, such as SHIP: its pages in HomePort's top bar, one search and one theme.</span>
         }
     }
-    @if (_message is { } message)
+    @if (Detect && _limited && _manifest is null && _dock is null && IsAdmin)
     {
+        <div class="hp-choice-hint mt-1" role="status">
+            @FrameCheckGate.LimitMessage
+            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" Disabled="_busy" OnClick="LookAgainAsync">Look for Dock support again</MudButton>
+        </div>
+    }
+    @if (_message is { } message && (_dock is not null || !Detect || Show || _undocked))    {
         <MudAlert Severity="@(_failed ? Severity.Warning : Severity.Success)" Variant="Variant.Text" Dense="true" Class="mt-1" role="status">@message</MudAlert>
     }
 </div>
@@ -197,6 +211,10 @@
     /// <summary>What a look for the manifest found: the manifest, or null when the app can't dock.</summary>
     [Parameter]
     public EventCallback<DockManifest?> Detected { get; set; }
+
+    /// <summary>With Detect: show what the app asks for and pairing (the editor's answer is "Docked").</summary>
+    [Parameter]
+    public bool Show { get; set; }
 
     /// <summary>The Dock part filled in the tab's name or icon from the manifest: the editor shows them.</summary>
     [Parameter]
@@ -231,7 +249,12 @@
 
     private string AppHost => _manifest is null ? string.Empty : new Uri(_manifest.Origin).IdnHost;
 
-    private bool Dockable => Tab.Type == TabType.Iframe && FrameCheck.IsCheckableUrl(Tab.Url, out _) && !Tab.Url!.Contains('{', StringComparison.Ordinal);
+    private bool Dockable => Tab.Type == TabType.Iframe && DockableAddress;
+
+    private bool DockableAddress => FrameCheck.IsCheckableUrl(Tab.Url, out _) && !Tab.Url!.Contains('{', StringComparison.Ordinal);
+
+    // Detecting looks at any address: picking "Docked" makes the tab an iframe tab.
+    private bool Lookable => Detect ? DockableAddress : Dockable;
 
     private bool Ready => !_busy && _hostProblem is null && (!_manifest!.SameSiteRequired || !_sameSite || _sameSiteConfirmed) &&
                           (!_cookies.Any(c => c.SignIn) || _acceptCookies);
@@ -245,6 +268,12 @@
     }
 
     private string? _detectedFor;
+
+    // The last automatic look hit the frame check's rate limit, so it offers to look again.
+    private bool _limited;
+
+    // Undocked here: its confirmation stays in sight although the Dock part is otherwise quiet.
+    private bool _undocked;
     private CancellationTokenSource? _detecting;
 
     // The address the manifest on show was found at: another address (or tab type) means another app, so it goes.
@@ -252,14 +281,15 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        if (_manifest is not null && (Tab.Url != _manifestFor || !Dockable))
+        if (_manifest is not null && (Tab.Url != _manifestFor || !Lookable))
         {
             _manifest = null;
             _detecting?.Cancel();
             _busy = false;
-            if (!Detect)
+            _message = null;
+            if (Detect)
             {
-                _message = null;
+                await Detected.InvokeAsync(null);
             }
         }
 
@@ -273,14 +303,9 @@
         _detectedFor = Tab.Url;
         _detecting?.Cancel();
         _busy = false;
-        if (!Dockable)
+        _limited = false;
+        if (!Lookable)
         {
-            if (_manifest is not null)
-            {
-                _manifest = null;
-                await Detected.InvokeAsync(null);
-            }
-
             return;
         }
 
@@ -295,6 +320,19 @@
             return;
         }
 
+        await FindAsync(quiet: true, settled);
+        if (!settled.IsCancellationRequested)
+        {
+            await Detected.InvokeAsync(_manifest);
+        }
+    }
+
+    private async Task LookAgainAsync()
+    {
+        _detecting?.Cancel();
+        _detecting = new CancellationTokenSource();
+        var settled = _detecting.Token;
+        _detectedFor = Tab.Url;
         await FindAsync(quiet: true, settled);
         if (!settled.IsCancellationRequested)
         {
@@ -342,7 +380,12 @@
     private async Task FindAsync(bool quiet = false, CancellationToken superseded = default)
     {
         _busy = true;
-        _message = null;
+        _limited = false;
+        if (!quiet)
+        {
+            _message = null;
+        }
+
         try
         {
             await using var scope = Scopes.CreateAsyncScope();
@@ -357,6 +400,7 @@
             if (found.Value is not { } manifest)
             {
                 _manifest = null;
+                _limited = found.Error == FrameCheckGate.LimitMessage;
                 if (!quiet)
                 {
                     Say(found.Error!, failed: true);
@@ -425,7 +469,7 @@
         }
 
         _manifest = null;
-        Say("The address changed. Press Dock this app again.", failed: true);
+        Say(Detect ? "The address changed, so HomePort is looking at it again." : "The address changed. Press Dock this app again.", failed: true);
         return false;
     }
 
@@ -544,6 +588,7 @@
         }
 
         await LoadAsync();
+        _undocked = true;
         Say($"Undocked. {Tab.Name} stays as an ordinary tab.", failed: false);
     }
 

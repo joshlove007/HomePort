@@ -395,7 +395,11 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         try
         {
             Assert.Equal(HttpStatusCode.OK, await SignInAsync("una"));
-            Assert.Equal(0, await Refresh().RefreshAsync(Cancel));
+            var refresh = await Refresh().RefreshAsync(Cancel);
+            Assert.Equal(new DirectoryAttributeRefreshResult(0, FailedBind: LdapBindStatus.Unreachable), refresh);
+            // "Refresh linked accounts now" warns instead of reporting a successful refresh.
+            Assert.True(refresh.Stopped);
+            Assert.StartsWith("The lookup account couldn't search the directory (Unreachable)", refresh.Message, StringComparison.Ordinal);
             Assert.Equal(GroupLevels.PowerUser, (await fixture.ReloadAsync(una.Id)).GroupId);
         }
         finally
@@ -676,13 +680,99 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         Assert.StartsWith("Admin: they're the last active Admin, so they stay Admin.", demoted.GetProperty("message").GetString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Test_as_user_follows_an_address_to_its_account_like_sign_in_and_never_to_a_look_alike()
+    {
+        var mapping = Mapping(new() { ["HP Power"] = GroupLevels.PowerUser });
+        await UseLdapAsync(g => g.Mappings = mapping.Mappings);
+        await UseLookupAccountAsync();
+        AddPerson("vera", "HP Power");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("vera"));
+        Assert.Equal("vera@corp.test", (await UserAsync("vera")).Email);
+        using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("alias-admin", null, GroupLevels.Admin));
+
+        // Her address finds her account, and the directory is asked about her own user name, as at sign-in.
+        var byAddress = await PreviewAsync(admin, "VERA@corp.test", mapping);
+        Assert.Equal("vera", LastLookup(LookupAccount).LoginName);
+        Assert.StartsWith("Their directory account is in Power User", byAddress.GetProperty("account").GetString(), StringComparison.Ordinal);
+
+        // The same short name in another domain is nobody's alias: it's looked up as typed and never reaches Vera.
+        var lookAlike = await PostPreviewAsync(admin, "vera@other.test", mapping);
+        Assert.Equal("not-found", lookAlike.GetProperty("status").GetString());
+        Assert.Equal("vera@other.test", LastLookup(LookupAccount).LoginName);
+    }
+
+    [Fact]
+    public async Task Test_as_user_says_a_first_sign_in_is_refused_when_groups_cant_be_read_and_sign_in_needs_a_match()
+    {
+        await UseLdapAsync(g => (g.Mappings, g.DenyWhenNoMatch) = (new() { ["HP Power"] = GroupLevels.PowerUser }, true));
+        await UseLookupAccountAsync();
+        AddPerson("nell");
+        fixture.Ldap.People["nell"] = fixture.Ldap.People["nell"] with { Groups = null };
+        using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("unreadable-admin", null, GroupLevels.Admin));
+
+        var refused = await PostPreviewAsync(admin, "nell", Mapping(new() { ["HP Power"] = GroupLevels.PowerUser }, s => s.DenyWhenNoMatch = true));
+        var allowed = await PostPreviewAsync(admin, "nell", Mapping(new() { ["HP Power"] = GroupLevels.PowerUser }));
+
+        Assert.Equal(("unreadable", true), (refused.GetProperty("status").GetString(), refused.GetProperty("denied").GetBoolean()));
+        Assert.Contains("first sign-in would be refused", refused.GetProperty("account").GetString(), StringComparison.Ordinal);
+        Assert.False(allowed.GetProperty("denied").GetBoolean());
+        // And that's what sign-in does.
+        Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("nell"));
+        Assert.False(await fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.AnyAsync(u => u.Username == "nell", Cancel)));
+    }
+
+    [Fact]
+    public async Task With_the_mapping_off_test_as_user_shows_what_sign_in_really_does()
+    {
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Admins"] = GroupLevels.Admin });
+        await UseLookupAccountAsync();
+        AddPerson("otto", "HP Admins");
+        using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("mapping-off-admin", null, GroupLevels.Admin));
+
+        var off = await PreviewAsync(admin, "otto", Mapping(new() { ["HP Admins"] = GroupLevels.Admin }, s => (s.Enabled, s.DenyWhenNoMatch) = (false, true)));
+        var noMatch = await PreviewAsync(admin, "otto", Mapping(new() { ["HP Power"] = GroupLevels.PowerUser }, s => (s.Enabled, s.DenyWhenNoMatch) = (false, true)));
+
+        // What it would do switched on is still said, but only as that.
+        Assert.StartsWith("The mapping is off, so sign-in changes nothing. Switched on: Admin", off.GetProperty("message").GetString(), StringComparison.Ordinal);
+        foreach (var result in new[] { off, noMatch })
+        {
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("groupId").ValueKind);
+            Assert.False(result.GetProperty("denied").GetBoolean());
+            Assert.Equal("No HomePort account yet: their first sign-in creates one in User.", result.GetProperty("account").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task Test_as_user_says_when_the_directory_name_is_linked_to_a_renamed_account()
+    {
+        var mapping = Mapping(new() { ["HP Power"] = GroupLevels.PowerUser });
+        await UseLdapAsync(g => g.Mappings = mapping.Mappings);
+        await UseLookupAccountAsync();
+        AddPerson("ren", "HP Power");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("ren"));
+        await fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Username == "ren").ExecuteUpdateAsync(u => u.SetProperty(x => x.Username, "ren-renamed"), Cancel));
+        using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("renamed-admin", null, GroupLevels.Admin));
+
+        var result = await PostPreviewAsync(admin, "ren", mapping);
+
+        Assert.Equal("linked-elsewhere", result.GetProperty("status").GetString());
+        Assert.Contains("ren-renamed", result.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("ren"));
+    }
+
     private static async Task<JsonElement> PreviewAsync(HttpClient client, string username, DirectoryGroupSettings groups)
+    {
+        var result = await PostPreviewAsync(client, username, groups);
+        Assert.Equal("ok", result.GetProperty("status").GetString());
+        return result;
+    }
+
+    private static async Task<JsonElement> PostPreviewAsync(HttpClient client, string username, DirectoryGroupSettings groups)
     {
         using var response = await client.PostAsJsonAsync(DirectoryGroupEndpoints.PreviewPath, new { username, groups }, Cancel);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var result = await response.Content.ReadFromJsonAsync<JsonElement>(Cancel);
-        Assert.Equal("ok", result.GetProperty("status").GetString());
-        return result;
+        return await response.Content.ReadFromJsonAsync<JsonElement>(Cancel);
     }
 
     private static DirectoryGroupSettings Mapping(Dictionary<string, int> mappings, Action<DirectoryGroupSettings>? change = null)

@@ -113,6 +113,9 @@ internal sealed class PortalMenu
     /// <summary>The <c>sandbox</c>, <c>allow</c> and <c>referrerpolicy</c> of an iframe tab's pane: a docked tab's own (protocol §13.4), or its preset's.</summary>
     public FramePolicy FrameFor(MenuTab tab) => DockFor(tab)?.Frame ?? FramePolicy.For(tab.Tab, Settings);
 
+    /// <summary>The caller turned off searching inside docked apps (Account › Preferences).</summary>
+    public bool NoAppSearch { get; init; }
+
     /// <summary>The docked tabs (Dock/DockApps.cs).</summary>
     public Dock.DockApps Docks { get; init; } = new();
 
@@ -214,6 +217,7 @@ internal sealed class PortalMenu
             Avatar = AvatarUrl(user?.Image),
             Settings = settings,
             Docks = await Dock.DockApps.LoadAsync(settingsStore, cancellationToken),
+            NoAppSearch = user is not null && (await settingsStore.GetAsync<UserPortalSettings>(PortalNavigation.UserSection(user.Id), cancellationToken)).NoAppSearch,
             Navigation = navigation,
             Tabs = visible,
             Unsorted = [.. visible.Where(tab => !knownIds.Contains(tab.Tab.CategoryId))],

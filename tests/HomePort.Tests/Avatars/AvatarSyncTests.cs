@@ -426,6 +426,42 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
         Assert.DoesNotContain(_fixture.Ldap.Binds, b => b.Lookup?.LoginName == "nickname");
     }
 
+    [Fact]
+    public async Task A_long_linked_name_is_looked_up_in_full_and_look_alike_names_keep_their_own_photos()
+    {
+        // The link holds the first 200 characters of the name, which here is another entry's whole name.
+        var longName = new string('l', 200) + ".long.name";
+        var cut = longName[..200];
+        var longUser = await _fixture.AddUserAsync(longName);
+        // The same short name as a directory login and inside a principal name of another domain.
+        var shortUser = await _fixture.AddUserAsync("jo.ann");
+        var otherDomain = await _fixture.AddUserAsync("jo.ann@other.test");
+        _fixture.Ldap.People[cut] = new LdapPerson(null, null, AvatarFixture.OtherJpeg);
+        _fixture.Ldap.People[longName] = new LdapPerson(null, null, AvatarFixture.Jpeg);
+        _fixture.Ldap.People["jo.ann"] = new LdapPerson(null, null, AvatarFixture.Png);
+        var ldap = await _fixture.WithScopeAsync(s => s.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section));
+        await _fixture.Factory.UpdateAsync(async db =>
+        {
+            foreach (var (user, subject) in new[] { (longUser, cut), (shortUser, "jo.ann"), (otherDomain, "jo.ann@other.test") })
+            {
+                db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = PasswordSignIn.DirectoryIssuer(ldap), Subject = subject, UserId = user.Id, Linked = DateTime.UtcNow });
+            }
+
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        // A sign-in without its own read falls back to the lookup account, then the scheduled refresh.
+        await _fixture.SignedInAsync(longUser, PasswordSignIn.LdapMethod);
+        await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshDirectoryPhotosAsync(Cancel));
+
+        Assert.Equal([longName], AvatarSync.LookupNames(cut, false, longName, null));
+        Assert.Equal(AvatarFixture.Jpeg, await File.ReadAllBytesAsync(_fixture.FileFor(await _fixture.ImageOfAsync(longUser.Id)), Cancel));
+        Assert.DoesNotContain(_fixture.Ldap.Binds, b => b.Lookup?.LoginName == cut);
+        Assert.Equal(AvatarFixture.Png, await File.ReadAllBytesAsync(_fixture.FileFor(await _fixture.ImageOfAsync(shortUser.Id)), Cancel));
+        Assert.Null(await _fixture.ImageOfAsync(otherDomain.Id));
+        Assert.Contains(_fixture.Ldap.Binds, b => b.Lookup?.LoginName == "jo.ann@other.test");
+    }
+
     [Theory]
     [InlineData("linked", true, "name", "name@corp.test", new[] { "linked" })]
     [InlineData("linked", false, "name", null, new[] { "linked" })]

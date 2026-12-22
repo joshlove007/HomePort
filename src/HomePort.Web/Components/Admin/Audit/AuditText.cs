@@ -176,6 +176,7 @@ internal static partial class AuditText
         ["audit.retention"] = "Changed audit log retention",
         ["audit.prune"] = "Deleted old audit entries",
         ["admin-cli.list-admins"] = "Listed admins",
+        ["admin-cli.setup-token"] = "Read the setup token",
         ["admin-cli.refused"] = "Command refused",
         ["apitoken.create"] = "Made an API token",
         ["apitoken.revoke"] = "Revoked an API token",

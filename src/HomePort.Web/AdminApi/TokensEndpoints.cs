@@ -27,8 +27,15 @@ internal static class TokensEndpoints
         tokens.MapGet("/{id:int}", GetAsync)
             .RequireAdminApi(AgentScopes.Read, GroupLevels.Admin)
             .WithName("tokens.get")
-            .WithSummary("Read one API token, with its ETag")
-            .Produces<ApiTokensAdmin.TokenView>()
+            .WithSummary("Read one API token, with its ETag (its use and status are at /tokens/{id}/use)")
+            .Produces<ApiTokensAdmin.TokenResource>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        tokens.MapGet("/{id:int}/use", GetUseAsync)
+            .RequireAdminApi(AgentScopes.Read, GroupLevels.Admin)
+            .WithName("tokens.use")
+            .WithSummary("When and from where an API token was last used, and whether it still works (no ETag)")
+            .Produces<ApiTokensAdmin.TokenUse>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         // Any token may revoke itself (scope or not): the one thing a token can do to tokens.
@@ -60,8 +67,15 @@ internal static class TokensEndpoints
 
     private static async Task<IResult> GetAsync(AdminCall call, int id, CancellationToken cancellationToken) =>
         await ApiTokensAdmin.FindAsync(call.Db, id, call.Now, cancellationToken) is { } view
-            ? ETags.With(TypedResults.Ok(view), ApiTokensAdmin.ETagOf(view))
-            : AdminProblem.Result(StatusCodes.Status404NotFound, "token.not-found", "There's no token with that id.");
+            ? ETags.With(TypedResults.Ok(ApiTokensAdmin.ResourceOf(view)), ApiTokensAdmin.ETagOf(view))
+            : NotFound();
+
+    private static async Task<IResult> GetUseAsync(AdminCall call, int id, CancellationToken cancellationToken) =>
+        await ApiTokensAdmin.FindAsync(call.Db, id, call.Now, cancellationToken) is { } view
+            ? TypedResults.Ok(ApiTokensAdmin.UseOf(view))
+            : NotFound();
+
+    private static IResult NotFound() => AdminProblem.Result(StatusCodes.Status404NotFound, "token.not-found", "There's no token with that id.");
 
     private static async Task<IResult> RevokeAsync(AdminCall call, int id, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
     {

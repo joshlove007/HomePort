@@ -130,8 +130,15 @@
                 return;
             }
 
-            var updated = await Sync.RefreshDirectoryPhotosAsync(CancellationToken.None);
-            Snackbar.Add($"Directory photos checked; {updated} picture(s) updated.", Severity.Success);
+            var result = await Sync.RefreshPhotosAsync(CancellationToken.None);
+            if (result.Stopped)
+            {
+                Snackbar.Add($"The photo refresh stopped early ({result.Updated} picture(s) updated): the lookup account couldn't search the directory, or the directory settings changed meanwhile. Check the lookup account on the Sign-in page.", Severity.Warning);
+            }
+            else
+            {
+                Snackbar.Add($"Directory photos checked; {result.Updated} picture(s) updated.", Severity.Success);
+            }
         }
         finally
         {

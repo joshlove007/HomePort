@@ -11,7 +11,7 @@
         @foreach (var (value, title, hint) in Cards)
         {
             <label class="@($"hp-open-card{(Current == value ? " hp-open-card-on" : null)}")">
-                <input type="radio" name="tab-opens" value="@value" checked="@(Current == value)" @onchange="() => SetAsync(value)" />
+                <input type="radio" name="tab-opens" value="@value" checked="@(Current == value)" disabled="@Locked" @onchange="() => SetAsync(value)" />
                 <span class="hp-open-card-title">@title</span>
                 <span class="hp-open-card-hint">@hint</span>
             </label>
@@ -19,7 +19,7 @@
         @MoreChoices
     </div>
     <label class="hp-open-quiet">
-        <input type="radio" name="tab-opens" value="@HomePortPage" checked="@(Current == HomePortPage)" @onchange="() => SetAsync(HomePortPage)" />
+        <input type="radio" name="tab-opens" value="@HomePortPage" checked="@(Current == HomePortPage)" disabled="@Locked" @onchange="() => SetAsync(HomePortPage)" />
         Or a HomePort page (the homepage, bookmarks)
     </label>
 </fieldset>
@@ -48,7 +48,15 @@
     [Parameter]
     public RenderFragment? MoreChoices { get; set; }
 
-    private string Current => Tab.Type switch
+    /// <summary>The answer is one of MoreChoices, so none of these cards is the chosen one.</summary>
+    [Parameter]
+    public bool Elsewhere { get; set; }
+
+    /// <summary>The answer can't change for now (a docked tab is undocked first).</summary>
+    [Parameter]
+    public bool Locked { get; set; }
+
+    private string? Current => Elsewhere ? null : Tab.Type switch
     {
         TabType.Iframe => InsideHomePort,
         TabType.Internal => HomePortPage,
