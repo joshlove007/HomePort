@@ -101,6 +101,23 @@
     });
   }
 
+  // The password reminder, one of the bar's banners: closing it sets a cookie for the rest of this browser session, tied
+  // to this HomePort session, so the server leaves it out of later pages; a new sign-in shows it again. Nothing is sent
+  // to or stored on the server.
+  var reminder = document.querySelector('[data-hp-password-notice]');
+  var reminderClose = reminder ? reminder.querySelector('[data-hp-password-notice-close]') : null;
+  if (reminderClose) {
+    reminderClose.hidden = false;
+    reminderClose.addEventListener('click', function () {
+      var name = reminder.getAttribute('data-hp-password-notice-cookie');
+      var value = reminder.getAttribute('data-hp-password-notice');
+      var secure = location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = name + '=' + encodeURIComponent(value) + '; Path=/; SameSite=Lax' + secure;
+      remove(reminder, reminder.contains(document.activeElement));
+      document.dispatchEvent(new CustomEvent('hp:passwordnoticeclosed'));
+    });
+  }
+
   document.addEventListener('submit', function (event) {
     var form = event.target;
     if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-hp-dismiss')) {

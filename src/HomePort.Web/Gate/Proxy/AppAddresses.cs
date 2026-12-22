@@ -33,6 +33,12 @@ public sealed class AppAddressRequest
     /// <summary>The top bar makes room for itself (pushes the page and its fixed header down); null keeps the app's.</summary>
     public bool? BarMakesRoom { get; set; }
 
+    /// <summary>
+    /// "Let the app sign people in itself": the app's mode is <see cref="GateMode.Open"/> (no HomePort sign-in) instead of
+    /// <see cref="GateMode.Gate"/>; null keeps the app's. Only for an app with a subdomain whose mode is one of those two.
+    /// </summary>
+    public bool? AppSignsIn { get; set; }
+
     /// <summary>Where it really runs may be this computer or a link-local address (HomePort's own container, say).</summary>
     public bool AllowLocalBackend { get; set; }
 
@@ -397,7 +403,7 @@ internal static class AppAddresses
             // A co-admin can still save a tab whose app needs nothing new; anything for the gate needs an Admin. That
             // includes the tab's address, which is the app's (flipping "Opens" back and forth unlocks it in the editor).
             return plan.Existing is { } same && plan.Backend == same.BackendUrl && same.MinGroupId == GroupFor(tab) && PointsAt(tab.Url, same) &&
-                   !plan.Moves && !ChangesBar(request, same) && (!request.AllowLocalBackend || same.AllowLocalBackend)
+                   !plan.Moves && !ChangesBar(request, same) && !ChangesSignIn(request, same) && (!request.AllowLocalBackend || same.AllowLocalBackend)
                 ? (null, null)
                 : (null, plan.Existing is null ? null : OnlyAdmins);
         }
@@ -483,6 +489,11 @@ internal static class AppAddresses
             row.BarOverlapsPage = !makesRoom;
         }
 
+        if (CanChooseSignIn(row) && request.AppSignsIn is { } appSignsIn)
+        {
+            row.Mode = appSignsIn ? GateMode.Open : GateMode.Gate;
+        }
+
         row.BackendUrl = plan.Backend!;
         row.MinGroupId = GroupFor(tab);
         row.AllowLocalBackend |= request.AllowLocalBackend;
@@ -493,7 +504,8 @@ internal static class AppAddresses
 
         var trusted = row.PathPrefix is not null && !row.SameOriginConfirmed;
         row.SameOriginConfirmed |= row.PathPrefix is not null;
-        var changed = created ? null : db.Entry(row).Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name).ToList();
+        var changed = created ? null : db.Entry(row).Properties.Where(p => p.IsModified)
+            .Select(p => p.Metadata.Name == nameof(GatedApp.Mode) ? $"{p.Metadata.Name} ({p.OriginalValue} -> {p.CurrentValue})" : p.Metadata.Name).ToList();
         tab.Url = plan.Address;
         await db.SaveChangesAsync();
         if (created || changed!.Count > 0)
@@ -598,6 +610,17 @@ internal static class AppAddresses
     private static bool ChangesBar(AppAddressRequest request, GatedApp app) =>
         (request.Bar is { } bar && bar != (!app.InjectBar ? GateBarChoice.Off : app.BarStyle == GateBarStyle.TopBar ? GateBarChoice.TopBar : GateBarChoice.Pill)) ||
         (request.BarMakesRoom is { } room && room == app.BarOverlapsPage);
+
+    /// <summary>Whether the editor's "Let the app sign people in itself" differs from what <paramref name="app"/> has.</summary>
+    private static bool ChangesSignIn(AppAddressRequest request, GatedApp app) =>
+        CanChooseSignIn(app) && request.AppSignsIn is { } appSignsIn && appSignsIn != (app.Mode == GateMode.Open);
+
+    /// <summary>
+    /// The tab editor offers "Let the app sign people in itself" for an app with a subdomain whose mode is HomePort's
+    /// sign-in or none: the other modes (LAN, path rules) are set on Admin > Gate and left alone here. A path-mode app
+    /// shares HomePort's address, so it always keeps HomePort's sign-in.
+    /// </summary>
+    public static bool CanChooseSignIn(GatedApp app) => app.PathPrefix is null && app.Mode is GateMode.Gate or GateMode.Open;
 
     /// <summary>The highest group the gate lets in for a tab: the tab's own, or anyone signed in for a guests' tab.</summary>
     public static int GroupFor(Tab tab) => Math.Clamp(tab.GroupId, GroupLevels.Admin, GroupLevels.AnySignedIn);

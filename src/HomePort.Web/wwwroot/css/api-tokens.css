@@ -52,3 +52,33 @@
   margin: -.25rem 0 .25rem 2.6rem;
   color: var(--mud-palette-text-secondary);
 }
+
+/* A scope in plain words, with its name small after it; what it covers underneath. */
+.hp-frame-choices.hp-scope-choices .hp-choice-name {
+  font-family: inherit;
+  font-size: .9375rem;
+}
+
+.hp-scope-id {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--mud-palette-lines-inputs);
+  border-radius: 999px;
+  color: var(--mud-palette-text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .75rem;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.hp-more-scopes > summary {
+  margin: 4px 0;
+  color: var(--mud-palette-primary);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hp-more-scopes > summary:focus-visible {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 2px;
+}

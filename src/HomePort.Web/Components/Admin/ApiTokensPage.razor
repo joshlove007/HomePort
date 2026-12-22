@@ -24,7 +24,8 @@
     </p>
     <p>
         <strong>For an AI agent</strong> makes a short-lived token (@ApiTokensAdmin.AgentDefaultDays days by default, at most @ApiTokensAdmin.AgentMaxDays) for
-        HomePort's admin API, <code>/api/admin/v1</code>, named after the agent and you. Give it only the scopes the job needs. A token never makes
+        HomePort's admin API, <code>/api/admin/v1</code>, named after the agent and you. It starts able to read and to propose changes, which wait
+        for your approval; tick "Make everyday changes without asking" only for an agent you trust with that. Give it only the scopes the job needs. A token never makes
         another token; <code>admin:high</code> (High-risk changes) needs your two-factor code and ends after 24 hours.
     </p>
     <p>
@@ -109,33 +110,36 @@
                                  HelperText="@ExpiryHint" />
                 @if (!_agent)
                 {
-                    <fieldset class="hp-frame-choices">
+                    <fieldset class="hp-frame-choices hp-scope-choices">
                         <legend>Organizr-compatible API (/api/v2)</legend>
-                        @foreach (var (scope, description) in ApiTokenScopes.All)
+                        @foreach (var scope in ApiTokenScopes.All)
                         {
-                            <MudCheckBox T="bool" Value="_form.Scopes.Contains(scope)" ValueChanged="on => _form.Toggle(scope, on)" Dense="true" Color="Color.Primary">
-                                <span class="hp-choice-name">@scope</span>
-                                <span class="hp-choice-hint">@description</span>
-                            </MudCheckBox>
+                            @ScopeBox(scope)
                         }
                     </fieldset>
                 }
-                <fieldset class="hp-frame-choices">
+                <fieldset class="hp-frame-choices hp-scope-choices">
                     <legend>HomePort admin API (/api/admin/v1)</legend>
-                    @foreach (var (scope, description) in AdminApiScopes)
+                    @if (_agent)
                     {
-                        // admin:high needs the Admin's two-factor code: without two-factor sign-in, say so before anyone types one.
-                        var needsTwoFactor = scope == AgentScopes.AdminHigh && !_hasTwoFactor;
-                        <MudCheckBox T="bool" Value="_form.Scopes.Contains(scope)" ValueChanged="on => _form.Toggle(scope, on)" Dense="true" Color="Color.Primary"
-                                     Disabled="needsTwoFactor">
-                            <span class="hp-choice-name">@scope</span>
-                            <span class="hp-choice-hint">@description</span>
-                        </MudCheckBox>
-                        @if (needsTwoFactor)
+                        @* The three an agent usually needs first; the rest one click away. *@
+                        @foreach (var scope in AdminApiScopes.Where(s => MainAgentScopes.Contains(s.Name)))
                         {
-                            <MudText Typo="Typo.body2" Class="hp-choice-note">
-                                Needs two-factor sign-in on your account. <MudLink Href="/account/security">Set it up</MudLink>
-                            </MudText>
+                            @ScopeBox(scope)
+                        }
+                        <details class="hp-more-scopes">
+                            <summary>More permissions</summary>
+                            @foreach (var scope in AdminApiScopes.Where(s => !MainAgentScopes.Contains(s.Name)))
+                            {
+                                @ScopeBox(scope)
+                            }
+                        </details>
+                    }
+                    else
+                    {
+                        @foreach (var scope in AdminApiScopes)
+                        {
+                            @ScopeBox(scope)
                         }
                     }
                 </fieldset>
@@ -218,13 +222,33 @@
         // A service reads and proposes; applying without a person's approval is an explicit choice.
         _form = kind == ApiToken.KindService
             ? new ApiTokenForm(ApiTokensAdmin.ServiceDefaultDays, AdminTokenCommand.ServiceDefaults)
-            : new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentDefaults);
+            : new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentPreset);
     }
 
     // A scope both APIs share (once the gate's land in /api/v2) is listed once, under the Organizr-compatible API.
     private IEnumerable<(string Name, string Description)> AdminApiScopes =>
         AgentScopes.All.Where(scope => (_agent || !ApiTokenScopes.All.Any(v2 => v2.Name == scope.Name)) &&
                                        !(_agent && _kind == ApiToken.KindService && scope.Name == AgentScopes.AdminHigh));
+
+    private static readonly string[] MainAgentScopes = [AgentScopes.Read, AgentScopes.ConfigPlan, AgentScopes.ConfigApply];
+
+    /// <summary>One scope's checkbox: what it lets the token do in plain words, its name small, and what it covers.</summary>
+    private RenderFragment ScopeBox((string Name, string Description) scope) => __builder =>
+    {
+        // admin:high needs the Admin's two-factor code: without two-factor sign-in, say so before anyone types one.
+        var needsTwoFactor = scope.Name == AgentScopes.AdminHigh && !_hasTwoFactor;
+        <MudCheckBox T="bool" Value="_form.Scopes.Contains(scope.Name)" ValueChanged="on => _form.Toggle(scope.Name, on)" Dense="true" Color="Color.Primary"
+                     Disabled="needsTwoFactor">
+            <span class="hp-choice-name">@ApiTokenScopeWords.Title(scope.Name) <code class="hp-scope-id">@scope.Name</code></span>
+            <span class="hp-choice-hint">@scope.Description</span>
+        </MudCheckBox>
+        @if (needsTwoFactor)
+        {
+            <MudText Typo="Typo.body2" Class="hp-choice-note">
+                Needs two-factor sign-in on your account. <MudLink Href="/account/security">Set it up</MudLink>
+            </MudText>
+        }
+    };
 
     private string AgentNameHint =>
         string.IsNullOrWhiteSpace(_agentName)
@@ -285,7 +309,7 @@
         _agentName = null;
         _networks = null;
         _code = null;
-        _form = agent ? new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentDefaults) : new ApiTokenForm(ApiTokenRules.DefaultDays, []);
+        _form = agent ? new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentPreset) : new ApiTokenForm(ApiTokenRules.DefaultDays, []);
         _showForm = true;
         Focus.Open("#hp-token-form");
     }
@@ -398,7 +422,7 @@
                 <span class="hp-token-scopes">
                     @foreach (var scope in context.Scopes)
                     {
-                        <span class="hp-token-scope">@scope</span>
+                        <span class="hp-token-scope" title="@ApiTokenScopeWords.Title(scope)">@scope</span>
                     }
                 </span>
             </MudTd>

@@ -281,6 +281,29 @@
   font-weight: 600;
 }
 
+/* SHIP, the sister product: a card across the whole row, first, with words instead of a link to a settings page. */
+.hp-access-provider-ship {
+  grid-column: 1 / -1;
+}
+
+.hp-access-provider-ship:hover {
+  background: var(--mud-palette-surface);
+}
+
+.hp-access-ship-text {
+  max-width: 72ch;
+  margin: 8px 0 0;
+  color: var(--mud-palette-text-secondary);
+  font-size: .875rem;
+}
+
+.hp-access-ship-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 8px;
+}
+
 .hp-access-provider-actions {
   position: relative;
   z-index: 1;

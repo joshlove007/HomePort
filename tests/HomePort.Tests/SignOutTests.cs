@@ -61,6 +61,33 @@ public sealed partial class SignOutTests : IClassFixture<HomePortFactory>
         Assert.Contains("staying-user", await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task The_bars_sign_out_page_asks_once_then_signs_out_to_the_sign_in_page()
+    {
+        var user = await _factory.AddUserAsync("bar-leaving-user", GroupLevels.User);
+        using var client = await _factory.SignedInClientAsync(user);
+
+        var page = await client.GetStringAsync(new Uri("/signout", UriKind.Relative), Ct);
+        Assert.Contains("Sign out of HomePort?", page, StringComparison.Ordinal);
+        Assert.Contains("<input type=\"hidden\" name=\"then\" value=\"signin\" />", page, StringComparison.Ordinal);
+        Assert.False(await IsRevokedAsync(user));
+
+        var token = WebUtility.HtmlDecode(TokenInput().Match(page).Groups["value"].Value);
+        using var response = await client.PostAsync(
+            new Uri("/signout", UriKind.Relative),
+            new FormUrlEncodedContent([new("__RequestVerificationToken", token), new("then", "signin")]),
+            Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/signin", response.Headers.Location!.OriginalString);
+        Assert.True(await IsRevokedAsync(user));
+
+        // Signed out already (another tab): the page goes straight to signing in.
+        using var again = await client.GetAsync(new Uri("/signout", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.Redirect, again.StatusCode);
+        Assert.Contains("/signin", again.Headers.Location!.OriginalString, StringComparison.Ordinal);
+    }
+
     [GeneratedRegex("""<input(?=[^>]*name="__RequestVerificationToken")[^>]*value="(?<value>[^"]+)"[^>]*>""")]
     private static partial Regex TokenInput();
 }

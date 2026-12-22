@@ -96,6 +96,11 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
     [InlineData("gate.import", "Imported gate rules: 3 added, 0 updated, 0 unchanged, LAN networks replaced", "3 apps added, LAN networks replaced")]
     [InlineData("gate.import", "Imported gate rules: 0 added, 1 updated, 2 unchanged", "1 app updated, 2 unchanged")]
     [InlineData("gate.import", "Imported gate rules: 0 added, 0 updated, 0 unchanged", "nothing changed")]
+    // A gated app's fields in the words its editor uses; a tab's name after them stays as written.
+    [InlineData("gate.app.update", "Gated app 3 'tv.example.com': BarStyle (Pill -> TopBar), HostOnlyCookie, MinGroupId (for tab \"Mode, Enabled\")",
+        "Gated app 'tv.example.com': HomePort bar: Pill → Top bar, Use a cookie of this host only, Who can open it (for tab \"Mode, Enabled\")")]
+    [InlineData("gate.app.update", "Gated app 3 'tv.example.com': Mode (Gate -> Open), ActivityTimeoutSeconds",
+        "Gated app 'tv.example.com': Mode: Sign-in everywhere → No sign-in, HomePort only routes, Idle timeout")]
     [InlineData("homepage.update", "Homepage widget 'x': enabled True, group ３", "Homepage widget 'x': turned on, group ３")]
     [InlineData("homepage.update", "Homepage widget 'x': enabled True, group 99999999999", "Homepage widget 'x': turned on, group 99999999999")]
     [InlineData("tab.update", "Tab 3 'True group 4': enabled False", "Tab 'True group 4': turned off")]
@@ -124,6 +129,14 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
     [InlineData("oidc.lastAdminKept", "Synology's group mapping says group 42, but", "Synology's group mapping says a group that no longer exists, but")]
     public void Details_read_without_ids_booleans_or_group_numbers(string action, string detail, string words) =>
         Assert.Equal(words, AuditText.Detail(action, detail, new Dictionary<int, string> { [GroupLevels.Admin] = "Admin", [GroupLevels.User] = "User" }));
+
+    [Theory]
+    [InlineData("Other OpenID Connect", "https://SHIP.example.com/.well-known/openid-configuration", "Other OpenID Connect")]
+    [InlineData("SHIP sign-in", "https://idp.example.com/.well-known/openid-configuration", "SHIP sign-in")]
+    [InlineData("Shipyard", "https://idp.example.com/.well-known/openid-configuration", null)]
+    [InlineData("Keycloak", null, null)]
+    public void The_ship_card_finds_a_provider_that_points_at_ship(string name, string? discovery, string? found) =>
+        Assert.Equal(found, HomePort.Web.Components.Admin.Oidc.ShipSignOnCard.FindClient([(name, discovery)], ["https://ship.example.com", "", null]));
 
     [Theory]
     [InlineData("tab.update", "bob", "bob")]

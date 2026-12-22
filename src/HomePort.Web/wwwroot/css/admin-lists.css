@@ -405,6 +405,31 @@
   font-weight: 600;
 }
 
+/* "Let the app sign people in itself": the amber Public chip with what it means. */
+.hp-public-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.hp-public-warning .mud-chip {
+  flex: none;
+  margin: 0;
+}
+
+/* After a save: the sign-in check. */
+.hp-signin-check {
+  padding: 8px 12px 12px;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 12px;
+}
+
+.hp-signin-check-spinner {
+  vertical-align: middle;
+  margin-right: 4px;
+}
+
 .hp-bar-option {
   display: flex;
   align-items: center;

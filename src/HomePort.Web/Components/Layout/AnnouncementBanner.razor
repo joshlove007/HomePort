@@ -1,18 +1,30 @@
 @using HomePort.Web.Announcements
+@using HomePort.Web.SelfService
 @inject TimeProvider Time
 
 @* Announcements (Admin > Portal > Announcements). In the portal (the "bar") they sit at the top of the content column,
    above the open app: the most severe (then the newest) on one line, the others behind an "N more" chip that opens the
    stack in place (js/announcements.js; without script they all show in full). Above the sign-in card (public ones only)
    and in the admin editor's preview they show in full. The close button is a form post, which js/announcements.js
-   sends in the background. The text comes from AnnouncementText, which encodes everything typed. *@
-@if (_items.Count > 0)
+   sends in the background. The text comes from AnnouncementText, which encodes everything typed. In the portal the
+   password reminder (an Active Directory password about to expire) is one of the stack too, in its place by severity. *@
+@if (Count > 0)
 {
     <link rel="stylesheet" href="@Assets["css/announcements.css"]" />
+    @if (_reminder is not null)
+    {
+        <link rel="stylesheet" href="@Assets["css/password-expiry.css"]" />
+    }
     <section id="@(Bar ? BarId : null)" class="@Classes" aria-label="Announcements" data-hp-announcements="@(Bar ? "bar" : null)">
-        @for (var index = 0; index < _items.Count; index++)
+        @for (var index = 0; index < Count; index++)
         {
-            var item = _items[index];
+            if (index == ReminderAt && _reminder is { } reminder)
+            {
+                @Reminder(reminder, index == 0)
+                continue;
+            }
+
+            var item = _items[ReminderAt >= 0 && index > ReminderAt ? index - 1 : index];
             var hasText = !string.IsNullOrWhiteSpace(item.Text);
             <div class="hp-announcement" data-severity="@Css(item.Severity)" data-hp-announcement>
                 <span class="hp-announcement-icon" aria-hidden="true">@HomePortHeader.Svg(Icon(item.Severity))</span>
@@ -29,12 +41,7 @@
                 </div>
                 @if (Bar && index == 0)
                 {
-                    @* Shown by the script only when there's more to see: other announcements, or this one's text cut short. *@
-                    <button type="button" class="hp-announcement-toggle" aria-expanded="false" aria-controls="@BarId"
-                            aria-label="@MoreLabel" data-hp-announcements-toggle hidden>
-                        <span data-hp-announcements-toggle-text>@MoreText</span>
-                        @HomePortHeader.Svg(Icons.Material.Filled.ExpandMore)
-                    </button>
+                    @Toggle
                 }
                 @if (Preview && item.Dismissible)
                 {
@@ -82,10 +89,10 @@
     private string Classes => Bar ? "hp-announcements hp-announcements-bar" : SignInPage ? "hp-announcements hp-announcements-signin" : "hp-announcements";
 
     // The script keeps these up to date as banners are closed (js/announcements.js, label()).
-    private string MoreText => _items.Count > 1 ? $"{_items.Count - 1} more" : "More";
+    private string MoreText => Count > 1 ? $"{Count - 1} more" : "More";
 
-    private string MoreLabel => _items.Count > 1
-        ? $"{_items.Count - 1} more announcement{(_items.Count == 2 ? string.Empty : "s")}"
+    private string MoreLabel => Count > 1
+        ? $"{Count - 1} more announcement{(Count == 2 ? string.Empty : "s")}"
         : "More: show the whole announcement";
 
     // Text with nothing but words on one line reads the same in the one-line view, so it needs no "More" when it fits.
@@ -94,6 +101,55 @@
     private IReadOnlyList<Announcement> _items = [];
     private bool _canDismiss;
     private string _return = "/";
+
+    // In the portal's bar, the password reminder (PasswordExpiry) is one of the stack, in its place by severity: before
+    // the first announcement that's no more severe, so a Critical outage still comes first.
+    private PasswordReminder? _reminder;
+
+    private int Count => _items.Count + (_reminder is null ? 0 : 1);
+
+    private int ReminderAt => _reminder is { } reminder
+        ? _items.TakeWhile(item => item.Severity > reminder.Severity).Count()
+        : -1;
+
+    /// <summary>"2 more": shown by the script only when there's more to see, other banners or this one's text cut short.</summary>
+    private RenderFragment Toggle => @<button type="button" class="hp-announcement-toggle" aria-expanded="false" aria-controls="@BarId"
+                                              aria-label="@MoreLabel" data-hp-announcements-toggle hidden>
+        <span data-hp-announcements-toggle-text>@MoreText</span>
+        @HomePortHeader.Svg(Icons.Material.Filled.ExpandMore)
+    </button>;
+
+    /// <summary>
+    /// "Your password expires in 5 days", with where to change it. Closing it sets a browser-session cookie tied to this
+    /// session (js/announcements.js), so a new sign-in shows it again; nothing is written on the server.
+    /// </summary>
+    private RenderFragment Reminder(PasswordReminder reminder, bool first) =>
+        @<div class="hp-announcement hp-password-expiry" data-severity="@Css(reminder.Severity)" data-hp-announcement
+              data-hp-password-notice="@reminder.DismissValue" data-hp-password-notice-cookie="@PasswordExpiry.DismissCookie">
+            <span class="hp-announcement-icon" aria-hidden="true">@HomePortHeader.Svg(Icons.Material.Outlined.Key)</span>
+            <div class="hp-announcement-body">
+                <p class="hp-announcement-title">
+                    <span>@PasswordExpiry.Text(reminder.Notice)</span>
+                    @if (reminder.ChangeLink is { } link)
+                    {
+                        <a href="@link" target="_blank" rel="noopener noreferrer">Change it in @reminder.PortalName</a>
+                    }
+                    else
+                    {
+                        @* No password portal: only the directory changes it, and a domain-joined PC is the usual way there. *@
+                        <span>Change it on a work computer: press Ctrl+Alt+Del, then Change a password.</span>
+                    }
+                </p>
+            </div>
+            @if (first)
+            {
+                @Toggle
+            }
+            @* Shown by the script, which is what makes closing work. *@
+            <button type="button" class="hp-announcement-close" aria-label="Dismiss the password reminder" title="Dismiss" data-hp-password-notice-close hidden>
+                @HomePortHeader.Svg(Icons.Material.Filled.Close)
+            </button>
+        </div>;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -115,6 +171,7 @@
         _items = SignInPage
             ? await AnnouncementRules.PublicAsync(db, now, HttpContext.RequestAborted)
             : await AnnouncementRules.ForCallerAsync(db, caller, now, HttpContext.RequestAborted);
+        _reminder = Bar ? await PasswordExpiry.ReminderAsync(HttpContext, now) : null;
         _canDismiss = !SignInPage && caller.IsSignedIn;
         _return = HttpContext.Request.Path + HttpContext.Request.QueryString;
     }

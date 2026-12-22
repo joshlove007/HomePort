@@ -391,18 +391,25 @@ bar**):
 - **Top bar**: HomePort's header across the top of the page (56px high): the app launcher, the logo and "HomePort", the
   app's name and icon (its tab's, once HomePort's answer says which tab it is; until then its host's first label in
   words: `home-assistant.example.com` shows "Home Assistant"), the settings gear
-  (for Co-Admins and Admins, to HomePort's Admin), and the person's profile picture, which links to their HomePort
-  account. People can fold it into the pill and back.
+  (for Co-Admins and Admins, to HomePort's Admin), and the person's profile picture, which opens their account menu:
+  **Account**, **Settings** (Co-Admins and Admins), **Theme**, **Back to HomePort** and **Sign out**. People can fold it
+  into the pill and back.
 
 The pill is slightly see-through in HomePort's light or dark colours, and its buttons grow to 40px on touch screens.
 
 The launcher lists the same tabs, grouped the same way, as the launcher in HomePort's own header, for the person
 signed in. Choosing a tab goes where the portal would: a tab shown inside HomePort opens the portal at that tab, a
-new-window tab opens its address in a new window, and a "this window" tab replaces the page. Under the tiles, **Theme**
-(System, Light, Dark) is HomePort's own choice: changing it there changes it for HomePort and every app's bar, and a
-choice made in HomePort's header shows on the apps' bars too. In the pill, the launcher also has the account and
-settings links. Off is the default for apps added on Admin > Gate, and with it off nothing about the app's responses
+new-window tab opens its address in a new window, and a "this window" tab replaces the page. The first tile,
+**HomePort**, goes back to the portal. **Theme** (System, Light, Dark; in the top bar's account menu, under the tiles in
+the pill's launcher) is HomePort's own choice: changing it there changes it for HomePort and every app's bar, and a
+choice made in HomePort's header shows on the apps' bars too. In the pill, the launcher also has the account, settings
+and sign-out links. Off is the default for apps added on Admin > Gate, and with it off nothing about the app's responses
 changes.
+
+**Sign out** opens HomePort's sign-out page (`<PublicUrl>/signout`), which asks once and then signs out with the same
+form as the portal's menu (a `POST /signout` with HomePort's antiforgery token), so no other site can sign people out
+with a link. It ends the HomePort session, and with it the cookies of every app that signs in through the handshake,
+then shows HomePort's sign-in page. The bar itself never posts anything to sign out.
 
 **Make room for it** (top bar only, on by default) keeps the app whole under the bar, without a frame around it:
 
@@ -539,6 +546,11 @@ own, the **Address and HomePort bar** section has the rest:
   to edit. While you type, the editor checks it: lower-case letters, digits and single hyphens; not taken by another
   app on the gate (then it offers the next free one, `jellyfin-2`); and that the name itself reaches this HomePort
   (below). It shows the address it will get, and for a saved one, a link to open it.
+- **Who can reach it** (an address of its own only): **People who see the tab, signed in to HomePort**
+  (recommended), or **Let the app sign people in itself** (mode *No sign-in, HomePort only routes*): no HomePort sign-in, so
+  anyone on the internet reaches the app's own sign-in page. The editor marks that choice with an amber **Public**
+  chip. Only for apps with a strong sign-in of their own (two-factor, no default admin account). An app whose mode was
+  set to something else on **Admin > Gate** (LAN, path rules) keeps it, and the editor leaves the choice out.
 - **HomePort bar on its pages**: Pill (recommended), Top bar (with **Make room for it**) or Off, each with a small
   picture of where it goes.
 - **Where it really runs**: the app's own address, see below.
@@ -577,7 +589,11 @@ Then **Save**. HomePort (only for an Admin, since it changes the gate):
 - **Moves it when you ask**: a new name moves the app to that subdomain, and a path-mode app gets **Give it a subdomain
   of its own instead** once subdomains work. The old address stops opening it.
 - **Says what happened** right away, in the editor: the new address and, in path mode, whether the app works there
-  ([the test](#the-test-after-saving)). The saved tab is then shown, not edited: **Done** closes the editor, and you
+  ([the test](#the-test-after-saving)). For a subdomain, **Open it and check sign-in** opens the app in a new browser
+  tab and watches what HomePort records for your session there, the [host-only cookie](#host-only-cookie) handshake and
+  the sign-in loop check: "Signed in OK", "Sign-in loops" with what to change, or that HomePort sent the sign-in but it
+  never arrived (something else answers the name, or the address has a port). If the app doesn't ask HomePort at all,
+  you were already signed in there. The saved tab is then shown, not edited: **Done** closes the editor, and you
   open the tab again to change more.
 - **Needs the gate on.** If it's off but has LAN networks, the editor offers "Let HomePort answer for its apps when
   saving";

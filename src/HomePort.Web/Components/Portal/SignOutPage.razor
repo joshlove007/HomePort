@@ -1,0 +1,33 @@
+@page "/signout"
+@layout SignInLayout
+@inject NavigationManager Navigation
+
+@* Signing out from a link: the HomePort bar's "Sign out" on an app's page, which can't post HomePort's form itself. It
+   asks once and signs out with the portal's own form (POST /signout with its antiforgery token), so another site can't
+   sign people out with a link; then the browser lands on the sign-in page. *@
+<PageTitle>Sign out · HomePort</PageTitle>
+
+<section class="hp-card hp-signin">
+    <h1>Sign out of HomePort?</h1>
+    <p class="hp-signin-intro">You'll be signed out of HomePort and the apps you opened through it.</p>
+    <form method="post" action="@SignOutEndpoints.SignOutPath" class="hp-signin-form">
+        <AntiforgeryToken />
+        <input type="hidden" name="@SignOutEndpoints.ThenField" value="@SignOutEndpoints.ThenSignIn" />
+        <button type="submit" class="hp-button">Sign out</button>
+    </form>
+    <p class="hp-signin-links"><a href="/">Stay signed in</a></p>
+</section>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    protected override void OnInitialized()
+    {
+        // Already signed out (another tab, an expired session): straight to the sign-in page.
+        if (!CurrentUser.From(HttpContext).IsSignedIn)
+        {
+            Navigation.NavigateTo(AuthSetup.SignInPath);
+        }
+    }
+}
