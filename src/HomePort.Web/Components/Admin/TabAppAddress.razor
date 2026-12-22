@@ -104,13 +104,13 @@
     public bool IsAdmin { get; set; }
 
     private AppAddressPlan? _plan;
-    private (TabType, bool, string?, string?, int, string?, bool)? _planned;
+    private (TabType, bool, string?, string?, string?, int, string?, bool)? _planned;
     private bool _stripLoaded;
 
     protected override async Task OnParametersSetAsync()
     {
         // Worked out again only when something it depends on changed, not on every keystroke elsewhere.
-        var key = (Tab.Type, Tab.SameWindow, Tab.Name, Tab.Url, Tab.GroupId, State.Request.Backend, State.Request.ConfirmTrust);
+        var key = (Tab.Type, Tab.SameWindow, Tab.Name, Tab.Url, Tab.LocalUrl, Tab.GroupId, State.Request.Backend, State.Request.ConfirmTrust);
         if (_planned == key)
         {
             return;

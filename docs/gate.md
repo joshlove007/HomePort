@@ -423,8 +423,13 @@ That's all; HomePort (only for an Admin, since it changes the gate):
   subdomain such as `https://jellyfin.homeport.example.com/` when subdomains work (see
   [the two kinds of address](#two-kinds-of-address)), else a path on HomePort's own address such as
   `https://homeport.example.com/jellyfin/`. The tab's address becomes the new one.
-- **Creates a gated app** for it on **Admin > Gate**, marked "for a tab": the backend is the address the tab had
-  ("**Where it really runs**", under the tab editor's Advanced, changes it later), people must sign in (mode *Sign in
+- **Creates a gated app** for it on **Admin > Gate**, marked "for a tab": the backend is the address the tab had (or
+  its local address, when that's the only one), as long as it's the app's address without a page
+  (`http://192.168.1.10:8096/`). A tab that opens a page in the app (`http://192.168.1.10:8096/web/index.html`) can't
+  say where the app runs, since the gate puts every request's path after the backend's: enter it in "**Where it really
+  runs**" (under the tab editor's Advanced, also how to change it later), with a base path only if the app has one;
+  the tab then opens the app's start page on its new address. The backend can't be the app's new address itself.
+  People must sign in (mode *Sign in
   required*; LAN networks only matter if you switch the app to a LAN mode), the **highest group allowed is the tab's**
   (so the same people see the tab and get through; a tab for guests lets anyone signed in through), and the bar style is
   the default on **Admin > Gate > App addresses** (the pill unless you change it). A subdomain that HomePort's session
@@ -435,7 +440,8 @@ That's all; HomePort (only for an Admin, since it changes the gate):
   never touched: a tab whose address already is a gated app you added keeps using it. Deleting a "for a tab" app on
   **Admin > Gate** turns its tab back into a plain new-window tab with its old address.
 - **Says what happened** right away, in the editor: the new address and, in path mode, whether the app works there
-  ([the test](#the-test-after-saving)).
+  ([the test](#the-test-after-saving)). The saved tab is then shown, not edited: **Done** closes the editor, and you
+  open the tab again to change more.
 - **Needs the gate on.** If it's off but has LAN networks, the editor offers "Turn on the built-in gate when saving";
   otherwise set it up on **Admin > Gate** first.
 - **Handles clashes**: a name another app already has gets a number (`jellyfin-2`), and the editor says so.

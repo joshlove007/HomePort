@@ -125,20 +125,36 @@ internal static class AppAddresses
         };
 
         // A tab that already points at a gated app someone added by hand keeps using it.
-        if (existing is null && Uri.TryCreate(tab.Url?.Trim(), UriKind.Absolute, out var current) &&
+        var tabAddress = TabAddress(tab);
+        if (existing is null && Uri.TryCreate(tabAddress, UriKind.Absolute, out var current) &&
             await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.TabId == null && a.PathPrefix == null && a.Host == GateSettings.NormalizeHostName(current.IdnHost), cancellationToken) is { } manual)
         {
             return plan with { Manual = manual };
         }
 
-        var backendText = string.IsNullOrWhiteSpace(request.Backend) ? existing?.BackendUrl ?? tab.Url?.Trim() : request.Backend.Trim();
+        // The tab's address is where people start, perhaps a page in the app (http://nas:8096/web/index.html), and the gate
+        // puts every request's path after the backend's: only an address without a page can be taken as the backend.
+        var fromTab = string.IsNullOrWhiteSpace(request.Backend) && existing is null;
+        if (fromTab && Uri.TryCreate(tabAddress, UriKind.Absolute, out var entry) && entry.Scheme is "http" or "https" &&
+            (entry.AbsolutePath != "/" || entry.Query.Length > 0 || entry.Fragment.Length > 0))
+        {
+            return plan with
+            {
+                Problem = $"The tab's address opens {entry.PathAndQuery}{entry.Fragment}, a page in the app, so it can't tell where the app " +
+                          $"runs. Under Advanced, enter where it really runs: its address without a page, such as {entry.GetLeftPart(UriPartial.Authority)}/ " +
+                          "(with a base path only if the app has one). The tab then opens the app's start page on its new address.",
+            };
+        }
+
+        var backendText = string.IsNullOrWhiteSpace(request.Backend) ? existing?.BackendUrl ?? tabAddress : request.Backend.Trim();
         var (backend, backendError) = GateRules.CheckBackend(backendText, existing?.AllowLocalBackend ?? false);
         if (backend is null)
         {
             return plan with { Problem = $"Where it really runs: {backendError}" };
         }
 
-        if (GateSettings.NormalizeHostName(backend.IdnHost) == portalHost)
+        var backendHost = GateSettings.NormalizeHostName(backend.IdnHost);
+        if (backendHost == portalHost)
         {
             return plan with { Problem = "Where it really runs is HomePort's own address. Enter the app's own address, such as http://192.168.1.10:8096." };
         }
@@ -151,6 +167,11 @@ internal static class AppAddresses
 
         if (existing is not null)
         {
+            if (backendHost == existing.Host)
+            {
+                return plan with { Problem = SelfProxy(existing.Host) };
+            }
+
             var address = existing.PathPrefix is { } kept ? PathAddress(portal, kept) : HostAddress(portal, existing.Host);
             return plan with
             {
@@ -167,6 +188,12 @@ internal static class AppAddresses
             if (host is null)
             {
                 return plan with { Problem = $"Every name from {slug}.{domain} to {slug}-{MaxSuffix}.{domain} is taken. Rename the tab." };
+            }
+
+            // The gate would send the app's requests back to itself.
+            if (backendHost == host)
+            {
+                return plan with { Problem = SelfProxy(host) };
             }
 
             if (host != $"{slug}.{domain}")
@@ -399,6 +426,12 @@ internal static class AppAddresses
         portal.IsDefaultPort ? $"{portal.Scheme}://{host}/" : $"{portal.Scheme}://{host}:{portal.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}/";
 
     public static string PathAddress(Uri portal, string prefix) => $"{portal.GetLeftPart(UriPartial.Authority)}{prefix}/";
+
+    private static string SelfProxy(string host) =>
+        $"Where it really runs is {host}, the address the app gets on the gate. Enter the app's own address, such as http://192.168.1.10:8096.";
+
+    /// <summary>The tab's address as the portal uses it: <see cref="Tab.Url"/>, or the local one when that's empty.</summary>
+    private static string? TabAddress(Tab tab) => (string.IsNullOrWhiteSpace(tab.Url) ? tab.LocalUrl : tab.Url)?.Trim();
 
     private static string Shown(GatedApp app) => app.Host + app.PathPrefix;
 

@@ -614,6 +614,35 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
     }
 
     [Fact]
+    public async Task The_backend_comes_from_the_local_address_too_and_never_from_a_page_or_the_apps_own_host()
+    {
+        // Only the local address set: it's the one the portal opens, so it's where the app runs.
+        var (admin, local) = await SetUpAsync("Local Only " + Suffix(), gateOn: true, lan: false, wildcard: true, url: "");
+        await UpdateTabAsync(local.Id, t => (t.Url, t.LocalUrl) = (null, "http://192.168.1.51:8096/"));
+        var localPlan = await PlanAsync(await TabAsync(local.Id), new AppAddressRequest());
+        Assert.Null(localPlan.Problem);
+        Assert.Equal("http://192.168.1.51:8096/", localPlan.Backend);
+
+        // A page in the app isn't a proxy base: the admin says where it runs, and the tab opens the app's start page.
+        var page = await AddTabAsync("Entry Page " + Suffix(), GroupLevels.User, "http://192.168.1.50:8096/web/index.html");
+        Assert.Contains("a page in the app", (await PlanAsync(page, new AppAddressRequest())).Problem, StringComparison.Ordinal);
+        Assert.Contains("http://192.168.1.50:8096/", (await PlanAsync(page, new AppAddressRequest())).Problem, StringComparison.Ordinal);
+        Assert.Null((await SyncAsync(admin, page.Id, new AppAddressRequest { Backend = "http://192.168.1.50:8096" })).Error);
+        Assert.Equal("http://192.168.1.50:8096/", (await AppForAsync(page.Id))!.BackendUrl);
+
+        // The gate never proxies an app's address to itself, new or existing.
+        var name = "Loop " + Suffix();
+        var loop = await AddTabAsync(name, GroupLevels.User, $"http://{AppSlugs.For(name)}.apps.example.com:8096/");
+        var refused = await SyncAsync(admin, loop.Id, new AppAddressRequest());
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, refused.Error?.Status);
+        Assert.Contains("the address the app gets on the gate", refused.Error?.Message, StringComparison.Ordinal);
+        Assert.Null(await AppForAsync(loop.Id));
+        var pageHost = (await AppForAsync(page.Id))!.Host;
+        var moved = await SyncAsync(admin, page.Id, new AppAddressRequest { Backend = $"http://{pageHost}:8096/" });
+        Assert.Contains("the address the app gets on the gate", moved.Error?.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_compat_api_keeps_a_tabs_app_address_in_step_and_only_admins_change_it()
     {
         var (admin, tab) = await SetUpAsync("Api Tab " + Suffix(), gateOn: true, lan: false, wildcard: true);
