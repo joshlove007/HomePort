@@ -1,0 +1,281 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using HomePort.Web.Tabs;
+
+namespace HomePort.Web.Dock;
+
+/// <summary>
+/// How Dock fetches reach apps: the overall time allowed and a handler per fetch, given whether only private LAN
+/// addresses may be dialled (plain http) and what to call when a certificate is refused. Tests register a stand-in app.
+/// </summary>
+internal sealed record DockFetchSettings(TimeSpan Timeout, Func<bool, Action, HttpMessageHandler> CreateHandler)
+{
+    public static DockFetchSettings Default { get; } = new(FrameCheck.Timeout, (privateOnly, certificateRefused) =>
+        FrameCheck.CreateHandler(privateOnly ? address => FrameCheck.IsAllowedAddress(address) && DockFetch.IsPrivate(address) : FrameCheck.IsAllowedAddress,
+            certificateRefused));
+}
+
+/// <summary>What a fetch found: the value, or a sentence for the admin saying what went wrong.</summary>
+internal sealed record DockFetchResult<T>(T? Value, string? Error) where T : class;
+
+/// <summary>
+/// The fetches HomePort makes to an app it docks, only when an admin acts (protocol §10, §11.4): the manifest, its icon
+/// and the framing check. All through <see cref="FrameCheck.CreateHandler"/>: no cookies, credentials or proxy, never
+/// loopback, link-local, multicast or metadata addresses (checked on the address dialled), certificates validated,
+/// 5 seconds in all. https only; http only when HomePort itself is on http and the app is on a private address.
+/// </summary>
+internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<DockFetch> logger)
+{
+    public const string ManifestPath = ".well-known/dock-app.json";
+
+    public const int MaxIconBytes = 256 * 1024;
+
+    private static readonly IPNetwork[] PrivateNetworks =
+    [
+        IPNetwork.Parse("10.0.0.0/8"),
+        IPNetwork.Parse("172.16.0.0/12"),
+        IPNetwork.Parse("192.168.0.0/16"),
+        IPNetwork.Parse("100.64.0.0/10"),
+        IPNetwork.Parse("fc00::/7"),
+    ];
+
+    internal static bool IsPrivate(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+
+        return PrivateNetworks.Any(network => network.Contains(address));
+    }
+
+    /// <summary>Where the manifest is for an app at <paramref name="address"/>: its base path (the address's folder) plus the well-known name.</summary>
+    public static Uri ManifestUrl(Uri address)
+    {
+        var path = address.AbsolutePath;
+        var folder = path.EndsWith('/') ? path : path[..(path.LastIndexOf('/') + 1)];
+        return new Uri(address, folder + ManifestPath);
+    }
+
+    /// <summary>
+    /// Fetches and checks the manifest of the app at <paramref name="address"/>, as HomePort on <paramref name="host"/>.
+    /// One GET, no redirects, at most 64 KiB, JSON in UTF-8 only.
+    /// </summary>
+    public async Task<DockFetchResult<DockManifest>> ManifestAsync(Uri address, Uri host, CancellationToken cancellationToken)
+    {
+        if (SchemeProblem(address, host) is { } problem)
+        {
+            return new(null, problem);
+        }
+
+        var url = ManifestUrl(address);
+        var origin = DockRules.Origin(address);
+        return await SendAsync(url, null, async response =>
+        {
+            if ((int)response.StatusCode is >= 300 and < 400)
+            {
+                return new DockFetchResult<DockManifest>(null, "The app answered with a redirect. HomePort only reads a manifest at its exact address.");
+            }
+
+            if (response.StatusCode != HttpStatusCode.OK)
+            {
+                return new(null, response.StatusCode == HttpStatusCode.NotFound
+                    ? "This app doesn't have a Dock manifest (nothing at /.well-known/dock-app.json), so it can't be docked. You can still add it as an ordinary tab."
+                    : $"The app answered {(int)response.StatusCode} instead of its Dock manifest.");
+            }
+
+            if (response.Content.Headers.ContentType is not { MediaType: "application/json" } type ||
+                (type.CharSet is { } charset && !charset.Trim('"').Equals("utf-8", StringComparison.OrdinalIgnoreCase)))
+            {
+                return new(null, "The app's manifest isn't sent as JSON in UTF-8 (Content-Type: application/json).");
+            }
+
+            if (await ReadAsync(response, DockManifest.MaxBytes, cancellationToken) is not { } bytes)
+            {
+                return new(null, "The app's manifest is bigger than 64 KiB.");
+            }
+
+            string json;
+            try
+            {
+                json = new UTF8Encoding(false, true).GetString(bytes);
+            }
+            catch (DecoderFallbackException)
+            {
+                return new(null, "The app's manifest isn't valid UTF-8.");
+            }
+
+            return DockManifest.Parse(json, origin, out var errors) is { } manifest
+                ? new(manifest, null)
+                : new(null, "The app's manifest has problems: " + string.Join(" ", errors.Take(5)));
+        }, cancellationToken);
+    }
+
+    /// <summary>The manifest's PNG icon, for HomePort's own image checks, or null when it has none or it can't be had.</summary>
+    public async Task<byte[]?> IconAsync(DockManifest manifest, Uri host, CancellationToken cancellationToken)
+    {
+        if (manifest.Icons.FirstOrDefault(icon => icon.Type == "image/png") is not { } icon || !Uri.TryCreate(manifest.Origin + icon.Src, UriKind.Absolute, out var url) ||
+            SchemeProblem(url, host) is not null)
+        {
+            return null;
+        }
+
+        var result = await SendAsync(url, null, async response =>
+            response.StatusCode == HttpStatusCode.OK && response.Content.Headers.ContentType?.MediaType == "image/png" &&
+            await ReadAsync(response, MaxIconBytes, cancellationToken) is { } bytes
+                ? new DockFetchResult<byte[]>(bytes, null)
+                : new DockFetchResult<byte[]>(null, "No usable icon."), cancellationToken);
+        return result.Value;
+    }
+
+    /// <summary>
+    /// The framing check that proves a pairing (protocol §10.4): one GET of the embed URL, as a browser asks for a frame
+    /// (<c>Sec-Fetch-Dest: iframe</c>), headers only. Redirects are followed only on the app's exact origin, at most 3.
+    /// It passes only when the final answer's CSP <c>frame-ancestors</c> allows HomePort's origin.
+    /// </summary>
+    public async Task<DockFetchResult<DockFraming>> FramingAsync(Uri embed, Uri host, bool sameSite, CancellationToken cancellationToken)
+    {
+        if (SchemeProblem(embed, host) is { } problem)
+        {
+            return new(null, problem);
+        }
+
+        var origin = DockRules.Origin(embed);
+        var url = embed;
+        for (var hop = 0; hop <= FrameCheck.MaxRedirects; hop++)
+        {
+            var next = default(Uri);
+            var result = await SendAsync(url, sameSite ? "same-site" : "cross-site", response =>
+            {
+                if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
+                {
+                    next = new Uri(url, location);
+                    return Task.FromResult(new DockFetchResult<DockFraming>(null, null));
+                }
+
+                return Task.FromResult(Judge(response, url, host));
+            }, cancellationToken);
+            if (next is null)
+            {
+                return result;
+            }
+
+            if (DockRules.Origin(next) != origin || !string.IsNullOrEmpty(next.UserInfo))
+            {
+                return new(null, "The app sent HomePort to another address while checking, so it couldn't tell whether the app allows being shown here.");
+            }
+
+            url = next;
+        }
+
+        return new(null, "The app redirected too many times while HomePort checked it.");
+    }
+
+    /// <summary>What a page's headers say about being framed by <paramref name="host"/>: allowed only by an explicit CSP <c>frame-ancestors</c>.</summary>
+    internal static DockFetchResult<DockFraming> Judge(HttpResponseMessage response, Uri app, Uri host)
+    {
+        var policies = response.Headers.TryGetValues("Content-Security-Policy", out var csp) ? csp.ToList() : [];
+        var lists = FrameCheck.FrameAncestors(policies);
+        if (lists.Count == 0)
+        {
+            return new(null, $"The app doesn't list {DockRules.Origin(host)} in its Content-Security-Policy frame-ancestors yet. Pair it on the app's side, then check again.");
+        }
+
+        if (!lists.All(sources => FrameCheck.SourcesAllow(sources, app, host)))
+        {
+            return new(null, $"The app doesn't allow {DockRules.Origin(host)} to show it (Content-Security-Policy frame-ancestors). Pair it on the app's side, then check again.");
+        }
+
+        // Allowed, but maybe by a wildcard that lets any site show it.
+        var named = lists.All(sources => sources.Any(source =>
+            !source.Contains('*', StringComparison.Ordinal) && !source.EndsWith(':') && FrameCheck.SourcesAllow([source], app, host)));
+        return new(new DockFraming(AnySite: !named), null);
+    }
+
+    private static string? SchemeProblem(Uri url, Uri host) => url.Scheme switch
+    {
+        "https" => null,
+        "http" when host.Scheme == Uri.UriSchemeHttp => null,
+        "http" => "HomePort is on https, so it only docks apps on https addresses.",
+        _ => "Only http:// and https:// addresses can be docked.",
+    };
+
+    private async Task<DockFetchResult<T>> SendAsync<T>(Uri url, string? frameSite, Func<HttpResponseMessage, Task<DockFetchResult<T>>> read,
+        CancellationToken cancellationToken) where T : class
+    {
+        var certificateRefused = false;
+        using var http = new HttpClient(settings.CreateHandler(url.Scheme == Uri.UriSchemeHttp, () => certificateRefused = true)) { Timeout = settings.Timeout };
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(settings.Timeout);
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.UserAgent.ParseAdd("HomePort");
+        if (frameSite is not null)
+        {
+            // As a browser asks for a page it's about to show in a frame: an app may answer frames and windows differently.
+            request.Headers.TryAddWithoutValidation("Sec-Fetch-Dest", "iframe");
+            request.Headers.TryAddWithoutValidation("Sec-Fetch-Mode", "navigate");
+            request.Headers.TryAddWithoutValidation("Sec-Fetch-Site", frameSite);
+        }
+        else
+        {
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        }
+
+        try
+        {
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token);
+            return await read(response);
+        }
+        catch (Exception exception) when (FrameCheck.IsBlockedAddress(exception))
+        {
+            return new(default, url.Scheme == Uri.UriSchemeHttp
+                ? "HomePort only docks an http:// app on a private network address, and never one on this computer."
+                : "HomePort doesn't contact that address (this computer, link-local or cloud metadata addresses).");
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new(default, "The app didn't answer in time.");
+        }
+        catch (HttpRequestException) when (certificateRefused)
+        {
+            return new(default, "HomePort doesn't trust the app's https certificate.");
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException)
+        {
+            LogUnreachable(logger, url.IdnHost, exception.GetType().Name);
+            return new(default, "HomePort couldn't reach the app. Check the address.");
+        }
+    }
+
+    /// <summary>The body, or null when it's longer than <paramref name="limit"/> bytes (reading stops there).</summary>
+    private static async Task<byte[]?> ReadAsync(HttpResponseMessage response, int limit, CancellationToken cancellationToken)
+    {
+        if (response.Content.Headers.ContentLength > limit)
+        {
+            return null;
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
+        {
+            if (buffer.Length + read > limit)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return buffer.ToArray();
+    }
+
+    [LoggerMessage(EventId = 1420, Level = LogLevel.Warning, Message = "Dock fetch from {Host} couldn't reach it ({Error})")]
+    private static partial void LogUnreachable(ILogger logger, string host, string error);
+}
+
+/// <summary>A passed framing check. <see cref="AnySite"/>: the app lets any site show it (a wildcard), worth telling the admin.</summary>
+internal sealed record DockFraming(bool AnySite);

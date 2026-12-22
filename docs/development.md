@@ -803,6 +803,40 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   document`, and with it the bar, away from them). It holds no list of apps, so an active worker from before an app
   was added can't answer for it either.
 
+### Docked apps
+
+HomePort is a Dock host: wire version 1, document revision 1.0 of [the Dock protocol](dock/protocol.md) (the spec;
+the admin guide is [docking.md](docking.md)). Everything is in `Dock/`, plus `Components/Admin/DockSection.razor` (the
+tab editor's part) and `DockReturnPage.razor` (`/admin/dock/return`).
+
+- **Data.** The settings section `tabs.dock` (`DockApps`, a few apps, so no table): per tab id, the app's origin, the
+  granted capabilities, browser features and extra sandbox tokens (space-separated), the manifest snapshot, who paired
+  it and when, whether by hand, whether weaker isolation was accepted, and the last framing check. Every change drops
+  entries whose tab is gone, and deleting a tab (editor or compat route) drops its entry. A docked tab stays an
+  ordinary `Tab` (type Iframe, `Url` = origin + `embed.url`); the runtime ignores the entry when the tab's address no
+  longer has its origin.
+- **Rules.** `DockRules` has the protocol's path (§9), token and text (§6) checks; `DockManifest` parses strictly
+  (`AllowDuplicateProperties = false`, no comments or trailing commas) and checks the schema and §9 against the origin;
+  `DockGrants` is what HomePort implements and may grant (capabilities, the permission allowlist, `allow-downloads` and
+  `allow-modals`).
+- **Fetches** (`DockFetch`, only when an Admin acts, through `FrameCheckGate`'s 6 a minute and audited as
+  `tab.dock.*` with host and port only): `FrameCheck.CreateHandler` (no cookies, credentials or proxy, never loopback,
+  link-local, multicast or metadata addresses, on the dialled address), 5 seconds, https only (http only when HomePort
+  is on http and the app's address is private). The manifest: one GET, no redirects, 64 KiB, `application/json` in
+  UTF-8. The icon: the manifest's PNG, at most 256 KiB, stored through `IconFiles`. The framing check: one GET of the
+  embed URL with `Sec-Fetch-Dest: iframe` (apps answer frames and windows differently), headers only, redirects only on
+  the app's exact origin (at most 3); it passes only on an explicit CSP `frame-ancestors` that allows HomePort's origin
+  (`*` or a bare scheme passes with a warning).
+- **Pairing** (`DockPairing`, `DockConnect`). `state` is 32 random bytes, kept in memory as a SHA-256 hash for 10
+  minutes with the admin, their session, HomePort's origin, the manifest and a copy of the tab being edited. The
+  approval page opens at the top level. `/admin/dock/return` only shows what came back (`Referrer-Policy: no-referrer`,
+  `no-store`); **Finish** takes the state (same admin and session, still an Admin, once), grants the intersection of
+  what was asked and returned, runs the framing check and only then saves the tab and its `DockApp` in one transaction.
+  `host_origin` is `HomePort__PublicUrl` when set; the editor refuses to pair from another address. Never HomePort's
+  own origin, never a host the gate serves. Cookie scope (`DockSites.ReachingCookiesAsync`): anything on
+  `HomePort__CookieDomain` that covers the app's host is listed, and a HomePort sign-in among it needs the admin's
+  "weaker isolation" acceptance. Same site is the last-two-labels heuristic (three under well-known two-level suffixes).
+
 ### Iframe security
 
 Each iframe tab has a preset, `Tabs.IframeSecurity`, that decides its pane's `sandbox`, `allow` and `referrerpolicy`

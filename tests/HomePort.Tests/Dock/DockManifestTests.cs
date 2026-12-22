@@ -1,0 +1,142 @@
+using HomePort.Web.Dock;
+
+namespace HomePort.Tests.Dock;
+
+public sealed class DockManifestTests
+{
+    private const string App = "https://ship.example.test";
+
+    private static string Docs(string file)
+    {
+        for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
+        {
+            var path = Path.Combine(folder.FullName, "docs", "dock", file);
+            if (File.Exists(path))
+            {
+                return File.ReadAllText(path);
+            }
+        }
+
+        throw new FileNotFoundException(file);
+    }
+
+    private static DockManifest Valid(string json)
+    {
+        var manifest = DockManifest.Parse(json, App, out var errors);
+        Assert.True(manifest is not null, string.Join(" ", errors));
+        return manifest!;
+    }
+
+    private static IReadOnlyList<string> Invalid(string json)
+    {
+        Assert.Null(DockManifest.Parse(json, App, out var errors));
+        Assert.NotEmpty(errors);
+        return errors;
+    }
+
+    /// <summary>The fake app's manifest with one top-level field replaced (or removed, for null).</summary>
+    private static string With(string field, string? value)
+    {
+        var node = System.Text.Json.Nodes.JsonNode.Parse(FakeDockApp.DefaultManifest)!.AsObject();
+        node.Remove(field);
+        if (value is not null)
+        {
+            node[field] = System.Text.Json.Nodes.JsonNode.Parse(value);
+        }
+
+        return node.ToJsonString();
+    }
+
+    [Fact]
+    public void The_specs_example_is_valid()
+    {
+        var manifest = Valid(Docs("example-dock-app.json"));
+
+        Assert.Equal("SHIP", manifest.Name);
+        Assert.Equal([1], manifest.SupportedVersions);
+        Assert.Equal(["theme", "navigate", "sections", "badge", "search", "shortcuts"], manifest.Capabilities);
+        Assert.Equal(["allow-downloads", "allow-modals"], manifest.Sandbox);
+        Assert.True(manifest.SameSiteRequired);
+        Assert.Equal(new DockSearch(15, 500, 2), manifest.Search);
+        Assert.Equal("/connect/dock", manifest.PairingPath);
+        Assert.Equal("https://ship.example.test/", manifest.EmbedUrl);
+        Assert.Equal(6, manifest.Sections.Count);
+    }
+
+    [Fact]
+    public void Defaults_fill_in_what_a_minimal_manifest_leaves_out()
+    {
+        var manifest = Valid("""{"manifestVersion":1,"supportedVersions":[1],"id":"min","name":"Min","capabilities":[]}""");
+
+        Assert.Equal("/", manifest.EmbedPath);
+        Assert.Equal(DockSearch.Default, manifest.Search);
+        Assert.Null(manifest.PairingPath);
+        Assert.Empty(manifest.Icons);
+    }
+
+    [Fact]
+    public void Unknown_fields_and_tokens_are_ignored_not_errors()
+    {
+        var manifest = Valid(With("future", """{"anything": [1, 2]}"""));
+
+        Assert.Contains("telepathy", manifest.Capabilities);
+        Assert.Contains("allow-top-navigation", manifest.Sandbox);
+    }
+
+    [Theory]
+    [InlineData("manifestVersion", null)]
+    [InlineData("manifestVersion", "2")]
+    [InlineData("supportedVersions", "[]")]
+    [InlineData("supportedVersions", "[1, 1]")]
+    [InlineData("supportedVersions", "[0]")]
+    [InlineData("supportedVersions", "[1.5]")]
+    [InlineData("id", "\"Not A Token\"")]
+    [InlineData("name", "\"\"")]
+    [InlineData("name", "\"\u200b\u202e\"")]
+    [InlineData("name", "\"A name that is far longer than forty characters in all\"")]
+    [InlineData("name", "42")]
+    [InlineData("version", "\"1.0 beta\"")]
+    [InlineData("capabilities", null)]
+    [InlineData("capabilities", "\"theme\"")]
+    [InlineData("capabilities", "[\"theme\", \"theme\"]")]
+    [InlineData("icons", "[{\"src\": \"https://cdn.example/icon.png\", \"type\": \"image/png\"}]")]
+    [InlineData("icons", "[{\"src\": \"//cdn.example/icon.png\", \"type\": \"image/png\"}]")]
+    [InlineData("icons", "[{\"src\": \"/icon.gif\", \"type\": \"image/gif\"}]")]
+    [InlineData("icons", "[{\"src\": \"/icon.png\", \"sizes\": \"0x10\", \"type\": \"image/png\"}]")]
+    [InlineData("icons", "[]")]
+    [InlineData("embed", "{\"url\": \"//evil.example/\"}")]
+    [InlineData("embed", "{\"url\": \"/\\t/evil.example\"}")]
+    [InlineData("embed", "{\"sameSiteRequired\": \"yes\"}")]
+    [InlineData("embed", "{\"sandbox\": [\"allow-modals\", \"allow-modals\"]}")]
+    [InlineData("sections", "[{\"id\": \"a\", \"label\": \"A\", \"path\": \"/a/..//other.example/x\"}]")]
+    [InlineData("sections", "[{\"id\": \"a\", \"label\": \"A\"}]")]
+    [InlineData("search", "{\"maxResults\": 21}")]
+    [InlineData("search", "{\"timeoutMs\": 50}")]
+    [InlineData("pairing", "{}")]
+    [InlineData("homepage", "\"http://github.com/x\"")]
+    [InlineData("oidc", "{\"issuer\": \"http://id.example\"}")]
+    public void Breaking_a_schema_or_protocol_rule_is_an_error(string field, string? value) => Invalid(With(field, value));
+
+    [Fact]
+    public void More_than_eight_sections_is_an_error()
+    {
+        var sections = string.Join(',', Enumerable.Range(0, 9).Select(i => $$"""{"id":"s{{i}}","label":"S{{i}}","path":"/s{{i}}"}"""));
+        Invalid(With("sections", $"[{sections}]"));
+    }
+
+    [Theory]
+    [InlineData("""{"manifestVersion":1, /* note */ "supportedVersions":[1],"id":"a","name":"A","capabilities":[]}""")]
+    [InlineData("""{"manifestVersion":1,"supportedVersions":[1],"id":"a","name":"A","capabilities":[],}""")]
+    [InlineData("""{"manifestVersion":1,"supportedVersions":[1],"id":"a","name":"A","name":"B","capabilities":[]}""")]
+    [InlineData("""[1]""")]
+    [InlineData("""not json""")]
+    public void Parsing_is_strict(string json) => Invalid(json);
+
+    [Fact]
+    public void Text_is_cleaned_for_display()
+    {
+        var manifest = Valid(With("name", "\"  Fake \\u202e SHIP \""));
+
+        Assert.Equal("Fake SHIP", manifest.Name);
+    }
+}

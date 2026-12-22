@@ -1,0 +1,345 @@
+using System.Text.Json;
+
+namespace HomePort.Web.Dock;
+
+internal sealed record DockIcon(string Src, string? Sizes, string Type);
+
+internal sealed record DockSection(string Id, string Label, string Path, string? Requires);
+
+internal sealed record DockLink(string Rel, string Path, string? Label);
+
+internal sealed record DockSearch(int MaxResults, int TimeoutMs, int MinQueryLength)
+{
+    public static DockSearch Default { get; } = new(10, 1000, 2);
+}
+
+/// <summary>
+/// An app's Dock manifest (<c>/.well-known/dock-app.json</c>, protocol §11), checked against
+/// <c>docs/dock/dock-app.schema.json</c> and the protocol's own rules: every path (§9) against the app's origin, text
+/// cleaned (§6). Unknown fields are ignored; anything else wrong is an error and the manifest isn't used.
+/// </summary>
+internal sealed class DockManifest
+{
+    public const int MaxBytes = 64 * 1024;
+
+    public required string Origin { get; init; }
+
+    /// <summary>The manifest exactly as fetched, kept as the snapshot.</summary>
+    public required string Json { get; init; }
+
+    public required IReadOnlyList<int> SupportedVersions { get; init; }
+
+    public required string Id { get; init; }
+
+    public required string Name { get; init; }
+
+    public string? Version { get; init; }
+
+    public string? Description { get; init; }
+
+    public IReadOnlyList<DockIcon> Icons { get; init; } = [];
+
+    /// <summary>What the tab loads, checked (§9): a path on <see cref="Origin"/>.</summary>
+    public string EmbedPath { get; init; } = "/";
+
+    public bool SameSiteRequired { get; init; }
+
+    public IReadOnlyList<string> Permissions { get; init; } = [];
+
+    public IReadOnlyList<string> Sandbox { get; init; } = [];
+
+    public required IReadOnlyList<string> Capabilities { get; init; }
+
+    public IReadOnlyList<DockSection> Sections { get; init; } = [];
+
+    public IReadOnlyList<DockLink> Links { get; init; } = [];
+
+    public DockSearch Search { get; init; } = DockSearch.Default;
+
+    public string? PairingPath { get; init; }
+
+    public string? Homepage { get; init; }
+
+    public string EmbedUrl => Origin + EmbedPath;
+
+    /// <summary>Parses and checks <paramref name="json"/> for the app on <paramref name="origin"/>; null with the problems when it fails.</summary>
+    public static DockManifest? Parse(string json, string origin, out IReadOnlyList<string> errors)
+    {
+        var problems = new List<string>();
+        errors = problems;
+        try
+        {
+            using var document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
+            var reader = new Reader(origin, problems);
+            var manifest = reader.Manifest(document.RootElement, json);
+            return problems.Count == 0 ? manifest : null;
+        }
+        catch (JsonException)
+        {
+            problems.Add("It isn't valid JSON (comments, trailing commas and repeated names aren't allowed).");
+            return null;
+        }
+    }
+
+    /// <summary>A snapshot HomePort stored itself: parsed the same way, null if it somehow no longer passes.</summary>
+    public static DockManifest? FromSnapshot(string json, string origin) => Parse(json, origin, out _);
+
+    /// <summary>Walks the JSON, collecting every problem with where it is.</summary>
+    private sealed class Reader(string origin, List<string> problems)
+    {
+        public DockManifest? Manifest(JsonElement root, string json)
+        {
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                problems.Add("It must be a JSON object.");
+                return null;
+            }
+
+            if (!root.TryGetProperty("manifestVersion", out var format) || format.ValueKind != JsonValueKind.Number || !format.TryGetInt32(out var number) || number != 1)
+            {
+                problems.Add("manifestVersion must be 1.");
+            }
+
+            var versions = Array(root, "supportedVersions", 1, 8, required: true, unique: true, (item, at) =>
+                item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out var version) && version >= 1 ? version : Fail<int>(at, "must be a whole number of at least 1"));
+            var id = Token(root, "id", required: true);
+            var name = Label(root, "name", 40, required: true);
+            var version = String(root, "version", 1, 32, value => value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '+' or '-'), "may only use letters, digits, '.', '+' and '-'");
+            var description = String(root, "description", 0, 200) is { } text ? DockRules.Text(text, 200) : null;
+            var icons = Array(root, "icons", 1, 4, required: false, unique: false, Icon);
+            var capabilities = Array(root, "capabilities", 0, 16, required: true, unique: true, TokenItem);
+
+            var embedPath = "/";
+            var sameSite = false;
+            List<string> permissions = [];
+            List<string> sandbox = [];
+            if (Object(root, "embed") is { } embed)
+            {
+                embedPath = Path(embed, "embed.url") ?? "/";
+                if (embed.TryGetProperty("sameSiteRequired", out var flag))
+                {
+                    sameSite = flag.ValueKind == JsonValueKind.True || (flag.ValueKind != JsonValueKind.False && Fail<bool>("embed.sameSiteRequired", "must be true or false"));
+                }
+
+                permissions = Array(embed, "permissions", 0, 16, required: false, unique: true, TokenItem, "embed.");
+                sandbox = Array(embed, "sandbox", 0, 8, required: false, unique: true, TokenItem, "embed.");
+            }
+
+            var sections = Array(root, "sections", 0, 8, required: false, unique: false, (item, at) =>
+                item.ValueKind != JsonValueKind.Object ? Fail<DockSection>(at, "must be an object")
+                : new DockSection(Token(item, "id", true, at) ?? string.Empty, Label(item, "label", 40, true, at) ?? string.Empty,
+                    Path(item, $"{at}.path", required: true) ?? "/", Token(item, "requires", false, at)));
+            var links = Array(root, "links", 0, 8, required: false, unique: false, (item, at) =>
+                item.ValueKind != JsonValueKind.Object ? Fail<DockLink>(at, "must be an object")
+                : new DockLink(Token(item, "rel", true, at) ?? string.Empty, Path(item, $"{at}.path", required: true) ?? "/", Label(item, "label", 40, false, at)));
+
+            var search = DockSearch.Default;
+            if (Object(root, "search") is { } limits)
+            {
+                search = new DockSearch(Integer(limits, "search.maxResults", 1, 20) ?? 10, Integer(limits, "search.timeoutMs", 100, 1500) ?? 1000,
+                    Integer(limits, "search.minQueryLength", 1, 10) ?? 2);
+            }
+
+            string? pairing = null;
+            if (Object(root, "pairing") is { } pair)
+            {
+                pairing = Path(pair, "pairing.url", required: true);
+            }
+
+            if (Object(root, "oidc") is { } oidc)
+            {
+                HttpsUrl(oidc, "oidc.issuer");
+                Path(oidc, "oidc.redirectPath");
+            }
+
+            return new DockManifest
+            {
+                Origin = origin,
+                Json = json,
+                SupportedVersions = versions,
+                Id = id ?? string.Empty,
+                Name = name ?? string.Empty,
+                Version = version,
+                Description = description,
+                Icons = icons,
+                EmbedPath = embedPath,
+                SameSiteRequired = sameSite,
+                Permissions = permissions,
+                Sandbox = sandbox,
+                Capabilities = capabilities,
+                Sections = sections,
+                Links = links,
+                Search = search,
+                PairingPath = pairing,
+                Homepage = HttpsUrl(root, "homepage"),
+            };
+        }
+
+        private DockIcon Icon(JsonElement item, string at)
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                return Fail<DockIcon>(at, "must be an object");
+            }
+
+            var src = Path(item, $"{at}.src", required: true) ?? "/";
+            var sizes = String(item, "sizes", 1, 9, value => value == "any" || SizePattern(value), "must be \"any\" or like \"192x192\"", at);
+            var type = String(item, "type", 1, 20, value => value is "image/svg+xml" or "image/png", "must be image/svg+xml or image/png", at, required: true);
+            return new DockIcon(src, sizes, type ?? string.Empty);
+        }
+
+        private static bool SizePattern(string value) =>
+            value.Split('x') is [var width, var height] && Dimension(width) && Dimension(height);
+
+        private static bool Dimension(string value) => value.Length is >= 1 and <= 4 && value[0] != '0' && value.All(char.IsAsciiDigit);
+
+        private string TokenItem(JsonElement item, string at) =>
+            item.ValueKind == JsonValueKind.String && DockRules.IsToken(item.GetString()) ? item.GetString()! : Fail<string>(at, "must be a lowercase token");
+
+        private List<T> Array<T>(JsonElement parent, string name, int min, int max, bool required, bool unique, Func<JsonElement, string, T> item, string prefix = "")
+        {
+            var at = prefix + name;
+            if (!parent.TryGetProperty(name, out var value))
+            {
+                if (required)
+                {
+                    problems.Add($"{at} is missing.");
+                }
+
+                return [];
+            }
+
+            if (value.ValueKind != JsonValueKind.Array)
+            {
+                return Fail<List<T>>(at, "must be a list") ?? [];
+            }
+
+            var count = value.GetArrayLength();
+            if (count < min || count > max)
+            {
+                problems.Add(min == 0 ? $"{at} may have at most {max} entries." : $"{at} must have {min} to {max} entries.");
+                return [];
+            }
+
+            var items = value.EnumerateArray().Select((element, index) => item(element, $"{at}[{DockRules.Number(index)}]")).ToList();
+            if (unique && items.Distinct().Count() != items.Count)
+            {
+                problems.Add($"{at} lists something twice.");
+            }
+
+            return items;
+        }
+
+        private JsonElement? Object(JsonElement parent, string name)
+        {
+            if (!parent.TryGetProperty(name, out var value))
+            {
+                return null;
+            }
+
+            if (value.ValueKind == JsonValueKind.Object)
+            {
+                return value;
+            }
+
+            problems.Add($"{name} must be an object.");
+            return null;
+        }
+
+        private string? String(JsonElement parent, string name, int min, int max, Func<string, bool>? valid = null, string? rule = null, string? at = null, bool required = false)
+        {
+            var where = at is null ? name : $"{at}.{name}";
+            if (!parent.TryGetProperty(name, out var value))
+            {
+                if (required)
+                {
+                    problems.Add($"{where} is missing.");
+                }
+
+                return null;
+            }
+
+            if (value.ValueKind != JsonValueKind.String)
+            {
+                return Fail<string>(where, "must be text");
+            }
+
+            var text = value.GetString()!;
+            var length = DockRules.Length(text);
+            if (length < min || length > max)
+            {
+                return Fail<string>(where, min == 0 ? $"may be at most {max} characters" : $"must be {min} to {max} characters");
+            }
+
+            return valid is null || valid(text) ? text : Fail<string>(where, rule!);
+        }
+
+        private string? Token(JsonElement parent, string name, bool required = false, string? at = null)
+        {
+            var text = String(parent, name, 1, 64, DockRules.IsToken, "must be a lowercase token (letters, digits, '.', '_' and '-')", at, required);
+            return text;
+        }
+
+        /// <summary>A label: 1 to <paramref name="limit"/> characters with something left after the text rules.</summary>
+        private string? Label(JsonElement parent, string name, int limit, bool required = false, string? at = null)
+        {
+            if (String(parent, name, 1, limit, at: at, required: required) is not { } raw)
+            {
+                return null;
+            }
+
+            return DockRules.Text(raw, limit) ?? Fail<string>(at is null ? name : $"{at}.{name}", "has no visible text");
+        }
+
+        private string? Path(JsonElement parent, string at, bool required = false)
+        {
+            var name = at[(at.LastIndexOf('.') + 1)..];
+            if (!parent.TryGetProperty(name, out var value))
+            {
+                if (required)
+                {
+                    problems.Add($"{at} is missing.");
+                }
+
+                return null;
+            }
+
+            return value.ValueKind == JsonValueKind.String && DockRules.Path(value.GetString(), origin) is { } path
+                ? path
+                : Fail<string>(at, "must be a path on the app's own address, starting with a single /");
+        }
+
+        private int? Integer(JsonElement parent, string at, int min, int max)
+        {
+            var name = at[(at.LastIndexOf('.') + 1)..];
+            if (!parent.TryGetProperty(name, out var value))
+            {
+                return null;
+            }
+
+            return value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number >= min && number <= max
+                ? number
+                : Fail<int?>(at, $"must be a whole number from {min} to {max}");
+        }
+
+        private string? HttpsUrl(JsonElement parent, string at)
+        {
+            var name = at[(at.LastIndexOf('.') + 1)..];
+            if (!parent.TryGetProperty(name, out var value))
+            {
+                return null;
+            }
+
+            return value.ValueKind == JsonValueKind.String && value.GetString() is { Length: <= 500 } text &&
+                   text.StartsWith("https://", StringComparison.Ordinal) && Uri.TryCreate(text, UriKind.Absolute, out _)
+                ? text
+                : Fail<string>(at, "must be an https:// address");
+        }
+
+        private T Fail<T>(string at, string rule)
+        {
+            problems.Add($"{at} {rule}.");
+            return default!;
+        }
+    }
+}
