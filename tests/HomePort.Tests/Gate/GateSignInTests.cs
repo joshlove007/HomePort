@@ -108,6 +108,53 @@ public sealed class GateSignInTests
         Assert.NotNull(factory.Services.GetRequiredService<GateSignInLoops>().LastLoop(appId));
     }
 
+    [Fact]
+    public async Task The_tab_editors_sign_in_check_reads_the_handshake_and_the_loop_check()
+    {
+        await using var backend = await GateBackend.StartAsync();
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        var admin = await factory.AddUserAsync("check-admin", GroupLevels.Admin);
+        var looper = await factory.AddUserAsync("check-looper", GroupLevels.Admin);
+        var appId = await AddAppWithDefaultsAsync(factory, admin, "checked.example.com", backend.Url);
+        var since = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(5);
+        var browser = await Browser.SignedInAsync(factory, admin);
+        var refused = await Browser.SignedInAsync(factory, looper, refuses: name => name.EndsWith(GateHandshake.HostCookie, StringComparison.Ordinal));
+        var session = await SessionOfAsync(factory, admin);
+        var looping = await SessionOfAsync(factory, looper);
+
+        Assert.Equal(AppSignInState.Waiting, await CheckAsync(factory, appId, session, since));
+
+        // HomePort issued a code that never came back to the app's host.
+        await factory.UpdateAsync(async db =>
+        {
+            db.GateHandshakeCodes.Add(new GateHandshakeCode { Id = "unredeemed", AppId = appId, SessionId = session, Expires = DateTime.UtcNow.AddSeconds(60) });
+            await db.SaveChangesAsync(Cancel);
+        });
+        Assert.Equal(AppSignInState.HandedOver, await CheckAsync(factory, appId, session, since));
+
+        (await browser.FollowAsync(new Uri("https://checked.example.com/"))).Response.Dispose();
+        (await refused.FollowAsync(new Uri("https://checked.example.com/"))).Response.Dispose();
+
+        Assert.Equal(AppSignInState.SignedIn, await CheckAsync(factory, appId, session, since));
+        Assert.Equal(AppSignInState.Loops, await CheckAsync(factory, appId, looping, since));
+        // A code from before the check started says nothing about it.
+        Assert.Equal(AppSignInState.Waiting, await CheckAsync(factory, appId, session, DateTimeOffset.UtcNow + TimeSpan.FromMinutes(2)));
+    }
+
+    private static async Task<AppSignInState> CheckAsync(HomePortFactory factory, int appId, string sessionId, DateTimeOffset since)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        return await AppSignInCheck.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), factory.Services.GetRequiredService<GateSignInLoops>(),
+            appId, sessionId, since, Cancel);
+    }
+
+    private static async Task<string> SessionOfAsync(HomePortFactory factory, User user)
+    {
+        var id = string.Empty;
+        await factory.UpdateAsync(async db => id = await db.Sessions.Where(s => s.UserId == user.Id && !s.Revoked).Select(s => s.Id).SingleAsync(Cancel));
+        return id;
+    }
+
     /// <summary>What Admin > Gate's Add app saves when only the host, the backend and "local backend" are filled in.</summary>
     private static async Task<int> AddAppWithDefaultsAsync(HomePortFactory factory, User admin, string host, string backendUrl)
     {

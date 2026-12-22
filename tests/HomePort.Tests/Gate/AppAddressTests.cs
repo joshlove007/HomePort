@@ -649,6 +649,32 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
     }
 
     [Fact]
+    public async Task The_app_may_sign_people_in_itself_and_a_mode_set_on_the_gate_page_is_left_alone()
+    {
+        var (admin, tab) = await SetUpAsync("Self Sign " + Suffix(), gateOn: true, lan: false, wildcard: true);
+
+        Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest { AppSignsIn = true })).Error);
+        Assert.Equal(GateMode.Open, (await AppForAsync(tab.Id))!.Mode);
+
+        var back = await SyncAsync(admin, tab.Id, new AppAddressRequest { AppSignsIn = false });
+        Assert.Equal("Updated", back.Outcome?.Action);
+        Assert.Equal(GateMode.Gate, (await AppForAsync(tab.Id))!.Mode);
+
+        // LAN skips sign-in, chosen on Admin > Gate: the tab editor doesn't offer the choice, and doesn't change it.
+        var appId = (await AppForAsync(tab.Id))!.Id;
+        await Factory.UpdateAsync(db => db.GatedApps.Where(a => a.Id == appId).ExecuteUpdateAsync(a => a.SetProperty(x => x.Mode, GateMode.Lan), Cancel));
+        Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest { AppSignsIn = true })).Error);
+        Assert.Equal(GateMode.Lan, (await AppForAsync(tab.Id))!.Mode);
+
+        // Opening an app to everyone takes an Admin.
+        await Factory.UpdateAsync(db => db.GatedApps.Where(a => a.Id == appId).ExecuteUpdateAsync(a => a.SetProperty(x => x.Mode, GateMode.Gate), Cancel));
+        var coAdmin = await Factory.AddUserAsync("co-open-" + Suffix(), GroupLevels.CoAdmin);
+        var refused = await SyncAsync(new CurrentUser(coAdmin.Id, coAdmin.Username, GroupLevels.CoAdmin, null), tab.Id, new AppAddressRequest { AppSignsIn = true });
+        Assert.Equal(StatusCodes.Status403Forbidden, refused.Error?.Status);
+        Assert.Equal(GateMode.Gate, (await AppForAsync(tab.Id))!.Mode);
+    }
+
+    [Fact]
     public async Task The_bar_names_the_app_after_its_own_tab_even_with_another_tab_on_the_same_address()
     {
         var (admin, tab) = await SetUpAsync("Own Tab " + Suffix(), gateOn: true, lan: false, wildcard: true);
