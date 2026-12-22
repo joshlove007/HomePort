@@ -19,7 +19,8 @@ Use your own names.
   images. HomePort writes nowhere else, so the compose file runs it with a read-only root filesystem and a small
   `/tmp` in memory for the .NET runtime.
 - Health: `GET /healthz` answers `Healthy`. The image's healthcheck runs `dotnet HomePort.Web.dll --healthcheck`,
-  which calls that endpoint (there is no curl in the image).
+  which calls that endpoint (there is no curl in the image). Readiness and metrics are in
+  [Monitoring and reminders](#12-monitoring-and-reminders).
 - No secrets in environment variables. Passwords, tokens and API keys are entered in the admin pages (or imported)
   and stored encrypted, see [Secrets](#6-secrets).
 
@@ -572,7 +573,80 @@ and put it in `docker-compose.yml` in place of the tag:
 change it; go back to `joshlove007/homeport:${HOMEPORT_TAG:-latest}` to follow `latest` again.
 
 There are no version-number tags yet. `latest` is rebuilt every week for base image security updates, so pull
-regularly.
+regularly. The admin Overview's *Version* line says when a newer HomePort (new code on `main`) is out, see
+[Update notices](#update-notices).
+
+## 12. Monitoring and reminders
+
+### Health and readiness
+
+| Endpoint | Answers | Use it for |
+| --- | --- | --- |
+| `GET /healthz` | `Healthy` while the process runs. Never touches the database. | The container healthcheck (restart when it fails). |
+| `GET /healthz/ready` | `Healthy` when the database answers a query, else `Unhealthy` with status `503`. | Uptime Kuma, a load balancer, an orchestrator's readiness probe. |
+
+Both say only `Healthy` or `Unhealthy`, never why; the reason goes to HomePort's log. Both work on any host name
+(an internal one such as `homeport:8080` too), like the [unknown hosts](gate.md#unknown-hosts) exceptions.
+
+### Prometheus metrics
+
+`GET /metrics` returns HomePort's own metrics in Prometheus' text format: readiness, accounts by state, active
+sessions, enabled tabs and gated apps, active API tokens, credentials due for renewal, failing homepage widgets,
+security alerts waiting to go out, whether an update is available, the database size, memory and CPU time. Counts
+only: no names, addresses or settings.
+
+It needs an API token with the `metrics:read` scope (*Admin > API tokens*, under *HomePort itself*); without one the
+answer is `401`, with a token that lacks the scope `403`. Give the token an *Only from* limit for the
+Prometheus host, and keep it in a file Prometheus reads:
+
+```yaml
+scrape_configs:
+  - job_name: homeport
+    scheme: http
+    static_configs:
+      - targets: ["homeport:8080"]
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/homeport-token
+```
+
+A token works for at most a year; the reminders below say when it's about to end.
+
+### Update notices
+
+Once a day HomePort asks Docker Hub about two tags: `sha-<its commit>` and `latest`. When `latest` is the image of
+newer code, the admin Overview's *Version* line says so, with a *What's new* link to the changes on GitHub, and
+`homeport_update_available` is `1`. Nothing about your install is sent besides those tag names. A build that wasn't
+published by CI (a local build) never shows a notice. The weekly rebuild of the same code (base image security
+updates) moves both tags at once, so it shows no notice: keep pulling `latest` regularly. To turn the check off, set `HomePort__UpdateCheck=false` in
+the compose file's `environment:`.
+
+### Credential reminders
+
+HomePort looks twice a day for its own credentials that are due:
+
+- API tokens that end within 14 days (not AI agent tokens, and not tokens made to last 14 days or less: those are
+  meant to end);
+- stored API keys, tokens and passwords that haven't changed in a year: the homepage cards' keys and passwords,
+  app sign-on keys (Jellyfin, Seerr), the email (SMTP) password, the directory's bind password, the
+  Organizr-compatible API key and the security alerts' webhook secret and ntfy token.
+
+Each one shows on the admin Overview (*Stored credentials*, with a link to the page that replaces it), is written
+once to the audit log and raises a *Credential due* security alert (switch it off on *Admin > Security alerts*).
+Single sign-on client secrets and certificates have their own expiry warnings on the provider pages. Settings that
+read a Docker secret file aren't tracked: rotate the file and HomePort reads the new value at its next use.
+
+### Rotating credentials
+
+1. Make the new credential where it comes from: a new API key in the app, an app password from your mail provider,
+   a new password for the directory's service account.
+2. Enter it in HomePort on the page the Overview links (the secret field shows `***Secure***`; type over it and
+   save). Use the card's or page's *Test* button where there is one.
+3. Revoke or delete the old one at the source.
+
+For an API token, make a new token on *Admin > API tokens* with the same scopes, update the script or Prometheus
+with it, then revoke the old one. A script can rotate widget keys and client secrets itself with a `config:write`
+token ([api-tokens.md](api-tokens.md#example-rotating-the-entra-client-secret)).
 
 ## Troubleshooting
 

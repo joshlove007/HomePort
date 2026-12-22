@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222204412_AddPlanClientRefAndIdentityHeaders";
+    public override string LastMigrationId => "20261222214812_ShareRiggingPlans";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -135,6 +135,10 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasMaxLength(10)
                     .HasColumnType("TEXT");
 
+                b.Property<string>("SharedOwner")
+                    .HasMaxLength(20)
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("Status")
                     .IsRequired()
                     .HasMaxLength(12)
@@ -147,9 +151,15 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
 
                 b.HasIndex("CreatedByTokenId");
 
+                b.HasIndex("SharedOwner");
+
                 b.HasIndex("CreatedByTokenId", "ClientRef")
                     .IsUnique()
                     .HasFilter("\"ClientRef\" IS NOT NULL");
+
+                b.HasIndex("SharedOwner", "ClientRef")
+                    .IsUnique()
+                    .HasFilter("\"SharedOwner\" IS NOT NULL AND \"ClientRef\" IS NOT NULL");
 
                 b.HasIndex("Status", "Expires");
 

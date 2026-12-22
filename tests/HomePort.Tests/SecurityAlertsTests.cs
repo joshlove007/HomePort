@@ -364,6 +364,30 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task A_credential_reminder_raises_one_alert_naming_it_and_saying_how_to_renew_it()
+    {
+        await UseSettingsAsync();
+        await ScanAsync();
+
+        await AuditAsync(HomePort.Web.Health.CredentialReminders.Action, "The email (SMTP) password unchanged since 2025-01-02", null);
+
+        var alert = Assert.Single(await ScanAsync());
+        Assert.Equal(SecurityEvent.CredentialDue, alert.Event);
+        Assert.StartsWith("The email (SMTP) password unchanged since 2025-01-02. Make a new one", alert.Text, StringComparison.Ordinal);
+        Assert.Empty(await ScanAsync());
+
+        // A token's name was typed by someone, so it stays in HomePort: the alert gives only the date.
+        await AuditAsync(HomePort.Web.Health.CredentialReminders.Action, "API token \"Hunter2 backup\" expires on 2030-01-01", null);
+        var token = Assert.Single(await ScanAsync());
+        Assert.StartsWith("An API token expires on 2030-01-01. ", token.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Hunter2", token.Text, StringComparison.Ordinal);
+
+        await UseSettingsAsync(s => s.CredentialDue = false);
+        await AuditAsync(HomePort.Web.Health.CredentialReminders.Action, "API token \"backup\" expires on 2030-02-01", null);
+        Assert.Empty(await ScanAsync());
+    }
+
+    [Fact]
     public async Task A_restart_carries_on_from_where_the_last_look_stopped()
     {
         await UseSettingsAsync();
@@ -535,7 +559,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         var fresh = Status(_ => { });
         Assert.Equal("Not delivering: turn on email, a webhook or ntfy", fresh.Summary);
-        Assert.Equal((AdminStatus.NeedsSetup, false, "8 of 8 alerts on"), (fresh.Status, fresh.Delivering, fresh.EventsText));
+        Assert.Equal((AdminStatus.NeedsSetup, false, "9 of 9 alerts on"), (fresh.Status, fresh.Delivering, fresh.EventsText));
 
         Assert.Equal("Not delivering: webhook needs setup", Status(s => s.Webhook.Enabled = true, secret: false).Summary);
         // Chosen admins who can't get it (demoted, disabled, locked, no address) don't count.
@@ -553,8 +577,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal("Delivering to email and ntfy", working.Summary);
         Assert.Equal((AdminStatus.Ok, "Ready", null), (working.Status, working[AlertChannel.Email].Label, working[AlertChannel.Ntfy].Label));
 
-        var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.BackupRestore, s.AgentPlan, s.AppPublic, s.Ntfy.Enabled) =
-            (false, false, false, false, false, false, false, false, true));
+        var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.BackupRestore, s.AgentPlan, s.AppPublic, s.CredentialDue, s.Ntfy.Enabled) =
+            (false, false, false, false, false, false, false, false, false, true));
         Assert.Equal((AdminStatus.Off, false, "Off: no alerts are switched on"), (quiet.Status, quiet.Delivering, quiet.Summary));
     }
 
