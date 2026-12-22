@@ -4,12 +4,13 @@ Some apps can **dock** into HomePort: they open in a tab like any other app, but
 first. The app's pages show up in HomePort's top bar, HomePort's light or dark mode applies inside it, the address bar
 follows the page you're on, the app can flag its tab ("Recovery not set up"), and Ctrl+K searches the app too.
 
-Docking uses the open [Dock protocol](dock/protocol.md). HomePort speaks wire version 1, document revision 1.1.0.
+Docking uses the open [Dock protocol](dock/protocol.md). HomePort speaks wire version 1, document revision 1.1.0. Revision 1.2.0, still a draft, adds docking for apps HomePort's own gate serves; see [How far HomePort and the app are kept apart](#how-far-homeport-and-the-app-are-kept-apart).
 
 ## Before you start
 
-- **The app needs its own address**, such as `https://ship.example.com`. An app on a path of HomePort's own address, or
-  one HomePort's built-in gate serves, can't be docked: HomePort would sit in its traffic.
+- **The app needs its own address**, such as `https://ship.example.com`. An app on a path of HomePort's own address
+  can't be docked. Nor, today, can one HomePort's built-in gate serves: HomePort would sit in its traffic. Dock 1.2
+  lets such an app dock as a *gated* app, if the app allows it ([below](#gated-apps-dock-12-draft)).
 - **Use https.** HomePort on https only docks apps on https. (On a plain-http test install, an http app on a private
   network address works too.)
 - **Open HomePort at its public address** (`HomePort__PublicUrl`) when you dock: the app sends you back there.
@@ -120,12 +121,71 @@ Your browser reads it from the app with your own sign-in there; HomePort's serve
 connect only to that one app. If you're not signed in to the app, it says **Sign in to SHIP to see status**, and the
 page reads again when you come back to it.
 
-## What it can and can't do
+## How far HomePort and the app are kept apart
+
+There are three levels. The usual one needs nothing extra. Passwords inside HomePort are the app's admin's choice
+alone. Gated follows from HomePort's gate serving the app, and both admins acknowledge it when you pair.
+
+### Docked (the usual)
 
 A docked app is still a separate site in a frame, with HomePort's strictest frame settings: it can't replace the
 HomePort page, read HomePort's pages, or see your HomePort sign-in (unless you accepted weaker isolation above). It can
-only write text into its own tab: its sections, title, badge and search results. HomePort never sends it your name,
-your other tabs, or anything you type, except search text when you granted **Search**.
+only write text into its own tab: its sections, title, badge and search results. HomePort never sends it your other
+tabs or anything you type, except search text when you granted **Search**. What it does share, when you granted it:
+the directory object ID of the person open in **Admin › Users**, to the user editor card, and, from your browser,
+the object IDs on that page for **Account status**. HomePort can't read the app's pages either.
 
-The app never asks for a password inside HomePort: its sign-in and password pages open in their own window, at the
-app's own address. A password box inside a HomePort tab is a warning sign.
+Unless the app's admin allows passwords inside HomePort (next), the app's sign-in and password pages open in their own
+window, at the app's own address, and a card shows a button that opens them.
+
+### Docked, with passwords inside HomePort
+
+Since Dock 1.1 an app's own admin may let it take passwords inside HomePort, for this HomePort only. In SHIP that's
+the per-host option **Account and password pages** (planned for SHIP 1.2), next to "Also allow the admin console".
+It's what lets the **Password card** change a password right there.
+
+- It starts ticked when HomePort is on the same site as SHIP over https, unticked otherwise, and off for pairings made
+  before it existed. Only SHIP's admin can turn it on, and pairing again never turns it on by itself.
+- With it on, SHIP's password and account pages work inside the HomePort tab, and with the console allowed, admin
+  password resets and most settings too.
+- To keep that safe, SHIP only accepts a real click on a tab that's been in view for a moment, asks you to confirm
+  it's you, and asks for your authenticator code if you have one.
+- Some pages always open in their own window: SHIP's pairing page (`/connect/dock`), the settings panels that change
+  trust (embedding and Dock, admin access networks, Entra sign-in, hosting and the broker connection), setup,
+  `/secure-account`, delegation, bulk import, BitLocker key search, and the Microsoft sign-in.
+
+The trade-off: if HomePort itself were ever broken into, a fake password box in the tab would look normal. Turn it on
+only for a HomePort you run yourself, on the same site, over https. Without the option, a password box inside a
+HomePort tab is a warning sign.
+
+### Gated apps (Dock 1.2, draft)
+
+Some apps sit behind HomePort's own gate on purpose, such as Rigging, the OwnWaters app that wires the others up, which
+only Admins reach. Every page of such an app already passes through HomePort, so **HomePort can see everything it
+shows**. Docking it adds no separation, and HomePort says so before you pair, in words you tick: "HomePort serves Rigging through its own gate, so HomePort can
+see everything Rigging shows. Docking adds no separation between them." Rigging then shows "Docked in HomePort
+(proxied)".
+
+- The app has to allow it. SHIP never does, because it takes passwords and must never pass through HomePort.
+- The app and HomePort must share a site, over https.
+- The gate still decides who gets in, and leaves the app's pages as the app sent them: no HomePort bar, and none of
+  HomePort's framing changes. It only takes HomePort's own cookies out, both ways, and may tell browsers to check
+  access again before reusing a page. It tells the app who you are only when the gate app's **Send who's signed in to
+  the app** is on.
+- The gate app needs **Send the public host name** on, the **HomePort bar** off, **Showing inside HomePort** on
+  **Let the app decide**, and **Fix http:// redirects** and **Pass the Organizr cookie** off (picking a framing choice
+  once may have ticked the redirect fix for you). HomePort won't pair, and stops docking the app, while one of them
+  differs.
+- With a shared cookie domain, set **Cookies the app gets** to only the app's own cookies, so its server doesn't get
+  the ones HomePort sets for other apps. Its pages can still read the Plex and Jellyfin sign-in cookies HomePort puts
+  on the shared domain; only no shared cookie domain keeps those from it entirely.
+- Set **Where the Organizr cookie signs people in** to **Only for forward auth** (Admin > Sign-in) and keep
+  **Host-only cookie** on for every gate app, so a sign-in cookie the app's pages plant signs nobody in to HomePort or
+  its gate.
+- If your HomePort sign-in has run out, the tab shows **Sign in to HomePort**. It opens HomePort's sign-in in a new
+  browser tab and brings you back. Dock 1.2 keeps HomePort's own sign-in out of every tab, gated or not.
+- The app's own sign-in, codes, tokens and approvals can still open in their own window.
+- An admin page may hand the app's small panels what's on screen: Rigging's wiring panel, say, gets the host name
+  you're adding on **Admin > Gate** once you've typed it.
+- An app can be gated and also take passwords inside HomePort, if its admin allows that. It hides nothing more from
+  HomePort, which sees those pages anyway.
