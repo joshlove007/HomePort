@@ -161,7 +161,7 @@ internal static class PasswordRecovery
         var to = user.Email ?? string.Empty;
         OutgoingMail? notice = kind switch
         {
-            RecoveryKind.Directory => SelfServiceEmails.ManagedElsewhere(to, user.Username, directory: true, ExternalResetLink(signin)),
+            RecoveryKind.Directory => SelfServiceEmails.ManagedElsewhere(to, user.Username, directory: true, DirectoryResetLink(signin, settings)),
             RecoveryKind.SingleSignOn => SelfServiceEmails.ManagedElsewhere(to, user.Username, directory: false, ExternalResetLink(signin)),
             RecoveryKind.AdminAccount => SelfServiceEmails.AdminNotByEmail(to, user.Username),
             _ => null,
@@ -349,6 +349,13 @@ internal static class PasswordRecovery
         Uri.TryCreate(signin.ResetUrl?.Trim(), UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
             ? uri.AbsoluteUri
             : null;
+
+    /// <summary>
+    /// Where a directory account resets its password: the sign-in page's <c>loginResetUrl</c> when set, else the password
+    /// portal's "Forgot password?" page (<see cref="PasswordPortalSettings.ForgotLink"/>), else null.
+    /// </summary>
+    public static string? DirectoryResetLink(SigninSettings signin, SelfServiceSettings settings) =>
+        ExternalResetLink(signin) ?? settings.PasswordPortal.ForgotLink;
 
     private static string Describe(RecoveryKind kind) => kind switch
     {
