@@ -195,9 +195,11 @@ internal static partial class PendingRestore
                 {
                     if (marker.Step < RestoreStep.Copied)
                     {
+                        // Noted as the one to keep only once the swap is done: until then it's an ordinary backup, and it
+                        // stays one if the restore isn't applied.
                         var codesCleared = ClearSignIns(staged);
                         var safetyCopy = liveExisted && new FileInfo(live).Length > 0
-                            ? (await DatabaseBackups.CreateAsync(live, time, BackupNote.BeforeRestore, CancellationToken.None)).Name
+                            ? (await DatabaseBackups.CreateAsync(live, time, BackupNote.BeforeFailedRestore, CancellationToken.None)).Name
                             : null;
                         marker = marker with
                         {
@@ -222,12 +224,19 @@ internal static partial class PendingRestore
                 }
 
                 LogFailed(logger, exception);
-                if (marker?.SafetyBackup is { } safetyCopy)
-                {
-                    UnmarkSafetyCopy(dataPath, safetyCopy, logger);
-                }
 
-                TryMove(markerPath, Path.Combine(folder, FailedMarkerName));
+                // The marker has to go, or a later start would try again without a fresh safety copy, after the
+                // retention may have pruned this one (it's an ordinary backup while the restore isn't applied).
+                try
+                {
+                    File.Move(markerPath, Path.Combine(folder, FailedMarkerName), overwrite: true);
+                }
+                catch (Exception renaming) when (renaming is IOException or UnauthorizedAccessException)
+                {
+                    throw new InvalidOperationException(
+                        $"A restore failed and nothing changed, but HomePort couldn't mark it as failed, so it didn't start rather than retry it " +
+                        $"later. Delete {markerPath} (or the whole {folder} folder) and start HomePort again.", renaming);
+                }
                 return new RestoreOutcome(marker, Applied: false, marker?.SafetyBackup,
                     "The restore couldn't be applied, so nothing changed. The details are in HomePort's log.", []);
             }
@@ -238,6 +247,20 @@ internal static partial class PendingRestore
         if (stopAfter == marker.Step)
         {
             return null;
+        }
+
+        // The restored database is in place, so the safety copy is now the way back from a restore that happened: noted so,
+        // the retention spares it. Done on every start until the restore is finished, so a crash can't skip it.
+        if (marker.SafetyBackup is { } safetyBackup)
+        {
+            try
+            {
+                MarkSafetyCopy(dataPath, safetyBackup);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                throw Stopped(logger, folder, $"noting {safetyBackup} as the safety copy to keep", exception);
+            }
         }
 
         // From here on the database is the restored one: a step that fails stops startup, with its step not recorded
@@ -617,21 +640,20 @@ internal static partial class PendingRestore
             $"the staged files are kept in {folder}. Fix the cause (the inner error says what failed) and start HomePort again.", exception);
     }
 
-    // The restore didn't happen, so its safety copy is an ordinary backup now: left marked, it would take the place the
-    // retention keeps for the way back from the last restore that did.
-    private static void UnmarkSafetyCopy(string dataPath, string name, ILogger logger)
+    // Notes the safety copy as before-restore (what the retention spares) unless it says so already. Throws when the note
+    // can't be written. One deleted by hand in the meantime is left gone.
+    private static void MarkSafetyCopy(string dataPath, string name)
     {
         var path = Path.Combine(dataPath, DatabaseSetup.BackupFolderName, name);
-        try
+        if (!DatabaseBackups.IsBackupName(name) || !File.Exists(path))
         {
-            if (DatabaseBackups.IsBackupName(name) && File.Exists(path) && BackupNote.Read(path) is { Kind: BackupNote.BeforeRestore } note)
-            {
-                (note with { Kind = BackupNote.BeforeFailedRestore }).Save(path);
-            }
+            return;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+
+        var note = BackupNote.Read(path);
+        if (note.Kind != BackupNote.BeforeRestore)
         {
-            LogWarning(logger, $"the safety copy {name} of a restore that wasn't applied couldn't be relabelled, so the retention keeps it in place of an older one; delete it on the Backups page");
+            (note with { Kind = BackupNote.BeforeRestore }).Save(path);
         }
     }
 
@@ -646,20 +668,6 @@ internal static partial class PendingRestore
         foreach (var old in root.EnumerateDirectories().OrderByDescending(d => d.Name, StringComparer.Ordinal).Skip(PreviousKept))
         {
             BackupFolders.TryDelete(old.FullName);
-        }
-    }
-
-    private static void TryMove(string from, string to)
-    {
-        try
-        {
-            if (File.Exists(from))
-            {
-                File.Move(from, to, overwrite: true);
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
         }
     }
 

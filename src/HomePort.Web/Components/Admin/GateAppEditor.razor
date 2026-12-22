@@ -84,17 +84,18 @@
                         @if (Form.Id is null)
                         {
                             <MudAlert Severity="Severity.Info" Dense="true" Class="my-2">
-                                New apps start as Admins only. Choose the highest group that should get in: for an app that was behind an
-                                nginx gate, the number its auth check asked for (<code>/api/v2/auth/4</code> is 4, User).
+                                New apps start open to anyone signed in. For an app that was behind an nginx gate, pick the group its auth
+                                check asked for (<code>/api/v2/auth/4</code> is Users and up). Apps that belong to a tab are easier to set
+                                up from the tab, in Admin > Tabs.
                             </MudAlert>
                         }
-                        <MudSelect T="int" Label="Highest group allowed" @bind-Value="Form.MinGroupId" Disabled="@(Form.TabId is not null)"
-                                   HelperText="@(Form.TabId is null ? "This group and every group with a lower number, once signed in." : "The tab's group: change who sees the tab in the tab editor.")">
-                            @foreach (var (id, name) in Groups.Where(g => g.Id < GroupLevels.AnySignedIn))
+                        <MudSelect T="int" Label="Who can open it" @bind-Value="Form.MinGroupId" Disabled="@(Form.TabId is not null)"
+                                   HelperText="@(Form.TabId is null ? "Signed in, in this group or a more trusted one." : "The tab's group: change who sees the tab in the tab editor.")">
+                            @foreach (var (id, _) in Groups.Where(g => g.Id < GroupLevels.AnySignedIn))
                             {
-                                <MudSelectItem Value="id">@id · @name</MudSelectItem>
+                                <MudSelectItem Value="id">@GroupLabels.AndAbove(id, GroupList)</MudSelectItem>
                             }
-                            <MudSelectItem Value="GroupLevels.AnySignedIn">998 · Anyone signed in</MudSelectItem>
+                            <MudSelectItem Value="GroupLevels.AnySignedIn">@GroupLabels.AnySignedIn</MudSelectItem>
                         </MudSelect>
                         <MudSelect T="int" Label="Also allow these users" MultiSelection="true" @bind-SelectedValues="Form.AllowedUserIds"
                                    ToStringFunc="@(id => Users.GetValueOrDefault(id, string.Empty))" HelperText="Let in even if their group is above the one allowed.">
@@ -107,7 +108,7 @@
                                    ToStringFunc="@(id => GateSummary.GroupLabel(id, Names))">
                             @foreach (var (id, name) in Groups)
                             {
-                                <MudSelectItem Value="id">@id · @name</MudSelectItem>
+                                <MudSelectItem Value="id">@name</MudSelectItem>
                             }
                         </MudSelect>
                         @if (Form.NeedsLanNetworks)
@@ -256,6 +257,9 @@
 
     [Parameter, EditorRequired]
     public IReadOnlyList<(int Id, string Name)> Groups { get; set; } = [];
+
+    // The groups as GroupLabels takes them, for "Users and up" style labels.
+    private IReadOnlyList<Group> GroupList => [.. Groups.Select(g => new Group { Id = g.Id, Name = g.Name })];
 
     [Parameter, EditorRequired]
     public IReadOnlyDictionary<int, string> Users { get; set; } = new Dictionary<int, string>();

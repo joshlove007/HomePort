@@ -102,6 +102,15 @@ internal static partial class GateMiddleware
             return;
         }
 
+        // HomePort asking whether an app's address still reaches it (WildcardProbe): nothing but the random answer to a
+        // probe HomePort itself started, so it needs no sign-in.
+        if (route.PathPrefix is null && context.Request.Path.StartsWithSegments(WildcardProbe.PathPrefix.TrimEnd('/'), out var nonce) &&
+            nonce.Value is ['/', .. var rest] && !rest.Contains('/'))
+        {
+            await WildcardProbes.AnswerAsync(context, rest);
+            return;
+        }
+
         if (route.PathPrefix is null && context.Request.Path.Equals(HandshakePath, StringComparison.OrdinalIgnoreCase))
         {
             await GateHandshake.RedeemAsync(context, route);
