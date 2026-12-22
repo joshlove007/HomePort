@@ -81,6 +81,15 @@ internal sealed record GateRoute(
 
     /// <summary>The app's path rules, longest prefix first (<see cref="GatePathRules"/>).</summary>
     public IReadOnlyList<GateRouteRule> PathRules { get; init; } = [];
+
+    /// <summary>How long the app may stay silent (or not take what is sent) before the gate gives up (YARP's activity timeout).</summary>
+    public TimeSpan ActivityTimeout { get; init; } = TimeSpan.FromSeconds(GateRules.DefaultActivityTimeoutSeconds);
+
+    /// <summary>How long connecting to the app may take.</summary>
+    public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(GateRules.DefaultConnectTimeoutSeconds);
+
+    /// <summary>The largest request body in bytes, or null for no limit.</summary>
+    public long? MaxRequestBodyBytes { get; init; }
 }
 
 /// <summary>
@@ -92,6 +101,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 {
     public const string RoutePrefix = "homeport-gate-";
     public const string AppIdMetadata = "homeport.gateAppId";
+
+    /// <summary>Cluster metadata: the connect timeout in seconds, read by the gate's HTTP client factory.</summary>
+    public const string ConnectTimeoutMetadata = "homeport.connectTimeout";
 
     // Ahead of every HomePort endpoint, should routing ever pick one of these for a gated host.
     private const int RouteOrder = -100_000;
@@ -322,6 +334,10 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             CookieAllowList = [.. app.CookieAllowList],
             ValidatorTag = GateValidators.Tag(app.Framing, portalOrigin, extraOrigins),
             PathRules = GatePathRules.Compile(app.PathRules),
+            // Out of range (a row from before the setting existed reads 0): the defaults.
+            ActivityTimeout = TimeSpan.FromSeconds(GateRules.IsActivityTimeout(app.ActivityTimeoutSeconds) ? app.ActivityTimeoutSeconds : GateRules.DefaultActivityTimeoutSeconds),
+            ConnectTimeout = TimeSpan.FromSeconds(app.ConnectTimeoutSeconds is { } connect && GateRules.IsConnectTimeout(connect) ? connect : GateRules.DefaultConnectTimeoutSeconds),
+            MaxRequestBodyBytes = app.MaxRequestBodyMegabytes is { } megabytes && GateRules.IsBodyLimit(megabytes) ? megabytes * 1024L * 1024 : null,
         };
     }
 
@@ -330,8 +346,8 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         RouteId = route.RouteId,
         ClusterId = route.RouteId,
         Order = RouteOrder,
-        // No limit: apps behind the gate take uploads of any size, streamed through (Kestrel's default stops at 30 MB).
-        MaxRequestBodySize = -1,
+        // No limit unless the app has one: uploads of any size stream through (Kestrel's default stops at 30 MB).
+        MaxRequestBodySize = route.MaxRequestBodyBytes ?? -1,
         Match = new RouteMatch { Hosts = [route.Host], Path = route.PathPrefix + "/{**catch-all}" },
         Metadata = new Dictionary<string, string> { [AppIdMetadata] = route.Id.ToString(CultureInfo.InvariantCulture) },
         Transforms = route.PathPrefix is { } prefix
@@ -371,8 +387,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         ClusterId = route.RouteId,
         Destinations = new Dictionary<string, DestinationConfig> { ["backend"] = new() { Address = route.Backend.AbsoluteUri } },
         HttpClient = new HttpClientConfig { DangerousAcceptAnyServerCertificate = route.AcceptAnyCertificate },
-        // Long enough for long polling; a backend that sends nothing for this long is treated as down.
-        HttpRequest = new ForwarderRequestConfig { ActivityTimeout = TimeSpan.FromSeconds(100) },
+        // The app's own idle limit (100 s unless an admin chose otherwise): a backend that sends nothing for this long is treated as down.
+        HttpRequest = new ForwarderRequestConfig { ActivityTimeout = route.ActivityTimeout },
+        Metadata = new Dictionary<string, string> { [ConnectTimeoutMetadata] = route.ConnectTimeout.TotalSeconds.ToString(CultureInfo.InvariantCulture) },
     };
 
     private static string? PublicOrigin(string? publicUrl) =>

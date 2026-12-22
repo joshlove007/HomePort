@@ -97,6 +97,7 @@ internal static class GatePathRules
             GateMode.Lan => signIn with { Need = GateNeed.SignInUnlessLan },
             GateMode.Paths => GateRules.IsProtectedPath(path, route.PathPrefixes) ? signIn : signIn with { Need = GateNeed.Open },
             GateMode.LanOnly => signIn with { Need = GateNeed.Open, LanOnly = true },
+            GateMode.Open => signIn with { Need = GateNeed.Open },
             _ => signIn,
         };
     }
