@@ -73,9 +73,23 @@ internal static partial class DatabaseBackups
             await BackUpAsync(source, temporary, time, cancellationToken);
             var note = new BackupNote(kind, Settings.HomePortVersion.Text, DatabaseFacts.LatestMigration(temporary));
 
-            // A restore's safety copy must say what it is (the retention spares it by its note), so it fails without one.
+            void SaveOrDelete(string kept)
+            {
+                try
+                {
+                    note.Save(kept);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    File.Delete(kept);
+                    throw;
+                }
+            }
+
+            // A restore's safety copy must say what it is (the retention spares it by its note): without one it fails,
+            // and the unmarked copy goes again, since the restore doesn't happen.
             var path = await DatabaseSetup.KeepBackupAsync(temporary, folder, time.GetUtcNow(), cancellationToken,
-                kind == BackupNote.BeforeRestore ? note.Save : note.Write);
+                kind == BackupNote.BeforeRestore ? SaveOrDelete : note.Write);
             var file = new FileInfo(path);
             return new BackupFile(file.Name, file.Length, file.LastWriteTimeUtc);
         }

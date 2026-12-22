@@ -675,6 +675,7 @@ public sealed class RestoreApplyTests
         Assert.False(File.Exists(Path.Combine(tabs, "upload-kept.png")));
         Assert.True(File.Exists(Path.Combine(PendingRestore.Folder(data.Path), PendingRestore.FailedMarkerName)));
         Assert.True(Directory.Exists(blocked));
+        Assert.False(File.Exists(Path.Combine(data.Path, DatabaseSetup.BackupFolderName, "homeport-20310203040506.db")));
     }
 
     private sealed class FixedTime(DateTimeOffset now) : TimeProvider
