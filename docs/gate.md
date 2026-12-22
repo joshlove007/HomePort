@@ -1130,10 +1130,11 @@ session). Answers are JSON; errors are problem details with a stable `code`; eac
 | `GET /api/admin/v1/gate/apps` | `gate:read` | Every app (`items`): its settings in the [import file's](#importing-gate-rules) words (`host`, `upstream`, `mode`, `group`, `enabled`, the timeouts, ...), plus `id`, `pathPrefix`, `tabId`, `owner` and `ownerRef` (who manages it: `homeport`, `rigging` or `external`, and their id for it), `sameOriginConfirmed`, `maintenance`, `whoGetsIn` (the summary sentence) and `health`. No secrets: the gate holds none. |
 | `GET /api/admin/v1/gate/apps/{id}` | `gate:read` | One app, the same way, with its `ETag`. |
 | `PATCH /api/admin/v1/gate/apps/{id}` | `gate:write` | Changes the fields the body gives, in the import file's words; the others stay. Answers `message` (the change in words, or `No change`) and the `app` as saved. |
+| `DELETE /api/admin/v1/gate/apps/{id}` | `gate:write` | Deletes the app as the editor does (an app made for a tab gives the tab its own address back, opening in a new window). Takes `If-Match`; answers `204`. |
 | `GET /api/admin/v1/gate/health` | `gate:read` | `gateOn`, and per app `health`: `status` (`up`, `down`, or `unknown` before the first check), `statusCode`, `problem`, `checked`, and `served` (the gate routes it now). |
 | `GET /api/admin/v1/gate/settings` | `gate:read` | `proxyEnabled`, `active` (on and usable), `lanNetworks`, `appDomain`, and, read-only from the environment, `portalHost`, `additionalHosts`, `unknownHosts` and `accessLog`. |
 | `PUT /api/admin/v1/gate/settings` | `gate:write`, High risk | `proxyEnabled` and/or `lanNetworks` (the whole list); a field left out stays. |
-| `POST /api/admin/v1/gate/import?preview=true` | `gate:write` | The [import](#importing-gate-rules), body = the file (either format). `preview=true` (the default) changes nothing; `preview=false` applies it and takes an `Idempotency-Key`. Answers `changes` (`host`, `action` `Add`, `Update` or `No change`, `details`, `changesAccess`), `lanChange`, `highRisk` and `errors`; any error and nothing is imported. |
+| `POST /api/admin/v1/gate/import?preview=true` | `gate:write` | The [import](#importing-gate-rules), body = the file (either format). `preview=true` (the default) changes nothing; `preview=false` applies it and takes an `Idempotency-Key`. Answers `changes` (`host`, `action` `Add`, `Update` or `No change`, `details`, `changesAccess`: the change is High risk, as below), `lanChange`, `highRisk` and `errors`; any error and nothing is imported. |
 
 What the API refuses, as the editor does:
 
@@ -1143,7 +1144,8 @@ What the API refuses, as the editor does:
   Admin signed in to HomePort confirms and edits them, in the tab editor.
 - **Who gets in is High risk.** A new app; a change to an app's mode, group, allow lists, LAN networks, path rules,
   upstream, host or "send the public host name" (an open app pointed at another service, or at another virtual host of
-  the same one, would publish that one); turning an app back on; and the gate's own
+  the same one, would publish that one); turning an app back on; turning `identityHeaders` on (the app then trusts
+  who HomePort says is signed in; turning it off is Normal); and the gate's own
   settings need a token with `admin:high` (`403` `auth.high-risk` otherwise). An Admin's session decides by level, as on
   the page. Everything else (timeouts, upload limit, framing, cookies, the bar, maintenance, turning an app off) only
   needs `gate:write`. A preview tells you up front: `highRisk: true`.

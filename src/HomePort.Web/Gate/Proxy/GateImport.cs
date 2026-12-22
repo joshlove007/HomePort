@@ -92,7 +92,7 @@ internal sealed class GateImportFile
 }
 
 /// <summary>What an import does (or did) to one app: <c>Add</c>, <c>Update</c> or <c>No change</c>.</summary>
-/// <param name="ChangesAccess">The change decides who gets in: a new app, or an update to its mode, groups, allow lists, LAN networks or path rules.</param>
+/// <param name="ChangesAccess">The change is High risk: it decides who gets in (a new app, or an update to its mode, groups, allow lists, LAN networks or path rules) or turns identity headers on.</param>
 public sealed record GateImportChange(string Host, string Action, string Details, bool ChangesAccess = false);
 
 /// <summary>The outcome of an import, previewed or applied. Nothing is applied while <see cref="Errors"/> has any.</summary>
