@@ -22,25 +22,21 @@
         else
         {
             <div class="hp-dialog-sections">
+                @* Other features add answers to the first question through TabOpensChoice's MoreChoices slot (Docked). *@
+                <TabOpensChoice Tab="Tab" Changed="() => _frame = null" />
+
                 <section aria-labelledby="tab-basics">
                     <h3 id="tab-basics" class="hp-dialog-section-title">Basics</h3>
                     <MudGrid Spacing="3">
-                        <MudItem xs="12" sm="6">
+                        <MudItem xs="12">
                             <MudTextField T="string" Value="Tab.Name" ValueChanged="SetName" Immediate="true" Label="Name" MaxLength="TabRules.NameLimit"
                                           Variant="Variant.Outlined" Margin="Margin.Dense" AutoFocus="true" OnBlur="NameLeft"
                                           Error="NameError is not null" ErrorText="@NameError" />
-                        </MudItem>
-                        <MudItem xs="12" sm="6">
-                            <TabDisplaySelect Tab="Tab" Changed="() => _frame = null" />
                         </MudItem>
                         <MudItem xs="12">
                             <MudTextField T="string" Value="Tab.Url" ValueChanged="SetUrl" Immediate="true" Label="Address" Variant="Variant.Outlined" Margin="Margin.Dense"
                                           Placeholder="https://" OnBlur="() => Left(nameof(Tab.Url))" Error="UrlError is not null" ErrorText="@UrlError" ReadOnly="ManagedAddress || _docked"
                                           HelperText="@AddressHelp" />
-                            @if (ThisWindow)
-                            {
-                                <TabAppAddress Tab="Tab" State="Address" IsAdmin="IsAdmin" />
-                            }
                             @if (MixedContent)
                             {
                                 <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mt-1">
@@ -89,6 +85,14 @@
                     </MudGrid>
                 </section>
 
+                @if (Tab.Type == TabType.NewWindow)
+                {
+                    <section aria-labelledby="tab-address">
+                        <h3 id="tab-address" class="hp-dialog-section-title">Address and HomePort bar</h3>
+                        <TabAppAddress @ref="_address" Tab="Tab" State="Address" IsAdmin="IsAdmin" Changed="StateHasChanged" />
+                    </section>
+                }
+
                 <section aria-labelledby="tab-who">
                     <h3 id="tab-who" class="hp-dialog-section-title">Who sees it</h3>
                     <MudGrid Spacing="3">
@@ -123,14 +127,6 @@
                             <MudItem xs="12" sm="6" Class="d-flex flex-column justify-center">
                                 <MudSwitch T="bool" @bind-Value="Tab.AddToAdmin" Label="Always show to admins and co-admins" Color="Color.Primary" />
                             </MudItem>
-                            @if (ThisWindow && IsAdmin)
-                            {
-                                <MudItem xs="12">
-                                    <MudTextField T="string" @bind-Value="Address.Request.Backend" Immediate="true" Label="Where it really runs" Variant="Variant.Outlined" Margin="Margin.Dense"
-                                                  Placeholder="@(_managed?.BackendUrl ?? "The address above")"
-                                                  HelperText="The app's own address the gate passes requests to, such as http://192.168.1.10:8096. Empty keeps it." />
-                                </MudItem>
-                            }
                             <MudItem xs="12" sm="6">
                                 <MudTextField @bind-Value="Tab.LocalUrl" Label="Address on the local network" Variant="Variant.Outlined" Margin="Margin.Dense"
                                               HelperText="Used instead of the address above at home (optional)" />
@@ -279,6 +275,8 @@
     // The app HomePort made for this tab before, if any: then the address is its, and only "where it really runs" changes.
     private Data.GatedApp? _managed;
 
+    private TabAppAddress? _address;
+
     /// <summary>Reloads the tab list after the Dock part saved something itself (docking by hand, a manifest update).</summary>
     [Parameter]
     public Func<Task>? Reload { get; set; }
@@ -299,14 +297,15 @@
     // A save that set up the tab's address: the dialog stays open to show what happened, read-only, with Done instead of Save.
     private bool _done;
 
-    private bool ThisWindow => AppAddresses.IsThisWindow(Tab);
+    // The tab gets (or has) an address of its own on the gate: always for "this window", on request for a new window.
+    private bool OwnAddress => AppAddresses.WantsAddress(Tab, Address.Request);
 
-    private bool ManagedAddress => ThisWindow && (_done || (_managed is not null && _managed.TabId == Tab.Id));
+    private bool ManagedAddress => OwnAddress && (_done || (_managed is not null && _managed.TabId == Tab.Id));
 
     private string AddressHelp =>
         Tab.Type == TabType.Internal ? "The HomePort page, for example /bookmarks"
-        : ManagedAddress ? "The address HomePort gave this app; where it really runs is under Advanced"
-        : ThisWindow && IsAdmin ? "Where the app runs now, such as http://192.168.1.10:8096: on Save it gets an address of its own"
+        : ManagedAddress ? "The address HomePort gave this app; where it really runs is under Address and HomePort bar"
+        : OwnAddress && IsAdmin ? "Where the app runs now, such as http://192.168.1.10:8096: on Save it gets an address of its own"
         : "Can use {username}, {email}, {group} and {domain}";
 
     private static readonly IframeSecurity[] SecurityOrder = [IframeSecurity.Recommended, IframeSecurity.Strict, IframeSecurity.Compatible, IframeSecurity.Custom];
@@ -390,6 +389,14 @@
             await using var scope = Scopes.CreateAsyncScope();
             _managed = await scope.ServiceProvider.GetRequiredService<HomePortDb>().GatedApps.AsNoTracking()
                 .FirstOrDefaultAsync(a => a.TabId == Tab.Id);
+            if (_managed is { } app)
+            {
+                // The editor starts from the app as it is, so saving without touching these changes nothing.
+                Address.Request.OwnAddress = true;
+                Address.Request.StripPrefix = app.StripPathPrefix;
+                Address.Request.Bar = !app.InjectBar ? GateBarChoice.Off : app.BarStyle == GateBarStyle.TopBar ? GateBarChoice.TopBar : GateBarChoice.Pill;
+                Address.Request.BarMakesRoom = !app.BarOverlapsPage;
+            }
         }
 
         _savedUrl = IsNew ? null : Tab.Url;
@@ -541,7 +548,10 @@
                 }
 
                 Dialog.Close(DialogResult.Ok(true));
+                return;
             }
+
+            _address?.SaveRefused();
         }
         finally
         {

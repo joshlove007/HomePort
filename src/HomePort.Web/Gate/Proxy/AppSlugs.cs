@@ -55,6 +55,10 @@ internal static class AppSlugs
         return text.Length == 0 ? "app" : text;
     }
 
+    /// <summary>A name an admin typed for an app's subdomain is already a slug (and isn't the wildcard probe's).</summary>
+    public static bool IsName(string? name) =>
+        name is { Length: > 0 and <= MaxLength } && For(name) == name && !name.StartsWith("hp-probe-", StringComparison.Ordinal);
+
     /// <summary>
     /// Every first path segment HomePort answers itself (lower case): the fixed list, the literal first segment of each of
     /// its endpoints (the gate's own proxy routes left out) and each top-level name in wwwroot.

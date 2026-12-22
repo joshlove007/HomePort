@@ -28,41 +28,78 @@ internal sealed class WildcardProbe(HttpClient client, WildcardProbes pending)
     public async Task<(bool Works, string Detail)> TestAsync(string domain, Uri portal, CancellationToken cancellationToken)
     {
         var name = $"hp-probe-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(5))}.{domain}";
+        var port = Port(portal);
+        return await ProbeAsync(name, portal, cancellationToken) switch
+        {
+            (Found.Works, _) => (true, $"Works: {name} reached this HomePort, so apps get addresses like {portal.Scheme}://jellyfin.{domain}{port}/."),
+            (Found.SomethingElse, var status) => (false, $"Something answered for {name} (HTTP {status}), but not this HomePort. Send *.{domain} to HomePort in your reverse proxy."),
+            (Found.NoDns, _) => (false, $"{name} doesn't resolve: there's no wildcard DNS record *.{domain} yet."),
+            (Found.Certificate, _) => (false, $"{name} answered with a certificate that doesn't cover it: your reverse proxy needs a certificate for *.{domain}."),
+            (Found.Connection, var error) => (false, $"{name} resolves, but the connection failed ({error}): check that your reverse proxy listens for *.{domain}."),
+            (Found.Timeout, _) => (false, $"Nothing answered for {name} within {Timeout.TotalSeconds:0} seconds."),
+            _ => (false, $"{name} couldn't be reached."),
+        };
+    }
+
+    /// <summary>
+    /// Whether one exact name (an app's address, <c>jellyfin.example.com</c>) reaches this HomePort. A name with a reverse
+    /// proxy rule or a DNS record of its own goes elsewhere even when the wildcard works, and HomePort can't see those
+    /// rules, so it asks.
+    /// </summary>
+    public async Task<(bool Works, string Detail)> TestHostAsync(string host, Uri portal, CancellationToken cancellationToken) =>
+        await ProbeAsync(host, portal, cancellationToken) switch
+        {
+            (Found.Works, _) => (true, $"{host} reaches this HomePort."),
+            (Found.SomethingElse, _) =>
+                (false, $"{host} is already used by something else on your network (a reverse proxy rule or DNS record of its own), so it doesn't reach HomePort."),
+            (Found.Certificate, _) =>
+                (false, $"{host} answered with a certificate that doesn't cover it: something else answers for that name (a reverse proxy rule of its own), or HomePort's certificate doesn't cover it."),
+            (Found.NoDns, _) => (false, $"{host} doesn't resolve: there's no DNS record for it."),
+            (Found.Connection, var error) => (false, $"{host} resolves, but the connection failed ({error})."),
+            (Found.Timeout, _) => (false, $"Nothing answered for {host} within {Timeout.TotalSeconds:0} seconds."),
+            _ => (false, $"{host} couldn't be reached."),
+        };
+
+    private enum Found { Works, SomethingElse, NoDns, Certificate, Connection, Timeout, Unreachable }
+
+    /// <summary>Asks <paramref name="name"/> for a probe under way; the second value is the HTTP status or socket error, when there is one.</summary>
+    private async Task<(Found Found, string Detail)> ProbeAsync(string name, Uri portal, CancellationToken cancellationToken)
+    {
         var (nonce, secret) = pending.Start();
-        var port = portal.IsDefaultPort ? string.Empty : $":{portal.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
         try
         {
-            using var response = await client.GetAsync(new Uri($"{portal.Scheme}://{name}{port}{PathPrefix}{nonce}"), cancellationToken);
+            using var response = await client.GetAsync(new Uri($"{portal.Scheme}://{name}{Port(portal)}{PathPrefix}{nonce}"), cancellationToken);
             var body = response.IsSuccessStatusCode ? (await response.Content.ReadAsStringAsync(cancellationToken)).Trim() : null;
-            return body == secret
-                ? (true, $"Works: {name} reached this HomePort, so apps get addresses like {portal.Scheme}://jellyfin.{domain}{port}/.")
-                : (false, $"Something answered for {name} (HTTP {(int)response.StatusCode}), but not this HomePort. Send *.{domain} to HomePort in your reverse proxy.");
+            return body == secret ? (Found.Works, string.Empty) : (Found.SomethingElse, ((int)response.StatusCode).ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
         catch (HttpRequestException exception) when (exception.InnerException is SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain })
         {
-            return (false, $"{name} doesn't resolve: there's no wildcard DNS record *.{domain} yet.");
+            return (Found.NoDns, string.Empty);
         }
         catch (HttpRequestException exception) when (exception.InnerException is AuthenticationException)
         {
-            return (false, $"{name} answered with a certificate that doesn't cover it: your reverse proxy needs a certificate for *.{domain}.");
+            return (Found.Certificate, string.Empty);
         }
         catch (HttpRequestException exception) when (exception.InnerException is SocketException socket)
         {
-            return (false, $"{name} resolves, but the connection failed ({socket.SocketErrorCode}): check that your reverse proxy listens for *.{domain}.");
+            return (Found.Connection, socket.SocketErrorCode.ToString());
         }
         catch (HttpRequestException)
         {
-            return (false, $"{name} couldn't be reached.");
+            return (Found.Unreachable, string.Empty);
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return (false, $"Nothing answered for {name} within {Timeout.TotalSeconds:0} seconds.");
+            return (Found.Timeout, string.Empty);
         }
         finally
         {
             pending.Finish(nonce);
         }
     }
+
+    private static string Port(Uri portal) =>
+        portal.IsDefaultPort ? string.Empty : $":{portal.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
 }
 
 /// <summary>The probes under way: nonce and the secret HomePort answers for it, for a minute at most.</summary>
@@ -99,4 +136,21 @@ internal sealed class WildcardProbes(TimeProvider time)
             http.Response.Headers.CacheControl = "no-store";
             return probes.SecretFor(nonce) is { } secret ? Results.Text(secret, "text/plain") : Results.NotFound();
         });
+
+    /// <summary>
+    /// The same answer on a gated app's own host, which never reaches HomePort's endpoints (GateMiddleware), so an
+    /// app's address can be checked again once it's on the gate.
+    /// </summary>
+    public static async Task AnswerAsync(HttpContext http, string nonce)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        if (http.RequestServices.GetRequiredService<WildcardProbes>().SecretFor(nonce) is { } secret)
+        {
+            http.Response.ContentType = "text/plain; charset=utf-8";
+            await http.Response.WriteAsync(secret, http.RequestAborted);
+            return;
+        }
+
+        http.Response.StatusCode = StatusCodes.Status404NotFound;
+    }
 }

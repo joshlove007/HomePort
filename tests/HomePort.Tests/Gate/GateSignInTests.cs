@@ -47,10 +47,13 @@ public sealed class GateSignInTests
     public async Task An_app_the_shared_cookie_doesnt_reach_stops_at_a_card_and_shows_as_looping()
     {
         await using var backend = await GateBackend.StartAsync();
-        // A shared cookie domain, but this browser never got the shared cookie (a sign-in from before it was set, say).
+        // A shared cookie domain and an app set to read the shared cookie (new apps use the handshake; this one was switched
+        // off it), but this browser never got the shared cookie (a sign-in from before it was set, say).
         using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl), (SharedCookie.Setting, SharedCookie.Domain)] };
         var admin = await factory.AddUserAsync("loop-admin", GroupLevels.Admin);
         var appId = await AddAppWithDefaultsAsync(factory, admin, "shared.example.com", backend.Url);
+        await factory.UpdateAsync(db => db.GatedApps.Where(a => a.Id == appId).ExecuteUpdateAsync(a => a.SetProperty(x => x.HostOnlyCookie, false), Cancel));
+        await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
         var browser = await Browser.SignedInAsync(factory, admin);
 
         var (response, redirects) = await browser.FollowAsync(new Uri("https://shared.example.com/"));
