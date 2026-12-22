@@ -25,19 +25,29 @@ public static class CappedResponse
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(http.Timeout);
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-        if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > maxBytes)
+        return new CappedAnswer(response.StatusCode, response.IsSuccessStatusCode ? await ReadBodyAsync(response, maxBytes, timeout.Token) : null);
+    }
+
+    /// <summary>
+    /// At most <paramref name="maxBytes"/> of a response sent with <see cref="HttpCompletionOption.ResponseHeadersRead"/>;
+    /// null when it's bigger, can't be decoded or breaks off. Give it a token that ends with the call's timeout.
+    /// </summary>
+    public static async Task<byte[]?> ReadBodyAsync(HttpResponseMessage response, int maxBytes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        if (response.Content.Headers.ContentLength > maxBytes)
         {
-            return new CappedAnswer(response.StatusCode, null);
+            return null;
         }
 
         try
         {
-            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
-            return new CappedAnswer(response.StatusCode, await ReadAtMostAsync(stream, maxBytes, timeout.Token));
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            return await ReadAtMostAsync(stream, maxBytes, cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            return new CappedAnswer(response.StatusCode, null);
+            return null;
         }
     }
 

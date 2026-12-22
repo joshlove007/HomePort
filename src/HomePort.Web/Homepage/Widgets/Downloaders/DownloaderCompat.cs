@@ -57,7 +57,7 @@ internal static partial class DownloaderCompat
             var listed = DownloaderSource.Listed(queue, settings);
             return OrganizrResponse.Success(new Dictionary<string, object?>
             {
-                ["content"] = app.CompatContent?.Invoke(listed) ?? new Dictionary<string, object?>
+                ["content"] = app.CompatContent?.Invoke(queue, listed) ?? new Dictionary<string, object?>
                 {
                     ["queueItems"] = listed.Select(item => item.Upstream).ToList(),
                     ["historyItems"] = queue.History is { } history ? history.Select(item => item.Upstream).ToList() : (object)false,

@@ -14,4 +14,15 @@ public sealed class JDownloaderSettings : DownloaderSettings
     public const string PasswordSecret = "homepage.jdownloader.password";
 
     public string Username { get; set; } = string.Empty;
+
+    /// <summary>The address the bridge is asked (and the credentials go to), or null when the URL isn't usable.</summary>
+    public Uri? Endpoint() => EndpointFor(Url);
+
+    /// <summary>
+    /// The bridge's full address: the URL as typed, path and trailing slash kept (<c>http://feedcrawler:9090/api/myjd</c>
+    /// isn't asked as <c>.../api/myjd/</c>). Null when it isn't a usable base URL (no query either).
+    /// </summary>
+    public static Uri? EndpointFor(string? url) => IntegrationServer.TryNormalize(url, out _) ? ParseEndpoint(url) : null;
+
+    public override string CredentialTarget() => Endpoint()?.AbsoluteUri ?? (Url ?? string.Empty).Trim();
 }
