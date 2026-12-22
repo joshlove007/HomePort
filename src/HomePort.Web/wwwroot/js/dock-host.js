@@ -414,7 +414,10 @@
         return;
       }
       targets.push(pane);
-      if (s.search) {
+      if (s.search?.query === query) {
+        // Already asked (typed and taken back): its answer is the one wanted.
+        queued.delete(pane);
+      } else if (s.search) {
         queued.set(pane, query);
       } else {
         send(pane, query);

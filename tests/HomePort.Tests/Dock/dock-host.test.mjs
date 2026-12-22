@@ -402,3 +402,18 @@ test('after a document without a hello, the next one\'s early hello still proves
   assert.equal(host.of('nohello').length, 1);
   assert.equal(host.of('sections').length, 1);
 });
+
+test('a query typed and taken back while its answer is coming isn\'t asked twice', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.receive(hello());
+
+  host.dock.search('ab');
+  host.dock.search('abc');
+  host.dock.search('ab');
+  const requests = sent(pane).filter(s => s.message.type === 'dock:search');
+  host.receive({ dock: 1, type: 'dock:results', requestId: requests[0].message.requestId, items: [] });
+
+  assert.equal(requests.length, 1);
+  assert.equal(sent(pane).filter(s => s.message.type === 'dock:search').length, 1);
+});
