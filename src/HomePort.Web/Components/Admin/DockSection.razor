@@ -247,8 +247,22 @@
     private string? _detectedFor;
     private CancellationTokenSource? _detecting;
 
+    // The address the manifest on show was found at: another address (or tab type) means another app, so it goes.
+    private string? _manifestFor;
+
     protected override async Task OnParametersSetAsync()
     {
+        if (_manifest is not null && (Tab.Url != _manifestFor || !Dockable))
+        {
+            _manifest = null;
+            _detecting?.Cancel();
+            _busy = false;
+            if (!Detect)
+            {
+                _message = null;
+            }
+        }
+
         if (!Detect || !IsAdmin || _dock is not null || Tab.Url == _detectedFor)
         {
             return;
@@ -349,6 +363,10 @@
             }
 
             _manifest = manifest;
+            _manifestFor = Tab.Url;
+            // Consent is for this app only: never carried over from one looked up before.
+            _sameSiteConfirmed = false;
+            _acceptCookies = false;
             _capabilities.Clear();
             // Search starts unticked: it sends what people type to the app (protocol §12.4).
             _capabilities.UnionWith(DockGrants.Known(manifest.Capabilities, DockGrants.Capabilities).Where(token => token != "search"));
@@ -395,8 +413,26 @@
 
     private DockRequest Request => new([.. _capabilities], [.. _permissions], [.. _sandbox], _acceptCookies);
 
+    // The manifest on show still belongs to the address in the editor.
+    private bool Current()
+    {
+        if (Tab.Url == _manifestFor)
+        {
+            return true;
+        }
+
+        _manifest = null;
+        Say("The address changed. Press Dock this app again.", failed: true);
+        return false;
+    }
+
     private async Task PairAsync()
     {
+        if (!Current())
+        {
+            return;
+        }
+
         _busy = true;
         try
         {
@@ -419,6 +455,11 @@
 
     private async Task ConnectManuallyAsync()
     {
+        if (!Current())
+        {
+            return;
+        }
+
         _busy = true;
         try
         {
@@ -480,7 +521,7 @@
     private async Task UseUpdateAsync()
     {
         await using var scope = Scopes.CreateAsyncScope();
-        var error = await DockConnect.UseManifestAsync(scope.ServiceProvider, await CallerAsync(), Tab.Id, _fresh!, CancellationToken.None);
+        var error = await DockConnect.UseManifestAsync(scope.ServiceProvider, await CallerAsync(), Tab.Id, _fresh!, Host, CancellationToken.None);
         Say(error?.Message ?? "Updated.", error is not null);
         if (error is null)
         {

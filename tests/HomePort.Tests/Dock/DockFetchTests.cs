@@ -37,6 +37,7 @@ public sealed class DockFetchTests : IAsyncLifetime
     [InlineData("https://ship.example.test", "https://ship.example.test/.well-known/dock-app.json")]
     [InlineData("https://apps.example.test/ship/", "https://apps.example.test/ship/.well-known/dock-app.json")]
     [InlineData("https://apps.example.test/ship/home", "https://apps.example.test/ship/.well-known/dock-app.json")]
+    [InlineData("https://ship.example.test//other.example/", "https://ship.example.test//other.example/.well-known/dock-app.json")]
     public void An_app_under_a_base_path_has_its_manifest_there(string address, string manifest) =>
         Assert.Equal(manifest, DockFetch.ManifestUrl(new Uri(address)).AbsoluteUri);
 
@@ -50,6 +51,14 @@ public sealed class DockFetchTests : IAsyncLifetime
         Assert.Null(result.Value);
         Assert.Contains("redirect", result.Error, StringComparison.Ordinal);
         Assert.Single(_app.Requests);
+    }
+
+    [Fact]
+    public async Task Media_types_compare_without_case()
+    {
+        _app.ManifestContentType = "Application/JSON; charset=UTF-8";
+
+        Assert.NotNull((await _fetch.ManifestAsync(App, Host, Ct)).Value);
     }
 
     [Theory]

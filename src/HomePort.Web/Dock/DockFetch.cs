@@ -55,14 +55,20 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
     }
 
     /// <summary>Where the manifest is for an app at <paramref name="address"/>: its base path (the address's folder) plus the well-known name.</summary>
-    public static Uri ManifestUrl(Uri address) => new(BaseOf(address), ManifestPath);
+    public static Uri ManifestUrl(Uri address) => WithPath(address, BaseOf(address).AbsolutePath + ManifestPath);
 
-    /// <summary>The app's base address: <paramref name="address"/> up to its last <c>/</c>, without query or fragment.</summary>
+    /// <summary>
+    /// The app's base address: <paramref name="address"/> up to its last <c>/</c>, without query or fragment, always on
+    /// <paramref name="address"/>'s own scheme, host and port (a path like <c>//other.example/</c> can't move it).
+    /// </summary>
     public static Uri BaseOf(Uri address)
     {
         var path = address.AbsolutePath;
-        return new Uri(address, path[..(path.LastIndexOf('/') + 1)]);
+        return WithPath(address, path[..(path.LastIndexOf('/') + 1)]);
     }
+
+    private static Uri WithPath(Uri address, string path) =>
+        new UriBuilder(address.Scheme, address.Host, address.Port, path) { Query = string.Empty, Fragment = string.Empty }.Uri;
 
     /// <summary>
     /// Fetches and checks the manifest of the app at <paramref name="address"/>, as HomePort on <paramref name="host"/>.
@@ -92,7 +98,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
                     : $"The app answered {(int)response.StatusCode} instead of its Dock manifest.");
             }
 
-            if (response.Content.Headers.ContentType is not { MediaType: "application/json" } type ||
+            if (response.Content.Headers.ContentType is not { } type || !string.Equals(type.MediaType, "application/json", StringComparison.OrdinalIgnoreCase) ||
                 (type.CharSet is { } charset && !charset.Trim('"').Equals("utf-8", StringComparison.OrdinalIgnoreCase)))
             {
                 return new(null, "The app's manifest isn't sent as JSON in UTF-8 (Content-Type: application/json).");
@@ -130,7 +136,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
 
         using var budget = Budget(cancellationToken);
         var result = await SendAsync(url, null, async (response, token) =>
-            response.StatusCode == HttpStatusCode.OK && response.Content.Headers.ContentType?.MediaType == "image/png" &&
+            response.StatusCode == HttpStatusCode.OK && string.Equals(response.Content.Headers.ContentType?.MediaType, "image/png", StringComparison.OrdinalIgnoreCase) &&
             await ReadAsync(response, MaxIconBytes, token) is { } bytes
                 ? new DockFetchResult<byte[]>(bytes, null)
                 : new DockFetchResult<byte[]>(null, "No usable icon."), budget, cancellationToken);

@@ -249,6 +249,8 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
     [Theory]
     [InlineData("https://homepage.example.test/")]
     [InlineData("https://homepage.example.test/ship/")]
+    [InlineData("https://homepage.example.test:8443/")]
+    [InlineData("https://HOMEPAGE.example.test./")]
     public async Task HomePorts_own_origin_is_never_docked(string address)
     {
         var admin = await SignInAsync();
@@ -270,9 +272,41 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         });
 
         var found = await InScopeAsync(services => DockConnect.FindAsync(services, admin, "https://gated.example.test/", Host, Ct));
+        var dotted = await InScopeAsync(services => DockConnect.FindAsync(services, admin, "https://gated.example.test./", Host, Ct));
 
         Assert.Null(found.Value);
         Assert.Contains("gate", found.Error, StringComparison.Ordinal);
+        Assert.Contains("gate", dotted.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_new_embed_page_from_an_update_needs_its_own_framing_proof()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Moved embed"), Ct))).TabId!.Value;
+        var original = _fixture.App.Manifest;
+        try
+        {
+            _fixture.App.Manifest = original.Replace("\"url\": \"/\"", "\"url\": \"/signin\"", StringComparison.Ordinal);
+            var fresh = await ManifestAsync(admin);
+            while (_fixture.App.FrameAncestors.TryTake(out _))
+            {
+            }
+
+            var refused = await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, fresh, Host, Ct));
+            Assert.NotNull(refused);
+            Assert.Equal("https://ship.example.test/", (await SavedAsync("Moved embed")).Tab!.Url);
+
+            _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+            Assert.Null(await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, fresh, Host, Ct)));
+            Assert.Equal("https://ship.example.test/signin", (await SavedAsync("Moved embed")).Tab!.Url);
+        }
+        finally
+        {
+            _fixture.App.Manifest = original;
+        }
     }
 
     [Fact]

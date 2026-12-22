@@ -203,7 +203,8 @@ internal static class DockConnect
 
             return Task.FromResult(true);
         }, cancellationToken);
-        await TabFrameHints.RecordAsync(db, settings, tabId, tab.Url, host, check.Value is null ? FrameVerdict.Blocked : FrameVerdict.Allowed, cancellationToken);
+        // Against the page that was checked: if the tab's address changed meanwhile, the hint doesn't apply to it.
+        await TabFrameHints.RecordAsync(db, settings, tabId, manifest.EmbedUrl, host, check.Value is null ? FrameVerdict.Blocked : FrameVerdict.Allowed, cancellationToken);
         return check.Value is null ? DockOutcome.Failed(check.Error!) : DockOutcome.Done(tabId, Allowed(manifest.Name, check.Value));
     }
 
@@ -232,20 +233,30 @@ internal static class DockConnect
 
     /// <summary>
     /// Takes a newer manifest for a docked tab that needs no new approval (see <see cref="DockUpdate"/>): its grants
-    /// narrow to what the app still offers, and the tab follows a new embed path.
+    /// narrow to what the app still offers, and the tab follows a new embed path once that page passes the framing check.
     /// </summary>
-    public static async Task<AdminError?> UseManifestAsync(IServiceProvider services, CurrentUser caller, int tabId, DockManifest fresh, CancellationToken cancellationToken)
+    public static async Task<AdminError?> UseManifestAsync(IServiceProvider services, CurrentUser caller, int tabId, DockManifest fresh, Uri host,
+        CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
+        var settings = services.GetRequiredService<SettingsStore>();
         if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
         {
             return AdminsOnly;
         }
 
+        // The pairing's proof covered the page the tab opened; a new one needs its own.
+        var current = await DockApps.FindAsync(settings, tabId, cancellationToken);
+        var moved = current is not null && DockManifest.FromSnapshot(current.Manifest, current.Origin)?.EmbedPath != fresh.EmbedPath;
+        if (moved && (await FramingAsync(services, admin, host, fresh, cancellationToken)) is { Value: null } refused)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, refused.Error!);
+        }
+
         AdminError? error = null;
         await AdminWrite.RunAsync(db, async () =>
         {
-            await DockApps.UpdateAsync(db, services.GetRequiredService<SettingsStore>(), async apps =>
+            await DockApps.UpdateAsync(db, settings, async apps =>
             {
                 if (apps.Apps.GetValueOrDefault(tabId) is not { } dock || await db.Tabs.FindAsync([tabId], cancellationToken) is not { } tab ||
                     DockManifest.FromSnapshot(dock.Manifest, dock.Origin) is not { } old || fresh.Origin != dock.Origin)
@@ -267,10 +278,21 @@ internal static class DockConnect
                 dock.Permissions = DockRules.Join(DockRules.Tokens(dock.Permissions).Where(fresh.Permissions.Contains));
                 dock.Sandbox = DockRules.Join(DockRules.Tokens(dock.Sandbox).Where(fresh.Sandbox.Contains));
                 tab.Url = fresh.EmbedUrl;
+                if (moved)
+                {
+                    dock.LastCheck = dock.ManifestFetched;
+                    dock.LastCheckAllowed = true;
+                }
+
                 Audit(services, admin, "tab.dock.update", $"Updated the Dock manifest of tab {DockRules.Number(tabId)} from {dock.Origin}");
                 await db.SaveChangesAsync(cancellationToken);
                 return true;
             }, cancellationToken);
+            if (error is null && moved)
+            {
+                await TabFrameHints.RecordAsync(db, settings, tabId, fresh.EmbedUrl, host, FrameVerdict.Allowed, cancellationToken);
+            }
+
             return error;
         }, cancellationToken);
         return error;

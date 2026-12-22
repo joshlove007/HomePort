@@ -28,18 +28,19 @@ internal static class DockSites
 
     /// <summary>
     /// Why an app on <paramref name="app"/> can't be docked into HomePort on <paramref name="host"/>, or null: never
-    /// HomePort's own origin (a same-origin frame could lift its own sandbox), and never an app HomePort's gate serves
-    /// (HomePort would sit in its traffic, protocol §2.3).
+    /// HomePort's own host on any port (a same-origin frame could lift its own sandbox, and cookies aren't kept apart by
+    /// port), and never an app HomePort's gate serves (HomePort would sit in its traffic, protocol §2.3).
     /// </summary>
     public static async Task<string?> RefusalAsync(HomePortDb db, Uri app, Uri host, CancellationToken cancellationToken)
     {
-        if (DockRules.Origin(app) == DockRules.Origin(host))
+        var appHost = Gate.GateSettings.NormalizeHostName(app.IdnHost);
+        if (appHost == Gate.GateSettings.NormalizeHostName(host.IdnHost))
         {
             return "That's HomePort's own address. A docked app must have an address of its own, such as https://ship.example.com.";
         }
 
-        var appHost = app.IdnHost.ToLowerInvariant();
-        return await db.GatedApps.AsNoTracking().AnyAsync(a => a.PathPrefix == null && a.Host == appHost, cancellationToken)
+        var hosts = await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).Select(a => a.Host).ToListAsync(cancellationToken);
+        return hosts.Any(gated => Gate.GateSettings.NormalizeHostName(gated) == appHost)
             ? "HomePort's gate serves this app, so HomePort would see everything it shows. Dock apps are loaded straight from their own address: take it off the gate first."
             : null;
     }
