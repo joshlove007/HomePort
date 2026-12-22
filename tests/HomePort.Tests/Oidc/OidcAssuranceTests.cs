@@ -279,10 +279,24 @@ public sealed partial class OidcAssuranceTests : IDisposable
         Assert.True(await OidcFlow.FinishSignInAsync(http, user, info, [], account with { Started = _test.Time.GetUtcNow().AddMilliseconds(5) }, user.SecurityStamp, Ct));
     }
 
-    // Alice signed in once (one session, her link made); then what finishing another sign-in of hers needs.
-    private async Task<(AsyncServiceScope Scope, HttpContext Http, User User, OidcAccountUpdate Account)> FinishingAsync()
+    [Fact]
+    public async Task A_promotion_while_finishing_is_judged_on_the_new_group()
     {
-        await _test.ConfigureAsync();
+        var (scope, http, user, account) = await FinishingAsync(p => p.TwoFactor = OidcProviderSettings.TwoFactorAdmins);
+        await using var _ = scope;
+        // An admin makes her Admin after this sign-in loaded her account (no stamp change).
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.Admin), Ct));
+
+        await Assert.ThrowsAsync<OidcSignInException>(() =>
+            OidcFlow.FinishSignInAsync(http, user, new OidcSessionInfo("keycloak", null, null, null, null, null, null), [], account, user.SecurityStamp, Ct));
+
+        Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(Ct)));
+    }
+
+    // Alice signed in once (one session, her link made); then what finishing another sign-in of hers needs.
+    private async Task<(AsyncServiceScope Scope, HttpContext Http, User User, OidcAccountUpdate Account)> FinishingAsync(Action<OidcProviderSettings>? provider = null)
+    {
+        await _test.ConfigureAsync(provider: provider);
         using (var client = _test.Client())
         {
             using var signedIn = await _test.SignInAsync(client);

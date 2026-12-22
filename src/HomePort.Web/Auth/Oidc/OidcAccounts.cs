@@ -70,6 +70,8 @@ internal static partial class OidcAccounts
                 throw new OidcSignInException($"{providerName} answered for a different account.");
             }
 
+            // The sign-in may already track this account from before the lock; what counts is the row as it is now.
+            await db.Entry(user).ReloadAsync(cancellationToken);
             CheckCanSignIn(user);
             if (updateGroups && mappedGroup is { } group)
             {
