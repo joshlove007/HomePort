@@ -325,7 +325,8 @@ internal static class PlanSnapshots
             (_, _, JsonValueKind.String) => string.IsNullOrEmpty(value.GetString()) ? None : value.GetString()!,
             (_, _, JsonValueKind.Array) => value.GetArrayLength() == 0 ? None : string.Join(", ", value.EnumerateArray().Select(item => item.ValueKind switch
             {
-                JsonValueKind.String => item.GetString()!,
+                // Quoted when it holds a comma itself, so ["a, b", "c"] and ["a", "b, c"] never read the same.
+                JsonValueKind.String => item.GetString()!.Contains(',', StringComparison.Ordinal) ? JsonSerializer.Serialize(item.GetString()) : item.GetString()!,
                 JsonValueKind.Object => string.Join(" ", item.EnumerateObject().Where(p => p.Value.ValueKind != JsonValueKind.Null).Select(p => p.Value.ToString())),
                 _ => item.GetRawText(),
             })),
