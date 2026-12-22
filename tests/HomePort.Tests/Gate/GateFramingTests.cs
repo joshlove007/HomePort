@@ -548,7 +548,7 @@ public sealed class GateFramingTests(GateFramingFixture fixture) : IClassFixture
         var user = await fixture.Factory.AddUserAsync("framer-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
         using var response = await fixture.Client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
         response.EnsureSuccessStatusCode();
-        return SigninFixture.SetCookies(response).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal));
+        return SigninFixture.OverHttps(SigninFixture.SetCookies(response).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal)));
     }
     private async Task<HttpResponseMessage> SendAsync(string host, string path, string method = "GET", bool https = true, params (string Name, string Value)[] headers)
     {

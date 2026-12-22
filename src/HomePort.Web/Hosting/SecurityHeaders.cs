@@ -113,7 +113,46 @@ internal static class SecurityHeaders
                 headers.XFrameOptions = "SAMEORIGIN";
             }
 
+            // Isolation from sibling sites (docs/dock/protocol.md §13.3): no document.domain scripting with a same-site
+            // page, no other window holding on to HomePort's, and HomePort's files only for itself (ResourcePolicy).
+            headers[OriginAgentClusterHeader] = "?1";
+            headers[OpenerPolicyHeader] = OpenerPolicy;
+            headers[ResourcePolicyHeader] = ResourcePolicy(context.Request.Path);
+            // Report-only first: the browser console lists what would break before it's enforced.
+            headers[TrustedTypesReportOnlyHeader] = TrustedTypesReportOnly;
             return next(context);
         });
     }
+
+    public const string OriginAgentClusterHeader = "Origin-Agent-Cluster";
+    public const string OpenerPolicyHeader = "Cross-Origin-Opener-Policy";
+    public const string ResourcePolicyHeader = "Cross-Origin-Resource-Policy";
+    public const string TrustedTypesReportOnlyHeader = "Content-Security-Policy-Report-Only";
+
+    internal const string OpenerPolicy = "same-origin";
+
+    /// <summary>
+    /// The opener policy of the portal page that frames apps. With <c>same-origin</c> a browser forces <c>noopener</c> on
+    /// every window a cross-origin frame opens, so <c>window.open</c> returns null there and apps that sign in through a
+    /// popup they keep a handle on (Seerr's "Sign in with Plex", OAuth popups) would break inside HomePort. This still
+    /// stops other sites' windows from holding on to HomePort's.
+    /// </summary>
+    internal const string FramingPageOpenerPolicy = "same-origin-allow-popups";
+
+    internal const string TrustedTypesReportOnly = "require-trusted-types-for 'script'";
+
+    // Pictures other documents show: a gated app's page on a sibling host (the HomePort button's tab icons) and custom
+    // HTML blocks, whose sandboxed documents have an opaque origin that not even same-site matches. Nothing secret.
+    private static readonly string[] PublicImagePrefixes = ["/images", "/icons"];
+    private static readonly string[] PublicImageFiles = ["/homeport-logo.svg", "/favicon.ico"];
+
+    // The installable app's files, for HomePort's own site.
+    private static readonly string[] SiteFiles = ["/pwa", "/manifest.webmanifest"];
+
+    /// <summary>The Cross-Origin-Resource-Policy for <paramref name="path"/>: <c>same-origin</c> unless it's a file listed above.</summary>
+    internal static string ResourcePolicy(PathString path) =>
+        PublicImagePrefixes.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase)) ||
+        PublicImageFiles.Any(file => path.Equals(file, StringComparison.OrdinalIgnoreCase))
+            ? "cross-origin"
+            : SiteFiles.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase)) ? "same-site" : "same-origin";
 }

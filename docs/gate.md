@@ -17,10 +17,12 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
   proxy can set it.
 - **The proxy must keep the host.** HomePort picks the app by the request's host (or a trusted proxy's
   `X-Forwarded-Host`). In DSM, point each gated host at HomePort's port and keep the default headers.
-- **Share the session** with `HomePort__CookieDomain=.example.com`, so the browser sends HomePort's cookie to
-  `sonarr.example.com`. Apps on another parent domain, or apps you want isolated, use the
-  [host-only cookie](#host-only-cookie) instead. A shared domain also sends every app's parent-domain cookies to every
-  gated app; see [which cookies an app sees](#headers-and-cookies).
+- **Pick how an app's host knows who you are.** HomePort's own session cookie never leaves HomePort's host (it's
+  `__Host-homeport_session`, whatever the cookie domain). The recommended way is the [host-only cookie](#host-only-cookie):
+  a short hand-shake per app host, no shared cookie domain needed. Without it, the gate reads the Organizr-compatible
+  `organizr_token_<uuid>` cookie, which only reaches `sonarr.example.com` with `HomePort__CookieDomain=.example.com`.
+  A shared domain also sends every app's parent-domain cookies to every gated app; see
+  [which cookies an app sees](#headers-and-cookies).
 
 ## Apps
 
@@ -129,7 +131,8 @@ the built-in gate; a proxy using forward auth keeps its own `location` and `allo
 | Signed in, not allowed | `403` page | `403` |
 | Off the LAN, for a `lan-only` app or path | `403` "Only on the local network" page | `403` |
 
-The caller is the HomePort session cookie, else the Organizr-compatible cookie, exactly as forward auth reads them
+The caller is the Organizr-compatible cookie (HomePort's own session cookie is host-only, so an app's host only sees
+it from older versions, for at most a week after the update), exactly as forward auth reads them
 (cached a few seconds, dropped at once on sign-out, revocation, a lock or a group change). The Organizr cookie is
 `SameSite=None`, so on a request another site's page made (`Sec-Fetch-Site: cross-site`) only HomePort's own cookie
 counts. The install API key grants nothing here.
@@ -145,7 +148,8 @@ On the way to the app HomePort:
 - sets `Remote-User`, `Remote-Email`, `Remote-Groups` (the group's name) and `Remote-Name` (the display name) for an allowed, signed-in person, encoded as
   in [forward auth](forward-auth.md); guests let in by `lan` or `paths` get none;
 - sets `X-Forwarded-For` (the client), `-Proto`, `-Host` and `X-Real-IP`, replacing whatever came in;
-- drops HomePort's own credentials: the HomePort session cookie (`homeport_session`), the gate's handshake and
+- drops HomePort's own credentials: the HomePort session cookie (`__Host-homeport_session`, or `homeport_session`
+  over http and from older versions), the gate's handshake and
   host cookies (`__Host-homeport_gate_state`, `__Host-homeport_gate`, or the names without `__Host-`), Jellyfin's
   hand-off (`homeport_sso_jellyfin`, below) and HomePort's antiforgery cookie, always; and the
   Organizr-compatible `organizr_token_<uuid>` unless the app has **Pass the Organizr cookie** on (for Organizr-era apps
@@ -162,9 +166,12 @@ On the way to the app HomePort:
 
 **Which cookies an app sees.** With `HomePort__CookieDomain` set, the browser sends every parent-domain cookie to every
 gated host: Seerr's `connect.sid`, `mpt`, and whatever a sibling app put there reach every backend, so one compromised
-app's server collects the others' sessions. Name the cookies for apps you don't fully trust. Safest is no shared cookie
-domain at all, with **Host-only cookie** on for each app: then no HomePort cookie sits on the parent domain (the SSO
-cookies need the shared domain, so single sign-on into Jellyfin and Seerr is off then).
+app's server collects the others' sessions. Name the cookies for apps you don't fully trust. HomePort's session never
+sits there (it's host-only), but `organizr_token_<uuid>` does: with a cookie domain set it only counts for forward auth
+and this gate's check, never on HomePort's own pages (Admin > Sign-in > Organizr compatibility), yet a copy stolen
+by one app still passes the gate as that person. Safest is **Host-only cookie** on for each app, then *Keep the
+Organizr cookie on this host only* on that page (or no shared cookie domain at all): then no HomePort sign-in sits on
+the parent domain (the SSO cookies need the shared domain, so single sign-on into Jellyfin and Seerr is off without one).
 
 **Jellyfin's token stays on Jellyfin's host.** The Jellyfin plugin reads `jellyfin_credentials` with
 `document.cookie`, so that cookie can't be HttpOnly; on the parent domain every sibling app's scripts (or an XSS in any
@@ -282,7 +289,7 @@ the gated page's (an http page's also allows https). Guests, redirects, errors a
 
 ## Host-only cookie
 
-With **Host-only cookie** on, the app's host doesn't read the shared portal session at all. A browser without the
+With **Host-only cookie** on, the app's host doesn't read the shared Organizr cookie at all. A browser without the
 app's own cookie goes through a short handshake:
 
 1. The gate redirects to `<PublicUrl>/gate/handshake?app=<id>&state=..&rd=<page>` and sets a short-lived state cookie on

@@ -25,7 +25,8 @@ internal static partial class GateMiddleware
     // What HomePort's own middleware put on every response; the app's response brings its own.
     private static readonly string[] HomePortResponseHeaders =
         [HeaderNames.ContentSecurityPolicy, HeaderNames.XContentTypeOptions, HeaderNames.XFrameOptions, HeaderNames.StrictTransportSecurity,
-         "Referrer-Policy", SecurityHeaders.PermissionsPolicyHeader];
+         "Referrer-Policy", SecurityHeaders.PermissionsPolicyHeader, SecurityHeaders.OriginAgentClusterHeader, SecurityHeaders.OpenerPolicyHeader,
+         SecurityHeaders.ResourcePolicyHeader, SecurityHeaders.TrustedTypesReportOnlyHeader];
 
     public static void UseGate(this WebApplication app)
     {

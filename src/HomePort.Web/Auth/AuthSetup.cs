@@ -9,6 +9,8 @@ namespace HomePort.Web.Auth;
 internal static class AuthSetup
 {
     public const string Scheme = "HomePort";
+
+    /// <summary>The session cookie's base name; over https it's <see cref="SessionCookie.SecureName"/> (see <see cref="SessionCookie.Name"/>).</summary>
     public const string CookieName = "homeport_session";
     public const string SignInPath = "/signin";
 
@@ -23,16 +25,20 @@ internal static class AuthSetup
         builder.Services.AddAuthentication(Scheme)
             .AddCookie(Scheme, cookie =>
             {
+                // Always host-only, whatever CookieDomain says; named per request (SessionCookie), __Host- over https.
                 cookie.Cookie.Name = CookieName;
+                cookie.Cookie.Path = "/";
+                cookie.CookieManager = new SessionCookieManager();
                 cookie.Cookie.HttpOnly = true;
                 cookie.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
                 cookie.Cookie.SameSite = SameSiteMode.Lax;
-                cookie.Cookie.Domain = string.IsNullOrWhiteSpace(options.CookieDomain) ? null : options.CookieDomain.Trim();
                 cookie.ExpireTimeSpan = IdleTimeout;
                 cookie.SlidingExpiration = true;
                 cookie.LoginPath = SignInPath;
                 cookie.ReturnUrlParameter = ReturnUrlParameter;
-                cookie.Events.OnValidatePrincipal = Sessions.ValidateAsync;
+                cookie.Events.OnSigningIn = SessionCookie.MarkAsync;
+                cookie.Events.OnCheckSlidingExpiration = SessionCookie.CheckSlidingAsync;
+                cookie.Events.OnValidatePrincipal = context => SessionCookie.ValidateAsync(context, Sessions.ValidateAsync);
 
                 // APIs answer 401 instead of redirecting to the sign-in page.
                 var redirectToLogin = cookie.Events.OnRedirectToLogin;
