@@ -7,10 +7,16 @@
     <!-- The SDK only adds the package with blazor.web.js when it sees .razor files at restore time. The Dockerfile
          restores before copying sources (for layer caching), so say it explicitly or the image ships without it. -->
     <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
+    <!-- Minimal API handlers are bound by code generated at compile time rather than compiled from expression trees each
+         time the app starts, which was most of a start on Linux. Handlers passed through a helper (RDG002) are still
+         bound at run time, as before. -->
+    <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
+    <NoWarn>$(NoWarn);RDG002</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="BCrypt.Net-Next" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" />
     <!-- IdentityModel 8.25 pulls in 10.0.2, which has a known vulnerability (GHSA-jhxf-6qff-p2jg). -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" />
@@ -36,7 +42,7 @@
     <EmbeddedResource Include="Icons\Fonts\*.txt" LogicalName="IconFonts.%(Filename).txt" />
     <!-- dashboard-icons logo names the admin icon picker searches (Icons/DashboardIcons.cs). -->
     <EmbeddedResource Include="Icons\DashboardIcons\dashboard-icons.txt" LogicalName="DashboardIcons.txt" />
-    <!-- The experimental HomePort button the gate serves on opted-in hosts (Gate/Proxy/BarScript.cs). -->
+    <!-- The experimental HomePort bar the gate serves on opted-in hosts (Gate/Proxy/BarScript.cs). -->
     <EmbeddedResource Include="Gate\Proxy\bar.js" LogicalName="GateBar.js" />
     <!-- The service worker /sw.js serves, and the one that removes it when the installable app is off (Pwa/PwaEndpoints.cs). -->
     <EmbeddedResource Include="Pwa\service-worker.js" LogicalName="PwaWorker.js" />

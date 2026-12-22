@@ -61,7 +61,7 @@ public sealed class Tab
 
     /// <summary>
     /// Experimental, only for <see cref="TabType.NewWindow"/>: open the app in the portal's own window instead of a new
-    /// one (the gate can add a HomePort button to it). Organizr-compatible routes keep reporting type 2.
+    /// one (the gate can add the HomePort bar to it). Organizr-compatible routes keep reporting type 2.
     /// </summary>
     public bool SameWindow { get; set; }
 
@@ -117,4 +117,11 @@ public sealed class Tab
     /// <summary>The <c>referrerpolicy</c>, for <see cref="IframeSecurity.Custom"/> only; empty for the page's default.</summary>
     [MaxLength(40)]
     public string? IframeReferrerPolicy { get; set; }
+
+    /// <summary>Who manages the tab: people in HomePort, or a service integration such as Rigging.</summary>
+    public ItemOwner Owner { get; set; }
+
+    /// <summary>The owner's own name for it, for example a Rigging app id. Null for HomePort's own tabs.</summary>
+    [MaxLength(100)]
+    public string? OwnerRef { get; set; }
 }

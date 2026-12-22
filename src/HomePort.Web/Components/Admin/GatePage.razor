@@ -49,6 +49,10 @@
                     </MudCardContent>
                 </MudCard>
 
+                <GateAppAddresses AppDomain="@_gate?.AppDomain" BarStyle="@(_gate?.BarStyle ?? GateBarStyle.Pill)" Wildcard="_gate?.Wildcard" PortalHost="@Config.PortalHost"
+                                  @bind-EditedDomain="_settings.AppDomain" @bind-EditedStyle="_settings.BarStyle"
+                                  IsAdmin="_isAdmin" Busy="_busy" OnTest="TestWildcardAsync" />
+
                 @if (_importing && _isAdmin)
                 {
                     <GateImportPanel Preview="PreviewImportAsync" Apply="ApplyImportAsync" Close="() => _importing = false" />
@@ -103,7 +107,15 @@
                             <MudTh></MudTh>
                         </HeaderContent>
                         <RowTemplate>
-                            <MudTd DataLabel="Host">@context.Host</MudTd>
+                            <MudTd DataLabel="Host">
+                                @(context.Host + context.PathPrefix)
+                                @if (context.TabId is not null)
+                                {
+                                    <MudTooltip Text="HomePort made this app for a tab that opens in this window with the HomePort bar; the tab editor changes or removes it.">
+                                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">for a tab</MudChip>
+                                    </MudTooltip>
+                                }
+                            </MudTd>
                             <MudTd DataLabel="Backend"><code>@context.BackendUrl</code></MudTd>
                             <MudTd DataLabel="Mode">
                                 <MudTooltip Inline="true">
@@ -184,6 +196,7 @@
     }
 
     private List<GatedApp>? _apps;
+    private GateSettings? _gate;
     private List<Tab> _framedTabs = [];
     private List<(int Id, string Name)> _groups = [];
     private Dictionary<int, string> _users = [];
@@ -264,7 +277,7 @@
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
         (_apps, _groups, _users, _framedTabs, var gate) = await ReadAsync(async db =>
         {
-            var apps = await db.GatedApps.AsNoTracking().OrderBy(a => a.Host).ToListAsync();
+            var apps = await db.GatedApps.AsNoTracking().OrderBy(a => a.Host).ThenBy(a => a.PathPrefix).ToListAsync();
             var groups = (await db.Groups.AsNoTracking().OrderBy(g => g.Id).Select(g => new { g.Id, g.Name }).ToListAsync())
                 .Select(g => (g.Id, g.Name)).ToList();
             var users = (await db.Users.AsNoTracking().Select(u => new { u.Id, u.Username }).ToListAsync())
@@ -276,6 +289,23 @@
         // Another change (an app saved, the gate turned on, Refresh) keeps what was typed in the settings card, read now,
         // after the database read, so typing while it ran counts too. Saving or discarding the settings replaces it.
         _settings.Load(gate, keepEdits: !_replaceSettings);
+        _gate = gate;
+    }
+
+    /// <summary>"Test again": asks for a fresh name under the app domain (outside any transaction), then keeps the answer.</summary>
+    private async Task TestWildcardAsync()
+    {
+        if (!Uri.TryCreate(Options.PublicUrl, UriKind.Absolute, out var portal) || _gate is null || WildcardProbe.AppDomain(_gate, Options.PublicUrl) is not { } domain)
+        {
+            Snackbar.Add("Set HomePort__PublicUrl first.", Severity.Error);
+            return;
+        }
+
+        await using var scope = Scopes.CreateAsyncScope();
+        var (works, detail) = await scope.ServiceProvider.GetRequiredService<WildcardProbe>().TestAsync(domain, portal, CancellationToken.None);
+        var check = new WildcardCheck(domain, works, Time.GetUtcNow().UtcDateTime, detail);
+        await RunAsync(() => ChangeInScopeAsync((services, caller) =>
+            GateAdmin.SaveWildcardCheckAsync(services.GetRequiredService<HomePortDb>(), caller, Time, check), works ? "Subdomains work" : "Subdomains aren't set up"));
     }
 
     private static string GroupTip(int id) =>
@@ -309,7 +339,13 @@
     {
         var cookies = Issues.ThisHour(appId, GateIssue.DroppedCookie);
         var policies = Issues.ThisHour(appId, GateIssue.UnreadablePolicy);
+        var hostCookies = Issues.ThisHour(appId, GateIssue.HostCookie);
         var parts = new List<string>();
+        if (hostCookies > 0)
+        {
+            parts.Add($"{hostCookies} __Host- cookie(s) dropped (needs a subdomain)");
+        }
+
         if (cookies > 0)
         {
             parts.Add($"{cookies} HomePort cookie(s) dropped");
@@ -359,8 +395,13 @@
         _replaceSettings = true;
         try
         {
-            await RunAsync(() => ChangeInScopeAsync((services, caller) =>
-                GateAdmin.SaveSettingsAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, _settings.ProxyEnabled, _settings.Lan), "Saved"));
+            await RunAsync(() => ChangeInScopeAsync(async (services, caller) =>
+            {
+                var db = services.GetRequiredService<HomePortDb>();
+                var error = await GateAdmin.SaveSettingsAsync(db, caller, Time, Options, _settings.ProxyEnabled, _settings.Lan);
+                // The app addresses are written (and audited) only when they changed.
+                return error ?? (_settings.AddressesDirty ? await GateAdmin.SaveAppAddressSettingsAsync(db, caller, Time, _settings.AppDomain, _settings.BarStyle) : null);
+            }, "Saved"));
         }
         finally
         {
@@ -397,7 +438,7 @@
 
     private async Task DeleteAsync(GatedApp app)
     {
-        if (await ConfirmAsync("Delete app", $"Stop gating {app.Host}? Requests for it go to HomePort again."))
+        if (await ConfirmAsync("Delete app", (app.TabId is null ? $"Stop gating {app.Host}{app.PathPrefix}? Requests for it go to HomePort again." : $"Stop gating {app.Host}{app.PathPrefix}? HomePort made it for a tab; that tab then opens the app's own address in a new window.")))
         {
             await RunAsync(() => ChangeInScopeAsync((services, caller) =>
                 GateAdmin.DeleteAppAsync(services.GetRequiredService<HomePortDb>(), caller, Time, app.Id), $"Deleted {app.Host}"));

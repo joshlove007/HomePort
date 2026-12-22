@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Admin.Audit;
+using HomePort.Web.AdminApi;
 using HomePort.Web.Announcements;
 using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
@@ -67,6 +68,7 @@ builder.AddHomepage(options);
 builder.AddHomePortPlugins();
 builder.AddHomePortSecurityAlerts();
 builder.AddHomePortApiTokens();
+builder.AddHomePortAdminApi();
 builder.AddHomePortBackups();
 
 var app = builder.Build();
@@ -84,9 +86,11 @@ app.UseHomePortSso();
 app.UsePlexSso();
 app.UseAuthorization();
 app.UseAntiforgery();
+app.UseHomePortAdminApi();
 
 app.MapHealthChecks("/healthz");
 app.MapCompatEndpoints();
+app.MapAdminApiEndpoints();
 app.MapOidcEndpoints();
 app.MapDirectoryGroupEndpoints();
 app.MapPlexSsoEndpoints();

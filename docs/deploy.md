@@ -58,7 +58,7 @@ Edit `.env`:
 | --- | --- | --- |
 | `HOMEPORT_TAG` | `latest` | Image tag. For an exact build, use a digest instead, see [Pinning a version](#pinning-a-version). |
 | `HOMEPORT_PUBLIC_URL` | `https://homeport-test.josh-nas.com` while testing, `https://homepage.josh-nas.com` after the switch | Becomes `HomePort__PublicUrl`: the address people use. Sign-in redirects and the single sign-on redirect URI are built from it. Must be an absolute `http(s)` URL or HomePort won't start. |
-| `HOMEPORT_COOKIE_DOMAIN` | empty while testing, `.josh-nas.com` after the switch | Becomes `HomePort__CookieDomain`. Empty means cookies for HomePort's own host only. Set to the parent domain so apps on sibling subdomains (the nginx gate, Jellyfin and Seerr SSO) see the sign-in cookies. See [Cutover](#8-cutover). |
+| `HOMEPORT_COOKIE_DOMAIN` | empty while testing, `.josh-nas.com` after the switch | Becomes `HomePort__CookieDomain`. Empty means cookies for HomePort's own host only. Set to the parent domain so apps on sibling subdomains (the nginx gate, Jellyfin and Seerr SSO) see the Organizr-compatible and single sign-on cookies. HomePort's own session cookie always stays on its own host. See [Cutover](#8-cutover). |
 | `HOMEPORT_SUBNET` | `10.250.80.0/24` | The subnet of the `homeport` Docker network, and `HomePort__TrustedProxyNetworks__0`. See [Trusted proxy network](#4-trusted-proxy-network). |
 | `HOMEPORT_PORT` | `8090` | Port on `127.0.0.1` that DSM's reverse proxy forwards to. Any free port. |
 | `HOMEPORT_CONFIG` | `/volume1/docker/homeport/config` | The `/config` folder on the NAS. |
@@ -177,8 +177,8 @@ Check from a browser: `https://homeport-test.josh-nas.com/healthz` says `Healthy
   To use it, uncomment the `secrets:` blocks in the compose file, put the secret in
   `/volume1/docker/homeport/secrets/<name>`, `sudo chown 1654:1654` and `sudo chmod 400` it. The email page's SMTP
   password (*Admin > System > Email*, see [email-and-self-service.md](email-and-self-service.md)) takes one too, and
-  so do the Jellyfin and Seerr API keys and the Seerr fallback password (*Admin > App sign-on*). Other settings
-  don't take file references yet.
+  so do the Jellyfin and Seerr API keys and the Seerr fallback password (*Admin > App sign-on*) and the SHIP card's
+  metrics token (*Admin > Homepage > SHIP*). Other settings don't take file references yet.
 - **Entra without a client secret.** The Entra provider page can make a certificate instead (kept in `/config/keys`,
   valid two years); upload the public `.cer` to the app registration under *Certificates & secrets*. Then there's no
   client secret to store at all.
@@ -304,6 +304,28 @@ It prints the next steps: sign in at `/signin?local=1` (the password form, even 
 automatically), turn on two-factor sign-in at `/account/security`, then set up the directory or single sign-on. Don't
 create Admins before an Organizr import: the import keeps Organizr's user ids and replaces any account with the same
 id. Details: [admin-cli.md](admin-cli.md#a-fresh-install).
+
+### AI agents
+
+To have an AI agent (Claude Code, Copilot, ...) do the setup for you, give it the **setup token**. On a fresh install
+with no Admin, HomePort prints one in the container log and writes it to `/config/setup-token` (mode 600):
+
+```bash
+sudo docker logs homeport 2>&1 | grep 'Setup token'
+```
+
+It's `hps_` and 43 more characters, works for 60 minutes, and only once: the agent calls
+`POST /api/admin/v1/setup` with it to create your Admin account and, if asked, an agent token for itself. Put your
+password in a Docker secret (`passwordFile: /run/secrets/...`) so it never passes through the agent. Only calls from
+this machine or the local network are accepted, and as soon as any Admin exists the token is dead. A restart while there's
+still no Admin makes a new one. The setup call carries the token and its answer the agent's new token, so let the agent
+use HTTPS through your reverse proxy, or run it on the NAS itself against `http://localhost:8080`. Then tell the agent
+something like: "HomePort is at https://homeport.example.com; the setup token is in the log. Set it up with docs/admin-api.md, make me the Admin from /run/secrets/homeport_admin_pw, and keep
+the agent token in ~/.homeport/token."
+
+Already set up? Make a token on *Admin > API tokens > For an AI agent*, or on the server with
+`docker exec homeport dotnet HomePort.Web.dll admin create-token --for <you> --agent "<what runs it>"`. Details, scopes
+and what an agent can never do: [admin-api.md](admin-api.md). `HomePort__Setup__Enabled=false` turns the setup token off.
 
 ## 8. Cutover
 

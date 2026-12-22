@@ -65,7 +65,7 @@ edited in the UI and stored in the database.
 | `DataPath` | `/config` in the image, else `App_Data` under the content root | Database, `keys/` (mode 700) and `backups/`. |
 | `TrustedProxyNetworks__0..n` | loopback only (`127.0.0.0/8`, `::1`) | Only these may set `X-Forwarded-For/-Proto/-Host`. |
 | `PublicUrl` | empty | Absolute URL people use, for links HomePort builds for others. |
-| `CookieDomain` | empty (host-only) | Set `.example.com` to share the session, and the Organizr-compatible `organizr_token_<uuid>` cookie the nginx gate reads, with sibling subdomains. Never derived automatically; the sign-in settings page suggests a value. |
+| `CookieDomain` | empty (host-only) | Set `.example.com` to share the Organizr-compatible `organizr_token_<uuid>` cookie the nginx gate reads, and the single sign-on cookies (`jellyfin_credentials`, `mpt`, `connect.sid`), with sibling subdomains. HomePort's own session cookie is always host-only, whatever this says (see [Sign-in hooks](#sign-in-hooks)). Never derived automatically; the sign-in settings page suggests a value. |
 | `FrameAncestors__0..n` | empty (HomePort only) | Origins allowed to frame HomePort. |
 | `ImageCacheMaxMegabytes` | `500` | Total size of the homepage artwork cache in `<DataPath>/cache/images`; least recently used images go first. |
 
@@ -281,9 +281,22 @@ picks an account in another app by name (Jellyfin Quick Connect in `Sso/`) must 
 Every request is authenticated by the HomePort cookie or, failing that, the Organizr-compatible
 `organizr_token_<uuid>` cookie (`Auth/CompatAuthenticationHandler.cs`), so `CurrentUser.From` works the same for
 both. That cookie's token carries the claims of docs/spec/auth-and-sso.md §3 plus one of HomePort's own, `sid`, the
-HomePort session it belongs to (`Auth/CompatToken.cs`). A feature that
-protects other hosts (a gate) lists them with `builder.SignInReturnHosts().Add(...)` so the
-sign-in page may send people back there (`?rd=`); any other host is refused.
+HomePort session it belongs to (`Auth/CompatToken.cs`). When `CookieDomain` is set, every app under it receives
+`organizr_token_<uuid>`, so by default it then only counts for forward auth (`/api/v2/auth/...`, `/auth/check` and the
+built-in gate's shared-cookie check), never on HomePort's own pages and API: *Admin > Sign-in > Organizr
+compatibility*, `signin.organizrCookieForwardAuthOnly` (null follows the cookie domain). `signin.organizrCookieHostOnly`
+stops putting it on the cookie domain at all, for when no gate on another host reads it. `/api/v2/token/validate`
+still checks a token passed to it in the query or form, as the spec says. A feature that protects other hosts (a gate)
+lists them with `builder.SignInReturnHosts().Add(...)` so the sign-in page may send people back there (`?rd=`); any
+other host is refused.
+
+The session cookie (`Auth/SessionCookie.cs`) is always host-only, whatever `CookieDomain` says: `__Host-homeport_session`
+(`Secure`, `Path=/`, no `Domain`) over https, and for requests to the https `PublicUrl`'s host; `homeport_session`
+over plain http (a LAN address), where a browser would drop a `Secure` cookie. Chunks keep the name (`...C1`, `...C2`).
+Older versions put `homeport_session` on the cookie domain: a request carrying only that is signed in once, the same
+ticket is reissued under the current name, and the old cookie is expired on the cookie domain and on the host. Tickets
+issued since carry a marker, so one that arrives under the old name over https (planted by a sibling subdomain) is
+refused; old tickets are never renewed as they are and expire within the 7-day idle timeout, which bounds the migration.
 
 ### Email, password reset and registration
 
@@ -510,7 +523,7 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   makes it keyboard reachable), one line of `.hp-list-sub` cut with an ellipsis (full text in `title`), at most one
   visible action (a switch), everything else in a kebab `MudMenu` with Delete last as `.hp-menu-danger` (grey until
   pointed at, always confirmed). Below 600px rows drop the columns and show `.hp-list-sub-mobile` instead. The Tabs
-  list's Opens column shows the experimental "this window, with a HomePort button" mode as "This window" with a flask
+  list's Opens column shows the experimental "this window, with a HomePort bar" mode as "This window" with a flask
   and a tooltip, and its search matches how a tab opens ("this window", "experimental"). A list or table with nothing
   in it shows the `EmptyState` alone, not column headings over nothing (the gate's apps).
 - The tab editor (`Components/Admin/TabDialog.razor`) has Basics, Who sees it and Advanced; fields only say what's
@@ -767,14 +780,41 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Same-window tabs (experimental).** `Tab.SameWindow` only counts for new-window tabs (`MenuTab.SameWindow`):
   `TabLink` renders a plain link (no `target`, `rel="noopener noreferrer"`, no new-window arrow) and the quick switcher
   opens it in place. The tab editor's "Opens" choice is `Components/Admin/TabDisplaySelect.razor`, which also says
-  whether the address's host is a gated app with the HomePort button on (`GateConfig.Routes`, `GateRoute.InjectBar`).
+  whether the address's host is a gated app with the HomePort bar on, and in which style (`GateConfig.Routes`,
+  `GateRoute.InjectBar`, `GateRoute.BarStyle`).
   Organizr-compatible rows (`CompatRows.Tab`) never show `SameWindow`.
-- **HomePort button (experimental, docs/gate.md).** `Gate/Proxy/BarInjection.cs` holds the gate's request and
+- **HomePort bar (experimental, docs/gate.md).** `Gate/Proxy/BarInjection.cs` holds the gate's request and
   response transforms (registered last in `GateTransforms.Apply`, because writing the body sends the headers; any
-  transform that changes headers must run before it) and `ScriptAllowed`, the CSP check. `Gate/Proxy/BarScript.cs`
-  serves `/.homeport/bar.js` from `UseGate`; the script itself is `Gate/Proxy/bar.js`, embedded as the `GateBar.js`
-  resource, with `__HOMEPORT_BAR_CONFIG__` replaced by JSON (`{"portal": ..., "app": ...}`). Keep it to DOM calls and
-  CSSOM (no `innerHTML`, no inline `style` attributes, no requests), so strict CSP and Trusted Types pages run it.
+  transform that changes headers must run before it), `ScriptAllowed` (can the page run the script) and
+  `ConnectAllowed` (can it fetch the app list; if not, the tag gets `data-homeport-launcher="off"`). The style is
+  `GatedApp.InjectBar` (on/off, kept from the first version) plus `GatedApp.BarStyle` (`Pill` 0, `TopBar` 1) and
+  `GatedApp.BarOverlapsPage` (false: the top bar pushes the page down); the editor shows them as one choice,
+  `GateAppForm.Bar` (`Components/Admin/GateBarOption.razor`). `Gate/Proxy/BarScript.cs` serves `/.homeport/bar.js` from
+  `UseGate`; the script itself is `Gate/Proxy/bar.js`, embedded as the `GateBar.js` resource, with
+  `__HOMEPORT_BAR_CONFIG__` replaced by JSON (`portal`, `app`, `name`, `style`, `pushDown`, `apps`, `account`), and the
+  tag's `?v=` (`BarScript.Version`) changes with all of it. The launcher's tiles come from `Gate/Proxy/BarApps.cs`
+  (`GET /api/bar/apps?host=`), built from `PortalMenu.LauncherGroups` so the rules are the portal's, with CORS only for
+  the exact origins of bar-enabled gated apps. Its addresses come from the stored tab (`BarApps.StoredAddress`), never
+  from `MenuTab.Url`, which has the caller's URL variables filled in; a tab with variables links to `/tab/<name>`. Keep bar.js to DOM calls and CSSOM (no `innerHTML`, no inline `style`
+  attributes) so strict CSP and Trusted Types pages run it, and to that one `fetch` with `credentials: 'include'` and
+  no headers of its own (a simple request, no preflight); it never touches `document.cookie`. Tests check that.
+- **App addresses (docs/gate.md "HomePort bar and app addresses").** Saving a "this window" tab runs
+  `Gate/Proxy/AppAddresses.SyncAsync` inside the Tabs page's transaction (`TabsPage.SaveTabAsync`): it makes, updates or
+  removes the tab's own gated app (`GatedApp.TabId` marks it; nothing else is ever touched), and `PlanAsync` is the same
+  decision without saving, for the editor (`Components/Admin/TabAppAddress.razor`). The compat tab routes use
+  `SyncFromApiAsync` and `RemoveForDeletedTabAsync`, so the same Admin rule holds there. Subdomain or path comes from the
+  last `WildcardProbe` result (`gate.wildcard`, probe answered by `WildcardProbes` at `/.homeport/probe/{nonce}`);
+  slugs and HomePort's reserved first segments (a fixed list, every endpoint's first literal segment, wwwroot's top
+  level) are `AppSlugs`. Path-mode apps (`GatedApp.PathPrefix`, host = HomePort's) are matched by `GateConfig.MatchPath`
+  in `UseGate` on any host that isn't a gated app's, only once `SameOriginConfirmed` and only off reserved paths
+  (`GateConfig.IsUsablePrefix`); `GateRoute.AppPath` is the path without the prefix, for path rules, the bar script and
+  the gate's own paths. `GatePathPrefix` rewrites `Location` and `Set-Cookie` paths (adds the prefix where there's no `Path`, drops `__Host-`
+  cookies); bodies are never rewritten, and
+  `AppAddressTest` checks the app instead, right after the save. The service worker handles only HomePort's own
+  paths, an allow-list of its first segments (`PwaEndpoints.OwnSegments`: `AppSlugs.Reserved` without `apps`; `OWN` in
+  the worker) and the root page, so it never answers an app's page loads (it would also take `Sec-Fetch-Dest:
+  document`, and with it the bar, away from them). It holds no list of apps, so an active worker from before an app
+  was added can't answer for it either.
 
 ### Iframe security
 
@@ -818,6 +858,23 @@ microphone and screen capture are off by default; a tab that needs them (a video
   `IframeReferrerPolicy` when they changed (`TabRules.ApplyEdit`); the menu page's `config.update` entry names
   `frameSources` (with old → new when it changed) and `frameSourcesList` when the list changed.
 - The compat routes and the importer don't read or write these columns; their outputs are unchanged.
+- **Isolation headers** (`Hosting/SecurityHeaders.cs`, docs/dock/protocol.md §13.3) on every HomePort response, besides
+  CSP, `nosniff`, `Referrer-Policy` and `X-Frame-Options`:
+  - `Origin-Agent-Cluster: ?1`: a same-site page (an app on a sibling subdomain) can't use `document.domain` to script
+    HomePort, and the browser may put them in separate processes.
+  - `Cross-Origin-Opener-Policy: same-origin`, so no other site's window keeps a handle on HomePort's. The tab shell
+    (`/`, `/tab/{name}`) sends `same-origin-allow-popups` instead: under `same-origin` a browser forces `noopener` on
+    every window a cross-origin frame opens (`window.open` returns null there), which breaks apps that sign in through a
+    popup they keep a handle on, such as Seerr's "Sign in with Plex". HomePort's own pages open no windows that need an
+    opener (links use `noopener`), and its sign-in flows (OIDC, Plex PIN linking) are top-level redirects.
+  - `Cross-Origin-Resource-Policy: same-origin`, except `cross-origin` under `/images` and `/icons` and for the logo and
+    `favicon.ico` (pictures a gated app's page on a sibling host shows, the HomePort button's tab icons, and custom HTML
+    blocks, whose sandboxed documents have an opaque origin that `same-site` wouldn't match), and `same-site` under
+    `/pwa` and for the manifest.
+  - `Content-Security-Policy-Report-Only: require-trusted-types-for 'script'`: Trusted Types in report-only mode, so the
+    browser console lists what enforcing it would break (Blazor and MudBlazor still need checking). No report endpoint.
+  - No `Cross-Origin-Embedder-Policy`: it would make every framed app and every tab icon from another origin opt in.
+  - The built-in gate removes all of these from responses on gated hosts, so an app's own headers pass unchanged.
 
 ### Built-in gate responses
 
@@ -966,6 +1023,22 @@ publish):
   linked Plex token, else the Plex settings' token, without tokens or addresses; `POST /plex/register` and
   `POST /emby/register` answer 501 (they'd create third-party accounts for anonymous callers).
 
+### Admin API
+
+HomePort's own API for admins, scripts and AI agents lives under `/api/admin/v1` (`AdminApi/`, reference in
+[admin-api.md](admin-api.md)). New admin features get a route there, never under `/api/v2`.
+
+- Every change happens in one `<Area>Admin` class that takes an `AdminCall` (`Admin/AdminCall.cs`: the scope's
+  services, the caller, `AdminVia` and a token's scopes). Pages build it with `AdminCall.ForPage`, the CLI with
+  `AdminCall.ForCommandLine`, API handlers take it as a parameter. See [admin-api.md](admin-api.md#one-code-path).
+- Every route calls `.RequireAdminApi(scope, level, risk)` once (`AdminApiTests` checks it): the token scope
+  (`AgentScopes`), the lowest session group, and `AdminRisk.High` for changes that need `admin:high` from a token.
+- Errors are problem details: return `AdminError` with a `Code` and answer `error.ToProblem()`. Single resources answer
+  an `ETag` (`ETags.For`, `ETags.With`) and check `If-Match` with `ETags.Mismatch`. `POST`s that are safe to replay add
+  `.WithIdempotency()`; never on an answer that carries a secret, since answers are stored.
+- With a token, `call.Caller` is the token's Admin marked `IsScopedToken`, so level checks never take it for a full
+  Admin. A token can never make tokens (`ApiTokensAdmin` refuses any call that came with one).
+
 ### Settings
 
 Each feature owns a plain settings class (for example `LdapSettings`) and stores it as one JSON section through
@@ -984,7 +1057,9 @@ the naming rule under [Secrets](#secrets).
 Record who did what in `AuditLog` (`AuditEntry`), in the same `SaveChanges` (and transaction) as the change itself:
 
 - Changes made by a signed-in caller or the API key: `AdminAudit.Add(db, caller, time, action, detail)`
-  (`Admin/AdminAudit.cs`). It stamps the time and caller and caps the detail at 2000 characters. Other writers (sign-in,
+  (`Admin/AdminAudit.cs`). It stamps the time and caller and caps the detail at 2000 characters. Changes made through an
+  `AdminCall` use `AdminAudit.Add(call, action, detail)`, which also stamps `Via`: `ui`, `api:<token id>` (`api` for a
+  session), `cli`, `setup`, later `mcp:<token id>` and `plan:<id>`. Other writers (sign-in,
   the importer, background jobs) add an `AuditEntry` with the same fields; `UserId` and `Username` are null for
   anonymous or system actions.
 - `Action` is a short lower-case dotted key, `<area>.<verb>`: `signin.ok`, `user.update`, `tab.reorder`, `oidc.link`,
@@ -1162,7 +1237,8 @@ HomePort is a small progressive web app, on by default; the "Installable app" ca
   splash is less jarring in light mode than a white one in dark); the pages' media-scoped `theme-color` metas colour
   the title bar.
 - **The worker** (`Pwa/service-worker.js`, embedded and served by `Pwa/PwaEndpoints.cs` with `Cache-Control: no-cache,
-  no-store`) keeps one cache, `homeport-static-<version>` (a hash of the build and the worker), and drops older ones
+  no-store`) only handles the root page and paths whose first segment is one of HomePort's own (`OWN`, filled in from
+  `PwaEndpoints.OwnSegments`; anything else, such as a path-mode app, goes to the browser untouched), keeps one cache, `homeport-static-<version>` (a hash of the build and the worker), and drops older ones
   when it activates. It stores only same-origin `GET`s without a query or `Authorization` header for files whose name
   carries `MapStaticAssets`' fingerprint (`app.<10 letters and digits>.css`), requested by the top-level portal window
   (`clients.get(event.clientId)`, `frameType` `top-level`; a same-origin page in a tab's iframe, or a requester it
@@ -1205,6 +1281,7 @@ For a body of unknown size, `CappedResponse.SendAsync(http, request, maxBytes, c
 client's timeout (the body included) and gives no body for anything too big, undecodable or cut off. `CappedJson.SendAsync` does the same for a JSON API and gives a `JsonAnswer` (status, parsed body or none, `IsRejected` for 401/403). A widget whose
 data every viewer asks for can share one reading with `UpstreamCache<T>` (a singleton per widget, see
 `Homepage/UpstreamCache.cs`): one fetch at a time, with its own timeout, cached for a few seconds, failures too.
+`PrometheusText.Parse` reads an app's Prometheus metrics page (Uptime Kuma, SHIP), skipping what it can't read.
 
 ### Homepage widgets
 
@@ -1230,7 +1307,8 @@ doesn't render its own title, loading state or error message.
 
 The attribute is the registration; widgets are found at startup. Its `Type` is the widget's id (`HomepageItem.Type`,
 lower case, the importer's names: `plex`, `emby`, `jellyfin`, `speedtest`, `unifi`, `qbittorrent`, `tautulli`, `bookmarks`). Optional
-properties: `Order` (position until an admin orders the homepage), `RefreshSeconds` (default interval, 0 = load once),
+properties: `Order` (position until an admin orders the homepage), `DefaultGroupId` (who sees the card until an admin
+picks a group, User by default; SHIP's card starts at Admin), `RefreshSeconds` (default interval, 0 = load once),
 `SettingsSection` (default `homepage.<type>`), `RefreshSetting` (the property in that section holding the interval in
 ms, default `refreshMs`), `EnabledKey` (Organizr's key named in "module is not enabled", for example
 `homepagePlexEnabled`), `SettingsPage` (the widget's admin page, linked from the card's "Fix in settings"), `Script`

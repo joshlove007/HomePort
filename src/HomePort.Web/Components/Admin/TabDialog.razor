@@ -1,6 +1,8 @@
 @using HomePort.Web.Admin
+@using HomePort.Web.Gate.Proxy
 @using HomePort.Web.Icons
 @using HomePort.Web.Tabs
+@using Microsoft.EntityFrameworkCore
 @inject NavigationManager Navigation
 @inject IServiceScopeFactory Scopes
 @inject TimeProvider Time
@@ -9,206 +11,236 @@
    only once they've been left or the form was sent, never as soon as the dialog opens. *@
 <MudDialog Class="hp-tab-dialog">
     <DialogContent>
-        <div class="hp-dialog-sections">
-            <section aria-labelledby="tab-basics">
-                <h3 id="tab-basics" class="hp-dialog-section-title">Basics</h3>
-                <MudGrid Spacing="3">
-                    <MudItem xs="12" sm="6">
-                        <MudTextField T="string" Value="Tab.Name" ValueChanged="SetName" Immediate="true" Label="Name" MaxLength="TabRules.NameLimit"
-                                      Variant="Variant.Outlined" Margin="Margin.Dense" AutoFocus="true" OnBlur="NameLeft"
-                                      Error="NameError is not null" ErrorText="@NameError" />
-                    </MudItem>
-                    <MudItem xs="12" sm="6">
-                        <TabDisplaySelect Tab="Tab" Changed="() => _frame = null" />
-                    </MudItem>
-                    <MudItem xs="12">
-                        <MudTextField T="string" Value="Tab.Url" ValueChanged="SetUrl" Immediate="true" Label="Address" Variant="Variant.Outlined" Margin="Margin.Dense"
-                                      Placeholder="https://" OnBlur="() => Left(nameof(Tab.Url))" Error="UrlError is not null" ErrorText="@UrlError"
-                                      HelperText="@(Tab.Type == TabType.Internal ? "The HomePort page, for example /bookmarks" : "Can use {username}, {email}, {group} and {domain}")" />
-                        @if (MixedContent)
-                        {
-                            <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mt-1">
-                                HomePort is on https, so browsers will block this http:// address inside it as mixed content. Use the app's https address, or open it in a new window.
-                            </MudAlert>
-                        }
-                        @if (CanCheckFrame)
-                        {
-                            <div class="hp-frame-check">
-                                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Filled.FactCheck"
-                                           Disabled="_checking" OnClick="CheckFrameAsync">
-                                    @(_checking ? "Checking…" : "Check if this app can be shown inside HomePort")
-                                </MudButton>
-                                @if (_frame is { } frame)
-                                {
-                                    <MudAlert Severity="FrameSeverity(frame.Verdict)" Variant="Variant.Text" Dense="true" Class="mt-1" role="status">
-                                        @frame.Message
-                                        @if (frame.SuggestNewWindow)
-                                        {
-                                            <div class="mt-1">
-                                                <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="OpenInNewWindow">Open it in a new window instead</MudButton>
-                                            </div>
-                                        }
-                                    </MudAlert>
-                                }
-                            </div>
-                        }
-                    </MudItem>
-                    <MudItem xs="12" sm="6">
-                        <MudSelect T="int" @bind-Value="Tab.CategoryId" Label="Category" Variant="Variant.Outlined" Margin="Margin.Dense">
-                            @if (!Categories.Any(c => c.CategoryId == 0))
-                            {
-                                <MudSelectItem Value="0">@CategoryRules.UnsortedName</MudSelectItem>
-                            }
-                            @foreach (var category in Categories)
-                            {
-                                <MudSelectItem Value="category.CategoryId">@category.Name</MudSelectItem>
-                            }
-                        </MudSelect>
-                    </MudItem>
-                    <MudItem xs="12">
-                        <IconPicker Value="@Tab.Image" ValueChanged="image => Tab.Image = image" Required="true" SuggestFrom="@Tab.Name"
-                                    Error="IconError is not null" ErrorText="@IconError" />
-                    </MudItem>
-                </MudGrid>
-            </section>
-
-            <section aria-labelledby="tab-who">
-                <h3 id="tab-who" class="hp-dialog-section-title">Who sees it</h3>
-                <MudGrid Spacing="3">
-                    <MudItem xs="12" sm="6">
-                        <MudSelect T="int" Value="Tab.GroupId" ValueChanged="SetGroup" Label="Who can see it" Variant="Variant.Outlined" Margin="Margin.Dense"
-                                   HelperText="Everyone includes people who aren't signed in">
-                            @foreach (var (id, label) in Choices)
-                            {
-                                <MudSelectItem Value="id">@label</MudSelectItem>
-                            }
-                        </MudSelect>
-                    </MudItem>
-                    <MudItem xs="12" sm="6" Class="d-flex flex-column justify-center">
-                        <MudSwitch T="bool" @bind-Value="Tab.Enabled" Label="Enabled" Color="Color.Primary" />
-                    </MudItem>
-                </MudGrid>
-            </section>
-
-            <MudExpansionPanels Elevation="0" Outlined="true" Class="hp-dialog-advanced">
-                <MudExpansionPanel Text="Advanced" Expanded="_advancedOpen">
+        @if (_done)
+        {
+            @* Saved: what happened, and nothing left to edit (Done closes without saving again). *@
+            <div class="hp-dialog-sections" data-hp-tab-saved>
+                <h3 class="hp-dialog-section-title">@Tab.Name</h3>
+                <TabAppAddress Tab="Tab" State="Address" IsAdmin="IsAdmin" />
+            </div>
+        }
+        else
+        {
+            <div class="hp-dialog-sections">
+                <section aria-labelledby="tab-basics">
+                    <h3 id="tab-basics" class="hp-dialog-section-title">Basics</h3>
                     <MudGrid Spacing="3">
                         <MudItem xs="12" sm="6">
-                            <MudSelect T="int" @bind-Value="Tab.GroupIdMax" Label="Hide it from groups above" Variant="Variant.Outlined" Margin="Margin.Dense"
-                                       HelperText="@($"Seen by: {GroupLabels.DescribeTab(Tab.GroupId, Tab.GroupIdMax, Tab.AddToAdmin, Groups)}")">
-                                <MudSelectItem Value="GroupLevels.Admin">Don't hide it</MudSelectItem>
-                                @foreach (var group in Groups.Where(g => g.Id > GroupLevels.Admin && g.Id <= Tab.GroupId).OrderBy(g => g.Id))
+                            <MudTextField T="string" Value="Tab.Name" ValueChanged="SetName" Immediate="true" Label="Name" MaxLength="TabRules.NameLimit"
+                                          Variant="Variant.Outlined" Margin="Margin.Dense" AutoFocus="true" OnBlur="NameLeft"
+                                          Error="NameError is not null" ErrorText="@NameError" />
+                        </MudItem>
+                        <MudItem xs="12" sm="6">
+                            <TabDisplaySelect Tab="Tab" Changed="() => _frame = null" />
+                        </MudItem>
+                        <MudItem xs="12">
+                            <MudTextField T="string" Value="Tab.Url" ValueChanged="SetUrl" Immediate="true" Label="Address" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                          Placeholder="https://" OnBlur="() => Left(nameof(Tab.Url))" Error="UrlError is not null" ErrorText="@UrlError" ReadOnly="ManagedAddress"
+                                          HelperText="@AddressHelp" />
+                            @if (ThisWindow)
+                            {
+                                <TabAppAddress Tab="Tab" State="Address" IsAdmin="IsAdmin" />
+                            }
+                            @if (MixedContent)
+                            {
+                                <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mt-1">
+                                    HomePort is on https, so browsers will block this http:// address inside it as mixed content. Use the app's https address, or open it in a new window.
+                                </MudAlert>
+                            }
+                            @if (CanCheckFrame)
+                            {
+                                <div class="hp-frame-check">
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Filled.FactCheck"
+                                               Disabled="_checking" OnClick="CheckFrameAsync">
+                                        @(_checking ? "Checking…" : "Check if this app can be shown inside HomePort")
+                                    </MudButton>
+                                    @if (_frame is { } frame)
+                                    {
+                                        <MudAlert Severity="FrameSeverity(frame.Verdict)" Variant="Variant.Text" Dense="true" Class="mt-1" role="status">
+                                            @frame.Message
+                                            @if (frame.SuggestNewWindow)
+                                            {
+                                                <div class="mt-1">
+                                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="OpenInNewWindow">Open it in a new window instead</MudButton>
+                                                </div>
+                                            }
+                                        </MudAlert>
+                                    }
+                                </div>
+                            }
+                        </MudItem>
+                        <MudItem xs="12" sm="6">
+                            <MudSelect T="int" @bind-Value="Tab.CategoryId" Label="Category" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                @if (!Categories.Any(c => c.CategoryId == 0))
                                 {
-                                    <MudSelectItem Value="group.Id">@GroupLabels.Describe(group.Id, Groups)</MudSelectItem>
+                                    <MudSelectItem Value="0">@CategoryRules.UnsortedName</MudSelectItem>
+                                }
+                                @foreach (var category in Categories)
+                                {
+                                    <MudSelectItem Value="category.CategoryId">@category.Name</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </MudItem>
+                        <MudItem xs="12">
+                            <IconPicker Value="@Tab.Image" ValueChanged="image => Tab.Image = image" Required="true" SuggestFrom="@Tab.Name"
+                                        Error="IconError is not null" ErrorText="@IconError" />
+                        </MudItem>
+                    </MudGrid>
+                </section>
+
+                <section aria-labelledby="tab-who">
+                    <h3 id="tab-who" class="hp-dialog-section-title">Who sees it</h3>
+                    <MudGrid Spacing="3">
+                        <MudItem xs="12" sm="6">
+                            <MudSelect T="int" Value="Tab.GroupId" ValueChanged="SetGroup" Label="Who can see it" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                       HelperText="Everyone includes people who aren't signed in">
+                                @foreach (var (id, label) in Choices)
+                                {
+                                    <MudSelectItem Value="id">@label</MudSelectItem>
                                 }
                             </MudSelect>
                         </MudItem>
                         <MudItem xs="12" sm="6" Class="d-flex flex-column justify-center">
-                            <MudSwitch T="bool" @bind-Value="Tab.AddToAdmin" Label="Always show to admins and co-admins" Color="Color.Primary" />
+                            <MudSwitch T="bool" @bind-Value="Tab.Enabled" Label="Enabled" Color="Color.Primary" />
                         </MudItem>
-                        <MudItem xs="12" sm="6">
-                            <MudTextField @bind-Value="Tab.LocalUrl" Label="Address on the local network" Variant="Variant.Outlined" Margin="Margin.Dense"
-                                          HelperText="Used instead of the address above at home (optional)" />
-                        </MudItem>
-                        <MudItem xs="12" sm="6" Class="d-flex flex-column justify-center">
-                            <MudSwitch T="bool" Value="Tab.IsDefault && OpensInPortal" ValueChanged="on => Tab.IsDefault = on" Disabled="!OpensInPortal"
-                                       Label="Open first when the portal opens" Color="Color.Primary" />
-                            @if (!OpensInPortal)
-                            {
-                                <MudText Typo="Typo.caption" Class="mud-text-secondary">Only a tab shown inside the portal can open first.</MudText>
-                            }
-                            <MudSwitch T="bool" @bind-Value="Tab.Preload" Label="Load in the background at start-up" Color="Color.Primary" />
-                        </MudItem>
-                        <MudItem xs="12" sm="6">
-                            <MudSelect T="TabTimeout" @bind-Value="Tab.Timeout" Label="When nobody uses it" Variant="Variant.Outlined" Margin="Margin.Dense">
-                                <MudSelectItem Value="TabTimeout.None">Leave it open</MudSelectItem>
-                                <MudSelectItem Value="TabTimeout.Close">Close it</MudSelectItem>
-                                <MudSelectItem Value="TabTimeout.Reload">Reload it</MudSelectItem>
-                            </MudSelect>
-                        </MudItem>
-                        @if (Tab.Timeout != TabTimeout.None)
-                        {
+                    </MudGrid>
+                </section>
+
+                <MudExpansionPanels Elevation="0" Outlined="true" Class="hp-dialog-advanced">
+                    <MudExpansionPanel Text="Advanced" Expanded="_advancedOpen">
+                        <MudGrid Spacing="3">
                             <MudItem xs="12" sm="6">
-                                <MudNumericField T="double" Value="IdleMinutes" ValueChanged="minutes => IdleMinutes = minutes" Label="After (minutes)" Min="0"
-                                                 Variant="Variant.Outlined" Margin="Margin.Dense" />
-                            </MudItem>
-                        }
-                        <MudItem xs="12" sm="6" Class="d-flex flex-column justify-center">
-                            <MudSwitch T="bool" @bind-Value="Tab.Ping" Label="Show whether it's up or down" Color="Color.Primary" />
-                        </MudItem>
-                        @if (Tab.Ping)
-                        {
-                            <MudItem xs="12" sm="6">
-                                <MudTextField @bind-Value="Tab.PingUrl" Label="Address to check" Variant="Variant.Outlined" Margin="Margin.Dense"
-                                              HelperText="host, host:port or a URL" />
-                            </MudItem>
-                        }
-                        @if (Tab.Type == TabType.Iframe)
-                        {
-                            <MudItem xs="12">
-                                <MudSelect T="IframeSecurity" Value="Tab.IframeSecurity" ValueChanged="SetSecurityAsync" Label="Security inside HomePort"
-                                           Variant="Variant.Outlined" Margin="Margin.Dense" ToStringFunc="FramePolicy.Label"
-                                           HelperText="@FramePolicy.Describe(Tab.IframeSecurity)">
-                                    @foreach (var preset in SecurityOrder)
+                                <MudSelect T="int" @bind-Value="Tab.GroupIdMax" Label="Hide it from groups above" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                           HelperText="@($"Seen by: {GroupLabels.DescribeTab(Tab.GroupId, Tab.GroupIdMax, Tab.AddToAdmin, Groups)}")">
+                                    <MudSelectItem Value="GroupLevels.Admin">Don't hide it</MudSelectItem>
+                                    @foreach (var group in Groups.Where(g => g.Id > GroupLevels.Admin && g.Id <= Tab.GroupId).OrderBy(g => g.Id))
                                     {
-                                        <MudSelectItem Value="preset">
-                                            <span class="hp-choice-name">@FramePolicy.Label(preset)</span>
-                                            <span class="hp-choice-hint">@FramePolicy.Describe(preset)</span>
-                                        </MudSelectItem>
+                                        <MudSelectItem Value="group.Id">@GroupLabels.Describe(group.Id, Groups)</MudSelectItem>
                                     }
                                 </MudSelect>
                             </MudItem>
-                            @if (Tab.IframeSecurity == IframeSecurity.Custom)
+                            <MudItem xs="12" sm="6" Class="d-flex flex-column justify-center">
+                                <MudSwitch T="bool" @bind-Value="Tab.AddToAdmin" Label="Always show to admins and co-admins" Color="Color.Primary" />
+                            </MudItem>
+                            @if (ThisWindow && IsAdmin)
                             {
-                                <MudItem xs="12" md="6">
-                                    <fieldset class="hp-frame-choices">
-                                        <legend>What the app may do</legend>
-                                        @foreach (var choice in FramePolicy.SandboxChoices)
-                                        {
-                                            <MudCheckBox T="bool" Value="FramePolicy.HasToken(Tab.IframeSandbox, choice.Value)" Dense="true" Color="Color.Primary"
-                                                         ValueChanged="on => Tab.IframeSandbox = FramePolicy.WithToken(Tab.IframeSandbox, choice.Value, on, FramePolicy.SandboxChoices)">
-                                                <span class="hp-choice-name">@choice.Value</span>
-                                                <span class="hp-choice-hint">@choice.Hint</span>
-                                            </MudCheckBox>
-                                            @if (SandboxWarning(choice.Value) is { } warning)
-                                            {
-                                                <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="hp-choice-warning">@warning</MudAlert>
-                                            }
-                                        }
-                                    </fieldset>
+                                <MudItem xs="12">
+                                    <MudTextField T="string" @bind-Value="Address.Request.Backend" Immediate="true" Label="Where it really runs" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                                  Placeholder="@(_managed?.BackendUrl ?? "The address above")"
+                                                  HelperText="The app's own address the gate passes requests to, such as http://192.168.1.10:8096. Empty keeps it." />
                                 </MudItem>
-                                <MudItem xs="12" md="6">
-                                    <fieldset class="hp-frame-choices">
-                                        <legend>Browser features it may use</legend>
-                                        @foreach (var choice in FramePolicy.FeatureChoices)
+                            }
+                            <MudItem xs="12" sm="6">
+                                <MudTextField @bind-Value="Tab.LocalUrl" Label="Address on the local network" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                              HelperText="Used instead of the address above at home (optional)" />
+                            </MudItem>
+                            <MudItem xs="12" sm="6" Class="d-flex flex-column justify-center">
+                                <MudSwitch T="bool" Value="Tab.IsDefault && OpensInPortal" ValueChanged="on => Tab.IsDefault = on" Disabled="!OpensInPortal"
+                                           Label="Open first when the portal opens" Color="Color.Primary" />
+                                @if (!OpensInPortal)
+                                {
+                                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Only a tab shown inside the portal can open first.</MudText>
+                                }
+                                <MudSwitch T="bool" @bind-Value="Tab.Preload" Label="Load in the background at start-up" Color="Color.Primary" />
+                            </MudItem>
+                            <MudItem xs="12" sm="6">
+                                <MudSelect T="TabTimeout" @bind-Value="Tab.Timeout" Label="When nobody uses it" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                    <MudSelectItem Value="TabTimeout.None">Leave it open</MudSelectItem>
+                                    <MudSelectItem Value="TabTimeout.Close">Close it</MudSelectItem>
+                                    <MudSelectItem Value="TabTimeout.Reload">Reload it</MudSelectItem>
+                                </MudSelect>
+                            </MudItem>
+                            @if (Tab.Timeout != TabTimeout.None)
+                            {
+                                <MudItem xs="12" sm="6">
+                                    <MudNumericField T="double" Value="IdleMinutes" ValueChanged="minutes => IdleMinutes = minutes" Label="After (minutes)" Min="0"
+                                                     Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                </MudItem>
+                            }
+                            <MudItem xs="12" sm="6" Class="d-flex flex-column justify-center">
+                                <MudSwitch T="bool" @bind-Value="Tab.Ping" Label="Show whether it's up or down" Color="Color.Primary" />
+                            </MudItem>
+                            @if (Tab.Ping)
+                            {
+                                <MudItem xs="12" sm="6">
+                                    <MudTextField @bind-Value="Tab.PingUrl" Label="Address to check" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                                  HelperText="host, host:port or a URL" />
+                                </MudItem>
+                            }
+                            @if (Tab.Type == TabType.Iframe)
+                            {
+                                <MudItem xs="12">
+                                    <MudSelect T="IframeSecurity" Value="Tab.IframeSecurity" ValueChanged="SetSecurityAsync" Label="Security inside HomePort"
+                                               Variant="Variant.Outlined" Margin="Margin.Dense" ToStringFunc="FramePolicy.Label"
+                                               HelperText="@FramePolicy.Describe(Tab.IframeSecurity)">
+                                        @foreach (var preset in SecurityOrder)
                                         {
-                                            <MudCheckBox T="bool" Value="FramePolicy.HasToken(Tab.IframeAllow, choice.Value)" Dense="true" Color="Color.Primary"
-                                                         ValueChanged="on => Tab.IframeAllow = FramePolicy.WithToken(Tab.IframeAllow, choice.Value, on, FramePolicy.FeatureChoices)">
-                                                <span class="hp-choice-name">@choice.Value</span>
-                                                <span class="hp-choice-hint">@choice.Hint</span>
-                                            </MudCheckBox>
-                                        }
-                                    </fieldset>
-                                    <MudSelect T="string" Value="@(FramePolicy.CleanReferrerPolicy(Tab.IframeReferrerPolicy) ?? DefaultReferrer)" ValueChanged="SetReferrer"
-                                               Label="What the app is told about HomePort's address" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-3"
-                                               ToStringFunc="ReferrerLabel">
-                                        <MudSelectItem Value="DefaultReferrer">@ReferrerLabel(DefaultReferrer)</MudSelectItem>
-                                        @foreach (var choice in FramePolicy.ReferrerChoices)
-                                        {
-                                            <MudSelectItem Value="choice.Value">@ReferrerLabel(choice.Value)</MudSelectItem>
+                                            <MudSelectItem Value="preset">
+                                                <span class="hp-choice-name">@FramePolicy.Label(preset)</span>
+                                                <span class="hp-choice-hint">@FramePolicy.Describe(preset)</span>
+                                            </MudSelectItem>
                                         }
                                     </MudSelect>
                                 </MudItem>
+                                @if (Tab.IframeSecurity == IframeSecurity.Custom)
+                                {
+                                    <MudItem xs="12" md="6">
+                                        <fieldset class="hp-frame-choices">
+                                            <legend>What the app may do</legend>
+                                            @foreach (var choice in FramePolicy.SandboxChoices)
+                                            {
+                                                <MudCheckBox T="bool" Value="FramePolicy.HasToken(Tab.IframeSandbox, choice.Value)" Dense="true" Color="Color.Primary"
+                                                             ValueChanged="on => Tab.IframeSandbox = FramePolicy.WithToken(Tab.IframeSandbox, choice.Value, on, FramePolicy.SandboxChoices)">
+                                                    <span class="hp-choice-name">@choice.Value</span>
+                                                    <span class="hp-choice-hint">@choice.Hint</span>
+                                                </MudCheckBox>
+                                                @if (SandboxWarning(choice.Value) is { } warning)
+                                                {
+                                                    <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="hp-choice-warning">@warning</MudAlert>
+                                                }
+                                            }
+                                        </fieldset>
+                                    </MudItem>
+                                    <MudItem xs="12" md="6">
+                                        <fieldset class="hp-frame-choices">
+                                            <legend>Browser features it may use</legend>
+                                            @foreach (var choice in FramePolicy.FeatureChoices)
+                                            {
+                                                <MudCheckBox T="bool" Value="FramePolicy.HasToken(Tab.IframeAllow, choice.Value)" Dense="true" Color="Color.Primary"
+                                                             ValueChanged="on => Tab.IframeAllow = FramePolicy.WithToken(Tab.IframeAllow, choice.Value, on, FramePolicy.FeatureChoices)">
+                                                    <span class="hp-choice-name">@choice.Value</span>
+                                                    <span class="hp-choice-hint">@choice.Hint</span>
+                                                </MudCheckBox>
+                                            }
+                                        </fieldset>
+                                        <MudSelect T="string" Value="@(FramePolicy.CleanReferrerPolicy(Tab.IframeReferrerPolicy) ?? DefaultReferrer)" ValueChanged="SetReferrer"
+                                                   Label="What the app is told about HomePort's address" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-3"
+                                                   ToStringFunc="ReferrerLabel">
+                                            <MudSelectItem Value="DefaultReferrer">@ReferrerLabel(DefaultReferrer)</MudSelectItem>
+                                            @foreach (var choice in FramePolicy.ReferrerChoices)
+                                            {
+                                                <MudSelectItem Value="choice.Value">@ReferrerLabel(choice.Value)</MudSelectItem>
+                                            }
+                                        </MudSelect>
+                                    </MudItem>
+                                }
                             }
-                        }
-                    </MudGrid>
-                </MudExpansionPanel>
-            </MudExpansionPanels>
-        </div>
+                        </MudGrid>
+                    </MudExpansionPanel>
+                </MudExpansionPanels>
+            </div>
+        }
     </DialogContent>
     <DialogActions>
-        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
-        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_saving" OnClick="SaveAsync">@(IsNew ? "Add tab" : "Save")</MudButton>
+        @if (_done)
+        {
+            <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="() => Dialog.Close(DialogResult.Ok(true))">Done</MudButton>
+        }
+        else
+        {
+            <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+            <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_saving" OnClick="SaveAsync">@(IsNew ? "Add tab" : "Save")</MudButton>
+        }
     </DialogActions>
 </MudDialog>
 
@@ -234,6 +266,30 @@
     /// <summary>Validates and stores <see cref="Tab"/>; true when it worked. The dialog stays open otherwise.</summary>
     [Parameter, EditorRequired]
     public Func<Task<bool>> Save { get; set; } = default!;
+
+    /// <summary>The "this window" address choices; the Tabs page puts what a save did with them in its outcome.</summary>
+    [Parameter]
+    public AppAddressState Address { get; set; } = new();
+
+    /// <summary>Only Admins change the gate, so only they get a tab its own address.</summary>
+    [Parameter]
+    public bool IsAdmin { get; set; }
+
+    // The app HomePort made for this tab before, if any: then the address is its, and only "where it really runs" changes.
+    private Data.GatedApp? _managed;
+
+    // A save that set up the tab's address: the dialog stays open to show what happened, read-only, with Done instead of Save.
+    private bool _done;
+
+    private bool ThisWindow => AppAddresses.IsThisWindow(Tab);
+
+    private bool ManagedAddress => ThisWindow && (_done || (_managed is not null && _managed.TabId == Tab.Id));
+
+    private string AddressHelp =>
+        Tab.Type == TabType.Internal ? "The HomePort page, for example /bookmarks"
+        : ManagedAddress ? "The address HomePort gave this app; where it really runs is under Advanced"
+        : ThisWindow && IsAdmin ? "Where the app runs now, such as http://192.168.1.10:8096: on Save it gets an address of its own"
+        : "Can use {username}, {email}, {group} and {domain}";
 
     private static readonly IframeSecurity[] SecurityOrder = [IframeSecurity.Recommended, IframeSecurity.Strict, IframeSecurity.Compatible, IframeSecurity.Custom];
 
@@ -309,8 +365,15 @@
         set => Tab.TimeoutMs = (int)Math.Clamp(Math.Round(value * 60000), 0, int.MaxValue);
     }
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
+        if (!IsNew)
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            _managed = await scope.ServiceProvider.GetRequiredService<HomePortDb>().GatedApps.AsNoTracking()
+                .FirstOrDefaultAsync(a => a.TabId == Tab.Id);
+        }
+
         _savedUrl = IsNew ? null : Tab.Url;
         // Open Advanced straight away when something in it is already set, so nothing is hidden by surprise.
         _advancedOpen = Tab.GroupIdMax != GroupLevels.Admin || Tab.AddToAdmin || !string.IsNullOrWhiteSpace(Tab.LocalUrl) ||
@@ -440,6 +503,12 @@
             if (await Save())
             {
                 await RecordFrameHintAsync();
+                if (Address.Outcome is { Action: "Created" or "Updated" })
+                {
+                    _done = true;
+                    return;
+                }
+
                 Dialog.Close(DialogResult.Ok(true));
             }
         }

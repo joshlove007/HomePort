@@ -15,8 +15,8 @@ internal static class HomepageRules
 
 
     /// <summary>
-    /// The widget's item, created (switched off, at the widget's default position, for group User) when it has none
-    /// yet. Added to <paramref name="db"/>, not saved.
+    /// The widget's item, created (switched off, at the widget's default position, for its default group, User unless
+    /// it says otherwise) when it has none yet. Added to <paramref name="db"/>, not saved.
     /// </summary>
     public static async Task<HomepageItem> EnsureItemAsync(HomePortDb db, HomepageWidgetInfo widget, CancellationToken cancellationToken)
     {
@@ -26,7 +26,7 @@ internal static class HomepageRules
             .FirstOrDefaultAsync(cancellationToken);
         if (item is null)
         {
-            item = new HomepageItem { Type = widget.Type, Enabled = false, Order = widget.Attribute.Order, RequiredGroupId = GroupLevels.User };
+            item = new HomepageItem { Type = widget.Type, Enabled = false, Order = widget.Attribute.Order, RequiredGroupId = widget.Attribute.DefaultGroupId };
             db.HomepageItems.Add(item);
         }
 
