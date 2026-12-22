@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222214812_ShareRiggingPlans";
+    public override string LastMigrationId => "20261222230614_AddUserIdentifiers";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1420,6 +1420,26 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.ToTable("Users");
             });
 
+        modelBuilder.Entity("HomePort.Data.UserIdentifier", b =>
+            {
+                b.Property<int>("UserId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Kind")
+                    .HasMaxLength(16)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Key")
+                    .HasMaxLength(320)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("UserId", "Kind", "Key");
+
+                b.HasIndex("Key");
+
+                b.ToTable("UserIdentifiers");
+            });
+
         modelBuilder.Entity("HomePort.Data.AccountToken", b =>
             {
                 b.HasOne("HomePort.Data.User", "User")
@@ -1477,6 +1497,17 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
             });
 
         modelBuilder.Entity("HomePort.Data.Session", b =>
+            {
+                b.HasOne("HomePort.Data.User", "User")
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("User");
+            });
+
+        modelBuilder.Entity("HomePort.Data.UserIdentifier", b =>
             {
                 b.HasOne("HomePort.Data.User", "User")
                     .WithMany()

@@ -61,6 +61,20 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<AgentPlan> AgentPlans => Set<AgentPlan>();
 
+    public DbSet<UserIdentifier> UserIdentifiers => Set<UserIdentifier>();
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        UserIdentifier.SyncAsync(this, async: false, CancellationToken.None).GetAwaiter().GetResult();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        await UserIdentifier.SyncAsync(this, async: true, cancellationToken);
+        return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
     /// <summary>
     /// Call after changing users or sessions with <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> in a way that can end or
     /// narrow access (revoking sessions, for example), so caches of access decisions drop what they read. Tracked changes

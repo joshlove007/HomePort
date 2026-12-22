@@ -246,6 +246,51 @@ public sealed class DatabaseTests
         return values;
     }
 
+    [Fact]
+    public async Task Account_identifiers_are_indexed_as_they_change_and_filled_for_accounts_from_before()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), $"homeport-identifiers-{Guid.NewGuid():N}.db");
+        try
+        {
+            var options = new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={path};Pooling=False").Options;
+            await using var db = new HomePortDb(options);
+            await db.Database.MigrateAsync(cancel);
+
+            var user = new User { Username = "Élodie", Email = "ELODIE@Example.test", OtherEmails = "home@example.test\nwork@example.test" };
+            db.Users.Add(user);
+            await db.SaveChangesAsync(cancel);
+            Assert.Equal(
+                ["email:elodie@example.test", "other:home@example.test", "other:work@example.test", "username:élodie"],
+                await KeysAsync(db, user.Id));
+
+            user.Email = null;
+            user.PrincipalName = "elodie@corp.example.test";
+            user.OtherEmails = "home@example.test";
+            await db.SaveChangesAsync(cancel);
+            Assert.Equal(["other:home@example.test", "principal:elodie@corp.example.test", "username:élodie"], await KeysAsync(db, user.Id));
+
+            db.Users.Remove(user);
+            await db.SaveChangesAsync(cancel);
+            Assert.False(await db.UserIdentifiers.AnyAsync(cancel));
+
+            // Accounts saved before the table existed (here: written around the model) get theirs at startup, once.
+            await db.Database.OpenConnectionAsync(cancel);
+            await InsertAsync(db.Database.GetDbConnection(), "Users", new() { ["Id"] = 7, ["Username"] = "Bob", ["Email"] = " BOB@example.test " }, cancel);
+            Assert.Equal(2, await UserIdentifier.FillAsync(db, cancel));
+            Assert.Equal(0, await UserIdentifier.FillAsync(db, cancel));
+            Assert.Equal(["email:bob@example.test", "username:bob"], await KeysAsync(db, 7));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            File.Delete(path);
+        }
+
+        static async Task<List<string>> KeysAsync(HomePortDb db, int userId) =>
+            [.. (await db.UserIdentifiers.AsNoTracking().Where(row => row.UserId == userId).ToListAsync()).Select(row => $"{row.Kind}:{row.Key}").Order(StringComparer.Ordinal)];
+    }
+
     private static async Task ExecuteAsync(System.Data.Common.DbConnection connection, string sql, CancellationToken cancel)
     {
         await using var command = connection.CreateCommand();

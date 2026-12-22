@@ -33,7 +33,7 @@ public static partial class DatabaseSetup
 
     /// <summary>
     /// Applies pending migrations, first copying an existing database to <c>backups/homeport-&lt;utc time&gt;.db</c>, then
-    /// the startup data fixes (<see cref="ClearReservedEmailsAsync"/>).
+    /// the startup data fixes (<see cref="ClearReservedEmailsAsync"/>, <see cref="UserIdentifier.FillAsync"/>).
     /// </summary>
     public static async Task MigrateHomePortDataAsync(this IHost app, CancellationToken cancellationToken = default)
     {
@@ -42,6 +42,12 @@ public static partial class DatabaseSetup
         var time = scope.ServiceProvider.GetRequiredService<TimeProvider>();
         var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DatabaseSetup));
         await MigrateAsync(db, time, logger, cancellationToken);
+        // Before anything saves accounts: an empty table is the sign that it needs filling.
+        if (await UserIdentifier.FillAsync(db, cancellationToken) is > 0 and var filled)
+        {
+            LogIdentifiersFilled(logger, filled);
+        }
+
         await ClearReservedEmailsAsync(db, time, logger, cancellationToken);
     }
 
@@ -193,4 +199,7 @@ public static partial class DatabaseSetup
 
     [LoggerMessage(EventId = 101, Level = LogLevel.Information, Message = "Database is up to date ({Latest})")]
     private static partial void LogMigrated(ILogger logger, string latest);
+
+    [LoggerMessage(EventId = 103, Level = LogLevel.Information, Message = "Indexed {Count} account identifier(s) for sign-in and collision checks")]
+    private static partial void LogIdentifiersFilled(ILogger logger, int count);
 }

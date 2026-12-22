@@ -63,8 +63,10 @@ internal static partial class PendingRestore
 
     // Sign-ins don't survive a restore: an old copy would bring back sessions and links that were ended since. Neither do
     // config plans (an old copy could turn an applied plan back into an approved one and apply it twice, against a
-    // state it wasn't approved for) or stored idempotent answers (they describe changes the restore undid).
-    private static readonly string[] ClearedTables = ["Sessions", "AccountTokens", "GateHandshakeCodes", "AgentPlans", "IdempotencyKeys"];
+    // state it wasn't approved for) or stored idempotent answers (they describe changes the restore undid). The account
+    // identifier index is rebuilt from the restored accounts at the next start (UserIdentifier.FillAsync), so it can't
+    // disagree with them.
+    private static readonly string[] ClearedTables = ["Sessions", "AccountTokens", "GateHandshakeCodes", "AgentPlans", "IdempotencyKeys", "UserIdentifiers"];
 
     public static string Folder(string dataPath) => Path.Combine(dataPath, BackupFolders.PendingFolderName);
 
