@@ -30,7 +30,7 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
     {
         _app.Jellyfin.On("GET /Repositories", _ => FakeApp.Json("""[{"Name":"Jellyfin Stable","Url":"https://repo.jellyfin.org/manifest.json","Enabled":true}]"""));
         _app.Jellyfin.On("POST /Repositories", _ => FakeApp.Status(HttpStatusCode.NoContent));
-        _app.Jellyfin.On("POST /Packages/Installed/Organizr%20SSO", _ => FakeApp.Status(HttpStatusCode.NoContent));
+        _app.Jellyfin.On("POST /Packages/Installed/HomePort%20SSO", _ => FakeApp.Status(HttpStatusCode.NoContent));
         _app.Jellyfin.On("GET /System/Info", _ => FakeApp.Json("""{"ServerName":"Media","Version":"10.11.0","HasPendingRestart":true}"""));
         _app.Jellyfin.On("GET /Sessions", _ => FakeApp.Json(sessionsJson));
         _app.Jellyfin.On("POST /System/Restart", _ => FakeApp.Status(HttpStatusCode.NoContent));
@@ -71,6 +71,36 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
         Assert.Equal(StatusCodes.Status500InternalServerError, direct.Status);
     }
 
+    [Theory]
+    [InlineData("Organizr SSO")]
+    [InlineData("HomePort SSO")]
+    public async Task Plugin_status_finds_the_plugin_by_its_guid_under_the_old_and_the_new_name(string name)
+    {
+        await _app.ResetAsync();
+        using var coAdmin = await _app.SignedInBrowserAsync(await _app.AddUserAsync($"name-coadmin-{name.Split(' ')[0]}", groupId: GroupLevels.CoAdmin));
+
+        _app.Jellyfin.On("GET /Plugins", _ => FakeApp.Json($$"""[{"Name":"{{name}}","Version":"1.1.0.0","Id":"00f007bb3e0e4c7ba3b1b7f1dd19e0c0","Status":"Active"}]"""));
+        using var installed = await coAdmin.GetAsync(new Uri(PluginPath, UriKind.Relative), Ct);
+        var envelope = await EnvelopeAsync(installed);
+        Assert.True(envelope.GetProperty("data").GetProperty("installed").GetBoolean());
+        Assert.Equal($"{name} 1.1.0.0 is installed (Active)", envelope.GetProperty("message").GetString());
+
+        // The name alone isn't enough: another plugin could use it.
+        _app.Jellyfin.On("GET /Plugins", _ => FakeApp.Json($$"""[{"Name":"{{name}}","Version":"1.1.0.0","Id":"11111111-2222-3333-4444-555555555555","Status":"Active"}]"""));
+        using var impostor = await coAdmin.GetAsync(new Uri(PluginPath, UriKind.Relative), Ct);
+        Assert.False((await EnvelopeAsync(impostor)).GetProperty("data").GetProperty("installed").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData(JellyfinSsoSettings.FormerPluginRepository)]
+    [InlineData(" HTTPS://RAW.GITHUBUSERCONTENT.COM/joshlove007/jellyfin-plugin-organizr-sso/manifest/manifest.json ")]
+    [InlineData("")]
+    public void The_plugin_repository_from_before_the_rename_is_read_as_the_new_one(string saved)
+    {
+        Assert.Equal(JellyfinSsoSettings.DefaultPluginRepository, new JellyfinSsoSettings { PluginRepository = saved }.Repository);
+        Assert.Equal("https://example.test/manifest.json", new JellyfinSsoSettings { PluginRepository = " https://example.test/manifest.json " }.Repository);
+    }
+
     [Fact]
     public async Task Plugin_routes_need_a_co_admin_and_the_jellyfin_url_and_key()
     {
@@ -102,12 +132,13 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
         using var response = await coAdmin.PostAsync(new Uri(PluginPath, UriKind.Relative), null, Ct);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("Organizr SSO is installed and Jellyfin is restarting.", (await EnvelopeAsync(response)).GetProperty("message").GetString());
+        Assert.Equal("HomePort SSO is installed and Jellyfin is restarting.", (await EnvelopeAsync(response)).GetProperty("message").GetString());
         using var repositories = JsonDocument.Parse(_app.Jellyfin.Single("POST /Repositories").Body!);
         Assert.Equal(
             ["https://repo.jellyfin.org/manifest.json", JellyfinSsoSettings.DefaultPluginRepository],
             repositories.RootElement.EnumerateArray().Select(r => r.GetProperty("Url").GetString()));
-        var install = _app.Jellyfin.Single("POST /Packages/Installed/Organizr%20SSO");
+        Assert.Equal("HomePort SSO", repositories.RootElement[1].GetProperty("Name").GetString());
+        var install = _app.Jellyfin.Single("POST /Packages/Installed/HomePort%20SSO");
         Assert.Equal(
             "?assemblyGuid=00f007bb-3e0e-4c7b-a3b1-b7f1dd19e0c0&repositoryUrl=" + Uri.EscapeDataString(JellyfinSsoSettings.DefaultPluginRepository),
             install.Url.Query);
@@ -119,7 +150,7 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
     {
         await _app.ResetAsync();
         HealthyInstall("""[{"NowPlayingItem":{"Name":"A film"}}]""");
-        _app.Jellyfin.On("GET /Repositories", _ => FakeApp.Json($$"""[{"Name":"Organizr SSO","Url":"{{JellyfinSsoSettings.DefaultPluginRepository.ToUpperInvariant()}}","Enabled":true}]"""));
+        _app.Jellyfin.On("GET /Repositories", _ => FakeApp.Json($$"""[{"Name":"HomePort SSO","Url":"{{JellyfinSsoSettings.DefaultPluginRepository.ToUpperInvariant()}}","Enabled":true}]"""));
         using var coAdmin = await _app.SignedInBrowserAsync(await _app.AddUserAsync("watching-coadmin", groupId: GroupLevels.CoAdmin));
 
         using var response = await coAdmin.PostAsync(new Uri(PluginPath, UriKind.Relative), null, Ct);
@@ -127,7 +158,7 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.False(_app.Jellyfin.Called("POST /Repositories"));
         Assert.False(_app.Jellyfin.Called("POST /System/Restart"));
-        Assert.True(_app.Jellyfin.Called("POST /Packages/Installed/Organizr%20SSO"));
+        Assert.True(_app.Jellyfin.Called("POST /Packages/Installed/HomePort%20SSO"));
     }
 
     [Fact]

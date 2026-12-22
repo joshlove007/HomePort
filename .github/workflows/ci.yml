@@ -25,8 +25,39 @@ env:
   PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
 
 jobs:
+  # Pull requests that only touch documentation skip the build and image jobs. A skipped job still counts as passed
+  # for the required "Build" and "Docker image" checks, so docs-only PRs can merge without waiting. Pushes to main
+  # always build, so the published image never misses code from an earlier push whose run was cancelled or failed.
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check for documentation-only changes
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          # Pull requests check out a merge commit whose first parent is the base branch.
+          if [ "$EVENT" = "pull_request" ] \
+              && files=$(git diff --no-renames --name-only HEAD^1 HEAD) && [ -n "$files" ] \
+              && ! printf '%s\n' "$files" | grep -Ev '(\.md$|^docs/|^LICENSE|^NOTICE)' >/dev/null; then
+            code=false
+          fi
+          echo "Code changed: $code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build
+    needs: changes
+    # Fail safe: build unless the Changes job positively reported a docs-only change.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -43,6 +74,7 @@ jobs:
   docker:
     name: Docker image
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
