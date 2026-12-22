@@ -543,7 +543,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   host and scheme (at most 3), and the connection refuses loopback, link-local (169.254.169.254 included), multicast
   and cloud metadata addresses (private LAN addresses are fine). It reads `X-Frame-Options` and CSP `frame-ancestors`
   against HomePort's origin; an http:// app (or a redirect to one) under an https:// portal is blocked as mixed
-  content. So it can't be used to map the network, every way of getting no answer (timeout, refusal, an address it
+  content, except on this computer's own addresses (localhost, `*.localhost`, 127.0.0.0/8, `[::1]`), which browsers
+  allow and the check doesn't contact, so those read as unknown. So it can't be used to map the network, every way of getting no answer (timeout, refusal, an address it
   won't contact, a redirect elsewhere) gives the same message, each person gets 6 checks a minute (429 after that;
   the editor shares the limit, `Tabs/FrameCheckGate.cs`), and every check is audited as `tab.framecheck` with the
   host, port and verdict. The frame check is the one outside call that doesn't use a typed client from
