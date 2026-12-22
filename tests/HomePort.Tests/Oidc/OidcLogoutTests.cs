@@ -115,11 +115,13 @@ public sealed partial class OidcLogoutTests : IDisposable
         Assert.True(await _test.WithDbAsync(db => db.AuditLog.AnyAsync(a => a.Action == "signout.oidc-backchannel" && a.SessionId == null, Ct)));
     }
 
-    [Fact]
-    public async Task While_the_key_list_is_down_logout_tokens_dont_each_ask_the_provider_again()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task While_the_key_list_is_down_logout_tokens_dont_each_ask_the_provider_again(bool maintenancePage)
     {
         await _test.ConfigureAsync(provider: p => p.BackChannelLogout = true);
-        _test.Idp.JwksDown = true;
+        (_test.Idp.JwksDown, _test.Idp.JwksHtml) = (!maintenancePage, maintenancePage);
 
         using var first = await PostLogoutAsync(_test.Idp.LogoutToken(new() { ["sid"] = "sid-1" }));
         using var second = await PostLogoutAsync(_test.Idp.LogoutToken(new() { ["sid"] = "sid-2" }));

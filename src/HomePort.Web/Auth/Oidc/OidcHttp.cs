@@ -137,15 +137,15 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
             return cached;
         }
 
+        RequireSecure(jwksUri, "jwks_uri");
+        var keys = await FetchAsync(jwksUri, false, async () => new JsonWebKeySet(await http.GetStringAsync(jwksUri, cancellationToken)).GetSigningKeys(), cancellationToken);
+        cache.Set(key, keys, CacheFor);
+        // Only a read that worked counts: after a failed one, the failure backoff decides when to try again.
         if (fresh)
         {
             cache.Set(refreshed, true, MinRefreshInterval);
         }
 
-        RequireSecure(jwksUri, "jwks_uri");
-        var json = await FetchAsync(jwksUri, false, () => http.GetStringAsync(jwksUri, cancellationToken), cancellationToken);
-        var keys = new JsonWebKeySet(json).GetSigningKeys();
-        cache.Set(key, keys, CacheFor);
         return keys;
     }
 
@@ -166,7 +166,8 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
         {
             return await fetch();
         }
-        catch (Exception exception) when (exception is HttpRequestException or JsonException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        // ArgumentException: a key list that isn't one (a maintenance page answered with 200).
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or ArgumentException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             cache.Set(failed, true, RetryAfterFailure);
             throw;

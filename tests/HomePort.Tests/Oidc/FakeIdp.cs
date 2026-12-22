@@ -88,7 +88,13 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>The key list answers 503 (the provider is down).</summary>
     public bool JwksDown { get; set; }
 
+    /// <summary>The key list answers 200 with a maintenance page instead of keys.</summary>
+    public bool JwksHtml { get; set; }
+
     public int JwksRequests { get; private set; }
+
+    /// <summary>Runs as the token endpoint is called, before it answers.</summary>
+    public Func<Task>? BeforeToken { get; set; }
 
     public Dictionary<string, string> LastTokenForm { get; private set; } = [];
 
@@ -124,6 +130,11 @@ internal sealed class FakeIdp : HttpMessageHandler
             return GraphPage(request);
         }
 
+        if (url.AbsolutePath == "/token" && BeforeToken is not null)
+        {
+            await BeforeToken();
+        }
+
         return url.AbsolutePath switch
         {
             // Any path ending like this, so providers whose issuer has a path (Entra's tenant, Authentik's application) work too.
@@ -145,8 +156,8 @@ internal sealed class FakeIdp : HttpMessageHandler
     private HttpResponseMessage Jwks()
     {
         JwksRequests++;
-        return JwksDown
-            ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+        return JwksDown ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            : JwksHtml ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>Down for maintenance</html>") }
             : Json(new { keys = PublishSecondKey ? new[] { PublicJwk(_key, KeyId), PublicJwk(_secondKey, SecondKeyId) } : new[] { PublicJwk(_key, KeyId) } });
     }
 

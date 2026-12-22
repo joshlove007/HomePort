@@ -206,6 +206,34 @@ public sealed class OidcRecheckTests : IDisposable
     }
 
     [Fact]
+    public async Task A_session_signed_out_while_the_provider_answers_doesnt_apply_the_mapping()
+    {
+        using var client = await SignedInAsync(recheckHours: 4);
+        _test.Time.Offset = TimeSpan.FromHours(5);
+
+        var authorize = await StartRecheckAsync(client, "/account/security");
+        _test.Idp.Claims["groups"] = new[] { "Admins" };
+        _test.Idp.BeforeToken = () => _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
+        using var back = await CallbackAsync(client, authorize, $"code={_test.Idp.Approve(authorize)}");
+
+        Assert.Equal(GroupLevels.PowerUser, await GroupAsync());
+    }
+
+    [Fact]
+    public async Task A_new_sid_the_provider_already_logged_out_ends_the_session()
+    {
+        using var client = await SignedInAsync(recheckHours: 4);
+        _test.Time.Offset = TimeSpan.FromHours(5);
+
+        var authorize = await StartRecheckAsync(client, "/account/security");
+        _test.Idp.Claims["sid"] = "sid-new";
+        _test.App.Services.GetRequiredService<OidcEndedSids>().Note("keycloak", "sid-new", signed: true);
+        using var back = await CallbackAsync(client, authorize, $"code={_test.Idp.Approve(authorize)}");
+
+        Assert.True((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).Revoked);
+    }
+
+    [Fact]
     public async Task A_provider_proof_stops_counting_once_the_provider_is_no_longer_trusted()
     {
         _test.Idp.Claims["amr"] = new[] { "mfa" };

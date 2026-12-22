@@ -154,6 +154,9 @@ internal static partial class OidcRecheck
         }
 
         OidcFlow.Redeemed redeemed;
+        var db = services.GetRequiredService<HomePortDb>();
+        // What the account's stamp was before asking the provider: a sign-out everywhere or reset meanwhile wins over this answer.
+        var stamp = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken);
         try
         {
             redeemed = await OidcFlow.RedeemAsync(http, config, preset, provider, pending, code);
@@ -168,7 +171,6 @@ internal static partial class OidcRecheck
             return await EndAsync(http, providerId, sessionId, userId, exception.Message, returnUrl);
         }
 
-        var db = services.GetRequiredService<HomePortDb>();
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         // The group the person ends up in may now need a second step this session never had (say, newly mapped to
         // Admins): unless this answer proves one, they sign in again, where the rule applies.
@@ -190,7 +192,7 @@ internal static partial class OidcRecheck
         {
             landedIn = await OidcAccounts.RefreshAsync(
                 db, config.Global, providerId, preset.NameFor(provider), redeemed.Identity.Issuer, redeemed.Identity.Subject, redeemed.MappedGroup, updateGroups, userId, now,
-                services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken);
+                services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp: stamp, liveSessionId: sessionId);
         }
         catch (OidcSignInException exception)
         {
@@ -211,6 +213,12 @@ internal static partial class OidcRecheck
             .SetProperty(x => x.ProviderSid, x => info.Sid ?? x.ProviderSid)
             .SetProperty(x => x.SecondFactor, x => x.SecondFactor ?? provedBy)
             .SetProperty(x => x.IdTokenHint, x => info.IdTokenHint ?? x.IdTokenHint), cancellationToken);
+        // A logout for a new sid that arrived before the line above found no session to end; it's remembered, so end it here.
+        if (services.GetRequiredService<OidcEndedSids>().Has(providerId, info.Sid))
+        {
+            return await EndAsync(http, providerId, sessionId, userId, "the provider signed this session out", returnUrl);
+        }
+
         return Results.Redirect(returnUrl);
     }
 
