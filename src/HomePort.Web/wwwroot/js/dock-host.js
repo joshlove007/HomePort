@@ -93,6 +93,9 @@
         // Hellos since the frame's last load event, and whether the document before it had said hello before its own load.
         hellos: 0,
         earlyProof: true,
+        // The document since the last load hadn't said hello by then: the next hello is its own, late one (lateHello).
+        waiting: false,
+        lateHello: false,
         all: bucket(20, 40),
         badgeRate: bucket(1, 1),
         locationRate: bucket(10, 10),
@@ -146,6 +149,10 @@
     // At most five between two loads (a document repeats its hello only until the welcome arrives).
     if (++s.hellos > 5) {
       return;
+    }
+    if (s.waiting) {
+      s.waiting = false;
+      s.lateHello = true;
     }
     const common = versions.filter(version => VERSIONS.includes(version));
     if (common.length === 0) {
@@ -283,9 +290,12 @@
     }
     const s = state(pane);
     const between = s.hellos;
-    const lastEarly = s.earlyProof;
+    // Two hellos are needed only when the first was the last document's own, late one.
+    const needed = s.earlyProof || !s.lateHello ? 1 : 2;
     s.loads += 1;
     s.hellos = 0;
+    s.waiting = false;
+    s.lateHello = false;
     clearTimeout(s.noHello);
     const src = frame.getAttribute('src');
     if (!src || src === 'about:blank') {
@@ -295,17 +305,18 @@
       emit(pane, 'reset', {});
       return;
     }
-    // Hellos between the last load and this one belong to this document when the last one had already said hello
-    // before its own load; otherwise the first of them was the last document's, saying hello after its load.
-    s.earlyProof = between >= (lastEarly ? 1 : 2);
+    // Hellos between the last load and this one belong to this document, except one the last document sent late.
+    s.earlyProof = between >= needed;
     if (s.earlyProof) {
       return;
     }
+    s.waiting = true;
     // No hello within 4 s: no handshake for this document, so nothing more is sent to it or taken from it, and the
     // tab offers "Open in a new window" (§7.6).
     const loads = s.loads;
     s.noHello = setTimeout(() => {
       if (s.loads === loads && s.hellos === 0) {
+        s.waiting = false;
         s.welcomed = false;
         emit(pane, 'nohello', {});
       }

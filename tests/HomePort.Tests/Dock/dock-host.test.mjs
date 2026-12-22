@@ -372,3 +372,18 @@ test('at most five hellos a document', () => {
 
   assert.equal(sent(pane).length, 5);
 });
+
+test('after a document without a hello, the next one\'s early hello still proves it', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.load(pane);
+  host.runTimers();
+
+  host.receive(hello());
+  host.load(pane);
+  host.runTimers();
+  host.receive({ dock: 1, type: 'dock:sections', items: [{ id: 'me', label: 'Me', path: '/me' }], current: 'me' });
+
+  assert.equal(host.of('nohello').length, 1);
+  assert.equal(host.of('sections').length, 1);
+});
