@@ -264,7 +264,7 @@
 
   document.addEventListener('hp:palettequery', event => {
     // Cut as dock-host.js cuts what it sends (100 characters), so answers can be matched to it.
-    query = [...(event.detail?.query || '').trim()].slice(0, 100).join('');
+    query = [...(event.detail?.query || '').trim()].slice(0, 100).join('').trim();
     asked = null;
     clearTimeout(pause);
     dock.dropQueued();

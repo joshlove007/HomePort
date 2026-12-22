@@ -407,7 +407,8 @@
   };
 
   const search = rawQuery => {
-    const query = typeof rawQuery === 'string' ? [...rawQuery.trim()].slice(0, 100).join('') : '';
+    // Trimmed, cut to 100 characters and trimmed again, so cutting what's already cut changes nothing (dock-ui.js does the same).
+    const query = typeof rawQuery === 'string' ? [...rawQuery.trim()].slice(0, 100).join('').trim() : '';
     const targets = [];
     searchPanes().forEach(pane => {
       const s = state(pane);
