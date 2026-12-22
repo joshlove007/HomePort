@@ -17,19 +17,21 @@
 <div class="hp-pane-failed" role="alert">
     <div class="hp-pane-card hp-stack">
         <span class="hp-icon-tile hp-pane-logo"><TabIconView Icon="Tab.Icon" /></span>
-        <h2 data-hp-reason="insecure blocked">@Tab.Name didn't load here</h2>
+        <h2 data-hp-reason="insecure">@Tab.Name didn't load here</h2>
+        <h2 data-hp-reason="blocked" hidden>@Tab.Name can't be shown inside HomePort</h2>
         <h2 data-hp-reason="down" hidden>@Tab.Name isn't answering</h2>
         <h2 data-hp-reason="local" hidden>Is @Tab.Name running on this computer?</h2>
         <p class="hp-muted" data-hp-reason="down" hidden>HomePort couldn't reach it just now. It may be stopped or restarting.</p>
         <p class="hp-muted" data-hp-reason="insecure" hidden>Its address starts with http://, and browsers don't show an insecure page inside a secure one.</p>
-        <p class="hp-muted" data-hp-reason="blocked" hidden>It doesn't allow being shown inside another site.</p>
+        <p class="hp-muted" data-hp-reason="blocked" hidden>It doesn't allow being shown inside another site, so it only opens in its own window.</p>
         <p class="hp-muted" data-hp-reason="local" hidden>Its address is the computer you're using, which HomePort can't check. If it runs here, show it; if not, you'd only see the browser's error page.</p>
         <div class="hp-pane-actions">
             <a class="hp-button" href="@Tab.Url" target="_blank" rel="noopener">
                 Open in a new window
                 <svg class="hp-newwindow" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true" focusable="false">@((MarkupString)Icons.Material.Filled.NorthEast)</svg>
             </a>
-            <button type="button" class="hp-button-outlined" data-hp-retry>Try again</button>
+            @* Not for an app known not to show here (it refuses framing, or it's http://): trying again can't change that. *@
+            <button type="button" class="hp-button-outlined" data-hp-retry data-hp-reason="down local">Try again</button>
             @if (CanEdit)
             {
                 <a class="hp-button-text" href="@EditHref(Tab)">Edit tab</a>
