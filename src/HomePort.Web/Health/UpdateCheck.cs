@@ -8,9 +8,11 @@ namespace HomePort.Web.Health;
 internal sealed record UpdateNotice(DateTime Published);
 
 /// <summary>
-/// Once a day, compares the running build's image (<c>sha-&lt;commit&gt;</c>) with <c>latest</c> on Docker Hub. Only
-/// builds CI published have such a tag, so a local or development build never shows a notice. Only the two tag names
-/// are sent; <see cref="HomePortOptions.UpdateCheck"/> turns it off.
+/// Once a day, compares the running build's image (<c>sha-&lt;commit&gt;</c>) with <c>latest</c> on Docker Hub: newer
+/// when <c>latest</c> is another commit's image, pushed later. CI's weekly rebuild of the same commit (base image
+/// updates) moves both tags, so it isn't noticed: the docs say to pull regularly anyway. Only builds CI published have
+/// such a tag, so a local or development build never shows a notice. Only the two tag names are sent;
+/// <see cref="HomePortOptions.UpdateCheck"/> turns it off.
 /// </summary>
 internal sealed partial class UpdateCheck(IHttpClientFactory clients, HomePortOptions options, TimeProvider time, ILogger<UpdateCheck> logger) : BackgroundService
 {

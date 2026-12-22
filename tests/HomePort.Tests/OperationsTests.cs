@@ -80,11 +80,15 @@ public sealed partial class OperationsTests(HomePortFactory factory) : IClassFix
             db.ApiTokens.AddRange(
                 Token(owner, "ops soon", now.AddDays(10)),
                 Token(owner, "ops later", now.AddDays(60)),
-                Token(owner, "ops revoked", now.AddDays(5), revoked: now));
+                Token(owner, "ops revoked", now.AddDays(5), revoked: now),
+                // Made to last a few days, and an agent's token: both are meant to end.
+                Token(owner, "ops short", now.AddDays(5), created: now.AddDays(-1)),
+                Token(owner, "ops agent", now.AddDays(5), kind: ApiToken.KindAgent));
             db.Secrets.AddRange(
                 Stored(MailSettings.PasswordSecret, now.AddDays(-400)),
                 Stored("homepage.plex.token", now.AddDays(-366)),
                 Stored("homepage.plex.machineId", now.AddDays(-500)),
+                Stored("homepage.donate.publicKey", now.AddDays(-500)),
                 Stored(LdapSettings.BindPasswordSecret, now.AddDays(-30)),
                 Stored($"users.{owner.Id}.totpSecret", now.AddDays(-800)),
                 Stored(CompatKeys.HashSecret, now.AddDays(-800)));
@@ -99,8 +103,10 @@ public sealed partial class OperationsTests(HomePortFactory factory) : IClassFix
         Assert.Contains($"API token \"ops soon\" expires on {now.AddDays(10):yyyy-MM-dd}", due);
         Assert.Contains($"The email (SMTP) password unchanged since {now.AddDays(-400):yyyy-MM-dd}", due);
         Assert.Contains($"The Plex card's token unchanged since {now.AddDays(-366):yyyy-MM-dd}", due);
-        Assert.DoesNotContain(due, text => text.Contains("ops later", StringComparison.Ordinal) || text.Contains("ops revoked", StringComparison.Ordinal));
-        Assert.DoesNotContain(due, text => text.Contains("directory", StringComparison.OrdinalIgnoreCase) || text.Contains("machine", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(due, text => text.Contains("ops later", StringComparison.Ordinal) || text.Contains("ops revoked", StringComparison.Ordinal) ||
+            text.Contains("ops short", StringComparison.Ordinal) || text.Contains("ops agent", StringComparison.Ordinal));
+        Assert.DoesNotContain(due, text => text.Contains("directory", StringComparison.OrdinalIgnoreCase) || text.Contains("machine", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("public", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(3, due.Count);
 
         // Each is written to the audit log once; the next look finds them reminded already.
@@ -190,13 +196,14 @@ public sealed partial class OperationsTests(HomePortFactory factory) : IClassFix
         return await client.SendAsync(request, Ct);
     }
 
-    private static ApiToken Token(User owner, string name, DateTime expires, DateTime? revoked = null) => new()
+    private static ApiToken Token(User owner, string name, DateTime expires, DateTime? revoked = null, DateTime? created = null, string kind = ApiToken.KindScript) => new()
     {
         Name = name,
+        Kind = kind,
         TokenHash = ApiToken.HashOf(Guid.NewGuid().ToString()),
         Scopes = ApiTokenScopes.ConfigRead,
         UserId = owner.Id,
-        Created = expires.AddDays(-90),
+        Created = created ?? expires.AddDays(-90),
         Expires = expires,
         Revoked = revoked,
     };

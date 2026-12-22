@@ -1325,7 +1325,7 @@ cover no `/api/v2` route. All three work on any host (`UnknownHosts`).
 
 `UpdateCheck` (a hosted service, typed client `homeport-update-check`) compares Docker Hub's `sha-<commit>` tag of the
 running build with `latest` once a day and keeps the answer in memory for the Overview's *Version* line and the
-metrics; builds without a published tag skip it. `CredentialReminders` lists API tokens ending within 14 days and
+metrics; builds without a published tag skip it. `CredentialReminders` lists API tokens ending within 14 days (script and service tokens made to last longer) and
 stored secrets that are credentials for something else and a year old (`Describe` decides which: never people's own
 secrets, single sign-on secrets, the install secret or addresses kept as secrets). `CredentialReminderWorker` writes
 each one once to the audit log as `credential.due` (the text is the memory: a new expiry date or a changed secret

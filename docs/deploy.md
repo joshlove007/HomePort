@@ -573,7 +573,7 @@ and put it in `docker-compose.yml` in place of the tag:
 change it; go back to `joshlove007/homeport:${HOMEPORT_TAG:-latest}` to follow `latest` again.
 
 There are no version-number tags yet. `latest` is rebuilt every week for base image security updates, so pull
-regularly. The admin Overview's *Version* line says when a newer image than yours is out, see
+regularly. The admin Overview's *Version* line says when a newer HomePort (new code on `main`) is out, see
 [Update notices](#update-notices).
 
 ## 12. Monitoring and reminders
@@ -614,17 +614,19 @@ A token works for at most a year; the reminders below say when it's about to end
 
 ### Update notices
 
-Once a day HomePort asks Docker Hub about two tags: `sha-<its commit>` and `latest`. When `latest` is a different,
-newer image, the admin Overview's *Version* line says so, with a *What's new* link to the changes on GitHub, and
+Once a day HomePort asks Docker Hub about two tags: `sha-<its commit>` and `latest`. When `latest` is the image of
+newer code, the admin Overview's *Version* line says so, with a *What's new* link to the changes on GitHub, and
 `homeport_update_available` is `1`. Nothing about your install is sent besides those tag names. A build that wasn't
-published by CI (a local build) never shows a notice. To turn the check off, set `HomePort__UpdateCheck=false` in
+published by CI (a local build) never shows a notice. The weekly rebuild of the same code (base image security
+updates) moves both tags at once, so it shows no notice: keep pulling `latest` regularly. To turn the check off, set `HomePort__UpdateCheck=false` in
 the compose file's `environment:`.
 
 ### Credential reminders
 
 HomePort looks twice a day for its own credentials that are due:
 
-- API tokens that end within 14 days;
+- API tokens that end within 14 days (not AI agent tokens, and not tokens made to last 14 days or less: those are
+  meant to end);
 - stored API keys, tokens and passwords that haven't changed in a year: the homepage cards' keys and passwords,
   app sign-on keys (Jellyfin, Seerr), the email (SMTP) password, the directory's bind password, the
   Organizr-compatible API key and the security alerts' webhook secret and ntfy token.

@@ -32,11 +32,12 @@ internal static partial class CredentialReminders
         var due = new List<CredentialDue>();
         var tokenLimit = now.AddDays(TokenWarnDays);
         var tokens = await db.ApiTokens.AsNoTracking()
-            .Where(t => t.Revoked == null && t.Expires > now && t.Expires <= tokenLimit)
+            .Where(t => t.Revoked == null && t.Expires > now && t.Expires <= tokenLimit && t.Kind != ApiToken.KindAgent)
             .OrderBy(t => t.Expires)
-            .Select(t => new { t.Name, t.Expires })
+            .Select(t => new { t.Name, t.Created, t.Expires })
             .ToListAsync(cancellationToken);
-        due.AddRange(tokens.Select(t => new CredentialDue($"API token \"{t.Name}\" expires on {Day(t.Expires)}", "/admin/api-tokens")));
+        // A token made to last only a few days (a test, a one-off) is meant to end; agent tokens are short by design.
+        due.AddRange(tokens.Where(t => t.Expires - t.Created > TimeSpan.FromDays(TokenWarnDays)).Select(t => new CredentialDue($"API token \"{t.Name}\" expires on {Day(t.Expires)}", "/admin/api-tokens")));
 
         var rotateBefore = now.AddDays(-RotateAfterDays);
         var secrets = await db.Secrets.AsNoTracking()
@@ -133,11 +134,13 @@ internal static partial class CredentialReminders
         };
     }
 
+    // Not a public key (Stripe's publishable key is meant to be seen).
     private static bool IsCredential(string key) =>
+        !key.EndsWith("publicKey", StringComparison.OrdinalIgnoreCase) && (
         key.EndsWith("token", StringComparison.OrdinalIgnoreCase) ||
         key.EndsWith("password", StringComparison.OrdinalIgnoreCase) ||
         key.EndsWith("key", StringComparison.OrdinalIgnoreCase) ||
-        key.EndsWith("secret", StringComparison.OrdinalIgnoreCase);
+        key.EndsWith("secret", StringComparison.OrdinalIgnoreCase));
 
     // apiKey -> "API key", fallbackPassword -> "fallback password", metricsToken -> "metrics token".
     private static string Words(string key) =>
