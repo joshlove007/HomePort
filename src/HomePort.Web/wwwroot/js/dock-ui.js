@@ -176,6 +176,8 @@
   const list = palette?.querySelector('[role="listbox"]');
   const searchOff = document.querySelector('.hp-portal')?.dataset.hpAppSearch === 'off';
   let query = '';
+  // The query last sent to the apps: only answers to it are shown (an earlier answer to the same text may still come).
+  let asked = null;
   let pause = 0;
   let rows = 0;
 
@@ -242,7 +244,7 @@
   const kindLabel = kind => kind.charAt(0).toUpperCase() + kind.slice(1);
 
   const showResults = (pane, detail) => {
-    if (!list || palette.hidden || detail.query !== query) {
+    if (!list || palette.hidden || asked === null || detail.query !== asked) {
       return;
     }
     if (detail.late) {
@@ -261,19 +263,25 @@
   };
 
   document.addEventListener('hp:palettequery', event => {
-    query = (event.detail?.query || '').trim();
+    // Cut as dock-host.js cuts what it sends (100 characters), so answers can be matched to it.
+    query = [...(event.detail?.query || '').trim()].slice(0, 100).join('');
+    asked = null;
     clearTimeout(pause);
     dock.dropQueued();
     clearRows();
     sectionRows();
     announce();
     if (query && !searchOff) {
-      pause = setTimeout(() => dock.search(query), 200);
+      pause = setTimeout(() => {
+        asked = query;
+        dock.search(query);
+      }, 200);
     }
   });
 
   document.addEventListener('hp:paletteclose', () => {
     query = '';
+    asked = null;
     clearTimeout(pause);
     clearRows();
     dock.cancelSearch();
