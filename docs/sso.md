@@ -118,6 +118,18 @@ plugin needs a script-readable value; the cookie can't be HttpOnly). Like every 
   only checks the cookie when a Jellyfin page loads) are in
   [forward-auth.md](forward-auth.md#jellyfins-cookie-without-the-built-in-gate).
 
+### Jellyfin versions
+
+Checked against real servers (Jellyfin 10.8.13 and 12.4.0, December 2026):
+
+- **Password sign-ins** work on both.
+- **Single sign-on users** (Quick Connect approved with the API key) need **Jellyfin 10.9 or newer**. Jellyfin 10.8
+  only approves a Quick Connect code for the account whose token asks, so it refuses HomePort's approval for someone
+  else. The Jellyfin card's *Test saved settings* says so, and each such sign-in logs why Jellyfin (and Seerr, which
+  goes through the same approval) was skipped. People can still sign in to Jellyfin themselves.
+- **The HomePort SSO plugin** (and so the hand-off through the gate) is built for **Jellyfin 10.11 and newer**. On an
+  older Jellyfin the install finds no release it can use and says so instead of only reporting Jellyfin's 404.
+
 ### The HomePort SSO plugin
 
 The plugin is Josh's [jellyfin-plugin-homeport-sso](https://github.com/joshlove007/jellyfin-plugin-homeport-sso). It

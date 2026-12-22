@@ -18,7 +18,9 @@ namespace HomePort.Tests.MediaServer;
 /// library) for its parental rating: like the real servers, per-user lists and queries (an <c>Ids=</c> one too) leave it
 /// out, and Jellyfin 10.9+ refuses its ancestors and item, but Jellyfin 10.8 and Emby answer both. With
 /// <see cref="Grouped"/>, kid's views group the films and shows libraries into made-up views, as Jellyfin's "group into
-/// views" option does. Records every request.
+/// views" option does. Emby, as 4.10 does, ignores <c>IncludeItemTypes=MusicAlbum</c> on its latest route, names no
+/// ancestors for a music album and leaves albums out of a recursive query unless they're asked for by type. Records
+/// every request.
 /// </summary>
 internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpMessageHandler
 {
@@ -77,6 +79,12 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
 
     /// <summary>One more session plays the rated film.</summary>
     public bool PlaysRated { get; set; }
+
+    /// <summary>Kid can't open the music library.</summary>
+    public bool KidWithoutMusic { get; set; }
+
+    /// <summary>Kid can't see the album for its parental rating.</summary>
+    public bool AlbumRated { get; set; }
 
     /// <summary>
     /// Latest episodes come grouped, as Jellyfin groups several new episodes of one show: the show first (it has the
@@ -191,10 +199,10 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
         }
     }
 
-    private static bool Sees(string? user, string id) => user == AdminId || (user == KidId && id is not (HiddenMovieId or RatedMovieId));
+    private bool Sees(string? user, string id) => LibrariesOf(user).Contains(Library.GetValueOrDefault(id, FilmsLibraryId)) && !Blocked(user, id);
 
     /// <summary>Hidden from kid by its parental rating, whatever the library.</summary>
-    private static bool Blocked(string? user, string id) => user == KidId && id == RatedMovieId;
+    private bool Blocked(string? user, string id) => user == KidId && (id == RatedMovieId || (AlbumRated && id == AlbumId));
 
     private static readonly Dictionary<string, string> Library = new()
     {
@@ -203,10 +211,10 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
         [RatedMovieId] = FilmsLibraryId,
     };
 
-    private static string[] LibrariesOf(string? user) => user switch
+    private string[] LibrariesOf(string? user) => user switch
     {
         AdminId => [FilmsLibraryId, ShowsLibraryId, MusicLibraryId, HomeVideosLibraryId],
-        KidId => [FilmsLibraryId, ShowsLibraryId, MusicLibraryId],
+        KidId => KidWithoutMusic ? [FilmsLibraryId, ShowsLibraryId] : [FilmsLibraryId, ShowsLibraryId, MusicLibraryId],
         _ => [],
     };
 
@@ -229,20 +237,26 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
     }
 
     /// <summary>The libraries a user can open that can be grouped (films and shows; music and home videos can't).</summary>
-    private static HttpResponseMessage? GroupingOptions(string? user) =>
+    private HttpResponseMessage? GroupingOptions(string? user) =>
         user is AdminId or KidId
             ? Json(LibrariesOf(user).Where(id => id is FilmsLibraryId or ShowsLibraryId).Select(id => new { Name = id == FilmsLibraryId ? "Films" : "Shows", Id = id }).ToArray())
             : null;
 
     /// <summary>
     /// The folders above an item; its library only when the user can open it (as Jellyfin translates it per user).
-    /// Jellyfin 10.8 fails with a 500 instead when the user can't open the library.
+    /// Jellyfin 10.8 fails with a 500 instead when the user can't open the library. Emby 4.x names none at all for a
+    /// music album, which isn't a folder on disk there.
     /// </summary>
-    private static HttpResponseMessage? Ancestors(string? user, string id, bool jellyfin108)
+    private HttpResponseMessage? Ancestors(string? user, string id, bool jellyfin108)
     {
         if (!Library.TryGetValue(id, out var library))
         {
             return null;
+        }
+
+        if (!IsJellyfin && Items[id].Type == "MusicAlbum")
+        {
+            return Json(Array.Empty<object>());
         }
 
         if (jellyfin108 && !LibrariesOf(user).Contains(library))
@@ -279,9 +293,17 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
             return Json(new object[] { GroupedSeries, OtherEpisode }.Take(limit).ToArray());
         }
 
-        // Newest first, as the real servers answer.
-        return Json(Items.Values.Where(item => item.Type == type && Sees(user, item.Id))
-            .OrderByDescending(item => JsonSerializer.SerializeToElement(item.Body).GetProperty("DateCreated").GetString(), StringComparer.Ordinal)
+        // Newest first, as the real servers answer. Emby 4.x ignores MusicAlbum here (it answers every type) and groups
+        // Audio into albums.
+        Func<string, bool> asked = IsJellyfin ? itemType => itemType == type
+            : type switch
+            {
+                "MusicAlbum" => _ => true,
+                "Audio" => itemType => itemType == "MusicAlbum",
+                _ => itemType => itemType == type,
+            };
+        return Json(Items.Values.Where(item => asked(item.Type) && Sees(user, item.Id))
+            .OrderByDescending(item => JsonSerializer.SerializeToElement(item.Body).TryGetProperty("DateCreated", out var date) ? date.GetString() : string.Empty, StringComparer.Ordinal)
             .Take(limit).Select(item => item.Body).ToArray());
     }
 
@@ -301,19 +323,22 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
 
     /// <summary>
     /// Like Jellyfin, a query by ids skips the user's library scope: every known item comes back, unless the query is
-    /// rooted in a library (<c>ParentId</c> with <c>Recursive</c>). Either way the user's parental rating applies.
+    /// rooted in a library (<c>ParentId</c> with <c>Recursive</c>). Either way the user's parental rating applies, and
+    /// <c>IncludeItemTypes</c> limits the types. Emby 4.x leaves music albums out unless they're asked for by type.
     /// </summary>
-    private static HttpResponseMessage? Visible(string? user, System.Collections.Specialized.NameValueCollection query, Func<string, string> canonical)
+    private HttpResponseMessage? Visible(string? user, System.Collections.Specialized.NameValueCollection query, Func<string, string> canonical)
     {
         var ids = (query["Ids"] ?? query["ids"] ?? string.Empty).Split(',').Select(canonical).ToArray();
         var parent = query["ParentId"] is { } parentId && query["Recursive"] == "true" ? canonical(parentId) : null;
-        bool Found(string id) => Items.ContainsKey(id) && !Blocked(user, id) && (parent is null || Library.GetValueOrDefault(id) == parent);
+        var types = query["IncludeItemTypes"]?.Split(',');
+        bool Typed(string id) => types is null ? IsJellyfin || Items[id].Type != "MusicAlbum" : types.Contains(Items[id].Type);
+        bool Found(string id) => Items.ContainsKey(id) && Typed(id) && !Blocked(user, id) && (parent is null || Library.GetValueOrDefault(id) == parent);
         return user is AdminId or KidId
             ? Json(new { Items = ids.Where(Found).Select(id => new { Id = id }).ToArray(), TotalRecordCount = ids.Length })
             : null;
     }
 
-    private static HttpResponseMessage? Item(string? user, string id) =>
+    private HttpResponseMessage? Item(string? user, string id) =>
         Items.TryGetValue(id, out var item) && Sees(user, id) ? Json(item.Body) : null;
 
     private static readonly Dictionary<string, (string Id, string Type, object Body)> Items = new[]
