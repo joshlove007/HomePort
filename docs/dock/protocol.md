@@ -183,7 +183,8 @@ Text MUST be rendered as text only, for example with `textContent`, never as HTM
 3. **No common version.** The host doesn't answer, and the app behaves as if framed by a host that doesn't dock it.
 4. **After welcome**, the app:
    - applies `welcome.theme`, if `theme` was granted;
-   - hides any frame-only section row;
+   - hides any frame-only section row, but only if `sections` was granted (otherwise the host has no live sections to
+     show, and the app keeps its own row);
    - sends its current `dock:location` and its live `dock:sections` straight away, if those were granted (an empty
      section list when signed out).
 5. **No welcome.** If no `dock:welcome` arrives within 1.5 s of the first hello, the app MAY show its own compact
@@ -228,7 +229,9 @@ Both sides check every path in a message or in the manifest:
 3. It contains no code unit at or below U+0020, no U+007F, and no `\` anywhere. Spaces are written as `%20`.
 4. Resolved against the app origin (`new URL(path, appOrigin)`), its origin MUST equal the app origin. This catches the
    URL parser stripping tab and newline characters (`/\t/evil.example` becomes `//evil.example`).
-5. Only the resolved pathname and query are used. The fragment is dropped.
+5. The resolved pathname MUST NOT start with `//`. Dot segments can collapse into one (`/a/..//other.example/page`
+   normalises to `//other.example/page`), which a router or a second resolution would treat as another origin.
+6. Only the resolved pathname and query are used. The fragment is dropped.
 
 A path that fails is ignored, together with the item that carries it.
 
@@ -287,8 +290,10 @@ Pairing lets a host admin and an app admin both approve a docking, with no share
    - ignore every other parameter except `result` and `capabilities`;
    - grant only the **intersection** of what it asked for and what came back, so a forged return can only narrow
      grants;
-   - **verify**, with no credentials, that the app allows it: one GET of the embed URL (the §11.4 fetch rules, with
-     same-host redirects allowed, at most 3) whose CSP `frame-ancestors` allows the host origin;
+   - **verify**, with no credentials, that the app allows it: one GET of the embed URL whose CSP `frame-ancestors`
+     allows the host origin. Apply §11.4's who, how and where rules and its 64 KiB read limit, except that redirects
+     are followed only when they stay on the exact app origin (scheme, host and port), at most 3. Don't apply its
+     format rules: the embed URL is a normal HTML page, so the host inspects only the response headers;
    - only then create or update the docked tab, with the permissions and sandbox tokens bound to `state`.
 
    The return is a hint; the check is the proof.
@@ -344,7 +349,8 @@ Pairing lets a host admin and an app admin both approve a docking, with no share
 
 - Unknown fields are ignored.
 - Every `path` follows §9 against the app origin.
-- A relative `src` resolves against the app origin; an absolute one MUST be on that origin.
+- An icon `src` is a path (§9), resolved against the app origin. Absolute URLs aren't allowed, so icons always come
+  from the app's own origin.
 - The JSON Schema is `dock-app.schema.json`, and `example-dock-app.json` is a complete example.
 
 ### 11.3 Serving rules (app)
@@ -424,6 +430,8 @@ Pairing lets a host admin and an app admin both approve a docking, with no share
   - Examples: resetting someone else's password, revealing secrets, changing delegation, saving security settings.
   - A compromised host can cover the frame with misleading UI and steer clicks.
 - Treat `search` as a read path a compromised host could use. Let the app's admin choose at pairing how much it covers.
+- Never change state on a GET. Sign-out and every action need a POST with CSRF protection, or an explicit
+  confirmation, because a compromised host can load any app URL into the frame directly, bypassing `dock:navigate`.
 - List paired hosts with their last handshake time, and audit pairing changes.
 
 ### 12.4 Privacy of search
@@ -507,7 +515,10 @@ other.
 | `name` | `dock-v1` (§3) | `dock-v1` |
 
 ### 13.5 Cookies
-- **Session cookies MUST be host-only** (no `Domain` attribute), `HttpOnly`, `Secure`, and `SameSite=Lax`.
+- **Session cookies SHOULD be host-only** (no `Domain` attribute), and MUST be `HttpOnly`, `Secure` and
+  `SameSite=Lax`. A host session cookie with a `Domain` attribute MUST NOT reach a docked app's host (for example
+  `Domain=.homepage.example.com` while the app is `ship.example.com`), unless the host's weaker-isolation exception
+  below applies, which an admin must accept explicitly.
   - They SHOULD use the `__Host-` prefix (which also requires `Path=/`). A sibling subdomain can't set or overwrite a
     `__Host-` cookie, so this also stops cookie tossing and session fixation by a compromised neighbour.
   - `SameSite=Lax` works in same-site frames. `Strict` would sign people out when they arrive from a link.
@@ -515,6 +526,10 @@ other.
   - A host MUST NOT let a cookie that authenticates to the host reach a docked app's host.
   - An app MUST NOT let a cookie that authenticates to the app reach the host's host.
   - A parent-domain (`Domain=`) cookie covering the other's host violates this.
+  - **Exception, weaker isolation:** a host MAY pair despite its own cookie reaching the app's host, only if the admin
+    explicitly accepts, at connect, that the app receives the host's sign-in (§12.1). That pairing doesn't have the
+    isolation guarantee in §13.6: a compromised app could reuse the host session. The host MUST show such pairings as
+    "weaker isolation" until the cookie scope is fixed. The app's own MUST above has no exception.
 - **Parent-domain cookies a feature needs** SHOULD be *sealed hand-offs*:
   - encrypted and `HttpOnly`;
   - bound to the issuing session and naming the target host;
@@ -526,8 +541,8 @@ other.
 
 | If this is compromised… | …it can | …it can't |
 |---|---|---|
-| **The app** (server or scripts) | <ul><li>Write text into its own tab's sections, title, badge and palette group.</li><li>Change the host's `#<tab>/…` address with `replaceState`.</li><li>Ask for the palette while focused.</li><li>Show anything inside its own pane, including a fake "host sign-in" (users learn that the host never asks for its password in a pane, §12.1).</li><li>With no `sandbox` (first-party), navigate the host's top window after a click.</li></ul> | <ul><li>Read the host's DOM, storage, session or other tabs (cross-origin, `Origin-Agent-Cluster`).</li><li>Receive the host's session cookie (§13.5).</li><li>Toss cookies into the host (`__Host-`).</li><li>Run code in the host, open windows through it, or reach other apps' messages.</li></ul> |
-| **The host** (server or scripts) | <ul><li>Point the frame at any app page except the denylisted ones (§8.1).</li><li>Run `search` as the signed-in user, within the coverage the app's admin approved at pairing.</li><li>Cover the frame and steer clicks on non-sensitive pages.</li><li>Swap the pane for a look-alike of the app (§12.2 makes password prompts there stand out).</li></ul> | <ul><li>Read the app's pages, cookies or storage.</li><li>Receive the app's session (host-only `__Host-`).</li><li>Make the app take a password in a frame, or run sensitive actions there.</li><li>Pair with the app by itself (top-level approval by the app's admin).</li><li>Change the app's pairing list.</li></ul> |
+| **The app** (server or scripts) | <ul><li>Write text into its own tab's sections, title, badge and palette group.</li><li>Change the host's `#<tab>/…` address with `replaceState`.</li><li>Ask for the palette while focused.</li><li>Show anything inside its own pane, including a fake "host sign-in" (users learn that the host never asks for its password in a pane, §12.1).</li><li>With no `sandbox` (first-party), navigate the host's top window after a click.</li></ul> | <ul><li>Read the host's DOM, storage or other tabs (cross-origin, `Origin-Agent-Cluster`).</li><li>Receive the host's session cookie (§13.5), unless the admin accepted the weaker-isolation exception at connect.</li><li>Toss cookies into the host, if the host uses `__Host-` cookies (§13.5).</li><li>Run code in the host, open windows through it, or reach other apps' messages.</li></ul> |
+| **The host** (server or scripts) | <ul><li>Point the frame at any app page by setting its `src` directly. The §8.1 denylist only governs `dock:navigate` messages. Password, pairing and approval pages stay safe because the app makes them popup-only or unframeable (§12.2). Sign-out and other actions are safe only if the app requires a POST with CSRF protection or a confirmation (§12.3).</li><li>Run `search` as the signed-in user, within the coverage the app's admin approved at pairing.</li><li>Cover the frame and steer clicks on non-sensitive pages.</li><li>Swap the pane for a look-alike of the app (§12.2 makes password prompts there stand out).</li></ul> | <ul><li>Read the app's pages, cookies or storage.</li><li>Receive the app's session (§13.5 no cross-delivery, which has no exception for apps; host-only `__Host-` recommended).</li><li>Make the app take a password in a frame, or run sensitive actions there.</li><li>Pair with the app by itself (top-level approval by the app's admin).</li><li>Change the app's pairing list.</li></ul> |
 | **The pairing return** (forged) | Narrow grants, or start a check | Widen grants, or dock without the app's `frame-ancestors` |
 
 ## 14. Recommended deployment (informative)
@@ -607,7 +622,7 @@ dock.badge({ tone: 'info', label: 'Recovery not set up', reason: 'recovery-missi
 - A11. Every page that takes a password opens at the top level. It never relies on `window.opener`.
 - A12. Sensitive actions run only at the top level.
 - A13. Never loads host code. `dock.js` is vendored and pinned.
-- A14. Sends the §13.3 headers. Its session cookie is host-only (`__Host-` recommended).
+- A14. Sends the §13.3 headers. Its session cookie is `HttpOnly`, `Secure` and `SameSite=Lax`, and never reaches the host's host (§13.5); host-only `__Host-` is recommended.
 - A15. Standalone, and when framed without a Dock host, works as before.
 
 **Host**
@@ -622,7 +637,8 @@ dock.badge({ tone: 'info', label: 'Recovery not set up', reason: 'recovery-missi
   the proof.
 - H7. Iframe attributes as in §13.4. Never the host's own origin.
 - H8. Sends no user identity or other tabs' data to apps. Search queries go only to granted apps (§12.4).
-- H9. Its session never reaches the app's host (§13.5), or the admin accepted it explicitly at connect.
+- H9. Its session cookie is `HttpOnly`, `Secure` and `SameSite=Lax`, and never reaches the app's host (§13.5), or the
+  admin accepted the weaker-isolation exception explicitly at connect and the pairing is shown as "weaker isolation".
 - H10. Sends the §13.3 headers. Never asks for its own password inside a pane.
 - H11. "Open in a new window" is always available for a docked tab.
 
