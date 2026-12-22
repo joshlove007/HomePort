@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 
-namespace HomePort.Integrations.UptimeKuma;
+namespace HomePort.Integrations;
 
 /// <summary>One sample line of the Prometheus text format: <c>name{label="value",...} value [timestamp]</c>.</summary>
 public sealed record PrometheusSample(string Name, IReadOnlyDictionary<string, string> Labels, double Value);
