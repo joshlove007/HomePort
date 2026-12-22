@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222075820_AddAdminApiFoundation";
+    public override string LastMigrationId => "20261222091937_AddOidcProviderReady";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1047,10 +1047,24 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasMaxLength(64)
                     .HasColumnType("TEXT");
 
+                b.Property<string>("Acr")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Amr")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("AuthTime")
+                    .HasColumnType("TEXT");
+
                 b.Property<DateTime>("Created")
                     .HasColumnType("TEXT");
 
                 b.Property<DateTime>("Expires")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("IdTokenHint")
                     .HasColumnType("TEXT");
 
                 b.Property<string>("IpAddress")
@@ -1067,11 +1081,22 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<DateTime?>("PasswordExpires")
                     .HasColumnType("TEXT");
 
+                b.Property<DateTime?>("ProviderCheckedAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ProviderSid")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
                 b.Property<bool>("Revoked")
                     .HasColumnType("INTEGER");
 
                 b.Property<bool>("ScreenLocked")
                     .HasColumnType("INTEGER");
+
+                b.Property<string>("SecondFactor")
+                    .HasMaxLength(20)
+                    .HasColumnType("TEXT");
 
                 b.Property<string>("UserAgent")
                     .HasMaxLength(500)
@@ -1081,6 +1106,8 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.HasKey("Id");
+
+                b.HasIndex("ProviderSid");
 
                 b.HasIndex("UserId");
 
@@ -1264,6 +1291,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<DateTime>("Created")
                     .HasColumnType("TEXT");
 
+                b.Property<Guid?>("DirectoryObjectId")
+                    .HasColumnType("TEXT");
+
                 b.Property<bool>("Disabled")
                     .HasColumnType("INTEGER");
 
@@ -1328,6 +1358,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .UseCollation("NOCASE");
 
                 b.HasKey("Id");
+
+                b.HasIndex("DirectoryObjectId")
+                    .IsUnique();
 
                 b.HasIndex("Email");
 
