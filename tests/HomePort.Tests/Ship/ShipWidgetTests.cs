@@ -19,6 +19,8 @@ public sealed class ShipWidgetTests : IDisposable
 
     private readonly MonitorTestApp _app = new(ShipFeed.ClientName, TimeSpan.FromMinutes(2));
 
+    private readonly SaveAfterSectionRead _reads = new();
+
     // HomePort's clock and the shared reading's: standing still until a test moves it, in a time zone where it's about
     // noon, so moving it on a little never crosses midnight.
     private readonly ManualTimers _clock = NoonClock();
@@ -45,6 +47,7 @@ public sealed class ShipWidgetTests : IDisposable
         {
             services.AddSingleton<TimeProvider>(_clock);
             services.AddSingleton(new UpstreamCache<ShipReading>(_clock));
+            services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(_reads));
         };
     }
 
@@ -259,6 +262,46 @@ public sealed class ShipWidgetTests : IDisposable
         Assert.Equal(["/ship/metrics", "/ship/healthz/ready"], _app.Upstream.Paths);
         // The readiness check is open: the token only goes to /metrics.
         Assert.Null(_app.Upstream.Requests[1].Headers.Authorization);
+    }
+
+    [Fact]
+    public async Task A_refused_token_still_shows_the_broker_from_the_readiness_check_without_the_token()
+    {
+        _app.Upstream.Respond = request => request.RequestUri!.AbsolutePath == "/ship/healthz/ready"
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("ready") }
+            : FakeUpstream.Status(HttpStatusCode.Unauthorized);
+        await SetUpAsync();
+        using var admin = await _app.UserAsync(GroupLevels.Admin);
+
+        var (_, data, body) = await CardAsync(admin);
+
+        Assert.Equal("SHIP refused the metrics token", data.GetProperty("stateTitle").GetString());
+        Assert.Equal("Broker connected", data.GetProperty("broker").GetString());
+        Assert.Equal(["/ship/metrics", "/ship/healthz/ready"], _app.Upstream.Paths);
+        Assert.Equal("Bearer " + Token, _app.Upstream.Requests[0].Headers.Authorization?.ToString());
+        Assert.Null(_app.Upstream.Requests[1].Headers.Authorization);
+        Assert.DoesNotContain(Token, body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_admin_test_never_sends_a_token_saved_with_a_new_url_to_the_old_one()
+    {
+        const string Moved = "moved-synthetic-token-0123456789";
+        await SetUpAsync();
+        await using var scope = _app.Factory.Services.CreateAsyncScope();
+        // Another admin saves a new URL and token right after the test read the saved settings.
+        _reads.Arm(ShipSettings.Section, async () =>
+        {
+            await _app.SaveAsync(ShipSettings.Section, Settings(s => s.Url = "https://elsewhere.test"));
+            await _app.SetSecretAsync(ShipSettings.TokenSecret, Moved);
+        });
+
+        var test = await ShipAdmin.TestAsync(scope.ServiceProvider, new CurrentUser(1, "admin", GroupLevels.Admin, null), Settings(), SecretStore.Masked, Cancel);
+        await _reads.Saved!;
+
+        Assert.True(test.Ok);
+        Assert.Equal("Bearer " + Token, Assert.Single(_app.Upstream.Requests).Headers.Authorization?.ToString());
+        Assert.Equal(Moved, await _app.SecretAsync(ShipSettings.TokenSecret));
     }
 
     [Theory]

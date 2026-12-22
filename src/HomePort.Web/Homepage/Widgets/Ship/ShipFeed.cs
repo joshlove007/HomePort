@@ -30,9 +30,9 @@ internal enum ShipOutcome
 }
 
 /// <summary>
-/// What SHIP's metrics said, shared by every viewer for a few seconds (<see cref="UpstreamCache{T}"/>). With metrics off
-/// or no token, <see cref="BrokerReady"/> is what SHIP's open readiness check (<c>/healthz/ready</c>) said about its
-/// broker (null when it didn't say).
+/// What SHIP's metrics said, shared by every viewer for a few seconds (<see cref="UpstreamCache{T}"/>). When SHIP refused
+/// the metrics request or its metrics are off, <see cref="BrokerReady"/> is what SHIP's open readiness check
+/// (<c>/healthz/ready</c>) said about its broker (null when it didn't say).
 /// </summary>
 internal sealed record ShipReading(
     ShipOutcome Outcome, ShipMetrics? Metrics = null, ShipCount? SignIns = null, ShipCount? PasswordResets = null, bool? BrokerReady = null);
@@ -116,8 +116,9 @@ internal static partial class ShipFeed
     }
 
     /// <summary>
-    /// One uncached call (two when metrics are off or SHIP wants a token HomePort doesn't have: then SHIP's open
-    /// readiness check says whether its broker is connected). Throws when SHIP can't be reached or doesn't answer in time.
+    /// One uncached call (two when SHIP refuses the metrics request or its metrics are off: then SHIP's open readiness
+    /// check, sent without the token, says whether its broker is connected). Throws when SHIP can't be reached or doesn't
+    /// answer in time.
     /// </summary>
     public static async Task<ShipReading> FetchAsync(IntegrationClients clients, IntegrationServer server, string? token, CancellationToken cancellationToken)
     {
@@ -126,9 +127,8 @@ internal static partial class ShipFeed
         return answer switch
         {
             { Metrics: { } metrics } => new ShipReading(ShipOutcome.Ok, metrics),
-            { Status: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } when token is null =>
-                new ShipReading(ShipOutcome.TokenMissing, BrokerReady: await ReadyAsync(client, cancellationToken)),
-            { Status: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } => new ShipReading(ShipOutcome.Refused),
+            { Status: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } =>
+                new ShipReading(token is null ? ShipOutcome.TokenMissing : ShipOutcome.Refused, BrokerReady: await ReadyAsync(client, cancellationToken)),
             { Status: HttpStatusCode.NotFound } => new ShipReading(ShipOutcome.MetricsOff, BrokerReady: await ReadyAsync(client, cancellationToken)),
             { Status: >= HttpStatusCode.InternalServerError } => new ShipReading(ShipOutcome.Unreachable),
             _ => new ShipReading(ShipOutcome.NotShip),

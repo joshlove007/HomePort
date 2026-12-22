@@ -55,7 +55,7 @@ internal static class ShipAdmin
         try
         {
             var secrets = services.GetRequiredService<SecretStore>();
-            var (stored, _) = await ShipFeed.ReadSavedAsync(services, cancellationToken);
+            var (stored, storedToken) = await ReadStoredAsync(services, cancellationToken);
             var (next, typed) = Effective(form, token, stored, caller);
             if (Validate(next, typed) is { } invalid)
             {
@@ -74,7 +74,7 @@ internal static class ShipAdmin
             }
             else if (SecretStore.KeepsStored(typed))
             {
-                send = await ShipFeed.TokenAsync(secrets, null, cancellationToken);
+                send = new ShipToken(storedToken, FromFile: false);
                 if (send.Value is not null && !MayKeepToken(stored, next))
                 {
                     return (false, ReenterToken);
@@ -111,6 +111,17 @@ internal static class ShipAdmin
             return (false, "Can't reach SHIP. Check the URL.");
         }
     }
+
+    /// <summary>
+    /// The saved settings and the stored token (not a token file's), read in one snapshot: a save landing in between can't
+    /// pair a new token with the old URL.
+    /// </summary>
+    private static Task<(ShipSettings Settings, string? Token)> ReadStoredAsync(IServiceProvider services, CancellationToken cancellationToken) =>
+        SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
+        (
+            await services.GetRequiredService<SettingsStore>().GetAsync<ShipSettings>(ShipSettings.Section, cancellationToken),
+            await services.GetRequiredService<SecretStore>().GetAsync(ShipSettings.TokenSecret, cancellationToken)
+        ), cancellationToken);
 
     /// <summary><paramref name="submitted"/>, with the stored URL, token file and token unless the caller is an admin.</summary>
     internal static (ShipSettings Settings, string? Token) Effective(ShipSettings submitted, string? token, ShipSettings stored, CurrentUser caller)
