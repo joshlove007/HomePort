@@ -212,13 +212,8 @@ internal static partial class OidcFlow
             services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken);
         var stamp = user.SecurityStamp;
         var group = await OidcAccounts.GroupAfterMappingAsync(db, settings, user, redeemed.MappedGroup, updateGroups, cancellationToken);
-        var account = new OidcAccountUpdate(identity.Issuer, identity.Subject, redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs));
-        var syncLogger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(IdentitySync));
-        if (await IdentitySync.ApplyAsync(
-                services.GetRequiredService<IServiceScopeFactory>(), user.Id, providerId, new IdentityLink(providerId, identity.Issuer, identity.Subject), attributes, syncLogger, cancellationToken) is { } snapshot)
-        {
-            IdentitySync.Refresh(db, user, snapshot);
-        }
+        var account = new OidcAccountUpdate(
+            identity.Issuer, identity.Subject, redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), attributes);
 
         if (group == GroupLevels.Admin)
         {
@@ -305,6 +300,15 @@ internal static partial class OidcFlow
         if (info.SecondFactor is null && OidcAssurance.Requires(provider.TwoFactor, group))
         {
             throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name));
+        }
+
+        // The names and addresses too only once the second step is done: the email is where password recovery goes.
+        if (account.Attributes is { } attributes &&
+            await IdentitySync.ApplyAsync(
+                services.GetRequiredService<IServiceScopeFactory>(), user.Id, info.ProviderId, new IdentityLink(info.ProviderId, account.Issuer, account.Subject), attributes,
+                services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(IdentitySync)), cancellationToken) is { } snapshot)
+        {
+            IdentitySync.Refresh(db, user, snapshot);
         }
 
         var signInPage = await store.GetAsync<OidcSignInPageSettings>(OidcSignInPageSettings.Section, cancellationToken);

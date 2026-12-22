@@ -7,10 +7,12 @@ namespace HomePort.Web.Auth.Oidc;
 
 /// <summary>
 /// What a single sign-on saves on the account just before its session starts: the group mapping for the identity
-/// <paramref name="Issuer"/>/<paramref name="Subject"/>, held back until any second step is done. <paramref name="Started"/>
-/// is when the sign-in began (a logout naming the person after that ends it).
+/// <paramref name="Issuer"/>/<paramref name="Subject"/> and the provider's <paramref name="Attributes"/> (names and
+/// addresses), held back until any second step is done. <paramref name="Started"/> is when the sign-in began (a logout
+/// naming the person after that ends it).
 /// </summary>
-internal sealed record OidcAccountUpdate(string Issuer, string Subject, int? MappedGroup, bool UpdateGroups, DateTimeOffset Started);
+internal sealed record OidcAccountUpdate(
+    string Issuer, string Subject, int? MappedGroup, bool UpdateGroups, DateTimeOffset Started, HomePort.Web.Users.Identity.IdentityValues? Attributes = null);
 
 /// <summary>
 /// Finds, links or creates the HomePort user for an SSO identity. Follows docs/spec/auth-and-sso.md §6.2 step 7 with

@@ -380,12 +380,13 @@ public sealed partial class OidcAssuranceTests : IDisposable
             global: g => (g.GroupMappings, g.UpdateGroupsOnLogin) = (new() { ["Owners"] = GroupLevels.PowerUser }, true),
             provider: p => p.TrustProviderTwoFactor = false);
         _test.Idp.Claims["groups"] = new[] { "Owners" };
+        _test.Idp.Claims["name"] = "Alice Example";
         var alice = await _test.AddUserAsync("alice", GroupLevels.User, "alice@example.test");
         await AddTotpAsync(alice);
         using var client = _test.Client();
         using var start = await client.GetAsync(new Uri("/api/v2/oidc/keycloak/authorize?rd=%2Ftabs%2F2", UriKind.Relative), Ct);
         using var callback = await CallbackAsync(client, start.Headers.Location!);
-        Assert.Equal(GroupLevels.User, await _test.WithDbAsync(db => db.Users.Where(u => u.Id == alice.Id).Select(u => u.GroupId).SingleAsync(Ct)));
+        Assert.Equal((GroupLevels.User, (string?)null), await GroupAndNameAsync(alice.Id));
 
         var page = new Uri(callback.Headers.Location!.OriginalString, UriKind.Relative);
         var html = await client.GetStringAsync(page, Ct);
@@ -396,9 +397,15 @@ public sealed partial class OidcAssuranceTests : IDisposable
         Assert.EndsWith("/tabs/2", done.Headers.Location!.OriginalString, StringComparison.Ordinal);
         var session = await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct));
         Assert.Equal(OidcAssurance.ByHomePort, session.SecondFactor);
-        Assert.Equal(GroupLevels.PowerUser, await _test.WithDbAsync(db => db.Users.Where(u => u.Id == alice.Id).Select(u => u.GroupId).SingleAsync(Ct)));
+        Assert.Equal((GroupLevels.PowerUser, (string?)"Alice Example"), await GroupAndNameAsync(alice.Id));
         Assert.Null(_test.App.Services.GetRequiredService<TwoFactorPending>().Get(PendingKey().Match(html).Groups[1].Value));
     }
+
+    private Task<(int, string?)> GroupAndNameAsync(int userId) => _test.WithDbAsync(async db =>
+    {
+        var user = await db.Users.AsNoTracking().SingleAsync(u => u.Id == userId, Ct);
+        return (user.GroupId, user.DisplayName);
+    });
 
     [GeneratedRegex("name=\"PendingKey\" value=\"([^\"]+)\"")]
     private static partial Regex PendingKey();

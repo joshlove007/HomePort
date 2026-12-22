@@ -25,11 +25,14 @@ internal static partial class DirectoryObjectIds
         {
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            // One write lock from the ownership check to the change, so two sign-ins can't both take the same id.
+            await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
             if (await db.Users.AnyAsync(u => u.Id != userId && u.DirectoryObjectId == id, cancellationToken))
             {
                 // Whatever id this account had is no longer the entry it signs in as, so it mustn't keep it either.
                 await db.Users.Where(u => u.Id == userId && u.DirectoryObjectId != null)
                     .ExecuteUpdateAsync(u => u.SetProperty(x => x.DirectoryObjectId, (Guid?)null), cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
                 LogTaken(logger, userId);
                 return;
             }
@@ -46,6 +49,7 @@ internal static partial class DirectoryObjectIds
             }
 
             await db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(u => u.SetProperty(x => x.DirectoryObjectId, id), cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
         }
         // ExecuteUpdate throws the provider's own exception (a unique index lost to a concurrent sign-in), not DbUpdateException.
         catch (Exception exception) when (exception is DbUpdateException or System.Data.Common.DbException)

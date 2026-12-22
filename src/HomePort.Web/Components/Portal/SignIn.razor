@@ -284,8 +284,9 @@ else
         // Already signed in (for example sent here by a gate after signing in elsewhere): carry on. After a link from
         // another site, go through the landing page so the browser starts a fresh navigation from HomePort: a redirect
         // straight back would still be cross-site, and the gate would send it here again. Otherwise redirect, so any
-        // other loop stays a redirect chain the browser stops.
-        if (HttpMethods.IsGet(HttpContext.Request.Method) && CurrentUser.From(HttpContext).IsSignedIn)
+        // other loop stays a redirect chain the browser stops. Not while a single sign-on waits here for its code: that
+        // sign-in (perhaps as someone else) finishes first.
+        if (HttpMethods.IsGet(HttpContext.Request.Method) && CurrentUser.From(HttpContext).IsSignedIn && _singleSignOnName is null)
         {
             var crossSite = HttpContext.Request.Headers["Sec-Fetch-Site"].ToString() == "cross-site";
             _loop = LoopingApp(crossSite);
