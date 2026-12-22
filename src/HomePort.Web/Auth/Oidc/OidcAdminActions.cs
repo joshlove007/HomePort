@@ -21,6 +21,7 @@ internal static class OidcAdminActions
     public const string GlobalAdminOnly = "Only Admins can change who can sign in, which group people get and how groups are mapped.";
     public const string AdminGroupsAdminOnly = "Only Admins can map people to the Admin or Co-Admin group.";
     public const string UnknownClientAuth = "Choose how HomePort proves itself to the provider: a client secret, nothing (a public client) or, for Entra ID, a certificate.";
+    public const string InvalidPin = "A pinned signing key must be a SHA-256 thumbprint: 43 characters of base64url.";
     public const string ReenterClientSecret =
         "Enter the client secret again, or clear it. You changed where HomePort finds this provider (the discovery URL or tenant), " +
         "and HomePort only sends a stored secret to the provider it was saved for.";
@@ -88,6 +89,19 @@ internal static class OidcAdminActions
             {
                 return UnknownClientAuth;
             }
+
+            if (OidcKeyPins.Normalize(submitted.PinnedKeys) is var pins && (pins.Count > OidcKeyPins.MaxPins || !pins.All(OidcKeyPins.IsWellFormed)))
+            {
+                return InvalidPin;
+            }
+
+            // The assurance settings only keep values sign-in understands.
+            submitted.PinnedKeys = pins;
+            submitted.TwoFactor = submitted.TwoFactor is OidcProviderSettings.TwoFactorAdmins or OidcProviderSettings.TwoFactorEveryone
+                ? submitted.TwoFactor
+                : OidcProviderSettings.TwoFactorNone;
+            submitted.TwoFactorAcr = OidcSessionInfo.Cut((submitted.TwoFactorAcr ?? string.Empty).Trim())!;
+            submitted.RecheckHours = Math.Clamp(submitted.RecheckHours, 0, OidcProviderSettings.MaxRecheckHours);
 
             if (submitted.IsPublicClient)
             {

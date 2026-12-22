@@ -375,6 +375,8 @@ sign-on group mappings.
 | `layout` | string | `oidcLoginLayout` | `classic` |
 | `resetUrl` | string | `loginResetUrl` | empty |
 | `resetText` | string | `loginResetText` | empty |
+| `forgotUsernameUrl` | string | `loginForgotUsernameUrl` | empty |
+| `forgotUsernameText` | string | `loginForgotUsernameText` | empty |
 | `registerUrl` | string | `loginRegisterUrl` | empty |
 | `registerText` | string | `loginRegisterText` | empty |
 | `newTab` | bool | `loginLinksNewTab` | `true` |
@@ -384,6 +386,9 @@ sign-on group mappings.
 | `lockoutMs` | int | `loginLockout` | `60000` |
 | `matchUserAgent` | bool | `matchUserAgents` | `false` |
 | `matchUserIp` | bool | `matchUserIP` | `false` |
+
+`forgotUsernameUrl` and `forgotUsernameText` are HomePort's own (Organizr has no such keys, so an import leaves them
+empty): an optional "Forgot username?" link on the sign-in page, shown only when the URL is an http(s) address.
 
 #### `signin.selfservice`
 

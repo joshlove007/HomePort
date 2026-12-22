@@ -143,6 +143,12 @@ else if (_provider is not null)
         </MudCard>
     }
 
+    <CascadingValue Value="_preset">
+        <CascadingValue Value="_provider">
+            <OidcProviderSecurity @key="_provider" BaseUrl="@BaseUrl" ReadOnly="@(!_isAdmin)" Changed="StateHasChanged" />
+        </CascadingValue>
+    </CascadingValue>
+
     <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Linked accounts</MudText>
     @if (_links.Count == 0)
     {
@@ -227,8 +233,9 @@ else if (_provider is not null)
     // Subjects are only read for Admins, so they never reach a Co-Admin's browser.
     private sealed record LinkRow(int Id, string? Username, string? Subject, DateTime Linked);
 
-    private string RedirectUri =>
-        OidcFlow.RedirectUri(string.IsNullOrWhiteSpace(Options.PublicUrl) ? Navigation.BaseUri : Options.PublicUrl, _preset!.Id);
+    private string BaseUrl => string.IsNullOrWhiteSpace(Options.PublicUrl) ? Navigation.BaseUri : Options.PublicUrl;
+
+    private string RedirectUri => OidcFlow.RedirectUri(BaseUrl, _preset!.Id);
 
     private string DiscoveryHelp => _preset!.Id switch
     {

@@ -109,6 +109,44 @@ internal sealed class OidcProviderSettings
     /// <summary>HomePort's own: which claims fill an account's name, principal name and addresses.</summary>
     public HomePort.Web.Users.Identity.IdentityMapping Attributes { get; set; } = new();
 
+    /// <summary>
+    /// HomePort's own: RFC 7638 SHA-256 thumbprints (base64url) of the provider's signing keys HomePort accepts. Empty
+    /// accepts any key the provider publishes; otherwise a token signed by a key not on the list is refused, even when the
+    /// provider's key list names it.
+    /// </summary>
+    public List<string> PinnedKeys { get; set; } = [];
+
+    /// <summary>HomePort's own: who must have done a second step at this provider, <see cref="TwoFactorNone"/>, <see cref="TwoFactorAdmins"/> or <see cref="TwoFactorEveryone"/>.</summary>
+    public string TwoFactor { get; set; } = TwoFactorNone;
+
+    /// <summary>
+    /// HomePort's own: a second step the provider reports (<c>amr</c> or <see cref="TwoFactorAcr"/>) counts, and HomePort
+    /// doesn't ask for its own code. Off: only HomePort's own code counts, and people who set one up are always asked for it.
+    /// </summary>
+    public bool TrustProviderTwoFactor { get; set; } = true;
+
+    /// <summary>HomePort's own: an <c>acr</c> value that means a second step was done; also asked for (<c>acr_values</c>) when a sign-in came back without one.</summary>
+    public string TwoFactorAcr { get; set; } = string.Empty;
+
+    /// <summary>HomePort's own: signing out of HomePort also signs out at the provider (its <c>end_session_endpoint</c>).</summary>
+    public bool SignOutAtProvider { get; set; }
+
+    /// <summary>HomePort's own: accept OpenID Connect Back-Channel Logout requests from the provider.</summary>
+    public bool BackChannelLogout { get; set; }
+
+    /// <summary>HomePort's own: accept front-channel logout requests (the provider loads a HomePort address in a hidden frame).</summary>
+    public bool FrontChannelLogout { get; set; }
+
+    /// <summary>HomePort's own: ask the provider again (<c>prompt=none</c>) after this many hours; 0 is off.</summary>
+    public int RecheckHours { get; set; }
+
+    public const string TwoFactorNone = "none";
+    public const string TwoFactorAdmins = "admins";
+    public const string TwoFactorEveryone = "everyone";
+
+    /// <summary>The longest re-check interval accepted, a year.</summary>
+    public const int MaxRecheckHours = 24 * 365;
+
     [JsonIgnore]
     public bool UsesCertificate => ClientAuth == AuthCertificate;
 
