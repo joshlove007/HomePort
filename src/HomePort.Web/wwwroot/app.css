@@ -2087,9 +2087,10 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   justify-content: center;
   gap: 4px 12px;
   padding: 6px 16px;
-  border-bottom: 1px solid var(--hp-border);
+  border-bottom: 1px solid var(--hp-warn);
+  /* The status pair only: it follows HomePort's light/dark choice even out here, outside .hp-admin. */
   background: var(--hp-warn-bg);
-  color: var(--hp-text);
+  color: var(--hp-warn);
   font-size: .875rem;
   line-height: 1.5;
 }
