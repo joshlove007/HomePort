@@ -25,6 +25,10 @@ filters() {
 }
 
 total=$(count_tests)
+if [ "$total" -eq 0 ]; then
+  echo "::error::No tests were found."
+  exit 1
+fi
 sum=0
 for ((s = 0; s < shards; s++)); do
   if [ -s "$work/shard-$s" ]; then
