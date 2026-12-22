@@ -203,7 +203,9 @@ The [wiki](https://github.com/joshlove007/HomePort/wiki) has friendlier guides: 
 sign-in and SSO, the gate, homepage widgets, security, migrating from Organizr and a FAQ.
 
 HomePort is a sibling of [SHIP](https://github.com/joshlove007/SHIP) (Self-Hosted Identity Portal), which handles
-self-service passwords for Active Directory and is planned as an identity provider for HomePort.
+self-service passwords for Active Directory. They're separate apps and each works fine alone. Run both and they can
+share the same Active Directory and Entra tenant, and HomePort's "Forgot password?" link can send people to SHIP; see
+[Using HomePort with SHIP](https://github.com/joshlove007/HomePort/wiki/Using-HomePort-with-SHIP).
 
 ## Building
 

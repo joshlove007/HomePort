@@ -13,7 +13,8 @@ the behavior spec in [`docs/spec/`](spec) under the clean-room rules in [CONTRIB
 1. Replace Josh's Organizr without anyone noticing, other than a nicer UI: same tabs, users, groups, SSO and gate.
 2. Code Josh can read: plain ASP.NET Core, short files, no layers for their own sake.
 3. No plaintext secrets anywhere, and as few stored secrets as possible.
-4. Make `organizr-gate` unnecessary, then use SHIP as the identity provider.
+4. Make `organizr-gate` unnecessary. Work well next to SHIP (shared AD and Entra, links between the two) while each
+   app stays complete on its own.
 
 ## Projects
 
@@ -47,8 +48,7 @@ Four source projects is the most it should need. A feature that is only a page a
 
 - **Fewer secrets first.** AD sign-in binds as the user who is signing in, so there's no LDAP service-account password.
   Entra ID uses a **certificate credential** that HomePort generates and keeps in `/config/keys` (you upload only the
-  public cert to the app registration), so there's no client secret. Later, SHIP as the identity provider removes AD
-  from HomePort entirely.
+  public cert to the app registration), so there's no client secret.
 - **What must be stored** (integration API keys and tokens) goes in the `Secrets` table, encrypted with ASP.NET Core
   Data Protection. Keys live in `/config/keys` (mode 700). A stolen database, backup or export is useless on its own.
 - **Or not stored at all:** any secret setting can instead point at a file, e.g. a Docker secret at
@@ -61,7 +61,7 @@ Four source projects is the most it should need. A feature that is only a page a
 ## Authentication and sessions
 
 - **Sign-in backends:** local accounts, LDAP/AD (LDAPS, `System.DirectoryServices.Protocols`), "both" (Organizr's
-  behavior, as described in the spec), and OpenID Connect (Entra ID now, SHIP or any OIDC provider later) with the
+  behavior, as described in the spec), and OpenID Connect (Entra ID, or any OIDC provider) with the
   standard ASP.NET Core OIDC handler. The sign-in page can be **SSO-first** (one big "Sign in with Microsoft" button,
   password form behind a link), like Josh's fork.
 - **Passwords:** new and changed passwords use ASP.NET Core Identity's `PasswordHasher` (PBKDF2). Imported Organizr
@@ -129,8 +129,8 @@ Blazor, with the render mode chosen per page:
   "reconnecting" banner and scale to many users. Widgets refresh by fetching small JSON endpoints.
 - **Admin pages use interactive server rendering with MudBlazor** (rich forms, tables, drag and drop for ordering),
   where a live connection is worth it and only admins pay for it.
-- Shared design tokens with SHIP (same blue to teal palette and fonts) so the projects feel related without being
-  identical. Light and dark mode, mobile friendly.
+- Shared design tokens with SHIP (same blue to teal palette and fonts, [branding/tokens.md](branding/tokens.md)) so the
+  projects feel related without being identical. Light and dark mode, mobile friendly.
 - The portal shell is a sidebar of tabs grouped by category. Iframe tabs stay loaded when you switch away (shown and
   hidden by a few lines of JavaScript) so apps don't reload. New-window tabs open in a new window, the homepage tab
   shows widgets.
@@ -173,10 +173,28 @@ Blazor, with the render mode chosen per page:
 
 ## SHIP integration
 
-- SHIP becomes HomePort's identity provider over OpenID Connect: users sign in at SHIP (AD password or Entra), and
-  HomePort gets their identity and AD groups as claims, mapped to HomePort groups. HomePort then holds no AD connection
-  at all. This needs SHIP to expose an OIDC endpoint, to be agreed with the SHIP project.
-- SHIP can still be shown as a HomePort tab, as today.
+SHIP and HomePort are separate products. Each works fine alone, and every integration between them is optional and
+off by default. The user guide is the wiki page
+[Using HomePort with SHIP](https://github.com/joshlove007/HomePort/wiki/Using-HomePort-with-SHIP).
+
+- **SHIP is not an identity provider.** It signs people in to SHIP only (a directory password checked by its broker
+  on a domain controller or, in its direct LDAP mode, by SHIP itself, or Entra ID for AD accounts) and serves no
+  OpenID Connect endpoints to other apps. HomePort keeps its own sign-in.
+  If SHIP ever adds OIDC provider support, HomePort's generic OIDC preset would work with it unchanged.
+- **Shared directory.** HomePort's LDAP sign-in can point at the same AD domain SHIP manages, binding as the user, and
+  its directory group mapping turns AD groups into HomePort groups. A password changed in SHIP works in HomePort at
+  the next sign-in. With `both`, the old one also keeps working until then (the local copy), unless "Refuse sign-in
+  when no mapping matches" is on, so the guide recommends "the directory only" (`external`).
+- **Shared Entra tenant, two app registrations.** Both can offer "Sign in with Microsoft" from one tenant, each with its
+  own registration and credential. With its default matching, SHIP only accepts accounts synced from AD
+  (`onprem_sid`).
+- **Links, not trust.** SHIP is shown as a HomePort tab (new window recommended, so people see SHIP's address before
+  typing a password). HomePort's "Forgot password?" and "Create account" links (`loginResetUrl`, `loginRegisterUrl`)
+  can point at SHIP's `/forgot` and `/register`. A generic "Password portal" setting with a SHIP preset and a SHIP
+  status widget (reading SHIP's `/metrics`) are next.
+- **Never:** SHIP behind HomePort's gate or with the HomePort button, shared keys, cookies or app registrations, or
+  SHIP's broker port through any proxy.
+- Shared look: [branding/tokens.md](branding/tokens.md), to be copied unchanged into SHIP.
 
 ## Build order
 
@@ -188,7 +206,8 @@ Blazor, with the render mode chosen per page:
    Jellyfin and Overseerr. This completes the MVP.
 4. **Gate:** built-in YARP gate and the native forward-auth endpoint; cutover plan from `organizr-gate`.
 5. **Everything else** in batches: remaining API routes, the other homepage integrations and plugins, until it's 1:1.
-6. **SHIP** as the identity provider.
+6. **SHIP, side by side:** the "using them together" guide and example compose file, shared design tokens, a
+   "Password portal" setting with a SHIP preset, and a SHIP status widget. All optional.
 
 ## Decisions
 

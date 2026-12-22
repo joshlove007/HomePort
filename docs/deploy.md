@@ -69,6 +69,10 @@ settings HomePort reads, not needed here: `HomePort__FrameAncestors__0..n` (site
 frame) and `HomePort__ImageCacheMaxMegabytes` (homepage artwork cache, default 500). See
 [development.md](development.md#bootstrap-settings).
 
+If you also run SHIP, [suite/compose-with-ship.yml](suite/compose-with-ship.yml) is an example compose file with both,
+explained on the wiki page
+[Using HomePort with SHIP](https://github.com/joshlove007/HomePort/wiki/Using-HomePort-with-SHIP).
+
 ## 3. Start it
 
 Over SSH:
