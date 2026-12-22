@@ -319,7 +319,7 @@
             // Another save: its app gets a fresh sign-in check.
             _outcomeSeen = State.Outcome;
             _signInCancel?.Cancel();
-            (_signIn, _signInWaited, _signInSlow) = (null, false, false);
+            (_signIn, _signInWaited) = (null, false);
         }
 
         // Worked out again only when something it depends on changed, not on every keystroke elsewhere.
@@ -574,7 +574,6 @@
     // The sign-in check after a save (AppSignInCheck): started by opening the app from here, then watched for a while.
     private AppSignInState? _signIn;
     private bool _signInWaited;
-    private bool _signInSlow;
     private CancellationTokenSource? _signInCancel;
     private AppAddressOutcome? _outcomeSeen;
 
@@ -610,7 +609,7 @@
                             Sign-in loops: @app.Host kept sending you back to sign in. @HomePort.Web.Components.Portal.SignInLoopCard.AdminHintFor(app.Host, usesHandshake: true)
                         </MudAlert>
                         break;
-                    case AppSignInState.HandedOver when _signInSlow:
+                    case AppSignInState.HandedOver:
                         <MudAlert Severity="Severity.Warning" Dense="true">
                             HomePort sent the sign-in to @app.Host, but it never arrived there. Something other than HomePort may answer
                             https://@app.Host/ (another reverse proxy rule), or the address has a port number.
@@ -642,14 +641,14 @@
         _signInCancel?.Cancel();
         _signInCancel?.Dispose();
         var cancel = _signInCancel = new CancellationTokenSource(AppSignInCheck.WatchFor);
-        (_signIn, _signInWaited, _signInSlow) = (AppSignInState.Waiting, false, false);
+        (_signIn, _signInWaited) = (AppSignInState.Waiting, false);
         if (CurrentUser.From((await AuthenticationState).User).SessionId is not { } sessionId)
         {
             return;
         }
 
         // A little earlier than the click: the new tab's first request can reach HomePort before the click does.
-        var since = Time.GetUtcNow() - TimeSpan.FromSeconds(5);
+        var check = new AppSignInCheck(appId, sessionId, Time.GetUtcNow() - TimeSpan.FromSeconds(5));
         _ = Task.Run(async () =>
         {
             try
@@ -658,11 +657,10 @@
                 {
                     await Task.Delay(TimeSpan.FromSeconds(1), Time, cancel.Token);
                     await using var scope = Scopes.CreateAsyncScope();
-                    var state = await AppSignInCheck.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), Loops, appId, sessionId, since, Time.GetUtcNow(), cancel.Token);
-                    var slow = Time.GetUtcNow() - since > AppSignInCheck.HandOverTakes;
+                    var state = await check.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), Loops, Time.GetUtcNow(), cancel.Token);
                     await InvokeAsync(() =>
                     {
-                        (_signIn, _signInSlow) = (state, slow);
+                        _signIn = state;
                         StateHasChanged();
                     });
                     if (state is AppSignInState.SignedIn or AppSignInState.Loops)

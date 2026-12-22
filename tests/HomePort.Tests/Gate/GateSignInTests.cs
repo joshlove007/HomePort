@@ -122,33 +122,45 @@ public sealed class GateSignInTests
         var session = await SessionOfAsync(factory, admin);
         var looping = await SessionOfAsync(factory, looper);
 
-        Assert.Equal(AppSignInState.Waiting, await CheckAsync(factory, appId, session, since));
+        var check = new AppSignInCheck(appId, session, since);
+        var loopCheck = new AppSignInCheck(appId, looping, since);
+        var now = DateTimeOffset.UtcNow;
+        Assert.Equal(AppSignInState.Waiting, await ReadAsync(factory, check, now));
 
-        // HomePort issued a code that never came back to the app's host.
-        await factory.UpdateAsync(async db =>
-        {
-            db.GateHandshakeCodes.Add(new GateHandshakeCode { Id = "unredeemed", AppId = appId, SessionId = session, Expires = DateTime.UtcNow.AddSeconds(60) });
-            await db.SaveChangesAsync(Cancel);
-        });
-        Assert.Equal(AppSignInState.HandedOver, await CheckAsync(factory, appId, session, since));
+        // HomePort issued a code that hasn't come back to the app's host: a moment is normal, ten seconds isn't.
+        await AddCodeAsync(factory, appId, session, "unredeemed", now);
+        Assert.Equal(AppSignInState.Waiting, await ReadAsync(factory, check, now));
+        Assert.Equal(AppSignInState.HandedOver, await ReadAsync(factory, check, now + AppSignInCheck.HandOverTakes));
 
         (await browser.FollowAsync(new Uri("https://checked.example.com/"))).Response.Dispose();
         (await refused.FollowAsync(new Uri("https://checked.example.com/"))).Response.Dispose();
 
-        // Just redeemed, it could still be the start of a loop; a moment later, with no new code asked for, it's signed in.
-        Assert.Equal(AppSignInState.Waiting, await CheckAsync(factory, appId, session, since, now: since));
-        Assert.Equal(AppSignInState.SignedIn, await CheckAsync(factory, appId, session, since, now: DateTimeOffset.UtcNow + AppSignInCheck.SettleFor));
-        Assert.Equal(AppSignInState.Loops, await CheckAsync(factory, appId, looping, since));
+        // First seen redeemed, it could still be the start of a loop; still the newest a moment later, it's signed in.
+        now = DateTimeOffset.UtcNow;
+        Assert.Equal(AppSignInState.Waiting, await ReadAsync(factory, check, now));
+        Assert.Equal(AppSignInState.SignedIn, await ReadAsync(factory, check, now + AppSignInCheck.SettleFor));
+        Assert.Equal(AppSignInState.Loops, await ReadAsync(factory, loopCheck, now));
+
+        // A newer code that never arrives (after an earlier one did) is a failed hand-off, not a sign-in.
+        await AddCodeAsync(factory, appId, session, "newer", now + TimeSpan.FromSeconds(1));
+        Assert.Equal(AppSignInState.HandedOver, await ReadAsync(factory, check, now + AppSignInCheck.HandOverTakes + TimeSpan.FromSeconds(1)));
+
         // A code from before the check started says nothing about it.
-        Assert.Equal(AppSignInState.Waiting, await CheckAsync(factory, appId, session, DateTimeOffset.UtcNow + TimeSpan.FromMinutes(2)));
+        Assert.Equal(AppSignInState.Waiting, await ReadAsync(factory, new AppSignInCheck(appId, session, now + TimeSpan.FromMinutes(2)), now));
     }
 
-    private static async Task<AppSignInState> CheckAsync(HomePortFactory factory, int appId, string sessionId, DateTimeOffset since, DateTimeOffset? now = null)
+    private static async Task<AppSignInState> ReadAsync(HomePortFactory factory, AppSignInCheck check, DateTimeOffset now)
     {
         await using var scope = factory.Services.CreateAsyncScope();
-        return await AppSignInCheck.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), factory.Services.GetRequiredService<GateSignInLoops>(),
-            appId, sessionId, since, now ?? DateTimeOffset.UtcNow, Cancel);
+        return await check.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), factory.Services.GetRequiredService<GateSignInLoops>(), now, Cancel);
     }
+
+    private static Task AddCodeAsync(HomePortFactory factory, int appId, string sessionId, string id, DateTimeOffset issued) =>
+        factory.UpdateAsync(async db =>
+        {
+            db.GateHandshakeCodes.Add(new GateHandshakeCode { Id = id, AppId = appId, SessionId = sessionId, Expires = (issued + GateHandshake.CodeLifetime).UtcDateTime });
+            await db.SaveChangesAsync(Cancel);
+        });
 
     private static async Task<string> SessionOfAsync(HomePortFactory factory, User user)
     {
