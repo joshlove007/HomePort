@@ -73,7 +73,7 @@
             </div>
             @if (manifest.Sections.Count > 0)
             {
-                <p class="mt-2 mb-0">Its sections, shown in HomePort's top bar: @string.Join(", ", manifest.Sections.Select(s => s.Label)). Each person only sees the ones @manifest.Name shows them.</p>
+                <p class="mt-2 mb-0">Its sections, shown in HomePort's menu: @string.Join(", ", manifest.Sections.Select(s => s.Label)). Each person only sees the ones @manifest.Name shows them.</p>
             }
             <fieldset class="hp-frame-choices mt-2">
                 <legend>What it asks for</legend>
