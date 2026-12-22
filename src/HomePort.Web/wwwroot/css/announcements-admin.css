@@ -74,7 +74,9 @@
   gap: 4px;
 }
 
-@container hp-list (max-width: 899.98px) {
+/* Font-relative breakpoints: the columns are mostly rem, so a larger text size switches layouts earlier and the title
+   keeps about 14rem. */
+@container hp-list (max-width: 59.99rem) {
   .hp-announcement-list .hp-list-columns,
   .hp-announcement-list .hp-list-row {
     --hp-list-grid: minmax(0, 1fr) 10rem 9rem 7rem 80px;
@@ -85,7 +87,7 @@
   }
 }
 
-@container hp-list (max-width: 599.98px) {
+@container hp-list (max-width: 49.99rem) {
   .hp-announcement-list .hp-list-columns,
   .hp-announcement-list .hp-list-row {
     --hp-list-grid: minmax(0, 1fr) 80px;

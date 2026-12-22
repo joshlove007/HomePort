@@ -172,7 +172,14 @@
                     <div class="hp-list-col">
                         <StatusBadge Status="@(State(announcement) == "showing" ? AdminStatus.Ok : AdminStatus.Off)" Label="@StateWord(announcement)" />
                     </div>
-                    <div class="hp-list-col hp-announcement-col-closed">@Closed(row.Announcement, row.Dismissed)</div>
+                    <div class="hp-list-col hp-announcement-col-closed">
+                        @* The column headings are hidden from screen readers, so the count says what it counts. *@
+                        @if (row.Announcement.Dismissible)
+                        {
+                            <span class="hp-visually-hidden">Closed by </span>
+                        }
+                        @Closed(row.Announcement, row.Dismissed)
+                    </div>
                     <div class="hp-list-actions">
                         <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-label="@($"Edit {announcement.Title}")" title="Edit"
                                        OnClick="@(() => OpenEdit(row.Announcement, row.Dismissed))" Disabled="_busy" />
