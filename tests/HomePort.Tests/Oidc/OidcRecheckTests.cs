@@ -154,6 +154,7 @@ public sealed class OidcRecheckTests : IDisposable
     [Theory]
     [InlineData(HttpStatusCode.ServiceUnavailable, """{"error":"temporarily_unavailable"}""")]
     [InlineData(HttpStatusCode.InternalServerError, "<html>oops</html>")]
+    [InlineData(HttpStatusCode.OK, "<html>Down for maintenance</html>")]
     [InlineData(HttpStatusCode.TooManyRequests, """{"error":"slow_down"}""")]
     public async Task A_token_endpoint_in_trouble_keeps_the_session(HttpStatusCode status, string body)
     {

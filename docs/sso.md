@@ -268,11 +268,11 @@ records `signout.oidc-frontchannel` for each session it ends; a request that end
 proves where it came from.
 
 Both logout endpoints turn away an address (an IPv6 /64 counts as one) for the rest of the minute once it sent 30
-requests that were refused or ended nothing. Valid logouts never count, so noise from elsewhere can't hold up the
-provider's own requests. Behind a reverse proxy, set `HomePort__TrustedProxyNetworks` so HomePort sees the real
-addresses. A logout token that doesn't name the provider's issuer and HomePort's client id is refused before any
-signature work, and a token naming an unknown key makes HomePort read the provider's key list again at most once a
-minute.
+requests that were refused, ended nothing or found the provider unreachable. Valid logouts never count, so noise from
+elsewhere can't hold up the provider's own requests. Behind a reverse proxy, set `HomePort__TrustedProxyNetworks` so
+HomePort sees the real addresses. A logout token that doesn't name the provider's issuer and HomePort's client id is
+refused before any signature work, and a token naming an unknown key makes HomePort read the provider's key list again
+at most once a minute while it can be read, and at most once every 15 seconds while it can't.
 
 Provider notes:
 

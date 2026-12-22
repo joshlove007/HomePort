@@ -124,8 +124,9 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
     public async Task<IList<SecurityKey>> GetSigningKeysAsync(string jwksUri, bool fresh, CancellationToken cancellationToken)
     {
         var key = ("oidc-jwks", jwksUri);
-        // Reading the keys again (a token names a key HomePort hasn't seen) happens at most once a minute per key list:
-        // anyone can post a token to the logout endpoint, and the provider mustn't see HomePort hammering it.
+        // Reading the keys again (a token names a key HomePort hasn't seen) happens at most once a minute per key list
+        // after a read that worked, and FetchAsync's backoff spaces out reads that fail: anyone can post a token to the
+        // logout endpoint, and the provider mustn't see HomePort hammering it.
         var refreshed = ("oidc-jwks-refreshed", jwksUri);
         if (fresh && cache.TryGetValue(refreshed, out _))
         {
@@ -205,9 +206,10 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
                 var error = body is { ValueKind: JsonValueKind.Object } e ? e : default;
                 var code = StringOf(error, "error");
                 var message = OidcErrors.ForTokenError(code, StringOf(error, "error_description"), CodesOf(error), usesCertificate);
-                // The provider having trouble is worth trying again later (a re-check keeps the session meanwhile).
+                // The provider having trouble is worth trying again later (a re-check keeps the session meanwhile); an answer
+                // that isn't JSON at all is a maintenance or proxy page, not the provider's verdict.
                 var trouble = (int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests ||
-                              code is "server_error" or "temporarily_unavailable";
+                              code is "server_error" or "temporarily_unavailable" || body is not { ValueKind: JsonValueKind.Object };
                 throw trouble ? new OidcProviderUnreachableException(message) : new OidcSignInException(message);
             }
 
