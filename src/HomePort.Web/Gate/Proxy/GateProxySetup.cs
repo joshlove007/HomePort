@@ -23,6 +23,12 @@ internal static class GateProxySetup
         services.AddSingleton<GateFrameHints>();
         services.AddSingleton<GateHealth>();
         services.AddHostedService(provider => provider.GetRequiredService<GateHealth>());
+        services.AddSingleton<WildcardProbes>();
+        // Both talk to addresses an Admin chose, never follow redirects and send no cookies; the probe checks certificates.
+        services.AddHttpClient<WildcardProbe>(client => client.Timeout = WildcardProbe.Timeout)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, ConnectTimeout = TimeSpan.FromSeconds(5) });
+        services.AddHttpClient<AppAddressTest>(client => client.Timeout = AppAddressTest.Timeout)
+            .ConfigurePrimaryHttpMessageHandler(() => HealthHandler(acceptAnyCertificate: false));
         services.AddHttpClient(GateHealth.Client, client => client.Timeout = GateHealth.Timeout * 2)
             .ConfigurePrimaryHttpMessageHandler(() => HealthHandler(acceptAnyCertificate: false));
         services.AddHttpClient(GateHealth.UnverifiedClient, client => client.Timeout = GateHealth.Timeout * 2)
@@ -33,7 +39,7 @@ internal static class GateProxySetup
             Task.FromResult(http.RequestServices.GetRequiredService<GateConfig>().Routes.Select(route => route.Host)));
     }
 
-    /// <summary>Loads the routes, maps YARP's route endpoints (run by <see cref="GateMiddleware.UseGate"/>) and the handshake.</summary>
+    /// <summary>Loads the routes, maps YARP's route endpoints (run by <see cref="GateMiddleware.UseGate"/>), the handshake and the bar's app list.</summary>
     public static void MapGateEndpoints(this WebApplication app)
     {
         var config = app.Services.GetRequiredService<GateConfig>();
@@ -45,6 +51,8 @@ internal static class GateProxySetup
         config.UseEndpoints(sources.Count == before + 1 ? sources.Last() : throw new InvalidOperationException("MapReverseProxy added no endpoint data source."));
 
         app.MapGet(GateHandshake.PortalPath, GateHandshake.IssueAsync);
+        app.MapBarAppsEndpoint();
+        WildcardProbes.Map(app);
     }
 
     private static SocketsHttpHandler HealthHandler(bool acceptAnyCertificate)

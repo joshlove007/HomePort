@@ -36,6 +36,18 @@ internal sealed class GateSettings
     /// <summary><c>gate.lanNetworks</c>: CIDRs the built-in gate's <c>lan</c> mode lets in without sign-in, unless an app lists its own.</summary>
     public List<string> LanNetworks { get; set; } = [];
 
+    /// <summary>
+    /// <c>gate.appDomain</c>: tabs that open "this window, with a HomePort bar" get <c>&lt;slug&gt;.&lt;app domain&gt;</c>
+    /// when a wildcard for it reaches HomePort (<see cref="Proxy.WildcardProbe"/>). Empty means HomePort's own host.
+    /// </summary>
+    public string? AppDomain { get; set; }
+
+    /// <summary><c>gate.barStyle</c>: the bar style apps made for tabs start with.</summary>
+    public Data.GateBarStyle BarStyle { get; set; }
+
+    /// <summary>The last wildcard test (<see cref="Proxy.WildcardProbe"/>), or null before the first.</summary>
+    public WildcardCheck? Wildcard { get; set; }
+
     /// <summary>Properties a newer version wrote, kept when this section is saved again.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Other { get; set; }
@@ -81,6 +93,12 @@ internal sealed class GateSettings
                                    !label.StartsWith('-') && !label.EndsWith('-'));
     }
 }
+
+/// <summary>
+/// What the last wildcard test found for <see cref="Domain"/>: whether <c>&lt;random&gt;.&lt;domain&gt;</c> reached this
+/// HomePort over its scheme (DNS, certificate and reverse proxy all working), when, and in words.
+/// </summary>
+public sealed record WildcardCheck(string Domain, bool Works, DateTime CheckedUtc, string Detail);
 
 /// <summary>
 /// The forward-auth redirect ("Traefik mode") settings in section <c>compat</c>, names as docs/import.md uses. Other
