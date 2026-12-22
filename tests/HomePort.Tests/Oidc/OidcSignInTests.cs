@@ -368,6 +368,20 @@ public sealed class OidcSignInTests : IDisposable
     }
 
     [Fact]
+    public async Task Entra_using_only_the_id_token_refuses_an_overage_instead_of_asking_graph()
+    {
+        await _test.ConfigureAsync("entra", provider: p => p.IdTokenOnly = true, global: s => s.GroupMappings = new() { ["Group 1"] = GroupLevels.PowerUser });
+        _test.Idp.Claims = new() { ["sub"] = "s", ["oid"] = "o-strict", ["preferred_username"] = "strict@example.test", ["_claim_names"] = new Dictionary<string, string> { ["groups"] = "src1" } };
+        _test.Idp.GraphGroups.Add(("id-1", "Group 1"));
+
+        var html = await FailedSignInAsync("entra");
+
+        Assert.Contains("more groups than Microsoft can list", html, StringComparison.Ordinal);
+        Assert.Empty(_test.Idp.GraphRequests);
+        Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(Ct)));
+    }
+
+    [Fact]
     public async Task Update_on_login_never_demotes_the_last_active_admin()
     {
         await _test.ConfigureAsync(provider: p =>

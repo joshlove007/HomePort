@@ -116,6 +116,13 @@ internal sealed class OidcProviderSettings
     /// </summary>
     public List<string> PinnedKeys { get; set; } = [];
 
+    /// <summary>
+    /// HomePort's own, Microsoft Entra only: everything about the person comes from the signed ID token, and Microsoft
+    /// Graph is never asked (no group overage lookup, no <c>otherMails</c>). A sign-in whose token says the person is in
+    /// too many groups to list is refused, since their groups can't be known.
+    /// </summary>
+    public bool IdTokenOnly { get; set; }
+
     /// <summary>HomePort's own: who must have done a second step at this provider, <see cref="TwoFactorNone"/>, <see cref="TwoFactorAdmins"/> or <see cref="TwoFactorEveryone"/>.</summary>
     public string TwoFactor { get; set; } = TwoFactorNone;
 
