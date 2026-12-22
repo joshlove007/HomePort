@@ -1566,8 +1566,11 @@ How it fits together:
   red and not retried, `unavailable` (try again later) is amber and retried. homepage.js words the panel itself; keep a
   `problem` line for the widget's own markup if you like. A card made of several sources may add `failureNames`, the
   names HomePort gives the ones that failed (app names, an admin's labels; never an address, a key or an app's text),
-  and the panel names them instead of the card: "Sonarr and Holidays didn't answer." A card that shows some data with a note (one of two servers
-  down) has no `failure`.
+  and the panel names them instead of the card: "Sonarr and Holidays didn't answer." A card whose own fields explain the
+  problem in HomePort's words (SHIP's setup steps) adds `failureExplained: true`: homepage.js fills those fields in and
+  shows them instead of the panel; the card still counts as failed (red or amber dot, widget health) but keeps
+  refreshing on its own interval, since some of those fields stay live (SHIP's broker line). A card that shows some data
+  with a note (one of two servers down) has no `failure`.
 - **Markup.** Mark elements with `data-hp-*` and `homepage.js` fills them in from the JSON (text and checked attribute
   values only, never HTML): `data-hp-text="path"`, `data-hp-datetime`, `data-hp-attr="href:url; title:name"`
   (http(s) URLs only, no `on*` or `style`), `data-hp-show`/`data-hp-hide` (truthiness, an empty list is false),
@@ -1657,7 +1660,11 @@ How it fits together:
   them for the search box): `409 mediaSearch module is not enabled` when off, `401` below the group (or when the group
   isn't a number). Then the caller needs at least one Plex block, and nothing comes from libraries excluded from now
   playing, recently added or search (`homepage.plex` `searchExclude`). A query is 1 to 100 characters without control
-  characters, sent to Plex escaped in the query string and never logged. There's no search box on the card yet.
+  characters, sent to Plex escaped in the query string and never logged. ASP.NET Core leaves an encoded slash (`%2F`)
+  in a route value, so the query is the raw target's last segment decoded exactly once ("AC/DC" works, a typed "%2F"
+  stays as typed). The card shows a search box (`js/widgets/plex.js`) to exactly those the route lets in; an Admin
+  switches it on and picks the group under *Search* on the Plex page, which writes those same keys (and
+  `mediaSearchType` `plex` when none is set).
   `HomepageCompatRouteTests` calls the media server, PVR, download client, request, indexer and Donate routes as a guest,
   a user, an admin and the API key and checks the gate's envelopes (409 off, 401 below the item's group, 422 not set up)
   before anything reaches the app; each widget's own tests cover its answers. Routing ignores a trailing slash, so

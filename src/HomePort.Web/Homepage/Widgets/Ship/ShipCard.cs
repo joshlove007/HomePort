@@ -27,10 +27,14 @@ internal static class ShipCard
         if (reading.Metrics is not { } metrics)
         {
             var (title, hint, error) = Problem(reading.Outcome);
-            // With metrics off or no token, SHIP's readiness check can still say whether its broker is connected.
+            // With metrics off or no token, SHIP's readiness check can still say whether its broker is connected. The
+            // card has nothing to show, so it says so (failure: the header and the admin Overview don't call it fine),
+            // but explains why in its own words instead of the homepage's generic problem panel.
             return new
             {
                 ok = false,
+                failure = reading.Outcome == ShipOutcome.Refused ? HomepageCardFailure.Credentials : HomepageCardFailure.Settings,
+                failureExplained = true,
                 broker = BrokerText(reading.BrokerReady),
                 brokerUp = reading.BrokerReady == true,
                 brokerDown = reading.BrokerReady == false,

@@ -121,6 +121,29 @@ public sealed class PlexAdminTests : IDisposable
     }
 
     [Fact]
+    public async Task Admins_switch_the_search_box_on_for_a_group_and_co_admins_cant()
+    {
+        await _app.SetUpAsync();
+        var admin = await CallerAsync("plex-search-admin", GroupLevels.Admin);
+        var coAdmin = await CallerAsync("plex-search-co", GroupLevels.CoAdmin);
+        var form = await StoredAsync();
+
+        Assert.Null(await InScopeAsync(s => PlexAdmin.SaveAsync(s, coAdmin, Form(form) with { Search = new PlexSearch(true, GroupLevels.User) }, Cancel)));
+        Assert.Equal((false, 1), await InScopeAsync(s => PlexEndpoints.ReadMediaSearchAsync(s.GetRequiredService<HomePortDb>(), Cancel)));
+
+        // Organizr's keys, where the search route and /api/v2/launch read them; Plex becomes the search server.
+        Assert.Null(await InScopeAsync(s => PlexAdmin.SaveAsync(s, admin, Form(form) with { Search = new PlexSearch(true, GroupLevels.User) }, Cancel)));
+        Assert.Equal((true, GroupLevels.User), await InScopeAsync(s => PlexEndpoints.ReadMediaSearchAsync(s.GetRequiredService<HomePortDb>(), Cancel)));
+        var bag = await _app.Factory.QueryAsync(db => db.Settings.Where(s => s.Name == HomePort.Import.SettingsMap.UnmappedSection).Select(s => s.Json).SingleAsync(Cancel));
+        Assert.Contains("\"mediaSearchType\":\"plex\"", bag, StringComparison.Ordinal);
+        Assert.Contains(await _app.Factory.AuditAsync("homepage.plex.update"), a => a.Detail == "Plex settings: search");
+
+        Assert.Equal("Group is invalid", (await InScopeAsync(s => PlexAdmin.SaveAsync(s, admin, Form(form) with { Search = new PlexSearch(true, 77) }, Cancel)))?.Message);
+        Assert.Null(await InScopeAsync(s => PlexAdmin.SaveAsync(s, admin, Form(form) with { Search = new PlexSearch(false, GroupLevels.User) }, Cancel)));
+        Assert.False((await InScopeAsync(s => PlexEndpoints.ReadMediaSearchAsync(s.GetRequiredService<HomePortDb>(), Cancel))).On);
+    }
+
+    [Fact]
     public async Task A_caller_whose_session_ended_cant_save()
     {
         await _app.SetUpAsync();

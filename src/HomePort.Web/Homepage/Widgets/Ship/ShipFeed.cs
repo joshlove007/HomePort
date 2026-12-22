@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using HomePort.Data;
 using HomePort.Integrations;
@@ -95,11 +96,15 @@ internal static partial class ShipFeed
         var time = services.GetRequiredService<TimeProvider>();
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ShipFeed));
         var key = Upstream.Key(server, token.Value);
+        // A reading's counts say "today", so one cached just before local midnight isn't served after it; the counters keep
+        // their own key, so their baseline carries over.
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(time.GetUtcNow(), time.LocalTimeZone).DateTime);
         var reading = await services.GetRequiredService<UpstreamCache<ShipReading>>().GetAsync(
-            key,
+            Upstream.Key(server, token.Value, today.ToString("O", CultureInfo.InvariantCulture)),
             async fetchToken =>
             {
-                var fetched = await FetchAsync(clients, server, token.Value, fetchToken);
+                // The fetch's own deadline, not a viewer's: running out of it on the optional readiness check keeps the outcome.
+                var fetched = await FetchAsync(clients, server, token.Value, fetchToken, caller: CancellationToken.None);
                 if (fetched.Metrics is not { } metrics)
                 {
                     return fetched;
@@ -118,9 +123,11 @@ internal static partial class ShipFeed
     /// <summary>
     /// One uncached call (two when SHIP refuses the metrics request or its metrics are off: then SHIP's open readiness
     /// check, sent without the token, says whether its broker is connected). Throws when SHIP can't be reached or doesn't
-    /// answer in time.
+    /// answer in time. <paramref name="caller"/> is the person waiting, when there is one: only their leaving stops the
+    /// optional readiness check with an exception; running out of time there keeps the metrics outcome.
     /// </summary>
-    public static async Task<ShipReading> FetchAsync(IntegrationClients clients, IntegrationServer server, string? token, CancellationToken cancellationToken)
+    public static async Task<ShipReading> FetchAsync(
+        IntegrationClients clients, IntegrationServer server, string? token, CancellationToken cancellationToken, CancellationToken caller)
     {
         var client = clients.Create<ShipClient>(ClientName, server);
         var answer = await client.GetMetricsAsync(token, cancellationToken);
@@ -128,21 +135,21 @@ internal static partial class ShipFeed
         {
             { Metrics: { } metrics } => new ShipReading(ShipOutcome.Ok, metrics),
             { Status: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } =>
-                new ShipReading(token is null ? ShipOutcome.TokenMissing : ShipOutcome.Refused, BrokerReady: await ReadyAsync(client, cancellationToken)),
-            { Status: HttpStatusCode.NotFound } => new ShipReading(ShipOutcome.MetricsOff, BrokerReady: await ReadyAsync(client, cancellationToken)),
+                new ShipReading(token is null ? ShipOutcome.TokenMissing : ShipOutcome.Refused, BrokerReady: await ReadyAsync(client, cancellationToken, caller)),
+            { Status: HttpStatusCode.NotFound } => new ShipReading(ShipOutcome.MetricsOff, BrokerReady: await ReadyAsync(client, cancellationToken, caller)),
             { Status: >= HttpStatusCode.InternalServerError } => new ShipReading(ShipOutcome.Unreachable),
             _ => new ShipReading(ShipOutcome.NotShip),
         };
     }
 
     /// <summary>The readiness check's answer, or null when it gave none: it's only a hint next to the card's message.</summary>
-    private static async Task<bool?> ReadyAsync(ShipClient client, CancellationToken cancellationToken)
+    private static async Task<bool?> ReadyAsync(ShipClient client, CancellationToken cancellationToken, CancellationToken caller)
     {
         try
         {
             return await client.GetBrokerReadyAsync(cancellationToken);
         }
-        catch (Exception exception) when (exception is HttpRequestException or IOException || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        catch (Exception exception) when (exception is HttpRequestException or IOException || (exception is OperationCanceledException && !caller.IsCancellationRequested))
         {
             return null;
         }
