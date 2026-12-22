@@ -42,6 +42,26 @@
             }
         </div>
     </form>
+
+    @* Docked apps (docs/docking.md) can add their results to Ctrl+K; they see what's typed while it's open. *@
+    <form method="post" @formname="account-app-search" @onsubmit="SaveAppSearchAsync" data-enhance="false" class="hp-account-card">
+        <AntiforgeryToken />
+        <fieldset class="hp-account-choices">
+            <legend><h2>Search inside apps</h2></legend>
+            <p class="hp-muted">Docked apps, such as SHIP, can add what they find to HomePort's search (Ctrl+K). To do that they see what you type while search is open.</p>
+            <label>
+                <input type="checkbox" name="AppSearch" value="on" checked="@(!_noAppSearch)" />
+                Search inside docked apps too
+            </label>
+        </fieldset>
+        <div class="hp-account-actions">
+            <button type="submit" class="hp-account-button hp-account-primary">Save</button>
+            @if (Saved == "app-search")
+            {
+                <span role="status" class="hp-account-saved">@HomePortHeader.Svg(Icons.Material.Filled.Check) Saved</span>
+            }
+        </div>
+    </form>
 </AccountShell>
 
 @code {
@@ -51,8 +71,13 @@
     [SupplyParameterFromForm(FormName = "account-navigation")]
     private string? NavigationChoice { get; set; }
 
+    [SupplyParameterFromForm(FormName = "account-app-search")]
+    private string? AppSearch { get; set; }
+
     [SupplyParameterFromQuery]
     private string? Saved { get; set; }
+
+    private bool _noAppSearch;
 
     private string _choice = string.Empty;
     private string _siteDefault = PortalNavigation.Sidebar;
@@ -80,6 +105,7 @@
         {
             var mine = await Settings.GetAsync<UserPortalSettings>(PortalNavigation.UserSection(id), HttpContext.RequestAborted);
             _choice = PortalNavigation.Normalize(mine.NavigationStyle) ?? string.Empty;
+            _noAppSearch = mine.NoAppSearch;
         }
     }
 
@@ -90,9 +116,23 @@
             return;
         }
 
-        var choice = PortalNavigation.Normalize(NavigationChoice) ?? string.Empty;
-        await Settings.SaveAsync(PortalNavigation.UserSection(id), new UserPortalSettings { NavigationStyle = choice }, HttpContext.RequestAborted);
+        var mine = await Settings.GetAsync<UserPortalSettings>(PortalNavigation.UserSection(id), HttpContext.RequestAborted);
+        mine.NavigationStyle = PortalNavigation.Normalize(NavigationChoice) ?? string.Empty;
+        await Settings.SaveAsync(PortalNavigation.UserSection(id), mine, HttpContext.RequestAborted);
         Navigation.NavigateTo($"{Path}?saved=navigation", forceLoad: true);
+    }
+
+    private async Task SaveAppSearchAsync()
+    {
+        if (CurrentUser.From(HttpContext).Id is not { } id)
+        {
+            return;
+        }
+
+        var mine = await Settings.GetAsync<UserPortalSettings>(PortalNavigation.UserSection(id), HttpContext.RequestAborted);
+        mine.NoAppSearch = AppSearch != "on";
+        await Settings.SaveAsync(PortalNavigation.UserSection(id), mine, HttpContext.RequestAborted);
+        Navigation.NavigateTo($"{Path}?saved=app-search", forceLoad: true);
     }
 
     internal const string Path = "/account/preferences";

@@ -20,10 +20,23 @@ public sealed class FakeDockApp : IAsyncDisposable
 
     private readonly WebApplication _app;
 
-    public FakeDockApp()
+    // Browsers send Sec-Fetch-Dest only to https and localhost, so on a LAN http address every page is frameable.
+    private readonly bool _browser;
+
+    /// <summary>In memory, or on <paramref name="listenUrl"/> (a LAN address over http) to try it in a browser.</summary>
+    public FakeDockApp(string? listenUrl = null)
     {
+        _browser = listenUrl is not null;
         var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseTestServer();
+        if (listenUrl is null)
+        {
+            builder.WebHost.UseTestServer();
+        }
+        else
+        {
+            builder.WebHost.UseUrls(listenUrl);
+        }
+
         builder.Logging.ClearProviders();
         _app = builder.Build();
         _app.Use(async (context, next) =>
@@ -67,8 +80,9 @@ public sealed class FakeDockApp : IAsyncDisposable
             http.Response.Headers.Location = target;
         });
         _app.MapGet("/fake-dock-app.js", () => Results.Text(File.ReadAllText(ScriptPath), "text/javascript"));
+        _app.MapFallback((HttpContext http) => Page(http, http.Request.Path.Value!.Trim('/') is { Length: > 0 } page ? page : "Home"));
         _app.StartAsync().GetAwaiter().GetResult();
-        Handler = _app.GetTestServer().CreateHandler();
+        Handler = listenUrl is null ? _app.GetTestServer().CreateHandler() : new HttpClientHandler();
     }
 
     /// <summary>The app's own script, next to the tests.</summary>
@@ -105,7 +119,7 @@ public sealed class FakeDockApp : IAsyncDisposable
                 http.Response.Headers.ContentSecurityPolicy = csp;
             }
         }
-        else if (http.Request.Headers["Sec-Fetch-Dest"] == "iframe")
+        else if (http.Request.Headers["Sec-Fetch-Dest"] == "iframe" || _browser)
         {
             http.Response.Headers.ContentSecurityPolicy = "script-src 'self'; frame-ancestors 'self' " + string.Join(' ', FrameAncestors.Distinct());
         }
@@ -114,7 +128,10 @@ public sealed class FakeDockApp : IAsyncDisposable
             http.Response.Headers.XFrameOptions = "DENY";
         }
 
-        return Results.Content($"<!doctype html><title>{title}</title><script src=\"/fake-dock-app.js\"></script><h1>{title}</h1>", "text/html");
+        var hosts = Esc(string.Join(' ', FrameAncestors.Distinct()));
+        return Results.Content(
+            $"<!doctype html><title>{Esc(title)}</title><script src=\"/fake-dock-app.js\" data-hosts=\"{hosts}\"></script><h1>{Esc(title)}</h1>" +
+            "<p><a href=\"/\">Home</a> · <a href=\"/me\">My profile</a> · <a href=\"/people\">People</a></p>", "text/html; charset=utf-8");
     }
 
     private static string Esc(string? value) => System.Net.WebUtility.HtmlEncode(value ?? string.Empty);

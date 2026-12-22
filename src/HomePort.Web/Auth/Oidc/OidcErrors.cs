@@ -6,7 +6,10 @@ using HomePort.Web.Components.Layout;
 namespace HomePort.Web.Auth.Oidc;
 
 /// <summary>A sign-in that can't go on. <see cref="Exception.Message"/> is shown to the person signing in, so it never holds secrets.</summary>
-internal sealed class OidcSignInException(string message) : Exception(message);
+internal class OidcSignInException(string message) : Exception(message);
+
+/// <summary>The identity provider (or Microsoft Graph) couldn't be reached or didn't answer usefully: worth trying again later.</summary>
+internal sealed class OidcProviderUnreachableException(string message) : OidcSignInException(message);
 
 /// <summary>Readable messages for what identity providers send back, and the page that shows them.</summary>
 internal static partial class OidcErrors
@@ -62,15 +65,26 @@ internal static partial class OidcErrors
     /// Organizr's answer to a failed callback: an HTML page with status 200, the message and a link back. It looks like
     /// the sign-in page (Components/Layout/SignInLayout.razor): same theme cookie, background and card.
     /// </summary>
-    public static IResult Page(HttpContext http, string message) => new ErrorPage(message);
+    public static IResult Page(HttpContext http, string message) =>
+        new ChromePage("Sign-in failed", "Sign-in didn't work", message, AuthSetup.SignInPath, "Try again", null);
 
-    private sealed class ErrorPage(string message) : IResult
+    /// <summary>
+    /// A page in the sign-in page's look that goes on to <paramref name="url"/> by itself (a meta refresh, so it works
+    /// after a form post, which Content-Security-Policy form-action keeps from redirecting off HomePort), with a link too.
+    /// </summary>
+    public static IResult ContinuePage(string title, string heading, string text, string url, string linkText) =>
+        new ChromePage(title, heading, text, url, linkText, url);
+
+    private sealed class ChromePage(string title, string heading, string message, string link, string linkText, string? refreshTo) : IResult
     {
         public async Task ExecuteAsync(HttpContext http)
         {
             var encoder = HtmlEncoder.Default;
             var root = http.Request.PathBase;
             var themeChoice = SignInChrome.ThemeFrom(http.Request);
+            // A local link is relative to HomePort's path base; the page that continues elsewhere links there as it is.
+            var linkHref = link.StartsWith('/') ? root + link : link;
+            var refresh = refreshTo is null ? string.Empty : $"\n<meta http-equiv=\"refresh\" content=\"0;url={encoder.Encode(refreshTo)}\" />";
             var theme = themeChoice is null ? string.Empty : $" data-theme=\"{themeChoice}\"";
             var background = http.RequestServices.GetRequiredService<SigninBackground>();
             var settings = await background.GetSettingsAsync(http.RequestAborted);
@@ -86,7 +100,7 @@ internal static partial class OidcErrors
                 <meta charset="utf-8" />
                 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
                 <meta name="color-scheme" content="light dark" />
-                <title>Sign-in failed · HomePort</title>
+                <title>{encoder.Encode(title)} · HomePort</title>{refresh}
                 <link rel="icon" type="image/svg+xml" href="{encoder.Encode(root + "/homeport-logo.svg")}" />
                 <link rel="stylesheet" href="{encoder.Encode(root + "/app.css")}" />
                 <link rel="stylesheet" href="{encoder.Encode(root + "/signin.css")}" />
@@ -97,9 +111,9 @@ internal static partial class OidcErrors
                 <main class="hp-signin-main">
                 {SignInChrome.Brand(root + "/homeport-logo.svg")}
                 <section class="hp-card hp-signin">
-                <h1>Sign-in didn't work</h1>
-                <p class="hp-signin-error" role="alert">{encoder.Encode(message)}</p>
-                <a class="hp-button hp-signin-continue" href="{encoder.Encode(root + AuthSetup.SignInPath)}">Try again</a>
+                <h1>{encoder.Encode(heading)}</h1>
+                <p class="{(refreshTo is null ? "hp-signin-error" : "hp-signin-intro")}" role="{(refreshTo is null ? "alert" : "status")}">{encoder.Encode(message)}</p>
+                <a class="hp-button hp-signin-continue" href="{encoder.Encode(linkHref)}">{encoder.Encode(linkText)}</a>
                 <p class="hp-signin-links"><a href="{encoder.Encode(root + "/")}">Back to HomePort</a></p>
                 </section>
                 {SignInChrome.ThemeSwitcher(themeChoice)}

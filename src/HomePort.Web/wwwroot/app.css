@@ -294,6 +294,176 @@ h1:focus {
   }
 }
 
+/* A docked app's sections after its name (js/dock-ui.js): text links in a bounded strip, never wider than the space
+   left; up to four inline and the rest under More. Phones get one "Sections" menu instead. */
+.hp-dock-nav {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  margin-left: 12px;
+}
+
+.hp-dock-strip {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.hp-dock-nav[hidden] {
+  display: none;
+}
+
+.hp-dock-link,
+.hp-dock-summary {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border-radius: 999px;
+  color: var(--hp-header-text);
+  font-size: .875rem;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.hp-dock-link:hover,
+.hp-dock-summary:hover {
+  background: var(--hp-hover);
+}
+
+.hp-dock-link[aria-current="page"] {
+  background: var(--hp-selected-bg);
+  color: var(--hp-selected-text);
+  font-weight: 600;
+}
+
+.hp-dock-more {
+  position: relative;
+}
+
+.hp-dock-summary {
+  list-style: none;
+}
+
+.hp-dock-summary::-webkit-details-marker {
+  display: none;
+}
+
+.hp-dock-menu {
+  left: 0;
+  right: auto;
+}
+
+.hp-dock-menu-link[aria-current="page"] {
+  font-weight: 600;
+}
+
+.hp-dock-summary-narrow,
+.hp-dock-more-narrow,
+.hp-dock-inline-too:not(.hp-dock-shown),
+.hp-dock-link.hp-dock-overflow {
+  display: none;
+}
+
+/* The app's name keeps its room; its sections take what's left. */
+.hp-portal .hp-header-title:has(+ .hp-dock-nav:not([hidden])) {
+  flex-shrink: 0;
+  max-width: 14rem;
+}
+
+@media (max-width: 700px) {
+  /* On a phone the name shrinks and ends in "…", so the Sections menu always fits. */
+  .hp-portal .hp-header-title:has(+ .hp-dock-nav:not([hidden])) {
+    flex-shrink: 1;
+  }
+
+  .hp-dock-link,
+  .hp-dock-summary-wide {
+    display: none;
+  }
+
+  .hp-dock-more-narrow {
+    display: block;
+  }
+
+  .hp-dock-summary-narrow {
+    display: inline;
+  }
+
+  .hp-dock-inline-too:not(.hp-dock-shown) {
+    display: block;
+  }
+
+  /* Like the account menu, the Sections menu hangs from the header's right edge, so it stays on screen. */
+  .hp-dock-more {
+    position: static;
+  }
+
+  .hp-dock-menu {
+    left: auto;
+    right: 8px;
+  }
+}
+
+/* A docked app's badge on its tab's links: a dot, or a count, in the status colours; its words are the tooltip and,
+   for screen readers, hidden text after the tab's name. */
+.hp-dock-badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 8px;
+  height: 8px;
+  margin-left: auto;
+  padding: 0;
+  border-radius: 999px;
+  background: var(--hp-info);
+  color: var(--hp-surface);
+  font-size: .6875rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.hp-dock-badge:not(:empty) {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  box-sizing: border-box;
+}
+
+.hp-dock-badge[data-tone="warning"] {
+  background: var(--hp-warn);
+}
+
+.hp-dock-badge[data-tone="danger"] {
+  background: var(--hp-error);
+}
+
+.hp-launcher-tile .hp-dock-badge {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+}
+
+[data-hp-launcher-toggle][data-hp-badged] {
+  position: relative;
+}
+
+[data-hp-launcher-toggle][data-hp-badged]::after {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--hp-info);
+  content: "";
+}
 /* "Skip to content": the first thing Tab reaches on a portal page, out of sight until then. */
 .hp-skip-link {
   position: absolute;
@@ -1334,7 +1504,8 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   display: none;
 }
 
-.hp-scripted .hp-pane[data-state="loaded"][data-hint="unknown"] > .hp-pane-hint {
+.hp-scripted .hp-pane[data-state="loaded"][data-hint="unknown"] > .hp-pane-hint,
+.hp-scripted .hp-pane[data-state="loaded"][data-hint="dock"] > .hp-pane-hint {
   position: absolute;
   bottom: 16px;
   left: 50%;
@@ -1379,6 +1550,12 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   color: var(--hp-muted);
 }
 
+/* The hint's opening words: "Not loading?" for an app HomePort can't check, "<app> didn't connect" for a docked one. */
+.hp-pane:not([data-hint="dock"]) [data-hp-hint-text="dock"],
+.hp-pane[data-hint="dock"] [data-hp-hint-text="unknown"] {
+  display: none;
+}
+
 .hp-pane-hint-close {
   display: inline-flex;
   align-items: center;
@@ -1399,14 +1576,16 @@ html[data-hp-install-hint] .hp-usermenu-hint {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .hp-scripted .hp-pane[data-state="loaded"][data-hint="unknown"] > .hp-pane-hint {
+  .hp-scripted .hp-pane[data-state="loaded"][data-hint="unknown"] > .hp-pane-hint,
+  .hp-scripted .hp-pane[data-state="loaded"][data-hint="dock"] > .hp-pane-hint {
     animation: hp-fade-in var(--hp-motion-medium) var(--hp-ease);
   }
 }
 
 /* Phones: "Not loading?" as a title line with the close button beside it, the two ways out under it. */
 @media (max-width: 700px) {
-  .hp-scripted .hp-pane[data-state="loaded"][data-hint="unknown"] > .hp-pane-hint {
+  .hp-scripted .hp-pane[data-state="loaded"][data-hint="unknown"] > .hp-pane-hint,
+  .hp-scripted .hp-pane[data-state="loaded"][data-hint="dock"] > .hp-pane-hint {
     right: 12px;
     bottom: 12px;
     left: 12px;
@@ -1416,7 +1595,7 @@ html[data-hp-install-hint] .hp-usermenu-hint {
     transform: none;
   }
 
-  .hp-pane-hint > span:first-child {
+  .hp-pane-hint > span[data-hp-hint-text] {
     flex-basis: 100%;
     padding-left: 4px;
     font-weight: 600;
@@ -1433,6 +1612,21 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   }
 }
 
+/* Ctrl+K rows from docked apps (js/dock-ui.js): under a heading naming the tab, after HomePort's own rows. */
+.hp-palette-group {
+  padding: 12px 12px 4px;
+  color: var(--hp-muted);
+  font-size: .75rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+.hp-palette-late {
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
 /* Quick switcher (QuickSwitcher.razor, js/palette.js): a centred search box over a dimmed page. */
 .hp-palette {
   position: fixed;

@@ -315,6 +315,7 @@
             { d => d.CallerIsAdmin, Caller.GroupId == GroupLevels.Admin },
             { d => d.Groups, _groups },
             { d => d.Managed, managed },
+            { d => d.DirectoryObjectId, user?.DirectoryObjectId },
             { d => d.Save, async edited => await (user is null ? CreateAsync(edited) : UpdateAsync(user.Id, edited)) is null },
         };
         await Dialogs.ShowAsync<UserDialog>(user is null ? "Add user" : $"Edit {user.Username}", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });

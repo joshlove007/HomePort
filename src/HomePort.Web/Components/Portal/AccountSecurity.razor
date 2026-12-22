@@ -1,6 +1,7 @@
 @page "/account/security"
 @attribute [RequireGroup(GroupLevels.AnySignedIn)]
 @attribute [AccountLink("Security", "Your password and two-factor sign-in", Order = 10, Icon = Icons.Material.Outlined.Shield)]
+@using HomePort.Web.Auth.Oidc
 @using HomePort.Web.Components.Layout
 @using HomePort.Web.SelfService
 @using HomePort.Web.Users
@@ -105,6 +106,13 @@
             <h2 id="security-2fa">Two-factor sign-in</h2>
             <span class="@(_hasTwoFactor ? "hp-pill hp-pill-on" : "hp-pill")">@(_hasTwoFactor ? "On" : "Off")</span>
         </div>
+        @if (_providerTwoStep is not null)
+        {
+            <p class="hp-account-note hp-account-note-ok" role="status">
+                @HomePortHeader.Svg(Icons.Material.Outlined.VerifiedUser)
+                <span>Two-step verification: done at @_providerTwoStep. This sign-in included a second step there, so HomePort didn't ask for its own code.</span>
+            </p>
+        }
         @if (_recoveryCodes is not null)
         {
             <p>Two-factor sign-in is on. Keep these recovery codes somewhere safe. Each works once if you lose your phone, and they won't be shown again.</p>
@@ -206,6 +214,7 @@
 
     private User? _user;
     private bool _hasTwoFactor;
+    private string? _providerTwoStep;
     private bool _expiredConfirmPosted;
     private string? _enrollSecret;
     private string? _enrollUri;
@@ -225,6 +234,7 @@
         var id = CurrentUser.From(HttpContext).Id;
         _user = id is null ? null : await Db.Users.FindAsync([id.Value], Aborted);
         _hasTwoFactor = _user is not null && await PasswordSignIn.HasTwoFactorAsync(_user, Aborted);
+        _providerTwoStep = await ProviderTwoStepAsync();
 
         // Blazor only runs a form's handler if that form is on the page, so keep showing the set-up form while it's posted.
         if (_user is not null && !_hasTwoFactor && ReadEnrollToken() is { } secret)
@@ -251,6 +261,24 @@
         // Only on the page loaded after a change: any form posted from it (the page's address still has ?password=changed)
         // is a new submission, so a failed second attempt doesn't also say the password was changed.
         _passwordChanged = PasswordResult == "changed" && !HttpMethods.IsPost(HttpContext.Request.Method);
+    }
+
+    // The provider's name when this session's second step was done there (Session.SecondFactor), else null.
+    private async Task<string?> ProviderTwoStepAsync()
+    {
+        if (CurrentUser.From(HttpContext).SessionId is not { } sessionId)
+        {
+            return null;
+        }
+
+        var signIn = await Db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => new { s.Method, s.SecondFactor }).FirstOrDefaultAsync(Aborted);
+        if (signIn?.SecondFactor != OidcAssurance.ByProvider || OidcSessionInfo.ProviderOf(signIn.Method) is not { } providerId || OidcPresets.Find(providerId) is not { } preset)
+        {
+            return null;
+        }
+
+        var config = await OidcConfig.LoadAsync(Settings, Aborted);
+        return preset.NameFor(config.GetProvider(providerId));
     }
 
     private string EndedText => EndedSessions switch

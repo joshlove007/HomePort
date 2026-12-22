@@ -26,8 +26,9 @@ Docking uses the open [Dock protocol](dock/protocol.md). HomePort speaks wire ve
 You need to be an Admin in HomePort, and an admin in the app.
 
 1. Go to **Admin > Tabs** and press **Add tab** (or open the tab you already have for the app).
-2. Paste the app's address into **Address**, for example `https://ship.example.com`, and press **Dock this app**.
-   HomePort reads the app's Dock manifest (`/.well-known/dock-app.json`) and shows:
+2. Paste the app's address into **Address**, for example `https://ship.example.com`. HomePort looks for the app's Dock
+   manifest (`/.well-known/dock-app.json`), and when it finds one, **How should people open it?** gets another answer,
+   **Docked**. Pick it. Under the answers, HomePort shows:
    - the app's name and, in large type, its **address**: check it's the app you mean;
    - its sections, and what it asks for, each in a sentence with a box: light and dark mode, address and history,
      sections in the menu, a tab badge, search, Ctrl+K, and browser features such as the clipboard or passkeys.
@@ -61,6 +62,23 @@ Open the tab in **Admin > Tabs** (docked tabs say **Docked** in the list):
 
 Removing HomePort on the app's side (in SHIP: its list of paired hosts) undocks it there; do the same on HomePort's
 side.
+
+## What people see
+
+- **Its sections after its name** in HomePort's top bar (on phones, under "Sections"), with the current one
+  highlighted. Until the app says which sections someone may see, only the ones it lists for everyone show.
+- **Its page in the address bar**: `/#SHIP/people`. Refresh, Back, Forward and bookmarks keep it, and
+  `/tab/SHIP?at=/people` works too (it survives signing in first). Open in a new window opens that same page.
+- **HomePort's light or dark mode** inside it, changing when HomePort's does. HomePort keeps the tab covered for a
+  moment while it opens, so the wrong colours never flash.
+- **Its badge** on its tab in the menu, the app launcher and Ctrl+K, with the reason as the tooltip. HomePort's own
+  password reminder wins: while it shows, the app's "password expires" badge waits. A tab that isn't open yet shows
+  its badge only if it loads in the background (the "Load it in the background" box when you dock it).
+- **One Ctrl+K**: pressed inside the app, it opens HomePort's search. Search lists the app's matching sections and,
+  when you granted Search, what the app finds, under "SHIP · People" and so on. Each person can turn searching
+  inside apps off for themselves on **Account › Preferences**.
+- If the app doesn't connect within a few seconds (it no longer allows HomePort, or was undocked on its side), a bar
+  offers **Open in a new window** and **Try again**.
 
 ## What it can and can't do
 

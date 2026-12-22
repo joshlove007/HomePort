@@ -24,14 +24,17 @@ public sealed class ForwardedHeadersTests
     }
 
     [Fact]
-    public async Task Headers_from_a_configured_proxy_network_are_honoured()
+    public async Task Headers_from_a_configured_proxy_network_are_honoured_except_x_forwarded_host()
     {
         using var factory = new HomePortFactory { Settings = [("HomePort:TrustedProxyNetworks:0", "10.0.0.0/8")] };
         using var client = factory.AnonymousClient();
 
         var location = await AdminRedirectAsync(client, from: "10.1.2.3");
+        var withHost = await AdminRedirectAsync(client, from: "10.1.2.3", host: "homepage.example.com");
 
-        Assert.Equal("https://portal.example.com/signin?rd=%2Fadmin", location);
+        // A proxy may pass on whatever X-Forwarded-Host a client sent, so the host is the one in Host.
+        Assert.Equal("https://localhost/signin?rd=%2Fadmin", location);
+        Assert.Equal("https://homepage.example.com/signin?rd=%2Fadmin", withHost);
         Assert.DoesNotContain(factory.Logs.Entries, e => e.Category == typeof(UntrustedProxyWarning).FullName);
     }
 
@@ -46,9 +49,14 @@ public sealed class ForwardedHeadersTests
         Assert.False(UntrustedProxyWarning.IsTrusted(IPAddress.Parse("172.17.0.1"), networks));
     }
 
-    private static async Task<string?> AdminRedirectAsync(HttpClient client, string from)
+    private static async Task<string?> AdminRedirectAsync(HttpClient client, string from, string? host = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/admin", UriKind.Relative));
+        if (host is not null)
+        {
+            request.Headers.Host = host;
+        }
+
         request.Headers.Add(HomePortFactory.RemoteAddressHeader, from);
         request.Headers.Add("X-Forwarded-For", "203.0.113.9");
         request.Headers.Add("X-Forwarded-Proto", "https");
