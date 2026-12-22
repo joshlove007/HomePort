@@ -11,7 +11,8 @@ internal sealed record DirectoryGroupPreviewGroup(string Name, string Dn, string
 
 /// <summary>
 /// What "Test as user" shows. <see cref="Status"/>: <c>ok</c>, <c>setup</c> (no directory to ask), <c>error</c> (the
-/// lookup account's search failed), <c>not-found</c> or <c>unreadable</c> (found, but not all their groups could be read).
+/// lookup account's search failed), <c>not-found</c>, <c>linked-elsewhere</c> (the name's directory link belongs to
+/// another account, so the directory sign-in is refused) or <c>unreadable</c> (found, but not all their groups could be read).
 /// <see cref="GroupId"/> is the HomePort group they'd get, null when theirs stays (or sign-in is refused, <see cref="Denied"/>).
 /// </summary>
 internal sealed record DirectoryGroupPreviewResult(
@@ -94,8 +95,7 @@ internal static class DirectoryGroupPreview
         var account = await FindAccountAsync(db, ldap, local, loginName, cancellationToken);
         if (account.LinkedTo is { } other)
         {
-            var linkedElsewhere = $"That directory name is linked to another HomePort account, {other}, so a directory sign-in with it is refused whatever the mapping says.";
-            return (new DirectoryGroupPreviewResult("ok", linkedElsewhere, [], 0, false, null, null, false, linkedElsewhere), null);
+            return (Empty("linked-elsewhere", $"That directory name is linked to another HomePort account, {other}, so a directory sign-in with it is refused whatever the mapping says."), null);
         }
 
         if (person.Groups is not { } groups)

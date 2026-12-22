@@ -743,6 +743,24 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         }
     }
 
+    [Fact]
+    public async Task Test_as_user_says_when_the_directory_name_is_linked_to_a_renamed_account()
+    {
+        var mapping = Mapping(new() { ["HP Power"] = GroupLevels.PowerUser });
+        await UseLdapAsync(g => g.Mappings = mapping.Mappings);
+        await UseLookupAccountAsync();
+        AddPerson("ren", "HP Power");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("ren"));
+        await fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Username == "ren").ExecuteUpdateAsync(u => u.SetProperty(x => x.Username, "ren-renamed"), Cancel));
+        using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("renamed-admin", null, GroupLevels.Admin));
+
+        var result = await PostPreviewAsync(admin, "ren", mapping);
+
+        Assert.Equal("linked-elsewhere", result.GetProperty("status").GetString());
+        Assert.Contains("ren-renamed", result.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("ren"));
+    }
+
     private static async Task<JsonElement> PreviewAsync(HttpClient client, string username, DirectoryGroupSettings groups)
     {
         var result = await PostPreviewAsync(client, username, groups);
