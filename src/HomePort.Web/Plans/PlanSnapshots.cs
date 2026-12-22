@@ -105,6 +105,13 @@ internal static class PlanSnapshots
                 break;
             case PlanOps.CategoryCreate or PlanOps.CategoryUpdate or PlanOps.CategoryDelete:
                 refs.AddRange(id is { } categoryId ? [new(ItemRef.Category, categoryId)] : []);
+                // Deleting a category leaves its tabs Unsorted: they're part of the change.
+                if (step.Op == PlanOps.CategoryDelete && await db.Categories.AsNoTracking().Where(c => c.Id == id).Select(c => (int?)c.CategoryId).FirstOrDefaultAsync(cancellationToken) is { } key)
+                {
+                    refs.AddRange((await db.Tabs.AsNoTracking().Where(t => t.CategoryId == key).OrderBy(t => t.Id).Select(t => t.Id).ToListAsync(cancellationToken))
+                        .Select(tab => new ItemRef(ItemRef.Tab, tab)));
+                }
+
                 if (takesDefault)
                 {
                     refs.AddRange((await db.Categories.AsNoTracking().Where(c => c.IsDefault).OrderBy(c => c.Id).Select(c => c.Id).ToListAsync(cancellationToken))
@@ -302,9 +309,8 @@ internal static class PlanSnapshots
             ("Tab", "group", JsonValueKind.Number) => Group(value) + " and up",
             ("Tab", "groupMax", JsonValueKind.Number) or ("Gated app", "group", JsonValueKind.Number) => Group(value),
             ("Gated app", "allowGroups", JsonValueKind.Array) => value.GetArrayLength() == 0 ? None : string.Join(", ", value.EnumerateArray().Select(Group)),
-            ("Tab", "categoryId", JsonValueKind.Number) => value.GetInt32() == 0
-                ? CategoryRules.UnsortedName
-                : names.Categories.GetValueOrDefault(value.GetInt32(), "category " + value.GetRawText()),
+            // A category that isn't there (any more) shows its tabs as Unsorted, as the portal does.
+            ("Tab", "categoryId", JsonValueKind.Number) => names.Categories.GetValueOrDefault(value.GetInt32(), CategoryRules.UnsortedName),
             ("Tab", "timeoutMs", JsonValueKind.Number) => Math.Round(value.GetInt32() / 60000.0, 2).ToString(CultureInfo.InvariantCulture),
             ("Tab", "opens", JsonValueKind.String) => value.GetString() switch
             {

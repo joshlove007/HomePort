@@ -396,6 +396,36 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     }
 
     [Fact]
+    public async Task Deleting_a_category_shows_its_tabs_going_to_unsorted()
+    {
+        var name = Unique("Doomed");
+        var (rowId, key) = await Factory.QueryAsync(async db =>
+        {
+            var category = await CategoryRules.NewAsync(db, Cancel);
+            (category.Name, category.Image) = (name, "x.png");
+            db.Categories.Add(category);
+            await db.SaveChangesAsync(Cancel);
+            return (category.Id, category.CategoryId);
+        });
+        var tab = await TabAsync();
+        await Factory.UpdateAsync(db => db.Tabs.Where(t => t.Id == tab).ExecuteUpdateAsync(s => s.SetProperty(t => t.CategoryId, key), Cancel));
+        var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.ConfigApply);
+        using var created = await PostAsync(token, Steps(new { op = "category.delete", id = rowId }));
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        var (admin, _) = await AdminAsync(withTwoFactor: false);
+
+        var changes = Assert.Single(await PreviewAsync(admin, id)).Changes;
+        // Another tab joins the category before an Admin approves.
+        var joined = await TabAsync();
+        await Factory.UpdateAsync(db => db.Tabs.Where(t => t.Id == joined).ExecuteUpdateAsync(s => s.SetProperty(t => t.CategoryId, key), Cancel));
+        var outcome = await ApproveAsync(admin, id, null);
+
+        Assert.Contains(changes, c => c.Action == "remove" && c.Name == name);
+        Assert.Contains(changes, c => c.Kind == "Tab" && c.Fields.Any(f => f.Label == "Category" && f.Before == name && f.After == "Unsorted"));
+        Assert.Equal("plan.stale", outcome.Error?.Code);
+    }
+
+    [Fact]
     public void A_change_underneath_the_same_words_still_shows_as_a_change()
     {
         var key = new ItemRef(ItemRef.TabOrder, 0);

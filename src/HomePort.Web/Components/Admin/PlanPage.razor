@@ -276,42 +276,51 @@ else
     private string ApplyWords => ChangeCount == 1 ? "Apply 1 change now" : $"Apply {ChangeCount} changes now";
 
     private string? _loadedFor;
+    private int _loads;
 
     // Another plan's address in the same page (a link from the list): load that one.
     protected override Task OnParametersSetAsync() => _loadedFor == Id ? Task.CompletedTask : LoadAsync();
 
     private protected override async Task LoadAsync()
     {
+        // Loads can overlap (a link to another plan while this one is worked out): only the latest one is shown, all of
+        // it at once, so the page never shows one plan's changes beside another's id and hash.
+        var load = ++_loads;
+        var planId = Id;
         _loading = true;
-        _loadedFor = Id;
+        _loadedFor = planId;
         // A decision is for the plan as it's shown now: never carried over to a reload or another plan.
         (_confirmed, _code, _reason) = (false, null, null);
-        _now = Time.GetUtcNow().UtcDateTime;
+        var now = Time.GetUtcNow().UtcDateTime;
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();
-        if (await ResolveCallerAsync(db, Caller, _now, CancellationToken.None) is not { GroupId: GroupLevels.Admin } caller)
+        if (await ResolveCallerAsync(db, Caller, now, CancellationToken.None) is not { GroupId: GroupLevels.Admin } caller)
         {
-            (_ended, _loading) = (true, false);
+            if (load == _loads)
+            {
+                (_ended, _loading) = (true, false);
+            }
+
             return;
         }
 
-        _plan = await PlansAdmin.FindAsync(db, Id, null, CancellationToken.None);
-        if (_plan is not null)
+        var plan = await PlansAdmin.FindAsync(db, planId, null, CancellationToken.None);
+        var document = PlanDocument.Parse(plan?.Operations);
+        var maker = plan is null ? null : await PlansAdmin.MakerAsync(db, plan, CancellationToken.None);
+        // Worked out again on every load, from the data as it is now; only while it can still be approved.
+        var previewed = plan is not null && PlansAdmin.StatusOf(plan, now) == PlansAdmin.Pending;
+        List<StepResult> results = previewed
+            ? await PlansAdmin.PreviewAsync(AdminCall.ForPage(services, caller), plan!, CancellationToken.None)
+            : [.. (document?.Steps ?? []).Select((step, index) => new StepResult(index + 1, step, step.Precondition, false, null, step.Reasons, [], false))];
+        var secret = caller.Id is { } id ? await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(id)) : null;
+        if (load != _loads)
         {
-            var document = PlanDocument.Parse(_plan.Operations);
-            _maker = await PlansAdmin.MakerAsync(db, _plan, CancellationToken.None);
-            _note = document?.Note;
-            _stepCount = document?.Steps.Count ?? 0;
-            // Worked out again on every load, from the data as it is now; only while it can still be approved.
-            _previewed = PlansAdmin.StatusOf(_plan, _now) == PlansAdmin.Pending;
-            _results = _previewed
-                ? await PlansAdmin.PreviewAsync(AdminCall.ForPage(services, caller), _plan, CancellationToken.None)
-                : [.. (document?.Steps ?? []).Select((step, index) => new StepResult(index + 1, step, step.Precondition, false, null, step.Reasons, [], false))];
-            var secret = caller.Id is { } id ? await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(id)) : null;
-            _hasTwoFactor = Totp.IsUsableSecret(secret);
+            return;
         }
 
+        (_plan, _maker, _note, _stepCount, _previewed, _results, _now) = (plan, maker, document?.Note, document?.Steps.Count ?? 0, previewed, results, now);
+        _hasTwoFactor = Totp.IsUsableSecret(secret);
         _loading = false;
     }
 
