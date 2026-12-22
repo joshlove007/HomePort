@@ -71,6 +71,7 @@ edited in the UI and stored in the database.
 | `AdditionalHosts__0..n` | empty | Other host names HomePort answers to besides `PublicUrl`'s (and loopback), such as a test name. See [gate.md](gate.md#unknown-hosts). |
 | `UnknownHosts` | `NotFound` | What any other name that isn't a gated app gets (only with `PublicUrl` set): `NotFound` (plain 404), `Redirect` (to `PublicUrl`) or `Allow` (HomePort on any name). |
 | `GateAccessLog` | `false` | One JSON line per request through the built-in gate on standard output ([gate.md](gate.md#access-log)). |
+| `UpdateCheck` | `true` | Ask Docker Hub once a day whether a newer image is published ([deploy.md](deploy.md#update-notices)). Tests turn it off. |
 
 Kestrel takes request lines up to 32 KB and 64 KB of request headers in all (DSM's nginx limits), so a browser with
 many parent-domain cookies isn't refused before the gate sees it.
@@ -1313,8 +1314,27 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
 - Alert text is built from account names (through `AuditRedaction`), addresses, counts and HomePort's own words; never
   an audit detail, password, token or key.
 
-### Announcements
+### HomePort's own operations
 
+`Health/` ([deploy.md](deploy.md#12-monitoring-and-reminders)): `/healthz` is liveness only (no checks run, so a
+slow database never gets the container restarted), `/healthz/ready` runs the checks tagged `ready`
+(`DatabaseReadyCheck`, a query on `Users`), and both answer only `Healthy` or `Unhealthy`. `/metrics`
+(`HomePortMetrics`) checks the bearer token with `ApiTokenAuth.CheckAsync` (failures throttled and audited like
+everywhere else) and needs `metrics:read`, one of `ApiTokenScopes.Own`: scopes for HomePort's own endpoints, which
+cover no `/api/v2` route. All three work on any host (`UnknownHosts`).
+
+`UpdateCheck` (a hosted service, typed client `homeport-update-check`) compares Docker Hub's `sha-<commit>` tag of the
+running build with `latest` once a day and keeps the answer in memory for the Overview's *Version* line and the
+metrics; builds without a published tag skip it. `CredentialReminders` lists API tokens ending within 14 days and
+stored secrets that are credentials for something else and a year old (`Describe` decides which: never people's own
+secrets, single sign-on secrets, the install secret or addresses kept as secrets). `CredentialReminderWorker` writes
+each one once to the audit log as `credential.due` (the text is the memory: a new expiry date or a changed secret
+makes new text), and `AuditAlerts` turns that into a *Credential due* alert.
+
+MudBlazor's stylesheet is linked by its fingerprinted name, which the SDK doesn't precompress for package assets, so
+`UiSetup` runs response compression (gzip) for `/_content/...` only.
+
+### Announcements
 `Announcements/` puts banners at the top of the portal (*Admin > Portal > Announcements*, `/admin/announcements`,
 **Admins only**: an announcement speaks to everyone, the sign-in page included, so Co-Admins can't manage them).
 Tables `Announcements` and `AnnouncementDismissals`.

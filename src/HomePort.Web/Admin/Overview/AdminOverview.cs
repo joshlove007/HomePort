@@ -6,6 +6,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Components.Admin.Audit;
 using HomePort.Web.Gate;
+using HomePort.Web.Health;
 using HomePort.Web.Homepage;
 using HomePort.Web.SecurityAlerts;
 using HomePort.Web.Settings;
@@ -105,8 +106,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
 
         var health = new List<HealthRow>
         {
-            new("Version", HomePortVersion.Text, HealthLevel.Neutral,
-                HomePortVersion.Commit == "n/a" ? null : $"Build {HomePortVersion.Commit[..Math.Min(7, HomePortVersion.Commit.Length)]}", ReleasesUrl, "What's new"),
+            VersionRow(services.GetRequiredService<UpdateCheck>().Notice, now),
             new("Running for", HumanText.Length(now - Started()), HealthLevel.Neutral),
         };
 
@@ -114,6 +114,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         {
             health.Add(new("Database", HumanText.Size(DatabaseBytes(databasePath)), HealthLevel.Neutral,
                 backup is { } copied ? $"Last automatic copy {HumanText.Ago(copied, now)}" : "No automatic copy yet"));
+            health.Add(CredentialsRow(await CredentialReminders.FindAsync(db, services.GetRequiredService<HomepageWidgets>(), now, cancellationToken)));
         }
 
         health.Add(WidgetRow(widgetTypes, services.GetRequiredService<WidgetHealth>(), services.GetRequiredService<HomepageWidgets>(), now));
@@ -381,6 +382,26 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
                 ? new("Homepage widgets", $"{enabled.Count} on", HealthLevel.Neutral, "Not loaded since HomePort started")
                 : new("Homepage widgets", $"{enabled.Count} on, loading fine", HealthLevel.Ok, lastGoodText + failuresText);
     }
+
+    private static HealthRow VersionRow(UpdateNotice? update, DateTime now)
+    {
+        var commit = HomePortVersion.Commit;
+        var build = commit == "n/a" ? null : $"Build {commit[..Math.Min(7, commit.Length)]}";
+        return update is null
+            ? new("Version", HomePortVersion.Text, HealthLevel.Neutral, build, ReleasesUrl, "What's new")
+            : new("Version", $"{HomePortVersion.Text}, a newer image is out", HealthLevel.Warn,
+                $"{build} · joshlove007/homeport:latest was published {HumanText.Ago(update.Published, now)}. Pull it and recreate the container to update.",
+                $"{RepositoryUrl}/compare/{commit}...main", "What's new");
+    }
+
+    private static HealthRow CredentialsRow(IReadOnlyList<CredentialDue> due) => due.Count switch
+    {
+        0 => new("Stored credentials", "Nothing due", HealthLevel.Ok,
+            $"API tokens show here {CredentialReminders.TokenWarnDays} days before they expire, stored keys and passwords after a year."),
+        1 => new("Stored credentials", due[0].Text, HealthLevel.Warn, "Make a new one, enter it in HomePort, then revoke the old one.", due[0].Href, "Renew it"),
+        _ => new("Stored credentials", $"{due.Count} due for renewal", HealthLevel.Warn,
+            Shorten(string.Join("; ", due.Select(d => d.Text))), due[0].Href, "Start with the first"),
+    };
 
     // The same line as the Security alerts page's status strip.
     private static HealthRow AlertsRow(SecurityAlertStatus alerts) => alerts.Status switch

@@ -70,6 +70,7 @@ internal static partial class ActivityText
         ["mail.update"] = "changed the email settings",
         ["mail.test"] = "sent a test email",
         ["tab.framecheck"] = "checked whether a tab can be shown inside HomePort",
+        ["credential.due"] = "found a credential due for renewal",
     };
 
     // Areas whose key isn't a word people use.
