@@ -439,8 +439,9 @@
     private async Task SaveAppAsync()
     {
         var form = _form!;
-        // Asks before an app becomes public (GateAdmin.IsPublic): switched to it, or added that way.
-        var existing = _apps?.FirstOrDefault(a => a.Id == form.Id);
+        // Asks before an app becomes public (GateAdmin.IsPublic): switched to it, or added that way. Judged on the app as
+        // saved now, not as this page loaded it: someone may have protected it meanwhile.
+        var existing = form.Id is { } id ? await ReadAsync(db => db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id)) : null;
         var opens = GateAdmin.IsPublic(form.Mode, GateRules.ParsePathPrefixes(form.PathPrefixes).Prefixes);
         if (opens && (existing is null || !GateAdmin.IsPublic(existing.Mode, existing.PathPrefixes)) &&
             !await ConfirmAsync($"Make {form.Host} public?",
