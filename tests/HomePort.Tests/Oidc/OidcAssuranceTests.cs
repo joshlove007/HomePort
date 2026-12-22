@@ -196,7 +196,12 @@ public sealed partial class OidcAssuranceTests : IDisposable
 
         Assert.Contains("needs a second sign-in step", html, StringComparison.Ordinal);
         Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
-        Assert.True(await _test.WithDbAsync(db => db.AuditLog.AnyAsync(a => a.Action == "signin.oidc-refused", Ct)));
+        // A first sign-in makes its account only once it passed its second step.
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
+        var refusal = await _test.WithDbAsync(db => db.AuditLog.SingleAsync(a => a.Action == "signin.oidc-refused", Ct));
+        Assert.Null(refusal.UserId);
+        Assert.EndsWith("; no account was made", refusal.Detail, StringComparison.Ordinal);
+        Assert.False(await _test.WithDbAsync(db => db.AuditLog.AnyAsync(a => a.Action == "user.create", Ct)));
     }
 
     [Fact]
@@ -323,11 +328,13 @@ public sealed partial class OidcAssuranceTests : IDisposable
         Assert.Equal("urn:example:acr:mfa", query["acr_values"].ToString());
         Assert.Equal("login", query["prompt"].ToString());
         Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
 
-        // The provider still doesn't say so: no third round.
+        // The provider still doesn't say so: no third round, and still no account.
         using var second = await CallbackAsync(client, retry);
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
         Assert.Contains("needs a second sign-in step", await second.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
 
         // Asked again, the provider's acr says it did.
         using var third = await _test.SignInAsync(client);
@@ -335,6 +342,7 @@ public sealed partial class OidcAssuranceTests : IDisposable
         using var done = await CallbackAsync(client, third.Headers.Location!);
         Assert.Equal("http://localhost/", done.Headers.Location!.ToString());
         Assert.Equal(OidcAssurance.ByProvider, (await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).SecondFactor);
+        Assert.Equal(GroupLevels.Admin, await _test.WithDbAsync(db => db.ExternalLogins.Select(l => l.User!.GroupId).SingleAsync(Ct)));
     }
 
     [Fact]

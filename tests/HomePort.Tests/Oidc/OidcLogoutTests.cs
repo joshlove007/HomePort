@@ -115,6 +115,38 @@ public sealed partial class OidcLogoutTests : IDisposable
     }
 
     [Fact]
+    public async Task A_logout_that_couldnt_be_saved_takes_the_same_token_when_the_provider_retries()
+    {
+        await SignedInAsync(p => p.BackChannelLogout = true);
+        var token = _test.Idp.LogoutToken(new() { ["sid"] = "sid-1" });
+
+        // The database refuses the save (busy, say): nothing is ended, and the token isn't used up.
+        _test.Saves.Before = _ => throw new DbUpdateException("The database is busy.");
+        try
+        {
+            using var failed = await PostLogoutAsync(token);
+            Assert.NotEqual(HttpStatusCode.OK, failed.StatusCode);
+        }
+        catch (DbUpdateException)
+        {
+            // The test server hands the app's exception straight to the caller.
+        }
+        finally
+        {
+            _test.Saves.Before = null;
+        }
+
+        Assert.False(await RevokedAsync());
+
+        using var retried = await PostLogoutAsync(token);
+        using var again = await PostLogoutAsync(token);
+
+        Assert.Equal(HttpStatusCode.OK, retried.StatusCode);
+        Assert.True(await RevokedAsync());
+        Assert.Equal(HttpStatusCode.BadRequest, again.StatusCode);
+    }
+
+    [Fact]
     public async Task A_logout_token_for_an_unknown_session_is_accepted_and_ends_nothing()
     {
         await SignedInAsync(p => p.BackChannelLogout = true);

@@ -35,7 +35,8 @@ internal static class SignInMethods
         var secrets = services.GetRequiredService<SecretStore>();
         foreach (var link in links.Where(l => ExternalLoginKinds.IsSso(l.Provider)))
         {
-            if (await SsoLinkWorksAsync(oidc, cache, certificates, secrets, files, link, cancellationToken))
+            if (await SsoLinkWorksAsync(oidc, cache, certificates, secrets, files, link, cancellationToken) &&
+                await SsoTwoFactorMetAsync(db, secrets, link.Provider, oidc.GetProvider(link.Provider), user, cancellationToken))
             {
                 return true;
             }
@@ -59,9 +60,34 @@ internal static class SignInMethods
     private static async Task<bool> TwoFactorUsableAsync(SecretStore secrets, User user, CancellationToken cancellationToken)
     {
         var name = PasswordSignIn.TotpSecretName(user.Id);
-        return !await secrets.ExistsAsync(name, cancellationToken) ||
-               !string.IsNullOrWhiteSpace(user.TotpRecoveryCodes) ||
-               Totp.IsUsableSecret(await secrets.GetAsync(name, cancellationToken));
+        return !await secrets.ExistsAsync(name, cancellationToken) || await CodeUsableAsync(secrets, user, cancellationToken);
+    }
+
+    // Two-factor sign-in is on and can be completed: a recovery code left, or a TOTP secret HomePort can use.
+    private static async Task<bool> CodeUsableAsync(SecretStore secrets, User user, CancellationToken cancellationToken)
+    {
+        var name = PasswordSignIn.TotpSecretName(user.Id);
+        return await secrets.ExistsAsync(name, cancellationToken) &&
+               (!string.IsNullOrWhiteSpace(user.TotpRecoveryCodes) || Totp.IsUsableSecret(await secrets.GetAsync(name, cancellationToken)));
+    }
+
+    /// <summary>
+    /// Whether a single sign-on would get past the provider's two-factor rule (<see cref="OidcAssurance.Decide"/>) for
+    /// <paramref name="user"/> in their group now: nothing asked of them; their HomePort code, which sign-in asks for when it
+    /// has one; or, when the provider's own second step is trusted, a sign-in with this provider where it proved one
+    /// before. Without any of those the sign-in would be refused, so the link isn't a way in.
+    /// </summary>
+    private static async Task<bool> SsoTwoFactorMetAsync(
+        HomePortDb db, SecretStore secrets, string providerId, OidcProviderSettings provider, User user, CancellationToken cancellationToken)
+    {
+        if (!OidcAssurance.Requires(provider.TwoFactor, user.GroupId) || await CodeUsableAsync(secrets, user, cancellationToken))
+        {
+            return true;
+        }
+
+        var method = OidcSessionInfo.MethodFor(providerId);
+        return provider.TrustProviderTwoFactor &&
+               await db.Sessions.AnyAsync(s => s.UserId == user.Id && s.Method == method && s.SecondFactor == OidcAssurance.ByProvider, cancellationToken);
     }
 
     /// <summary>

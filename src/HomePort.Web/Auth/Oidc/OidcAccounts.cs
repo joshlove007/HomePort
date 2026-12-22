@@ -26,9 +26,99 @@ internal sealed record OidcAccountUpdate(
 /// </summary>
 internal static partial class OidcAccounts
 {
-    public static Task<User> FindOrCreateAsync(
+    /// <summary>
+    /// The account an SSO identity signs in to: the one it's linked to, or on its first sign-in a matching account it then
+    /// gets linked to. Null when there's none and new accounts are made: a first sign-in makes its account only once it
+    /// has passed its second step (<see cref="NewAccountAsync"/>, then <see cref="CreateAsync"/>). Throws when the identity
+    /// can't sign in.
+    /// </summary>
+    public static Task<User?> FindOrLinkAsync(
         HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, DateTime now, ILogger logger, CancellationToken cancellationToken) =>
-        InWriteLockAsync(db, () => FindOrCreateLockedAsync(db, settings, providerId, providerName, identity, mappedGroup, updateGroups, now, logger, cancellationToken), cancellationToken);
+        InWriteLockAsync(db, () => FindOrLinkLockedAsync(db, settings, providerId, providerName, identity, mappedGroup, updateGroups, now, logger, cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// The account a first sign-in would make, not saved: its user name, address and group, for the two-factor rules to be
+    /// judged on. Throws when it couldn't be made (the name or address belongs to another account).
+    /// </summary>
+    public static async Task<User> NewAccountAsync(
+        HomePortDb db, OidcSettings settings, string providerName, OidcIdentity identity, int? mappedGroup, DateTime now, CancellationToken cancellationToken)
+    {
+        // Every check below is on the name exactly as it will be stored (cut to the column's length).
+        var username = StoredUsername(identity.Username);
+
+        // The name wasn't trusted enough to link to that account, so it can't be used for a new one either.
+        if (await db.Users.AnyAsync(u => u.Username == username, cancellationToken))
+        {
+            throw new OidcSignInException(
+                $"A HomePort account with your username already exists but can't be linked to {providerName} automatically. Sign in to it another way and link {providerName} from the single sign-on settings, or ask an admin.");
+        }
+
+        // Nor may a new account's name be another account's principal name or address: typed at the password sign-in,
+        // it would then find the wrong account.
+        if (await HomePort.Web.Users.Identity.UserIdentity.TakenByAsync(db, username, 0, cancellationToken) is not null)
+        {
+            throw new OidcSignInException(
+                $"Your {providerName} username is already the principal name or email address of another HomePort account, so no new account was made for you. Ask an admin.");
+        }
+
+        // Only an address the provider vouches for, and only one no other account has as a name or address: an
+        // unverified claim must never take someone else's address (and with it their password sign-in by address).
+        var email = identity.TrustedEmail?.Trim() is { Length: > 0 and <= 254 } trusted && !User.IsReservedEmail(trusted) &&
+                    await HomePort.Web.Users.Identity.UserIdentity.TakenByAsync(db, trusted, 0, cancellationToken) is null
+            ? trusted
+            : null;
+        return new User
+        {
+            Username = username,
+            Email = email,
+            GroupId = await ExistingGroupAsync(db, mappedGroup, settings, cancellationToken),
+            Image = identity.Picture is { Length: <= 1000 } picture && Uri.TryCreate(picture, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps ? picture : null,
+            Created = now,
+            LastLogin = now,
+            AuthSource = "oidc",
+        };
+    }
+
+    /// <summary>
+    /// Makes the account <see cref="NewAccountAsync"/> described as <paramref name="planned"/>, once the sign-in passed its
+    /// second step. Everything is checked again inside the write lock: when the identity got linked or a matching account
+    /// appeared meanwhile, or the account would now differ (another name, address or group), nothing is made and the
+    /// sign-in is refused, to be tried again. So what the two-factor rules were judged on is what gets made.
+    /// </summary>
+    public static Task<User> CreateAsync(
+        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, User planned, DateTime now, CancellationToken cancellationToken) =>
+        InWriteLockAsync(db, async () =>
+        {
+            var tryAgain = new OidcSignInException($"{OidcErrors.CannotLink}. Please try again.");
+            if (await db.ExternalLogins.AnyAsync(l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken) ||
+                await FindLinkCandidateAsync(db, settings, identity, cancellationToken) is not null)
+            {
+                throw tryAgain;
+            }
+
+            var user = await NewAccountAsync(db, settings, providerName, identity, mappedGroup, now, cancellationToken);
+            if (user.Username != planned.Username || user.Email != planned.Email || user.GroupId != planned.GroupId)
+            {
+                throw tryAgain;
+            }
+
+            db.Users.Add(user);
+            db.ExternalLogins.Add(NewLink(providerId, identity, user, now));
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException)
+            {
+                // The unique indexes on the link and the user name back up the checks above.
+                throw tryAgain;
+            }
+
+            // Once it has an id; still inside the write lock, so it commits with the account.
+            db.AuditLog.Add(AdminAudit.CreatedAtSignIn(user, $"with {providerId}", now));
+            await db.SaveChangesAsync(cancellationToken);
+            return user;
+        }, cancellationToken);
 
     /// <summary>Links an identity to a user who is already signed in (how admins turn on SSO for themselves).</summary>
     public static Task LinkToAsync(HomePortDb db, string providerId, string providerName, OidcIdentity identity, int userId, DateTime now, CancellationToken cancellationToken) =>
@@ -107,14 +197,13 @@ internal static partial class OidcAccounts
         return result;
     }
 
-    private static async Task<User> FindOrCreateLockedAsync(
+    private static async Task<User?> FindOrLinkLockedAsync(
         HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, DateTime now, ILogger logger, CancellationToken cancellationToken)
     {
         var link = await db.ExternalLogins.Include(l => l.User)
             .FirstOrDefaultAsync(l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
 
         User user;
-        var created = false;
         var conflictMessage = $"{OidcErrors.CannotLink}. Please try again.";
         if (link?.User is { } linked)
         {
@@ -162,42 +251,8 @@ internal static partial class OidcAccounts
         }
         else if (settings.AutoCreateUsers)
         {
-            // Every check below is on the name exactly as it will be stored (cut to the column's length).
-            var username = StoredUsername(identity.Username);
-
-            // The name wasn't trusted enough to link to that account, so it can't be used for a new one either.
-            if (await db.Users.AnyAsync(u => u.Username == username, cancellationToken))
-            {
-                throw new OidcSignInException(
-                    $"A HomePort account with your username already exists but can't be linked to {providerName} automatically. Sign in to it another way and link {providerName} from the single sign-on settings, or ask an admin.");
-            }
-
-            // Nor may a new account's name be another account's principal name or address: typed at the password sign-in,
-            // it would then find the wrong account.
-            if (await HomePort.Web.Users.Identity.UserIdentity.TakenByAsync(db, username, 0, cancellationToken) is not null)
-            {
-                throw new OidcSignInException(
-                    $"Your {providerName} username is already the principal name or email address of another HomePort account, so no new account was made for you. Ask an admin.");
-            }
-
-            // Only an address the provider vouches for, and only one no other account has as a name or address: an
-            // unverified claim must never take someone else's address (and with it their password sign-in by address).
-            var email = identity.TrustedEmail?.Trim() is { Length: > 0 and <= 254 } trusted && !User.IsReservedEmail(trusted) &&
-                        await HomePort.Web.Users.Identity.UserIdentity.TakenByAsync(db, trusted, 0, cancellationToken) is null
-                ? trusted
-                : null;
-            user = new User
-            {
-                Username = username,
-                Email = email,
-                GroupId = await ExistingGroupAsync(db, mappedGroup, settings, cancellationToken),
-                Image = identity.Picture is { Length: <= 1000 } picture && Uri.TryCreate(picture, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps ? picture : null,
-                Created = now,
-                AuthSource = "oidc",
-            };
-            db.Users.Add(user);
-            db.ExternalLogins.Add(NewLink(providerId, identity, user, now));
-            created = true;
+            // A new account, made only once the sign-in passed its second step.
+            return null;
         }
         else
         {
@@ -213,13 +268,6 @@ internal static partial class OidcAccounts
         {
             // The unique indexes on the link and on (user, provider) back up the checks above.
             throw new OidcSignInException(conflictMessage);
-        }
-
-        if (created)
-        {
-            // Once it has an id; still inside the write lock, so it commits with the account.
-            db.AuditLog.Add(AdminAudit.CreatedAtSignIn(user, $"with {providerId}", now));
-            await db.SaveChangesAsync(cancellationToken);
         }
 
         return user;

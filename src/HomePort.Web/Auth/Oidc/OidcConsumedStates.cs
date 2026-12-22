@@ -82,15 +82,33 @@ internal sealed class OidcConsumedStates(TimeProvider time, int capacity = 100_0
         }
     }
 
+    /// <summary>
+    /// Forgets <paramref name="state"/> again, for a use that failed before anything was saved: the same state may then
+    /// be used once more.
+    /// </summary>
+    public void Forget(string state)
+    {
+        lock (_lock)
+        {
+            _consumed.Remove(state);
+        }
+    }
+
     // Entries can expire out of order (each keeps its own cookie's deadline), so look at all of them. Only expired
-    // ones go. This runs at most once a minute, or when the set is full, so the full pass is cheap enough.
+    // ones go, and ones forgotten already (Forget leaves them in the queue). This runs at most once a minute, or when
+    // the set is full, so the full pass is cheap enough.
     private void Sweep(DateTimeOffset now)
     {
         var count = _order.Count;
         for (var i = 0; i < count; i++)
         {
             var state = _order.Dequeue();
-            if (_consumed[state] <= now)
+            if (!_consumed.TryGetValue(state, out var keepUntil))
+            {
+                continue;
+            }
+
+            if (keepUntil <= now)
             {
                 _consumed.Remove(state);
             }

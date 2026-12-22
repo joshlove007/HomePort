@@ -281,6 +281,53 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.Equal(counts ? null : OidcAdminActions.LastSignInMethod, refused);
     }
 
+    [Theory]
+    [InlineData("no rule", true)]
+    [InlineData("trusted provider, never proved a step", false)]
+    [InlineData("trusted provider, proved a step before", true)]
+    [InlineData("trusted provider, homeport code", true)]
+    [InlineData("untrusted provider", false)]
+    [InlineData("untrusted provider, proved a step before", false)]
+    [InlineData("untrusted provider, homeport code", true)]
+    public async Task A_single_sign_on_link_counts_only_while_its_two_factor_rule_can_be_met(string state, bool counts)
+    {
+        await _test.ConfigureAsync("keycloak");
+        await _test.ConfigureAsync("authentik", provider: p =>
+        {
+            p.TwoFactor = state == "no rule" ? OidcProviderSettings.TwoFactorNone : OidcProviderSettings.TwoFactorEveryone;
+            p.TrustProviderTwoFactor = !state.StartsWith("untrusted", StringComparison.Ordinal);
+        });
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User);
+        if (state.EndsWith("homeport code", StringComparison.Ordinal))
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(alice.Id), "JBSWY3DPEHPK3PXP", Ct);
+        }
+
+        var keycloak = await _test.WithDbAsync(async db =>
+        {
+            var link = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow };
+            db.ExternalLogins.AddRange(link, new ExternalLogin { Provider = "authentik", Issuer = FakeIdp.Issuer, Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow });
+            if (state.EndsWith("proved a step before", StringComparison.Ordinal))
+            {
+                var now = DateTime.UtcNow;
+                db.Sessions.Add(new Session
+                {
+                    Id = Guid.NewGuid().ToString("N"), UserId = alice.Id, Created = now, LastSeen = now, Expires = now.AddHours(1),
+                    Method = OidcSessionInfo.MethodFor("authentik"), SecondFactor = OidcAssurance.ByProvider,
+                });
+            }
+
+            await db.SaveChangesAsync(Ct);
+            return link.Id;
+        });
+
+        var files = await SignInMethods.PrepareAsync(_test.Scopes, Ct);
+        await using var check = _test.App.Services.CreateAsyncScope();
+
+        Assert.Equal(counts, await SignInMethods.HasAnyAsync(check.ServiceProvider, alice, [keycloak], files, Ct));
+    }
+
     [Fact]
     public async Task An_entra_certificate_link_counts_only_while_homeport_has_its_certificate()
     {

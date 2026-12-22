@@ -433,6 +433,36 @@ public sealed class OidcTrustTests : IDisposable
     }
 
     [Fact]
+    public async Task A_new_account_is_made_only_as_its_sign_in_judged_it()
+    {
+        await _test.ConfigureAsync();
+        var identity = new OidcIdentity(FakeIdp.Issuer, "sub-newbie", "newbie", null, null, []);
+        var settings = new OidcSettings();
+        var now = DateTime.UtcNow;
+
+        var (found, planned) = await _test.WithDbAsync(async db => (
+            await OidcAccounts.FindOrLinkAsync(db, settings, "keycloak", "Keycloak", identity, null, false, now, NullLogger.Instance, Ct),
+            await OidcAccounts.NewAccountAsync(db, settings, "Keycloak", identity, null, now, Ct)));
+        Assert.Null(found);
+        Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(u => u.Username == "newbie", Ct)));
+
+        // Judged for another group than it would get now: nothing is made.
+        await Assert.ThrowsAsync<OidcSignInException>(() => _test.WithDbAsync(db =>
+            OidcAccounts.CreateAsync(db, settings, "keycloak", "Keycloak", identity, null, new User { Username = planned.Username, GroupId = GroupLevels.Admin }, now, Ct)));
+        Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(u => u.Username == "newbie", Ct)));
+
+        var made = await _test.WithDbAsync(db => OidcAccounts.CreateAsync(db, settings, "keycloak", "Keycloak", identity, null, planned, now, Ct));
+        Assert.Equal((planned.Username, planned.GroupId), (made.Username, made.GroupId));
+
+        // A second sign-in of the same person judged at the same time as a new account: it never lands on the one just made.
+        var error = await Assert.ThrowsAsync<OidcSignInException>(() => _test.WithDbAsync(db =>
+            OidcAccounts.CreateAsync(db, settings, "keycloak", "Keycloak", identity, null, planned, now, Ct)));
+        Assert.Contains("Please try again", error.Message, StringComparison.Ordinal);
+        Assert.Equal(1, await _test.WithDbAsync(db => db.Users.CountAsync(u => u.Username == "newbie", Ct)));
+        Assert.Equal(1, await _test.WithDbAsync(db => db.AuditLog.CountAsync(a => a.Action == "user.create" && a.UserId == made.Id, Ct)));
+    }
+
+    [Fact]
     public async Task Linking_holds_the_write_lock_from_its_checks_to_its_insert()
     {
         await _test.ConfigureAsync();
@@ -452,8 +482,8 @@ public sealed class OidcTrustTests : IDisposable
             competitor = await Assert.ThrowsAsync<SqliteException>(() => insert.ExecuteNonQueryAsync(Ct));
         }))
         {
-            var user = await OidcAccounts.FindOrCreateAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, DateTime.UtcNow, NullLogger.Instance, Ct);
-            Assert.Equal(carol.Id, user.Id);
+            var user = await OidcAccounts.FindOrLinkAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, DateTime.UtcNow, NullLogger.Instance, Ct);
+            Assert.Equal(carol.Id, user!.Id);
         }
 
         Assert.Equal(5, competitor!.SqliteErrorCode); // SQLITE_BUSY
@@ -473,7 +503,7 @@ public sealed class OidcTrustTests : IDisposable
         await using (var db = DbWithInterceptor(context => InsertCompetingLinkAsync(context, carol.Id)))
         {
             var error = await Assert.ThrowsAsync<OidcSignInException>(() =>
-                OidcAccounts.FindOrCreateAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, DateTime.UtcNow, NullLogger.Instance, Ct));
+                OidcAccounts.FindOrLinkAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, DateTime.UtcNow, NullLogger.Instance, Ct));
             Assert.Contains("already linked to a different Keycloak identity", error.Message, StringComparison.Ordinal);
         }
 
