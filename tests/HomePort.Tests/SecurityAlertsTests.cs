@@ -283,6 +283,26 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task A_plan_a_token_made_alerts_that_an_agent_asked_for_a_change()
+    {
+        await UseSettingsAsync(s => s.NewAdmin = false);
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+
+        await Factory.UpdateAsync(async db =>
+        {
+            db.AuditLog.Add(new AuditEntry { Time = Now, Username = "plan-owner", Action = "plan.create", Detail = "Plan pl_TEST: 1 step(s), Normal risk", Via = "api:12" });
+            // One a person made through the API asked for nothing new.
+            db.AuditLog.Add(new AuditEntry { Time = Now, Username = "plan-owner", Action = "plan.create", Detail = "Plan pl_TEST2: 1 step(s), Normal risk", Via = "api" });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        var alert = Assert.Single(await ScanAsync());
+        Assert.Equal((SecurityEvent.AgentPlan, "An agent asked for a change"), (alert.Event, alert.Title));
+        Assert.Contains("Agent plans", alert.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_restart_carries_on_from_where_the_last_look_stopped()
     {
         await UseSettingsAsync();
@@ -454,7 +474,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         var fresh = Status(_ => { });
         Assert.Equal("Not delivering: turn on email, a webhook or ntfy", fresh.Summary);
-        Assert.Equal((AdminStatus.NeedsSetup, false, "6 of 6 alerts on"), (fresh.Status, fresh.Delivering, fresh.EventsText));
+        Assert.Equal((AdminStatus.NeedsSetup, false, "7 of 7 alerts on"), (fresh.Status, fresh.Delivering, fresh.EventsText));
 
         Assert.Equal("Not delivering: webhook needs setup", Status(s => s.Webhook.Enabled = true, secret: false).Summary);
         // Chosen admins who can't get it (demoted, disabled, locked, no address) don't count.
@@ -472,8 +492,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal("Delivering to email and ntfy", working.Summary);
         Assert.Equal((AdminStatus.Ok, "Ready", null), (working.Status, working[AlertChannel.Email].Label, working[AlertChannel.Ntfy].Label));
 
-        var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.BackupRestore, s.Ntfy.Enabled) =
-            (false, false, false, false, false, false, true));
+        var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.BackupRestore, s.AgentPlan, s.Ntfy.Enabled) =
+            (false, false, false, false, false, false, false, true));
         Assert.Equal((AdminStatus.Off, false, "Off: no alerts are switched on"), (quiet.Status, quiet.Delivering, quiet.Summary));
     }
 

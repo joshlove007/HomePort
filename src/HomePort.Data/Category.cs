@@ -25,4 +25,11 @@ public sealed class Category
 
     /// <summary>The category new tabs get when none is given. Only one category has it.</summary>
     public bool IsDefault { get; set; }
+
+    /// <summary>Who manages the category: people in HomePort, or a service integration such as Rigging (as <see cref="Tab.Owner"/>).</summary>
+    public ItemOwner Owner { get; set; }
+
+    /// <summary>The owner's own name for it, for example a Rigging group id. Null for HomePort's own categories.</summary>
+    [MaxLength(100)]
+    public string? OwnerRef { get; set; }
 }

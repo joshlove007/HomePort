@@ -201,71 +201,13 @@ internal static class GateApiEndpoints
         }
 
         var db = call.Db;
-        var options = call.Services.GetRequiredService<HomePortOptions>();
-        string? outcome = null;
-        List<string>? problems = null;
+        AppEdit? edit = null;
         var error = await AdminWrite.RunAsync(db, async () =>
         {
-            if (await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, cancellationToken) is not { } existing)
-            {
-                return new AdminError(StatusCodes.Status404NotFound, "There's no gated app with that id.", Code: "gate.app-not-found");
-            }
-
-            var context = await ContextAsync(call, cancellationToken);
-            if (ETags.Mismatch(View(existing, context).ETag, ifMatch) is { } changedSince)
-            {
-                return changedSince;
-            }
-
-            if (call.MayChange(existing.Owner) is { } notYours)
-            {
-                return notYours;
-            }
-
-            if (existing.PathPrefix is not null)
-            {
-                return new AdminError(StatusCodes.Status403Forbidden,
-                    "This is a path-mode app: it shares HomePort's origin, so only an Admin signed in to HomePort changes it, in the tab editor.", Code: "gate.path-mode");
-            }
-
-            if (existing.TabId is not null && (patch.Host is not null || patch.Group is not null))
-            {
-                return Problem("This app follows its tab: change its host and group in the tab editor.");
-            }
-
-            var users = context.Names.Users.Select(pair => (pair.Key, pair.Value)).ToList();
-            var form = GateAdmin.ToForm(existing, context.Names.Users.Keys.ToHashSet(), context.Names.Groups.Select(g => g.Id).ToHashSet());
-            form.Host = patch.Host ?? form.Host;
-            problems = [];
-            GateImport.ApplyFields(patch, form, users, context.Names.Groups, problems);
-            if (problems.Count > 0)
-            {
-                return Problem("Some fields can't be read; see errors.");
-            }
-
-            var (app, changed, stageError) = await GateAdmin.StageAppAsync(db, call.Time, options, form);
-            if (stageError is not null)
-            {
-                return stageError;
-            }
-
-            if (changed is not { Count: > 0 })
-            {
-                outcome = "No change";
-                return null;
-            }
-
-            if (GateImport.TouchesAccess(changed, app!) && NeedsHighRisk(call))
-            {
-                return HighRisk("Changing who gets into an app");
-            }
-
-            await db.SaveChangesAsync(cancellationToken);
-            AdminAudit.Add(call, "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
-            await db.SaveChangesAsync(cancellationToken);
-            outcome = "Updated: " + GateImport.Changes(changed, app, context.Names, context.GateLan);
-            return null;
+            edit = await UpdateAppAsync(call, id, patch, ifMatch, cancellationToken);
+            return edit.Error;
         }, cancellationToken);
+        var (outcome, problems) = (edit?.Outcome, edit?.Problems);
         if (error is not null)
         {
             return problems is { Count: > 0 }
@@ -281,6 +223,76 @@ internal static class GateApiEndpoints
         db.ChangeTracker.Clear();
         var saved = View(await db.GatedApps.AsNoTracking().FirstAsync(a => a.Id == id, cancellationToken), await ContextAsync(call, cancellationToken));
         return ETags.With(TypedResults.Ok(new GateAppChange(outcome!, saved)), saved.ETag);
+    }
+
+    /// <summary>What <see cref="UpdateAppAsync"/> did: its words for the change ("No change" for none), or why not.</summary>
+    internal sealed record AppEdit(string? Outcome, List<string>? Problems, AdminError? Error);
+
+    /// <summary>
+    /// Changes app <paramref name="id"/> as <c>PATCH /gate/apps/{id}</c> and a plan's <c>gate.app.update</c> step do,
+    /// inside the caller's transaction. The caller reloads the gate after the commit unless nothing changed.
+    /// </summary>
+    internal static async Task<AppEdit> UpdateAppAsync(AdminCall call, int id, GateImportApp patch, string? ifMatch, CancellationToken cancellationToken)
+    {
+        var db = call.Db;
+        var options = call.Services.GetRequiredService<HomePortOptions>();
+        if (await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, cancellationToken) is not { } existing)
+        {
+            return new(null, null, new AdminError(StatusCodes.Status404NotFound, "There's no gated app with that id.", Code: "gate.app-not-found"));
+        }
+
+        var context = await ContextAsync(call, cancellationToken);
+        if (ETags.Mismatch(View(existing, context).ETag, ifMatch) is { } changedSince)
+        {
+            return new(null, null, changedSince);
+        }
+
+        if (call.MayChange(existing.Owner) is { } notYours)
+        {
+            return new(null, null, notYours);
+        }
+
+        if (existing.PathPrefix is not null)
+        {
+            return new(null, null, new AdminError(StatusCodes.Status403Forbidden,
+                "This is a path-mode app: it shares HomePort's origin, so only an Admin signed in to HomePort changes it, in the tab editor.", Code: "gate.path-mode"));
+        }
+
+        if (existing.TabId is not null && (patch.Host is not null || patch.Group is not null))
+        {
+            return new(null, null, Problem("This app follows its tab: change its host and group in the tab editor."));
+        }
+
+        var users = context.Names.Users.Select(pair => (pair.Key, pair.Value)).ToList();
+        var form = GateAdmin.ToForm(existing, context.Names.Users.Keys.ToHashSet(), context.Names.Groups.Select(g => g.Id).ToHashSet());
+        form.Host = patch.Host ?? form.Host;
+        var problems = new List<string>();
+        GateImport.ApplyFields(patch, form, users, context.Names.Groups, problems);
+        if (problems.Count > 0)
+        {
+            return new(null, problems, Problem("Some fields can't be read; see errors."));
+        }
+
+        var (app, changed, stageError) = await GateAdmin.StageAppAsync(db, call.Time, options, form);
+        if (stageError is not null)
+        {
+            return new(null, null, stageError);
+        }
+
+        if (changed is not { Count: > 0 })
+        {
+            return new("No change", null, null);
+        }
+
+        if (GateImport.TouchesAccess(changed, app!) && HighRisk(call, "Changing who gets into an app") is { } high)
+        {
+            return new(null, null, high);
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        AdminAudit.Add(call, "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
+        await db.SaveChangesAsync(cancellationToken);
+        return new("Updated: " + GateImport.Changes(changed, app, context.Names, context.GateLan), null, null);
     }
 
     private static async Task<IResult> HealthAsync(AdminCall call, CancellationToken cancellationToken)
@@ -371,7 +383,7 @@ internal static class GateApiEndpoints
             error = await AdminWrite.RunAsync(db, async () =>
             {
                 (applied, var importError) = await GateImport.ImportAsync(db, call.Caller, call.Time, options, text, call);
-                return importError ?? (IsHighRisk(applied) && NeedsHighRisk(call) ? HighRisk("Adding apps or changing who gets in") : null);
+                return importError ?? (IsHighRisk(applied) ? HighRisk(call, "Adding apps or changing who gets in") : null);
             }, cancellationToken);
             db.ChangeTracker.Clear();
             plan = applied!;
@@ -467,7 +479,7 @@ internal static class GateApiEndpoints
         _ => "app",
     };
 
-    private static async Task<ViewContext> ContextAsync(AdminCall call, CancellationToken cancellationToken)
+    internal static async Task<ViewContext> ContextAsync(AdminCall call, CancellationToken cancellationToken)
     {
         var db = call.Db;
         var users = await db.Users.AsNoTracking().Select(u => new { u.Id, u.Username }).ToDictionaryAsync(u => u.Id, u => u.Username, cancellationToken);
@@ -480,15 +492,15 @@ internal static class GateApiEndpoints
             call.Services.GetRequiredService<GateConfig>());
     }
 
-    /// <summary>A token without <c>admin:high</c>; people (sessions) decide by their level, as on the gate page.</summary>
-    private static bool NeedsHighRisk(AdminCall call) => call.IsToken && !call.Allows(AgentScopes.AdminHigh);
+    /// <summary>Refused for a token without <c>admin:high</c>; people (sessions) decide by their level, as on the gate page. A plan notes it.</summary>
+    internal static AdminError? HighRisk(AdminCall call, string what) =>
+        call.HighRisk(what, $"{what} is High risk: it needs a token with admin:high, or an Admin on the gate page.");
 
-    private static bool IsHighRisk(GateImportPlan? plan) => plan is not null && (plan.LanChange is not null || plan.Changes.Any(change => change.ChangesAccess));
+    /// <summary>An import that adds apps, changes who gets into one or replaces the gate's LAN networks.</summary>
+    internal static bool IsHighRisk(GateImportPlan? plan) => plan is not null && (plan.LanChange is not null || plan.Changes.Any(change => change.ChangesAccess));
 
-    private static AdminError HighRisk(string what) =>
-        new(StatusCodes.Status403Forbidden, $"{what} is High risk: it needs a token with admin:high, or an Admin on the gate page.", Code: "auth.high-risk");
-
-    private static async Task ReloadAsync(AdminCall call)
+    /// <summary>Loads the gate's saved apps and settings into the running gate, then checks the backends again.</summary>
+    internal static async Task ReloadAsync(AdminCall call)
     {
         await call.Services.GetRequiredService<GateConfig>().ReloadAsync();
         _ = call.Services.GetRequiredService<GateHealth>().CheckAllAsync(CancellationToken.None);

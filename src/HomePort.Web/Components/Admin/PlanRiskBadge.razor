@@ -1,0 +1,8 @@
+@* A plan's risk on the plans pages: High is red and says why it matters, Normal is grey. Words, not colour alone. *@
+<span class="@($"hp-plan-risk {(High ? "hp-plan-risk-high" : "hp-plan-risk-normal")}")"
+      title="@(High ? "High: changes who can sign in or get into apps, or how much an app may do inside HomePort" : "Normal risk")">@(High ? "High risk" : "Normal")</span>
+
+@code {
+    [Parameter]
+    public bool High { get; set; }
+}

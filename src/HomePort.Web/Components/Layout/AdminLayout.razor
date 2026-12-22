@@ -4,6 +4,9 @@
 @using HomePort.Web.Components.Portal
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
+@inject IServiceScopeFactory Scopes
+@inject TimeProvider Time
+@inject AdminChanges Changes
 
 @* Interactive (the admin pages set @rendermode InteractiveServer), so MudBlazor's providers work. The header is the
    portal's own (HomePortHeader, docs/development.md "Header"), so admin and portal are one app; light or dark is its
@@ -116,6 +119,10 @@
     private bool _drawerOpen = true;
     private IReadOnlyList<AdminNavItem> _visibleItems = [];
     private HashSet<string> _folded = [];
+    private int _pendingPlans;
+
+    /// <summary>The entry that shows how many agent plans wait for an Admin (the plans page sits under it).</summary>
+    internal const string PlansEntry = "/admin/api-tokens";
 
     private string Theme => Header?.Theme ?? HeaderTheme.System;
 
@@ -149,7 +156,25 @@
         _isDarkMode = Theme == HeaderTheme.Dark;
         _visibleItems = [.. AdminNav.Items.Where(item => user.Meets(item.MaxLevel))];
         _folded = ParseFolded(NavFolded, AdminNav.Arrange(_visibleItems).Select(group => group.Group).OfType<string>());
+        if (user.Meets(GroupLevels.Admin))
+        {
+            await CountPlansAsync();
+            // The layout outlives page changes: a plan approved or rejected on its page updates the count.
+            Changes.Saved += OnSaved;
+        }
     }
+
+    private async Task CountPlansAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        _pendingPlans = await Plans.PlansAdmin.CountPendingAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), Time.GetUtcNow().UtcDateTime, CancellationToken.None);
+    }
+
+    private void OnSaved(object sender) => _ = InvokeAsync(async () =>
+    {
+        await CountPlansAsync();
+        StateHasChanged();
+    });
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -192,6 +217,10 @@
             {
                 @* A page about one app shows that app's logo, so Plex and Jellyfin don't share a glyph. *@
                 <MudNavLink Href="@item.Href" Match="match" Class="@($"hp-admin-nav-has-logo {here}".Trim())"><span class="hp-admin-nav-logo" aria-hidden="true"><TabIconView Icon="logo" /></span>@item.Title</MudNavLink>
+            }
+            else if (item.Href == PlansEntry && _pendingPlans > 0)
+            {
+                <MudNavLink Href="@item.Href" Icon="@item.Icon" Match="match" Class="@here">@item.Title<span class="hp-nav-badge" title="Agent plans waiting for approval">@_pendingPlans<span class="hp-visually-hidden"> agent plan(s) waiting for approval</span></span></MudNavLink>
             }
             else
             {
@@ -247,6 +276,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        Changes.Saved -= OnSaved;
         if (_themeScript is not null)
         {
             try

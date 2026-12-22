@@ -29,11 +29,6 @@ internal static class ApiTokensAdmin
     public const int AgentNameLimit = 60;
     public const int NetworkLimit = 10;
 
-    /// <summary>Wrong two-factor codes for <see cref="AgentScopes.AdminHigh"/> per Admin before it waits.</summary>
-    public const int CodeAttempts = 5;
-
-    public static readonly TimeSpan CodeWindow = TimeSpan.FromMinutes(15);
-
     /// <summary>What to make.</summary>
     /// <param name="Name">A script token's name; ignored for an agent token, whose name is "&lt;agent&gt; for &lt;admin&gt;".</param>
     internal sealed record TokenRequest(string? Name, int Days, IReadOnlyList<string> Scopes)
@@ -260,37 +255,20 @@ internal static class ApiTokensAdmin
     private static async Task<AdminError?> CheckHighAsync(AdminCall call, User owner, TokenRequest request, CancellationToken cancellationToken)
     {
         if (call.Via.Kind != AdminVia.Ui || call.Caller.Id != owner.Id ||
-            call.Services.GetService<RequestLimits>() is not { } limits || call.Services.GetService<SecretStore>() is not { } secrets)
+            call.Services.GetService<RequestLimits>() is null || call.Services.GetService<SecretStore>() is null)
         {
             return new AdminError(StatusCodes.Status403Forbidden,
                 "admin:high is only made on the API tokens page, by the Admin it's for, with their two-factor code.", Code: "token.high-needs-page");
         }
 
-        var key = "admin-high-code:" + owner.Id.ToString(CultureInfo.InvariantCulture);
-        if (limits.IsLimited(key, CodeAttempts, CodeWindow))
+        return await FreshCode.CheckAsync(call, owner, request.TwoFactorCode, "admin-high-code", cancellationToken) switch
         {
-            return new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "token.high-code-limit");
-        }
-
-        var secret = await secrets.GetAsync(PasswordSignIn.TotpSecretName(owner.Id), cancellationToken);
-        if (!Totp.IsUsableSecret(secret))
-        {
-            return new AdminError(StatusCodes.Status409Conflict,
-                "Turn on two-factor sign-in for your account first (Account > Security): admin:high needs your code.", Code: "token.high-needs-2fa");
-        }
-
-        // Only a newer step than the last one used counts, and claiming it is one conditional update, so a code works once.
-        if (Totp.Match(secret!, request.TwoFactorCode, call.Time.GetUtcNow(), owner.TotpLastStep) is not { } step ||
-            await call.Db.Users
-                .Where(u => u.Id == owner.Id && (u.TotpLastStep == null || u.TotpLastStep < step))
-                .ExecuteUpdateAsync(u => u.SetProperty(x => x.TotpLastStep, step), cancellationToken) != 1)
-        {
-            limits.Hit(key);
-            return new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "token.high-code");
-        }
-
-        owner.TotpLastStep = step;
-        return null;
+            FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "token.high-code-limit"),
+            FreshCodeResult.NoTwoFactor => new AdminError(StatusCodes.Status409Conflict,
+                "Turn on two-factor sign-in for your account first (Account > Security): admin:high needs your code.", Code: "token.high-needs-2fa"),
+            FreshCodeResult.Wrong => new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "token.high-code"),
+            _ => null,
+        };
     }
 
     /// <summary>The tokens, newest first, from <paramref name="afterId"/> (a page's cursor) on.</summary>

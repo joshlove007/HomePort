@@ -88,6 +88,45 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
     public ItemOwner OwnerForNew => OwnerScope ?? ItemOwner.HomePort;
 
     /// <summary>
+    /// For a reorder by a call limited to one owner: null when <paramref name="ids"/> only moves that owner's items, so
+    /// everyone else's keep their order among themselves (compared with <paramref name="current"/>); else the refusal.
+    /// </summary>
+    public AdminError? MayReorder(IReadOnlyList<int> ids, IReadOnlyList<int> current, IReadOnlyDictionary<int, ItemOwner> owners)
+    {
+        if (OwnerScope is not { } only)
+        {
+            return null;
+        }
+
+        var mismatch = ids.Where(id => owners[id] != only).Zip(current.Where(id => owners[id] != only)).FirstOrDefault(pair => pair.First != pair.Second);
+        return mismatch == default ? null : MayChange(owners[mismatch.First]);
+    }
+
+    /// <summary>
+    /// Set while a plan's steps run (<see cref="Plans.PlanRunner"/>): a High-risk part of a change is noted here instead
+    /// of refused, so the plan says what needs an Admin's approval. Null for every other call.
+    /// </summary>
+    public List<string>? HighRiskNotes { get; init; }
+
+    /// <summary>
+    /// The one check for a High-risk part of a change (<paramref name="what"/>): noted while planning
+    /// (<see cref="HighRiskNotes"/>); else refused for a token without <c>admin:high</c> (<paramref name="refusal"/>);
+    /// people decide by their level, as on the admin pages.
+    /// </summary>
+    public AdminError? HighRisk(string what, string refusal)
+    {
+        if (HighRiskNotes is { } notes)
+        {
+            notes.Add(what);
+            return null;
+        }
+
+        return IsToken && !Allows(AdminApi.AgentScopes.AdminHigh)
+            ? new AdminError(StatusCodes.Status403Forbidden, refusal, Code: "auth.high-risk")
+            : null;
+    }
+
+    /// <summary>
     /// A token that may plan but not apply (no <c>config:apply</c>): every plan it makes needs a person's approval before
     /// it applies, even when all its steps are Normal risk (<see cref="AdminApi.PlanRules"/>).
     /// </summary>

@@ -19,11 +19,18 @@ public sealed class AgentPlan
     [MaxLength(40)]
     public required string Id { get; set; }
 
-    /// <summary><c>pending</c>, <c>approved</c>, <c>applied</c>, <c>stale</c>, <c>expired</c> or <c>refused</c>.</summary>
+    /// <summary>
+    /// <c>pending</c>, <c>applied</c>, <c>stale</c> (something it touches changed, or a step was refused, when an Admin
+    /// tried to apply it), <c>rejected</c> (by an Admin), <c>cancelled</c> (by its maker) or <c>expired</c>.
+    /// </summary>
     [MaxLength(12)]
     public required string Status { get; set; }
 
-    /// <summary>SHA-256 of the plan's operations (lower-case hex): an approval is for exactly these.</summary>
+    /// <summary>Why it was rejected, cancelled or went stale, in HomePort's words or the rejecting Admin's; for the agent.</summary>
+    [MaxLength(500)]
+    public string? Reason { get; set; }
+
+    /// <summary>SHA-256 of <see cref="Operations"/> as stored (lower-case hex), worked out by HomePort: an approval is for exactly these.</summary>
     [MaxLength(64)]
     public required string Hash { get; set; }
 

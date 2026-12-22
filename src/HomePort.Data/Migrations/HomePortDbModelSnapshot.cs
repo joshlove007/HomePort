@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222095637_AddOidcProviderReady";
+    public override string LastMigrationId => "20261222125356_AddCategoryOwnerAndPlans";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -121,6 +121,10 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
 
                 b.Property<bool>("PlanOnly")
                     .HasColumnType("INTEGER");
+
+                b.Property<string>("Reason")
+                    .HasMaxLength(500)
+                    .HasColumnType("TEXT");
 
                 b.Property<string>("Risk")
                     .IsRequired()
@@ -434,6 +438,17 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<int>("Order")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("Owner")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasMaxLength(10)
+                    .HasColumnType("TEXT")
+                    .HasDefaultValue("homeport");
+
+                b.Property<string>("OwnerRef")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
                 b.HasKey("Id");
 
                 b.HasIndex("CategoryId")
@@ -441,6 +456,8 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
 
                 b.HasIndex("Name")
                     .IsUnique();
+
+                b.HasIndex("Owner", "OwnerRef");
 
                 b.ToTable("Categories");
             });
