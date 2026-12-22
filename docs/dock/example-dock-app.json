@@ -15,7 +15,7 @@
     "permissions": ["clipboard-write", "publickey-credentials-get"],
     "sandbox": ["allow-downloads", "allow-modals"]
   },
-  "capabilities": ["theme", "navigate", "sections", "badge", "search", "shortcuts"],
+  "capabilities": ["theme", "navigate", "sections", "badge", "search", "shortcuts", "surfaces", "status"],
   "sections": [
     { "id": "home", "label": "Home", "path": "/", "requires": "signed-in" },
     { "id": "me", "label": "My profile", "path": "/me", "requires": "signed-in" },
@@ -26,9 +26,17 @@
   ],
   "links": [
     { "rel": "account", "path": "/me", "label": "My profile" },
-    { "rel": "password", "path": "/password", "label": "Change password" }
+    { "rel": "password", "path": "/password", "label": "Change password" },
+    { "rel": "signin", "path": "/signin", "label": "Sign in" }
   ],
   "search": { "maxResults": 15, "timeoutMs": 500, "minQueryLength": 2 },
+  "surfaces": {
+    "account.profile": { "path": "/dock/surface/account-profile", "minHeight": 160 },
+    "account.security": { "path": "/dock/surface/account-security", "minHeight": 160 },
+    "admin.user": { "path": "/dock/surface/admin-user", "minHeight": 200 }
+  },
+  "status": { "path": "/api/dock/v1/status" },
   "pairing": { "url": "/connect/dock" },
-  "homepage": "https://github.com/joshlove007/SHIP"
+  "homepage": "https://github.com/joshlove007/SHIP",
+  "agent": { "mcp": "/mcp", "openapi": "/openapi.json" }
 }
