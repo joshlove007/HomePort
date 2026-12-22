@@ -345,8 +345,10 @@
         try
         {
             await using var scope = Scopes.CreateAsyncScope();
-            var found = await DockConnect.FindAsync(scope.ServiceProvider, await CallerAsync(), Tab.Url, Host, superseded);
-            if (superseded.IsCancellationRequested)
+            var address = Tab.Url;
+            var found = await DockConnect.FindAsync(scope.ServiceProvider, await CallerAsync(), address, Host, superseded);
+            // Superseded, or the address was edited while it looked: the answer belongs to an address that's gone.
+            if (superseded.IsCancellationRequested || Tab.Url != address)
             {
                 return;
             }
@@ -363,7 +365,7 @@
             }
 
             _manifest = manifest;
-            _manifestFor = Tab.Url;
+            _manifestFor = address;
             // Consent is for this app only: never carried over from one looked up before.
             _sameSiteConfirmed = false;
             _acceptCookies = false;
