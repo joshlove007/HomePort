@@ -104,14 +104,15 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
         }
 
         var trimmed = value?.Trim() ?? string.Empty;
-        return trimmed.Length > OwnerRefLimit || trimmed.Any(NotPrintable)
+        // Whole characters, so one above U+FFFF (a tag character, say) is judged as itself; a broken pair is refused.
+        return trimmed.Length > OwnerRefLimit || trimmed.EnumerateRunes().Any(r => r == System.Text.Rune.ReplacementChar || NotPrintable(System.Text.Rune.GetUnicodeCategory(r)))
             ? new AdminError(StatusCodes.Status422UnprocessableEntity, $"ownerRef is at most {OwnerRefLimit} printable characters.", Code: "validation")
             : null;
     }
 
     // Nothing invisible or that turns text around (a zero-width space, a right-to-left override), which could make an id
     // look like another on the approval page.
-    private static bool NotPrintable(char c) => char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Control
+    private static bool NotPrintable(System.Globalization.UnicodeCategory category) => category is System.Globalization.UnicodeCategory.Control
         or System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.LineSeparator
         or System.Globalization.UnicodeCategory.ParagraphSeparator or System.Globalization.UnicodeCategory.PrivateUse
         or System.Globalization.UnicodeCategory.OtherNotAssigned;

@@ -156,6 +156,8 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         using var tooLong = await PostAsync(rigging, Steps(new { op = "tab.update", id = own, body = new { ownerRef = new string('x', 101) } }));
         using var invisible = await PostAsync(rigging, Steps(new { op = "tab.update", id = own, body = new { ownerRef = "app\u200Bid" } }));
         using var reversed = await PostAsync(rigging, Steps(new { op = "tab.update", id = own, body = new { ownerRef = "app\u202Eid" } }));
+        using var tagged = await PostAsync(rigging, Steps(new { op = "tab.update", id = own, body = new { ownerRef = "app\U000E0041" } }));
+        using var emoji = await PostAsync(rigging, Steps(new { op = "tab.update", id = own, body = new { ownerRef = "app-\U0001F600" } }));
         using var categoryOwner = await PostAsync(rigging, Steps(new { op = "tab.update", id = own, body = new { ping = true } },
             new { op = "category.create", body = new { name = Unique("Mine"), image = "x.png", owner = "homeport" } }));
         using var importOwner = await PostAsync(rigging, Steps(new
@@ -170,7 +172,8 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         Assert.Equal("plan.owner-not-settable", await CodeAsync(importOwner));
         Assert.Equal(("plan.owner-ref-needs-owner", "plan.owner-ref-needs-owner"), (await CodeAsync(refWithoutOwner), await CodeAsync(importRefWithoutOwner)));
         Assert.Equal(("validation", "validation"), (await CodeAsync(unprintable), await CodeAsync(tooLong)));
-        Assert.Equal(("validation", "validation"), (await CodeAsync(invisible), await CodeAsync(reversed)));
+        Assert.Equal(("validation", "validation", "validation"), (await CodeAsync(invisible), await CodeAsync(reversed), await CodeAsync(tagged)));
+        Assert.Equal(HttpStatusCode.Created, emoji.StatusCode);
         Assert.Equal(HttpStatusCode.Created, edit.StatusCode);
 
         // The tab is HomePort's by the time an Admin approves: the Rigging plan doesn't touch it.
