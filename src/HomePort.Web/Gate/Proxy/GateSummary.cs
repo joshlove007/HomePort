@@ -100,10 +100,29 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
         var lanBypass = hasLan && rest.Lan != rest.Elsewhere && rest.Lan.Verdict == GateVerdict.Anyone;
         foreach (var part in parts.Skip(1))
         {
-            var text = part.Lan == part.Elsewhere
-                ? Describe(part.Elsewhere, route, names) + (lanBypass && part.Lan.Verdict == GateVerdict.SignIn ? ", even on your LAN" : string.Empty)
-                : $"on your LAN {Describe(part.Lan, route, names)}; elsewhere {Describe(part.Elsewhere, route, names)}";
-            lines.Add(new(string.Join(", ", part.Paths), text));
+            lines.Add(new(string.Join(", ", part.Paths), Text(part)));
+        }
+
+        // Spellings the gate answers more strictly than the lines above say: whenever a backend could read a path another
+        // way it takes every answer that might apply. Another letter case of a rule's path, and paths with %-escapes,
+        // backslashes, ";", "//" and the like. Each is a real path, so the summary can be checked against the gate.
+        foreach (var named in parts.Skip(1).ToList())
+        {
+            foreach (var path in named.Paths)
+            {
+                if (OtherCase(path) is { } other && !paths.Contains(other, StringComparer.Ordinal) && Part([other], other) is var variant && !SameAnswer(variant, named))
+                {
+                    parts.Add(variant);
+                    lines.Add(new($"{path} in another letter case ({other})", Text(variant)));
+                }
+            }
+        }
+
+        var odd = Part([OddPath], OddPath);
+        if (parts.Any(part => !SameAnswer(part, odd)))
+        {
+            parts.Add(odd);
+            lines.Add(new("Paths with %-escapes, \\, ;, // or a part ending in a dot", Text(odd)));
         }
 
         if (unfinishedRules > 0)
@@ -112,6 +131,23 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
         }
 
         return new GateSummary(parts, lines);
+
+        string Text(GateSummaryPart part) => part.Lan == part.Elsewhere
+            ? Describe(part.Elsewhere, route, names) + (lanBypass && part.Lan.Verdict == GateVerdict.SignIn ? ", even on your LAN" : string.Empty)
+            : $"on your LAN {Describe(part.Lan, route, names)}; elsewhere {Describe(part.Elsewhere, route, names)}";
+    }
+
+    /// <summary>A path backends could read more than one way (<see cref="GatePathRules.Segments"/>), standing for all of them.</summary>
+    internal const string OddPath = "/odd;path";
+
+    private static bool SameAnswer(GateSummaryPart a, GateSummaryPart b) => a.Lan == b.Lan && a.Elsewhere == b.Elsewhere;
+
+    /// <summary>The path in capitals, or in small letters when it already is in capitals; null when it has no letters.</summary>
+    private static string? OtherCase(string path)
+    {
+        var upper = path.ToUpperInvariant();
+        var other = upper != path ? upper : path.ToLowerInvariant();
+        return other == path ? null : other;
     }
 
     /// <summary>The summary of what the admin form holds now, as if it were saved (fields that can't be saved yet count as empty).</summary>

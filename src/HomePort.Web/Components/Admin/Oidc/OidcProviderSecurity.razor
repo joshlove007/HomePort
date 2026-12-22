@@ -10,7 +10,8 @@
             provider's own key list names. That protects you if the provider's website is taken over. Compare each thumbprint with
             the one the provider shows in its own settings before you pin it. With nothing pinned, any key it publishes is accepted.
             With keys pinned, names, email and groups come from the signed ID token only (userinfo isn't asked, as it isn't signed;
-            Entra's group overage and other addresses still come from Microsoft Graph at its fixed address).
+            Entra's group overage and other addresses still come from Microsoft Graph at its fixed address, unless you use only the
+            signed ID token below).
         </MudText>
 
         @if (_keysError is not null)
@@ -98,6 +99,16 @@
             <MudText Typo="Typo.body2" Class="mud-text-secondary">Pins take effect when you save.</MudText>
             <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="LoadAsync">Read the keys again</MudButton>
         </div>
+        @if (Preset.IsEntra)
+        {
+            <MudSwitch T="bool" Value="Settings.IdTokenOnly" ValueChanged="@(value => SetAsync(() => Settings.IdTokenOnly = value))" Color="Color.Primary" Class="mt-4"
+                       Disabled="ReadOnly" Label="Use only the signed ID token (never ask Microsoft Graph)" />
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                HomePort then takes groups and addresses from the ID token alone: other addresses come from its claims, and someone in
+                more groups than the token can list (group overage) can't sign in. To avoid that, set the app registration's token
+                configuration to send only the groups assigned to the application. Best together with pinned keys.
+            </MudText>
+        }
     </MudCardContent>
 </MudCard>
 

@@ -190,6 +190,62 @@ public sealed class DatabaseTests
         }
     }
 
+    [Fact]
+    public async Task Going_back_before_app_addresses_removes_path_mode_apps_and_gives_their_tabs_the_apps_address()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), $"homeport-path-down-{Guid.NewGuid():N}.db");
+        try
+        {
+            var options = new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={path};Pooling=False").Options;
+            await using var db = new HomePortDb(options);
+            var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+            var all = db.Database.GetMigrations().ToList();
+            var addresses = all.FindIndex(m => m.EndsWith("_AddGatedAppBarAndAddresses", StringComparison.Ordinal));
+            Assert.True(addresses > 0, "The app addresses migration is missing");
+            await migrator.MigrateAsync(all[addresses], cancel);
+
+            var connection = db.Database.GetDbConnection();
+            await connection.OpenAsync(cancel);
+            await InsertAsync(connection, "Tabs", new() { ["Id"] = 1, ["Name"] = "Jellyfin", ["Url"] = "https://portal.example.com/jelly/" }, cancel);
+            await InsertAsync(connection, "Tabs", new() { ["Id"] = 2, ["Name"] = "Sonarr", ["Url"] = "https://elsewhere.example.com/" }, cancel);
+            await InsertAsync(connection, "GatedApps", new() { ["Id"] = 1, ["Host"] = "portal.example.com", ["PathPrefix"] = "/jelly", ["BackendUrl"] = "http://192.168.0.22:8096/", ["TabId"] = 1 }, cancel);
+            await InsertAsync(connection, "GatedApps", new() { ["Id"] = 2, ["Host"] = "portal.example.com", ["PathPrefix"] = "/sonarr", ["BackendUrl"] = "http://192.168.0.23:8989/", ["TabId"] = 2 }, cancel);
+            await InsertAsync(connection, "GatedApps", new() { ["Id"] = 3, ["Host"] = "wiki.example.com", ["BackendUrl"] = "http://192.168.0.24/" }, cancel);
+            // HomePort on a port of its own: the tab's address has it, the app's host doesn't.
+            await InsertAsync(connection, "Tabs", new() { ["Id"] = 3, ["Name"] = "Radarr", ["Url"] = "https://Portal.example.com:8443/radarr/" }, cancel);
+            await InsertAsync(connection, "GatedApps", new() { ["Id"] = 4, ["Host"] = "portal.example.com", ["PathPrefix"] = "/radarr", ["BackendUrl"] = "http://192.168.0.25:7878/", ["TabId"] = 3 }, cancel);
+            await InsertAsync(connection, "GateHandshakeCodes", new() { ["Id"] = "code", ["AppId"] = 1, ["SessionId"] = "s" }, cancel);
+
+            await migrator.MigrateAsync(all[addresses - 1], cancel);
+
+            Assert.Equal(["wiki.example.com"], await ReadAsync(connection, """SELECT "Host" FROM "GatedApps" """, cancel));
+            Assert.Empty(await ReadAsync(connection, """SELECT "Id" FROM "GateHandshakeCodes" """, cancel));
+            // The tab that opened the path-mode app opens the app itself again; one pointing elsewhere is left alone.
+            Assert.Equal(["http://192.168.0.22:8096/", "https://elsewhere.example.com/", "http://192.168.0.25:7878/"], await ReadAsync(connection, """SELECT "Url" FROM "Tabs" ORDER BY "Id" """, cancel));
+            await connection.CloseAsync();
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            File.Delete(path);
+        }
+    }
+
+    private static async Task<List<string>> ReadAsync(System.Data.Common.DbConnection connection, string sql, CancellationToken cancel)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await using var reader = await command.ExecuteReaderAsync(cancel);
+        var values = new List<string>();
+        while (await reader.ReadAsync(cancel))
+        {
+            values.Add(reader.GetValue(0).ToString()!);
+        }
+
+        return values;
+    }
+
     private static async Task ExecuteAsync(System.Data.Common.DbConnection connection, string sql, CancellationToken cancel)
     {
         await using var command = connection.CreateCommand();

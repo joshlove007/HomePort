@@ -57,7 +57,10 @@ public sealed class Session
     /// <summary>Single sign-on only: when the person last proved who they are at the provider (<c>auth_time</c>), refreshed by a re-check.</summary>
     public DateTime? AuthTime { get; set; }
 
-    /// <summary>Single sign-on only: the provider's session id (<c>sid</c>), which its logout requests name.</summary>
+    /// <summary>
+    /// Single sign-on only: the provider's session id (<c>sid</c>), which its logout requests name. One longer than 200
+    /// characters is kept as <c>sha256:</c> and its hash (<c>OidcSessionInfo.StoredSid</c>).
+    /// </summary>
     [MaxLength(200)]
     public string? ProviderSid { get; set; }
 
