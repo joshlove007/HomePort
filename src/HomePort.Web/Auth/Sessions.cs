@@ -19,8 +19,9 @@ internal static class Sessions
     /// Records a new session for <paramref name="user"/> and issues the cookie. Sign-in flows call this after checking
     /// credentials, then <see cref="SignInHooks.RunSignedInAsync"/>. A sign-in's <paramref name="audit"/> entry, when
     /// given, is written in the same save and names the session (<see cref="AuditEntry.SessionId"/>).
+    /// <paramref name="passwordExpires"/> is when the directory said the password expires, if it said.
     /// </summary>
-    public static async Task<Session> StartAsync(HttpContext context, User user, TimeSpan lifetime, AuditEntry? audit = null)
+    public static async Task<Session> StartAsync(HttpContext context, User user, TimeSpan lifetime, AuditEntry? audit = null, DateTime? passwordExpires = null)
     {
         var db = context.RequestServices.GetRequiredService<HomePortDb>();
         var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
@@ -34,6 +35,7 @@ internal static class Sessions
             LastSeen = now,
             IpAddress = context.Connection.RemoteIpAddress?.ToString(),
             UserAgent = userAgent.Length > 500 ? userAgent[..500] : userAgent,
+            PasswordExpires = passwordExpires,
         };
         db.Sessions.Add(session);
         if (audit is not null)

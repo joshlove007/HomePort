@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 
@@ -97,7 +98,7 @@ internal static class TabsCompatEndpoints
         return OrganizrResponse.Success(message: "Tab added");
     }
 
-    private static async Task<IResult> UpdateAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
+    private static async Task<IResult> UpdateAsync(int id, HttpContext http, HomePortDb db, TimeProvider time, GateConfig gate)
     {
         var cancellationToken = http.RequestAborted;
         if (!await db.Tabs.AnyAsync(t => t.Id == id, cancellationToken))
@@ -111,6 +112,7 @@ internal static class TabsCompatEndpoints
             return OrganizrResponse.Error("no data was sent", StatusCodes.Status422UnprocessableEntity);
         }
 
+        var gateChanged = false;
         var error = await AdminWrite.RunAsync(db, async () =>
         {
             // Read again inside the transaction: the tab may have gone meanwhile.
@@ -131,10 +133,24 @@ internal static class TabsCompatEndpoints
             }
 
             await TabRules.ClearOtherDefaultsAsync(db, tab, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+            // A tab with an app address on the gate: removed when it no longer opens "this window", its group kept equal
+            // to the tab's, and only an Admin may change either (the same rules as the tab editor).
+            (gateChanged, var addressError) = await AppAddresses.SyncFromApiAsync(db, http.RequestServices, CompatCaller.From(http), time, tab);
+            if (addressError is not null)
+            {
+                return addressError;
+            }
+
             AdminAudit.Add(db, CompatCaller.From(http), time, "tab.update", AdminAudit.Describe("Tab", tab.Id, tab.Name, changed));
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
+        if (error is null && gateChanged)
+        {
+            await gate.ReloadAsync(cancellationToken);
+        }
+
         return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "Tab info updated");
     }
 
@@ -167,18 +183,45 @@ internal static class TabsCompatEndpoints
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
-    private static async Task<IResult> DeleteAsync(int id, HttpContext http, HomePortDb db, SettingsStore settings, TimeProvider time)
+    private static async Task<IResult> DeleteAsync(int id, HttpContext http, HomePortDb db, SettingsStore settings, TimeProvider time, GateConfig gate)
     {
         var cancellationToken = http.RequestAborted;
-        var tab = await db.Tabs.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
-        if (tab is null)
+        if (!await db.Tabs.AnyAsync(t => t.Id == id, cancellationToken))
         {
             return OrganizrResponse.Error("id not found", StatusCodes.Status404NotFound);
         }
 
-        db.Tabs.Remove(tab);
-        AdminAudit.Add(db, CompatCaller.From(http), time, "tab.delete", AdminAudit.Describe("Tab", tab.Id, tab.Name));
-        await db.SaveChangesAsync(cancellationToken);
+        var gateChanged = false;
+        var error = await AdminWrite.RunAsync(db, async () =>
+        {
+            var tab = await db.Tabs.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+            if (tab is null)
+            {
+                return new AdminError(StatusCodes.Status404NotFound, "id not found");
+            }
+
+            // Its app address on the gate goes with it, which only an Admin may do (as in the tab editor).
+            (gateChanged, var refused) = await AppAddresses.RemoveForDeletedTabAsync(db, CompatCaller.From(http), time, tab);
+            if (refused is not null)
+            {
+                return refused;
+            }
+
+            db.Tabs.Remove(tab);
+            AdminAudit.Add(db, CompatCaller.From(http), time, "tab.delete", AdminAudit.Describe("Tab", tab.Id, tab.Name));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        if (error is not null)
+        {
+            return error.ToCompatResult();
+        }
+
+        if (gateChanged)
+        {
+            await gate.ReloadAsync(cancellationToken);
+        }
+
         await TabFrameHints.ForgetAsync(db, settings, id, cancellationToken);
         return OrganizrResponse.Success(message: "Tab deleted", statusCode: StatusCodes.Status204NoContent);
     }

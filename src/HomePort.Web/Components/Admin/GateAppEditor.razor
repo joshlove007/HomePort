@@ -22,7 +22,22 @@
                 <MudExpansionPanel Expanded="_whereOpen">
                     <TitleContent>@SectionTitle("Where it runs", WhereHint)</TitleContent>
                     <ChildContent>
-                        <MudTextField T="string" Immediate="true" Label="Host" @bind-Value="Form.Host" HelperText="The public name people open, for example sonarr.example.com." />
+                        @if (Form.TabId is not null)
+                        {
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">
+                                HomePort made this app for a tab that opens in this window with the HomePort bar. Its address, who gets in and where
+                                it runs follow the tab: change them in the tab editor. Everything else can be changed here.
+                            </MudAlert>
+                        }
+                        @if (Form.PathPrefix is { } prefix)
+                        {
+                            <MudTextField T="string" Value="@($"{Form.Host}{prefix}/")" Immediate="true" Label="Address" ReadOnly="true"
+                                          HelperText="On HomePort's own host, under this path (path mode). It shares HomePort's origin; see docs/gate.md." />
+                        }
+                        else
+                        {
+                            <MudTextField T="string" Immediate="true" Label="Host" @bind-Value="Form.Host" ReadOnly="@(Form.TabId is not null)" HelperText="The public name people open, for example sonarr.example.com." />
+                        }
                         <MudTextField T="string" Immediate="true" Label="Backend URL" @bind-Value="Form.BackendUrl" HelperText="Where the app really runs, for example http://192.168.1.10:8989." />
                         <MudSwitch T="bool" @bind-Value="Form.AcceptAnyCertificate" Label="Accept any certificate from an https backend" />
                         <MudSwitch T="bool" @bind-Value="Form.AllowLocalBackend" Label="Allow a local backend (loopback or link-local)" />
@@ -65,7 +80,8 @@
                                 nginx gate, the number its auth check asked for (<code>/api/v2/auth/4</code> is 4, User).
                             </MudAlert>
                         }
-                        <MudSelect T="int" Label="Highest group allowed" @bind-Value="Form.MinGroupId" HelperText="This group and every group with a lower number, once signed in.">
+                        <MudSelect T="int" Label="Highest group allowed" @bind-Value="Form.MinGroupId" Disabled="@(Form.TabId is not null)"
+                                   HelperText="@(Form.TabId is null ? "This group and every group with a lower number, once signed in." : "The tab's group: change who sees the tab in the tab editor.")">
                             @foreach (var (id, name) in Groups.Where(g => g.Id < GroupLevels.AnySignedIn))
                             {
                                 <MudSelectItem Value="id">@id · @name</MudSelectItem>
@@ -152,7 +168,7 @@
                                 }
                             </div>
                         }
-                        <GateBarOption @bind-Value="Form.InjectBar" />
+                        <GateBarOption Form="Form" Changed="StateHasChanged" />
                     </ChildContent>
                 </MudExpansionPanel>
 
@@ -160,7 +176,10 @@
                     <TitleContent>@SectionTitle("Advanced", AdvancedHint)</TitleContent>
                     <ChildContent>
                         <MudSwitch T="bool" @bind-Value="Form.PreserveHost" Label="Send the public host name to the app" />
-                        <MudSwitch T="bool" @bind-Value="Form.HostOnlyCookie" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
+                        @if (Form.PathPrefix is null)
+                        {
+                            <MudSwitch T="bool" @bind-Value="Form.HostOnlyCookie" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
+                        }
                         @foreach (var formWarning in new[] { GateAdmin.PortWarning(Form.Host, Form.HostOnlyCookie), GateAdmin.CrossSiteWarning(Form.Host, Form.HostOnlyCookie, Config.PortalHost, FramedTabs) }.OfType<string>())
                         {
                             <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2 hp-gate-warn">@formWarning</MudAlert>
@@ -339,7 +358,12 @@
             GateFraming.AllowHomePort => "HomePort may show it",
             GateFraming.OnlyHomePort => "Only HomePort may show it",
             _ => "The app decides",
-        }) + (Form.InjectBar ? " · HomePort button" : string.Empty);
+        }) + Form.Bar switch
+        {
+            GateBarChoice.Pill => " · HomePort pill",
+            GateBarChoice.TopBar => " · HomePort top bar",
+            _ => string.Empty,
+        };
 
     private string AdvancedHint
     {

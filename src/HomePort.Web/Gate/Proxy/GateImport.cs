@@ -159,7 +159,15 @@ internal static class GateImport
                 continue;
             }
 
-            var existing = await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Host == host);
+            // HomePort's own host is never an app of the file's (path-mode apps live there; the form refuses it).
+            if (Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) && host == GateSettings.NormalizeHostName(portal.IdnHost))
+            {
+                errors.Add($"{host}: that is HomePort's own host; it can't be gated.");
+                continue;
+            }
+
+            // Only an app with a host of its own: path-mode apps share HomePort's host and are the tab editor's.
+            var existing = await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Host == host && a.PathPrefix == null);
             var form = existing is null
                 ? new GateAppForm { Host = host, MinGroupId = GroupLevels.Admin }
                 : GateAdmin.ToForm(existing, userIds, groupIds);

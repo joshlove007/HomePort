@@ -322,7 +322,17 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   `invite-create:<user id>`, `chat-user:<user id>`, `healthchecks-run:<user id>` and `shuckstop-run:<user id>`; the
   compat 2FA routes add `2fa-setup:<user id>` and `2fa-code:<user id>`.
 - **Sign-in page links**: `SelfServiceLinks.ForSignInAsync` picks "Forgot password?" (HomePort's reset page while it
-  works, else `loginResetUrl`) and "Create account" (`loginRegisterUrl` when set, else HomePort's form while open).
+  works, else `loginResetUrl`, else the password portal's forgot page) and "Create account" (`loginRegisterUrl` when
+  set, else HomePort's form while open, else the portal's register page).
+- **Password portal** (`SelfService/PasswordPortalSettings.cs`, `passwordPortal` in `signin.selfservice`): an optional
+  outside site for directory passwords. Its links (`ChangeLink`, `ForgotLink`, `RegisterLink`) re-check the address
+  every time they're read (https, or http to a LAN host; no credentials), so only `Problem()` decides what saves.
+  `PasswordRecovery.DirectoryResetLink` is `loginResetUrl`, else the portal's forgot page.
+- **Password expiry** (`SelfService/PasswordExpiry.cs`): an Active Directory sign-in also asks for
+  `msDS-UserPasswordExpiryTimeComputed` in the lookup it does as the person; `PasswordCheck.PasswordExpires` (kept
+  across the two-factor step in `TwoFactorPending.Entry`) lands in `Session.PasswordExpires`, and
+  `Components/Layout/PasswordExpiryBanner.razor` in the portal layout reads only that column. Dismissing sets a
+  browser-session cookie derived from the session id (`js/password-expiry.js`).
 - The pages (`Components/Portal/RecoverPassword.razor`, `ResetPassword.razor`, `Register.razor`,
   `ConfirmRegistration.razor`) are static sign-in pages. Blazor only runs a form handler when that form is on the
   page, so each renders its form on every POST before the handler decides what to show. Admin docs:
@@ -500,7 +510,7 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   makes it keyboard reachable), one line of `.hp-list-sub` cut with an ellipsis (full text in `title`), at most one
   visible action (a switch), everything else in a kebab `MudMenu` with Delete last as `.hp-menu-danger` (grey until
   pointed at, always confirmed). Below 600px rows drop the columns and show `.hp-list-sub-mobile` instead. The Tabs
-  list's Opens column shows the experimental "this window, with a HomePort button" mode as "This window" with a flask
+  list's Opens column shows the experimental "this window, with a HomePort bar" mode as "This window" with a flask
   and a tooltip, and its search matches how a tab opens ("this window", "experimental"). A list or table with nothing
   in it shows the `EmptyState` alone, not column headings over nothing (the gate's apps).
 - The tab editor (`Components/Admin/TabDialog.razor`) has Basics, Who sees it and Advanced; fields only say what's
@@ -757,14 +767,41 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Same-window tabs (experimental).** `Tab.SameWindow` only counts for new-window tabs (`MenuTab.SameWindow`):
   `TabLink` renders a plain link (no `target`, `rel="noopener noreferrer"`, no new-window arrow) and the quick switcher
   opens it in place. The tab editor's "Opens" choice is `Components/Admin/TabDisplaySelect.razor`, which also says
-  whether the address's host is a gated app with the HomePort button on (`GateConfig.Routes`, `GateRoute.InjectBar`).
+  whether the address's host is a gated app with the HomePort bar on, and in which style (`GateConfig.Routes`,
+  `GateRoute.InjectBar`, `GateRoute.BarStyle`).
   Organizr-compatible rows (`CompatRows.Tab`) never show `SameWindow`.
-- **HomePort button (experimental, docs/gate.md).** `Gate/Proxy/BarInjection.cs` holds the gate's request and
+- **HomePort bar (experimental, docs/gate.md).** `Gate/Proxy/BarInjection.cs` holds the gate's request and
   response transforms (registered last in `GateTransforms.Apply`, because writing the body sends the headers; any
-  transform that changes headers must run before it) and `ScriptAllowed`, the CSP check. `Gate/Proxy/BarScript.cs`
-  serves `/.homeport/bar.js` from `UseGate`; the script itself is `Gate/Proxy/bar.js`, embedded as the `GateBar.js`
-  resource, with `__HOMEPORT_BAR_CONFIG__` replaced by JSON (`{"portal": ..., "app": ...}`). Keep it to DOM calls and
-  CSSOM (no `innerHTML`, no inline `style` attributes, no requests), so strict CSP and Trusted Types pages run it.
+  transform that changes headers must run before it), `ScriptAllowed` (can the page run the script) and
+  `ConnectAllowed` (can it fetch the app list; if not, the tag gets `data-homeport-launcher="off"`). The style is
+  `GatedApp.InjectBar` (on/off, kept from the first version) plus `GatedApp.BarStyle` (`Pill` 0, `TopBar` 1) and
+  `GatedApp.BarOverlapsPage` (false: the top bar pushes the page down); the editor shows them as one choice,
+  `GateAppForm.Bar` (`Components/Admin/GateBarOption.razor`). `Gate/Proxy/BarScript.cs` serves `/.homeport/bar.js` from
+  `UseGate`; the script itself is `Gate/Proxy/bar.js`, embedded as the `GateBar.js` resource, with
+  `__HOMEPORT_BAR_CONFIG__` replaced by JSON (`portal`, `app`, `name`, `style`, `pushDown`, `apps`, `account`), and the
+  tag's `?v=` (`BarScript.Version`) changes with all of it. The launcher's tiles come from `Gate/Proxy/BarApps.cs`
+  (`GET /api/bar/apps?host=`), built from `PortalMenu.LauncherGroups` so the rules are the portal's, with CORS only for
+  the exact origins of bar-enabled gated apps. Its addresses come from the stored tab (`BarApps.StoredAddress`), never
+  from `MenuTab.Url`, which has the caller's URL variables filled in; a tab with variables links to `/tab/<name>`. Keep bar.js to DOM calls and CSSOM (no `innerHTML`, no inline `style`
+  attributes) so strict CSP and Trusted Types pages run it, and to that one `fetch` with `credentials: 'include'` and
+  no headers of its own (a simple request, no preflight); it never touches `document.cookie`. Tests check that.
+- **App addresses (docs/gate.md "HomePort bar and app addresses").** Saving a "this window" tab runs
+  `Gate/Proxy/AppAddresses.SyncAsync` inside the Tabs page's transaction (`TabsPage.SaveTabAsync`): it makes, updates or
+  removes the tab's own gated app (`GatedApp.TabId` marks it; nothing else is ever touched), and `PlanAsync` is the same
+  decision without saving, for the editor (`Components/Admin/TabAppAddress.razor`). The compat tab routes use
+  `SyncFromApiAsync` and `RemoveForDeletedTabAsync`, so the same Admin rule holds there. Subdomain or path comes from the
+  last `WildcardProbe` result (`gate.wildcard`, probe answered by `WildcardProbes` at `/.homeport/probe/{nonce}`);
+  slugs and HomePort's reserved first segments (a fixed list, every endpoint's first literal segment, wwwroot's top
+  level) are `AppSlugs`. Path-mode apps (`GatedApp.PathPrefix`, host = HomePort's) are matched by `GateConfig.MatchPath`
+  in `UseGate` on any host that isn't a gated app's, only once `SameOriginConfirmed` and only off reserved paths
+  (`GateConfig.IsUsablePrefix`); `GateRoute.AppPath` is the path without the prefix, for path rules, the bar script and
+  the gate's own paths. `GatePathPrefix` rewrites `Location` and `Set-Cookie` paths (adds the prefix where there's no `Path`, drops `__Host-`
+  cookies); bodies are never rewritten, and
+  `AppAddressTest` checks the app instead, right after the save. The service worker handles only HomePort's own
+  paths, an allow-list of its first segments (`PwaEndpoints.OwnSegments`: `AppSlugs.Reserved` without `apps`; `OWN` in
+  the worker) and the root page, so it never answers an app's page loads (it would also take `Sec-Fetch-Dest:
+  document`, and with it the bar, away from them). It holds no list of apps, so an active worker from before an app
+  was added can't answer for it either.
 
 ### Iframe security
 
@@ -1152,7 +1189,8 @@ HomePort is a small progressive web app, on by default; the "Installable app" ca
   splash is less jarring in light mode than a white one in dark); the pages' media-scoped `theme-color` metas colour
   the title bar.
 - **The worker** (`Pwa/service-worker.js`, embedded and served by `Pwa/PwaEndpoints.cs` with `Cache-Control: no-cache,
-  no-store`) keeps one cache, `homeport-static-<version>` (a hash of the build and the worker), and drops older ones
+  no-store`) only handles the root page and paths whose first segment is one of HomePort's own (`OWN`, filled in from
+  `PwaEndpoints.OwnSegments`; anything else, such as a path-mode app, goes to the browser untouched), keeps one cache, `homeport-static-<version>` (a hash of the build and the worker), and drops older ones
   when it activates. It stores only same-origin `GET`s without a query or `Authorization` header for files whose name
   carries `MapStaticAssets`' fingerprint (`app.<10 letters and digits>.css`), requested by the top-level portal window
   (`clients.get(event.clientId)`, `frameType` `top-level`; a same-origin page in a tab's iframe, or a requester it
@@ -1195,6 +1233,7 @@ For a body of unknown size, `CappedResponse.SendAsync(http, request, maxBytes, c
 client's timeout (the body included) and gives no body for anything too big, undecodable or cut off. `CappedJson.SendAsync` does the same for a JSON API and gives a `JsonAnswer` (status, parsed body or none, `IsRejected` for 401/403). A widget whose
 data every viewer asks for can share one reading with `UpstreamCache<T>` (a singleton per widget, see
 `Homepage/UpstreamCache.cs`): one fetch at a time, with its own timeout, cached for a few seconds, failures too.
+`PrometheusText.Parse` reads an app's Prometheus metrics page (Uptime Kuma, SHIP), skipping what it can't read.
 
 ### Homepage widgets
 
@@ -1220,7 +1259,8 @@ doesn't render its own title, loading state or error message.
 
 The attribute is the registration; widgets are found at startup. Its `Type` is the widget's id (`HomepageItem.Type`,
 lower case, the importer's names: `plex`, `emby`, `jellyfin`, `speedtest`, `unifi`, `qbittorrent`, `tautulli`, `bookmarks`). Optional
-properties: `Order` (position until an admin orders the homepage), `RefreshSeconds` (default interval, 0 = load once),
+properties: `Order` (position until an admin orders the homepage), `DefaultGroupId` (who sees the card until an admin
+picks a group, User by default; SHIP's card starts at Admin), `RefreshSeconds` (default interval, 0 = load once),
 `SettingsSection` (default `homepage.<type>`), `RefreshSetting` (the property in that section holding the interval in
 ms, default `refreshMs`), `EnabledKey` (Organizr's key named in "module is not enabled", for example
 `homepagePlexEnabled`), `SettingsPage` (the widget's admin page, linked from the card's "Fix in settings"), `Script`

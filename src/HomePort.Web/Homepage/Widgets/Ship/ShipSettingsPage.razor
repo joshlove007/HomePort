@@ -1,0 +1,158 @@
+@page "/admin/homepage/ship"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("SHIP", Icon = Icons.Material.Filled.Shield, Group = "Homepage", EditsRefresh = true, Order = 47)]
+@inherits AdminPage
+@using HomePort.Integrations.Ship
+@using HomePort.Web.Admin
+@using Microsoft.AspNetCore.DataProtection
+@inject IServiceScopeFactory ScopeFactory
+@inject IDataProtectionProvider Protection
+@inject ILogger<SecretStore> SecretLogger
+
+<PageTitle>SHIP · Homepage · Admin · HomePort</PageTitle>
+
+<AdminPageShell Title="SHIP">
+    <DescriptionContent>
+        Shows whether SHIP's broker is connected, how many sessions are active, and today's sign-ins and password resets,
+        read from SHIP's Prometheus metrics (<code>/metrics</code>). Turn them on in SHIP with
+        <code>Ship__Metrics__Enabled=true</code> and a metrics token (the <code>ship_metrics_token</code> Docker secret or
+        <code>Ship__Metrics__TokenFile</code>), then give HomePort the same token. HomePort sends it from the server, so it
+        never reaches anyone's browser. Without metrics, the card still shows whether SHIP's broker is connected, from
+        SHIP's open <code>/healthz/ready</code> (SHIP's
+        <a href="https://github.com/joshlove007/SHIP/blob/main/docs/integration-contract.md" target="_blank" rel="noopener noreferrer">integration contract</a>, version 1).
+    </DescriptionContent>
+    <ChildContent>
+        @if (_form is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <MudCard Outlined="true" Class="mb-4">
+                <MudCardContent>
+                    <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+                    <MudTextField Immediate="true" @bind-Value="_form.Url" Label="SHIP URL" Placeholder="https://ship.example.com" Class="mt-2" Disabled="!_isAdmin"
+                                  MaxLength="ShipAdmin.MaxUrlLength"
+                                  HelperText="The address HomePort's server uses to reach SHIP. https, or plain http on your local network only." />
+                    <MudTextField Immediate="true" @bind-Value="_token" Label="Metrics token" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin" autocomplete="new-password"
+                                  MaxLength="HomePort.Integrations.Ship.ShipClient.MaxTokenLength"
+                                  HelperText="Write-only. The token in SHIP's ship_metrics_token secret. Type it again when you change the URL." />
+                    <MudTextField Immediate="true" @bind-Value="_form.TokenFile" Label="Or read the token from a file" Placeholder="file:/run/secrets/ship_metrics_token" Class="mt-4"
+                                  Disabled="!_isAdmin" MaxLength="ShipAdmin.MaxTokenFileLength"
+                                  HelperText="A Docker secret mounted into HomePort. When set, it's used instead of the token above." />
+                    @if (string.IsNullOrWhiteSpace(_token) && string.IsNullOrWhiteSpace(_form.TokenFile))
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="mt-4">
+                            SHIP needs this token in practice. Without one, SHIP only answers requests that come straight from one of its
+                            <code>Ship__Metrics__AllowedNetworks</code>, never through a reverse proxy.
+                        </MudAlert>
+                    }
+
+                    @if (!_isAdmin)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change the connection.</MudText>
+                    }
+
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Card</MudText>
+                    <MudSwitch @bind-Value="_form.ShowLink" Color="Color.Primary" Class="mt-2" Label="Show a link to SHIP" />
+                    @if (_form.ShowLink)
+                    {
+                        <MudTextField Immediate="true" @bind-Value="_form.LinkUrl" Label="Link address" Placeholder="https://ship.example.com" Class="mt-2"
+                                      MaxLength="ShipAdmin.MaxUrlLength" HelperText="Where the link goes, if people reach SHIP at another address. Empty uses SHIP's URL." />
+                    }
+                    <RefreshField @bind-Seconds="_refreshSeconds" DefaultSeconds="new ShipSettings().RefreshMs / 1000" Class="mt-4" />
+                </MudCardContent>
+                <MudCardActions>
+                    <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
+                </MudCardActions>
+            </MudCard>
+
+            @if (_test is { } test)
+            {
+                <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
+            }
+        }
+
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
+
+@code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _form, _token, _refreshSeconds };
+
+    private Task DiscardAsync() => LoadAsync();
+
+    private ShipSettings? _form;
+    private string? _token;
+    private int _refreshSeconds;
+    private bool _isAdmin;
+    private (bool Ok, string Message)? _test;
+    private bool _busy;
+
+    private protected override async Task LoadAsync()
+    {
+        (_form, var hasToken) = await ReadAsync(async db =>
+            (await new SettingsStore(db, Time).GetAsync<ShipSettings>(ShipSettings.Section),
+             await Secrets(db).ExistsAsync(ShipSettings.TokenSecret)));
+        _token = hasToken ? SecretStore.Masked : string.Empty;
+        _refreshSeconds = _form.RefreshMs / 1000;
+        _isAdmin = Caller.GroupId == GroupLevels.Admin;
+        _saved.Take(Snapshot);
+    }
+
+    private SecretStore Secrets(HomePortDb db) => new(db, Protection, Time, SecretLogger);
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            _form!.RefreshMs = _refreshSeconds * 1000;
+            var (form, token) = (_form, _token);
+            await ChangeAsync((db, caller) =>
+                ShipAdmin.SaveAsync(db, new SettingsStore(db, Time), Secrets(db), Time, caller, form, token, CancellationToken.None),
+                "SHIP settings saved");
+        }
+        catch (Exception)
+        {
+            _test = (false, "The settings couldn't be saved. Try again.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        _test = null;
+        try
+        {
+            _form!.RefreshMs = _refreshSeconds * 1000;
+            // A fresh scope per test; the caller is checked again first, as for every change.
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            if (await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is not { } caller)
+            {
+                _test = (false, AdminError.NotAuthorized.Message);
+                return;
+            }
+
+            _test = await ShipAdmin.TestAsync(scope.ServiceProvider, caller, _form, _token, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            _test = (false, "Something went wrong while testing. Check the URL and try again.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

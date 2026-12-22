@@ -1,0 +1,121 @@
+@* Admin > Gate: where apps made from tabs get their addresses (docs/gate.md "HomePort bar and app addresses"): the app
+   domain, the wildcard test and the bar style they start with. The page's unsaved-changes bar saves them with the
+   gate's other settings; "Test again" asks about the saved app domain (GatePage). *@
+@using HomePort.Web.Gate
+@using HomePort.Web.Gate.Proxy
+@using HomePort.Data
+
+<MudCard Outlined="true" Class="hp-form-column">
+    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">App addresses</MudText></MudCardHeader>
+    <MudCardContent>
+        <MudText Typo="Typo.body2" Class="mb-2">
+            A tab set to open "this window, with a HomePort bar" gets an address of its own on the gate, made from its name: a
+            subdomain such as <code>jellyfin.@Domain</code> when a wildcard for the app domain reaches HomePort, or a path on
+            HomePort's own address such as <code>@PathExample</code> otherwise.
+        </MudText>
+        <MudTextField T="string" Value="EditedDomain" ValueChanged="EditedDomainChanged" Immediate="true" Label="App domain" Placeholder="@PortalHost" Disabled="!IsAdmin"
+                      HelperText="Apps get names under it. Empty uses HomePort's own host name." />
+        <MudSelect T="GateBarStyle" Value="EditedStyle" ValueChanged="EditedStyleChanged" Label="Bar style for new apps" Class="mt-2" Disabled="!IsAdmin">
+            <MudSelectItem Value="GateBarStyle.Pill">Pill</MudSelectItem>
+            <MudSelectItem Value="GateBarStyle.TopBar">Top bar</MudSelectItem>
+        </MudSelect>
+        <div class="mt-3" role="status">
+            @if (Check is { } check)
+            {
+                <MudAlert Severity="@(check.Works ? Severity.Success : Severity.Info)" Dense="true">
+                    <div>@(check.Works ? string.Empty : "Subdomains aren't set up, so apps get a path on HomePort's address. ")@check.Detail</div>
+                    <div class="mud-text-secondary">Tested @check.CheckedUtc.ToLocalTime().ToString("g", System.Globalization.CultureInfo.CurrentCulture).</div>
+                </MudAlert>
+            }
+            else
+            {
+                <MudAlert Severity="Severity.Normal" Dense="true">The wildcard for @Domain hasn't been tested yet.</MudAlert>
+            }
+        </div>
+        @if (Check is not { Works: true })
+        {
+            <MudText Typo="Typo.body2" Class="mt-2">
+                Subdomains are the safer address: each app then has an origin of its own. They need a one-time setup, an
+                optional upgrade: a wildcard DNS record <code>*.@Domain</code>, a certificate covering it, and a reverse proxy
+                rule sending <code>*.@Domain</code> to HomePort.
+                <MudLink Href="@AppAddressTest.HelpUrl" Target="_blank">How to set it up</MudLink>
+            </MudText>
+        }
+    </MudCardContent>
+    @if (IsAdmin)
+    {
+        <MudCardActions>
+            <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Filled.NetworkCheck" Disabled="Busy || _testing || DomainUnsaved" OnClick="TestAsync">
+                @(_testing ? "Testing…" : "Test again")
+            </MudButton>
+            @if (DomainUnsaved)
+            {
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">Save the new app domain to test it.</MudText>
+            }
+        </MudCardActions>
+    }
+</MudCard>
+
+@code {
+    /// <summary>The saved <c>gate.appDomain</c> (empty: HomePort's host).</summary>
+    [Parameter]
+    public string? AppDomain { get; set; }
+
+    /// <summary>The saved style new apps start with.</summary>
+    [Parameter]
+    public GateBarStyle BarStyle { get; set; }
+
+    /// <summary>The last wildcard test.</summary>
+    [Parameter]
+    public WildcardCheck? Wildcard { get; set; }
+
+    /// <summary>HomePort's own host, the app domain's default.</summary>
+    [Parameter]
+    public string? PortalHost { get; set; }
+
+    [Parameter]
+    public bool IsAdmin { get; set; }
+
+    [Parameter]
+    public bool Busy { get; set; }
+
+    /// <summary>The app domain as typed (the unsaved-changes bar saves it).</summary>
+    [Parameter]
+    public string? EditedDomain { get; set; }
+
+    [Parameter]
+    public EventCallback<string?> EditedDomainChanged { get; set; }
+
+    [Parameter]
+    public GateBarStyle EditedStyle { get; set; }
+
+    [Parameter]
+    public EventCallback<GateBarStyle> EditedStyleChanged { get; set; }
+
+    /// <summary>Runs the wildcard test for the saved app domain and keeps its result.</summary>
+    [Parameter]
+    public EventCallback OnTest { get; set; }
+
+    private bool _testing;
+
+    private string Domain => (string.IsNullOrWhiteSpace(AppDomain) ? PortalHost : AppDomain) ?? "your app domain";
+
+    private string PathExample => $"{PortalHost ?? "homeport.example.com"}/jellyfin/";
+
+    private WildcardCheck? Check => Wildcard is { } check && check.Domain == Domain ? check : null;
+
+    private bool DomainUnsaved => (EditedDomain?.Trim() ?? string.Empty) != (AppDomain ?? string.Empty);
+
+    private async Task TestAsync()
+    {
+        _testing = true;
+        try
+        {
+            await OnTest.InvokeAsync();
+        }
+        finally
+        {
+            _testing = false;
+        }
+    }
+}
