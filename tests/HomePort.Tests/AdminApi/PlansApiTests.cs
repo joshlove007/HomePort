@@ -164,6 +164,74 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     }
 
     [Fact]
+    public async Task A_step_that_would_now_leave_something_else_behind_is_stale_too()
+    {
+        var tab = await TabAsync();
+        var category = Unique("Cat");
+        await Factory.UpdateAsync(async db =>
+        {
+            var row = await CategoryRules.NewAsync(db, Cancel);
+            (row.Name, row.Image) = (category, "x.png");
+            db.Categories.Add(row);
+            await db.SaveChangesAsync(Cancel);
+        });
+        var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.ConfigApply);
+        using var move = await PostAsync(token, Steps(new { op = "tab.update", id = tab, category, body = new { ping = true } }));
+        using var create = await PostAsync(token, Steps(new { op = "tab.create", body = new { name = Unique("Fresh"), url = "https://fresh.example.com/", image = "x.png" } }));
+        var moveId = JsonElement.Parse(await move.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        var createId = JsonElement.Parse(await create.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        // Another category takes the name, and new tabs would now start in a different group: the tab itself and the
+        // create's name don't change, but what the steps would leave does.
+        await Factory.UpdateAsync(async db =>
+        {
+            await db.Categories.Where(c => c.Name == category).ExecuteUpdateAsync(s => s.SetProperty(c => c.Name, category + "-old"), Cancel);
+            var other = await CategoryRules.NewAsync(db, Cancel);
+            (other.Name, other.Image) = (category, "y.png");
+            db.Categories.Add(other);
+            await db.SaveChangesAsync(Cancel);
+        });
+        var defaultGroup = await Factory.QueryAsync(db => db.Groups.Where(g => g.IsDefault).Select(g => g.Id).SingleAsync(Cancel));
+        await SetDefaultGroupAsync(GroupLevels.Guest);
+        try
+        {
+            var (admin, _) = await AdminAsync(withTwoFactor: false);
+
+            var moved = await ApproveAsync(admin, moveId, null);
+            var created = await ApproveAsync(admin, createId, null);
+
+            Assert.Equal(("plan.stale", "plan.stale"), (moved.Error?.Code, created.Error?.Code));
+            Assert.False(await Factory.QueryAsync(db => db.Tabs.Where(t => t.Id == tab).Select(t => t.Ping).SingleAsync(Cancel)));
+        }
+        finally
+        {
+            await SetDefaultGroupAsync(defaultGroup);
+        }
+    }
+
+    [Fact]
+    public async Task Taking_the_default_shows_the_tab_that_loses_it()
+    {
+        var current = await TabAsync();
+        var next = await TabAsync();
+        await Factory.UpdateAsync(async db =>
+        {
+            await db.Tabs.ExecuteUpdateAsync(s => s.SetProperty(t => t.IsDefault, false), Cancel);
+            await db.Tabs.Where(t => t.Id == current).ExecuteUpdateAsync(s => s.SetProperty(t => t.IsDefault, true), Cancel);
+        });
+        var currentName = await Factory.QueryAsync(db => db.Tabs.Where(t => t.Id == current).Select(t => t.Name).SingleAsync(Cancel));
+        var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.ConfigApply);
+        using var created = await PostAsync(token, Steps(new { op = "tab.update", id = next, body = new { @default = true } }));
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        var (admin, _) = await AdminAsync(withTwoFactor: false);
+
+        var preview = Assert.Single(await PreviewAsync(admin, id));
+
+        var lost = Assert.Single(preview.Changes, change => change.Name == currentName);
+        Assert.Equal(("change", "On", "Off"), (lost.Action, lost.Fields.Single().Before, lost.Fields.Single().After));
+        Assert.Equal(2, preview.Changes.Count);
+    }
+
+    [Fact]
     public async Task A_plan_applies_all_or_nothing_and_only_once()
     {
         var tab = await TabAsync();
@@ -354,6 +422,11 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     }
 
     private static string Steps(params object[] steps) => JsonSerializer.Serialize(new { steps });
+
+    private Task SetDefaultGroupAsync(int groupId) => Factory.UpdateAsync(async db =>
+    {
+        await db.Groups.ExecuteUpdateAsync(s => s.SetProperty(g => g.IsDefault, g => g.Id == groupId), Cancel);
+    });
 
     private async Task<int> TabAsync()
     {

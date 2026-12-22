@@ -284,6 +284,8 @@ else
     {
         _loading = true;
         _loadedFor = Id;
+        // A decision is for the plan as it's shown now: never carried over to a reload or another plan.
+        (_confirmed, _code, _reason) = (false, null, null);
         _now = Time.GetUtcNow().UtcDateTime;
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;

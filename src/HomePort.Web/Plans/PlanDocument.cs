@@ -64,9 +64,11 @@ internal sealed class PlanRequest
 
 /// <summary>
 /// A step as a plan keeps it: what to do and the precondition it was planned against (<see cref="Precondition"/>: the
-/// item's ETag then, or <c>absent</c> for a create), with the risk HomePort found.
+/// item's ETag then, or <c>absent</c> for a create), what it left behind then (<see cref="Outcome"/>,
+/// <see cref="PlanSnapshots.Outcome"/>), and the risk HomePort found.
 /// </summary>
-internal sealed record PlanStep(string Op, int? Id, string? Category, JsonElement? Body, string Precondition, string Risk, IReadOnlyList<string> Reasons)
+internal sealed record PlanStep(
+    string Op, int? Id, string? Category, JsonElement? Body, string Precondition, string Risk, IReadOnlyList<string> Reasons, string? Outcome = null)
 {
     /// <summary>The body as JSON text (a <c>gate.import</c> step's import file).</summary>
     [JsonIgnore]

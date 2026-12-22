@@ -15,8 +15,22 @@ internal sealed record FieldChange(string Label, string? Before, string? After);
 /// <summary>An item a step adds, changes or removes ("Tab", "Plex", "change"), with the fields that differ.</summary>
 internal sealed record ItemChange(string Kind, string Name, string Action, IReadOnlyList<FieldChange> Fields);
 
-/// <summary>An item as it is at one moment, its fields in people's words and the labels the admin pages use.</summary>
-internal sealed record Snapshot(string Key, string Kind, string Name, IReadOnlyList<(string Label, string Value)> Fields);
+/// <summary>An item a step touches: a tab, category or gated app by id, a menu order or the gate's LAN networks.</summary>
+internal sealed record ItemRef(string Kind, int Id)
+{
+    public const string Tab = "tab";
+    public const string Category = "category";
+    public const string App = "app";
+    public const string TabOrder = "tab-order";
+    public const string CategoryOrder = "category-order";
+    public const string GateLan = "gate-lan";
+}
+
+/// <summary>
+/// An item as it is at one moment, its fields in people's words and the labels the admin pages use.
+/// <see cref="Identity"/> is everything it is (as the API shows it), but its row id and order.
+/// </summary>
+internal sealed record Snapshot(ItemRef Key, string Kind, string Name, IReadOnlyList<(string Label, string Value)> Fields, string Identity);
 
 /// <summary>
 /// Reads what a plan's step touches, from HomePort's data at that moment, as the admin API shows it (tabs, categories,
@@ -59,52 +73,120 @@ internal static class PlanSnapshots
         ["maintenanceMessage"] = "Maintenance message", ["owner"] = "Managed by", ["ownerRef"] = "Owner's id for it",
     };
 
-    /// <summary>What <paramref name="step"/> touches as it is now; <paramref name="createdId"/> is what a create step just added.</summary>
-    public static async Task<List<Snapshot>> ReadAsync(AdminCall call, PlanStep step, int? createdId, CancellationToken cancellationToken)
+    /// <summary>
+    /// The items <paramref name="step"/> touches, as they are now (<paramref name="createdId"/>: what a create step just
+    /// added): its target; the tab or category whose default flag it takes, when it makes its own the default; a tab's
+    /// app address on the gate; the apps an import names. Read before and after with the same identities, so a side effect
+    /// on another record shows as that record's change.
+    /// </summary>
+    public static async Task<List<ItemRef>> TouchesAsync(AdminCall call, PlanStep step, int? createdId, CancellationToken cancellationToken)
     {
         var db = call.Db;
-        var names = await NamesAsync(call, cancellationToken);
         var id = step.Id ?? createdId;
+        var takesDefault = step.Body is { ValueKind: JsonValueKind.Object } body &&
+            body.EnumerateObject().Any(p => string.Equals(p.Name, "default", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.True);
+        List<ItemRef> refs = [];
         switch (step.Op)
         {
             case PlanOps.TabCreate or PlanOps.TabUpdate or PlanOps.TabDelete:
-                return id is { } tabId && await TabsApiEndpoints.ViewAsync(call, tabId, cancellationToken) is { } tab
-                    ? [Read("tab:" + tab.Id, "Tab", tab.Name, tab, TabLabels, names)]
-                    : [];
+                refs.AddRange(id is { } tabId ? [new(ItemRef.Tab, tabId)] : []);
+                if (takesDefault)
+                {
+                    refs.AddRange((await db.Tabs.AsNoTracking().Where(t => t.IsDefault).OrderBy(t => t.Id).Select(t => t.Id).ToListAsync(cancellationToken))
+                        .Select(other => new ItemRef(ItemRef.Tab, other)));
+                }
+
+                if (id is { } linked)
+                {
+                    refs.AddRange((await db.GatedApps.AsNoTracking().Where(a => a.TabId == linked).OrderBy(a => a.Id).Select(a => a.Id).ToListAsync(cancellationToken))
+                        .Select(app => new ItemRef(ItemRef.App, app)));
+                }
+
+                break;
             case PlanOps.CategoryCreate or PlanOps.CategoryUpdate or PlanOps.CategoryDelete:
-                return id is { } categoryId && await CategoriesApiEndpoints.ViewAsync(db, categoryId, cancellationToken) is { } category
-                    ? [Read("category:" + category.Id, "Category", category.Name, category, CategoryLabels, names)]
-                    : [];
+                refs.AddRange(id is { } categoryId ? [new(ItemRef.Category, categoryId)] : []);
+                if (takesDefault)
+                {
+                    refs.AddRange((await db.Categories.AsNoTracking().Where(c => c.IsDefault).OrderBy(c => c.Id).Select(c => c.Id).ToListAsync(cancellationToken))
+                        .Select(other => new ItemRef(ItemRef.Category, other)));
+                }
+
+                break;
             case PlanOps.TabOrder:
-                var tabs = await db.Tabs.AsNoTracking().OrderBy(t => t.Order).ThenBy(t => t.Id).Select(t => t.Name).ToListAsync(cancellationToken);
-                return [new("tab-order", "Menu", "tab order", [("Order", string.Join(", ", tabs))])];
+                refs.Add(new(ItemRef.TabOrder, 0));
+                break;
             case PlanOps.CategoryOrder:
-                var categories = await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).Select(c => c.Name).ToListAsync(cancellationToken);
-                return [new("category-order", "Menu", "category order", [("Order", string.Join(", ", categories))])];
+                refs.Add(new(ItemRef.CategoryOrder, 0));
+                break;
             case PlanOps.GateAppUpdate:
-                return id is { } appId && await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == appId, cancellationToken) is { } app
-                    ? [Read("app:" + app.Id, "Gated app", app.Host, GateApiEndpoints.View(app, names.Gate), GateLabels, names)]
-                    : [];
+                refs.Add(new(ItemRef.App, id ?? 0));
+                break;
             default:
                 var (file, _) = GateImport.Read(step.BodyText);
-                List<Snapshot> found = [];
                 foreach (var host in (file?.Apps ?? []).Select(a => GateRules.NormalizeAppHost(a.Host)).OfType<string>().Distinct())
                 {
-                    if (await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Host == host && a.PathPrefix == null, cancellationToken) is { } imported)
+                    if (await db.GatedApps.AsNoTracking().Where(a => a.Host == host && a.PathPrefix == null).Select(a => (int?)a.Id).FirstOrDefaultAsync(cancellationToken) is { } appId)
                     {
-                        found.Add(Read("app:" + imported.Id, "Gated app", imported.Host, GateApiEndpoints.View(imported, names.Gate), GateLabels, names));
+                        refs.Add(new(ItemRef.App, appId));
                     }
                 }
 
                 if (file?.LanNetworks is not null)
                 {
-                    var gate = await new SettingsStore(db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
-                    found.Add(new("gate-lan", "Gate", "settings", [("LAN networks", gate.LanNetworks.Count == 0 ? None : string.Join(", ", gate.LanNetworks))]));
+                    refs.Add(new(ItemRef.GateLan, 0));
                 }
 
-                return found;
+                break;
         }
+
+        return [.. refs.Distinct()];
     }
+
+    /// <summary>The items <paramref name="refs"/> names, as they are now; one that isn't there is left out.</summary>
+    public static async Task<List<Snapshot>> ReadAsync(AdminCall call, IEnumerable<ItemRef> refs, CancellationToken cancellationToken)
+    {
+        var db = call.Db;
+        var names = await NamesAsync(call, cancellationToken);
+        List<Snapshot> found = [];
+        foreach (var item in refs)
+        {
+            switch (item.Kind)
+            {
+                case ItemRef.Tab when await TabsApiEndpoints.ViewAsync(call, item.Id, cancellationToken) is { } tab:
+                    found.Add(Read(item, "Tab", tab.Name, tab, tab with { Id = 0, Order = 0 }, TabLabels, names));
+                    break;
+                case ItemRef.Category when await CategoriesApiEndpoints.ViewAsync(db, item.Id, cancellationToken) is { } category:
+                    found.Add(Read(item, "Category", category.Name, category, category with { Id = 0, Order = 0 }, CategoryLabels, names));
+                    break;
+                case ItemRef.App when await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == item.Id, cancellationToken) is { } app:
+                    var view = GateApiEndpoints.View(app, names.Gate);
+                    found.Add(Read(item, "Gated app", app.Host, view, view with { Id = 0, Health = null }, GateLabels, names));
+                    break;
+                case ItemRef.TabOrder:
+                    var tabs = string.Join(", ", await db.Tabs.AsNoTracking().OrderBy(t => t.Order).ThenBy(t => t.Id).Select(t => t.Name).ToListAsync(cancellationToken));
+                    found.Add(new(item, "Menu", "tab order", [("Order", tabs)], tabs));
+                    break;
+                case ItemRef.CategoryOrder:
+                    var categories = string.Join(", ", await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).Select(c => c.Name).ToListAsync(cancellationToken));
+                    found.Add(new(item, "Menu", "category order", [("Order", categories)], categories));
+                    break;
+                case ItemRef.GateLan:
+                    var gate = await new SettingsStore(db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
+                    var lan = gate.LanNetworks.Count == 0 ? None : string.Join(", ", gate.LanNetworks);
+                    found.Add(new(item, "Gate", "settings", [("LAN networks", lan)], lan));
+                    break;
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// What a step left behind, as one fingerprint: every touched item as the API shows it, ids and menu order aside (a
+    /// new row's id may differ). Kept when the plan is made; approving refuses a plan whose steps would now leave
+    /// anything different, such as a new tab picking up a default group that changed since.
+    /// </summary>
+    public static string Outcome(IEnumerable<Snapshot> after) => AdminApi.ETags.For(after.Select(s => s.Identity).ToList());
 
     /// <summary>The items that differ between <paramref name="before"/> and <paramref name="after"/>, and how.</summary>
     public static List<ItemChange> Diff(IReadOnlyList<Snapshot> before, IReadOnlyList<Snapshot> after)
@@ -145,7 +227,7 @@ internal static class PlanSnapshots
         await call.Db.Categories.AsNoTracking().ToDictionaryAsync(c => c.CategoryId, c => c.Name, cancellationToken),
         await GateApiEndpoints.ContextAsync(call, cancellationToken));
 
-    private static Snapshot Read<T>(string key, string kind, string name, T view, Dictionary<string, string> labels, Names names)
+    private static Snapshot Read<T>(ItemRef key, string kind, string name, T view, T identity, Dictionary<string, string> labels, Names names)
     {
         var element = JsonSerializer.SerializeToElement(view, Json);
         var fields = new List<(string, string)>();
@@ -157,7 +239,7 @@ internal static class PlanSnapshots
             }
         }
 
-        return new(key, kind, name, fields);
+        return new(key, kind, name, fields, AdminApi.ETags.For(identity));
     }
 
     private static string Words(string kind, string field, JsonElement value, Names names)

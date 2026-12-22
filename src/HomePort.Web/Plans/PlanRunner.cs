@@ -11,11 +11,15 @@ namespace HomePort.Web.Plans;
 
 /// <summary>What one step did, or would do, and whether it still fits the plan.</summary>
 /// <param name="Now">The step's precondition as it is now: the item's ETag, <c>absent</c>, <c>exists</c> or <c>missing</c>.</param>
-/// <param name="Changed">Something the step touches changed since the plan was made (or since the agent read it).</param>
+/// <param name="Changed">Something the step touches or leaves behind changed since the plan was made (or since the agent read it).</param>
 /// <param name="HighRisks">The High-risk parts HomePort found in it, in its own words.</param>
 /// <param name="ReloadsGate">After a commit, the gate has to load the change.</param>
 internal sealed record StepResult(
-    int Number, PlanStep Step, string Now, bool Changed, AdminError? Error, IReadOnlyList<string> HighRisks, IReadOnlyList<ItemChange> Changes, bool ReloadsGate);
+    int Number, PlanStep Step, string Now, bool Changed, AdminError? Error, IReadOnlyList<string> HighRisks, IReadOnlyList<ItemChange> Changes, bool ReloadsGate)
+{
+    /// <summary>What the step left behind (<see cref="PlanSnapshots.Outcome"/>); kept with the step when a plan is made.</summary>
+    public string? Outcome { get; init; }
+}
 
 /// <summary>
 /// Runs a plan's steps, in order, through the very code the admin API's direct writes use (the tab rules, the gate's
@@ -30,9 +34,10 @@ internal static class PlanRunner
     public const string Missing = "missing";
 
     /// <param name="expected">Per step, the precondition it must still have (null: don't check).</param>
-    /// <param name="stopOnChange">Refuse a step whose precondition changed instead of running it (apply, and making a plan).</param>
+    /// <param name="checkOutcomes">Each step must also leave what it left when the plan was made (<see cref="PlanStep.Outcome"/>).</param>
+    /// <param name="stopOnChange">Refuse a step whose precondition or outcome changed instead of going on (apply, and making a plan).</param>
     public static async Task<List<StepResult>> RunAsync(
-        AdminCall call, IReadOnlyList<PlanStep> steps, IReadOnlyList<string?> expected, bool stopOnChange, CancellationToken cancellationToken)
+        AdminCall call, IReadOnlyList<PlanStep> steps, IReadOnlyList<string?> expected, bool checkOutcomes, bool stopOnChange, CancellationToken cancellationToken)
     {
         var results = new List<StepResult>();
         for (var i = 0; i < steps.Count; i++)
@@ -41,7 +46,8 @@ internal static class PlanRunner
             var notes = new List<string>();
             var now = await PreconditionAsync(call, step, cancellationToken);
             var changed = expected[i] is { } wanted && wanted != now;
-            var before = await PlanSnapshots.ReadAsync(call, step, createdId: null, cancellationToken);
+            var touched = await PlanSnapshots.TouchesAsync(call, step, createdId: null, cancellationToken);
+            var before = await PlanSnapshots.ReadAsync(call, touched, cancellationToken);
             if (changed && stopOnChange)
             {
                 results.Add(new(i + 1, step, now, true, ChangedSince, notes, [], false));
@@ -49,16 +55,25 @@ internal static class PlanRunner
             }
 
             var (error, createdId, reloadsGate) = await ExecuteAsync(call with { HighRiskNotes = notes }, step, cancellationToken);
-            var after = error is null ? await PlanSnapshots.ReadAsync(call, step, createdId, cancellationToken) : before;
-            results.Add(new(i + 1, step, now, changed, error, [.. notes.Distinct()], PlanSnapshots.Diff(before, after), reloadsGate));
+            var after = error is null
+                ? await PlanSnapshots.ReadAsync(call, [.. touched, .. await PlanSnapshots.TouchesAsync(call, step, createdId, cancellationToken)], cancellationToken)
+                : before;
+            var outcome = PlanSnapshots.Outcome(after);
+            changed |= error is null && checkOutcomes && step.Outcome != outcome;
+            if (changed && stopOnChange)
+            {
+                error = ChangedSince;
+            }
 
-            // Each step saved what it changed. The next one reads rows afresh, as a request of its own would: some writes
-            // (clearing another default) bypass tracked copies, which would otherwise be stale.
-            call.Db.ChangeTracker.Clear();
+            results.Add(new(i + 1, step, now, changed, error, [.. notes.Distinct()], PlanSnapshots.Diff(before, after), reloadsGate) { Outcome = outcome });
             if (error is not null)
             {
                 break;
             }
+
+            // Each step saved what it changed. The next one reads rows afresh, as a request of its own would: some writes
+            // (clearing another default) bypass tracked copies, which would otherwise be stale.
+            call.Db.ChangeTracker.Clear();
         }
 
         return results;

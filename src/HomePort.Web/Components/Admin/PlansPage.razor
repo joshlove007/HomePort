@@ -65,11 +65,13 @@ else
         var since = _now.AddDays(-30);
         _plans = await ReadAsync(async db =>
         {
-            var plans = await db.AgentPlans.AsNoTracking().Where(p => p.Created >= since || p.Status == PlansAdmin.Pending)
+            // Every plan still waiting, however many others there are; then the last 30 days'.
+            var waiting = await db.AgentPlans.AsNoTracking().Where(p => p.Status == PlansAdmin.Pending && p.Expires > _now).ToListAsync();
+            var recent = await db.AgentPlans.AsNoTracking().Where(p => p.Created >= since && !(p.Status == PlansAdmin.Pending && p.Expires > _now))
                 .OrderByDescending(p => p.Created).Take(100).ToListAsync();
+            List<AgentPlan> plans = [.. waiting, .. recent];
             var tokenIds = plans.Select(p => p.CreatedByTokenId).OfType<int>().Distinct().ToList();
             var names = await db.ApiTokens.AsNoTracking().Where(t => tokenIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, t => t.Name);
-            // Waiting ones first, then the newest.
             return plans.OrderBy(p => PlansAdmin.StatusOf(p, _now) == PlansAdmin.Pending ? 0 : 1).ThenByDescending(p => p.Created)
                 .Select(p => new PlanRow(p, p.CreatedByTokenId is { } id ? names.GetValueOrDefault(id) : null)).ToList();
         });
