@@ -12,8 +12,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261222212112_ShareRiggingPlans")]
-partial class _20261222212112_ShareRiggingPlans
+[Migration("20261222214812_ShareRiggingPlans")]
+partial class _20261222214812_ShareRiggingPlans
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -148,6 +148,8 @@ partial class _20261222212112_ShareRiggingPlans
                 b.HasKey("Id");
 
                 b.HasIndex("CreatedByTokenId");
+
+                b.HasIndex("SharedOwner");
 
                 b.HasIndex("CreatedByTokenId", "ClientRef")
                     .IsUnique()

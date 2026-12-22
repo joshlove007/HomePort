@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace HomePort.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261222212112_ShareRiggingPlans : Migration
+public partial class _20261222214812_ShareRiggingPlans : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -29,6 +29,11 @@ public partial class _20261222212112_ShareRiggingPlans : Migration
             """);
 
         migrationBuilder.CreateIndex(
+            name: "IX_AgentPlans_SharedOwner",
+            table: "AgentPlans",
+            column: "SharedOwner");
+
+        migrationBuilder.CreateIndex(
             name: "IX_AgentPlans_SharedOwner_ClientRef",
             table: "AgentPlans",
             columns: new[] { "SharedOwner", "ClientRef" },
@@ -39,6 +44,10 @@ public partial class _20261222212112_ShareRiggingPlans : Migration
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.DropIndex(
+            name: "IX_AgentPlans_SharedOwner",
+            table: "AgentPlans");
+
         migrationBuilder.DropIndex(
             name: "IX_AgentPlans_SharedOwner_ClientRef",
             table: "AgentPlans");
