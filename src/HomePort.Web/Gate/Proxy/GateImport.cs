@@ -43,6 +43,22 @@ internal sealed class GateImportApp
     /// <summary>0 means no limit.</summary>
     public int? MaxRequestBodyMegabytes { get; set; }
 
+    /// <summary>
+    /// The owner's own id for the app (a Rigging app id); <c>""</c> clears it. Only a token limited to one owner sets it
+    /// (<see cref="AdminCall.MaySetOwnerRef"/>); not part of an import file people write. <c>null</c> clears it too, so
+    /// whether it was sent at all is <see cref="OwnerRefSent"/>.
+    /// </summary>
+    public string? OwnerRef
+    {
+        get => _ownerRef;
+        set => (_ownerRef, OwnerRefSent) = (value, true);
+    }
+
+    private string? _ownerRef;
+
+    [JsonIgnore]
+    internal bool OwnerRefSent { get; private set; }
+
     /// <summary>The 1.1 fields this app uses, by their names in the file.</summary>
     internal IEnumerable<string> NewerFields()
     {
@@ -230,6 +246,13 @@ internal static class GateImport
                 continue;
             }
 
+            if (item.OwnerRefSent && (call is null ? NoOwnerRef : call.MaySetOwnerRef(item.OwnerRef)) is { } badRef)
+            {
+                ownerRefusal ??= badRef;
+                errors.Add($"{host}: {badRef.Message}");
+                continue;
+            }
+
             var form = existing is null
                 ? new GateAppForm { Host = host, MinGroupId = GroupLevels.Admin }
                 : GateAdmin.ToForm(existing, userIds, groupIds);
@@ -251,6 +274,8 @@ internal static class GateImport
                 errors.Add($"{host}: {error.Message}");
                 continue;
             }
+
+            SetOwnerRef(item, app!, changed);
 
             if (changed is { Count: 0 })
             {
@@ -282,6 +307,25 @@ internal static class GateImport
             $"Imported gate rules: {added} added, {updated} updated, {changes.Count - added - updated} unchanged{(lanChange is null ? string.Empty : ", LAN networks replaced")}"));
         await db.SaveChangesAsync();
         return (new GateImportPlan(changes, lanChange, []), null);
+    }
+
+    /// <summary>The refusal for an <c>ownerRef</c> in a file imported on the gate page: only a token limited to one owner sets one.</summary>
+    private static readonly AdminError NoOwnerRef = new(StatusCodes.Status422UnprocessableEntity,
+        "Only a token limited to one owner (a service such as Rigging) sets ownerRef, its own id for an app.", Code: "owner.ref-needs-owner");
+
+    /// <summary>
+    /// Puts <paramref name="item"/>'s <c>ownerRef</c> (already allowed) on <paramref name="app"/>, and counts it among an
+    /// existing app's <paramref name="changed"/> fields when it's new.
+    /// </summary>
+    internal static void SetOwnerRef(GateImportApp item, GatedApp app, List<string>? changed)
+    {
+        if (!item.OwnerRefSent || AdminCall.OwnerRefValue(item.OwnerRef) == app.OwnerRef)
+        {
+            return;
+        }
+
+        app.OwnerRef = AdminCall.OwnerRefValue(item.OwnerRef);
+        changed?.Add(nameof(GatedApp.OwnerRef));
     }
 
     /// <summary>
@@ -711,6 +755,7 @@ internal static class GateImport
             nameof(GatedApp.ConnectTimeoutSeconds) => app.ConnectTimeoutSeconds is { } seconds
                 ? string.Create(CultureInfo.InvariantCulture, $"connect timeout: {seconds} s")
                 : "connect timeout: the default",
+            nameof(GatedApp.OwnerRef) => $"owner's id: {app.OwnerRef ?? "none"}",
             nameof(GatedApp.MaxRequestBodyMegabytes) => app.MaxRequestBodyMegabytes is { } megabytes
                 ? string.Create(CultureInfo.InvariantCulture, $"upload limit: {megabytes} MB")
                 : "no upload limit",

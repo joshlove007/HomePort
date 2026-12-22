@@ -967,6 +967,8 @@ Instead you (or a script you trust) write the few facts the gate needs in this f
   new app starts from the defaults, with `group` 0 (Admins only) unless the file says otherwise. Apps the file
   doesn't name are left alone; nothing is deleted.
 - List fields take one value per entry (`"cookieAllowList": ["a", "b"]`, not `["a, b"]`).
+- `ownerRef` (any format) is a service's own id for an app. Only a token limited to one owner (Rigging's) sends it,
+  through the admin API or a plan ([admin-api.md](admin-api.md#owners)); a file imported on this page can't.
 - Every app goes through the same checks as the form; the file is checked as a whole. Unknown fields (a typo like
   `upsteam`), a `null` list entry, unknown users or groups, a bad prefix or network, a host listed twice, a `group` on a rule that isn't
   `sign-in`: any problem and **nothing** is imported. The preview lists every problem at once.

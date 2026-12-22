@@ -132,11 +132,18 @@ internal static class PlansAdmin
                 return new(number, Invalid(problem));
             }
 
-            // Who owns what a plan adds is the token's to say, never a step's (Rigging's token: rigging).
-            if (step.Body is { } body && SetsOwner(body))
+            // Who owns what a plan adds is the token's to say, never a step's (Rigging's token: rigging). Its own id for an
+            // item (ownerRef) a step may set, but only for a token limited to one owner; the steps' own checks do the rest.
+            if (step.Body is { } body && Has(body, "owner"))
             {
                 return new(number, new AdminError(StatusCodes.Status422UnprocessableEntity,
-                    "A plan's steps can't set owner or ownerRef: what a plan adds belongs to the token that made it.", Code: "plan.owner-not-settable"));
+                    "A plan's steps can't set owner: what a plan adds belongs to the token that made it.", Code: "plan.owner-not-settable"));
+            }
+
+            if (step.Body is { } withRef && Has(withRef, "ownerRef") && call.OwnerScope is null)
+            {
+                return new(number, new AdminError(StatusCodes.Status422UnprocessableEntity,
+                    "Only a token limited to one owner (a service such as Rigging) sets ownerRef, its own id for an item.", Code: "plan.owner-ref-needs-owner"));
             }
 
             if (PlanOps.IsGate(op) && !call.Allows(AgentScopes.GateWrite))
@@ -153,12 +160,11 @@ internal static class PlansAdmin
         return null;
     }
 
-    /// <summary>Whether <paramref name="body"/>, at any depth (an import's apps too), has an <c>owner</c> or <c>ownerRef</c> field.</summary>
-    private static bool SetsOwner(JsonElement body) => body.ValueKind switch
+    /// <summary>Whether <paramref name="body"/>, at any depth (an import's apps too), has a field called <paramref name="name"/> (any case).</summary>
+    private static bool Has(JsonElement body, string name) => body.ValueKind switch
     {
-        JsonValueKind.Object => body.EnumerateObject().Any(field =>
-            field.Name.Equals("owner", StringComparison.OrdinalIgnoreCase) || field.Name.Equals("ownerRef", StringComparison.OrdinalIgnoreCase) || SetsOwner(field.Value)),
-        JsonValueKind.Array => body.EnumerateArray().Any(SetsOwner),
+        JsonValueKind.Object => body.EnumerateObject().Any(field => field.Name.Equals(name, StringComparison.OrdinalIgnoreCase) || Has(field.Value, name)),
+        JsonValueKind.Array => body.EnumerateArray().Any(item => Has(item, name)),
         _ => false,
     };
 

@@ -146,6 +146,11 @@ internal static class TabsApiEndpoints
         AdminCall call, TabBody body, HashSet<string> sent, CancellationToken cancellationToken)
     {
         var db = call.Db;
+        if (sent.Contains("ownerRef") && call.MaySetOwnerRef(body.OwnerRef) is { } ownerRef)
+        {
+            return (null, ownerRef, null);
+        }
+
         var tab = await TabRules.NewForEditorAsync(db, cancellationToken);
         tab.Owner = call.OwnerForNew;
         var errors = body.ApplyTo(tab, sent, await GroupsAsync(db, cancellationToken));
@@ -231,7 +236,7 @@ internal static class TabsApiEndpoints
             return new([], false, changedSince);
         }
 
-        if (call.MayChange(tab.Owner) is { } notYours)
+        if ((call.MayChange(tab.Owner) ?? (sent.Contains("ownerRef") ? call.MaySetOwnerRef(body.OwnerRef) : null)) is { } notYours)
         {
             return new([], false, notYours);
         }

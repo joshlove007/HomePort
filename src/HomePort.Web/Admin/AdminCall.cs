@@ -87,6 +87,39 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
     /// <summary>The owner of an item this call creates: the token's owner scope, else HomePort.</summary>
     public ItemOwner OwnerForNew => OwnerScope ?? ItemOwner.HomePort;
 
+    /// <summary>The longest <c>ownerRef</c>: the owner's own id for an item (a Rigging app id).</summary>
+    public const int OwnerRefLimit = 100;
+
+    /// <summary>
+    /// The one check for an <c>ownerRef</c> a caller sends (<paramref name="value"/>; null or blank clears it): only a call
+    /// limited to one owner sets one, on the items that owner has (<see cref="MayChange"/> sees to that), at most
+    /// <see cref="OwnerRefLimit"/> printable characters once trimmed. Null when it may.
+    /// </summary>
+    public AdminError? MaySetOwnerRef(string? value)
+    {
+        if (OwnerScope is null)
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity,
+                "Only a token limited to one owner (a service such as Rigging) sets ownerRef, its own id for an item.", Code: "owner.ref-needs-owner");
+        }
+
+        var trimmed = value?.Trim() ?? string.Empty;
+        // Whole characters, so one above U+FFFF (a tag character, say) is judged as itself; a broken pair is refused.
+        return trimmed.Length > OwnerRefLimit || trimmed.EnumerateRunes().Any(r => r == System.Text.Rune.ReplacementChar || NotPrintable(System.Text.Rune.GetUnicodeCategory(r)))
+            ? new AdminError(StatusCodes.Status422UnprocessableEntity, $"ownerRef is at most {OwnerRefLimit} printable characters.", Code: "validation")
+            : null;
+    }
+
+    // Nothing invisible or that turns text around (a zero-width space, a right-to-left override), which could make an id
+    // look like another on the approval page.
+    private static bool NotPrintable(System.Globalization.UnicodeCategory category) => category is System.Globalization.UnicodeCategory.Control
+        or System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.LineSeparator
+        or System.Globalization.UnicodeCategory.ParagraphSeparator or System.Globalization.UnicodeCategory.PrivateUse
+        or System.Globalization.UnicodeCategory.OtherNotAssigned;
+
+    /// <summary>An <c>ownerRef</c> as it's stored: trimmed, null when blank.</summary>
+    public static string? OwnerRefValue(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
     /// <summary>
     /// For a reorder by a call limited to one owner: null when <paramref name="ids"/> only moves that owner's items, so
     /// everyone else's keep their order among themselves (compared with <paramref name="current"/>); else the refusal.
