@@ -506,8 +506,24 @@ internal static class GateAdmin
         stored.Count == wanted.Count &&
         stored.Zip(wanted).All(pair => pair.First.Prefix == pair.Second.Prefix && pair.First.Access == pair.Second.Access && pair.First.MinGroupId == pair.Second.MinGroupId);
 
-    public static async Task<AdminError?> DeleteAppAsync(HomePortDb db, CurrentUser caller, TimeProvider time, int id)
+    /// <summary>
+    /// Deletes app <paramref name="id"/>, as the gate page and (with <paramref name="call"/>, whose Via the audit entries
+    /// get) the admin API and plans do. An app made for a tab gives the tab its own address back, in a new window.
+    /// </summary>
+    public static async Task<AdminError?> DeleteAppAsync(HomePortDb db, CurrentUser caller, TimeProvider time, int id, AdminCall? call = null)
     {
+        void Audit(string action, string detail)
+        {
+            if (call is null)
+            {
+                AdminAudit.Add(db, caller, time, action, detail);
+            }
+            else
+            {
+                AdminAudit.Add(call, action, detail);
+            }
+        }
+
         if (caller.GroupId != GroupLevels.Admin)
         {
             return AdminError.NotAuthorized;
@@ -525,10 +541,10 @@ internal static class GateAdmin
         {
             tab.Url = app.BackendUrl;
             tab.SameWindow = false;
-            AdminAudit.Add(db, caller, time, "tab.update", AdminAudit.Describe("Tab", tab.Id, tab.Name, ["Url", "SameWindow"]));
+            Audit("tab.update", AdminAudit.Describe("Tab", tab.Id, tab.Name, ["Url", "SameWindow"]));
         }
 
-        AdminAudit.Add(db, caller, time, "gate.app.delete", AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix));
+        Audit("gate.app.delete", AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix));
         await db.SaveChangesAsync();
         return null;
     }

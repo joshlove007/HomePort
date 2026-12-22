@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222125356_AddCategoryOwnerAndPlans";
+    public override string LastMigrationId => "20261222202346_AddPlanClientRef";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -92,6 +92,10 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<int?>("ApprovedByUserId")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("ClientRef")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
                 b.Property<DateTime>("Created")
                     .HasColumnType("TEXT");
 
@@ -142,6 +146,10 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.HasIndex("CreatedByTokenId");
+
+                b.HasIndex("CreatedByTokenId", "ClientRef")
+                    .IsUnique()
+                    .HasFilter("\"ClientRef\" IS NOT NULL");
 
                 b.HasIndex("Status", "Expires");
 

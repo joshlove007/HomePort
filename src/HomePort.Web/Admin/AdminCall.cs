@@ -104,14 +104,19 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
         }
 
         var trimmed = value?.Trim() ?? string.Empty;
-        // Whole characters, so one above U+FFFF (a tag character, say) is judged as itself; a broken pair is refused.
-        return trimmed.Length > OwnerRefLimit || trimmed.EnumerateRunes().Any(r => r == System.Text.Rune.ReplacementChar || NotPrintable(System.Text.Rune.GetUnicodeCategory(r)))
+        return trimmed.Length > OwnerRefLimit || !IsPrintable(trimmed)
             ? new AdminError(StatusCodes.Status422UnprocessableEntity, $"ownerRef is at most {OwnerRefLimit} printable characters.", Code: "validation")
             : null;
     }
 
-    // Nothing invisible or that turns text around (a zero-width space, a right-to-left override), which could make an id
-    // look like another on the approval page.
+    /// <summary>
+    /// Whether <paramref name="text"/> is all visible characters and spaces: nothing invisible or that turns text around (a
+    /// zero-width space, a right-to-left override), which could make an id look like another. Judged by whole characters,
+    /// so one above U+FFFF (a tag character) counts as itself; a broken surrogate pair is refused.
+    /// </summary>
+    public static bool IsPrintable(string text) =>
+        !text.EnumerateRunes().Any(r => r == System.Text.Rune.ReplacementChar || NotPrintable(System.Text.Rune.GetUnicodeCategory(r)));
+
     private static bool NotPrintable(System.Globalization.UnicodeCategory category) => category is System.Globalization.UnicodeCategory.Control
         or System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.LineSeparator
         or System.Globalization.UnicodeCategory.ParagraphSeparator or System.Globalization.UnicodeCategory.PrivateUse

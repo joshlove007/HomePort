@@ -104,6 +104,15 @@ internal static class GateApiEndpoints
             .ProducesProblem(StatusCodes.Status412PreconditionFailed)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
+        gate.MapDelete("/apps/{id:int}", DeleteAsync)
+            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin)
+            .WithName("gate.apps.delete")
+            .WithSummary("Delete a gated app. One made for a tab gives the tab its own address back, in a new window")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed);
+
         gate.MapGet("/health", HealthAsync)
             .RequireAdminApi(AgentScopes.GateRead, GroupLevels.Admin)
             .WithName("gate.health")
@@ -301,6 +310,56 @@ internal static class GateApiEndpoints
 
         await db.SaveChangesAsync(cancellationToken);
         return new("Updated: " + GateImport.Changes(changed, app, context.Names, context.GateLan), null, null);
+    }
+
+    private static async Task<IResult> DeleteAsync(AdminCall call, int id, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
+    {
+        var error = await AdminWrite.RunAsync(call.Db, () => DeleteAppAsync(call, id, ifMatch, cancellationToken), cancellationToken);
+        if (error is not null)
+        {
+            return error.ToProblem();
+        }
+
+        await ReloadAsync(call);
+        return TypedResults.NoContent();
+    }
+
+    /// <summary>
+    /// Deletes app <paramref name="id"/> as <c>DELETE /gate/apps/{id}</c> and a plan's <c>gate.app.delete</c> step do, inside
+    /// the caller's transaction, through the gate page's own delete (<see cref="GateAdmin.DeleteAppAsync"/>). The caller
+    /// reloads the gate after the commit. An app made for a tab changes that tab too, so the call must be allowed both.
+    /// </summary>
+    internal static async Task<AdminError?> DeleteAppAsync(AdminCall call, int id, string? ifMatch, CancellationToken cancellationToken)
+    {
+        var db = call.Db;
+        if (await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, cancellationToken) is not { } app)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "There's no gated app with that id.", Code: "gate.app-not-found");
+        }
+
+        if (ETags.Mismatch(View(app, await ContextAsync(call, cancellationToken)).ETag, ifMatch) is { } changedSince)
+        {
+            return changedSince;
+        }
+
+        if (call.MayChange(app.Owner) is { } notYours)
+        {
+            return notYours;
+        }
+
+        if (app.PathPrefix is not null)
+        {
+            return new AdminError(StatusCodes.Status403Forbidden,
+                "This is a path-mode app: it shares HomePort's origin, so only an Admin signed in to HomePort changes it, in the tab editor.", Code: "gate.path-mode");
+        }
+
+        if (app.TabId is { } tabId && await db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tabId, cancellationToken) is { } tab &&
+            AppAddresses.PointsAt(tab.Url, app) && call.MayChange(tab.Owner) is { } tabNotYours)
+        {
+            return tabNotYours;
+        }
+
+        return await GateAdmin.DeleteAppAsync(db, call.Caller, call.Time, id, call);
     }
 
     private static async Task<IResult> HealthAsync(AdminCall call, CancellationToken cancellationToken)

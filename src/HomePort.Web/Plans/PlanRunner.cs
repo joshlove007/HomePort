@@ -134,7 +134,7 @@ internal static class PlanRunner
             case PlanOps.CategoryOrder:
                 var categoryOrder = ETags.For(await CategoriesApiEndpoints.OrderAsync(db, cancellationToken));
                 return (categoryOrder, categoryOrder);
-            case PlanOps.GateAppUpdate:
+            case PlanOps.GateAppUpdate or PlanOps.GateAppDelete:
                 var app = await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
                 return (app is null ? Missing : GateApiEndpoints.View(app, await GateApiEndpoints.ContextAsync(call, cancellationToken)).ETag, await IdentityAsync(ItemRef.App));
             default:
@@ -232,6 +232,12 @@ internal static class PlanRunner
 
             case PlanOps.CategoryDelete:
                 return (await CategoriesApiEndpoints.DeleteCategoryAsync(call, id, ifMatch: null, cancellationToken), null, false);
+
+            case PlanOps.GateAppDelete:
+            {
+                var error = await GateApiEndpoints.DeleteAppAsync(call, id, ifMatch: null, cancellationToken);
+                return (error, null, error is null);
+            }
 
             case PlanOps.GateAppUpdate:
             {

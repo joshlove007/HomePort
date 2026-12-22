@@ -71,6 +71,10 @@ else
                         }
                     </dd>
                 </div>
+                @if (_plan.ClientRef is { } clientRef)
+                {
+                    <div><dt>Its own reference</dt><dd><span class="hp-plan-untrusted">@clientRef</span></dd></div>
+                }
                 <div><dt>Made</dt><dd><LocalTime Value="_plan.Created" /></dd></div>
                 <div><dt>@(status == PlansAdmin.Expired ? "Expired" : "Expires")</dt><dd><LocalTime Value="_plan.Expires" /></dd></div>
                 <div><dt>Status</dt><dd><PlanStatusBadge Status="@status" />@if (_plan.Reason is { } why) {<span class="hp-plan-reason">@why</span>}</dd></div>
@@ -417,6 +421,7 @@ else
         PlanOps.CategoryDelete => "Delete a category",
         PlanOps.CategoryOrder => "Reorder the categories",
         PlanOps.GateAppUpdate => "Change a gated app",
+        PlanOps.GateAppDelete => "Delete a gated app",
         _ => "Import gate rules",
     };
 

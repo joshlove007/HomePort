@@ -336,6 +336,7 @@ The built-in gate's apps, health, settings and import; details and examples in
 | `GET /gate/apps` | `gate:read` (Admins) | Every app: its settings in the import file's words, `whoGetsIn`, `health` and `owner`/`ownerRef`. |
 | `GET /gate/apps/{id}` | `gate:read` (Admins) | One app, with its `ETag`. |
 | `PATCH /gate/apps/{id}` | `gate:write` (Admins) | Change the fields the body gives. Takes `If-Match`. Changing who gets in needs `admin:high`. Making an app public (`"mode": "open"`, or `"paths"` without `/`; here, in an import or through a plan) raises the "An app was made public" security alert; opening only some paths (a public path rule, say) raises "A path on … was made public" ([Security alerts](gate.md#security-alerts)). LAN networks are checked as on the gate page ([LAN networks](gate.md#lan-networks)). |
+| `DELETE /gate/apps/{id}` | `gate:write` (Admins) | Delete an app, as the gate page does: one made for a tab gives that tab its own address back, opening in a new window. Takes `If-Match`. `204`. A token limited to an owner deletes only that owner's apps (and the tab must be its too). Path-mode apps are the tab editor's. |
 | `GET /gate/health` | `gate:read` (Admins) | Each app's backend: `up`, `down` or `unknown`, and the status code. |
 | `GET /gate/settings` | `gate:read` (Admins) | On or off, LAN networks, and the read-only environment settings, with an `ETag`. |
 | `PUT /gate/settings` | `gate:write`, High (Admins) | Turn the gate on or off, set the LAN networks (only your own networks: see [LAN networks](gate.md#lan-networks)). Takes `If-Match`. |
@@ -425,12 +426,13 @@ happens. Each step is one of the writes above, run by the same code, with the sa
 | `category.update`, `category.delete` | `id` (and `body` to update) | `PATCH`, `DELETE /categories/{id}` |
 | `category.order` | `body`: `{ "ids": [...] }` | `PUT /categories/order` |
 | `gate.app.update` | `id`, `body` (and `gate:write`) | `PATCH /gate/apps/{id}` |
+| `gate.app.delete` | `id` (and `gate:write`); no `body` | `DELETE /gate/apps/{id}`: Normal risk. A tab the app was made for opens its own address again, which the approval page shows as that tab's change |
 | `gate.import` | `body`: the import file (and `gate:write`) | `POST /gate/import?preview=false` |
 
 | Route | Scope | |
 | --- | --- | --- |
 | `POST /plans` | `config:plan` (Admins) | Make a plan. `201` with the plan. Takes `Idempotency-Key`. |
-| `GET /plans` | `config:plan` | Your plans, newest first (a session sees everyone's). |
+| `GET /plans?clientRef=` | `config:plan` | Your plans, newest first (a session sees everyone's), at most 50; with `clientRef`, yours with that `clientRef`, however old. |
 | `GET /plans/{id}` | `config:plan` | One of your plans and its `status`. |
 | `POST /plans/{id}/cancel` | `config:plan` | Withdraw a pending plan you made. |
 
@@ -439,6 +441,7 @@ never a token, whatever its scopes.
 
 ```bash
 hp_curl -s https://homeport.example.com/api/admin/v1/plans -X POST -H "Content-Type: application/json" --data '{
+  "clientRef": "wire-sonarr-7",
   "note": "Add Sonarr under Media",
   "steps": [
     { "op": "category.create", "body": { "name": "Media", "image": "plugins/images/categories/media.png" } },
@@ -474,7 +477,13 @@ hp_curl -s https://homeport.example.com/api/admin/v1/plans -X POST -H "Content-T
 - **`category`** (tab steps): the tab's category by name, so a plan can add a category and its tabs together.
 - **The hash.** `hash` is HomePort's SHA-256 of the stored steps. An approval is for exactly those; there's no field
   to send one (an unknown field such as `hash` is `422`).
-- **Limits.** At most 50 steps. A plan waits 24 hours, then it's `expired`.
+- **`clientRef`** (optional): your own id for the plan, so you find it again with `GET /plans?clientRef=` after a
+  restart or a lost answer. 1 to 100 printable characters once trimmed (nothing invisible or that turns text around);
+  else `422`. It's unique per token: making a second plan with one you already used is `409`
+  `plan.client-ref-exists`, with that plan's id in the problem's `planId`. It's saved with the plan, in the same
+  transaction, and shown to the Admin as data.
+- **Limits.** At most 50 steps. A plan waits 24 hours, then it's `expired`. Plans aren't pruned: applied, rejected,
+  stale, cancelled and expired plans keep their status and `clientRef` (restoring a backup clears them).
 - **Status:** `pending`, `applied`, `stale`, `rejected` (with the Admin's `reason`), `cancelled` or `expired`. Poll
   `GET /plans/{id}` and tell the person its `approvalUrl`.
 - **The note** is shown to the Admin folded away, as "the agent's own words, not checked by HomePort". Describe the

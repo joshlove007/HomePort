@@ -128,6 +128,15 @@ internal static class PlanSnapshots
             case PlanOps.GateAppUpdate:
                 refs.Add(new(ItemRef.App, id ?? 0));
                 break;
+            case PlanOps.GateAppDelete:
+                refs.Add(new(ItemRef.App, id ?? 0));
+                // An app made for a tab gives the tab its own address back: the tab is part of the change.
+                if (await db.GatedApps.AsNoTracking().Where(a => a.Id == id).Select(a => a.TabId).FirstOrDefaultAsync(cancellationToken) is { } linkedTab)
+                {
+                    refs.Add(new(ItemRef.Tab, linkedTab));
+                }
+
+                break;
             default:
                 var (file, _) = GateImport.Read(step.BodyText);
                 refs.AddRange((await ImportedAppsAsync(call, file, cancellationToken)).Select(n => n.Value).OfType<int>().Select(appId => new ItemRef(ItemRef.App, appId)));
