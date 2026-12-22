@@ -5,7 +5,8 @@
   'use strict';
 
   const searchPath = '/api/v2/homepage/plex/search/';
-  let running = null;
+  // Each homepage tab has its own card: a new search only cancels the one running in the same box.
+  const running = new WeakMap();
 
   const safeLink = address => {
     try {
@@ -63,7 +64,7 @@
     const status = results.querySelector('[data-hp-plex-status]');
     const list = results.querySelector('[data-hp-plex-list]');
     const query = input.value.trim();
-    running?.abort();
+    running.get(form)?.abort();
     if (query === '') {
       results.hidden = true;
       list.replaceChildren();
@@ -71,7 +72,7 @@
     }
 
     const controller = new AbortController();
-    running = controller;
+    running.set(form, controller);
     results.hidden = false;
     results.setAttribute('aria-busy', 'true');
     status.textContent = 'Searching…';
@@ -101,8 +102,8 @@
         status.textContent = problem(0);
       }
     } finally {
-      if (running === controller) {
-        running = null;
+      if (running.get(form) === controller) {
+        running.delete(form);
         results.removeAttribute('aria-busy');
       }
     }

@@ -234,8 +234,10 @@
         _streamsExcluded = PlexSettings.SectionIds(_form.StreamsExclude);
         _recentExcluded = PlexSettings.SectionIds(_form.RecentExclude);
         _groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
-        (_searchOn, var searchLevel) = await PlexEndpoints.ReadMediaSearchAsync(db, CancellationToken.None);
-        // Organizr's default group is Co-Admin; one that can't be read lets nobody in, shown as that default.
+        // A group that can't be read lets nobody search: shown as off (with Organizr's default group, Co-Admin), so saving
+        // the page never opens it up unless an admin switches it on.
+        var (searchOn, searchLevel) = await PlexEndpoints.ReadMediaSearchAsync(db, CancellationToken.None);
+        _searchOn = searchOn && searchLevel >= 0;
         _searchGroupId = searchLevel < 0 ? GroupLevels.CoAdmin : searchLevel;
         _isAdmin = await AdminPage.ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is { GroupId: GroupLevels.Admin };
         _saved.Take(Snapshot);

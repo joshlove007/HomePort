@@ -709,7 +709,10 @@ public sealed class PlexWidgetTests : IDisposable
 
         Assert.DoesNotContain("data-hp-plex-search", off, StringComparison.Ordinal);
         Assert.Contains("<form class=\"hp-plex-search\" role=\"search\" data-hp-plex-search", coAdminPage, StringComparison.Ordinal);
-        Assert.Contains("<label class=\"hp-visually-hidden\" for=\"hp-plex-search\">Search Plex</label>", coAdminPage, StringComparison.Ordinal);
+        // Each card's box has its own id (every homepage tab is drawn into the page), and its label points at it.
+        var box = System.Text.RegularExpressions.Regex.Match(coAdminPage, "<label class=\"hp-visually-hidden\" for=\"(hp-plex-search-[0-9a-f]{8})\">Search Plex</label>\\s*<input id=\"([^\"]+)\" type=\"search\"");
+        Assert.True(box.Success);
+        Assert.Equal(box.Groups[1].Value, box.Groups[2].Value);
         Assert.Contains("js/widgets/plex", coAdminPage, StringComparison.Ordinal);
         Assert.DoesNotContain("data-hp-plex-search", userPage, StringComparison.Ordinal);
     }

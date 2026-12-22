@@ -14,8 +14,8 @@
     {
         @* js/widgets/plex.js asks the search route and fills the results in; without script the box does nothing. *@
         <form class="hp-plex-search" role="search" data-hp-plex-search>
-            <label class="hp-visually-hidden" for="@SearchId">Search Plex</label>
-            <input id="@SearchId" type="search" name="q" maxlength="@PlexEndpoints.MaxQueryLength" placeholder="Search Plex"
+            <label class="hp-visually-hidden" for="@_searchId">Search Plex</label>
+            <input id="@_searchId" type="search" name="q" maxlength="@PlexEndpoints.MaxQueryLength" placeholder="Search Plex"
                    autocomplete="off" enterkeyhint="search" />
             <button type="submit" class="hp-widget-action">Search</button>
         </form>
@@ -119,8 +119,8 @@
     private bool _search;
     private int _recentMs;
 
-    // One Plex card per page.
-    private const string SearchId = "hp-plex-search";
+    // Each homepage tab draws its own card into the same page, so the box's id is this card's own.
+    private readonly string _searchId = "hp-plex-search-" + Guid.NewGuid().ToString("N")[..8];
 
     protected override async Task OnInitializedAsync()
     {
