@@ -132,6 +132,13 @@ internal static class PlansAdmin
                 return new(number, Invalid(problem));
             }
 
+            // Who owns what a plan adds is the token's to say, never a step's (Rigging's token: rigging).
+            if (step.Body is { } body && SetsOwner(body))
+            {
+                return new(number, new AdminError(StatusCodes.Status422UnprocessableEntity,
+                    "A plan's steps can't set owner or ownerRef: what a plan adds belongs to the token that made it.", Code: "plan.owner-not-settable"));
+            }
+
             if (PlanOps.IsGate(op) && !call.Allows(AgentScopes.GateWrite))
             {
                 return new(number, new AdminError(StatusCodes.Status403Forbidden, $"{op} needs a token with {AgentScopes.GateWrite}.", Code: "auth.scope"));
@@ -146,6 +153,15 @@ internal static class PlansAdmin
         return null;
     }
 
+    /// <summary>Whether <paramref name="body"/>, at any depth (an import's apps too), has an <c>owner</c> or <c>ownerRef</c> field.</summary>
+    private static bool SetsOwner(JsonElement body) => body.ValueKind switch
+    {
+        JsonValueKind.Object => body.EnumerateObject().Any(field =>
+            field.Name.Equals("owner", StringComparison.OrdinalIgnoreCase) || field.Name.Equals("ownerRef", StringComparison.OrdinalIgnoreCase) || SetsOwner(field.Value)),
+        JsonValueKind.Array => body.EnumerateArray().Any(SetsOwner),
+        _ => false,
+    };
+
     /// <summary>The plan, or null. <paramref name="tokenId"/>: only that token's own plans.</summary>
     public static async Task<AgentPlan?> FindAsync(HomePortDb db, string id, int? tokenId, CancellationToken cancellationToken) =>
         await db.AgentPlans.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id && (tokenId == null || p.CreatedByTokenId == tokenId), cancellationToken);
@@ -158,14 +174,15 @@ internal static class PlansAdmin
         db.AgentPlans.CountAsync(p => p.Status == Pending && p.Expires > now, cancellationToken);
 
     /// <summary>The token that made a plan as the approval page shows it; null when a person made it.</summary>
-    internal sealed record Maker(int Id, string Name, string Owner, string Kind, IReadOnlyList<string> Scopes, DateTime Expires, DateTime? Revoked);
+    /// <param name="OwnerScope">The only owner whose items the token changes, and whose its plans' new items are (<c>rigging</c>).</param>
+    internal sealed record Maker(int Id, string Name, string Owner, string Kind, IReadOnlyList<string> Scopes, DateTime Expires, DateTime? Revoked, string? OwnerScope);
 
     public static async Task<Maker?> MakerAsync(HomePortDb db, AgentPlan plan, CancellationToken cancellationToken) =>
         plan.CreatedByTokenId is { } tokenId &&
         await db.ApiTokens.AsNoTracking().Where(t => t.Id == tokenId)
-            .Select(t => new { t.Id, t.Name, Owner = t.User!.Username, t.Kind, t.Scopes, t.Expires, t.Revoked })
+            .Select(t => new { t.Id, t.Name, Owner = t.User!.Username, t.Kind, t.Scopes, t.Expires, t.Revoked, t.OwnerScope })
             .FirstOrDefaultAsync(cancellationToken) is { } t
-            ? new Maker(t.Id, t.Name, t.Owner, t.Kind, ApiTokens.ApiTokenScopes.Parse(t.Scopes).Order(StringComparer.Ordinal).ToList(), t.Expires, t.Revoked)
+            ? new Maker(t.Id, t.Name, t.Owner, t.Kind, ApiTokens.ApiTokenScopes.Parse(t.Scopes).Order(StringComparer.Ordinal).ToList(), t.Expires, t.Revoked, t.OwnerScope)
             : null;
 
     /// <summary>The creating token (or person, through the API) withdraws its own pending plan.</summary>
@@ -208,10 +225,11 @@ internal static class PlansAdmin
         }
 
         var db = call.Db;
+        var maker = await MakerAsync(db, plan, cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         try
         {
-            return await PlanRunner.RunAsync(ApplyCall(call, plan, document, null), document.Steps, PlanRunner.Mode.Preview, null, cancellationToken);
+            return await PlanRunner.RunAsync(ApplyCall(call, plan, maker), document.Steps, PlanRunner.Mode.Preview, null, cancellationToken);
         }
         finally
         {
@@ -238,7 +256,6 @@ internal static class PlansAdmin
     {
         var db = call.Db;
         Outcome? done = null;
-        string? tokenName = null;
         var error = await AdminWrite.RunAsync(db, async () =>
         {
             var (approver, refusal) = await MayDecideAsync(call, cancellationToken);
@@ -274,13 +291,18 @@ internal static class PlansAdmin
                 return new AdminError(StatusCodes.Status409Conflict, "The token that made this plan was revoked, so the plan can't be approved.", Code: "plan.token-revoked");
             }
 
+            // The steps run limited to the token's owner, as when the plan was made; the plan says which that was.
+            if (ItemOwners.Parse(maker?.OwnerScope) != ItemOwners.Parse(document.Owner))
+            {
+                return new AdminError(StatusCodes.Status409Conflict, "This plan's owner doesn't match the token that made it.", Code: "plan.changed");
+            }
+
             if (plan.Risk == nameof(AdminRisk.High) && await CheckCodeAsync(call, code, cancellationToken) is { } wrongCode)
             {
                 return wrongCode;
             }
 
-            tokenName = maker?.Name;
-            var results = await PlanRunner.RunAsync(ApplyCall(call, plan, document, tokenName), document.Steps, PlanRunner.Mode.Apply, null, cancellationToken);
+            var results = await PlanRunner.RunAsync(ApplyCall(call, plan, maker), document.Steps, PlanRunner.Mode.Apply, null, cancellationToken);
             if (results.FirstOrDefault(r => r.Error is not null) is { } failed)
             {
                 return StepError(failed);
@@ -303,7 +325,7 @@ internal static class PlansAdmin
                 return new AdminError(StatusCodes.Status409Conflict, "This plan was already applied, so nothing was done again.", Code: "plan.applied");
             }
 
-            AdminAudit.Add(ApplyCall(call, plan, document, tokenName), "plan.apply", string.Create(CultureInfo.InvariantCulture,
+            AdminAudit.Add(ApplyCall(call, plan, maker), "plan.apply", string.Create(CultureInfo.InvariantCulture,
                 $"Plan {plan.Id}: {results.Count} step(s) applied, {plan.Risk} risk; approved by {call.Caller.Username}"));
             await db.SaveChangesAsync(cancellationToken);
             done = new Outcome(true, results.Count == 1 ? "Applied the plan's change." : $"Applied the plan's {results.Count} changes.", null)
@@ -363,12 +385,13 @@ internal static class PlansAdmin
 
     /// <summary>
     /// The call the steps run with when applied (and previewed): the approving Admin, through <c>plan:&lt;id&gt;</c> with the
-    /// token's name for the audit log, limited to the owner the plan was made for.
+    /// token's name for the audit log, limited to the token's owner like the token itself (<see cref="AdminCall.MayChange"/>
+    /// on every edit and delete; <see cref="AdminCall.OwnerForNew"/> for what it adds). A person's plan has no limit.
     /// </summary>
-    private static AdminCall ApplyCall(AdminCall approver, AgentPlan plan, PlanDocument document, string? tokenName) =>
-        new(approver.Services, approver.Caller, new AdminVia(AdminVia.Plan, TokenName: tokenName, PlanId: plan.Id))
+    private static AdminCall ApplyCall(AdminCall approver, AgentPlan plan, Maker? maker) =>
+        new(approver.Services, approver.Caller, new AdminVia(AdminVia.Plan, TokenName: maker?.Name, PlanId: plan.Id))
         {
-            OwnerScope = ItemOwners.Parse(document.Owner),
+            OwnerScope = ItemOwners.Parse(maker?.OwnerScope),
         };
 
     /// <summary>

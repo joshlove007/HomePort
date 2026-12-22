@@ -451,8 +451,12 @@ hp_curl -s https://homeport.example.com/api/admin/v1/plans -X POST -H "Content-T
   plan becomes `stale`: make it again from what's there now.
 - **Risk.** HomePort works out each step's risk with the direct writes' own rules (`Normal` or `High`, with its
   reasons) and the plan's risk is the highest. Nothing in the request can set it.
-- **Owners.** A token limited to one owner plans only changes to that owner's items, and what its plan adds belongs to
-  that owner, when it's applied too.
+- **Owners come from the token, never from a step.** A step's body can't set `owner` or `ownerRef` (anywhere in it, an
+  import's apps included): the plan is refused with `422` `plan.owner-not-settable`. What a plan adds belongs to the
+  owner of the token that made it (`rigging` for Rigging's token, `homeport` for an unlimited token or a person) and
+  gets no `ownerRef`, as tokens don't carry one. Changes and deletes are checked against the token's owner when the
+  plan is made, and again inside the transaction that applies it, where the steps run limited to that same owner; the
+  approving Admin's own rights don't widen it.
 - **`category`** (tab steps): the tab's category by name, so a plan can add a category and its tabs together.
 - **The hash.** `hash` is HomePort's SHA-256 of the stored steps. An approval is for exactly those; there's no field
   to send one (an unknown field such as `hash` is `422`).

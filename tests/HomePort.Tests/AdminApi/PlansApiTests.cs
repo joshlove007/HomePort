@@ -107,8 +107,8 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
 
         using var notYours = await PostAsync(rigging, Steps(new { op = "tab.update", id = plain, body = new { ping = true } }));
         using var mine = await PostAsync(rigging, Steps(
-            new { op = "category.create", body = new { name = category, image = "x.png", ownerRef = "group-1" } },
-            new { op = "tab.create", category, body = new { name = tabName, url = "https://sonarr.example.com/", image = "x.png", ownerRef = "app-1" } }));
+            new { op = "category.create", body = new { name = category, image = "x.png" } },
+            new { op = "tab.create", category, body = new { name = tabName, url = "https://sonarr.example.com/", image = "x.png" } }));
 
         Assert.Equal(("owner.not-yours", 1), (await CodeAsync(notYours), (await ProblemAsync(notYours)).GetProperty("step").GetInt32()));
         Assert.Equal(HttpStatusCode.Created, mine.StatusCode);
@@ -120,8 +120,9 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         Assert.True(outcome.Applied, outcome.Message);
         var (madeCategory, madeTab) = await Factory.QueryAsync(async db =>
             (await db.Categories.AsNoTracking().SingleAsync(c => c.Name == category, Cancel), await db.Tabs.AsNoTracking().SingleAsync(t => t.Name == tabName, Cancel)));
-        Assert.Equal((ItemOwner.Rigging, "group-1"), (madeCategory.Owner, madeCategory.OwnerRef));
-        Assert.Equal((ItemOwner.Rigging, "app-1", madeCategory.CategoryId), (madeTab.Owner, madeTab.OwnerRef, madeTab.CategoryId));
+        // Owned by the token that asked, never by anything a step said.
+        Assert.Equal((ItemOwner.Rigging, null), (madeCategory.Owner, madeCategory.OwnerRef));
+        Assert.Equal((ItemOwner.Rigging, null, madeCategory.CategoryId), (madeTab.Owner, madeTab.OwnerRef, madeTab.CategoryId));
         var audit = await Factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Via == "plan:" + id).OrderBy(a => a.Id).ToListAsync(Cancel));
         Assert.Equal(["category.create", "tab.create", "plan.apply"], audit.Select(a => a.Action));
         Assert.All(audit, entry => Assert.Equal((approver.Id, approver.Username), (entry.UserId, entry.Username)));
@@ -135,6 +136,38 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         var html = await client.GetStringAsync(new Uri($"/admin/plans/{id}", UriKind.Relative), Cancel);
         Assert.Contains("Applied", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Changed since the plan was made", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_step_never_sets_an_owner_and_owners_are_checked_again_when_applied()
+    {
+        var (rigging, _, _) = await ServiceTokenAsync(AgentScopes.Read, AgentScopes.ConfigPlan, AgentScopes.GateWrite);
+        var own = await TabAsync(ItemOwner.Rigging);
+
+        using var tabRef = await PostAsync(rigging, Steps(new { op = "tab.create", body = new { name = Unique("Mine"), url = "https://m.example.com/", image = "x.png", ownerRef = "app-1" } }));
+        using var categoryOwner = await PostAsync(rigging, Steps(new { op = "tab.update", id = own, body = new { ping = true } },
+            new { op = "category.create", body = new { name = Unique("Mine"), image = "x.png", owner = "homeport" } }));
+        using var importOwner = await PostAsync(rigging, Steps(new
+        {
+            op = "gate.import",
+            body = new { format = "homeport-gate/1.1", apps = new[] { new { host = Unique("own") + ".example.com", upstream = "http://192.168.0.41", owner = "homeport" } } },
+        }));
+        using var edit = await PostAsync(rigging, Steps(new { op = "tab.update", id = own, body = new { ping = true } }));
+
+        Assert.Equal(("plan.owner-not-settable", 1), (await CodeAsync(tabRef), (await ProblemAsync(tabRef)).GetProperty("step").GetInt32()));
+        Assert.Equal(("plan.owner-not-settable", 2), (await CodeAsync(categoryOwner), (await ProblemAsync(categoryOwner)).GetProperty("step").GetInt32()));
+        Assert.Equal("plan.owner-not-settable", await CodeAsync(importOwner));
+        Assert.Equal(HttpStatusCode.Created, edit.StatusCode);
+
+        // The tab is HomePort's by the time an Admin approves: the Rigging plan doesn't touch it.
+        var id = JsonElement.Parse(await edit.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        await Factory.UpdateAsync(db => db.Tabs.Where(t => t.Id == own).ExecuteUpdateAsync(s => s.SetProperty(t => t.Owner, ItemOwner.HomePort), Cancel));
+        var (admin, _) = await AdminAsync(withTwoFactor: false);
+
+        var outcome = await ApproveAsync(admin, id, null);
+
+        Assert.False(outcome.Applied);
+        Assert.False(await Factory.QueryAsync(db => db.Tabs.Where(t => t.Id == own).Select(t => t.Ping).SingleAsync(Cancel)));
     }
 
     [Fact]
@@ -628,9 +661,9 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         await db.Groups.ExecuteUpdateAsync(s => s.SetProperty(g => g.IsDefault, g => g.Id == groupId), Cancel);
     });
 
-    private async Task<int> TabAsync()
+    private async Task<int> TabAsync(ItemOwner owner = ItemOwner.HomePort)
     {
-        var tab = new Tab { Name = Unique("Plan tab"), Url = "https://tab.example.com/", Image = "x.png", Enabled = true, GroupId = GroupLevels.User };
+        var tab = new Tab { Name = Unique("Plan tab"), Url = "https://tab.example.com/", Image = "x.png", Enabled = true, GroupId = GroupLevels.User, Owner = owner };
         await Factory.UpdateAsync(async db =>
         {
             db.Tabs.Add(tab);
