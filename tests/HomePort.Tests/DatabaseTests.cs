@@ -63,7 +63,7 @@ public sealed class DatabaseTests
     [Fact]
     public async Task First_start_creates_the_database_with_the_default_groups_and_no_backup()
     {
-        using var factory = new HomePortFactory();
+        using var factory = new HomePortFactory { FirstRun = true };
 
         await factory.UpdateAsync(async db =>
         {
