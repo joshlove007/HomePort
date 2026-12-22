@@ -100,7 +100,7 @@
 
 .hp-plex-stream:focus-visible,
 .hp-plex-poster:focus-visible {
-  outline: 2px solid var(--hp-blue);
+  outline: 2px solid var(--hp-focus);
   outline-offset: 2px;
 }
 

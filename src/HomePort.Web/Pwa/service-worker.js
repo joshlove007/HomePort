@@ -10,8 +10,9 @@ const VERSION = '__HOMEPORT_SW_VERSION__';
 const PREFIX = 'homeport-static-';
 const CACHE = PREFIX + VERSION;
 const OFFLINE_URL = '/pwa/offline.html';
-// The offline page's one script (light or dark from the homeport_theme cookie), kept with it.
+// The offline page's one script (light or dark from the homeport_theme cookie) and its font, kept with it.
 const OFFLINE_THEME_URL = '/pwa/offline-theme.js';
+const OFFLINE_FONT_URL = '/fonts/InterVariable.woff2';
 
 // Never answered by this worker, not even passed through it: the API, forward auth and sign-in, the gate's own paths
 // and handshake, Blazor's live connection and framework files, and sign-out. Each is a whole first path segment,
@@ -33,7 +34,7 @@ const FINGERPRINT = /\.[a-z0-9]{10}(?=\.[a-z0-9]+$)/;
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE)
-      .then((cache) => cache.addAll([OFFLINE_URL, OFFLINE_THEME_URL].map((url) => new Request(url, { cache: 'reload', credentials: 'omit' }))))
+      .then((cache) => cache.addAll([OFFLINE_URL, OFFLINE_THEME_URL, OFFLINE_FONT_URL].map((url) => new Request(url, { cache: 'reload', credentials: 'omit' }))))
       // Safe to take over at once: the worker never answers with a page from its cache (only the offline page when
       // the network is gone), and fingerprinted files are the same bytes under any version, so an open page never
       // gets a mix of old and new files from it.
@@ -59,8 +60,8 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Asked for by the offline page, which only shows when the network is gone.
-  if (url.pathname === OFFLINE_THEME_URL && url.search === '') {
-    event.respondWith(caches.match(OFFLINE_THEME_URL, { cacheName: CACHE }).then((stored) => stored || fetch(request)));
+  if ((url.pathname === OFFLINE_THEME_URL || url.pathname === OFFLINE_FONT_URL) && url.search === '') {
+    event.respondWith(caches.match(url.pathname, { cacheName: CACHE }).then((stored) => stored || fetch(request)));
     return;
   }
 
