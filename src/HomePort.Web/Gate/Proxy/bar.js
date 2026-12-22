@@ -448,20 +448,17 @@
         override(target, property, `calc(100vh - ${barHeight}px)`);
       }
     };
-    // The minimum first: a shell that's only at least the window high then no longer measures as the window's height.
-    const fitShell = target => {
+    // Every minimum first, so a shell that's only at least the window high, and the children it stretches, no longer
+    // measure as the window's height; then the heights, innermost first, so a window-high child doesn't hold its parent.
+    const shells = [...new Set([document.body, ...document.body.children].flatMap(child => [child, ...child.children]))]
+      .filter(target => target !== host && target instanceof HTMLElement && !/^(fixed|absolute|sticky)$/.test(getComputedStyle(target).position))
+      .reverse();
+    for (const target of [...shells, html]) {
       fitHeight(target, 'min-height');
-      fitHeight(target, 'height');
-    };
-    // Innermost first: a window-high child would otherwise hold its parent at the window's height while it's measured.
-    const shells = [...new Set([document.body, ...document.body.children].flatMap(child => [child, ...child.children]))].reverse();
-    for (const target of shells) {
-      if (target === host || !(target instanceof HTMLElement) || /^(fixed|absolute|sticky)$/.test(getComputedStyle(target).position)) {
-        continue;
-      }
-      fitShell(target);
     }
-    fitShell(html);
+    for (const target of [...shells, html]) {
+      fitHeight(target, 'height');
+    }
     // A drawer as high as the window (top 0, height 100vh) that moved down would end below it: it ends at the bottom.
     // Fixed elements only: a sticky one's place depends on the scrolling, and it stays in the page's flow.
     const fitDrawer = target => {
