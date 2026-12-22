@@ -55,6 +55,7 @@ internal static class GateProxySetup
         config.UseEndpoints(sources.Count == before + 1 ? sources.Last() : throw new InvalidOperationException("MapReverseProxy added no endpoint data source."));
 
         app.MapGet(GateHandshake.PortalPath, GateHandshake.IssueAsync);
+        app.MapGet(Sso.Jellyfin.JellyfinHandshake.PortalPath, Sso.Jellyfin.JellyfinHandshake.IssueAsync);
         app.MapBarAppsEndpoint();
         WildcardProbes.Map(app);
     }

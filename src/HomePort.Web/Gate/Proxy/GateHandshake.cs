@@ -61,7 +61,7 @@ internal static class GateHandshake
         var state = query["state"].ToString();
         if (!int.TryParse(query["app"], NumberStyles.None, CultureInfo.InvariantCulture, out var appId) ||
             config.Find(appId) is not { HostOnlyCookie: true } route ||
-            state.Length != 43 || !state.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ||
+            !IsState(state) ||
             // Only a page navigation starts a handshake, never an image or script another site embeds.
             http.Request.Headers["Sec-Fetch-Mode"] is [{ } mode] && mode != "navigate" ||
             !Uri.TryCreate(SignInLinks.PortalBase(http), UriKind.Absolute, out var portal))
@@ -79,25 +79,15 @@ internal static class GateHandshake
 
         var db = http.RequestServices.GetRequiredService<HomePortDb>();
         var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
-        await db.GateHandshakeCodes.Where(c => c.Expires <= now.UtcDateTime).ExecuteDeleteAsync(cancellationToken);
         // Back for another code within a minute of redeeming one: the host cookie didn't stick on the app's host. Once
         // that's a loop, another round won't help, so the sign-in page says so instead.
-        if (await db.GateHandshakeCodes.AnyAsync(c => c.SessionId == sessionId && c.AppId == route.Id && c.Used, cancellationToken) &&
+        if (await db.GateHandshakeCodes.AnyAsync(c => c.SessionId == sessionId && c.AppId == route.Id && c.Used && c.Expires > now.UtcDateTime, cancellationToken) &&
             http.RequestServices.GetRequiredService<GateSignInLoops>().Note(route.Id, sessionId))
         {
             return Results.Redirect(SignInLoopUrl(route));
         }
 
-        if (await db.GateHandshakeCodes.CountAsync(c => c.SessionId == sessionId, cancellationToken) >= MaxOpenCodesPerSession)
-        {
-            await db.GateHandshakeCodes.Where(c => c.SessionId == sessionId).ExecuteDeleteAsync(cancellationToken);
-        }
-
-        var nonce = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-        var expires = now + CodeLifetime;
-        db.GateHandshakeCodes.Add(new GateHandshakeCode { Id = nonce, AppId = route.Id, SessionId = sessionId, Expires = expires.UtcDateTime });
-        await db.SaveChangesAsync(cancellationToken);
-
+        var (nonce, expires) = await AddCodeAsync(http, route.Id, sessionId, cancellationToken);
         var code = Protector(http, CodePurpose).Protect(string.Join('|', nonce, route.Id.ToString(CultureInfo.InvariantCulture), state,
             expires.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
         // Always the app's host on HomePort's scheme and that scheme's default port: no port from a link or a Host header
@@ -129,19 +119,12 @@ internal static class GateHandshake
             return;
         }
 
+        var sessionId = await UseCodeAsync(http, nonce, route.Id, cancellationToken);
         var db = http.RequestServices.GetRequiredService<HomePortDb>();
-        var sessionId = await db.GateHandshakeCodes.AsNoTracking()
-            .Where(c => c.Id == nonce && c.AppId == route.Id)
-            .Select(c => c.SessionId)
-            .FirstOrDefaultAsync(cancellationToken);
-        // Only one request can flip Used; a second redemption of the same code finds nothing to update.
-        var redeemed = sessionId is not null && await db.GateHandshakeCodes
-            .Where(c => c.Id == nonce && c.AppId == route.Id && !c.Used && c.Expires > now.UtcDateTime)
-            .ExecuteUpdateAsync(c => c.SetProperty(x => x.Used, true), cancellationToken) == 1;
-        var sessionEnds = redeemed
+        var sessionEnds = sessionId is not null
             ? await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => (DateTime?)s.Expires).FirstOrDefaultAsync(cancellationToken)
             : null;
-        if (!redeemed || sessionEnds is null || await ForwardAuthCaller.FromSessionIdAsync(http, sessionId!, null, cancellationToken) is null)
+        if (sessionId is null || sessionEnds is null || await ForwardAuthCaller.FromSessionIdAsync(http, sessionId, null, cancellationToken) is null)
         {
             await GatePages.HandshakeFailedAsync(http);
             return;
@@ -188,6 +171,48 @@ internal static class GateHandshake
         ReturnUrls.IsLocalPath(uri.PathAndQuery)
             ? uri.PathAndQuery
             : "/";
+
+    /// <summary>A state as <see cref="StartUrl"/> makes it: 32 random bytes, base64url.</summary>
+    internal static bool IsState(string state) =>
+        state.Length == 43 && state.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
+    /// <summary>
+    /// Stores a fresh one-time code for <paramref name="appId"/> and the session (dropping expired ones, and all of this
+    /// session's when it has too many open), good for <see cref="CodeLifetime"/>. Returns its nonce and when it expires.
+    /// </summary>
+    internal static async Task<(string Nonce, DateTimeOffset Expires)> AddCodeAsync(HttpContext http, int appId, string sessionId, CancellationToken cancellationToken)
+    {
+        var db = http.RequestServices.GetRequiredService<HomePortDb>();
+        var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+        await db.GateHandshakeCodes.Where(c => c.Expires <= now.UtcDateTime).ExecuteDeleteAsync(cancellationToken);
+        if (await db.GateHandshakeCodes.CountAsync(c => c.SessionId == sessionId, cancellationToken) >= MaxOpenCodesPerSession)
+        {
+            await db.GateHandshakeCodes.Where(c => c.SessionId == sessionId).ExecuteDeleteAsync(cancellationToken);
+        }
+
+        var nonce = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        var expires = now + CodeLifetime;
+        db.GateHandshakeCodes.Add(new GateHandshakeCode { Id = nonce, AppId = appId, SessionId = sessionId, Expires = expires.UtcDateTime });
+        await db.SaveChangesAsync(cancellationToken);
+        return (nonce, expires);
+    }
+
+    /// <summary>Marks the code used and returns its session, or null when it is unknown, for another app, expired or already used.</summary>
+    internal static async Task<string?> UseCodeAsync(HttpContext http, string nonce, int appId, CancellationToken cancellationToken)
+    {
+        var db = http.RequestServices.GetRequiredService<HomePortDb>();
+        var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+        var sessionId = await db.GateHandshakeCodes.AsNoTracking()
+            .Where(c => c.Id == nonce && c.AppId == appId)
+            .Select(c => c.SessionId)
+            .FirstOrDefaultAsync(cancellationToken);
+        // Only one request can flip Used; a second redemption of the same code finds nothing to update.
+        var used = sessionId is not null && await db.GateHandshakeCodes
+            .Where(c => c.Id == nonce && c.AppId == appId && !c.Used && c.Expires > now.UtcDateTime)
+            .ExecuteUpdateAsync(c => c.SetProperty(x => x.Used, true), cancellationToken) == 1;
+        return used ? sessionId : null;
+    }
+
     /// <summary>
     /// The value of the cookie named exactly <paramref name="name"/> (case-sensitive), read from the raw <c>Cookie</c>
     /// header. <c>Request.Cookies</c> ignores case and keeps the last duplicate, so a sibling subdomain could plant
@@ -232,7 +257,7 @@ internal static class GateHandshake
         http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl?.Trim().StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true;
 
     // Host-only (no Domain) and Path=/, as the __Host- prefix requires; Secure whenever the names are prefixed.
-    private static CookieOptions Options(HttpContext http, DateTimeOffset? expires = null, TimeSpan? maxAge = null) => new()
+    internal static CookieOptions Options(HttpContext http, DateTimeOffset? expires = null, TimeSpan? maxAge = null) => new()
     {
         Path = "/",
         HttpOnly = true,
