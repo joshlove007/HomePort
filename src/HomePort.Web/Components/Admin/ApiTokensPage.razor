@@ -91,7 +91,7 @@
                         }
                     </div>
                 }
-                <MudNumericField T="int" Immediate="true" @bind-Value="_days" Label="Works for" Min="1" Max="MaxDays"
+                <MudNumericField T="int" Immediate="true" Value="_form.Days" ValueChanged="days => _form.ChosenDays = days" Label="Works for" Min="1" Max="MaxDays"
                                  Adornment="Adornment.End" AdornmentText="days" Disabled="High"
                                  HelperText="@ExpiryHint" />
                 @if (!_agent)
@@ -100,7 +100,7 @@
                         <legend>Organizr-compatible API (/api/v2)</legend>
                         @foreach (var (scope, description) in ApiTokenScopes.All)
                         {
-                            <MudCheckBox T="bool" Value="_scopes.Contains(scope)" ValueChanged="on => Toggle(scope, on)" Dense="true" Color="Color.Primary">
+                            <MudCheckBox T="bool" Value="_form.Scopes.Contains(scope)" ValueChanged="on => _form.Toggle(scope, on)" Dense="true" Color="Color.Primary">
                                 <span class="hp-choice-name">@scope</span>
                                 <span class="hp-choice-hint">@description</span>
                             </MudCheckBox>
@@ -111,10 +111,19 @@
                     <legend>HomePort admin API (/api/admin/v1)</legend>
                     @foreach (var (scope, description) in AdminApiScopes)
                     {
-                        <MudCheckBox T="bool" Value="_scopes.Contains(scope)" ValueChanged="on => Toggle(scope, on)" Dense="true" Color="Color.Primary">
+                        // admin:high needs the Admin's two-factor code: without two-factor sign-in, say so before anyone types one.
+                        var needsTwoFactor = scope == AgentScopes.AdminHigh && !_hasTwoFactor;
+                        <MudCheckBox T="bool" Value="_form.Scopes.Contains(scope)" ValueChanged="on => _form.Toggle(scope, on)" Dense="true" Color="Color.Primary"
+                                     Disabled="needsTwoFactor">
                             <span class="hp-choice-name">@scope</span>
                             <span class="hp-choice-hint">@description</span>
                         </MudCheckBox>
+                        @if (needsTwoFactor)
+                        {
+                            <MudText Typo="Typo.body2" Class="hp-choice-note">
+                                Needs two-factor sign-in on your account. <MudLink Href="/account/security">Set it up</MudLink>
+                            </MudText>
+                        }
                     }
                 </fieldset>
                 <MudTextField T="string" Immediate="true" @bind-Value="_networks" Label="Only from (optional)"
@@ -176,8 +185,8 @@
     private bool _busy;
     private bool _showForm;
     private string? _name;
-    private int _days = ApiTokenRules.DefaultDays;
-    private HashSet<string> _scopes = [];
+    private ApiTokenForm _form = new(ApiTokenRules.DefaultDays, []);
+    private bool _hasTwoFactor;
     private bool _agent;
     private string _kind = ApiToken.KindAgent;
     private string? _ownerScope = "rigging";
@@ -185,16 +194,17 @@
     private string? _networks;
     private string? _code;
 
-    private bool High => _scopes.Contains(AgentScopes.AdminHigh);
+    private bool High => _form.High;
 
     private int MaxDays => _agent && _kind == ApiToken.KindAgent ? ApiTokensAdmin.AgentMaxDays : ApiTokenRules.MaxDays;
 
     private void KindChanged(string kind)
     {
         _kind = kind;
-        _days = kind == ApiToken.KindService ? ApiTokensAdmin.ServiceDefaultDays : ApiTokensAdmin.AgentDefaultDays;
         // A service reads and proposes; applying without a person's approval is an explicit choice.
-        _scopes = kind == ApiToken.KindService ? [.. AdminTokenCommand.ServiceDefaults] : [.. AgentScopes.AgentDefaults];
+        _form = kind == ApiToken.KindService
+            ? new ApiTokenForm(ApiTokensAdmin.ServiceDefaultDays, AdminTokenCommand.ServiceDefaults)
+            : new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentDefaults);
     }
 
     // A scope both APIs share (once the gate's land in /api/v2) is listed once, under the Organizr-compatible API.
@@ -210,16 +220,19 @@
 
     private string ExpiryHint =>
         High ? "admin:high tokens end after 24 hours."
-        : _days >= 1 && _days <= MaxDays
+        : _form.Days >= 1 && _form.Days <= MaxDays
             ? (_agent && _kind == ApiToken.KindAgent
-                ? $"Ends {_now.AddDays(_days):d MMM yyyy}. Default {ApiTokensAdmin.AgentDefaultDays} days, at most {ApiTokensAdmin.AgentMaxDays}."
-                : $"Ends {_now.AddDays(_days):d MMM yyyy}. Default {ApiTokenRules.DefaultDays} days, at most a year.")
+                ? $"Ends {_now.AddDays(_form.Days):d MMM yyyy}. Default {ApiTokensAdmin.AgentDefaultDays} days, at most {ApiTokensAdmin.AgentMaxDays}."
+                : $"Ends {_now.AddDays(_form.Days):d MMM yyyy}. Default {ApiTokenRules.DefaultDays} days, at most a year.")
             : $"Between 1 and {MaxDays} days.";
 
     private protected override async Task LoadAsync()
     {
         _now = Time.GetUtcNow().UtcDateTime;
         _list = await ReadAsync(db => ApiTokenRules.ListAsync(db, _now, _endedLimit, CancellationToken.None));
+        await using var scope = Scopes.CreateAsyncScope();
+        var totp = Caller.Id is { } id ? await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(id)) : null;
+        _hasTwoFactor = Totp.IsUsableSecret(totp);
     }
 
     private Task ShowMoreAsync()
@@ -257,8 +270,7 @@
         _agentName = null;
         _networks = null;
         _code = null;
-        _days = agent ? ApiTokensAdmin.AgentDefaultDays : ApiTokenRules.DefaultDays;
-        _scopes = agent ? [.. AgentScopes.AgentDefaults] : [];
+        _form = agent ? new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentDefaults) : new ApiTokenForm(ApiTokenRules.DefaultDays, []);
         _showForm = true;
         Focus.Open("#hp-token-form");
     }
@@ -275,25 +287,9 @@
         Focus.Return();
     }
 
-    private void Toggle(string scope, bool on)
-    {
-        if (on)
-        {
-            _scopes.Add(scope);
-            if (scope == AgentScopes.AdminHigh)
-            {
-                _days = 1;
-            }
-        }
-        else
-        {
-            _scopes.Remove(scope);
-        }
-    }
-
     private async Task CreateAsync()
     {
-        var request = new ApiTokensAdmin.TokenRequest(_name, High ? 1 : _days, _scopes.ToList())
+        var request = new ApiTokensAdmin.TokenRequest(_name, _form.Days, _form.Scopes.ToList())
         {
             Kind = _agent ? _kind : ApiToken.KindScript,
             AgentName = _agentName,
@@ -356,8 +352,10 @@
 
     private static readonly TimeSpan EndsSoon = TimeSpan.FromDays(14);
 
-    private RenderFragment TokenTable(IReadOnlyList<ApiTokenRules.Row> rows, bool revocable, string empty) =>
-    @<MudTable T="ApiTokenRules.Row" Items="rows" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
+    // No column headings over nothing: one sentence until there's a token.
+    private RenderFragment TokenTable(IReadOnlyList<ApiTokenRules.Row> rows, bool revocable, string empty) => rows.Count == 0
+    ? @<MudPaper Outlined="true" Elevation="0"><EmptyState Icon="@Icons.Material.Outlined.VpnKey" Text="@empty" /></MudPaper>
+    : @<MudTable T="ApiTokenRules.Row" Items="rows" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
         <HeaderContent>
             <MudTh>Name</MudTh>
             <MudTh>Token</MudTh>
@@ -434,8 +432,5 @@
                 }
             </MudTd>
         </RowTemplate>
-        <NoRecordsContent>
-            <EmptyState Icon="@Icons.Material.Outlined.VpnKey" Text="@empty" />
-        </NoRecordsContent>
     </MudTable>;
 }
