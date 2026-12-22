@@ -442,10 +442,13 @@ hp_curl -s https://homeport.example.com/api/admin/v1/plans -X POST -H "Content-T
 - **Checked when it's made.** HomePort runs the steps, in order, in a transaction it throws away, so a step the direct
   write would refuse is refused now: `422`, `403` or `409` with `step` (its number) in the problem. A step may send
   `ifMatch`, the ETag it read; if the item changed since, that's `412` too.
-- **Preconditions.** Each step keeps what it depends on: the item's ETag then, or "must not exist" for a create (by
-  name), or the order's ETag. When an Admin approves, every precondition is checked again inside the transaction that
-  applies the plan. If anything changed (someone edited the tab meanwhile), nothing is applied and the plan becomes
-  `stale`: make it again from what's there now.
+- **Preconditions.** Each step keeps what it depends on: the item as it was (its ETag, less ids HomePort gives out
+  again, such as the key of a category an earlier step adds), or "must not exist" for a create (by name), or the
+  order's ETag. It also keeps a fingerprint of every record it touched, before and after: its target, the tab or
+  category it takes the default from, a tab's app address on the gate, the people an allow list names. When an Admin
+  approves, all of it is checked again inside the transaction that applies the plan. If anything differs (someone
+  edited the tab meanwhile, the default group changed, a name went to another account), nothing is applied and the
+  plan becomes `stale`: make it again from what's there now.
 - **Risk.** HomePort works out each step's risk with the direct writes' own rules (`Normal` or `High`, with its
   reasons) and the plan's risk is the highest. Nothing in the request can set it.
 - **Owners.** A token limited to one owner plans only changes to that owner's items, and what its plan adds belongs to

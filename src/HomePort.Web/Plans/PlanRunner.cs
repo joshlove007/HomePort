@@ -33,11 +33,22 @@ internal static class PlanRunner
     public const string Exists = "exists";
     public const string Missing = "missing";
 
-    /// <param name="expected">Per step, the precondition it must still have (null: don't check).</param>
-    /// <param name="checkOutcomes">Each step must also leave what it left when the plan was made (<see cref="PlanStep.Outcome"/>).</param>
-    /// <param name="stopOnChange">Refuse a step whose precondition or outcome changed instead of going on (apply, and making a plan).</param>
+    /// <summary>Why the steps run: to make a plan, to show it to an Admin, or to apply it.</summary>
+    internal enum Mode
+    {
+        /// <summary>Checks each step's optional <c>ifMatch</c>; stops at the first refused step. Rolled back.</summary>
+        Make,
+
+        /// <summary>Checks the stored preconditions and outcomes, marking what changed but going on. Rolled back.</summary>
+        Preview,
+
+        /// <summary>Checks the stored preconditions and outcomes; stops at the first that changed or is refused.</summary>
+        Apply,
+    }
+
+    /// <param name="ifMatches">For <see cref="Mode.Make"/>: per step, the ETag the agent read (null: don't check).</param>
     public static async Task<List<StepResult>> RunAsync(
-        AdminCall call, IReadOnlyList<PlanStep> steps, IReadOnlyList<string?> expected, bool checkOutcomes, bool stopOnChange, CancellationToken cancellationToken)
+        AdminCall call, IReadOnlyList<PlanStep> steps, Mode mode, IReadOnlyList<string?>? ifMatches, CancellationToken cancellationToken)
     {
         var results = new List<StepResult>();
         var createdCategories = new HashSet<int>();
@@ -45,11 +56,11 @@ internal static class PlanRunner
         {
             var step = steps[i];
             var notes = new List<string>();
-            var now = await PreconditionAsync(call, step, cancellationToken);
-            var changed = expected[i] is { } wanted && wanted != now;
+            var (etag, now) = await PreconditionAsync(call, step, createdCategories, cancellationToken);
+            var changed = mode == Mode.Make ? ifMatches?[i] is { } read && read != etag : step.Precondition != now;
             var touched = await PlanSnapshots.TouchesAsync(call, step, createdId: null, cancellationToken);
             var before = await PlanSnapshots.ReadAsync(call, touched, createdCategories, cancellationToken);
-            if (changed && stopOnChange)
+            if (changed && mode != Mode.Preview)
             {
                 results.Add(new(i + 1, step, now, true, ChangedSince, notes, [], false));
                 break;
@@ -65,9 +76,9 @@ internal static class PlanRunner
                 ? await PlanSnapshots.ReadAsync(call, [.. touched, .. await PlanSnapshots.TouchesAsync(call, step, createdId, cancellationToken)], createdCategories,
                     cancellationToken)
                 : before;
-            var outcome = PlanSnapshots.Outcome(after);
-            changed |= error is null && checkOutcomes && step.Outcome != outcome;
-            if (changed && stopOnChange)
+            var outcome = PlanSnapshots.Outcome(before, after);
+            changed |= error is null && mode != Mode.Make && step.Outcome != outcome;
+            if (changed && mode == Mode.Apply)
             {
                 error = ChangedSince;
             }
@@ -90,46 +101,59 @@ internal static class PlanRunner
     public static readonly AdminError ChangedSince = new(StatusCodes.Status412PreconditionFailed,
         "Something this step changes was changed since the plan was made. Make the plan again from what's there now.", Code: "plan.stale");
 
-    /// <summary>What <paramref name="step"/> depends on, as it is now.</summary>
-    public static async Task<string> PreconditionAsync(AdminCall call, PlanStep step, CancellationToken cancellationToken)
+    /// <summary>
+    /// What <paramref name="step"/> depends on, as it is now: the target's ETag, for an agent's <c>ifMatch</c>, and what the
+    /// plan keeps: the target's identity (<see cref="Snapshot.Identity"/>, which leaves out ids that a re-run gives out
+    /// again, such as a key of a category an earlier step made), <c>absent</c> or <c>exists</c> for a create, an order's ETag.
+    /// </summary>
+    public static async Task<(string ETag, string Kept)> PreconditionAsync(
+        AdminCall call, PlanStep step, IReadOnlySet<int> createdCategories, CancellationToken cancellationToken)
     {
         var db = call.Db;
         var id = step.Id ?? 0;
+        async Task<string> IdentityAsync(string kind) =>
+            (await PlanSnapshots.ReadAsync(call, [new ItemRef(kind, id)], createdCategories, cancellationToken)).FirstOrDefault()?.Identity ?? Missing;
+
         switch (step.Op)
         {
             case PlanOps.TabCreate:
                 var tabName = NameIn(step);
-                return tabName is not null && await db.Tabs.AnyAsync(t => t.Name == tabName, cancellationToken) ? Exists : Absent;
+                var tabTaken = tabName is not null && await db.Tabs.AnyAsync(t => t.Name == tabName, cancellationToken) ? Exists : Absent;
+                return (tabTaken, tabTaken);
             case PlanOps.TabUpdate or PlanOps.TabDelete:
-                return (await TabsApiEndpoints.ViewAsync(call, id, cancellationToken))?.ETag ?? Missing;
+                return ((await TabsApiEndpoints.ViewAsync(call, id, cancellationToken))?.ETag ?? Missing, await IdentityAsync(ItemRef.Tab));
             case PlanOps.TabOrder:
-                return ETags.For(await TabsApiEndpoints.OrderAsync(db, cancellationToken));
+                var tabOrder = ETags.For(await TabsApiEndpoints.OrderAsync(db, cancellationToken));
+                return (tabOrder, tabOrder);
             case PlanOps.CategoryCreate:
                 var categoryName = NameIn(step);
-                return categoryName is not null && await db.Categories.AnyAsync(c => c.Name == categoryName, cancellationToken) ? Exists : Absent;
+                var categoryTaken = categoryName is not null && await db.Categories.AnyAsync(c => c.Name == categoryName, cancellationToken) ? Exists : Absent;
+                return (categoryTaken, categoryTaken);
             case PlanOps.CategoryUpdate or PlanOps.CategoryDelete:
-                return (await CategoriesApiEndpoints.ViewAsync(db, id, cancellationToken))?.ETag ?? Missing;
+                return ((await CategoriesApiEndpoints.ViewAsync(db, id, cancellationToken))?.ETag ?? Missing, await IdentityAsync(ItemRef.Category));
             case PlanOps.CategoryOrder:
-                return ETags.For(await CategoriesApiEndpoints.OrderAsync(db, cancellationToken));
+                var categoryOrder = ETags.For(await CategoriesApiEndpoints.OrderAsync(db, cancellationToken));
+                return (categoryOrder, categoryOrder);
             case PlanOps.GateAppUpdate:
-                return await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, cancellationToken) is { } app
-                    ? GateApiEndpoints.View(app, await GateApiEndpoints.ContextAsync(call, cancellationToken)).ETag
-                    : Missing;
+                var app = await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
+                return (app is null ? Missing : GateApiEndpoints.View(app, await GateApiEndpoints.ContextAsync(call, cancellationToken)).ETag, await IdentityAsync(ItemRef.App));
             default:
                 // An import: each app it names as it is now (or that it isn't there), and the gate's LAN networks if it sets them.
                 var (file, _) = GateImport.Read(step.BodyText);
-                var context = await GateApiEndpoints.ContextAsync(call, cancellationToken);
                 List<string?> apps = [];
-                foreach (var host in (file?.Apps ?? []).Select(app => GateRules.NormalizeAppHost(app.Host)).OfType<string>())
+                foreach (var host in (file?.Apps ?? []).Select(a => GateRules.NormalizeAppHost(a.Host)).OfType<string>())
                 {
-                    var existing = await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Host == host && a.PathPrefix == null, cancellationToken);
-                    apps.Add(host + "=" + (existing is null ? Absent : GateApiEndpoints.View(existing, context).ETag));
+                    var existing = await db.GatedApps.AsNoTracking().Where(a => a.Host == host && a.PathPrefix == null).Select(a => (int?)a.Id).FirstOrDefaultAsync(cancellationToken);
+                    apps.Add(host + "=" + (existing is { } appId
+                        ? (await PlanSnapshots.ReadAsync(call, [new ItemRef(ItemRef.App, appId)], createdCategories, cancellationToken)).Single().Identity
+                        : Absent));
                 }
 
                 var lan = file?.LanNetworks is null
                     ? null
                     : (await new SettingsStore(db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken)).LanNetworks;
-                return ETags.For(new { apps, lan });
+                var import = ETags.For(new { apps, lan });
+                return (import, import);
         }
     }
 

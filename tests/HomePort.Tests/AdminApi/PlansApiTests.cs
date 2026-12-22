@@ -236,6 +236,63 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     }
 
     [Fact]
+    public async Task What_a_step_takes_away_or_grants_to_counts_too()
+    {
+        // A tab with an app address on the gate, which deleting the tab removes (only a person may plan that).
+        var tab = await TabAsync();
+        var appId = await Factory.QueryAsync(async db =>
+        {
+            var app = new GatedApp { Host = Unique("linked") + ".example.com", BackendUrl = "http://192.168.0.30/", TabId = tab, MinGroupId = GroupLevels.User };
+            db.GatedApps.Add(app);
+            await db.SaveChangesAsync(Cancel);
+            return app.Id;
+        });
+        var person = await Factory.AddUserAsync(Unique("plan-person"), GroupLevels.Admin);
+        var grantee = await Factory.AddUserAsync(Unique("alice"), GroupLevels.User);
+        var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.GateWrite);
+        AgentPlan deletePlan;
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            var asPerson = new AdminCall(scope.ServiceProvider, new CurrentUser(person.Id, person.Username, GroupLevels.Admin, "sid"), new AdminVia(AdminVia.Api));
+            var (made, error, _) = await PlansAdmin.CreateAsync(asPerson, new PlanRequest { Steps = [new PlanStepRequest { Op = PlanOps.TabDelete, Id = tab }] }, Cancel);
+            Assert.Null(error);
+            deletePlan = made!;
+        }
+
+        using var grant = await PostAsync(token, Steps(new { op = "gate.app.update", id = fixture.GatedAppId, body = new { allowUsers = new[] { grantee.Username } } }));
+        Assert.Equal(HttpStatusCode.Created, grant.StatusCode);
+        var grantId = JsonElement.Parse(await grant.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        // Afterwards the app address gets a new backend, and the name goes to another account.
+        await Factory.UpdateAsync(async db =>
+        {
+            await db.GatedApps.Where(a => a.Id == appId).ExecuteUpdateAsync(s => s.SetProperty(a => a.BackendUrl, "http://192.168.0.31/"), Cancel);
+            await db.Users.Where(u => u.Id == grantee.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Username, grantee.Username + "-old"), Cancel);
+            db.Users.Add(new User { Username = grantee.Username, GroupId = GroupLevels.User, Created = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+        var (admin, secret) = await AdminAsync(withTwoFactor: true);
+
+        var deleted = await ApproveAsync(admin, deletePlan.Id, null);
+        var granted = await ApproveAsync(admin, grantId, Totp.Code(secret!, Totp.StepAt(DateTimeOffset.UtcNow)));
+
+        Assert.Equal(("plan.stale", "plan.stale"), (deleted.Error?.Code, granted.Error?.Code));
+        Assert.True(await Factory.QueryAsync(db => db.Tabs.AnyAsync(t => t.Id == tab, Cancel)));
+        Assert.Empty(await Factory.QueryAsync(db => db.GatedApps.Where(a => a.Id == fixture.GatedAppId).Select(a => a.AllowedUserIds).SingleAsync(Cancel)));
+    }
+
+    [Fact]
+    public void A_change_underneath_the_same_words_still_shows_as_a_change()
+    {
+        var key = new ItemRef(ItemRef.TabOrder, 0);
+        Snapshot At(string identity) => new(key, "Menu", "tab order", [("Order", "1. Media, Media\n2. Media")], identity);
+
+        var change = Assert.Single(PlanSnapshots.Diff([At("a")], [At("b")]));
+
+        Assert.Equal("change", change.Action);
+        Assert.Empty(PlanSnapshots.Diff([At("a")], [At("a")]));
+    }
+
+    [Fact]
     public async Task Taking_the_default_shows_the_tab_that_loses_it()
     {
         var current = await TabAsync();

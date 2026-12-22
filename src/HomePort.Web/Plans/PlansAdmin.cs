@@ -55,8 +55,7 @@ internal static class PlansAdmin
         {
             try
             {
-                results = await PlanRunner.RunAsync(call, drafts, [.. request.Steps!.Select(s => s.IfMatch?.Trim())], checkOutcomes: false, stopOnChange: true,
-                    cancellationToken);
+                results = await PlanRunner.RunAsync(call, drafts, PlanRunner.Mode.Make, [.. request.Steps!.Select(s => s.IfMatch?.Trim())], cancellationToken);
             }
             finally
             {
@@ -212,8 +211,7 @@ internal static class PlansAdmin
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         try
         {
-            return await PlanRunner.RunAsync(ApplyCall(call, plan, document, null), document.Steps, [.. document.Steps.Select(s => s.Precondition)],
-                checkOutcomes: true, stopOnChange: false, cancellationToken);
+            return await PlanRunner.RunAsync(ApplyCall(call, plan, document, null), document.Steps, PlanRunner.Mode.Preview, null, cancellationToken);
         }
         finally
         {
@@ -282,8 +280,7 @@ internal static class PlansAdmin
             }
 
             tokenName = maker?.Name;
-            var results = await PlanRunner.RunAsync(ApplyCall(call, plan, document, tokenName), document.Steps,
-                [.. document.Steps.Select(s => s.Precondition)], checkOutcomes: true, stopOnChange: true, cancellationToken);
+            var results = await PlanRunner.RunAsync(ApplyCall(call, plan, document, tokenName), document.Steps, PlanRunner.Mode.Apply, null, cancellationToken);
             if (results.FirstOrDefault(r => r.Error is not null) is { } failed)
             {
                 return StepError(failed);

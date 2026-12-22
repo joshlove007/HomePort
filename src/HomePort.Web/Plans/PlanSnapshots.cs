@@ -166,16 +166,17 @@ internal static class PlanSnapshots
                     found.Add(Read(item, "Category", category.Name, category, category with { Id = 0, Order = 0, CategoryId = key }, CategoryLabels, names));
                     break;
                 case ItemRef.App when await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == item.Id, cancellationToken) is { } app:
+                    // Allowed people by account as well as by name: a name given to someone else since is a different grant.
                     var view = GateApiEndpoints.View(app, names.Gate);
-                    found.Add(Read(item, "Gated app", app.Host, view, view with { Id = 0, Health = null }, GateLabels, names));
+                    found.Add(Read(item, "Gated app", app.Host, view, new { app = view with { Id = 0, Health = null }, users = app.AllowedUserIds }, GateLabels, names));
                     break;
                 case ItemRef.TabOrder:
-                    var tabs = string.Join(", ", await db.Tabs.AsNoTracking().OrderBy(t => t.Order).ThenBy(t => t.Id).Select(t => t.Name).ToListAsync(cancellationToken));
-                    found.Add(new(item, "Menu", "tab order", [("Order", tabs)], tabs));
+                    var tabs = await db.Tabs.AsNoTracking().OrderBy(t => t.Order).ThenBy(t => t.Id).Select(t => t.Name).ToListAsync(cancellationToken);
+                    found.Add(new(item, "Menu", "tab order", [("Order", Numbered(tabs))], AdminApi.ETags.For(tabs)));
                     break;
                 case ItemRef.CategoryOrder:
-                    var categories = string.Join(", ", await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).Select(c => c.Name).ToListAsync(cancellationToken));
-                    found.Add(new(item, "Menu", "category order", [("Order", categories)], categories));
+                    var categories = await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).Select(c => c.Name).ToListAsync(cancellationToken);
+                    found.Add(new(item, "Menu", "category order", [("Order", Numbered(categories))], AdminApi.ETags.For(categories)));
                     break;
                 case ItemRef.GateLan:
                     var gate = await new SettingsStore(db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
@@ -189,11 +190,17 @@ internal static class PlanSnapshots
     }
 
     /// <summary>
-    /// What a step left behind, as one fingerprint: every touched item as the API shows it, ids and menu order aside (a
-    /// new row's id may differ). Kept when the plan is made; approving refuses a plan whose steps would now leave
-    /// anything different, such as a new tab picking up a default group that changed since.
+    /// What a step found and left behind, as one fingerprint: every touched item before and after, as the API shows it,
+    /// ids and menu order aside (a new row's id may differ). Kept when the plan is made; approving refuses a plan whose
+    /// steps would now find or leave anything different, such as a new tab picking up a default group that changed since,
+    /// or a deleted tab's app address that was changed since.
     /// </summary>
-    public static string Outcome(IEnumerable<Snapshot> after) => AdminApi.ETags.For(after.Select(s => s.Identity).ToList());
+    public static string Outcome(IEnumerable<Snapshot> before, IEnumerable<Snapshot> after) =>
+        AdminApi.ETags.For(new { before = before.Select(s => s.Identity).ToList(), after = after.Select(s => s.Identity).ToList() });
+
+    /// <summary>A list one per line, numbered, so names with commas in them can't run together.</summary>
+    private static string Numbered(List<string> names) =>
+        names.Count == 0 ? None : string.Join("\n", names.Select((name, index) => $"{index + 1}. {name}"));
 
     /// <summary>The items that differ between <paramref name="before"/> and <paramref name="after"/>, and how.</summary>
     public static List<ItemChange> Diff(IReadOnlyList<Snapshot> before, IReadOnlyList<Snapshot> after)
@@ -213,12 +220,12 @@ internal static class PlanSnapshots
             }
             else
             {
-                var fields = now.Fields.Select(f => new FieldChange(f.Label, was.Fields.FirstOrDefault(w => w.Label == f.Label).Value, f.Value))
-                    .Where(f => f.Before != f.After)
-                    .ToList();
-                if (fields.Count > 0)
+                var fields = now.Fields.Select(f => new FieldChange(f.Label, was.Fields.FirstOrDefault(w => w.Label == f.Label).Value, f.Value)).ToList();
+                var differ = fields.Where(f => f.Before != f.After).ToList();
+                // Changed underneath what's shown (an account behind the same name): then every field, rather than nothing.
+                if (differ.Count > 0 || was.Identity != now.Identity)
                 {
-                    changes.Add(new(was.Kind, was.Name, "change", fields));
+                    changes.Add(new(was.Kind, was.Name, "change", differ.Count > 0 ? differ : fields));
                 }
             }
         }
