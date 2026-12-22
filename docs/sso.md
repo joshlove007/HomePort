@@ -167,6 +167,9 @@ website were taken over, it could publish a key of its own and sign tokens for a
   (SHA-256, base64url), each with **Pin**. Compare the thumbprint with the one the provider shows before pinning.
 - With one or more keys pinned, HomePort only checks signatures with those keys. A token signed by any other key is
   refused, even when the provider's key list names it. Logout tokens (below) follow the same pins.
+- With pins, HomePort also stops asking the provider's userinfo endpoint and reads names, email and groups from the
+  signed ID token alone, since a userinfo answer isn't signed. Make sure the provider puts the claims you map (groups,
+  `email`, `preferred_username`) in the ID token.
 - Several keys can be pinned, for rotation. When the provider publishes a key that isn't pinned, the card warns: *Your
   provider announced a new key: pin it before it starts signing.* Pin the new key, and remove the old pin once the
   provider has stopped using it. A key the provider shows you before publishing it can be pinned by typing its

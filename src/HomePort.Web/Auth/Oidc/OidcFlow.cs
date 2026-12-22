@@ -327,8 +327,9 @@ internal static partial class OidcFlow
         var tokens = await client.ExchangeCodeAsync(discovery.TokenEndpoint!, form, preset.IsEntra && provider.UsesCertificate, cancellationToken);
         var idClaims = await IdTokenValidator.ValidateAsync(client, discovery, clientId, tokens.IdToken, pending.Nonce, provider.PinnedKeys, cancellationToken);
         var claims = idClaims;
-        // Entra's userinfo lacks groups and preferred_username, so Entra uses the ID token alone.
-        if (!preset.IsEntra && !string.IsNullOrEmpty(discovery.UserinfoEndpoint) && !string.IsNullOrEmpty(tokens.AccessToken) &&
+        // Entra's userinfo lacks groups and preferred_username, so Entra uses the ID token alone. So does a provider with
+        // pinned keys: userinfo isn't signed, and a taken-over website could answer it with any groups or email it likes.
+        if (!preset.IsEntra && provider.PinnedKeys.Count == 0 && !string.IsNullOrEmpty(discovery.UserinfoEndpoint) && !string.IsNullOrEmpty(tokens.AccessToken) &&
             await client.GetUserInfoAsync(discovery.UserinfoEndpoint, tokens.AccessToken, cancellationToken) is { } userInfo)
         {
             claims = Merge(idClaims, userInfo);

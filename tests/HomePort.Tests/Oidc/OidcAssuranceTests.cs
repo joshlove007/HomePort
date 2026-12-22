@@ -42,6 +42,20 @@ public sealed class OidcAssuranceTests : IDisposable
     }
 
     [Fact]
+    public async Task With_keys_pinned_unsigned_userinfo_is_not_used()
+    {
+        await _test.ConfigureAsync(provider: p => p.PinnedKeys = [_test.Idp.Thumbprint()]);
+        _test.Idp.UserInfo = new() { ["sub"] = "sub-alice", ["preferred_username"] = "alice.userinfo" };
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(u => u.Username == "alice.userinfo", Ct)));
+        Assert.True(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+    }
+
+    [Fact]
     public async Task A_key_the_provider_publishes_but_nobody_pinned_is_refused()
     {
         await _test.ConfigureAsync(provider: p => p.PinnedKeys = [_test.Idp.Thumbprint()]);
