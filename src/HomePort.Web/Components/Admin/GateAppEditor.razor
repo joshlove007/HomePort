@@ -22,7 +22,22 @@
                 <MudExpansionPanel Expanded="_whereOpen">
                     <TitleContent>@SectionTitle("Where it runs", WhereHint)</TitleContent>
                     <ChildContent>
-                        <MudTextField T="string" Immediate="true" Label="Host" @bind-Value="Form.Host" HelperText="The public name people open, for example sonarr.example.com." />
+                        @if (Form.TabId is not null)
+                        {
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">
+                                HomePort made this app for a tab that opens in this window with the HomePort bar. Its address, who gets in and where
+                                it runs follow the tab: change them in the tab editor. Everything else can be changed here.
+                            </MudAlert>
+                        }
+                        @if (Form.PathPrefix is { } prefix)
+                        {
+                            <MudTextField T="string" Value="@($"{Form.Host}{prefix}/")" Immediate="true" Label="Address" ReadOnly="true"
+                                          HelperText="On HomePort's own host, under this path (path mode). It shares HomePort's origin; see docs/gate.md." />
+                        }
+                        else
+                        {
+                            <MudTextField T="string" Immediate="true" Label="Host" @bind-Value="Form.Host" ReadOnly="@(Form.TabId is not null)" HelperText="The public name people open, for example sonarr.example.com." />
+                        }
                         <MudTextField T="string" Immediate="true" Label="Backend URL" @bind-Value="Form.BackendUrl" HelperText="Where the app really runs, for example http://192.168.1.10:8989." />
                         <MudSwitch T="bool" @bind-Value="Form.AcceptAnyCertificate" Label="Accept any certificate from an https backend" />
                         <MudSwitch T="bool" @bind-Value="Form.AllowLocalBackend" Label="Allow a local backend (loopback or link-local)" />

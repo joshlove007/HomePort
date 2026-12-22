@@ -1,0 +1,134 @@
+@using HomePort.Web.Gate.Proxy
+@inject IServiceScopeFactory Scopes
+@inject GateConfig Gate
+
+@* The tab editor, for a tab that opens "this window, with a HomePort bar": where it will open (an address of its own
+   on the gate, made on Save), what that needs (the gate on, a confirmation for a path on HomePort's address), and after
+   Save what happened and, in path mode, whether the app works there (docs/gate.md "HomePort bar and app addresses"). *@
+<div class="hp-app-address mt-2" role="status">
+    @if (State.Outcome is { } outcome)
+    {
+        @if (outcome.Action is "Created" or "Updated")
+        {
+            <MudAlert Severity="@(outcome.Report is { Works: false } ? Severity.Warning : Severity.Success)" Dense="true">
+                <div><strong>Opens at <MudLink Href="@outcome.Address" Target="_blank">@outcome.Address</MudLink></strong> with the HomePort bar.</div>
+                @if (outcome.Report is { } report)
+                {
+                    <div class="mt-1">@(report.Works ? "Tested through its new address: works." : "Tested through its new address: " + report.Summary)</div>
+                    @if (report.Hint is { } hint)
+                    {
+                        <div class="mt-1">@hint</div>
+                    }
+                }
+                @foreach (var note in outcome.Notes)
+                {
+                    <div class="mt-1">@note</div>
+                }
+                <div class="mt-1"><MudLink Href="@AppAddressTest.HelpUrl" Target="_blank">How app addresses work</MudLink></div>
+            </MudAlert>
+        }
+        else
+        {
+            <MudAlert Severity="Severity.Info" Dense="true">@string.Join(" ", outcome.Notes)</MudAlert>
+        }
+    }
+    else if (_plan is { Wanted: true } plan)
+    {
+        @if (plan.Manual is not null || (!IsAdmin && plan.Existing is null))
+        {
+            @if (!IsAdmin && plan.Manual is null)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-1">Only an Admin can give this tab an address of its own with the HomePort bar; until then it opens the address below as it is.</MudAlert>
+            }
+            @if (TabDisplaySelect.ManualHint(Tab, Gate) is { } hint)
+            {
+                <MudAlert Severity="hint.Severity" Variant="Variant.Text" Dense="true">@hint.Text</MudAlert>
+            }
+        }
+        else if (plan.Problem is { } problem)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true">@problem</MudAlert>
+        }
+        else
+        {
+            <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true">
+                <div>
+                    @(plan.Existing is null ? "On Save it gets its own address: " : "Opens at ")<strong>@plan.Address</strong>
+                    (@(plan.Prefix is null ? "a subdomain" : "a path on HomePort's own address")), signed in, for the same people who see the tab.
+                </div>
+                @foreach (var note in plan.Notes)
+                {
+                    <div class="mt-1">@note</div>
+                }
+            </MudAlert>
+            @if (!plan.GateOn)
+            {
+                @if (plan.CanTurnOnGate)
+                {
+                    <MudCheckBox T="bool" @bind-Value="State.Request.TurnOnGate" Color="Color.Primary"
+                                 Label="Turn on the built-in gate when saving (it then proxies every app on Admin > Gate)" />
+                }
+                else
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true">The built-in gate is off and has no LAN networks yet. Set it up on <MudLink Href="/admin/gate">Admin > Gate</MudLink> first.</MudAlert>
+                }
+            }
+            @if (plan.Prefix is not null)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-1">
+                    A path on HomePort's address means the app shares HomePort's origin: its pages and scripts can do anything
+                    in HomePort as whoever is signed in, admins included. A subdomain keeps it apart, which is why it's the
+                    safer choice.
+                    @(plan.Wildcard is { } check ? check.Detail : $"The wildcard for {plan.Domain} hasn't been tested yet (Admin > Gate).")
+                    <MudLink Href="@AppAddressTest.HelpUrl" Target="_blank">Set up subdomains</MudLink>
+                </MudAlert>
+                @if (plan.Existing is not { SameOriginConfirmed: true })
+                {
+                    <MudCheckBox T="bool" Value="State.Request.ConfirmTrust" ValueChanged="SetTrustAsync" Color="Color.Primary" Label="I trust this app with my HomePort session" />
+                }
+                <MudCheckBox T="bool" @bind-Value="State.Request.StripPrefix" Color="Color.Primary"
+                             Label="@($"Strip the prefix: the app gets / instead of {plan.Prefix}/ (for apps that only use relative links)")" />
+            }
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public Tab Tab { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public AppAddressState State { get; set; } = default!;
+
+    [Parameter]
+    public bool IsAdmin { get; set; }
+
+    private AppAddressPlan? _plan;
+    private (TabType, bool, string?, string?, int, string?, bool)? _planned;
+    private bool _stripLoaded;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Worked out again only when something it depends on changed, not on every keystroke elsewhere.
+        var key = (Tab.Type, Tab.SameWindow, Tab.Name, Tab.Url, Tab.GroupId, State.Request.Backend, State.Request.ConfirmTrust);
+        if (_planned == key)
+        {
+            return;
+        }
+
+        _planned = key;
+        await using var scope = Scopes.CreateAsyncScope();
+        _plan = await AppAddresses.PlanAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider, Tab, State.Request);
+        if (!_stripLoaded && _plan.Existing is { } existing)
+        {
+            State.Request.StripPrefix = existing.StripPathPrefix;
+            _stripLoaded = true;
+        }
+    }
+
+    private async Task SetTrustAsync(bool trusted)
+    {
+        State.Request.ConfirmTrust = trusted;
+        await OnParametersSetAsync();
+    }
+}

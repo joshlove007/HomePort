@@ -7,7 +7,10 @@
 @inherits AdminPage
 @implements IDisposable
 @inject NavigationManager Navigation
+@inject HomePort.Web.Gate.Proxy.GateConfig Gate
+@inject HomePort.Web.Hosting.HomePortOptions Options
 @using HomePort.Web.Admin
+@using HomePort.Web.Gate.Proxy
 @using HomePort.Web.Components.Portal
 @using HomePort.Web.Tabs
 @using Microsoft.EntityFrameworkCore
@@ -371,20 +374,52 @@ else
 
     private async Task OpenDialogAsync(Tab tab, bool isNew)
     {
+        var address = new AppAddressState();
         var parameters = new DialogParameters<TabDialog>
         {
             { d => d.Tab, tab },
             { d => d.IsNew, isNew },
             { d => d.Categories, _categories },
             { d => d.Groups, _groups },
-            { d => d.Save, async () => await SaveAsync(tab, isNew) is null },
+            { d => d.Address, address },
+            { d => d.IsAdmin, Caller.GroupId == GroupLevels.Admin },
+            { d => d.Save, async () => await SaveAsync(tab, isNew, address) is null },
         };
         await Dialogs.ShowAsync<TabDialog>(isNew ? "Add tab" : $"Edit {tab.Name}", parameters,
             new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseButton = true });
     }
 
-    private Task<AdminError?> SaveAsync(Tab tab, bool isNew) => ChangeAsync(async (db, caller) =>
+    /// <summary>
+    /// Saves the tab and, in the same transaction, its app address (<see cref="AppAddresses.SyncAsync"/>): made, changed
+    /// or removed with it. Then the gate loads it, and a path-mode app is tested through its new address, so the dialog
+    /// can say at once whether it works.
+    /// </summary>
+    private async Task<AdminError?> SaveAsync(Tab tab, bool isNew, AppAddressState address)
     {
+        address.Outcome = null;
+        var error = await SaveTabAsync(tab, isNew, address);
+        if (error is not null || address.Outcome is not { } outcome)
+        {
+            return error;
+        }
+
+        await Gate.ReloadAsync();
+        if (outcome is { PathMode: true, Action: "Created" or "Updated", AppId: { } appId } &&
+            await ReadAsync(db => db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == appId)) is { PathPrefix: { } prefix } app &&
+            Uri.TryCreate(app.BackendUrl, UriKind.Absolute, out var backend) && Uri.TryCreate(Options.PublicUrl, UriKind.Absolute, out var portal))
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var report = await scope.ServiceProvider.GetRequiredService<AppAddressTest>()
+                .RunAsync(backend, portal.GetLeftPart(UriPartial.Authority), prefix, app.StripPathPrefix, tab.Name, CancellationToken.None);
+            address.Outcome = outcome with { Report = report };
+        }
+
+        return null;
+    }
+
+    private Task<AdminError?> SaveTabAsync(Tab tab, bool isNew, AppAddressState address) => ChangeInScopeAsync(async (services, caller) =>
+    {
+        var db = services.GetRequiredService<HomePortDb>();
         tab.Name = tab.Name.Trim();
         if (await TabRules.ValidateAsync(db, tab, CancellationToken.None) is { } error)
         {
@@ -412,6 +447,22 @@ else
         }
 
         await db.SaveChangesAsync();
+        var saved = isNew ? tab : await db.Tabs.FindAsync(tab.Id);
+        var (outcome, addressError) = await AppAddresses.SyncAsync(db, services, caller, Time, saved!, address.Request);
+        if (addressError is not null)
+        {
+            return addressError;
+        }
+
+        if (saved!.Url != tab.Url)
+        {
+            // The tab took its app's address (or got its own back): one more change to name, and the dialog shows it.
+            changed = [.. changed ?? [], nameof(Tab.Url)];
+            tab.Url = saved.Url;
+            await db.SaveChangesAsync();
+        }
+
+        address.Outcome = outcome;
         AdminAudit.Add(db, caller, Time, isNew ? "tab.create" : "tab.update", AdminAudit.Describe("Tab", tab.Id, tab.Name, changed));
         await db.SaveChangesAsync();
         return null;
@@ -458,12 +509,23 @@ else
             return;
         }
 
-        await ChangeInScopeAsync(async (services, caller) =>
+        if (await ChangeInScopeAsync(async (services, caller) =>
         {
             var db = services.GetRequiredService<HomePortDb>();
             var existing = await db.Tabs.FindAsync(tab.Id);
             if (existing is not null)
             {
+                // Its app address on the gate goes with it; that's a gate change, so it takes an Admin.
+                if (await db.GatedApps.AnyAsync(a => a.TabId == existing.Id))
+                {
+                    if (caller.GroupId != GroupLevels.Admin)
+                    {
+                        return new AdminError(StatusCodes.Status403Forbidden, "This tab has an app address on the gate, so only an Admin can delete it.");
+                    }
+
+                    await AppAddresses.RemoveForDeletedTabAsync(db, caller, Time, existing);
+                }
+
                 db.Tabs.Remove(existing);
                 AdminAudit.Add(db, caller, Time, "tab.delete", AdminAudit.Describe("Tab", existing.Id, existing.Name));
                 await db.SaveChangesAsync();
@@ -471,7 +533,10 @@ else
             }
 
             return null;
-        }, $"Deleted {tab.Name}");
+        }, $"Deleted {tab.Name}") is null)
+        {
+            await Gate.ReloadAsync();
+        }
     }
 
     /// <summary>Each category's tabs in menu order, so a move can be worked out per category and flattened again.</summary>

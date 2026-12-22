@@ -769,6 +769,19 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   the exact origins of bar-enabled gated apps. Keep bar.js to DOM calls and CSSOM (no `innerHTML`, no inline `style`
   attributes) so strict CSP and Trusted Types pages run it, and to that one `fetch` with `credentials: 'include'` and
   no headers of its own (a simple request, no preflight); it never touches `document.cookie`. Tests check that.
+- **App addresses (docs/gate.md "HomePort bar and app addresses").** Saving a "this window" tab runs
+  `Gate/Proxy/AppAddresses.SyncAsync` inside the Tabs page's transaction (`TabsPage.SaveTabAsync`): it makes, updates or
+  removes the tab's own gated app (`GatedApp.TabId` marks it; nothing else is ever touched), and `PlanAsync` is the same
+  decision without saving, for the editor (`Components/Admin/TabAppAddress.razor`). Subdomain or path comes from the
+  last `WildcardProbe` result (`gate.wildcard`, probe answered by `WildcardProbes` at `/.homeport/probe/{nonce}`);
+  slugs and HomePort's reserved first segments (a fixed list, every endpoint's first literal segment, wwwroot's top
+  level) are `AppSlugs`. Path-mode apps (`GatedApp.PathPrefix`, host = HomePort's) are matched by `GateConfig.MatchPath`
+  in `UseGate` on any host that isn't a gated app's, only once `SameOriginConfirmed` and only off reserved paths
+  (`GateConfig.IsUsablePrefix`); `GateRoute.AppPath` is the path without the prefix, for path rules, the bar script and
+  the gate's own paths. `GatePathPrefix` rewrites `Location` and `Set-Cookie` paths; bodies are never rewritten, and
+  `AppAddressTest` checks the app instead, right after the save. `/sw.js` lists the path apps' prefixes
+  (`PwaEndpoints.WorkerFor`, `APPS` in the worker), so the service worker never answers an app's page loads (it
+  would also take `Sec-Fetch-Dest: document`, and with it the bar, away from them).
 
 ### Iframe security
 

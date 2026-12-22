@@ -1,19 +1,14 @@
 @using HomePort.Web.Gate
 @using HomePort.Web.Gate.Proxy
-@inject GateConfig Gate
 
 @* The tab editor's "Opens" choice. Besides the tab types it offers the experimental "this window, with a HomePort
-   bar" (a new-window tab with Tab.SameWindow), and says whether the address's host will actually show the bar, and how. *@
+   bar" (a new-window tab with Tab.SameWindow); TabAppAddress, under it, says where such a tab opens. *@
 <MudSelect T="string" Value="Current" ValueChanged="SetAsync" Label="Opens" Variant="Variant.Outlined" Margin="Margin.Dense">
     <MudSelectItem Value="@InsideHomePort">@TabsPage.TypeName(TabType.Iframe)</MudSelectItem>
     <MudSelectItem Value="@NewWindow">@TabsPage.TypeName(TabType.NewWindow)</MudSelectItem>
     <MudSelectItem Value="@ThisWindow">This window, with a HomePort bar (experimental)</MudSelectItem>
     <MudSelectItem Value="@HomePortPage">@TabsPage.TypeName(TabType.Internal)</MudSelectItem>
 </MudSelect>
-@if (Hint is { } hint)
-{
-    <MudAlert Severity="hint.Severity" Variant="Variant.Text" Dense="true" Class="mt-1" role="status">@hint.Text</MudAlert>
-}
 
 @code {
     private const string InsideHomePort = "iframe";
@@ -47,32 +42,33 @@
         await Changed.InvokeAsync();
     }
 
-    private (Severity Severity, string Text)? Hint
+    /// <summary>
+    /// For a "this window" tab whose address HomePort doesn't manage (a co-admin's, or one on a gated app added by hand):
+    /// whether its host will show the bar, and how.
+    /// </summary>
+    internal static (Severity Severity, string Text)? ManualHint(Tab tab, GateConfig gate)
     {
-        get
+        if (tab.Type != TabType.NewWindow || !tab.SameWindow)
         {
-            if (Tab.Type != TabType.NewWindow || !Tab.SameWindow)
-            {
-                return null;
-            }
-
-            if (!Uri.TryCreate(Tab.Url?.Trim(), UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
-            {
-                return (Severity.Info, "The app opens in place of HomePort. The HomePort bar only shows on gated apps that have it turned on (Admin > Gate).");
-            }
-
-            var host = GateSettings.NormalizeHostName(url.IdnHost);
-            if (url.Scheme == "http")
-            {
-                // Browsers send Sec-Fetch-Dest (which the gate needs to tell a window from a frame) to https sites only.
-                return (Severity.Warning, "http:// addresses never get the HomePort bar: browsers only tell the gate a page opens in its own window over https. Use the app's https:// address.");
-            }
-
-            return Gate.Routes.FirstOrDefault(route => route.Host == host && route.InjectBar) is { } route
-                ? (Severity.Success, route.BarStyle == GateBarStyle.TopBar
-                    ? $"{host} shows the HomePort bar across the top, with the app launcher, so people can get back here. Admin > Gate changes its style."
-                    : $"{host} shows the HomePort bar as a pill in a bottom corner, with the app launcher, so people can get back here. Admin > Gate changes its style.")
-                : (Severity.Warning, $"{host} doesn't have the HomePort bar on, so people get no way back here. Turn it on for this app on Admin > Gate (pill or top bar).");
+            return null;
         }
+
+        if (!Uri.TryCreate(tab.Url?.Trim(), UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
+        {
+            return (Severity.Info, "The app opens in place of HomePort. The HomePort bar only shows on gated apps that have it turned on (Admin > Gate).");
+        }
+
+        var host = GateSettings.NormalizeHostName(url.IdnHost);
+        if (url.Scheme == "http")
+        {
+            // Browsers send Sec-Fetch-Dest (which the gate needs to tell a window from a frame) to https sites only.
+            return (Severity.Warning, "http:// addresses never get the HomePort bar: browsers only tell the gate a page opens in its own window over https. Use the app's https:// address.");
+        }
+
+        return gate.Routes.FirstOrDefault(route => route.PathPrefix is null && route.Host == host && route.InjectBar) is { } route
+            ? (Severity.Success, route.BarStyle == GateBarStyle.TopBar
+                ? $"{host} shows the HomePort bar across the top, with the app launcher, so people can get back here. Admin > Gate changes its style."
+                : $"{host} shows the HomePort bar as a pill in a bottom corner, with the app launcher, so people can get back here. Admin > Gate changes its style.")
+            : (Severity.Warning, $"{host} doesn't have the HomePort bar on, so people get no way back here. Turn it on for this app on Admin > Gate (pill or top bar).");
     }
 }

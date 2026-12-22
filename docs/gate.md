@@ -341,8 +341,10 @@ and left out: at the top of the page, where the app's fixed header is, it would 
 
 A tab can open such an app in the portal's own window: in the tab editor choose **Opens: This window, with a HomePort
 bar (experimental)** (stored as a new-window tab, type 2, with `SameWindow`; Organizr-compatible routes keep
-reporting type 2). The editor says which style the app's host shows, when the host isn't a gated app with the bar on,
-and that an `http://` address never gets it (browsers send `Sec-Fetch-Dest` to https sites only).
+reporting type 2). For an Admin, saving that gives the app a gated address of its own with the bar on, in one click:
+see [HomePort bar and app addresses](#homeport-bar-and-app-addresses). A tab whose address already is a gated app you
+added keeps it; the editor then says which style its host shows, when it isn't a gated app with the bar on, and that
+an `http://` address never gets the bar (browsers send `Sec-Fetch-Dest` to https sites only).
 
 How it works:
 
@@ -400,6 +402,154 @@ Known limits:
   sign-in page) or read the launcher's list. Treat it as a convenience, never as the way to reach HomePort's sign-in.
 - HomePort's code now runs on every page of the app; a bug in `bar.js` would be a bug in every app that has the bar on.
 
+## HomePort bar and app addresses
+
+*This section is written to stand on its own (it's also the wiki page "HomePort bar and app addresses").*
+
+HomePort can open an app **in the browser window itself**, instead of inside a HomePort frame or in a new window, and
+still keep HomePort one click away: the [HomePort bar](#homeport-bar-experimental) (a pill or a top bar with the app
+launcher) sits on the app's pages. For that the app has to go through HomePort's built-in gate, at an address of its
+own. HomePort sets that up for you.
+
+### One click in the tab editor
+
+In **Admin > Tabs**, open a tab and choose **Opens: This window, with a HomePort bar (experimental)**, then **Save**.
+That's all; HomePort (only for an Admin, since it changes the gate):
+
+- **Gives the app an address of its own**, made from the tab's name (`Home Assistant` becomes `home-assistant`): a
+  subdomain such as `https://jellyfin.homeport.example.com/` when subdomains work (see
+  [the two kinds of address](#two-kinds-of-address)), else a path on HomePort's own address such as
+  `https://homeport.example.com/jellyfin/`. The tab's address becomes the new one.
+- **Creates a gated app** for it on **Admin > Gate**, marked "for a tab": the backend is the address the tab had
+  ("**Where it really runs**", under the tab editor's Advanced, changes it later), people must sign in (mode *Sign in
+  required*; LAN networks only matter if you switch the app to a LAN mode), the **highest group allowed is the tab's**
+  (so the same people see the tab and get through; a tab for guests lets anyone signed in through), and the bar style is
+  the default on **Admin > Gate > App addresses** (the pill unless you change it). A subdomain that HomePort's session
+  cookie doesn't reach (no `HomePort__CookieDomain` covering it) signs people in with the
+  [host-only cookie](#host-only-cookie) handshake.
+- **Keeps it in step with the tab**: change the tab's group and the app's follows; choose another **Opens** and the app
+  is removed and the tab gets its old address back; delete the tab and the app goes too. Apps HomePort didn't make are
+  never touched: a tab whose address already is a gated app you added keeps using it. Deleting a "for a tab" app on
+  **Admin > Gate** turns its tab back into a plain new-window tab with its old address.
+- **Says what happened** right away, in the editor: the new address and, in path mode, whether the app works there
+  ([the test](#the-test-after-saving)).
+- **Needs the gate on.** If it's off but has LAN networks, the editor offers "Turn on the built-in gate when saving";
+  otherwise set it up on **Admin > Gate** first.
+- **Handles clashes**: a name another app already has gets a number (`jellyfin-2`), and the editor says so.
+
+Every step is in the audit log: `gate.app.create`, `gate.app.update`, `gate.app.delete` (each naming the tab),
+`gate.app.trust`, `gate.proxy`, `gate.addresses` and `gate.wildcard`. Co-Admins can edit such a tab's name, icon and
+category, but changing how it opens, who sees it, where it runs, or deleting it, takes an Admin. Changes made through
+the Organizr-compatible API don't update the app; open the tab in the editor and save it again.
+
+### Two kinds of address
+
+| | Subdomain (recommended) | Path on HomePort's address |
+| --- | --- | --- |
+| Address | `https://jellyfin.homeport.example.com/` | `https://homeport.example.com/jellyfin/` |
+| Needs | A wildcard DNS record, a wildcard certificate and a reverse proxy rule, once ([below](#optional-upgrade-subdomains)) | Nothing |
+| The app's pages run | On their own origin, apart from HomePort | **On HomePort's origin** ([read this](#path-mode-means-trusting-the-app)) |
+| The app must | Nothing special | Work under a path: a base URL setting, or only relative links |
+
+HomePort uses a subdomain whenever one works. **App domain** (Admin > Gate > App addresses) is the domain apps get
+names under; empty means HomePort's own host name, so with `HomePort__PublicUrl=https://homeport.example.com` apps get
+`<name>.homeport.example.com`. To find out whether that works, HomePort asks for
+`https://hp-probe-<random>.<app domain>/.homeport/probe/<random>` itself and checks that the answer is its own: that
+only happens when DNS, the certificate (checked like a browser would) and the reverse proxy all send such names to
+HomePort. The result is kept and shown with **Test again**; it says what's missing ("doesn't resolve", "a certificate
+that doesn't cover it", "something answered, but not this HomePort").
+
+Without it, apps get a path. A name that is one of HomePort's own (`admin`, `api`, `account`, `signin`, `tab`, `js`,
+`css`, `_framework`, `.homeport` and every other first segment HomePort answers) goes under `/apps/` instead:
+`/apps/admin/`. The gate never serves a path app over one of HomePort's own paths, and never serves HomePort's own pages
+under an app's path.
+
+Apps keep the address they got; switching on subdomains later doesn't move them. To move one, choose another **Opens**,
+save, and choose "This window, with a HomePort bar" again.
+
+### Path mode means trusting the app
+
+> **An app on a path shares HomePort's origin.** Its pages and scripts run as if they were HomePort's: they can call
+> HomePort as whoever is signed in, admins included (open admin pages, read their forms' tokens, submit them). A
+> subdomain keeps the app on an origin of its own, which is why it's the safer choice.
+
+So path mode asks once per app, in the tab editor: **"I trust this app with my HomePort session"**. Without that tick
+nothing is saved, and the gate never serves a path app nobody confirmed. The confirmation is audited
+(`gate.app.trust`, with who and when). What HomePort still does to keep them apart:
+
+- HomePort's own pages are never served under an app's path: every request under `/<name>/` goes to the app, and
+  HomePort's service worker (the installable app) is told to leave those paths alone.
+- The app's answers keep their own headers and Content-Security-Policy; HomePort's are not added.
+- HomePort's sign-in, gate and antiforgery cookies are taken out of every request before it reaches the app, and any
+  `Set-Cookie` from the app for those names is dropped.
+- The app's cookies stay under its path (`Path=/` becomes `Path=/jellyfin`), so they don't reach HomePort or other apps.
+- The bar's app list (`/api/bar/apps?path=...`) answers only same-origin requests (no CORS).
+
+What can't be avoided: HomePort's cookies (`homeport_session`, the antiforgery cookie, `homeport_theme`) are set for
+`Path=/`, so the browser sends them with every request to the app's path. The gate strips the credentials before
+forwarding, but the app's scripts run in HomePort's origin and the browser attaches those cookies to any request they
+make to HomePort. `HttpOnly` stops scripts reading the session cookie, not using it.
+
+### Path mode: the prefix and the app's base URL
+
+By default the app gets the whole path, prefix included (`/jellyfin/web/index.html`): set the app's **base URL** to
+`/jellyfin` (see [per-app notes](#per-app-notes)). **Strip the prefix** (tab editor, path mode) sends `/web/index.html`
+instead, for apps that only use relative links. Either way the gate sends `X-Forwarded-Prefix: /jellyfin`, rewrites
+the app's redirects so they stay under the prefix (`Location: /login` becomes `/jellyfin/login`; redirects to the
+app's own backend address or HomePort's host become paths under the prefix), and keeps its cookies' `Path` under it.
+Page bodies, HTML and JavaScript are never rewritten: that breaks in subtle ways. Instead HomePort tests.
+
+### The test after saving
+
+Right after a path-mode app is saved, HomePort fetches its start page the way the gate forwards it (prefix kept or
+stripped, HomePort's host and prefix named), follows its redirects through the same rewrite, and looks at the page:
+
+- the start page must answer `200` ("Sonarr answers HTTP 404 at /sonarr/");
+- redirects must stay under the prefix ("redirects to /login, outside /jellyfin/");
+- links that start with `/` but not with the prefix would land on HomePort's own pages ("It links to /web/ at the site
+  root, outside /jellyfin/"), and so would a `<base href="/">`;
+- up to 8 scripts and style sheets under the prefix must answer ("/jellyfin/web/main.js answers HTTP 404").
+
+It reports **Works**, or the problems in plain words with a hint for the app (below) and a link to this page. It talks
+to the app directly with the gate's headers, because the public address needs someone signed in.
+
+### Per-app notes
+
+| App | Subdomain | Path |
+| --- | --- | --- |
+| Jellyfin | Works | Dashboard > Networking > **Base URL** `/jellyfin`, restart; keep the prefix |
+| Sonarr, Radarr, Lidarr, Readarr, Prowlarr, Bazarr | Works | Settings > General > **URL Base** `/sonarr` (and so on), restart; keep the prefix |
+| qBittorrent | Works | No base URL setting, but its web UI only uses relative links: **Strip the prefix** |
+| Portainer | Works | **Strip the prefix** |
+| Home Assistant | Works | Can't run under a path: use a subdomain |
+| Vaultwarden | Works | `DOMAIN=https://homeport.example.com/vaultwarden` (with the path), restart; keep the prefix |
+
+The bar's own notes apply too: apps with their own fixed header (Jellyfin) look better with the pill or with **Push the
+page down** off ([HomePort bar](#homeport-bar-experimental)).
+
+### Optional upgrade: subdomains
+
+Three pieces, once, for the app domain (here `homeport.example.com`; apps become `jellyfin.homeport.example.com`):
+
+1. **DNS**: a wildcard record `*.homeport.example.com` pointing where `homeport.example.com` points (a `CNAME` to it,
+   or the same `A` record), at your DNS provider.
+2. **Certificate**: one covering `*.homeport.example.com`. Wildcard certificates need a DNS challenge.
+3. **Reverse proxy**: a rule sending `*.homeport.example.com` to HomePort, keeping the host name (as for any
+   [gated host](#before-you-turn-it-on)).
+
+On **Synology DSM 7**:
+
+- *Certificate*: Control Panel > Security > Certificate > **Add**. DSM's own Let's Encrypt only issues wildcard
+  certificates for Synology DDNS names (`*.yourname.synology.me`); for your own domain, get one with a DNS challenge
+  (for example `acme.sh` with your DNS provider's API) and **Import certificate** it there. Then **Settings** and pick it
+  for the reverse proxy rule below.
+- *Reverse proxy*: Control Panel > Login Portal > Advanced > **Reverse Proxy** > Create. Source: HTTPS, hostname
+  `*.homeport.example.com`, port 443. Destination: HTTP, `localhost` (or HomePort's address), HomePort's port. Under
+  Custom Header, **Create > WebSocket**.
+- Then **Admin > Gate > App addresses > Test again** in HomePort. New "this window" tabs get subdomains from then on.
+
+With the wildcard in place, any name under the app domain reaches HomePort; names that aren't an app's just show
+HomePort (without a session, unless `HomePort__CookieDomain` covers them).
 ## Health, maintenance and logs
 
 - Every enabled backend is checked once a minute (an HTTP GET with a 5 second limit, four at a time). Any HTTP answer is
@@ -423,8 +573,9 @@ Known limits:
 ## Who can change it
 
 Only Admins change the gate (it decides who reaches other apps); Co-Admins can see the page. The settings are
-`gate.proxyEnabled` and `gate.lanNetworks` in the `gate` section; apps are rows in `GatedApps`, each with its path rules
-as JSON in `PathRules`.
+`gate.proxyEnabled`, `gate.lanNetworks`, `gate.appDomain`, `gate.barStyle` and `gate.wildcard` (the last wildcard test)
+in the `gate` section; apps are rows in `GatedApps`, each with its path rules as JSON in `PathRules` (apps made for a
+tab have its id in `TabId`, path-mode ones their prefix in `PathPrefix`).
 
 ## Compared with organizr-gate
 

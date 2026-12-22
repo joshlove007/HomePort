@@ -1,6 +1,8 @@
 @using HomePort.Web.Admin
+@using HomePort.Web.Gate.Proxy
 @using HomePort.Web.Icons
 @using HomePort.Web.Tabs
+@using Microsoft.EntityFrameworkCore
 @inject NavigationManager Navigation
 @inject IServiceScopeFactory Scopes
 @inject TimeProvider Time
@@ -23,8 +25,12 @@
                     </MudItem>
                     <MudItem xs="12">
                         <MudTextField T="string" Value="Tab.Url" ValueChanged="SetUrl" Immediate="true" Label="Address" Variant="Variant.Outlined" Margin="Margin.Dense"
-                                      Placeholder="https://" OnBlur="() => Left(nameof(Tab.Url))" Error="UrlError is not null" ErrorText="@UrlError"
-                                      HelperText="@(Tab.Type == TabType.Internal ? "The HomePort page, for example /bookmarks" : "Can use {username}, {email}, {group} and {domain}")" />
+                                      Placeholder="https://" OnBlur="() => Left(nameof(Tab.Url))" Error="UrlError is not null" ErrorText="@UrlError" ReadOnly="ManagedAddress"
+                                      HelperText="@AddressHelp" />
+                        @if (ThisWindow)
+                        {
+                            <TabAppAddress Tab="Tab" State="Address" IsAdmin="IsAdmin" />
+                        }
                         @if (MixedContent)
                         {
                             <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mt-1">
@@ -106,6 +112,14 @@
                         <MudItem xs="12" sm="6" Class="d-flex flex-column justify-center">
                             <MudSwitch T="bool" @bind-Value="Tab.AddToAdmin" Label="Always show to admins and co-admins" Color="Color.Primary" />
                         </MudItem>
+                        @if (ThisWindow && IsAdmin)
+                        {
+                            <MudItem xs="12">
+                                <MudTextField T="string" @bind-Value="Address.Request.Backend" Immediate="true" Label="Where it really runs" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                              Placeholder="@(_managed?.BackendUrl ?? "The address above")"
+                                              HelperText="The app's own address the gate passes requests to, such as http://192.168.1.10:8096. Empty keeps it." />
+                            </MudItem>
+                        }
                         <MudItem xs="12" sm="6">
                             <MudTextField @bind-Value="Tab.LocalUrl" Label="Address on the local network" Variant="Variant.Outlined" Margin="Margin.Dense"
                                           HelperText="Used instead of the address above at home (optional)" />
@@ -207,8 +221,15 @@
         </div>
     </DialogContent>
     <DialogActions>
-        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
-        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_saving" OnClick="SaveAsync">@(IsNew ? "Add tab" : "Save")</MudButton>
+        @if (_done)
+        {
+            <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="() => Dialog.Close(DialogResult.Ok(true))">Done</MudButton>
+        }
+        else
+        {
+            <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+            <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_saving" OnClick="SaveAsync">@(IsNew ? "Add tab" : "Save")</MudButton>
+        }
     </DialogActions>
 </MudDialog>
 
@@ -234,6 +255,30 @@
     /// <summary>Validates and stores <see cref="Tab"/>; true when it worked. The dialog stays open otherwise.</summary>
     [Parameter, EditorRequired]
     public Func<Task<bool>> Save { get; set; } = default!;
+
+    /// <summary>The "this window" address choices; the Tabs page puts what a save did with them in its outcome.</summary>
+    [Parameter]
+    public AppAddressState Address { get; set; } = new();
+
+    /// <summary>Only Admins change the gate, so only they get a tab its own address.</summary>
+    [Parameter]
+    public bool IsAdmin { get; set; }
+
+    // The app HomePort made for this tab before, if any: then the address is its, and only "where it really runs" changes.
+    private Data.GatedApp? _managed;
+
+    // A save that set up the tab's address: the dialog stays open to show what happened, with Done instead of Save.
+    private bool _done;
+
+    private bool ThisWindow => AppAddresses.IsThisWindow(Tab);
+
+    private bool ManagedAddress => ThisWindow && (_done || (_managed is not null && _managed.TabId == Tab.Id));
+
+    private string AddressHelp =>
+        Tab.Type == TabType.Internal ? "The HomePort page, for example /bookmarks"
+        : ManagedAddress ? "The address HomePort gave this app; where it really runs is under Advanced"
+        : ThisWindow && IsAdmin ? "Where the app runs now, such as http://192.168.1.10:8096: on Save it gets an address of its own"
+        : "Can use {username}, {email}, {group} and {domain}";
 
     private static readonly IframeSecurity[] SecurityOrder = [IframeSecurity.Recommended, IframeSecurity.Strict, IframeSecurity.Compatible, IframeSecurity.Custom];
 
@@ -309,8 +354,15 @@
         set => Tab.TimeoutMs = (int)Math.Clamp(Math.Round(value * 60000), 0, int.MaxValue);
     }
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
+        if (!IsNew)
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            _managed = await scope.ServiceProvider.GetRequiredService<HomePortDb>().GatedApps.AsNoTracking()
+                .FirstOrDefaultAsync(a => a.TabId == Tab.Id);
+        }
+
         _savedUrl = IsNew ? null : Tab.Url;
         // Open Advanced straight away when something in it is already set, so nothing is hidden by surprise.
         _advancedOpen = Tab.GroupIdMax != GroupLevels.Admin || Tab.AddToAdmin || !string.IsNullOrWhiteSpace(Tab.LocalUrl) ||
@@ -440,6 +492,12 @@
             if (await Save())
             {
                 await RecordFrameHintAsync();
+                if (Address.Outcome is { Action: "Created" or "Updated" })
+                {
+                    _done = true;
+                    return;
+                }
+
                 Dialog.Close(DialogResult.Ok(true));
             }
         }

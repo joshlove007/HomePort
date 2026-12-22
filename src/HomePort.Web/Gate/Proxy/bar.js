@@ -130,7 +130,7 @@
       border: 1px solid var(--tile-border); border-radius: 12px; background: var(--tile); font-weight: 700; font-size: 16px;
     }
     .tile-icon img { width: 36px; height: 36px; object-fit: contain; }
-    .tile .external { position: absolute; top: 7px; right: 9px; width: 14px; height: 14px; }
+    .tile .external { position: absolute; top: 7px; right: 9px; width: 14px; height: 14px; fill: currentColor; color: var(--muted); }
     .name {
       display: -webkit-box; max-width: 100%; overflow: hidden; font-size: 12.8px; line-height: 1.3; text-align: center;
       overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
