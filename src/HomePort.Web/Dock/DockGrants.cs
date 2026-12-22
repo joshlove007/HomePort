@@ -19,6 +19,7 @@ internal static class DockGrants
         new("search", "Search", "Add {0}'s results to HomePort's search. {0} sees what people type when they search, and searches with their rights there."),
         new("shortcuts", "Ctrl+K", "Let Ctrl+K inside {0} open HomePort's search."),
         new("surfaces", "Cards in HomePort's pages", "Show {0}'s own cards inside HomePort's account and admin pages."),
+        new("status", "Account status", "Show {0}'s account status (locked, password expiry, recovery and second factor) in Admin › Users and on each person's Security page. Read from their browser with their {0} sign-in, for their own account and the ones they manage there."),
     ];
 
     /// <summary>
