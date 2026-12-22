@@ -734,14 +734,25 @@
   };
   const tabHash = pane => '/#' + encodeURIComponent(pane.dataset.tab) + (dockPage(pane)?.path ?? '');
 
-  // A docked app's page from the address: loaded with the pane when it hasn't loaded yet, otherwise asked for.
+  // The pane's own "Open in a new window" links (FramePaneStatus.razor) follow the app's page too.
+  const paneLinks = (pane, url) => pane.querySelectorAll('[data-hp-pane-newwindow]').forEach(link => {
+    link.href = url;
+  });
+
+  // A docked app's page from the address: loaded with the pane when it hasn't loaded yet, otherwise asked for. Back
+  // and Forward raise both popstate and hashchange, so the same page asked for within a second goes once.
+  const asked = new WeakMap();
   const openAt = (pane, path) => {
     const dock = window.HomePortDock;
     const frame = frameOf(pane);
     const clean = dock?.cleanPath(path, pane.dataset.dockOrigin);
-    if (!frame || clean === null || clean === undefined || dockPage(pane)?.path === clean) {
+    const last = asked.get(pane);
+    if (!frame || clean === null || clean === undefined || dockPage(pane)?.path === clean ||
+        (last?.path === clean && Date.now() - last.at < 1000)) {
       return;
     }
+    asked.set(pane, { path: clean, at: Date.now() });
+    paneLinks(pane, pane.dataset.dockOrigin + clean);
     if (frame.dataset.loaded === 'true') {
       dock.navigate(pane, clean);
     } else {
@@ -757,6 +768,8 @@
     if (kind === 'location') {
       // Kept on the frame, so a pane that's closed after a while (timeout "close") opens again at the same page.
       frameOf(pane).dataset.src = pane.dataset.dockOrigin + event.detail.path;
+      asked.delete(pane);
+      paneLinks(pane, frameOf(pane).dataset.src);
       if (pane.dataset.state === 'pending' || pane.dataset.state === 'loading') {
         stopWatch(pane);
         pane.dataset.state = 'loaded';
