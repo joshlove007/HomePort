@@ -318,11 +318,15 @@ owner scope: a `rigging`-owned token can only ever speak for `rigging://` source
   [any token may do](admin-api.md#tokens). Anywhere else it gets `403 auth.scope`.
 - A sender that also reads HomePort's API (Rigging does) keeps a separate read token, so each can be revoked alone.
 - The Admin pastes the token into the sender, which stores it encrypted at rest.
-- The token's lifetime is set when it's made (service tokens default to 90 days). The registration ends with it
-  ([6.3](#63-revocation-and-ending)), so HomePort's sources page shows when each source's token ends. To pair again
-  before then, the Admin first revokes the old source (or its token), since a live registration keeps its `source`
-  (`source-taken`), then gives the sender a new token. Events wait in the sender's queue until the new registration
-  is approved.
+- A `logbook:write` token's end date defaults to 365 days ahead, which is also the most it can be. That limit counts
+  from when the end date is set: making the token sets it at most 365 days ahead, and the Admin can extend it before
+  it ends (an "Extend" action on the API tokens page, still to be built), each time to at most 365 days after the day
+  of extending, as often as needed while the token is live. The registration still ends with its token
+  ([6.3](#63-revocation-and-ending)), but a healthy source never has to pair again just because of time. HomePort's sources page shows when each source's token ends, and its credential reminders warn the
+  Admin 14 days before.
+- To pair again before the token ends, the Admin first revokes the old source (or its token), since a live
+  registration keeps its `source` (`source-taken`), then gives the sender a new token. Events wait in the sender's
+  queue until the new registration is approved.
 
 ### 5.2 Registering
 
@@ -505,7 +509,7 @@ and records it in the Logbook as a `warning` of its own.
 - Any other answer, or doubt after a restart: it reads the status and signs with whichever of its keys the status says
   is current. "The old key is still current" counts as final only once `expires` plus 5 minutes has passed, because
   until then an earlier copy of the request may still commit.
-- `400 rotation-expired` also shows the clock warning (the sender's clock is likely slow), and the sender doesn't
+- `400 rotation-expired` also shows the clock warning (the sender's clock is likely off: slow, or fast enough that `expires` lands more than 10 minutes ahead), and the sender doesn't
   start another rotation by itself until its clock is right.
 - `409 rotation-in-progress` is a final "not rotated": the sender goes on with the old key, and builds a fresh rotation
   (a new `expires`) only after `expires` plus 5 minutes, and once no key drains.
@@ -568,8 +572,8 @@ Each sender's doc gives its own queue size, admission rule and age limit. Every 
 
 - write an event to a durable queue, in the same transaction as the change that caused it where it can;
 - keep the exact body bytes and the signature header, and resend the same bytes on every retry (after a key change,
-  only the header changes; the one change to a body is adding `delivered`, as
-  [Who delivers an app's alerts](#who-delivers-an-apps-alerts) says);
+  only the header changes; the one change to a body is adding `delivered`, and an A/B exception's body is fixed only
+  when it's released, both as [Who delivers an app's alerts](#who-delivers-an-apps-alerts) says);
 - age entries out by when they were queued locally, never by the event's `time` (more than 7 days is pointless,
   [7.4](#74-time-ahead-and-clock-limits));
 - send one event request at a time, with the backoff of [section 4](#4-answers-and-what-a-sender-does);
@@ -727,19 +731,36 @@ This is the OwnWaters rule for every sender:
 
 1. **HomePort delivers routine alerts.** Once an app is a paired source (its registration approved), HomePort
    delivers that app's routine admin alerts, and the app stops delivering them itself.
-2. **Fallback, per event.** If an event the app would otherwise have notified its people about gets no `2xx` from
-   intake within about 10 minutes of being queued, or is lost ([7.5](#75-losses)), the app delivers it itself,
-   labelled "HomePort unreachable". If the event is still queued, the app adds `"delivered": "source"` to it (below),
-   so it still reaches the Logbook later without a second notification.
-3. **Two exceptions, always delivered by the app.** These are delivered by the app directly, at once, and also sent to
-   the Logbook with `"delivered": "source"`, because they are exactly the changes that could cut HomePort out:
+2. **Fallback, per event.** If any routine admin alert the app would have delivered itself gets no `2xx` from intake
+   within about 10 minutes of being queued, or is lost ([7.5](#75-losses)), the app delivers it itself, labelled
+   "Logbook didn't confirm". That label belongs to the one event; it is not the "HomePort unreachable" status of
+   [7.7](#77-when-homeport-is-unreachable), which is about no answers at all. If the event is still queued, the app
+   adds `"delivered": "source"` to it only when its own delivery counts (below); otherwise the event reaches the
+   Logbook without it, and HomePort notifies as usual.
+3. **Two exceptions, always delivered by the app as well.** The app delivers these itself, at once, through whatever
+   channels it has, and also sends them to the Logbook, because they are exactly the changes that could cut HomePort
+   out. They are always sent with `"severity": "alert"` (each sender's doc gives its A/B types that severity). The app
+   marks them `"delivered": "source"` **only** when its own delivery counts (below) and has succeeded. A sender whose
+   only channel is an in-app banner, or whose own delivery failed or hasn't finished in time, sends them **without**
+   `delivered`, so HomePort notifies as it does any alert (subject to the kind's switch, and the deduplication and
+   hourly limit of section 9). The lists are the minimum every sender covers; each sender's own doc may add to them:
    - **A. The integration's own trust:** Dock pairing changes, Logbook source pairing or key rotation changes, framing
      or embedding changes, and changes to HomePort's own sign-in client at the app.
    - **B. Tier-0 changes:** protected groups, the app's own admin group, and break-glass or local admin use.
 
+   For example, when someone changes the app's own admin group (B): a sender that emailed its admins sends the alert
+   with `"delivered": "source"`, and HomePort records it without emailing again; a sender that only showed a banner
+   sends it without `delivered`, and HomePort emails it.
+
+   **Timing.** An A/B event is written to the queue as usual (in the same transaction as the change), but held back
+   until the app's own delivery has resolved, for at most about 1 minute. Only then does the app fix its body, with
+   `delivered` if that delivery succeeded and counts, or without it otherwise, sign it and start sending it. Since the
+   body hasn't been sent before, this isn't a change to a queued body in the sense of 7.3.
+
 **The `delivered` attribute.** `"delivered": "source"` says the source has already notified its own people about this
 event: one of the exceptions, or a fallback event that reaches the Logbook late. A sender sets it only when it really
-delivered a notification itself, by email, webhook or push; an in-app banner alone doesn't count. For such an event
+delivered a notification itself, by email, webhook or push (its own delivery **counts**); an in-app banner alone
+doesn't count, whatever kind of event it is. For such an event
 HomePort:
 
 - stores and shows it as usual, in the Logbook and, for an alert, among its security alerts, marked "Also delivered by
@@ -749,7 +770,8 @@ HomePort:
 
 Events without `delivered` follow HomePort's normal severity routing above, email included.
 
-**Adding `delivered` to a queued event.** When the app delivers a still-queued event itself (rule 2), it adds
+**Adding `delivered` to a queued event.** When the app delivers a still-queued event itself (rule 2) and its delivery
+counts, it adds
 `"delivered": "source"` to the body, keeping the same `id`, `time` and everything else, signs the new bytes, and
 resends those from then on. This is the only time a queued body changes. So that the mark always fits, a sender
 keeps any event it might later mark a little under the cap: at most 16,363 bytes, leaving room for the 21 bytes of
@@ -883,7 +905,9 @@ All binary values are standard base64 unless a member name says otherwise.
 ### 11.2 Cases the file must have
 
 - **Valid:** each shared type; an unknown type; an alert with `"delivered": "source"` (accepted, `notified` false) and
-  the same without it (`notified` true); the same `id` first without and then with `delivered` (the second is
+  the same without it (`notified` true); an A/B exception (a change to the app's own admin group, severity `alert`,
+  its switch on, nothing held back) sent with `"delivered": "source"`, as from a sender that emailed it (`notified`
+  false), and the same sent without it, as from a banner-only sender (`notified` true); the same `id` first without and then with `delivered` (the second is
   `duplicate`, and the stored copy stays the first); a body with whitespace and members in another order; the most deeply
   nested `data` allowed (8 levels); `charset=utf-8` on the content type; a body of exactly 16,384 bytes; untrusted text
   at 128 code points and with non-ASCII letters, and a name at 64; event `time` at both edges of the window; a heartbeat
@@ -1001,6 +1025,8 @@ binding, the dedupe key, unknown types, heartbeat ids, token expiry); this list 
     so the order is: size, media type, token, per-token limit, scope.
 15. The OwnWaters rule for who delivers alerts, with the new optional attribute `delivered`
     ([Who delivers an app's alerts](#who-delivers-an-apps-alerts)), takes the place of Rigging's local fallback for
-    alerts. Adding `delivered` is the one change ever made to a queued body.
+    alerts: the per-event fallback copy is labelled "Logbook didn't confirm", and `delivered` is set only when the
+    app's own delivery (email, webhook or push) counts. Adding `delivered` is the one change ever made to a queued
+    body.
 16. Events carry names and ids only, never secrets; HomePort hides text that looks like a credential rather than
     refusing the event ([2.5](#25-names-and-untrusted-text)).
