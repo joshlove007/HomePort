@@ -374,10 +374,16 @@ h1:focus {
     display: none;
   }
 
-  .hp-dock-more-narrow,
-  .hp-dock-summary-narrow,
+  .hp-dock-more-narrow {
+    display: block;
+  }
+
+  .hp-dock-summary-narrow {
+    display: inline;
+  }
+
   .hp-dock-inline-too:not(.hp-dock-shown) {
-    display: revert;
+    display: block;
   }
 }
 

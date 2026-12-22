@@ -90,8 +90,9 @@
         granted: [],
         welcomed: false,
         loads: 0,
-        welcomedAt: -1,
+        // Hellos since the frame's last load event, and whether the document before it had said hello before its own load.
         hellos: 0,
+        earlyProof: true,
         all: bucket(20, 40),
         badgeRate: bucket(1, 1),
         locationRate: bucket(10, 10),
@@ -142,11 +143,7 @@
         !Array.isArray(offered) || offered.length > 16 || !offered.every(value => typeof value === 'string')) {
       return;
     }
-    // A hello after a load event since the last welcome is a new document (a hello can come before its own load).
-    const fresh = s.welcomedAt !== s.loads;
-    if (fresh) {
-      s.hellos = 0;
-    }
+    // At most five between two loads (a document repeats its hello only until the welcome arrives).
     if (++s.hellos > 5) {
       return;
     }
@@ -156,12 +153,11 @@
     }
     s.version = Math.max(...common);
     s.granted = s.allowed.filter(token => offered.includes(token));
+    // Every hello may be a new document (it can come before or after its own load), so the tab forgets the last one's
+    // page, sections and badge; the app sends them again after each welcome (§7.4, §7.7).
     s.welcomed = true;
-    s.welcomedAt = s.loads;
-    if (fresh) {
-      s.location = null;
-      emit(pane, 'reset', {});
-    }
+    s.location = null;
+    emit(pane, 'reset', {});
     const welcome = { type: 'dock:welcome', version: s.version, host: { name: 'HomePort' }, granted: [...s.granted] };
     if (s.granted.includes('theme')) {
       welcome.theme = { mode: themeMode() };
@@ -286,24 +282,31 @@
       return;
     }
     const s = state(pane);
-    const helloed = s.welcomedAt === s.loads;
+    const between = s.hellos;
+    const lastEarly = s.earlyProof;
     s.loads += 1;
+    s.hellos = 0;
     clearTimeout(s.noHello);
     const src = frame.getAttribute('src');
     if (!src || src === 'about:blank') {
       s.welcomed = false;
+      s.earlyProof = true;
       s.location = null;
       emit(pane, 'reset', {});
       return;
     }
-    // A hello before its own load already proved this document. (A hello after it then reads as a new document; that
-    // only resets what the app sends again after the welcome anyway.)
-    if (helloed) {
+    // Hellos between the last load and this one belong to this document when the last one had already said hello
+    // before its own load; otherwise the first of them was the last document's, saying hello after its load.
+    s.earlyProof = between >= (lastEarly ? 1 : 2);
+    if (s.earlyProof) {
       return;
     }
+    // No hello within 4 s: no handshake for this document, so nothing more is sent to it or taken from it, and the
+    // tab offers "Open in a new window" (§7.6).
     const loads = s.loads;
     s.noHello = setTimeout(() => {
-      if (s.loads === loads && s.welcomedAt !== loads) {
+      if (s.loads === loads && s.hellos === 0) {
+        s.welcomed = false;
         emit(pane, 'nohello', {});
       }
     }, NO_HELLO_MS);

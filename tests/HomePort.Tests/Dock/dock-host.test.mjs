@@ -53,9 +53,15 @@ const page = (...panes) => {
   document.documentElement = { dataset: {} };
   document.activeElement = null;
   window.matchMedia = () => ({ matches: false });
+  // Timers run only when a test says so.
+  const timers = [];
+  const fakeSetTimeout = callback => timers.push(callback);
+  const fakeClearTimeout = id => {
+    timers[id - 1] = null;
+  };
   const context = vm.createContext({
-    window, document, CustomEvent, Event, EventTarget, TextEncoder, URL, performance, crypto, setTimeout, clearTimeout,
-    HTMLIFrameElement: FakeFrame,
+    window, document, CustomEvent, Event, EventTarget, TextEncoder, URL, performance, crypto,
+    setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, HTMLIFrameElement: FakeFrame,
   });
   context.window.HomePortDock = undefined;
   vm.runInContext(source, context);
@@ -72,7 +78,8 @@ const page = (...panes) => {
     Object.defineProperty(event, 'target', { value: pane.frame });
     document.dispatchEvent(event);
   };
-  return { window, document, events, dock, receive, load, of: kind => events.filter(e => e.kind === kind) };
+  const runTimers = () => timers.splice(0).forEach(callback => callback?.());
+  return { window, document, events, dock, receive, load, runTimers, of: kind => events.filter(e => e.kind === kind) };
 };
 
 const hello = (extra = {}) => ({
@@ -301,7 +308,7 @@ test('more results than the manifest allows drop the answer', () => {
   assert.equal(host.of('results').length, 0);
 });
 
-test('a new document repeats the handshake and resets the tab', () => {
+test('every hello gets a welcome and resets the tab, since it may be a new document', () => {
   const pane = new FakePane('SHIP', APP, ALL);
   const host = page(pane);
   host.receive(hello());
@@ -311,7 +318,48 @@ test('a new document repeats the handshake and resets the tab', () => {
   host.receive(hello());
 
   assert.equal(sent(pane).filter(s => s.message.type === 'dock:welcome').length, 3);
-  assert.equal(host.of('reset').length, 2);
+  assert.equal(host.of('reset').length, 3);
+});
+
+test('a hello before or after its own load proves the document', () => {
+  for (const order of [['hello', 'load'], ['load', 'hello']]) {
+    const pane = new FakePane('SHIP', APP, ALL);
+    const host = page(pane);
+    order.forEach(step => (step === 'hello' ? host.receive(hello()) : host.load(pane)));
+
+    host.runTimers();
+
+    assert.equal(host.of('nohello').length, 0, order.join(' then '));
+  }
+});
+
+test('a later document that never says hello gets the hint and loses the handshake', () => {
+  for (const first of [['hello', 'load'], ['load', 'hello']]) {
+    const pane = new FakePane('SHIP', APP, ALL);
+    const host = page(pane);
+    first.forEach(step => (step === 'hello' ? host.receive(hello()) : host.load(pane)));
+    host.runTimers();
+
+    host.load(pane);
+    host.runTimers();
+    host.receive({ dock: 1, type: 'dock:location', path: '/elsewhere' });
+
+    assert.equal(host.of('nohello').length, 1, first.join(' then '));
+    assert.equal(host.of('location').length, 0);
+  }
+});
+
+test('a late hello and the next document\'s early hello are told apart', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  host.load(pane);
+  host.receive(hello());
+  host.receive(hello());
+
+  host.load(pane);
+  host.runTimers();
+
+  assert.equal(host.of('nohello').length, 0);
 });
 
 test('at most five hellos a document', () => {
