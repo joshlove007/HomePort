@@ -212,6 +212,9 @@ public sealed class DatabaseTests
             await InsertAsync(connection, "GatedApps", new() { ["Id"] = 1, ["Host"] = "portal.example.com", ["PathPrefix"] = "/jelly", ["BackendUrl"] = "http://192.168.0.22:8096/", ["TabId"] = 1 }, cancel);
             await InsertAsync(connection, "GatedApps", new() { ["Id"] = 2, ["Host"] = "portal.example.com", ["PathPrefix"] = "/sonarr", ["BackendUrl"] = "http://192.168.0.23:8989/", ["TabId"] = 2 }, cancel);
             await InsertAsync(connection, "GatedApps", new() { ["Id"] = 3, ["Host"] = "wiki.example.com", ["BackendUrl"] = "http://192.168.0.24/" }, cancel);
+            // HomePort on a port of its own: the tab's address has it, the app's host doesn't.
+            await InsertAsync(connection, "Tabs", new() { ["Id"] = 3, ["Name"] = "Radarr", ["Url"] = "https://Portal.example.com:8443/radarr/" }, cancel);
+            await InsertAsync(connection, "GatedApps", new() { ["Id"] = 4, ["Host"] = "portal.example.com", ["PathPrefix"] = "/radarr", ["BackendUrl"] = "http://192.168.0.25:7878/", ["TabId"] = 3 }, cancel);
             await InsertAsync(connection, "GateHandshakeCodes", new() { ["Id"] = "code", ["AppId"] = 1, ["SessionId"] = "s" }, cancel);
 
             await migrator.MigrateAsync(all[addresses - 1], cancel);
@@ -219,7 +222,7 @@ public sealed class DatabaseTests
             Assert.Equal(["wiki.example.com"], await ReadAsync(connection, """SELECT "Host" FROM "GatedApps" """, cancel));
             Assert.Empty(await ReadAsync(connection, """SELECT "Id" FROM "GateHandshakeCodes" """, cancel));
             // The tab that opened the path-mode app opens the app itself again; one pointing elsewhere is left alone.
-            Assert.Equal(["http://192.168.0.22:8096/", "https://elsewhere.example.com/"], await ReadAsync(connection, """SELECT "Url" FROM "Tabs" ORDER BY "Id" """, cancel));
+            Assert.Equal(["http://192.168.0.22:8096/", "https://elsewhere.example.com/", "http://192.168.0.25:7878/"], await ReadAsync(connection, """SELECT "Url" FROM "Tabs" ORDER BY "Id" """, cancel));
             await connection.CloseAsync();
         }
         finally
