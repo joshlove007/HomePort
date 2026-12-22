@@ -18,7 +18,8 @@ using Microsoft.Extensions.Logging;
 namespace HomePort.Tests.Gate;
 
 /// <summary>
-/// A stand-in app for the address test: fixed answers per path (status, type, body, Location), 404 for anything else.
+/// A stand-in app for the address test: fixed answers per path (status, type, body, Location), 404 for anything else;
+/// a page whose body starts with <c>COOKIE:name=value</c> sets that cookie and answers the rest.
 /// </summary>
 public sealed class PageBackend : IAsyncDisposable
 {
@@ -55,7 +56,15 @@ public sealed class PageBackend : IAsyncDisposable
                 context.Response.Headers.Location = page.Location;
             }
 
-            await context.Response.WriteAsync(page.Body);
+            var body = page.Body;
+            if (body.StartsWith("COOKIE:", StringComparison.Ordinal))
+            {
+                var end = body.IndexOf('\n', StringComparison.Ordinal);
+                context.Response.Headers.SetCookie = body[7..end];
+                body = body[(end + 1)..];
+            }
+
+            await context.Response.WriteAsync(body);
         });
         await app.StartAsync();
         return backend;
@@ -159,12 +168,31 @@ public sealed class PathAppTests(PathAppFixture fixture) : IClassFixture<PathApp
     [InlineData("/stripped/c?h=Set-Cookie:a=1;%20Path=/web", "a=1; Path=/stripped/web")]
     [InlineData("/kept/c?h=Set-Cookie:a=1;%20Path=/", "a=1; Path=/kept")]
     [InlineData("/kept/c?h=Set-Cookie:a=1;%20Path=/kept/web", "a=1; Path=/kept/web")]
-    [InlineData("/kept/c?h=Set-Cookie:a=1", "a=1")]
+    [InlineData("/kept/c?h=Set-Cookie:a=1", "a=1; Path=/kept")]
+    [InlineData("/kept?h=Set-Cookie:a=1", "a=1; Path=/kept")]
+    [InlineData("/kept?x=1&h=Set-Cookie:a=1;%20HttpOnly", "a=1; HttpOnly; Path=/kept")]
+    [InlineData("/stripped?h=Set-Cookie:a=1", "a=1; Path=/stripped")]
+    [InlineData("/kept/c?h=Set-Cookie:__Secure-a=1;%20Path=/;%20Secure", "__Secure-a=1; Path=/kept; Secure")]
+    [InlineData("/kept/c?h=Set-Cookie:a=1;%20path%20=%20/", "a=1; Path=/kept")]
     public async Task Cookies_stay_under_the_prefix(string path, string cookie)
     {
         using var response = await GetAsync(path);
 
         Assert.Equal(cookie, Assert.Single(response.Headers.GetValues("Set-Cookie")));
+    }
+
+    [Fact]
+    public async Task A_path_app_cannot_set_a_host_cookie_for_all_of_homeport_and_the_drop_is_logged_once_by_name()
+    {
+        using var first = await GetAsync("/kept/c?h=Set-Cookie:__Host-session=s3cr3t-value;%20Path=/;%20Secure&h=Set-Cookie:kept=1");
+        using var second = await GetAsync("/kept/c?h=Set-Cookie:__host-other=s3cr3t-value;%20Path=/;%20Secure");
+
+        Assert.Equal("kept=1; Path=/kept", Assert.Single(first.Headers.GetValues("Set-Cookie")));
+        Assert.False(second.Headers.Contains("Set-Cookie"));
+        var warnings = fixture.Factory.Logs.Entries.Where(entry => entry.Message.Contains("__Host- cookie", StringComparison.Ordinal)).ToList();
+        var warning = Assert.Single(warnings);
+        Assert.Contains("__Host-session", warning.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("s3cr3t", warning.Message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -301,6 +329,20 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
         Assert.Equal(usable, GateConfig.IsUsablePrefix(prefix, AppSlugs.Reserved(_factory.Services)));
 
     [Theory]
+    [InlineData("a=1", false, "a=1; Path=/app")]
+    [InlineData("a=1; HttpOnly", true, "a=1; HttpOnly; Path=/app")]
+    [InlineData("a=1; Path=/", true, "a=1; Path=/app")]
+    [InlineData("a=1; Path=/web/", true, "a=1; Path=/app/web")]
+    [InlineData("a=1; Path=/", false, "a=1; Path=/app")]
+    [InlineData("a=1; Path=/app/x", false, "a=1; Path=/app/x")]
+    [InlineData("a=1; Path=relative", false, "a=1; Path=/app")]
+    [InlineData("__Secure-a=1; Path=/; Secure", false, "__Secure-a=1; Path=/app; Secure")]
+    [InlineData("__Host-a=1; Path=/; Secure", false, null)]
+    [InlineData("__HOST-a=1; Secure", true, null)]
+    public void A_cookie_path_ends_up_under_the_prefix_or_the_cookie_is_dropped(string field, bool strip, string? expected) =>
+        Assert.Equal(expected, GatePathPrefix.CookiePath(field, "/app", strip));
+
+    [Theory]
     [InlineData("/login", true, "/app/login")]
     [InlineData("/", true, "/app/")]
     [InlineData("/app/next", false, "/app/next")]
@@ -369,6 +411,7 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
             ["/broken/"] = (200, "text/html", "<script src=\"/broken/missing.js\"></script>", null),
             ["/away/"] = (302, "text/plain", "", "https://elsewhere.example.net/"),
             ["/base/"] = (200, "text/html", "<base href=\"/\"><a href=\"x\">x</a>", null),
+            ["/hostcookie/"] = (200, "text/html", "COOKIE:__Host-sid=1; Path=/; Secure\n<html><a href=\"x\">x</a></html>", null),
         });
         // Like HomePort's own client for it: redirects are the test's to follow, through the gate's rewrite.
         using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false });
@@ -381,6 +424,7 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
         var broken = await test.RunAsync(backend.Url, portal, "/broken", strip: false, "App", Cancel);
         var away = await test.RunAsync(backend.Url, portal, "/away", strip: false, "App", Cancel);
         var baseTag = await test.RunAsync(backend.Url, portal, "/base", strip: false, "App", Cancel);
+        var hostCookie = await test.RunAsync(backend.Url, portal, "/hostcookie", strip: false, "Jellyfin", Cancel);
 
         Assert.True(good.Works, good.Summary);
         Assert.Equal("Works", good.Summary);
@@ -392,6 +436,8 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
         Assert.Contains("/broken/missing.js answers HTTP 404.", broken.Problems);
         Assert.Contains(away.Problems, problem => problem.Contains("redirects to", StringComparison.Ordinal) && problem.Contains("outside /away/", StringComparison.Ordinal));
         Assert.Contains(baseTag.Problems, problem => problem.Contains("<base href=\"/\">", StringComparison.Ordinal));
+        Assert.Equal(["This app uses __Host- cookies, which can't work under a path; use a subdomain."], hostCookie.Problems);
+        Assert.Contains("subdomain", hostCookie.Hint, StringComparison.Ordinal);
     }
 
     [Theory]

@@ -160,7 +160,14 @@ internal sealed partial class GateTransforms : ITransformProvider
             appCookies.Record(route.Id, SetCookieName(field ?? string.Empty));
         }
 
-        GatePathPrefix.Apply(http, route);
+        foreach (var name in GatePathPrefix.Apply(http, route))
+        {
+            issues.Count(route.Id, GateIssue.HostCookie);
+            if (issues.First(route.Id, GateIssue.HostCookie))
+            {
+                LogHostCookie(logger, route.Host + route.PathPrefix, name.Length > 100 ? name[..100] : name);
+            }
+        }
 
         var status = http.Response.StatusCode;
         if (status == StatusCodes.Status101SwitchingProtocols)
@@ -246,7 +253,8 @@ internal sealed partial class GateTransforms : ITransformProvider
         return dropped;
     }
 
-    private static string SetCookieName(string field)
+    /// <summary>A <c>Set-Cookie</c> field's cookie name, read as a browser would (a nameless cookie is named by its value).</summary>
+    internal static string SetCookieName(string field)
     {
         var pair = field.Split(';', 2)[0];
         var name = pair.Split('=', 2) is [var before, _] ? before.Trim() : string.Empty;
@@ -334,6 +342,9 @@ internal sealed partial class GateTransforms : ITransformProvider
 
     [LoggerMessage(EventId = 912, Level = LogLevel.Warning, Message = "Gate dropped a Set-Cookie from {Host} for HomePort's {Kind} cookie (logged once an hour per app; see Admin > Gate)")]
     private static partial void LogDroppedCookie(ILogger logger, string host, string kind);
+
+    [LoggerMessage(EventId = 914, Level = LogLevel.Warning, Message = "Gate dropped the __Host- cookie {Name} from {App}: such cookies need Path=/, all of HomePort's address, so they can't work under a path (logged once per app; give the app a subdomain)")]
+    private static partial void LogHostCookie(ILogger logger, string app, string name);
 
     [LoggerMessage(EventId = 913, Level = LogLevel.Warning, Message = "Gate left the framing headers from {Host} unchanged: its Content-Security-Policy couldn't be read (logged once an hour per app)")]
     private static partial void LogUnreadablePolicy(ILogger logger, string host);

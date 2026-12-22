@@ -484,7 +484,11 @@ nothing is saved, and the gate never serves a path app nobody confirmed. The con
 - The app's answers keep their own headers and Content-Security-Policy; HomePort's are not added.
 - HomePort's sign-in, gate and antiforgery cookies are taken out of every request before it reaches the app, and any
   `Set-Cookie` from the app for those names is dropped.
-- The app's cookies stay under its path (`Path=/` becomes `Path=/jellyfin`), so they don't reach HomePort or other apps.
+- The app's cookies stay under its path (`Path=/` becomes `Path=/jellyfin`; a cookie without a `Path`, whose default
+  for a response to the bare `/jellyfin` would be `/`, gets `Path=/jellyfin`), so they don't reach HomePort or other
+  apps. `__Host-` cookies only work with `Path=/`, all of HomePort's address, so the gate drops them (and logs their
+  name, once per app; the gate page counts them): an app that relies on them needs a subdomain, and the test after
+  saving says so. `__Secure-` cookies are kept under the path like any other.
 - The bar's app list (`/api/bar/apps?path=...`) answers only same-origin requests (no CORS).
 
 What can't be avoided: HomePort's cookies (`homeport_session`, the antiforgery cookie, `homeport_theme`) are set for

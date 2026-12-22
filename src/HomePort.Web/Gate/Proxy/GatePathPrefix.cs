@@ -9,11 +9,16 @@ namespace HomePort.Web.Gate.Proxy;
 /// </summary>
 internal static class GatePathPrefix
 {
-    public static void Apply(HttpContext http, GateRoute route)
+    /// <summary>The <c>__Host-</c> prefix: such a cookie must have <c>Path=/</c>, so it can't be kept under a prefix.</summary>
+    public const string HostCookiePrefix = "__Host-";
+
+    /// <summary>Rewrites the headers; returns the names of the <c>__Host-</c> cookies it dropped (never their values).</summary>
+    public static List<string> Apply(HttpContext http, GateRoute route)
     {
+        var dropped = new List<string>();
         if (route.PathPrefix is not { } prefix)
         {
-            return;
+            return dropped;
         }
 
         var headers = http.Response.Headers;
@@ -25,8 +30,25 @@ internal static class GatePathPrefix
 
         if (headers.SetCookie.Count > 0)
         {
-            headers.SetCookie = new StringValues([.. headers.SetCookie.Select(field => CookiePath(field ?? string.Empty, prefix, route.StripPathPrefix))]);
+            var kept = new List<string>();
+            foreach (var field in headers.SetCookie)
+            {
+                if (CookiePath(field ?? string.Empty, prefix, route.StripPathPrefix) is { } rewritten)
+                {
+                    kept.Add(rewritten);
+                }
+                else
+                {
+                    // A nameless cookie's "name" is part of its value, which is never logged.
+                    var pair = (field ?? string.Empty).Split(';', 2)[0];
+                    dropped.Add(pair.Split('=', 2) is [var name, _] && name.Trim().Length > 0 ? name.Trim() : "(nameless)");
+                }
+            }
+
+            headers.SetCookie = new StringValues([.. kept]);
         }
+
+        return dropped;
     }
 
     /// <summary>
@@ -50,29 +72,38 @@ internal static class GatePathPrefix
     }
 
     /// <summary>
-    /// A cookie's <c>Path</c> under the prefix: with the prefix stripped, the app's path is put under it (<c>/</c> becomes
-    /// <c>/jellyfin</c>); with it kept, a path outside it becomes the prefix. So an app's cookies never reach HomePort's own
-    /// pages or another app's. A cookie without a <c>Path</c> already defaults to the page's folder, under the prefix.
+    /// A cookie's <c>Path</c> under the prefix, so an app's cookies never reach HomePort's own pages or another app's: with
+    /// the prefix stripped, the app's path is put under it (<c>/</c> becomes <c>/jellyfin</c>); with it kept, a path
+    /// outside it becomes the prefix. A cookie without a <c>Path</c> gets the prefix too: its default would be the
+    /// request's folder, which for the bare prefix (<c>/jellyfin</c>, <c>/jellyfin?x</c>) is <c>/</c> (RFC 6265 5.1.4).
+    /// Null for a <c>__Host-</c> cookie, which only works with <c>Path=/</c>, all of HomePort's origin: it's dropped.
     /// </summary>
-    internal static string CookiePath(string field, string prefix, bool strip)
+    internal static string? CookiePath(string field, string prefix, bool strip)
     {
+        if (GateTransforms.SetCookieName(field).StartsWith(HostCookiePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
         var parts = field.Split(';');
+        var hadPath = false;
         for (var i = 1; i < parts.Length; i++)
         {
-            var attribute = parts[i].Trim();
-            if (!attribute.StartsWith("path=", StringComparison.OrdinalIgnoreCase))
+            var pair = parts[i].Split('=', 2);
+            if (!pair[0].Trim().Equals("path", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            var path = attribute[5..].Trim();
+            var path = pair.Length > 1 ? pair[1].Trim() : string.Empty;
             var mapped = strip
                 ? prefix + (path is "" or "/" ? string.Empty : path.StartsWith('/') ? path.TrimEnd('/') : "/" + path)
-                : IsUnder(path, prefix) ? path : prefix;
+                : path.StartsWith('/') && IsUnder(path, prefix) ? path : prefix;
             parts[i] = " Path=" + mapped;
+            hadPath = true;
         }
 
-        return string.Join(';', parts);
+        return hadPath ? string.Join(';', parts) : string.Join(';', parts) + "; Path=" + prefix;
     }
 
     private static string UnderPrefix(string pathAndQuery, string prefix, bool strip) =>

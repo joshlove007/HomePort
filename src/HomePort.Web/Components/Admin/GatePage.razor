@@ -339,7 +339,13 @@
     {
         var cookies = Issues.ThisHour(appId, GateIssue.DroppedCookie);
         var policies = Issues.ThisHour(appId, GateIssue.UnreadablePolicy);
+        var hostCookies = Issues.ThisHour(appId, GateIssue.HostCookie);
         var parts = new List<string>();
+        if (hostCookies > 0)
+        {
+            parts.Add($"{hostCookies} __Host- cookie(s) dropped (needs a subdomain)");
+        }
+
         if (cookies > 0)
         {
             parts.Add($"{cookies} HomePort cookie(s) dropped");

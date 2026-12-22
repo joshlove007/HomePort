@@ -39,6 +39,7 @@ internal sealed partial class AppAddressTest(HttpClient client)
         var path = prefix + "/";
         string? html = null;
         string? title = null;
+        var hostCookies = false;
         for (var hop = 0; ; hop++)
         {
             using var response = await SendAsync(backend, publicUri, prefix, strip, path, cancellationToken);
@@ -47,6 +48,8 @@ internal sealed partial class AppAddressTest(HttpClient client)
                 problems.Add($"{appName} didn't answer at {backend.GetLeftPart(UriPartial.Authority)}.");
                 break;
             }
+
+            hostCookies |= SetsHostCookie(response);
 
             if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location && hop < MaxRedirects)
             {
@@ -83,9 +86,17 @@ internal sealed partial class AppAddressTest(HttpClient client)
             await CheckLinksAsync(html, backend, publicUri, prefix, strip, problems, cancellationToken);
         }
 
+        // The gate drops them in path mode (they'd cover all of HomePort's address): sign-in breaks without them.
+        if (hostCookies)
+        {
+            problems.Add("This app uses __Host- cookies, which can't work under a path; use a subdomain.");
+        }
+
         return problems.Count == 0
             ? new AppAddressReport(true, [], null)
-            : new AppAddressReport(false, problems, Hint(appName + " " + title + " " + backend.Port, prefix));
+            : new AppAddressReport(false, problems, hostCookies
+                ? "Give it a subdomain: set up the wildcard address on Admin > Gate."
+                : Hint(appName + " " + title + " " + backend.Port, prefix));
     }
 
     private async Task CheckLinksAsync(string html, Uri backend, Uri publicUri, string prefix, bool strip, List<string> problems, CancellationToken cancellationToken)
@@ -118,6 +129,10 @@ internal sealed partial class AppAddressTest(HttpClient client)
             }
         }
     }
+
+    private static bool SetsHostCookie(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("Set-Cookie", out var fields) &&
+        fields.Any(field => GateTransforms.SetCookieName(field).StartsWith(GatePathPrefix.HostCookiePrefix, StringComparison.OrdinalIgnoreCase));
 
     private static bool IsAsset(string url) =>
         url.Split('?')[0] is var path && (path.EndsWith(".js", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".css", StringComparison.OrdinalIgnoreCase) ||
