@@ -49,7 +49,7 @@ internal sealed partial class HealthChecksRunner(PluginHttp http, HomePortDb db,
             return new HealthChecksRun("The ping URL isn't an http:// or https:// address", []);
         }
 
-        var items = HealthCheckItem.Parse(settings.Items).Where(item => item.Enabled && item.Problem() is null).ToList();
+        var items = HealthCheckItem.Parse(settings.Items).Where(item => item.Runs).ToList();
         var results = new HealthCheckResult[items.Count];
         await System.Threading.Tasks.Parallel.ForEachAsync(Enumerable.Range(0, items.Count),
             new ParallelOptions { MaxDegreeOfParallelism = Parallel, CancellationToken = cancellationToken },

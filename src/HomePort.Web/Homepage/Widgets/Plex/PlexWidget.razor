@@ -1,5 +1,6 @@
 @attribute [HomepageWidget(Type, "Plex", Order = 8, RefreshSeconds = 60, RefreshSetting = "streamRefreshMs", EnabledKey = "homepagePlexEnabled",
-    SettingsPage = SettingsPagePath, Description = "Now playing, recently added and playlists from a Plex Media Server.")]
+    SettingsPage = SettingsPagePath, Script = "js/widgets/plex.js",
+    Description = "Now playing, recently added and playlists from a Plex Media Server, with an optional search box.")]
 @inherits HomepageWidgetComponent
 @inject SettingsStore Settings
 
@@ -8,6 +9,21 @@
 <link rel="stylesheet" href="@Assets["css/widgets/plex.css"]" />
 <div class="hp-widget-wide hp-plex">
     <h2 class="hp-widget-title">Plex</h2>
+
+    @if (_search)
+    {
+        @* js/widgets/plex.js asks the search route and fills the results in; without script the box does nothing. *@
+        <form class="hp-plex-search" role="search" data-hp-plex-search>
+            <label class="hp-visually-hidden" for="@SearchId">Search Plex</label>
+            <input id="@SearchId" type="search" name="q" maxlength="@PlexEndpoints.MaxQueryLength" placeholder="Search Plex"
+                   autocomplete="off" enterkeyhint="search" />
+            <button type="submit" class="hp-widget-action">Search</button>
+        </form>
+        <section class="hp-plex-block hp-plex-results" aria-label="Search results" data-hp-plex-results hidden>
+            <p class="hp-muted hp-plex-results-status" role="status" data-hp-plex-status></p>
+            <div class="hp-plex-row" data-hp-plex-list></div>
+        </section>
+    }
 
     @if (_streams)
     {
@@ -100,7 +116,11 @@
     private bool _streams;
     private bool _recent;
     private bool _playlists;
+    private bool _search;
     private int _recentMs;
+
+    // One Plex card per page.
+    private const string SearchId = "hp-plex-search";
 
     protected override async Task OnInitializedAsync()
     {
@@ -110,5 +130,8 @@
         _recent = PlexAccess.Allows(settings, PlexBlock.Recent, groupId);
         _playlists = PlexAccess.Allows(settings, PlexBlock.Playlists, groupId);
         _recentMs = settings.RecentRefreshMs <= 0 ? 0 : Math.Max(settings.RecentRefreshMs, HomepageCards.MinRefreshMs);
+        // What the search route lets through: media search on for this group, and at least one block.
+        var (searchOn, searchLevel) = await PlexEndpoints.ReadMediaSearchAsync(HttpContext.RequestServices.GetRequiredService<HomePortDb>(), HttpContext.RequestAborted);
+        _search = searchOn && GroupLevels.Allows(groupId, searchLevel) && (_streams || _recent || _playlists);
     }
 }

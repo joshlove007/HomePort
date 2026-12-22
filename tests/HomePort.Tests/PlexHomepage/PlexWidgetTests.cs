@@ -370,6 +370,24 @@ public sealed class PlexWidgetTests : IDisposable
         Assert.Equal(2, _app.Fake.CountPath("/search"));
     }
 
+    [Theory]
+    [InlineData("/api/v2/homepage/plex/search/AC%2FDC", "AC%2FDC", "AC/DC")]
+    [InlineData("/api/v2/homepage/plex/search/AC%2fDC?x=1", "AC%2fDC", "AC/DC")]
+    // A typed "%2F" arrives as %252F: decoded once it's "%2F" again, never a slash.
+    [InlineData("/api/v2/homepage/plex/search/50%252F50", "50%2F50", "50%2F50")]
+    [InlineData("/api/v2/homepage/plex/search/road%20%26%20more/", "road & more", "road & more")]
+    // A raw path the server tidied up (dot segments): the route value as it is.
+    [InlineData("/api/v2/homepage/plex/search/x/../AC%2FDC/.", "AC%2FDC", "AC%2FDC")]
+    // No raw target (some test hosts): the route value as it is.
+    [InlineData("", "AC%2FDC", "AC%2FDC")]
+    public void Search_decodes_an_encoded_slash_in_the_query_exactly_once(string rawTarget, string routeValue, string query)
+    {
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestFeature>()!.RawTarget = rawTarget;
+
+        Assert.Equal(query, PlexEndpoints.QueryAsTyped(http, routeValue));
+    }
+
     [Fact]
     public async Task Search_needs_the_item_and_a_block_and_refuses_other_sites_before_plex_is_asked()
     {
@@ -675,6 +693,25 @@ public sealed class PlexWidgetTests : IDisposable
         Assert.Contains($"data-hp-src=\"{PlexEndpoints.PlaylistsPath}\" data-hp-interval=\"0\"", adminPage, StringComparison.Ordinal);
         Assert.Contains("css/widgets/plex", page, StringComparison.Ordinal);
         Assert.Empty(_app.Fake.Requests);
+    }
+
+    [Fact]
+    public async Task The_card_has_a_search_box_only_for_those_the_search_route_lets_in()
+    {
+        await _app.SetUpAsync();
+        using var user = await _app.ClientAsync("plex-card-search", GroupLevels.User);
+        using var coAdmin = await _app.ClientAsync("plex-card-search-co", GroupLevels.CoAdmin);
+
+        var off = await coAdmin.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+        await UseMediaSearchAsync(true, "1");
+        var coAdminPage = await coAdmin.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+        var userPage = await user.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        Assert.DoesNotContain("data-hp-plex-search", off, StringComparison.Ordinal);
+        Assert.Contains("<form class=\"hp-plex-search\" role=\"search\" data-hp-plex-search", coAdminPage, StringComparison.Ordinal);
+        Assert.Contains("<label class=\"hp-visually-hidden\" for=\"hp-plex-search\">Search Plex</label>", coAdminPage, StringComparison.Ordinal);
+        Assert.Contains("js/widgets/plex", coAdminPage, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-hp-plex-search", userPage, StringComparison.Ordinal);
     }
 
     [Fact]

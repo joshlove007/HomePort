@@ -232,7 +232,7 @@ internal static partial class PlexEndpoints
             return OrganizrResponse.Error(HomepageGate.NotApprovedMessage, StatusCodes.Status401Unauthorized);
         }
 
-        query = query.Trim();
+        query = QueryAsTyped(http, query).Trim();
         if (query.Length == 0)
         {
             return OrganizrResponse.Error("Plex search query is not defined", StatusCodes.Status422UnprocessableEntity);
@@ -260,14 +260,47 @@ internal static partial class PlexEndpoints
     public const string MediaSearchAuthKey = "mediaSearchAuth";
 
     /// <summary>
+    /// The search query as it was sent. ASP.NET Core decodes the path but leaves an encoded slash (<c>%2F</c>) in a route
+    /// value, so "AC/DC" would reach Plex as "AC%2FDC". The last segment of the request's raw target is decoded exactly
+    /// once instead, so a typed "%2F" (sent as <c>%252F</c>) stays "%2F". When that segment isn't the route value (a
+    /// path the server tidied up), the route value is used as it is.
+    /// </summary>
+    internal static string QueryAsTyped(HttpContext http, string routeValue)
+    {
+        var target = http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestFeature>()?.RawTarget;
+        if (string.IsNullOrEmpty(target))
+        {
+            return routeValue;
+        }
+
+        var path = target.Split('?', 2)[0].TrimEnd('/');
+        var segment = path[(path.LastIndexOf('/') + 1)..];
+        // Decoded the server's way (an encoded slash kept), it must be the route value.
+        var asRouted = Uri.UnescapeDataString(EncodedSlash().Replace(segment, slash => "%25" + slash.Value[1..]));
+        return asRouted == routeValue ? Uri.UnescapeDataString(segment) : routeValue;
+    }
+
+    [GeneratedRegex("%2[Ff]")]
+    private static partial Regex EncodedSlash();
+
+    /// <summary>
     /// The media search switch and group as a gate rule, read the way <c>/api/v2/launch</c> reads them (the unmapped
     /// bag over Organizr's defaults, off and group 1; a group that isn't a whole number lets nobody in), inside the
     /// request's settings snapshot.
     /// </summary>
     private static async Task<HomepageGateRule> MediaSearchRuleAsync(HomepageWidgetContext context)
     {
-        var row = await context.Services.GetRequiredService<HomePortDb>().Settings.AsNoTracking()
-            .FirstOrDefaultAsync(s => s.Name == SettingsMap.UnmappedSection, context.Aborted);
+        var (on, level) = await ReadMediaSearchAsync(context.Services.GetRequiredService<HomePortDb>(), context.Aborted);
+        return new HomepageGateRule(MediaSearchKey, on, level);
+    }
+
+    /// <summary>
+    /// The media search switch and the highest group id it's for (<see cref="NobodyLevel"/> when the group can't be
+    /// read): the card's search box and the settings page show what the search route will do.
+    /// </summary>
+    internal static async Task<(bool On, int Level)> ReadMediaSearchAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        var row = await db.Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Name == SettingsMap.UnmappedSection, cancellationToken);
         var bag = row is null ? [] : ConfigView.Parse(row.Json);
         var config = new LaunchConfig(
             new Dictionary<string, JsonNode?>
@@ -276,11 +309,11 @@ internal static partial class PlexEndpoints
                 [MediaSearchAuthKey] = ConfigView.Unmapped(MediaSearchAuthKey, bag),
             },
             CurrentUser.Guest);
-        return new HomepageGateRule(MediaSearchKey, config.Flag(MediaSearchKey), config.Level(MediaSearchAuthKey) ?? NobodyLevel);
+        return (config.Flag(MediaSearchKey), config.Level(MediaSearchAuthKey) ?? NobodyLevel);
     }
 
     // No caller's group is at or below this.
-    private const int NobodyLevel = -1;
+    internal const int NobodyLevel = -1;
 
     /// <summary>
     /// The gate rules of <paramref name="blocks"/>, from the request's snapshot (<see cref="PlexSource.ReadSavedAsync(HomepageWidgetContext)"/>),

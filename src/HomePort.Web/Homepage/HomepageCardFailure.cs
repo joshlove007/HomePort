@@ -6,7 +6,10 @@ namespace HomePort.Web.Homepage;
 /// turns it into the card's problem panel in its own words, never the widget's text, and decides whether to retry.
 /// A card made of several sources (the calendar) may add <c>failureNames</c>, the names HomePort gives the ones that
 /// failed (an app's name, an admin's label; never an address, a key or anything an app said): the panel then says
-/// "Sonarr and Holidays didn't answer." instead of naming the card.
+/// "Sonarr and Holidays didn't answer." instead of naming the card. A card whose own fields explain the problem in
+/// HomePort's words (SHIP's setup steps) adds <c>failureExplained: true</c>: it still counts as failed (status dot,
+/// widget health, no automatic retry for <see cref="Credentials"/> and <see cref="Settings"/>), but shows those fields
+/// instead of the panel.
 /// </summary>
 internal static class HomepageCardFailure
 {
