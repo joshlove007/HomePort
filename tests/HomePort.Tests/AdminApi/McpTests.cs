@@ -40,6 +40,9 @@ public sealed class McpTests : IDisposable
         var discovery = (await JsonAsync(discover)).GetProperty("result");
         Assert.Equal("complete", discovery.GetProperty("resultType").GetString());
         Assert.Contains(discovery.GetProperty("supportedVersions").EnumerateArray(), version => version.GetString() == "2026-07-28");
+        using var unsupported = await SendAsync(token, """{"jsonrpc":"2.0","id":1,"method":"ping"}""", version: "2099-01-01");
+        Assert.Equal(HttpStatusCode.BadRequest, unsupported.StatusCode);
+        Assert.Equal(-32022, (await JsonAsync(unsupported)).GetProperty("error").GetProperty("code").GetInt32());
     }
 
     [Fact]
@@ -103,7 +106,7 @@ public sealed class McpTests : IDisposable
         return await AdminApiTests.TokenAsync(factory, owner, ApiToken.KindAgent, scopes);
     }
 
-    private async Task<HttpResponseMessage> SendAsync(string? token, string body, string? origin = null, HttpMethod? method = null)
+    private async Task<HttpResponseMessage> SendAsync(string? token, string body, string? origin = null, HttpMethod? method = null, string? version = "2026-07-28")
     {
         using var client = factory.AnonymousClient();
         using var request = new HttpRequestMessage(method ?? HttpMethod.Post, new Uri("/mcp", UriKind.Relative))
@@ -118,6 +121,11 @@ public sealed class McpTests : IDisposable
         if (origin is not null)
         {
             request.Headers.Add("Origin", origin);
+        }
+
+        if (version is not null)
+        {
+            request.Headers.Add("MCP-Protocol-Version", version);
         }
 
         return await client.SendAsync(request, Ct);

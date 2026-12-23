@@ -13,7 +13,7 @@ internal static class McpEndpoints
     public const string Path = "/mcp";
     private const string Version = "2026-07-28";
     private static readonly string[] Versions = [Version, "2025-11-25", "2025-06-18"];
-    private sealed record RpcError(int Code, string Message);
+    private sealed record RpcError(int Code, string Message, object? Data = null);
 
     public static void MapHomePortMcp(this IEndpointRouteBuilder app)
     {
@@ -70,6 +70,25 @@ internal static class McpEndpoints
         var id = request.TryGetProperty("id", out var value) ? value : (JsonElement?)null;
         var parameters = request.TryGetProperty("params", out var args) && args.ValueKind == JsonValueKind.Object ? args : default;
         var name = method.GetString()!;
+        var header = http.Request.Headers["MCP-Protocol-Version"].ToString();
+        var meta = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("_meta", out var m) && m.ValueKind == JsonValueKind.Object
+            ? String(m, "io.modelcontextprotocol/protocolVersion") : null;
+        if (header.Length > 0 && meta is not null && !string.Equals(header, meta, StringComparison.Ordinal))
+        {
+            return Rpc(id, error: new(-32020, "The protocol version in the header and body must match."), status: StatusCodes.Status400BadRequest);
+        }
+
+        var version = header.Length > 0 ? header : meta;
+        if (version is not null && !Versions.Contains(version, StringComparer.Ordinal))
+        {
+            return Rpc(id, error: new(-32022, "Unsupported protocol version.", new { supported = Versions, requested = version }), status: StatusCodes.Status400BadRequest);
+        }
+
+        if (version is null && name != "initialize" && id is not null)
+        {
+            return Rpc(id, error: new(-32022, "An MCP-Protocol-Version header is required.", new { supported = Versions, requested = "2025-03-26" }), status: StatusCodes.Status400BadRequest);
+        }
+
         if (id is null && name.StartsWith("notifications/", StringComparison.Ordinal))
         {
             return Results.Accepted();
@@ -153,7 +172,7 @@ internal static class McpEndpoints
         var response = new Dictionary<string, object?> { ["jsonrpc"] = "2.0", ["id"] = id };
         if (error is not null)
         {
-            response["error"] = error;
+            response["error"] = error.Data is null ? new { code = error.Code, message = error.Message } : (object)new { code = error.Code, message = error.Message, data = error.Data };
         }
         else
         {
