@@ -1,9 +1,12 @@
+using System.Globalization;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
+using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Users;
 using Microsoft.AspNetCore.Mvc;
@@ -209,7 +212,17 @@ internal static class HomepageApiEndpoints
     private static async Task<List<WidgetView>> ViewsAsync(AdminCall call, HttpContext http, HomepageWidgetInfo? only = null)
     {
         var widgets = call.Services.GetRequiredService<HomepageWidgets>();
-        var rows = await HomepageWidgetRows.LoadAsync(call.Services, widgets, http.User);
+        var caller = http.User;
+        if (call.IsToken && call.Caller.Id is { } owner)
+        {
+            caller = new ClaimsPrincipal(new ClaimsIdentity([
+                new Claim(HomePortClaims.UserId, owner.ToString(CultureInfo.InvariantCulture)),
+                new Claim(HomePortClaims.GroupId, call.Caller.GroupId.ToString(CultureInfo.InvariantCulture)),
+                new Claim(ClaimTypes.Name, call.Caller.Username ?? string.Empty),
+            ], "admin-api-token-owner"));
+        }
+
+        var rows = await HomepageWidgetRows.LoadAsync(call.Services, widgets, caller);
         // Saved places come first, as on the homepage. Widgets without an item are off and keep their default order after them.
         var ordered = rows.OrderBy(row => row.Item is null).ThenBy(row => row.Order).ThenBy(row => row.Item?.Id ?? int.MaxValue);
         return [.. ordered.Select((row, index) => new WidgetView(row.Type, row.Title, row.Widget is not null, row.Enabled, row.GroupId,

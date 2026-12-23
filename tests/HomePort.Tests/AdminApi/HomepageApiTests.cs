@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
@@ -10,11 +11,15 @@ using static HomePort.Tests.CompatCalls;
 
 namespace HomePort.Tests.AdminApi;
 
-public sealed class HomepageApiTests(HomePortFactory factory) : IClassFixture<HomePortFactory>
+public sealed class HomepageApiTests : IDisposable
 {
     private const string Base = "/api/admin/v1";
 
+    private readonly HomePortFactory factory = new();
+
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    public void Dispose() => factory.Dispose();
 
     [Theory]
     [InlineData("config:apply", "GET", "/homepage/widgets")]
@@ -132,6 +137,25 @@ public sealed class HomepageApiTests(HomePortFactory factory) : IClassFixture<Ho
     }
 
     [Fact]
+    public async Task Widget_status_checks_use_the_bearer_tokens_owner()
+    {
+        var (token, _) = await TokenAsync(AgentScopes.Read);
+        await factory.UpdateAsync(async db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "speedtest", Enabled = true, Order = 1 });
+            await db.SaveChangesAsync(Cancel);
+            await new SettingsStore(db, TimeProvider.System).SaveAsync("speedtest",
+                new Dictionary<string, JsonNode?> { ["enabled"] = true, ["menuGroupId"] = GroupLevels.CoAdmin }, Cancel);
+        });
+
+        using var single = await SendAsync(HttpMethod.Get, "/homepage/widgets/speedtest", token);
+        using var list = await SendAsync(HttpMethod.Get, "/homepage/widgets", token);
+        Assert.Equal("ok", (await JsonAsync(single)).GetProperty("status").GetString());
+        Assert.Equal("ok", (await JsonAsync(list)).GetProperty("items").EnumerateArray()
+            .Single(i => i.GetProperty("type").GetString() == "speedtest").GetProperty("status").GetString());
+    }
+
+    [Fact]
     public async Task Announcements_use_admins_the_same_rules_idempotency_etags_and_the_token_via()
     {
         var (token, tokenId) = await TokenAsync(AgentScopes.Read, AgentScopes.ConfigApply);
@@ -223,6 +247,25 @@ public sealed class HomepageApiTests(HomePortFactory factory) : IClassFixture<Ho
         using var targeted = await SendAsync(HttpMethod.Post, "/announcements", high, """{"title":"No public group","public":true,"groups":["User"]}""");
         using var dates = await SendAsync(HttpMethod.Post, "/announcements", token, """{"title":"Bad dates","starts":"2026-12-23T00:00:00Z","ends":"2026-12-22T00:00:00Z"}""");
         Assert.All([empty, invalid, targeted, dates], response => Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode));
+    }
+
+    [Fact]
+    public async Task Announcement_dates_require_an_offset_and_are_stored_in_utc()
+    {
+        var (token, _) = await TokenAsync(AgentScopes.ConfigApply);
+        var title = Unique("api-date");
+        using var invalid = await SendAsync(HttpMethod.Post, "/announcements", token,
+            $$"""{"title":"{{title}}","starts":"2026-12-23T00:00:00"}""");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
+        using var valid = await SendAsync(HttpMethod.Post, "/announcements", token,
+            $$"""{"title":"{{title}}","starts":"2026-12-23T00:00:00-06:00","ends":"2026-12-24T00:00:00Z"}""");
+        Assert.Equal(HttpStatusCode.Created, valid.StatusCode);
+        var view = await JsonAsync(valid);
+        Assert.Equal(new DateTime(2026, 12, 23, 6, 0, 0, DateTimeKind.Utc), view.GetProperty("starts").GetDateTime());
+        Assert.Equal(new DateTime(2026, 12, 24, 0, 0, 0, DateTimeKind.Utc), view.GetProperty("ends").GetDateTime());
+        var id = view.GetProperty("id").GetInt32();
+        using var clear = await SendAsync(HttpMethod.Patch, $"/announcements/{id}", token, """{"ends":null}""");
+        Assert.Equal(JsonValueKind.Null, (await JsonAsync(clear)).GetProperty("ends").ValueKind);
     }
 
     private async Task<(string Token, int Id)> TokenAsync(params string[] scopes)

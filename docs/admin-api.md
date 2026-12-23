@@ -495,7 +495,7 @@ Taking it off the sign-in page and deleting it are Normal.
 An announcement: `{ "id": 12, "title": "Maintenance", "text": "Back soon", "severity": "warning", "starts": null,
 "ends": null, "groups": [], "public": false, "dismissible": true, "created": "2026-12-22T12:00:00Z",
 "updated": "2026-12-22T12:00:00Z", "dismissed": 0 }`. `severity` is `info`, `warning` or `critical`; `starts` and
-`ends` are UTC times (or `null` to remove a limit); `groups` is a list of levels or names (`["User"]`), empty for
+`ends` are ISO 8601 times with an explicit offset (`Z` for UTC, or `+hh:mm`/`-hh:mm`; `null` removes a limit); responses use UTC. `groups` is a list of levels or names (`["User"]`), empty for
 everyone signed in. Only an announcement for everyone can also be public. `dismissible` starts `true`; `dismissed` is
 the number of people who closed it and isn't part of the `ETag`. `PATCH` also accepts `"showAgain": true` to show it
 again to people who closed it. Title is required (120 characters maximum), and text is at most 2,000 characters.

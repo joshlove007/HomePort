@@ -40,8 +40,10 @@ internal static class AnnouncementsApiEndpoints
 
         public string? Severity { get; set; }
 
+        [JsonConverter(typeof(AnnouncementDateConverter))]
         public DateTimeOffset? Starts { get; set; }
 
+        [JsonConverter(typeof(AnnouncementDateConverter))]
         public DateTimeOffset? Ends { get; set; }
 
         public List<JsonElement>? Groups { get; set; }
@@ -327,4 +329,41 @@ internal static class AnnouncementsApiEndpoints
     private static readonly AdminError Unusable = new(StatusCodes.Status422UnprocessableEntity, "Some fields can't be used; see errors.");
 
     private static readonly AdminError NotFound = new(StatusCodes.Status404NotFound, "There's no announcement with that id.", Code: "announcement.not-found");
+
+    /// <summary>ISO 8601 dates must say which offset they mean, not silently use the server's timezone.</summary>
+    internal sealed class AnnouncementDateConverter : JsonConverter<DateTimeOffset?>
+    {
+        public override bool HandleNull => true;
+
+        public override DateTimeOffset? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.Null)
+            {
+                return null;
+            }
+
+            if (reader.TokenType == JsonTokenType.String && reader.TryGetDateTimeOffset(out var date))
+            {
+                var text = reader.GetString()!;
+                if (text.EndsWith('Z') || text.Length >= 6 && (text[^6] == '+' || text[^6] == '-') && text[^3] == ':')
+                {
+                    return date;
+                }
+            }
+
+            throw new JsonException("Announcement times need an ISO 8601 offset (Z or +hh:mm / -hh:mm).");
+        }
+
+        public override void Write(Utf8JsonWriter writer, DateTimeOffset? value, JsonSerializerOptions options)
+        {
+            if (value is { } date)
+            {
+                writer.WriteStringValue(date);
+            }
+            else
+            {
+                writer.WriteNullValue();
+            }
+        }
+    }
 }
