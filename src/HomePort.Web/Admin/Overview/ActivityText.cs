@@ -29,6 +29,7 @@ internal static partial class ActivityText
         ["user.session.revoke"] = "ended someone's session",
         ["user.sso-link"] = "linked a single sign-on account",
         ["oidc.link"] = "linked a single sign-on account",
+        ["oidc.link-admins"] = "let single sign-on link admin accounts",
         ["config.update"] = "changed settings",
         ["config.apikey"] = "generated a new API key",
         ["config.tls-weakened"] = "saved weaker TLS settings",

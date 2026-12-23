@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Users.Identity;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
@@ -435,6 +437,52 @@ public sealed partial class OidcAssuranceTests : IDisposable
         Assert.Equal(OidcAssurance.ByHomePort, session.SecondFactor);
         Assert.Equal((GroupLevels.PowerUser, (string?)"Alice Example"), await GroupAndNameAsync(alice.Id));
         Assert.Null(_test.App.Services.GetRequiredService<TwoFactorPending>().Get(PendingKey().Match(html).Groups[1].Value));
+    }
+
+    [Fact]
+    public async Task An_admin_is_linked_only_once_their_HomePort_code_checks_out()
+    {
+        await _test.ConfigureAsync(provider: p => p.LinkAdmins = true);
+        var alice = await _test.AddUserAsync("alice", GroupLevels.Admin, "alice@example.test");
+        await AddTotpAsync(alice);
+        using var client = _test.Client();
+        using var start = await client.GetAsync(new Uri("/api/v2/oidc/keycloak/authorize", UriKind.Relative), Ct);
+        using var callback = await CallbackAsync(client, start.Headers.Location!);
+        var page = new Uri(callback.Headers.Location!.OriginalString, UriKind.Relative);
+        var html = await client.GetStringAsync(page, Ct);
+
+        // Not one of the codes the real clock could accept around now.
+        var step = Totp.StepAt(_test.Time.GetUtcNow());
+        var accepted = Enumerable.Range(-3, 7).Select(offset => Totp.Code("JBSWY3DPEHPK3PXP", step + offset)).ToHashSet();
+        var wrongCode = Enumerable.Range(0, 1_000_000).Select(n => n.ToString("D6", CultureInfo.InvariantCulture)).First(c => !accepted.Contains(c));
+        using var wrong = await SigninFixture.PostFormAsync(client, "203.0.113.7", page, html, "signin-2fa", ("PendingKey", PendingKey().Match(html).Groups[1].Value), ("Code", wrongCode));
+
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
+        Assert.False(await _test.WithDbAsync(db => db.AuditLog.AnyAsync(a => a.Action == "oidc.link", Ct)));
+
+        html = await client.GetStringAsync(page, Ct);
+        var code = Totp.Code("JBSWY3DPEHPK3PXP", Totp.StepAt(_test.Time.GetUtcNow()));
+        using var done = await SigninFixture.PostFormAsync(client, "203.0.113.7", page, html, "signin-2fa", ("PendingKey", PendingKey().Match(html).Groups[1].Value), ("Code", code));
+
+        Assert.Equal(HttpStatusCode.Redirect, done.StatusCode);
+        Assert.Equal(alice.Id, await _test.WithDbAsync(db => db.ExternalLogins.Select(l => l.UserId).SingleAsync(Ct)));
+        Assert.Equal(1, await _test.WithDbAsync(db => db.AuditLog.CountAsync(a => a.Action == "oidc.link", Ct)));
+        Assert.NotNull((await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == alice.Id, Ct))).LastLogin);
+        Assert.NotNull(_test.App.Services.GetRequiredService<IdentityPreviews>().LastClaims(alice.Id, "keycloak"));
+    }
+
+    [Fact]
+    public async Task A_provider_proved_second_step_links_an_admin_without_the_HomePort_code()
+    {
+        await _test.ConfigureAsync(provider: p => p.LinkAdmins = true);
+        _test.Idp.Claims["amr"] = new[] { "mfa" };
+        var alice = await _test.AddUserAsync("alice", GroupLevels.Admin, "alice@example.test");
+        await AddTotpAsync(alice);
+        using var client = _test.Client();
+        using var start = await client.GetAsync(new Uri("/api/v2/oidc/keycloak/authorize", UriKind.Relative), Ct);
+        using var callback = await CallbackAsync(client, start.Headers.Location!);
+
+        Assert.Equal(alice.Id, await _test.WithDbAsync(db => db.ExternalLogins.Select(l => l.UserId).SingleAsync(Ct)));
     }
 
     private Task<(int, string?)> GroupAndNameAsync(int userId) => _test.WithDbAsync(async db =>

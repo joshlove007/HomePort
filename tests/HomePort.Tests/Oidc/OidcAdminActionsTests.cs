@@ -90,6 +90,12 @@ public sealed class OidcAdminActionsTests : IDisposable
 
         Assert.Null(await OidcAdminActions.SaveProviderAsync(scopes, admin, "keycloak", evil, "new-secret", Ct));
         Assert.Equal(("evil", "new-secret"), await ProviderAsync());
+
+        // Letting it link admins is recorded once, for the security alert.
+        evil.LinkAdmins = true;
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(scopes, admin, "keycloak", evil, SecretStore.Masked, Ct));
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(scopes, admin, "keycloak", evil, SecretStore.Masked, Ct));
+        Assert.Equal(1, await _test.WithDbAsync(db => db.AuditLog.CountAsync(a => a.Action == OidcAdminActions.LinkAdminsAction, Ct)));
         Assert.Null(await OidcAdminActions.RemoveLinkAsync(scopes, admin, links.Theirs, Ct));
         Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
     }

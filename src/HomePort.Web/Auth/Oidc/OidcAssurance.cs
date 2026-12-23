@@ -78,14 +78,14 @@ internal static class OidcAssurance
     /// else ask for the HomePort code, else refuse.</item>
     /// </list>
     /// </summary>
-    public static TwoFactorStep Decide(OidcProviderSettings provider, int groupId, bool proved, bool retried, bool canRetry, bool hasHomePortCode)
+    public static TwoFactorStep Decide(OidcProviderSettings provider, int groupId, bool proved, bool retried, bool canRetry, bool hasHomePortCode, bool linkingAdmin = false)
     {
         if (provider.TrustProviderTwoFactor && proved)
         {
             return TwoFactorStep.Continue;
         }
 
-        if (!provider.TrustProviderTwoFactor && hasHomePortCode)
+        if ((!provider.TrustProviderTwoFactor || linkingAdmin) && hasHomePortCode)
         {
             return TwoFactorStep.AskHomePortCode;
         }

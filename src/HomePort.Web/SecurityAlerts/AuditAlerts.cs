@@ -103,6 +103,13 @@ internal static partial class AuditAlerts
                     "the gate) without anyone approving them. Revoke it on the API tokens page if this wasn't planned.",
                     entry.Time, "protection-off:admin-high:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
                 break;
+            case Auth.Oidc.OidcAdminActions.LinkAdminsAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Single sign-on may link admin accounts",
+                    $"{By(entry)} let a single sign-on provider link admin accounts by itself ({entry.Detail}). Whoever controls a matching account " +
+                    "there can now sign in as that admin. Turn it off on the provider's page if this wasn't planned.",
+                    entry.Time, "protection-off:link-admins:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
             case "config.update" when ConfigKeys(entry.Detail).Contains(ConfigUpdate.ApiKeyKey, StringComparer.OrdinalIgnoreCase):
                 ApiKey(scan, entry);
                 break;

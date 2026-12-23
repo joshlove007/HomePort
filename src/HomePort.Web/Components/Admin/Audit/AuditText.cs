@@ -88,6 +88,7 @@ internal static partial class AuditText
         ["session.revoke"] = "Ended a session",
         ["session.revoke-others"] = "Ended other sessions",
         ["oidc.link"] = "Linked single sign-on",
+        ["oidc.link-admins"] = "Let single sign-on link admin accounts",
         ["oidc.lastAdminKept"] = "Kept the last admin",
         ["sso.plex.update"] = "Changed Plex sign-on",
         ["sso.jellyfin.update"] = "Changed Jellyfin sign-on",

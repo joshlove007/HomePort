@@ -9,16 +9,20 @@ namespace HomePort.Web.Auth.Oidc;
 /// What a single sign-on saves on the account just before its session starts: the group mapping for the identity
 /// <paramref name="Issuer"/>/<paramref name="Subject"/> and the provider's <paramref name="Attributes"/> (names and
 /// addresses), held back until any second step is done. <paramref name="Started"/> is when the sign-in began (a logout
-/// naming the person after that ends it).
+/// naming the person after that ends it). <paramref name="LinkAdminVouched"/> is set when an admin account is to be
+/// linked automatically then, with whether the provider vouches for its names, and <paramref name="PreviewClaims"/> are
+/// that sign-in's claims for the attribute preview.
 /// </summary>
 internal sealed record OidcAccountUpdate(
-    string Issuer, string Subject, int? MappedGroup, bool UpdateGroups, DateTimeOffset Started, HomePort.Web.Users.Identity.IdentityValues? Attributes = null);
+    string Issuer, string Subject, int? MappedGroup, bool UpdateGroups, DateTimeOffset Started, HomePort.Web.Users.Identity.IdentityValues? Attributes = null,
+    bool? LinkAdminVouched = null, System.Text.Json.JsonElement? PreviewClaims = null);
 
 /// <summary>
 /// Finds, links or creates the HomePort user for an SSO identity. Follows docs/spec/auth-and-sso.md §6.2 step 7 with
 /// the hardening from §9 items 7 and 9: once linked, only <c>(provider, issuer, subject)</c> counts, so a renamed
 /// username or email at the identity provider never moves the link. Linking by username or email happens only on an
-/// account's first SSO link of any provider, never for admins, and only for accounts whose username and email come from
+/// account's first SSO link of any provider, never for admins (unless the provider may link them, <c>LinkAdmins</c>),
+/// and only for accounts whose username and email come from
 /// a source HomePort trusts (<see cref="User.IdentifiersTrusted"/>). Other accounts (people can edit their own name and
 /// email without proof), accounts another provider created and accounts that already use single sign-on gain further
 /// links only through an explicit link by their signed-in owner. Locked and disabled accounts are refused, and an
@@ -33,8 +37,9 @@ internal static partial class OidcAccounts
     /// can't sign in.
     /// </summary>
     public static Task<User?> FindOrLinkAsync(
-        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, DateTime now, ILogger logger, CancellationToken cancellationToken) =>
-        InWriteLockAsync(db, () => FindOrLinkLockedAsync(db, settings, providerId, providerName, identity, mappedGroup, updateGroups, now, logger, cancellationToken), cancellationToken);
+        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, bool linkAdmins,
+        DateTime now, ILogger logger, CancellationToken cancellationToken) =>
+        InWriteLockAsync(db, () => FindOrLinkLockedAsync(db, settings, providerId, providerName, identity, mappedGroup, updateGroups, linkAdmins, now, logger, cancellationToken), cancellationToken);
 
     /// <summary>
     /// The account a first sign-in would make, not saved: its user name, address and group, for the two-factor rules to be
@@ -146,7 +151,7 @@ internal static partial class OidcAccounts
     /// </summary>
     public static Task<(int Group, string Stamp)> RefreshAsync(
         HomePortDb db, OidcSettings settings, string providerId, string providerName, string issuer, string subject, int? mappedGroup, bool updateGroups, int userId, DateTime now, ILogger logger, CancellationToken cancellationToken,
-        string? expectedStamp = null, string? liveSessionId = null, Func<bool>? loggedOut = null) =>
+        string? expectedStamp = null, string? liveSessionId = null, Func<bool>? loggedOut = null, bool? linkAdminVouched = null) =>
         InWriteLockAsync(db, async () =>
         {
             // Inside the write lock, so a password reset, "sign out everywhere" or logout committed meanwhile can't be undone by the mapping.
@@ -160,6 +165,11 @@ internal static partial class OidcAccounts
             if (liveSessionId is not null && !await db.Sessions.AnyAsync(s => s.Id == liveSessionId && !s.Revoked, cancellationToken))
             {
                 throw new OidcSignInException("This session was signed out meanwhile.");
+            }
+
+            if (linkAdminVouched is { } vouched)
+            {
+                await AddAdminLinkAsync(db, providerId, providerName, issuer, subject, userId, vouched, now, cancellationToken);
             }
 
             var link = await db.ExternalLogins.Include(l => l.User)
@@ -207,7 +217,8 @@ internal static partial class OidcAccounts
     }
 
     private static async Task<User?> FindOrLinkLockedAsync(
-        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, DateTime now, ILogger logger, CancellationToken cancellationToken)
+        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, bool linkAdmins,
+        DateTime now, ILogger logger, CancellationToken cancellationToken)
     {
         var link = await db.ExternalLogins.Include(l => l.User)
             .FirstOrDefaultAsync(l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
@@ -227,7 +238,8 @@ internal static partial class OidcAccounts
         }
         else if (await FindLinkCandidateAsync(db, settings, identity, cancellationToken) is { } candidate)
         {
-            if (GroupLevels.Allows(candidate.GroupId, GroupLevels.CoAdmin))
+            var admin = GroupLevels.Allows(candidate.GroupId, GroupLevels.CoAdmin);
+            if (admin && !linkAdmins)
             {
                 throw new OidcSignInException(
                     $"An admin account is never linked to {providerName} automatically. Sign in another way first, then link {providerName} from the single sign-on settings.");
@@ -238,6 +250,18 @@ internal static partial class OidcAccounts
             {
                 throw new OidcSignInException(
                     $"The matching HomePort account's username and email weren't confirmed by the directory, an import or an admin, so it isn't linked to {providerName} automatically. Sign in to it the usual way and link {providerName} from your profile.");
+            }
+
+            if (admin)
+            {
+                // Linked only after the second step (RefreshAsync), so a refused or abandoned sign-in leaves nothing behind.
+                if (await db.ExternalLogins.AnyAsync(l => l.UserId == candidate.Id && l.Provider == providerId, cancellationToken))
+                {
+                    throw new OidcSignInException($"This HomePort account is already linked to a different {providerName} identity. Ask an admin to remove the old link.");
+                }
+
+                CheckCanSignIn(candidate);
+                return candidate;
             }
 
             // Only an account's first single sign-on link is made automatically; after that the owner links explicitly.
@@ -408,6 +432,30 @@ internal static partial class OidcAccounts
         {
             throw new OidcSignInException("This account is locked. Ask an admin to unlock it.");
         }
+    }
+
+    // An admin's automatic link (LinkAdmins), made only once the second step passed; the conditions are checked again
+    // inside the caller's write lock.
+    private static async Task AddAdminLinkAsync(
+        HomePortDb db, string providerId, string providerName, string issuer, string subject, int userId, bool vouched, DateTime now, CancellationToken cancellationToken)
+    {
+        if (await db.ExternalLogins.AnyAsync(l => l.Provider == providerId && l.Issuer == issuer && l.Subject == subject, cancellationToken))
+        {
+            return;
+        }
+
+        var user = await db.Users.FindAsync([userId], cancellationToken) ?? throw new OidcSignInException(OidcErrors.CannotLink);
+        await db.Entry(user).ReloadAsync(cancellationToken);
+        if (!user.IdentifiersTrusted || !GroupLevels.Allows(user.GroupId, GroupLevels.CoAdmin) ||
+            await db.ExternalLogins.AnyAsync(l => l.UserId == userId && l.Provider == providerId, cancellationToken))
+        {
+            throw new OidcSignInException($"{OidcErrors.CannotLink}. Please try again.");
+        }
+
+        db.ExternalLogins.Add(new ExternalLogin { Provider = providerId, Issuer = issuer, Subject = subject, UserId = userId, Linked = now, IdentifiersVouched = vouched });
+        user.LastLogin = now;
+        db.AuditLog.Add(new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "oidc.link", Detail = $"Linked {providerId} automatically (admin account)" });
+        await db.SaveChangesAsync(cancellationToken);
     }
 
     private static ExternalLogin NewLink(string providerId, OidcIdentity identity, User user, DateTime now) => new()

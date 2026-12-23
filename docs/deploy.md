@@ -319,7 +319,8 @@ commands and details: [admin-cli.md](admin-cli.md).
    sudo docker exec homeport dotnet HomePort.Web.dll admin reset-2fa <user>
    ```
 
-   Admin accounts are never linked to single sign-on automatically, so Entra needs `link-oidc` (or linking it from
+   Admin accounts aren't linked to single sign-on automatically (unless the provider allows it, see
+   [sso.md](sso.md)), so Entra needs `link-oidc` (or linking it from
    *Admin > Sign-in > Single sign-on* after signing in another way). With LDAP in `external` mode HomePort never
    checks local passwords; `set-password` reminds you.
 

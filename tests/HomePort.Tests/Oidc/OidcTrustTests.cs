@@ -447,7 +447,7 @@ public sealed class OidcTrustTests : IDisposable
         var now = DateTime.UtcNow;
 
         var (found, planned) = await _test.WithDbAsync(async db => (
-            await OidcAccounts.FindOrLinkAsync(db, settings, "keycloak", "Keycloak", identity, null, false, now, NullLogger.Instance, Ct),
+            await OidcAccounts.FindOrLinkAsync(db, settings, "keycloak", "Keycloak", identity, null, false, false, now, NullLogger.Instance, Ct),
             await OidcAccounts.NewAccountAsync(db, settings, "Keycloak", identity, null, now, Ct)));
         Assert.Null(found);
         Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(u => u.Username == "newbie", Ct)));
@@ -493,7 +493,7 @@ public sealed class OidcTrustTests : IDisposable
             competitor = await Assert.ThrowsAsync<SqliteException>(() => insert.ExecuteNonQueryAsync(Ct));
         }))
         {
-            var user = await OidcAccounts.FindOrLinkAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, DateTime.UtcNow, NullLogger.Instance, Ct);
+            var user = await OidcAccounts.FindOrLinkAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, false, DateTime.UtcNow, NullLogger.Instance, Ct);
             Assert.Equal(carol.Id, user!.Id);
         }
 
@@ -514,7 +514,7 @@ public sealed class OidcTrustTests : IDisposable
         await using (var db = DbWithInterceptor(context => InsertCompetingLinkAsync(context, carol.Id)))
         {
             var error = await Assert.ThrowsAsync<OidcSignInException>(() =>
-                OidcAccounts.FindOrLinkAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, DateTime.UtcNow, NullLogger.Instance, Ct));
+                OidcAccounts.FindOrLinkAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, false, DateTime.UtcNow, NullLogger.Instance, Ct));
             Assert.Contains("already linked to a different Keycloak identity", error.Message, StringComparison.Ordinal);
         }
 
