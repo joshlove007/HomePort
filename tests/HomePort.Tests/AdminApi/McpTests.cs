@@ -35,6 +35,10 @@ public sealed class McpTests : IDisposable
         Assert.Equal(HttpStatusCode.MethodNotAllowed, get.StatusCode);
         using var initialize = await SendAsync(token, """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}""");
         Assert.Equal("2025-11-25", (await JsonAsync(initialize)).GetProperty("result").GetProperty("protocolVersion").GetString());
+        using var discover = await SendAsync(token, """{"jsonrpc":"2.0","id":1,"method":"server/discover"}""");
+        var discovery = (await JsonAsync(discover)).GetProperty("result");
+        Assert.Equal("complete", discovery.GetProperty("resultType").GetString());
+        Assert.Contains(discovery.GetProperty("supportedVersions").EnumerateArray(), version => version.GetString() == "2026-07-28");
     }
 
     [Fact]

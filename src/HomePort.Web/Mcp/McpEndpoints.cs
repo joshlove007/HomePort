@@ -77,6 +77,14 @@ internal static class McpEndpoints
 
         switch (name)
         {
+            case "server/discover":
+                return Rpc(id, new
+                {
+                    supportedVersions = Versions,
+                    capabilities = new { tools = new { listChanged = false }, resources = new { subscribe = false, listChanged = false } },
+                    _meta = new Dictionary<string, object> { ["io.modelcontextprotocol/serverInfo"] = new { name = "HomePort", version = HomePortVersion.Text } },
+                    instructions = "Start with homeport_overview. Read with homeport_get and propose changes with homeport_plan; only an Admin applies or approves.",
+                });
             case "initialize":
                 var requested = String(parameters, "protocolVersion");
                 return Rpc(id, new
@@ -137,7 +145,16 @@ internal static class McpEndpoints
         }
         else
         {
-            response["result"] = result;
+            var payload = new Dictionary<string, object?> { ["resultType"] = "complete" };
+            if (result is not null)
+            {
+                foreach (var property in JsonSerializer.SerializeToElement(result, JsonSerializerOptions.Web).EnumerateObject())
+                {
+                    payload[property.Name] = property.Value.Clone();
+                }
+            }
+
+            response["result"] = payload;
         }
 
         return Results.Json(response, statusCode: status);
