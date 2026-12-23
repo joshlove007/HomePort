@@ -14,10 +14,11 @@ internal static class DockStatus
 {
     /// <summary>
     /// Whether <paramref name="manifest"/>'s status reads can work with HomePort on <paramref name="host"/>: browsers send
-    /// <c>Sec-Fetch-Site</c>, which the app requires, only over https (protocol §8.4), so both sides need it.
+    /// <c>Sec-Fetch-Site</c>, which the app requires, only over https (protocol §8.4), so both sides need it and the same site.
     /// </summary>
     public static bool Possible(DockManifest manifest, Uri host) =>
-        manifest.StatusPath is not null && manifest.Origin.StartsWith("https://", StringComparison.Ordinal) && host.Scheme == Uri.UriSchemeHttps;
+        manifest.StatusPath is not null && manifest.Origin.StartsWith("https://", StringComparison.Ordinal) &&
+        host.Scheme == Uri.UriSchemeHttps && DockSites.SameSite(new Uri(manifest.Origin), host);
 
     /// <summary>
     /// The status source for <paramref name="group"/>: an https app docked in an enabled tab they can see, granted

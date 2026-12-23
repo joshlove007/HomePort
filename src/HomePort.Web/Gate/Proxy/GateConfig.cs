@@ -82,6 +82,9 @@ internal sealed record GateRoute(
     /// <summary>Jellyfin single sign-on is on (only read for the <see cref="JellyfinHost"/>).</summary>
     public bool JellyfinSsoEnabled { get; init; }
 
+    /// <summary>The configured browser base path for Jellyfin's web pages, with no trailing slash.</summary>
+    public string JellyfinBasePath { get; init; } = string.Empty;
+
     /// <summary>The app's path rules, longest prefix first (<see cref="GatePathRules"/>).</summary>
     public IReadOnlyList<GateRouteRule> PathRules { get; init; } = [];
 
@@ -222,7 +225,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             var apps = enabled ? enabledApps : [];
 
             var globalLan = GateRules.ParseNetworks(gate.LanNetworks).Networks;
-            var (jellyfinHost, jellyfinEnabled) = enabled ? await JellyfinHostAsync(scope.ServiceProvider, cancellationToken) : (null, false);
+            var (jellyfinHost, jellyfinEnabled, jellyfinBasePath) = enabled ? await JellyfinHostAsync(scope.ServiceProvider, cancellationToken) : (null, false, string.Empty);
             var revision = ++_revision;
             var byHost = new Dictionary<string, GateRoute>(StringComparer.Ordinal);
             var byPrefix = new List<GateRoute>();
@@ -252,7 +255,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
                 if (ToRoute(app, globalLan, PortalOrigin, HomePortFrameAncestors, revision) is { } route && route.Host != PortalHost)
                 {
                     route = route with { HostOnlyCookie = UsesHandshake(route.Host, null, route.HostOnlyCookie, sharedCookieDomain) };
-                    byHost.TryAdd(route.Host, route.Host == jellyfinHost ? route with { JellyfinHost = true, JellyfinSsoEnabled = jellyfinEnabled } : route);
+                    byHost.TryAdd(route.Host, route.Host == jellyfinHost ? route with { JellyfinHost = true, JellyfinSsoEnabled = jellyfinEnabled, JellyfinBasePath = jellyfinBasePath } : route);
                 }
                 else
                 {
@@ -302,7 +305,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         }
     }
 
-    private async Task<(string? Host, bool Enabled)> JellyfinHostAsync(IServiceProvider services, CancellationToken cancellationToken)
+    private async Task<(string? Host, bool Enabled, string BasePath)> JellyfinHostAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         try
         {
@@ -311,7 +314,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         catch (System.Text.Json.JsonException)
         {
             LogUnreadable(logger, Sso.Jellyfin.JellyfinSsoSettings.Section);
-            return (null, false);
+            return (null, false, string.Empty);
         }
     }
 

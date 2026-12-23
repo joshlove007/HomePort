@@ -129,7 +129,7 @@
                 }
                 @if (manifest.Capabilities.Contains("status") && !DockStatus.Possible(manifest, Host))
                 {
-                    <p class="hp-choice-hint mb-0">Account status needs https for both @manifest.Name and HomePort, so it isn't offered here.</p>
+                    <p class="hp-choice-hint mb-0">Account status needs https and the same site for @manifest.Name and HomePort, so it isn't offered here.</p>
                 }
                 @if (NotGrantable(manifest) is { Count: > 0 } ignored)
                 {
@@ -730,6 +730,7 @@
         await LoadAsync();
         _undocked = true;
         Say($"Undocked. {Tab.Name} stays as an ordinary tab.", failed: false);
+        await Saved.InvokeAsync();
     }
 
     private void Forget()

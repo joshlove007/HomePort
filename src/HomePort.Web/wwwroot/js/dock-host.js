@@ -400,6 +400,9 @@
     if (between > 0) {
       return;
     }
+    if (isSurface(pane)) {
+      pane.dataset.state = 'pending';
+    }
     // No hello within 4 s: no handshake for this document, so nothing more is sent to it or taken from it, and the
     // tab offers "Open in a new window" (§7.6).
     const loads = s.loads;

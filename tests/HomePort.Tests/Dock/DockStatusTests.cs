@@ -133,9 +133,10 @@ public sealed class DockStatusTests : IClassFixture<HomePortFactory>
 
     [Theory]
     [InlineData("https://ship.example.test", "https://homepage.example.test/", true)]
+    [InlineData("https://ship.example.test", "https://homepage.other.test/", false)]
     [InlineData("https://ship.example.test", "http://homepage.example.test/", false)]
     [InlineData("http://ship.example.test", "https://homepage.example.test/", false)]
-    public void Status_needs_https_on_both_sides(string app, string host, bool possible)
+    public void Status_needs_https_on_both_sides_and_the_same_site(string app, string host, bool possible)
     {
         var manifest = DockManifest.Parse(FakeDockApp.DefaultManifest.Replace("\"pairing\"", "\"status\": {\"path\": \"/api/status\"}, \"pairing\"", StringComparison.Ordinal), app, out _)!;
 

@@ -39,7 +39,8 @@ public sealed class FakeDockApp : IAsyncDisposable
         _app.Use(async (context, next) =>
         {
             Requests.Enqueue(new FakeDockRequest(context.Request.Method, context.Request.Path + context.Request.QueryString,
-                context.Request.Headers.Cookie.ToString(), context.Request.Headers.Authorization.ToString(), context.Request.Headers["Sec-Fetch-Dest"].ToString()));
+                context.Request.Headers.Cookie.ToString(), context.Request.Headers.Authorization.ToString(), context.Request.Headers["Sec-Fetch-Dest"].ToString(),
+                context.Request.Headers["Sec-Fetch-Site"].ToString()));
             await next(context);
         });
         _app.MapGet("/.well-known/dock-app.json", (HttpContext http) =>
@@ -168,7 +169,7 @@ public sealed class FakeDockApp : IAsyncDisposable
     }
 }
 
-public sealed record FakeDockRequest(string Method, string PathAndQuery, string Cookie, string Authorization, string FetchDest);
+public sealed record FakeDockRequest(string Method, string PathAndQuery, string Cookie, string Authorization, string FetchDest, string FetchSite);
 
 /// <summary>Hands requests to the fake app without letting each fetch's HttpClient dispose it.</summary>
 internal sealed class KeptHandler(HttpMessageHandler inner) : HttpMessageHandler

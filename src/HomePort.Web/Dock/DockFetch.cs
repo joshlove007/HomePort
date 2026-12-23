@@ -161,7 +161,8 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         for (var hop = 0; hop <= FrameCheck.MaxRedirects; hop++)
         {
             var next = default(Uri);
-            var result = await SendAsync(url, sameSite ? "same-site" : "cross-site", (response, _) =>
+            var site = DockRules.Origin(url) == DockRules.Origin(host) ? "same-origin" : sameSite && DockSites.SameSite(url, host) ? "same-site" : "cross-site";
+            var result = await SendAsync(url, site, (response, _) =>
             {
                 if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
                 {
@@ -235,7 +236,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         using var http = new HttpClient(settings.CreateHandler(url.Scheme == Uri.UriSchemeHttp, () => certificateRefused = true)) { Timeout = settings.Timeout };
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.UserAgent.ParseAdd("HomePort");
-        if (frameSite is not null)
+        if (frameSite is not null && url.Scheme == Uri.UriSchemeHttps)
         {
             // As a browser asks for a page it's about to show in a frame. Apps answer the same frame-ancestors either way (§10.4),
             // but one written before revision 1.0.1 may only send it to frames.
@@ -243,7 +244,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
             request.Headers.TryAddWithoutValidation("Sec-Fetch-Mode", "navigate");
             request.Headers.TryAddWithoutValidation("Sec-Fetch-Site", frameSite);
         }
-        else
+        else if (frameSite is null)
         {
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         }
