@@ -93,6 +93,13 @@ internal sealed class OidcProviderSettings
     public bool TrustUsernames { get; set; }
 
     /// <summary>
+    /// HomePort's own: let this provider link Admin and Co-Admin accounts at their first sign-in, matched like any other
+    /// account, even ones already using another provider. Off unless an admin turns it on: whoever controls a matching
+    /// account at the provider then gets that admin account.
+    /// </summary>
+    public bool LinkAdmins { get; set; }
+
+    /// <summary>
     /// HomePort's own: how it proves itself at the token endpoint, <see cref="AuthSecret"/> (a confidential client),
     /// <see cref="AuthNone"/> (a public client that proves itself with PKCE alone and never sends a secret) or, for
     /// Entra, <see cref="AuthCertificate"/>. Only an Admin chooses it, on the provider's page. Empty until then (an

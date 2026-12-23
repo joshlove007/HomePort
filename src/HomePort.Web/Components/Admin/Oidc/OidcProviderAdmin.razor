@@ -104,6 +104,13 @@ else if (_provider is not null)
                 <MudSwitch @bind-Value="_provider.TrustUsernames" Color="Color.Warning" Class="mt-4"
                            Label="Trust usernames from this provider: link existing accounts by its preferred_username, and by email when it doesn't say whether the email is verified" />
             }
+            <MudSwitch @bind-Value="_provider.LinkAdmins" Color="Color.Warning" Class="mt-4"
+                       Label="Link Admin and Co-Admin accounts automatically" />
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                Their first sign-in here links the account with the same user name or email, even one already using another
+                provider. Whoever controls a matching account at this provider then gets that admin account, so leave this
+                off if people can register themselves there.
+            </MudText>
             </MudForm>
         </MudCardContent>
         <MudCardActions>

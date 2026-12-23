@@ -37,7 +37,7 @@ else
             SHIP sign-in is on. @LayoutNote
             @if (!_linked)
             {
-                <text>Link your own account now: admin accounts are never linked automatically.</text>
+                <text>Link your own account now, or turn on automatic admin linking on SHIP's provider page.</text>
             }
         </MudAlert>
         @LinkButton(OidcPresets.Ship)
@@ -86,7 +86,7 @@ else
             <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_clientId" Label="Client ID" Class="mt-2" />
             <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_secret" Label="Client secret" InputType="InputType.Password" Class="mt-4"
                           HelperText="Write-only. Leave as is to keep the stored one. Type it again if you change SHIP's address." />
-            <MudCheckBox T="bool" @bind-Value="_linkByUsername" Label="Link people to the HomePort account with their user name on their first sign-in (never admins)" Dense="true" Class="mt-2" />
+            <MudCheckBox T="bool" @bind-Value="_linkByUsername" Label="Link people to the HomePort account with their user name on their first sign-in (admins only if SHIP's settings allow it)" Dense="true" Class="mt-2" />
             <MudText Typo="Typo.body2" Class="mud-text-secondary">SHIP's user names are your directory's. Turn this off if SHIP lets people register themselves.</MudText>
             <MudCheckBox T="bool" @bind-Value="_adminsSecondStep" Label="Admins and Co-Admins need a second step (SHIP asks for it)" Dense="true" Class="mt-2" />
             @if (_resumes.Count > 0)

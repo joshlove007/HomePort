@@ -151,7 +151,8 @@ check and fix that before switching people over:
 3. **Local password.** Imported Organizr password hashes keep working (they're replaced by a HomePort hash at the first
    sign-in). If you don't know the password, or the hash wasn't importable, run `admin set-password <user>`. In
    `external` mode HomePort never checks local passwords; the command reminds you.
-4. **Single sign-on (Entra ID).** Admin accounts are never linked to single sign-on automatically. Either sign in another
+4. **Single sign-on (Entra ID).** Admin accounts aren't linked to single sign-on automatically unless the provider has
+   **Link Admin and Co-Admin accounts automatically** on. Either sign in another
    way and link it from *Admin > Sign-in > Single sign-on*, or run `admin link-oidc <user> entra <object id>`.
 5. **Two-factor sign-in.** Imported TOTP secrets keep working with the same authenticator app. If the app is gone, run
    `admin reset-2fa <user>`.

@@ -93,7 +93,7 @@ else
 
             <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">New accounts</MudText>
             <MudSwitch @bind-Value="_settings.AutoCreateUsers" Color="Color.Primary" Label="Create an account on someone's first sign-in" Disabled="@(!_isAdmin)" />
-            <MudSwitch @bind-Value="_settings.LinkExistingUsers" Color="Color.Primary" Label="Link a first sign-in to the account with the same verified email (never admin accounts)" Disabled="@(!_isAdmin)" />
+            <MudSwitch @bind-Value="_settings.LinkExistingUsers" Color="Color.Primary" Label="Link a first sign-in to the account with the same verified email (admin accounts only where a provider allows it)" Disabled="@(!_isAdmin)" />
             <MudSelect T="int?" @bind-Value="_settings.DefaultGroupId" Label="Group when no mapping matches" Class="mt-4" Disabled="@(!_isAdmin)" Variant="Variant.Outlined" Margin="Margin.Dense">
                 <MudSelectItem Value="@((int?)null)">The default group (@DefaultGroupName)</MudSelectItem>
                 @foreach (var group in _groups)
@@ -126,7 +126,7 @@ else
             None yet.
             @if (OidcPresets.All.Any(p => _config!.IsUsable(p.Id)))
             {
-                <text>Admin accounts are never linked automatically: use "Link my account" on a provider above.</text>
+                <text>Admin accounts aren't linked automatically unless a provider allows it: use "Link my account" on a provider above.</text>
             }
             else
             {

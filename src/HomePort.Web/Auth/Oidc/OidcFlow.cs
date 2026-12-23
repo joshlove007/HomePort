@@ -217,7 +217,7 @@ internal static partial class OidcFlow
         var accountsLogger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts));
         var accountIdentity = avatars.Sync ? forAccount with { Picture = null } : forAccount;
         var user = await OidcAccounts.FindOrLinkAsync(
-            db, settings, providerId, name, accountIdentity, redeemed.MappedGroup, updateGroups: false, now, accountsLogger, cancellationToken);
+            db, settings, providerId, name, accountIdentity, redeemed.MappedGroup, updateGroups: false, provider.LinkAdmins, now, accountsLogger, cancellationToken);
         var stamp = user?.SecurityStamp;
         // A first sign-in makes its account only once it has passed its second step; until then this is what it would make.
         var newAccount = user is null ? await OidcAccounts.NewAccountAsync(db, settings, name, accountIdentity, redeemed.MappedGroup, now, cancellationToken) : null;

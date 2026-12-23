@@ -1,5 +1,6 @@
 using System.Data;
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Settings;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,6 +17,9 @@ internal static class OidcAdminActions
 {
     public const string NotAllowed = "Your session has ended or you may no longer change these settings. Reload the page.";
     public const string AdminOnly = "Only Admins can change this.";
+
+    /// <summary>Audit action: a provider was allowed to link admin accounts by itself (it raises a security alert).</summary>
+    public const string LinkAdminsAction = "oidc.link-admins";
     public const string NotSsoLink = "That isn't a single sign-on link, so it can't be removed here.";
     public const string LastSignInMethod = "That's your last way to sign in. Set a password or link another sign-in first. If your password's two-factor step can't be completed any more, ask an Admin to reset it, or check that your other sign-in method still works.";
     public const string GlobalAdminOnly = "Only Admins can change who can sign in, which group people get and how groups are mapped.";
@@ -130,6 +134,12 @@ internal static class OidcAdminActions
             submitted.Attributes = stored.Attributes;
             await store.SaveAsync(section, submitted, cancellationToken);
             await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
+            if (submitted.LinkAdmins && !stored.LinkAdmins)
+            {
+                AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), LinkAdminsAction, $"{providerId} may link admin accounts automatically");
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
             return null;
         }, cancellationToken));
 

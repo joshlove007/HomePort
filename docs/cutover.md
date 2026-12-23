@@ -134,7 +134,7 @@ Save the output somewhere owner-only: it names users and groups (never secret va
 
 **Notes** tell you how many users keep their Organizr password hash (replaced at their next sign-in), how many have
 two-factor sign-in (their authenticator apps keep working), which directory links were kept or made, how many
-images will be copied, and that admins are never linked to single sign-on automatically.
+images will be copied, and that admins aren't linked to single sign-on automatically.
 
 **Secrets stored** lists names only. Anything named `unmapped.<key>` belongs to a feature HomePort doesn't use (an
 identity provider you never turned on, an old weather API token), and the report also lists these under "kept but
@@ -214,8 +214,8 @@ Then sign in with a directory account (below) and press *Test LDAP* on `/admin/s
 
 Fix the account you'll use ([admin-cli.md](admin-cli.md#cutover-signing-in-as-an-imported-admin)):
 `link-ldap` for a directory account without a link, `set-password` for a local one (typed at the prompt, never on the
-command line; not used in `external` mode), `link-oidc <user> entra <object id>` to use Entra (admins are never linked
-automatically), and `reset-2fa` only if the authenticator app is gone.
+command line; not used in `external` mode), `link-oidc <user> entra <object id>` to use Entra (admins are linked
+automatically only if the provider allows it), and `reset-2fa` only if the authenticator app is gone.
 
 Sign in on the test host in a private window. If the sign-in page jumps straight to a provider, use
 `/signin?local=1`. Then turn on two-factor sign-in for that account if it doesn't have it (`/account/security`).

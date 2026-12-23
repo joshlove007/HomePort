@@ -188,7 +188,7 @@ The setup page also offers, both on for a new setup:
 - **Link people to the HomePort account with their user name** (`trustUsernames`). SHIP's user names are your
   directory's, so family members land in the account they already have on their first sign-in. Turn it off if SHIP lets
   people register themselves. Only accounts whose name HomePort trusts (directory, import, admin-made) are linked, and
-  never Admins or Co-Admins.
+  never Admins or Co-Admins unless the provider may link them (below).
 - **Admins and Co-Admins need a second step** (`twoFactor: admins`, with `twoFactorAcr: mfa`, which HomePort asks SHIP
   for).
 
@@ -196,8 +196,15 @@ On the sign-in page, **Sign in with SHIP** is the first, filled button. With the
 the password form is behind a link below it; with **Password form first** SHIP's button is below the form. Password
 sign-in always stays available, also at `/signin#local`.
 
-**Link your own account.** Admin accounts are never linked automatically: sign in as you do today, then use **Link my
-account to SHIP** on Admin → Single sign-on (or on the setup page right after turning it on).
+**Link your own account.** Admin accounts are linked automatically only when the provider has **Link Admin and Co-Admin
+accounts automatically** turned on (below). Otherwise sign in as you do today, then use **Link my account to SHIP** on
+Admin → Single sign-on (or on the setup page right after turning it on).
+
+**Linking admins automatically** (`linkAdmins`, any provider, off by default, Admins only). With it on, an Admin or
+Co-Admin's first sign-in with that provider links the account matched like anyone's (a trusted user name, or a verified
+email on exactly one account whose names HomePort trusts), even when the account already uses another provider. Turning
+it on raises a security alert, and each such link is in the audit log. Whoever controls a matching account at the
+provider then gets that admin account, so leave it off where people can register themselves.
 
 **Already set up by hand?** A provider (usually *Other OpenID Connect*) whose discovery URL is on SHIP's address, or
 that's named SHIP, is recognised: the SHIP card shows it, its button becomes *Sign in with SHIP* (unless you named it

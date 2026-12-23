@@ -533,6 +533,24 @@ public sealed class OidcSignInTests : IDisposable
     }
 
     [Fact]
+    public async Task A_provider_allowed_to_links_an_admin_that_already_uses_single_sign_on()
+    {
+        await _test.ConfigureAsync(provider: p => p.LinkAdmins = true);
+        var alice = await _test.AddUserAsync("alice", GroupLevels.Admin, "alice@example.test");
+        await _test.WithDbAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "synology", Issuer = "https://dsm.example.test", Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow });
+            return await db.SaveChangesAsync(Ct);
+        });
+        using var client = _test.Client();
+
+        using var first = await _test.SignInAsync(client);
+
+        Assert.Equal(alice.Id, Assert.Single(_test.SignIns).User.Id);
+        Assert.True(await _test.WithDbAsync(db => db.AuditLog.AnyAsync(a => a.Action == "oidc.link" && a.UserId == alice.Id, Ct)));
+    }
+
+    [Fact]
     public async Task After_the_first_link_only_the_subject_counts()
     {
         await _test.ConfigureAsync();

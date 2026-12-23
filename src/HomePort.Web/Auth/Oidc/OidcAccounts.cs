@@ -33,8 +33,9 @@ internal static partial class OidcAccounts
     /// can't sign in.
     /// </summary>
     public static Task<User?> FindOrLinkAsync(
-        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, DateTime now, ILogger logger, CancellationToken cancellationToken) =>
-        InWriteLockAsync(db, () => FindOrLinkLockedAsync(db, settings, providerId, providerName, identity, mappedGroup, updateGroups, now, logger, cancellationToken), cancellationToken);
+        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, bool linkAdmins,
+        DateTime now, ILogger logger, CancellationToken cancellationToken) =>
+        InWriteLockAsync(db, () => FindOrLinkLockedAsync(db, settings, providerId, providerName, identity, mappedGroup, updateGroups, linkAdmins, now, logger, cancellationToken), cancellationToken);
 
     /// <summary>
     /// The account a first sign-in would make, not saved: its user name, address and group, for the two-factor rules to be
@@ -207,7 +208,8 @@ internal static partial class OidcAccounts
     }
 
     private static async Task<User?> FindOrLinkLockedAsync(
-        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, DateTime now, ILogger logger, CancellationToken cancellationToken)
+        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, bool linkAdmins,
+        DateTime now, ILogger logger, CancellationToken cancellationToken)
     {
         var link = await db.ExternalLogins.Include(l => l.User)
             .FirstOrDefaultAsync(l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
@@ -227,7 +229,8 @@ internal static partial class OidcAccounts
         }
         else if (await FindLinkCandidateAsync(db, settings, identity, cancellationToken) is { } candidate)
         {
-            if (GroupLevels.Allows(candidate.GroupId, GroupLevels.CoAdmin))
+            var admin = GroupLevels.Allows(candidate.GroupId, GroupLevels.CoAdmin);
+            if (admin && !linkAdmins)
             {
                 throw new OidcSignInException(
                     $"An admin account is never linked to {providerName} automatically. Sign in another way first, then link {providerName} from the single sign-on settings.");
@@ -241,7 +244,8 @@ internal static partial class OidcAccounts
             }
 
             // Only an account's first single sign-on link is made automatically; after that the owner links explicitly.
-            if (await db.ExternalLogins.AnyAsync(l => l.UserId == candidate.Id && !ExternalLoginKinds.NotSso.Contains(l.Provider), cancellationToken))
+            // An admin account is linked anyway when the provider may link admins, since admins often use more than one.
+            if (!admin && await db.ExternalLogins.AnyAsync(l => l.UserId == candidate.Id && !ExternalLoginKinds.NotSso.Contains(l.Provider), cancellationToken))
             {
                 throw new OidcSignInException(
                     $"The matching HomePort account already uses single sign-on, so it isn't linked to {providerName} automatically. Sign in to it the usual way and link {providerName} from the single sign-on settings.");
@@ -257,6 +261,10 @@ internal static partial class OidcAccounts
             }
 
             db.ExternalLogins.Add(NewLink(providerId, identity, user, now));
+            if (admin)
+            {
+                db.AuditLog.Add(new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "oidc.link", Detail = $"Linked {providerId} automatically (admin account)" });
+            }
         }
         else if (settings.AutoCreateUsers)
         {
