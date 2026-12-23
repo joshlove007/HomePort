@@ -232,11 +232,24 @@ internal static partial class DirectoryGroupSync
         return true;
     }
 
-    /// <summary>The tracked account's local password goes and its sessions end; for a promotion it can sign in without.</summary>
-    public static async Task ForgetPasswordAsync(HomePortDb db, User user, CancellationToken cancellationToken)
+    private static async Task ForgetPasswordAsync(HomePortDb db, User user, CancellationToken cancellationToken)
     {
         ForgetLocalPassword(user);
         await RevokeSessionsAsync(db, user.Id, cancellationToken);
+    }
+
+    /// <summary>
+    /// For a single sign-on mapping that promotes an account: its directory password copy goes and its other sessions end.
+    /// <paramref name="keepSessionId"/> (the one being re-checked) stays, and so does the security stamp, which the
+    /// sign-in under way was checked against.
+    /// </summary>
+    public static async Task ForgetPasswordCopyAtSingleSignOnAsync(HomePortDb db, User user, string? keepSessionId, CancellationToken cancellationToken)
+    {
+        user.PasswordHash = null;
+        user.PasswordFromDirectory = null;
+        await db.Sessions.Where(s => s.UserId == user.Id && !s.Revoked && s.Id != keepSessionId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+        db.AccessChanged();
     }
 
     // The tracked account's local copy of a directory password goes and its security stamp changes (two-factor

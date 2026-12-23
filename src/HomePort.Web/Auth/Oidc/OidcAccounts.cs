@@ -173,7 +173,7 @@ internal static partial class OidcAccounts
             CheckCanSignIn(user);
             if (updateGroups && mappedGroup is { } group)
             {
-                await ApplyMappedGroupAsync(db, user, await ExistingGroupAsync(db, group, settings, cancellationToken), providerId, providerName, now, logger, cancellationToken);
+                await ApplyMappedGroupAsync(db, user, await ExistingGroupAsync(db, group, settings, cancellationToken), providerId, providerName, now, logger, cancellationToken, liveSessionId);
                 await db.SaveChangesAsync(cancellationToken);
             }
 
@@ -354,7 +354,8 @@ internal static partial class OidcAccounts
     /// usual, and the audit log and the log say how to fix the mapping. Runs inside the write lock, so the count holds.
     /// </summary>
     private static async Task ApplyMappedGroupAsync(
-        HomePortDb db, User user, int group, string providerId, string providerName, DateTime now, ILogger logger, CancellationToken cancellationToken)
+        HomePortDb db, User user, int group, string providerId, string providerName, DateTime now, ILogger logger, CancellationToken cancellationToken,
+        string? keepSessionId = null)
     {
         if (await KeepsLastAdminAsync(db, user, group, cancellationToken))
         {
@@ -377,7 +378,7 @@ internal static partial class OidcAccounts
                            await DirectoryPasswordCopy.IsKeptOnPromotionAsync(db, user, cancellationToken);
             if (promoted)
             {
-                await DirectoryGroups.DirectoryGroupSync.ForgetPasswordAsync(db, user, cancellationToken);
+                await DirectoryGroups.DirectoryGroupSync.ForgetPasswordCopyAtSingleSignOnAsync(db, user, keepSessionId, cancellationToken);
             }
 
             // Written like an admin's group change, so the security alerts follow it in order (a new Admin, a role).
