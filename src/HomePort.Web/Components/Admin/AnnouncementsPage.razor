@@ -67,7 +67,7 @@
                         @Twice(times.End, offset => form.EndsOffset = offset, "end")
                     </div>
                 </div>
-                <MudRadioGroup T="bool" @bind-Value="form.Everyone" Class="hp-radio-stack">
+                <MudRadioGroup T="bool" @bind-Value="form.Everyone" Class="hp-radio-stack" aria-label="Who sees it">
                     <MudRadio T="bool" Value="true" Color="Color.Primary">
                         <span class="hp-radio-title">Everyone signed in</span>
                         <span class="hp-radio-hint">Every account, whatever its group.</span>
