@@ -137,7 +137,7 @@ internal static class PasswordChange
 
         var written = await db.Users
             .Where(u => u.Id == user.Id && u.PasswordHash == user.PasswordHash && u.SecurityStamp == user.SecurityStamp && !u.Locked && !u.Disabled)
-            .ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, hash), cancellationToken);
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, hash).SetProperty(x => x.PasswordFromDirectory, false), cancellationToken);
         if (written != 1)
         {
             return (PasswordChangeResult.ChangedMeanwhile, 0);

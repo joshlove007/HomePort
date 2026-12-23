@@ -136,6 +136,9 @@ sign-in and then replaces it with a HomePort hash. A hash in any other format is
 
 ### Directory accounts
 
+With `both`, a directory account's imported hash counts as a copy of its directory password: it only signs them in
+while the directory can't be reached ([auth-and-sso.md §9 item 20](spec/auth-and-sso.md#9-deliberate-divergences-recommended-for-homeport-security)).
+
 Global LDAP settings say which backend password sign-in may try; they don't say which imported people belong to that
 directory. With `both`, new imports therefore keep accounts local (`AuthSource` = `import`, with their password),
 without creating directory links. An Admin can explicitly link a real directory account on **Admin > Users > More

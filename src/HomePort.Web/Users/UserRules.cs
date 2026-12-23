@@ -92,6 +92,7 @@ internal static class UserRules
             AuthSource = LocalSource,
         };
         user.PasswordHash = HashPassword(user, password);
+        user.PasswordFromDirectory = false;
         return (user, null);
     }
 

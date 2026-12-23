@@ -214,6 +214,8 @@ public sealed partial class OrganizrImport
             user.Username = username;
             user.Email = email is { Length: <= 254 } && !User.IsReservedEmail(email) ? email : null;
             user.PasswordHash = hash;
+            // Unknown: an Organizr hash of a directory account is its directory password (docs/spec/auth-and-sso.md §9 item 20).
+            user.PasswordFromDirectory = null;
             user.GroupId = groupId.Value;
             user.Image = run.Images.Map(Decode(Text(row, "image")), $"user '{username}'");
             user.Created = Loose.Time(row.GetValueOrDefault("register_date")) ?? run.Now;

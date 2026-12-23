@@ -215,6 +215,7 @@ internal static class UserFormSave
         }
 
         user.PasswordHash = UserRules.HashPassword(user, password);
+        user.PasswordFromDirectory = false;
         user.RotateSecurityStamp();
         AdminAudit.Add(db, caller, time, "user.password-reset", AdminAudit.Describe("User", user.Id, user.Username));
         await db.SaveChangesAsync(cancellationToken);

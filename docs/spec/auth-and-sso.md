@@ -540,5 +540,15 @@ where listed in settings.md.
     user name with the configured prefix and suffix, so a different directory person whose sign-in name happens to be
     the account's email no longer gets into it (Organizr signed them in, §2.1). `X-Organizr-User` and
     `X-Organizr-Email` keep meaning the user name and the primary email.
+20. **An old directory password doesn't outlive its change.** Organizr's `both` falls back to the local hash whenever
+    the directory doesn't accept a password, so a changed or revoked directory password keeps working in Organizr
+    (§2.1). HomePort records whether the stored hash is the copy a directory sign-in saved or a password someone set on
+    purpose (a reset by an Admin or with `admin set-password`, a password change or reset link, a password chosen at
+    registration or account creation). When the directory is reachable and refuses the password, a directory copy
+    doesn't sign the person in (audited `signin.stale-password-refused`); it only stands in while the directory can't
+    be reached. A password set on purpose keeps working, and a directory sign-in never replaces it. A hash from before
+    HomePort recorded this, or imported from Organizr, counts as a directory copy on a directory account below Co-Admin
+    unless the audit log shows it was set on purpose. The last active Admin is never locked out by this
+    (`ldap.lastAdminKept`).
 Each divergence must be listed in HomePort's compatibility notes and covered by a parity test that
 expects the *documented* difference.

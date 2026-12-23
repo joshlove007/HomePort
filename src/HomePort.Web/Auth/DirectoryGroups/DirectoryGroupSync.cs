@@ -236,6 +236,7 @@ internal static partial class DirectoryGroupSync
     private static void ForgetLocalPassword(User user)
     {
         user.PasswordHash = null;
+        user.PasswordFromDirectory = null;
         user.RotateSecurityStamp();
     }
 

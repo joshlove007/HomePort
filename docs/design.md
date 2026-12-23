@@ -186,8 +186,9 @@ off by default. The user guide is the wiki page
   the providers there points at SHIP (its discovery URL is on SHIP's address as HomePort knows it, or it's named SHIP).
 - **Shared directory.** HomePort's LDAP sign-in can point at the same AD domain SHIP manages, binding as the user, and
   its directory group mapping turns AD groups into HomePort groups. A password changed in SHIP works in HomePort at
-  the next sign-in. With `both`, the old one also keeps working until then (the local copy), unless "Refuse sign-in
-  when no mapping matches" is on, so the guide recommends "the directory only" (`external`).
+  the next sign-in. With `both`, the saved copy of the old one only works while the directory can't be reached
+  ([auth-and-sso.md §9 item 20](spec/auth-and-sso.md)), so the guide still recommends "the directory only"
+  (`external`).
 - **Shared Entra tenant, two app registrations.** Both can offer "Sign in with Microsoft" from one tenant, each with its
   own registration and credential. With its default matching, SHIP only accepts accounts synced from AD
   (`onprem_sid`).

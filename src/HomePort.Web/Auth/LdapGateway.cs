@@ -65,6 +65,7 @@ internal sealed record LdapBindResult(LdapBindStatus Status, string? Error = nul
 internal class LdapGateway(LdapCertificateAuthority? authority = null)
 {
     private const int InvalidCredentialsCode = 49;
+    private const int UnwillingToPerformCode = 53;
     private const int ServerDownCode = 81;
     private const int TimeoutCode = 85;
     private const int ConnectErrorCode = 91;
@@ -173,7 +174,16 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
             else
             {
                 connection.AuthType = AuthType.Basic;
-                connection.Bind(new NetworkCredential(name, password));
+                try
+                {
+                    connection.Bind(new NetworkCredential(name, password));
+                }
+                catch (LdapException exception) when (exception.ErrorCode == UnwillingToPerformCode)
+                {
+                    // How FreeIPA and 389 Directory Server refuse an inactivated account: a refusal of this person, not a
+                    // directory that's down.
+                    return new LdapBindResult(LdapBindStatus.InvalidCredentials, $"{exception.Message} {exception.ServerErrorMessage?.Trim()}".Trim(), Server: host);
+                }
             }
 
             return new LdapBindResult(LdapBindStatus.Ok, null, lookup is null ? null : Find(connection, lookup, settings.DirectoryType), host);

@@ -282,6 +282,9 @@ their editor (`GroupMappingEditor`, with its own labels and "everyone else" text
   out, `DirectoryRefusal`). While "refuse when nothing matches" is on, directory
   accounts only use the local fallback when the bind was `Unreachable` (`LdapDirectory.SignInAsync` returns the bind
   status). `DirectoryAttributeRefresh` applies the mapping too.
+- With `both`, `User.PasswordFromDirectory` says whether the saved hash is a directory copy (`DirectoryPasswordCopy`,
+  auth-and-sso.md §9 item 20): every write of `PasswordHash` sets it (false for a password set on purpose, null for an
+  import or a cleared hash), and a copy is refused when the bind answered `InvalidCredentials`.
 - "Test as user" is `DirectoryGroupPreview.RunAsync`, shared by the page and `POST /api/directory-groups/preview`; it
   finds the account like sign-in does (`UserIdentity.FindForSignInAsync`, then the account's own user name for the
   lookup) and applies the same exemptions as sign-in before it says anything. With the mapping off it still says what

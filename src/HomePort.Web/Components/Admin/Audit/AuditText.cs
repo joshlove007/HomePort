@@ -60,6 +60,7 @@ internal static partial class AuditText
         ["signin.oidc"] = "Signed in with single sign-on",
         ["signin.recovery-code"] = "Signed in with a recovery code",
         ["signin.directory-refused"] = "Directory sign-in refused",
+        ["signin.stale-password-refused"] = "Old directory password refused",
         ["signin.directory-denied"] = "Directory sign-in refused by group mapping",
         ["signin.directory-collision"] = "Directory account not created",
         ["signin.2fa-unreadable"] = "Two-factor secret unreadable",

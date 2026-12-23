@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.RegularExpressions;
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -387,7 +388,7 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     public async Task Directory_sign_ins_refresh_an_ordinary_users_local_password_so_both_survives_an_outage()
     {
         await UseLdapAsync(LdapSettings.Both);
-        var user = await _fixture.AddUserAsync("dirsync", "Old-pass-1");
+        var user = await _fixture.AddUserAsync("dirsync", "Old-pass-1", change: u => u.AuthSource = "import");
         _fixture.Ldap.Accounts["dirsync@corp.test"] = "New-pass-2";
 
         using var viaDirectory = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "dirsync"), ("password", "New-pass-2"));
@@ -398,8 +399,71 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         Assert.Equal(HttpStatusCode.OK, viaDirectory.StatusCode);
         Assert.Equal(HttpStatusCode.OK, whileDown.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, oldPassword.StatusCode);
-        Assert.True(LocalPasswords.Verify(await _fixture.ReloadAsync(user.Id), "New-pass-2", out _));
+        var saved = await _fixture.ReloadAsync(user.Id);
+        Assert.True(LocalPasswords.Verify(saved, "New-pass-2", out _));
+        Assert.True(saved.PasswordFromDirectory);
     }
+
+    [Fact]
+    public async Task An_old_directory_password_the_directory_refuses_signs_nobody_in_but_still_works_offline()
+    {
+        await UseLdapAsync(LdapSettings.Both);
+        var user = await _fixture.AddUserAsync("dircopy", "Old-pass-1", change: u => u.AuthSource = "import");
+        _fixture.Ldap.Accounts["dircopy@corp.test"] = "Old-pass-1";
+        using var first = await LoginAsync("dircopy", "Old-pass-1");
+        _fixture.Ldap.Accounts["dircopy@corp.test"] = "New-pass-2";
+
+        using var stale = await LoginAsync("dircopy", "Old-pass-1");
+        _fixture.Ldap.Outage = LdapBindStatus.Unreachable;
+        using var offline = await LoginAsync("dircopy", "Old-pass-1");
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, stale.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, offline.StatusCode);
+        Assert.True(await _fixture.Factory.QueryAsync(db => db.AuditLog.AnyAsync(e => e.UserId == user.Id && e.Action == "signin.stale-password-refused", Cancel)));
+    }
+
+    [Fact]
+    public async Task A_password_set_on_purpose_outlasts_directory_sign_ins_and_refusals()
+    {
+        await UseLdapAsync(LdapSettings.Both);
+        var user = await _fixture.AddUserAsync("onpurpose", "Home-pass-1", change: u => (u.AuthSource, u.PasswordFromDirectory) = (DirectoryIdentity.Provider, false));
+        _fixture.Ldap.Accounts["onpurpose@corp.test"] = "Directory-pass-2";
+
+        using var viaDirectory = await LoginAsync("onpurpose", "Directory-pass-2");
+        using var viaHomePort = await LoginAsync("onpurpose", "Home-pass-1");
+
+        Assert.Equal(HttpStatusCode.OK, viaDirectory.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, viaHomePort.StatusCode);
+        Assert.False((await _fixture.ReloadAsync(user.Id)).PasswordFromDirectory);
+    }
+
+    [Theory]
+    [InlineData(GroupLevels.User, false, HttpStatusCode.Unauthorized)]
+    [InlineData(GroupLevels.User, true, HttpStatusCode.OK)]
+    [InlineData(GroupLevels.CoAdmin, false, HttpStatusCode.OK)]
+    public async Task A_password_from_before_provenance_is_a_directory_copy_unless_something_shows_it_was_set(int group, bool reset, HttpStatusCode expected)
+    {
+        await UseLdapAsync(LdapSettings.Both);
+        var name = $"legacy{group}{reset}".ToLowerInvariant();
+        var user = await _fixture.AddUserAsync(name, "Stored-pass-1", group, change: u => u.AuthSource = DirectoryIdentity.Provider);
+        if (reset)
+        {
+            await _fixture.Factory.UpdateAsync(async db =>
+            {
+                db.AuditLog.Add(new AuditEntry { Time = DateTime.UtcNow, Action = "user.password-reset", Detail = AdminAudit.Describe("User", user.Id, user.Username) });
+                await db.SaveChangesAsync(Cancel);
+            });
+        }
+
+        _fixture.Ldap.Accounts[name + "@corp.test"] = "Directory-pass-2";
+        using var response = await LoginAsync(name, "Stored-pass-1");
+
+        Assert.Equal(expected, response.StatusCode);
+    }
+
+    private Task<HttpResponseMessage> LoginAsync(string username, string password) =>
+        SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", username), ("password", password));
 
     [Fact]
     public async Task An_explicit_local_only_account_never_binds_to_the_directory_even_in_external_mode()

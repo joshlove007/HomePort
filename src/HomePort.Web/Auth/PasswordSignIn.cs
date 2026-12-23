@@ -259,8 +259,22 @@ internal sealed partial class PasswordSignIn(
             return await FailAsync(ip, account, local, settings, cancellationToken);
         }
 
+        // The directory refused this password, so a saved copy of an earlier one mustn't stand in for it: that copy is only
+        // for when the directory can't be reached. A password set on purpose still works.
+        if (directorySignIn is { Status: LdapBindStatus.InvalidCredentials } && await DirectoryPasswordCopy.IsAsync(db, local, cancellationToken))
+        {
+            if (!await DirectoryGroupSync.IsLastActiveAdminAsync(db, local, cancellationToken))
+            {
+                Audit(local, "signin.stale-password-refused", "the directory refused this password, so the saved copy of an earlier directory password didn't sign them in");
+                return await FailAsync(ip, account, local, settings, cancellationToken);
+            }
+
+            Audit(local, "ldap.lastAdminKept",
+                "The directory refused this password, but this is the last active Admin, so the saved copy may sign them in. Set a new password for them, or make another account Admin.");
+        }
+
         // The bcrypt -> PBKDF2 upgrade only lands on the hash it was checked against; a reset meanwhile refuses this one.
-        if (needsRehash && !await WriteHashAsync(local, LocalPasswords.Hash(local, password), rotateStamp: false, cancellationToken))
+        if (needsRehash && !await WriteHashAsync(local, LocalPasswords.Hash(local, password), rotateStamp: false, local.PasswordFromDirectory, cancellationToken))
         {
             return await FailAsync(ip, account, local, settings, cancellationToken);
         }
@@ -444,6 +458,7 @@ internal sealed partial class PasswordSignIn(
                 {
                     // Every earlier session ended; this sign-in's starts under the new stamp.
                     SyncTracked<string?>(user, nameof(User.PasswordHash), null);
+                    SyncTracked<bool?>(user, nameof(User.PasswordFromDirectory), null);
                     SyncTracked(user, nameof(User.SecurityStamp), change.Stamp);
                 }
             }
@@ -567,6 +582,9 @@ internal sealed partial class PasswordSignIn(
         // Only the account's own user name links it; an email match signs in (as Organizr does) but links nothing.
         // An account has one directory link; one made under other servers moves to this directory (only an ordinary
         // account gets here without the link: admins need it already).
+        // A HomePort account this sign-in links for the first time: no directory sign-in can have written its password.
+        var ownPassword = linkedTo is null && local.PasswordFromDirectory is null &&
+                          local.AuthSource is Users.UserRules.LocalSource or SelfService.Registration.AuthSource;
         if (linkedTo is null && byUsername)
         {
             if (await db.ExternalLogins.FirstOrDefaultAsync(l => l.UserId == local.Id && l.Provider == LdapMethod, cancellationToken) is { } previous)
@@ -585,13 +603,22 @@ internal sealed partial class PasswordSignIn(
 
         // Likewise only the account's own name refreshes its local password: someone else's directory password must not
         // become a way into this account once the directory is bypassed. Admin and Co-Admin hashes are never written
-        // from a directory sign-in (docs/spec/auth-and-sso.md §9 item 11).
+        // from a directory sign-in (docs/spec/auth-and-sso.md §9 item 11), and a password set on purpose stays (§9 item 20).
         if (keepLocalCopy && byUsername && local.GroupId > GroupLevels.CoAdmin)
         {
-            var same = LocalPasswords.Verify(local, password, out var needsRehash);
-            if ((!same || needsRehash) && !await WriteHashAsync(local, LocalPasswords.Hash(local, password), rotateStamp: !same, cancellationToken))
+            if (ownPassword && local.PasswordHash is not null)
             {
-                return DirectoryOutcome.Blocked;
+                await DirectoryPasswordCopy.RecordSetOnPurposeAsync(db, local, cancellationToken);
+            }
+            else if (local.PasswordHash is null || await DirectoryPasswordCopy.IsAsync(db, local, cancellationToken))
+            {
+                var same = LocalPasswords.Verify(local, password, out var needsRehash);
+                var hash = !same || needsRehash ? LocalPasswords.Hash(local, password) : local.PasswordHash!;
+                if ((!same || needsRehash || local.PasswordFromDirectory != true) &&
+                    !await WriteHashAsync(local, hash, rotateStamp: !same, fromDirectory: true, cancellationToken))
+                {
+                    return DirectoryOutcome.Blocked;
+                }
             }
         }
 
@@ -604,19 +631,22 @@ internal sealed partial class PasswordSignIn(
     /// ones this sign-in read (so a reset that committed meanwhile wins). A different password also rotates the stamp
     /// (see <see cref="User.SecurityStamp"/>). False when the account changed and nothing was written.
     /// </summary>
-    private async Task<bool> WriteHashAsync(User user, string newHash, bool rotateStamp, CancellationToken cancellationToken)
+    private async Task<bool> WriteHashAsync(User user, string newHash, bool rotateStamp, bool? fromDirectory, CancellationToken cancellationToken)
     {
         var (oldHash, oldStamp) = (user.PasswordHash, user.SecurityStamp);
         var newStamp = rotateStamp ? User.NewSecurityStamp() : oldStamp;
         var changed = await db.Users
             .Where(u => u.Id == user.Id && u.PasswordHash == oldHash && u.SecurityStamp == oldStamp)
-            .ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, newHash).SetProperty(x => x.SecurityStamp, newStamp), cancellationToken);
+            .ExecuteUpdateAsync(
+                u => u.SetProperty(x => x.PasswordHash, newHash).SetProperty(x => x.PasswordFromDirectory, fromDirectory).SetProperty(x => x.SecurityStamp, newStamp),
+                cancellationToken);
         if (changed != 1)
         {
             return false;
         }
 
         SyncTracked(user, nameof(User.PasswordHash), newHash);
+        SyncTracked(user, nameof(User.PasswordFromDirectory), fromDirectory);
         SyncTracked(user, nameof(User.SecurityStamp), newStamp);
         return true;
     }
@@ -627,6 +657,7 @@ internal sealed partial class PasswordSignIn(
         if (user.GroupId > GroupLevels.CoAdmin)
         {
             user.PasswordHash = LocalPasswords.Hash(user, password);
+            user.PasswordFromDirectory = true;
         }
     }
 
