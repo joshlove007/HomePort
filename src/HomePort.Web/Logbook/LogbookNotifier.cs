@@ -158,7 +158,8 @@ internal sealed partial class LogbookNotifier(
     private async Task FinishAsync(HomePortDb db, DateTime now, List<SecurityAlert> queued, CancellationToken cancellationToken)
     {
         var sending = sender.Sending();
-        bool Finished(SecurityAlert alert)
+        // True once delivery finished; null when it was queued again, which restarts its hour.
+        bool? Finished(SecurityAlert alert)
         {
             if (_handed.Contains(alert.Id))
             {
@@ -169,6 +170,7 @@ internal sealed partial class LogbookNotifier(
             {
                 _handed.Add(alert.Id);
                 queued.Add(alert);
+                return null;
             }
 
             return false;
@@ -177,21 +179,17 @@ internal sealed partial class LogbookNotifier(
         foreach (var entry in await db.LogbookEntries.Where(e => e.Notify == LogbookNotify.Queued).ToListAsync(cancellationToken))
         {
             var counted = await db.LogbookEntries.Where(e => e.CountedIn == entry.Id).ToListAsync(cancellationToken);
-            if (Finished(Alert(entry, now, More(entry, counted))))
-            {
-                entry.Notify = LogbookNotify.Sent;
-            }
+            var finished = Finished(Alert(entry, now, More(entry, counted)));
+            (entry.Notify, entry.Notified) = (finished == true ? LogbookNotify.Sent : entry.Notify, finished is null ? now : entry.Notified);
         }
 
         var summed = await db.LogbookEntries.Where(e => e.Notify == LogbookNotify.Reporting).ToListAsync(cancellationToken);
         foreach (var group in summed.GroupBy(e => e.Source))
         {
-            if (Finished(Summary(group.Key, [.. group], now)))
+            var finished = Finished(Summary(group.Key, [.. group], now));
+            foreach (var entry in group)
             {
-                foreach (var entry in group)
-                {
-                    entry.Notify = LogbookNotify.Reported;
-                }
+                (entry.Notify, entry.Notified) = (finished == true ? LogbookNotify.Reported : entry.Notify, finished is null ? now : entry.Notified);
             }
         }
     }
@@ -220,12 +218,18 @@ internal sealed partial class LogbookNotifier(
 
             var capped = await db.LogbookEntries.Where(e => e.Source == source && e.Critical != null && e.Notify == LogbookNotify.Capped)
                 .ToListAsync(cancellationToken);
+            // Which entries the summary counts is saved before it's queued, so a restart rebuilds the same one.
+            capped.ForEach(e => (e.Notify, e.Notified) = (LogbookNotify.Reporting, now));
+            await db.SaveChangesAsync(cancellationToken);
             var summary = Summary(source, capped, now);
             if (sender.TryQueueWhenRoom(summary))
             {
                 _handed.Add(summary.Id);
                 queued.Add(summary);
-                capped.ForEach(e => (e.Notify, e.Notified) = (LogbookNotify.Reporting, now));
+            }
+            else
+            {
+                capped.ForEach(e => (e.Notify, e.Notified) = (LogbookNotify.Capped, null));
             }
         }
     }

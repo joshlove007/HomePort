@@ -115,8 +115,9 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
     [Fact]
     public void Shown_data_masks_secrets_value_by_value()
     {
-        var shown = LogbookPage.Data("""{"data":{"password":{"was":"household-password"},"note":"token=abc123","app":"a+b","Abcdef0123456789Abcdef0123456789":1}}"""u8.ToArray());
+        var shown = LogbookPage.Data("""{"data":{"password":{"was":"household-password"},"note":"token=abc123","url":"/r?to%6ben=hunter22","app":"a+b","Abcdef0123456789Abcdef0123456789":1}}"""u8.ToArray());
 
+        Assert.DoesNotContain("hunter22", shown, StringComparison.Ordinal);
         Assert.DoesNotContain("Abcdef0123456789", shown, StringComparison.Ordinal);
         Assert.DoesNotContain("household-password", shown, StringComparison.Ordinal);
         Assert.DoesNotContain("abc123", shown, StringComparison.Ordinal);
