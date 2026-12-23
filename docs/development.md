@@ -953,7 +953,8 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   `dock` and a `dock:` type, granted after the handshake, with every field checked (text rules, §9 paths, limits;
   a wrong type drops the message) and the §6 rates (token buckets per pane). It answers each hello (5 a document) with
   the intersection of the hello's capabilities and the pane's grants, and for a docked tab `host.tab`, its own path
-  (`/tab/<encoded name>`, never a full URL), so the app can send a direct visit back to it. It sends `dock:theme` on `hp:themechange` (the
+  (`/tab/<encoded name>`, never a full URL), with `host.tabPath` (`…?at={path}`) for one of the app's pages, so the app
+  can send a direct visit back to it (left out when over 256 characters or not allowed by §9.1). It sends `dock:theme` on `hp:themechange` (the
   mode, and `--hp-blue` as `accent` when it's a plain colour), and
   posts only to the pane's origin. It raises `hp:dock` events (`ready`, `location`, `sections`, `badge`, `results`,
   `shortcut`, `reset` on a new document, `nohello` 4 s after a load without one) and offers `window.HomePortDock`

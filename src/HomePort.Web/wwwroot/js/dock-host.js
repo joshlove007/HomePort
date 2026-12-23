@@ -212,11 +212,19 @@
     s.badgeRate = bucket(1, 1);
     emit(pane, 'reset', {});
     const welcome = { type: 'dock:welcome', version: s.version, host: { name: 'HomePort' }, granted: [...s.granted] };
-    // The tab's own path on HomePort, so the app can send someone who opened it directly back here. A path, never a
-    // URL: the app already knows our origin. A tab named "." or ".." would resolve to another page, so it gets none.
+    // The tab's own path on HomePort, and a template for one of the app's pages in it, so the app can send someone who
+    // opened it directly back here (Dock 1.3, §9.1). Paths, never URLs: the app already knows our origin. Left out,
+    // never shortened, when it wouldn't pass the rules there: a tab named "." or ".." would open another page, a
+    // backslash or control character isn't allowed even encoded, and nothing over 256 characters.
     const tab = pane.dataset.tab;
-    if (!isSurface(pane) && tab && !/^\.\.?$/.test(tab)) {
-      welcome.host.tab = `/tab/${encodeURIComponent(tab)}`;
+    if (!isSurface(pane) && tab && !/^\.\.?$|[\\\u0000-\u001f\u007f]/.test(tab)) {
+      const link = `/tab/${encodeURIComponent(tab)}`;
+      if (link.length <= 256) {
+        welcome.host.tab = link;
+        if (`${link}?at={path}`.length <= 256) {
+          welcome.host.tabPath = `${link}?at={path}`;
+        }
+      }
     }
     if (s.granted.includes('theme')) {
       welcome.theme = theme();
