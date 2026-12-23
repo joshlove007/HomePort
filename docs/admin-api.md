@@ -422,6 +422,7 @@ hp_curl -s https://homeport.example.com/api/admin/v1/tabs -X POST -H "Content-Ty
 ```
 
 Every change is audited (`tab.create`, `tab.update`, `tab.delete`, `tab.reorder`, `category.*`) with the token in `Via`.
+The tab editor, the compatibility routes and this API share `TabsAdmin` for tab persistence; their validation and caller limits stay specific to each entry point.
 
 ## People and groups
 
@@ -540,7 +541,7 @@ them all, and any of them may cancel a pending one. `external` tokens don't shar
 owner. Agent tokens and tokens without an owner keep their own. A session sees everyone's.
 
 There's no route that approves or applies a plan: that's an Admin on the [approval page](#approving-an-agents-plan),
-never a token, whatever its scopes.
+or `admin approve-plan <id>` on the server, never a token, whatever its scopes.
 
 ```bash
 hp_curl -s https://homeport.example.com/api/admin/v1/plans -X POST -H "Content-Type: application/json" --data '{
@@ -648,6 +649,8 @@ hp_curl -s https://homeport.example.com/openapi/v1.json | jq '.paths | keys'
 ```
 
 ## Audit
+
+The audit CSV includes a `Via` column: `ui`, `api` (a session), `api:<token id>`, `plan:<id>`, `cli` or `setup`.
 
 Every change is an audit entry with **who** (the token's Admin) and **through what** (`Via` on the entry): `ui` (an
 admin page), `api:12` (API token 12; `api` for a session), `cli` (the admin command), `setup` (the setup token),

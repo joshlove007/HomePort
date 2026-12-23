@@ -41,11 +41,17 @@ internal static class JellyfinHandoff
     /// The host name of Jellyfin's browser address (<see cref="JellyfinSsoSettings.BrowserUrl"/>) when it's on the default
     /// port (the gate serves no other), else null; and whether Jellyfin SSO is on.
     /// </summary>
-    public static async Task<(string? Host, bool Enabled)> HostAsync(SettingsStore settings, CancellationToken cancellationToken)
+    public static async Task<(string? Host, bool Enabled, string BasePath)> HostAsync(SettingsStore settings, CancellationToken cancellationToken)
     {
         var jellyfin = await settings.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken);
-        return (HostOf(jellyfin.BrowserUrl), jellyfin.Enabled);
+        return (HostOf(jellyfin.BrowserUrl), jellyfin.Enabled, BasePath(jellyfin.BrowserUrl));
     }
+
+    internal static string BasePath(string? browserUrl) => Uri.TryCreate(browserUrl, UriKind.Absolute, out var url)
+        ? Uri.UnescapeDataString(url.AbsolutePath).TrimEnd('/') : string.Empty;
+
+    internal static bool IsGated(IServiceProvider services, JellyfinSsoSettings settings) =>
+        HostOf(settings.BrowserUrl) is { } host && services.GetRequiredService<GateConfig>().Match(new HostString(host)) is not null;
 
     internal static string? HostOf(string? browserUrl) =>
         Uri.TryCreate(browserUrl, UriKind.Absolute, out var url) && url.Scheme is "http" or "https" && url.IsDefaultPort
@@ -114,7 +120,7 @@ internal static class JellyfinHandoff
             // A host-only copy without a binding can only be one an older version's gate set, for a session this one
             // can't check. It goes when the page loads, before the plugin reads it; the host-only deletion leaves a
             // parent-domain copy alone.
-            if (values.Count > 0 && HttpMethods.IsGet(http.Request.Method) && JellyfinHandshake.IsWebPage(http.Request.Path))
+            if (values.Count > 0 && HttpMethods.IsGet(http.Request.Method) && JellyfinHandshake.IsWebPage(http.Request.Path, route.JellyfinBasePath))
             {
                 http.Items[DropItem] = string.Empty;
             }

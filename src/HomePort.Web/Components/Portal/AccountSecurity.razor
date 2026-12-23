@@ -297,7 +297,7 @@
                     HttpContext.Response.Headers[SecurityHeaders.OpenerPolicyHeader] = SecurityHeaders.FramingPageOpenerPolicy;
                 }
                 else if (await DockSurfaces.SubjectAsync(Settings, _user.DirectoryObjectId, Aborted) is { } self &&
-                         await DockStatus.FindAsync(Db, Settings, CurrentUser.From(HttpContext).GroupId, Aborted, HttpContext.RequestServices) is { } status)
+                         await DockStatus.FindAsync(Db, Settings, CurrentUser.From(HttpContext).GroupId, new Uri(Navigation.BaseUri), Aborted, HttpContext.RequestServices) is { } status)
                 {
                     // Without the app's card, its status for this person, when HomePort knows their objectGUID to check it against.
                     (_status, _self) = (status, self);

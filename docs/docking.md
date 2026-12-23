@@ -115,7 +115,7 @@ to a link to its tab. The app's admin approves each card too, and a card whose p
 
 ## Account status
 
-With **Account status** granted (it needs https for both HomePort and the app, and the app's admin approves it too),
+With **Account status** granted (it needs https and the same site for both HomePort and the app, and the app's admin approves it too),
 HomePort shows what the app knows about directory accounts, read-only:
 
 - **Admin › Users** gets a column named after the tab, with what needs a look (locked, disabled, password expired or

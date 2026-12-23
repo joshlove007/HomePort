@@ -406,6 +406,11 @@ internal static class PlansAdmin
                 return new AdminError(StatusCodes.Status409Conflict, "This plan was already applied, so nothing was done again.", Code: "plan.applied");
             }
 
+            if (call.Via.Kind == AdminVia.Cli && results.Any(r => r.ReloadsGate))
+            {
+                await GateConfig.PublishAsync(call.Services, cancellationToken);
+            }
+
             AdminAudit.Add(ApplyCall(call, plan, maker), "plan.apply", string.Create(CultureInfo.InvariantCulture,
                 $"Plan {plan.Id}: {results.Count} step(s) applied, {plan.Risk} risk; approved by {call.Caller.Username}"));
             await db.SaveChangesAsync(cancellationToken);
@@ -491,7 +496,15 @@ internal static class PlansAdmin
 
         if (call.Via.Kind == AdminVia.Cli)
         {
-            return (call.Caller, null);
+            if (call.Caller.Id is not { } id)
+            {
+                return (call.Caller, null);
+            }
+
+            var user = await call.Db.Users.FirstOrDefaultAsync(u => u.Id == id && u.GroupId == GroupLevels.Admin && !u.Locked && !u.Disabled, cancellationToken);
+            return user is null
+                ? (null, new AdminError(StatusCodes.Status403Forbidden, "That account is no longer an Admin who can sign in.", Code: "plan.approver"))
+                : (new CurrentUser(user.Id, user.Username, user.GroupId, null), null);
         }
 
         return await AdminPage.ResolveCallerAsync(call.Db, call.Caller, call.Now, cancellationToken) is { GroupId: GroupLevels.Admin } current

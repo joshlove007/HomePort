@@ -31,6 +31,9 @@ internal static class AdminCli
                                              intermediates, no private key), as Upload CA certificate on
                                              /admin/signin does; <file> - reads PEM from standard input
           setup-token                        Print a fresh install's setup token (from <data>/setup-token)
+          approve-plan <id> [--for <user>] [--code <code>]
+                                             Show and confirm a plan; High risk needs an Admin's current
+                                             two-factor code (prompted when --code is omitted)
         """ + "\n" + AdminTokenCommand.Usage + "\n\n" + """
         <user> is the HomePort user name. Every command is recorded in the audit log as "command line".
         HomePort's data folder comes from HomePort__DataPath, as for the web app. See docs/admin-cli.md.
@@ -63,7 +66,42 @@ internal static class AdminCli
             return 2;
         }
 
-        return await RunHostAsync(command, input ?? new ConsolePasswordReader(output), output);
+        return await RunHostAsync(command, input ?? (command.Name == "approve-plan" ? new PlanConsoleReader() : new ConsolePasswordReader(output)), output);
+    }
+
+    /// <summary>Confirmation is visible; a two-factor code typed after it is not.</summary>
+    private sealed class PlanConsoleReader : TextReader
+    {
+        private bool _confirmed;
+
+        public override string? ReadLine()
+        {
+            if (!_confirmed)
+            {
+                _confirmed = true;
+                return Console.In.ReadLine();
+            }
+
+            var text = new System.Text.StringBuilder();
+            while (Console.ReadKey(intercept: true) is var key && key.Key != ConsoleKey.Enter)
+            {
+                if (key.Key == ConsoleKey.Backspace)
+                {
+                    text.Length = Math.Max(0, text.Length - 1);
+                }
+                else if (!char.IsControl(key.KeyChar))
+                {
+                    text.Append(key.KeyChar);
+                }
+            }
+
+            Console.WriteLine();
+            return text.ToString();
+        }
+
+        public override Task<string?> ReadLineAsync() => Task.FromResult(ReadLine());
+
+        public override ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken) => ValueTask.FromResult(ReadLine());
     }
 
     /// <summary>
@@ -83,6 +121,11 @@ internal static class AdminCli
             // link-oidc reads the provider's discovery document, and the last-way check the Entra certificate, as sign-in does.
             builder.Services.AddOidcHttp();
             builder.Services.AddSingleton<EntraCertificate>();
+            builder.Services.AddSingleton<SelfService.RequestLimits>();
+            builder.Services.AddReverseProxy().LoadFromMemory([], []);
+            builder.Services.AddSingleton<Gate.Proxy.GateSignInLoops>();
+            builder.Services.AddSingleton<Gate.Proxy.GateConfig>();
+            builder.Services.AddSingleton<Gate.Proxy.GateHealth>();
             // set-ldap-ca stores the directory's CA where the web app reads it, and leaves the trust folders a running web
             // app may be binding with alone.
             builder.Services.AddSingleton(_ => LdapCertificateAuthority.ForDataPath(options.ResolvedDataPath, removeEarlierFolders: false));

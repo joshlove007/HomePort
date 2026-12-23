@@ -35,6 +35,7 @@ internal static partial class GateMiddleware
         var accessLog = app.Services.GetRequiredService<GateAccessLog>();
         app.Use(async (context, next) =>
         {
+            await config.CheckExternalAsync(context.RequestServices, context.RequestAborted);
             // An app with a host of its own, or a path-mode app under its prefix on one of HomePort's own names: such a
             // request never reaches HomePort's own pages, so none of them is ever served under an app's prefix. Any other
             // name gets nothing of HomePort's (UnknownHosts).

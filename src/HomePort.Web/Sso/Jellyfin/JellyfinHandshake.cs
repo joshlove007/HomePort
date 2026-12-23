@@ -52,9 +52,8 @@ internal static class JellyfinHandshake
         var headers = request.Headers;
         return route is { JellyfinHost: true, JellyfinSsoEnabled: true, PathPrefix: null } &&
                HttpMethods.IsGet(request.Method) &&
-               IsWebPage(request.Path) &&
-               headers["Sec-Fetch-Mode"].ToString() == "navigate" &&
-               headers["Sec-Fetch-Dest"].ToString() is "document" or "iframe" &&
+               IsWebPage(request.Path, route.JellyfinBasePath) &&
+               IsNavigation(request) &&
                headers.Authorization.Count == 0 &&
                !headers.ContainsKey("X-Emby-Authorization") &&
                !headers.ContainsKey("X-Emby-Token") &&
@@ -65,6 +64,19 @@ internal static class JellyfinHandshake
                // Any spelling counts here, so a cookie planted under another case can't make the gate start over and over.
                !request.Cookies.ContainsKey(GateHandshake.CookieName(http, StateCookie)) &&
                !JellyfinHandoff.HasOtherCredentials(http);
+    }
+
+    /// <summary>Plain HTTP LAN hosts can omit Fetch Metadata; explicit headers must still describe navigation.</summary>
+    private static bool IsNavigation(HttpRequest request)
+    {
+        var mode = request.Headers["Sec-Fetch-Mode"].ToString();
+        var destination = request.Headers["Sec-Fetch-Dest"].ToString();
+        if (mode.Length > 0 || destination.Length > 0)
+        {
+            return (mode.Length == 0 || mode == "navigate") && (destination.Length == 0 || destination is "document" or "iframe");
+        }
+
+        return !request.IsHttps && request.Headers.Accept.Any(value => value?.Contains("text/html", StringComparison.OrdinalIgnoreCase) == true);
     }
 
     /// <summary>Answers with the redirect to HomePort's <see cref="PortalPath"/> and sets the state cookie.</summary>
@@ -123,7 +135,7 @@ internal static class JellyfinHandshake
         }
 
         var rd = http.Request.Query["rd"].ToString();
-        rd = rd.Length <= 4000 && ReturnUrls.IsLocalPath(rd) ? rd : "/web/";
+        rd = rd.Length <= 4000 && ReturnUrls.IsLocalPath(rd) ? rd : route.JellyfinBasePath + "/web/";
         var state = GateHandshake.ReadCookie(http, GateHandshake.CookieName(http, StateCookie));
         if (state is null)
         {
@@ -170,11 +182,11 @@ internal static class JellyfinHandshake
         return (sessionId, code);
     }
 
-    internal static bool IsWebPage(PathString path) =>
+    internal static bool IsWebPage(PathString path, string basePath = "") =>
         path.Value is { } value &&
-        (value.Equals("/web", StringComparison.OrdinalIgnoreCase) ||
-         value.Equals("/web/", StringComparison.OrdinalIgnoreCase) ||
-         value.Equals("/web/index.html", StringComparison.OrdinalIgnoreCase));
+        (value.Equals(basePath + "/web", StringComparison.OrdinalIgnoreCase) ||
+         value.Equals(basePath + "/web/", StringComparison.OrdinalIgnoreCase) ||
+         value.Equals(basePath + "/web/index.html", StringComparison.OrdinalIgnoreCase));
 
     private static IDataProtector Protector(HttpContext http) =>
         http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector(CodePurpose);

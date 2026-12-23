@@ -157,7 +157,7 @@
                 }
                 @if (manifest.Capabilities.Contains("status") && !DockStatus.Possible(manifest, Host))
                 {
-                    <p class="hp-choice-hint mb-0">Account status needs https for both @manifest.Name and HomePort, so it isn't offered here.</p>
+                    <p class="hp-choice-hint mb-0">Account status needs https and the same site for @manifest.Name and HomePort, so it isn't offered here.</p>
                 }
                 @if (NotGrantable(manifest) is { Count: > 0 } ignored)
                 {
@@ -280,9 +280,9 @@
     [Parameter]
     public EventCallback Changed { get; set; }
 
-    /// <summary>A docking or undocking was saved: the editor closes and the list reloads.</summary>
+    /// <summary>A Dock change was saved: reload the list, and close the editor unless undocking leaves it open.</summary>
     [Parameter]
-    public EventCallback Saved { get; set; }
+    public EventCallback<bool> Saved { get; set; }
 
     private DockApp? _dock;
     private DockManifest? _snapshot;
@@ -694,7 +694,7 @@
             Say(outcome.Message, !outcome.Succeeded);
             if (outcome.Succeeded)
             {
-                await Saved.InvokeAsync();
+                await Saved.InvokeAsync(true);
             }
         }
         finally
@@ -763,7 +763,7 @@
         if (error is null)
         {
             _update = null;
-            await Saved.InvokeAsync();
+            await Saved.InvokeAsync(true);
         }
     }
 
@@ -780,6 +780,7 @@
         await LoadAsync();
         _undocked = true;
         Say($"Undocked. {Tab.Name} stays as an ordinary tab.", failed: false);
+        await Saved.InvokeAsync(false);
     }
 
     private void Forget()

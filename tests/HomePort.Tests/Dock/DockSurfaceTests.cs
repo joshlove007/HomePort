@@ -128,7 +128,7 @@ public sealed class DockSurfaceTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task Admin_pages_allow_the_user_editor_cards_sign_in_popup()
     {
-        await DockAsync(GroupLevels.User, "admin.user");
+        await DockAsync(GroupLevels.User, "");
         using var client = await SignedInAsync(GroupLevels.Admin);
 
         using var response = await client.GetAsync(new Uri("/admin/users", UriKind.Relative), Ct);

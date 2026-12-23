@@ -46,6 +46,7 @@ public sealed class FakeDockApp : IAsyncDisposable
                 ForwardedProto = context.Request.Headers["X-Forwarded-Proto"].ToString(),
                 ForwardedFor = context.Request.Headers["X-Forwarded-For"].ToString(),
                 Identity = context.Request.Headers["Remote-User"].ToString(),
+                FetchSite = context.Request.Headers["Sec-Fetch-Site"].ToString(),
             });
             await next(context);
         });
@@ -177,6 +178,7 @@ public sealed class FakeDockApp : IAsyncDisposable
 
 public sealed record FakeDockRequest(string Method, string PathAndQuery, string Cookie, string Authorization, string FetchDest)
 {
+    public string FetchSite { get; init; } = string.Empty;
     public string Host { get; init; } = string.Empty;
     public string ForwardedHost { get; init; } = string.Empty;
     public string ForwardedProto { get; init; } = string.Empty;
