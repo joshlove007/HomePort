@@ -1,0 +1,127 @@
+@page "/admin/tabs/import"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@inherits AdminPage
+@using HomePort.Web.Components.Shared
+@using HomePort.Web.Tabs
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Import from another dashboard · Admin · HomePort</PageTitle>
+
+<AdminPageShell Title="Import from another dashboard" Parent="/admin/tabs" Docs="import.md#from-homepage-dashy-or-homarr"
+                Description="Add the links of a Homepage, Dashy or Homarr dashboard as tabs that open in a new window.">
+<ChildContent>
+<BrowserZone>
+<MudStack Spacing="3" Class="hp-form-column">
+    <MudTextField T="string" Value="_text" ValueChanged="Typed" Label="services.yaml, conf.yml or a Homarr config" Lines="10" Variant="Variant.Outlined"
+                  MaxLength="DashboardImport.MaxPasteLength" HelperText="Paste it here, or choose the file below (needed over 100,000 characters)." />
+    <DropZone Id="dashboard-file" What="the file" Accept=".yaml,.yml,.json" MaxBytes="DashboardImport.MaxLength" OnChange="ReadFileAsync" OnRejected="Rejected" Selected="@_file?.Name" />
+    <div>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="PreviewAsync">Preview</MudButton>
+    </div>
+    @if (_problem is not null)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" role="alert">@_problem</MudAlert>
+    }
+
+    @if (_rows.Count > 0)
+    {
+        <MudSelect T="int" @bind-Value="_groupId" Label="Show them to" Variant="Variant.Outlined" Margin="Margin.Dense">
+            @foreach (var (id, label) in GroupLabels.Choices(_groups))
+            {
+                <MudSelectItem Value="id">@label</MudSelectItem>
+            }
+        </MudSelect>
+        <ul class="hp-import-links">
+            @foreach (var row in _rows)
+            {
+                <li>
+                    <MudCheckBox T="bool" @bind-Value="row.Chosen" Disabled="@(row.Skip is not null)" Color="Color.Primary" Dense="true">
+                        @row.Link.Name@(row.Link.Category.Length > 0 ? $" ({row.Link.Category})" : null)
+                    </MudCheckBox>
+                    <span class="mud-text-secondary">@row.Link.Url@(row.Skip is null ? null : $" · {row.Skip}")</span>
+                </li>
+            }
+        </ul>
+        <div>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="AddAsync" Disabled="@(!_rows.Any(r => r.Chosen))">
+                Add @_rows.Count(r => r.Chosen) tab(s)
+            </MudButton>
+        </div>
+    }
+</MudStack>
+</BrowserZone>
+</ChildContent>
+</AdminPageShell>
+
+@code {
+    private sealed class Row(DashboardLink link, string? skip)
+    {
+        public DashboardLink Link => link;
+
+        public string? Skip => skip;
+
+        public bool Chosen { get; set; } = skip is null;
+    }
+
+    private string _text = string.Empty;
+
+    // A chosen file stays on the server rather than going into the text box.
+    private (string Name, string Content)? _file;
+    private string? _problem;
+    private List<Row> _rows = [];
+    private List<Group> _groups = [];
+
+    // Admins only until the admin says otherwise: a dashboard often links admin tools.
+    private int _groupId = GroupLevels.Admin;
+
+    private protected override async Task LoadAsync() =>
+        _groups = await ReadAsync(db => db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync());
+
+    private void Typed(string text) => Use(text, null);
+
+    private async Task ReadFileAsync(InputFileChangeEventArgs e)
+    {
+        Use(_text, null);
+        try
+        {
+            using var reader = new StreamReader(e.File.OpenReadStream(DashboardImport.MaxLength));
+            _file = (e.File.Name, await reader.ReadToEndAsync());
+        }
+        catch (IOException)
+        {
+            _problem = "That file couldn't be read. Try again.";
+            return;
+        }
+
+        await PreviewAsync();
+    }
+
+    private void Rejected(string problem)
+    {
+        Use(_text, null);
+        _problem = problem;
+    }
+
+    // A preview only ever shows what's there to import now.
+    private void Use(string text, (string, string)? file) => (_text, _file, _rows, _problem) = (text, file, [], null);
+
+    private async Task PreviewAsync()
+    {
+        var (links, problem) = DashboardImport.Parse(_file?.Content ?? _text);
+        var taken = (await ReadAsync(db => db.Tabs.AsNoTracking().Select(t => t.Name).ToListAsync())).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _problem = problem;
+        _rows = [.. links.Select(link => new Row(link, taken.Add(link.Name) ? null : "a tab has this name already"))];
+    }
+
+    private async Task AddAsync()
+    {
+        var chosen = _rows.Where(r => r.Chosen).Select(r => r.Link).ToList();
+        if (await ChangeAsync((db, caller) => DashboardImport.AddAsync(db, caller, Time, chosen, _groupId, CancellationToken.None),
+                $"{chosen.Count} tab(s) added") is null)
+        {
+            await PreviewAsync();
+        }
+    }
+}
