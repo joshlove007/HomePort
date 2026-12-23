@@ -47,6 +47,12 @@ internal sealed record DockedTab(DockApp App, DockManifest Manifest)
     /// <summary>The sections shown before the app sends its live list: only those without <c>requires</c> (protocol §11.2).</summary>
     public string SectionsJson => JsonSerializer.Serialize(Manifest.Sections.Where(s => s.Requires is null).Select(s => new { id = s.Id, label = s.Label, path = s.Path }));
 
+    /// <summary>The same-site, https badge read, only for a pairing granted badge (protocol §8.5).</summary>
+    public string? BadgesUrl(Uri host) =>
+        Grants.Contains("badge") && Manifest.BadgesPath is { } path && host.Scheme == Uri.UriSchemeHttps &&
+        Uri.TryCreate(App.Origin, UriKind.Absolute, out var app) && app.Scheme == Uri.UriSchemeHttps && DockSites.SameSite(app.IdnHost, host.IdnHost)
+            ? App.Origin + path : null;
+
     /// <summary>Where the pane starts: the app's page for a deep link <c>?at=</c> that passes §9, else the tab's address.</summary>
     public string Start(string url, string? at) => DockRules.Path(at, App.Origin) is { } path ? App.Origin + path : url;
 }

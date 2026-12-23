@@ -160,4 +160,32 @@ public sealed class DockSurfaceTests : IClassFixture<HomePortFactory>
 
         Assert.Equal(expected, subject);
     }
+
+    [Theory]
+    [InlineData("container", "Rigging_1.2-name", "Rigging_1.2-name")]
+    [InlineData("container", "/rigging", null)]
+    [InlineData("project", "rigging.v1", "rigging.v1")]
+    [InlineData("project", "Rigging", null)]
+    [InlineData("hostname", "RIGGING.Example.test", "rigging.example.test")]
+    [InlineData("hostname", "192.168.1.10", null)]
+    [InlineData("hostname", "rigging.example.test.", null)]
+    [InlineData("hostname", "rigging.example.test:443", null)]
+    [InlineData("hostname", "bad_label.example.test", null)]
+    public void Typed_subjects_are_complete_and_limited_to_the_declared_kinds(string kind, string id, string? expected)
+    {
+        var view = new DockSurfaceView("rigging.wire", "Rigging", "https://ship.example.test", "/", 80, null, null, null, "surfaces")
+        {
+            Subjects = ["container", "project", "hostname"],
+        };
+        Assert.Equal(expected, DockSurfaces.Subject(view, kind, id));
+        Assert.Null(DockSurfaces.Subject(view, "user", Guid));
+    }
+
+    [Fact]
+    public void New_subject_kinds_need_approval_again()
+    {
+        var old = DockManifest.Parse(FakeDockApp.DefaultManifest.Replace("\"pairing\"", "\"surfaces\":{\"rigging.wire\":{\"path\":\"/wire\",\"subjects\":[\"hostname\"]}},\"pairing\"", StringComparison.Ordinal), FakeDockApp.Origin, out _)!;
+        var fresh = DockManifest.Parse(old.Json.Replace("\"hostname\"", "\"hostname\",\"container\"", StringComparison.Ordinal), FakeDockApp.Origin, out _)!;
+        Assert.True(new DockUpdate(old, fresh).NeedsApproval);
+    }
 }

@@ -15,7 +15,7 @@ internal static class DockGrants
         new("theme", "Light and dark mode", "Share HomePort's light or dark mode with {0}."),
         new("navigate", "Address and history", "Keep {0}'s page in HomePort's address bar, so refresh, Back and bookmarks work."),
         new("sections", "Sections in the menu", "Show {0}'s sections (such as My profile) in HomePort's menu."),
-        new("badge", "Tab badge", "Show {0}'s alerts on its tab, such as \"Recovery not set up\"."),
+        new("badge", "Tab badge", "Show {0}'s alerts on its tab, such as \"Recovery not set up\", also while the tab isn't open when the app offers badge reads."),
         new("search", "Search", "Add {0}'s results to HomePort's search. {0} sees what people type when they search, and searches with their rights there."),
         new("shortcuts", "Ctrl+K", "Let Ctrl+K inside {0} open HomePort's search."),
         new("surfaces", "Cards in HomePort's pages", "Show {0}'s own cards inside HomePort's account and admin pages."),

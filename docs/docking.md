@@ -4,7 +4,7 @@ Some apps can **dock** into HomePort: they open in a tab like any other app, but
 first. The app's pages show up in HomePort's top bar, HomePort's light or dark mode applies inside it, the address bar
 follows the page you're on, the app can flag its tab ("Recovery not set up"), and Ctrl+K searches the app too.
 
-Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md), which lives in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock). HomePort speaks wire version 1 and implements gated pairing and backend fetches from document revision 1.2.1; see [How far HomePort and the app are kept apart](#how-far-homeport-and-the-app-are-kept-apart).
+Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md), which lives in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock). HomePort speaks wire version 1 and implements document revision 1.2.1; see [How far HomePort and the app are kept apart](#how-far-homeport-and-the-app-are-kept-apart).
 
 ## Before you start
 
@@ -82,8 +82,9 @@ side.
   the tab covered for a moment while it opens, so the wrong colours never flash, and once the app has connected the
   "Not loading?" bar never shows for it.
 - **Its badge** on its tab in the menu, the app launcher and Ctrl+K, with the reason as the tooltip. HomePort's own
-  password reminder wins: while it shows, the app's "password expires" badge waits. A tab that isn't open yet shows
-  its badge only if it loads in the background (the "Load it in the background" box when you dock it).
+  password reminder wins: while it shows, the app's "password expires" badge waits. An app that offers badge reads can
+  show its first badge while its tab is closed, once a minute while its menu entry is visible. It needs your app session
+  and the same site over https; without a badge read, the tab still needs to load in the background.
 - **One Ctrl+K**: pressed inside the app, it opens HomePort's search. Search lists the app's matching sections and,
   when you granted Search, what the app finds, under "SHIP · People" and so on. Each person can turn searching
   inside apps off for themselves on **Account › Preferences**.
@@ -103,6 +104,10 @@ has a place for gets its own box; tick the ones you want:
   otherwise the card shows a button that opens the app's password page in its own window.
 - **User editor card** in **Admin › Users**, when you edit someone with an Active Directory account. HomePort tells the
   app which person that is (their directory object ID), and the app decides what you may do there.
+
+An app-namespaced card can declare which typed subjects it takes: `container` (Docker name), `project` or `hostname`.
+HomePort sends only a complete, valid value the card explicitly accepts, and only from an admin page. The generic
+subject handling is available; HomePort does not yet have a Rigging wiring card or DNS/certificate status UI.
 
 A card shows only to people who can open the app's tab, inside a HomePort card with HomePort's heading and "From SHIP".
 It's the app's own page in a frame, sized to fit, with HomePort's theme. If the app doesn't connect, the card gives way
@@ -133,7 +138,7 @@ alone. Gated follows from HomePort's gate serving the app, and both admins ackno
 A docked app is still a separate site in a frame, with HomePort's strictest frame settings: it can't replace the
 HomePort page, read HomePort's pages, or see your HomePort sign-in (unless you accepted weaker isolation above). It can
 only write text into its own tab: its sections, title, badge and search results. HomePort never sends it your other
-tabs or anything you type, except search text when you granted **Search** and, from Dock 1.2 (coming to HomePort), what you've
+tabs or anything you type, except search text when you granted **Search** and what you've
 typed on an admin page for a card that takes it (a host name, container or project). What it does share, when you
 granted it: the directory object ID of the person open in **Admin › Users**, to the user editor card, and, from your
 browser, the object IDs on that page for **Account status**. HomePort can't read the app's pages either.
@@ -194,7 +199,10 @@ Rigging then shows "Docked in HomePort (proxied)".
   passes. The manifest, icons and framing checks go straight to the gate's configured backend, not to the public
   sign-in page.
 - If your HomePort sign-in has run out, the tab shows **Sign in to HomePort**. It opens HomePort's sign-in in a new
-  browser tab and brings you back. Dock 1.2 keeps HomePort's own sign-in out of every tab, gated or not.
+  browser tab and brings you back. The frame listens for that sign-in and reloads the app; if it misses the signal,
+  **Finished? Reload** does it by hand. HomePort's own credentials never appear in the frame.
+- The gate answers status and badge preflights from the pairing, before access checks. The actual GET still needs the
+  gate's access and the app's own session; a gate refusal carries CORS only for the paired host and exact snapshot paths.
 - The app's own sign-in, codes and tokens can still open in their own window, and its approvals happen only there
   (Rigging's agent plans are approved on its host's command line). An "approve" button inside the tab is a warning
   sign.

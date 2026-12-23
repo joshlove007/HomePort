@@ -204,14 +204,9 @@ internal sealed class PortalMenu
             .OfType<MenuTab>()
             .ToList();
 
-        var dockPauses = new Dictionary<int, string>();
-        foreach (var tab in visible.Where(tab => tab.Kind == TabKind.Iframe))
-        {
-            if (Dock.DockedTab.For(tab, docks) is { } dock && await Dock.DockGate.CurrentAsync(http.RequestServices, dock.App, cancellationToken) is { } pause)
-            {
-                dockPauses[tab.Tab.Id] = pause;
-            }
-        }
+        var docked = visible.Where(tab => tab.Kind == TabKind.Iframe).Select(tab => (tab.Tab.Id, Dock: Dock.DockedTab.For(tab, docks)))
+            .Where(entry => entry.Dock is not null).Select(entry => new KeyValuePair<int, Dock.DockApp>(entry.Id, entry.Dock!.App));
+        var dockPauses = await Dock.DockGate.CurrentManyAsync(http.RequestServices, docked, cancellationToken);
 
         // While the speed test is off its tab only shows to those who can turn it on (its empty state links them there).
         if (visible.Any(tab => tab.Kind == TabKind.Speedtest) && !caller.Meets(GroupLevels.CoAdmin) &&
