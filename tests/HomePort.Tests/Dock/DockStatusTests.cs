@@ -18,15 +18,16 @@ public sealed class DockStatusTests : IClassFixture<HomePortFactory>
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>The fake app docked in a tab everyone signed in sees, granted <paramref name="grants"/>, with a status endpoint.</summary>
-    private async Task DockAsync(string grants = "theme status", string surfaces = "")
+    private async Task DockAsync(string grants = "theme status", string surfaces = "", HomePortFactory? factory = null)
     {
+        factory ??= _factory;
         var node = JsonNode.Parse(FakeDockApp.DefaultManifest)!.AsObject();
         node["capabilities"]!.AsArray().Add("status");
         node["capabilities"]!.AsArray().Add("surfaces");
         node["status"] = JsonNode.Parse("""{ "path": "/api/dock/v1/status" }""");
         node["links"] = JsonNode.Parse("""[{ "rel": "signin", "path": "/signin" }]""");
         node["surfaces"] = JsonNode.Parse("""{ "account.security": { "path": "/dock/surface/security" } }""");
-        await _factory.UpdateAsync(async db =>
+        await factory.UpdateAsync(async db =>
         {
             var settings = new SettingsStore(db, TimeProvider.System);
             await settings.SaveAsync(LdapSettings.Section, new LdapSettings { Mode = LdapSettings.External, DirectoryType = "activeDirectory" }, Ct);
@@ -129,6 +130,28 @@ public sealed class DockStatusTests : IClassFixture<HomePortFactory>
             apps.Apps.Remove(-1);
             await store.SaveAsync(DockApps.Section, apps, Ct);
         });
+    }
+
+    [Fact]
+    public async Task An_alias_page_uses_its_actual_origin_not_the_configured_public_url()
+    {
+        using var factory = new HomePortFactory
+        {
+            Settings = [("HomePort:PublicUrl", "https://homepage.example.test"), ("HomePort:AdditionalHosts:0", "home.other.test")],
+        };
+        await DockAsync(factory: factory);
+        var user = await factory.AddUserAsync("status-alias", GroupLevels.Admin);
+        using var client = factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://home.other.test"), AllowAutoRedirect = false,
+        });
+        using var signin = await client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Ct);
+        signin.EnsureSuccessStatusCode();
+
+        using var users = await client.GetAsync(new Uri("/admin/users", UriKind.Relative), Ct);
+
+        Assert.Equal("connect-src 'self'", ConnectSrc(users));
+        Assert.DoesNotContain("data-hp-dock-status-source", await users.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
     [Fact]
