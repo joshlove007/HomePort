@@ -10,7 +10,7 @@ internal sealed record FrameChoice(string Value, string Hint);
 /// <see cref="IframeSecurity"/> preset. Null means the attribute is left out; an empty <see cref="Sandbox"/> is a
 /// sandbox that allows nothing. The presets come from testing real apps (docs/development.md "Iframe security").
 /// </summary>
-internal sealed record FramePolicy(string? Sandbox, string? Allow, string? ReferrerPolicy)
+internal sealed record FramePolicy(string? Sandbox, string? Allow, string? ReferrerPolicy, bool Exact = false)
 {
     /// <summary>Never handed to a Compatible tab, whatever <c>portal.iframeAllow</c> says; a tab that needs them uses Custom.</summary>
     internal static readonly string[] MediaFeatures = ["camera", "microphone", "display-capture"];
@@ -20,7 +20,7 @@ internal sealed record FramePolicy(string? Sandbox, string? Allow, string? Refer
         "fullscreen; autoplay; encrypted-media; picture-in-picture; clipboard-write",
         "no-referrer");
 
-    public static FramePolicy Strict { get; } = new("allow-scripts allow-same-origin allow-forms", "fullscreen", "no-referrer");
+    public static FramePolicy Strict { get; } = new("allow-scripts allow-same-origin allow-forms", "fullscreen", "no-referrer", true);
 
     internal static readonly FrameChoice[] SandboxChoices =
     [
@@ -67,6 +67,18 @@ internal sealed record FramePolicy(string? Sandbox, string? Allow, string? Refer
     /// <summary>The <c>allow</c> features the tab is granted, one per entry (for the Permissions-Policy header).</summary>
     public IReadOnlyList<string> Features => PortalSettings.Tokens(Allow);
 
+    /// <summary>The editor features explicitly denied for this preset, rather than left to the browser's defaults.</summary>
+    public IReadOnlyList<string> DeniedFeatures
+    {
+        get
+        {
+            var restricted = Exact
+                ? Hosting.SecurityHeaders.RestrictedFeatures.Concat(FeatureChoices.Select(choice => choice.Value)).Distinct()
+                : Hosting.SecurityHeaders.RestrictedFeatures;
+            return [.. restricted.Except(Features)];
+        }
+    }
+
     /// <summary>
     /// The <c>allow</c> attribute as rendered: <see cref="Allow"/>, then <c>&lt;feature&gt; 'none'</c> for every feature
     /// the portal's Permissions-Policy restricts that this tab isn't granted. Leaving a feature out isn't enough: camera,
@@ -78,7 +90,7 @@ internal sealed record FramePolicy(string? Sandbox, string? Allow, string? Refer
         get
         {
             var granted = Features;
-            var denied = Hosting.SecurityHeaders.RestrictedFeatures.Where(feature => !granted.Contains(feature)).Select(feature => $"{feature} 'none'");
+            var denied = DeniedFeatures.Select(feature => $"{feature} 'none'");
             return string.Join("; ", [.. granted, .. denied]);
         }
     }
@@ -92,9 +104,10 @@ internal sealed record FramePolicy(string? Sandbox, string? Allow, string? Refer
             null),
         IframeSecurity.Strict => Strict,
         IframeSecurity.Custom => new(
-            string.Join(' ', PortalSettings.Tokens(tab.IframeSandbox)),
+            tab.IframeSandbox is null ? null : string.Join(' ', PortalSettings.Tokens(tab.IframeSandbox)),
             Join(PortalSettings.Tokens(tab.IframeAllow), "; "),
-            CleanReferrerPolicy(tab.IframeReferrerPolicy)),
+            CleanReferrerPolicy(tab.IframeReferrerPolicy),
+            true),
         // Recommended, and any number HomePort doesn't know.
         _ => Recommended,
     };

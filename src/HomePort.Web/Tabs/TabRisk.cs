@@ -47,7 +47,7 @@ internal static class TabRisk
         var (cross, same, downgrade) = Discloses(old.ReferrerPolicy);
         var told = Discloses(now.ReferrerPolicy);
         var referrer = told.Cross > cross || told.Same > same || told.Downgrade > downgrade;
-        return sandbox || referrer || now.Features.Except(old.Features).Any();
+        return sandbox || referrer || now.Features.Except(old.Features).Any() || old.DeniedFeatures.Except(now.DeniedFeatures).Any();
     }
 
     /// <summary>

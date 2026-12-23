@@ -499,7 +499,7 @@
     // Without a usable answer of its own, it goes by what the timeout's question found.
     const doubtful = state => {
       const known = state ?? navigation?.answer;
-      return known === 'unknown' || (navigation?.timedOut && known !== 'up');
+      return known === 'unknown' || (coverLocal(pane, frame) && !known) || (navigation?.timedOut && known !== 'up');
     };
     const stillAsking = () => navigations.get(pane) === navigation && pane.dataset.state !== 'failed';
     watches.set(pane, [

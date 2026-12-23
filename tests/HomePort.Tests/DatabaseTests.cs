@@ -9,6 +9,30 @@ namespace HomePort.Tests;
 public sealed class DatabaseTests
 {
     [Fact]
+    public async Task Existing_custom_null_sandboxes_are_preserved_once_but_new_nulls_stay_unsandboxed()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        using var factory = new HomePortFactory();
+        await factory.UpdateAsync(async db =>
+        {
+            await db.Settings.Where(setting => setting.Name == TabSandboxMigration.Marker).ExecuteDeleteAsync(cancel);
+            db.Tabs.AddRange(
+                new Tab { Name = "old-null", IframeSecurity = IframeSecurity.Custom },
+                new Tab { Name = "old-empty", IframeSecurity = IframeSecurity.Custom, IframeSandbox = "" },
+                new Tab { Name = "old-recommended" });
+            await db.SaveChangesAsync(cancel);
+            await TabSandboxMigration.ApplyAsync(db, TimeProvider.System, cancel);
+            Assert.Equal("", (await db.Tabs.AsNoTracking().SingleAsync(tab => tab.Name == "old-null", cancel)).IframeSandbox);
+            Assert.Equal("", (await db.Tabs.AsNoTracking().SingleAsync(tab => tab.Name == "old-empty", cancel)).IframeSandbox);
+            Assert.Null((await db.Tabs.AsNoTracking().SingleAsync(tab => tab.Name == "old-recommended", cancel)).IframeSandbox);
+            db.Tabs.Add(new Tab { Name = "new-null", IframeSecurity = IframeSecurity.Custom });
+            await db.SaveChangesAsync(cancel);
+            await TabSandboxMigration.ApplyAsync(db, TimeProvider.System, cancel);
+            Assert.Null((await db.Tabs.AsNoTracking().SingleAsync(tab => tab.Name == "new-null", cancel)).IframeSandbox);
+        });
+    }
+
+    [Fact]
     public async Task Tabs_that_existed_before_iframe_presets_become_recommended()
     {
         var cancel = TestContext.Current.CancellationToken;

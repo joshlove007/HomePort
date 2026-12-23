@@ -263,6 +263,13 @@ public sealed class GateFramingRewriteTests
     public void A_scheme_less_source_on_an_https_page_doesnt_match_an_http_portal() =>
         Assert.False(GateFramingRewrite.Allows(Headers(null, "frame-ancestors portal.example.com"), "http://portal.example.com", "https"));
 
+    [Theory]
+    [InlineData("SAMEORIGIN", null, true)]
+    [InlineData(null, "frame-ancestors 'self'", true)]
+    [InlineData("DENY", "frame-ancestors 'self'", true)]
+    public void A_path_mode_apps_self_policy_allows_its_own_portal_origin(string? xfo, string? csp, bool allowed) =>
+        Assert.Equal(allowed, GateFramingRewrite.Allows(Headers(xfo, csp), P, "https", P));
+
     [Fact]
     public void The_admin_page_describes_what_the_app_sends_and_what_the_gate_would_send()
     {
@@ -463,6 +470,97 @@ public sealed class GateFramingTests(GateFramingFixture fixture) : IClassFixture
         Assert.True(hints.IsBlocked("decide.example.com"));
         (await SendAsync("decide.example.com", "/x?type=text/html", headers: signedIn)).Dispose();
         Assert.False(hints.IsBlocked("decide.example.com"));
+    }
+
+    [Fact]
+    public async Task A_gated_apps_refusal_is_used_by_the_portal_before_the_frame_loads()
+    {
+        var tab = new Tab { Name = "Gate Hint Portal", Url = "https://decide.example.com/calendar", Type = TabType.Iframe, Enabled = true, GroupId = GroupLevels.Guest };
+        await fixture.Factory.UpdateAsync(async db => { db.Tabs.Add(tab); await db.SaveChangesAsync(Cancel); });
+        var session = await SessionAsync();
+        (string, string)[] signedIn = [("Sec-Fetch-Dest", "iframe"), ("Cookie", session)];
+        try
+        {
+            (await SendAsync("decide.example.com", "/x?type=text/html&h=X-Frame-Options:SAMEORIGIN", headers: signedIn)).Dispose();
+            using var portal = await SendAsync("portal.example.com", "/tab/Gate%20Hint%20Portal");
+            var html = await portal.Content.ReadAsStringAsync(Cancel);
+            Assert.Contains("aria-label=\"Gate Hint Portal\" data-frame-hint=\"blocked\"", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("src=\"https://decide.example.com/calendar\"", html.Replace("data-src=", "data-x=", StringComparison.Ordinal), StringComparison.Ordinal);
+        }
+        finally
+        {
+            (await SendAsync("decide.example.com", "/x?type=text/html", headers: signedIn)).Dispose();
+            await fixture.Factory.UpdateAsync(async db => { db.Tabs.Remove(tab); await db.SaveChangesAsync(Cancel); });
+        }
+    }
+
+    [Fact]
+    public async Task Path_mode_hints_are_kept_per_route_on_the_portal_host()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", GateFramingFixture.PublicUrl), ("HomePort:AdditionalHosts:0", "alias.example.com")] };
+        await factory.UpdateAsync(async db =>
+        {
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true }, Cancel);
+            db.GatedApps.AddRange(
+                new GatedApp { Host = "portal.example.com", PathPrefix = "/frame-one", BackendUrl = "http://192.168.1.10/", SameOriginConfirmed = true },
+                new GatedApp { Host = "portal.example.com", PathPrefix = "/frame-two", BackendUrl = "http://192.168.1.11/", SameOriginConfirmed = true });
+            await db.SaveChangesAsync(Cancel);
+        });
+        var config = factory.Services.GetRequiredService<GateConfig>();
+        await config.ReloadAsync(Cancel);
+        var hints = factory.Services.GetRequiredService<GateFrameHints>();
+        var first = config.MatchPath("/frame-one/page")!;
+        var second = config.MatchPath("/frame-two/page")!;
+        var portal = new Uri(GateFramingFixture.PublicUrl);
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        hints.Record(first, true);
+        hints.Record(second, true);
+        Assert.True(hints.IsBlockedUrl("/frame-one/page", portal));
+        Assert.True(hints.IsBlockedUrl("https://portal.example.com/frame-two/page", portal));
+        Assert.False(hints.IsBlockedUrl("https://other.example.com/frame-two/page", portal));
+        Assert.False(hints.IsBlockedUrl("https://alias.example.com/frame-one/page", new Uri("https://alias.example.com")));
+        hints.Record(first, false);
+        Assert.False(hints.IsBlockedUrl("/frame-one/page", portal));
+        Assert.True(hints.IsBlockedUrl("/frame-two/page", portal));
+    }
+
+    [Fact]
+    public async Task A_path_mode_same_origin_response_never_records_a_refusal()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", GateFramingFixture.PublicUrl), ("HomePort:AdditionalHosts:0", "alias.example.com")] };
+        await factory.UpdateAsync(async db =>
+        {
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true }, Cancel);
+            db.GatedApps.Add(new GatedApp { Host = "portal.example.com", PathPrefix = "/frame-path", BackendUrl = fixture.Backend.Url, AllowLocalBackend = true, SameOriginConfirmed = true, MinGroupId = GroupLevels.User });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
+        var user = await factory.AddUserAsync("path-framer", GroupLevels.User);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        using var signIn = await client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
+        var cookie = SigninFixture.OverHttps(SigninFixture.SetCookies(signIn).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal)));
+        foreach (var header in new[] { "X-Frame-Options:SAMEORIGIN", "Content-Security-Policy:frame-ancestors%20'self'" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"/frame-path/x?type=text/html&h={header}", UriKind.Relative));
+            request.Headers.Host = "portal.example.com";
+            request.Headers.Add(HomePortFactory.RemoteAddressHeader, "127.0.0.1");
+            request.Headers.Add("X-Forwarded-Proto", "https");
+            request.Headers.Add("Sec-Fetch-Dest", "iframe");
+            request.Headers.Add("Cookie", cookie);
+            using var response = await client.SendAsync(request, Cancel);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.False(factory.Services.GetRequiredService<GateFrameHints>().IsBlockedUrl("/frame-path/x", new Uri(GateFramingFixture.PublicUrl)));
+        }
+        using var alias = new HttpRequestMessage(HttpMethod.Get, new Uri("/frame-path/x?type=text/html&h=X-Frame-Options:SAMEORIGIN", UriKind.Relative));
+        alias.Headers.Host = "alias.example.com";
+        alias.Headers.Add(HomePortFactory.RemoteAddressHeader, "127.0.0.1");
+        alias.Headers.Add("X-Forwarded-Proto", "https");
+        alias.Headers.Add("Sec-Fetch-Dest", "iframe");
+        alias.Headers.Add("Cookie", cookie);
+        using var aliasResponse = await client.SendAsync(alias, Cancel);
+        Assert.Equal(HttpStatusCode.OK, aliasResponse.StatusCode);
+        Assert.False(factory.Services.GetRequiredService<GateFrameHints>().IsBlockedUrl("/frame-path/x", new Uri(GateFramingFixture.PublicUrl)));
     }
 
     [Fact]

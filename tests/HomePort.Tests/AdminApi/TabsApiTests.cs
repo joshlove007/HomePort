@@ -271,6 +271,25 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task Explicit_empty_sandbox_round_trips_distinct_from_null()
+    {
+        var (token, _) = await RawTokenAsync(AgentScopes.Read, AgentScopes.ConfigApply, AgentScopes.AdminHigh);
+        var name = Unique("empty-sandbox");
+        using var created = await SendAsync(HttpMethod.Post, "/tabs", token,
+            $$"""{ "name": "{{name}}", "url": "https://empty.example.com/", "image": "x.png", "frameSecurity": "custom", "sandbox": "", "referrerPolicy": "no-referrer" }""");
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var view = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal(string.Empty, view.GetProperty("sandbox").GetString());
+        var path = $"/tabs/{view.GetProperty("id").GetInt32()}";
+        using var get = await SendAsync(HttpMethod.Get, path, token);
+        Assert.Equal(string.Empty, JsonElement.Parse(await get.Content.ReadAsStringAsync(Cancel)).GetProperty("sandbox").GetString());
+        using var cleared = await SendAsync(HttpMethod.Patch, path, token, """{ "sandbox": null }""");
+        Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
+        var updated = JsonElement.Parse(await cleared.Content.ReadAsStringAsync(Cancel)).GetProperty("tab");
+        Assert.Equal(JsonValueKind.Null, updated.GetProperty("sandbox").ValueKind);
+    }
+
+    [Fact]
     public async Task A_token_limited_to_rigging_changes_only_riggings_tabs_and_categories()
     {
         var (rigging, _) = await ServiceTokenAsync(AgentScopes.Read, AgentScopes.ConfigApply);

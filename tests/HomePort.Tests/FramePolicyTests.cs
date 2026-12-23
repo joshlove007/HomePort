@@ -21,7 +21,7 @@ public sealed class FramePolicyTests
                 "fullscreen; autoplay; encrypted-media; picture-in-picture; clipboard-write",
                 "no-referrer"),
             FramePolicy.For(Preset(IframeSecurity.Recommended), portal));
-        Assert.Equal(new FramePolicy("allow-scripts allow-same-origin allow-forms", "fullscreen", "no-referrer"), FramePolicy.For(Preset(IframeSecurity.Strict), portal));
+        Assert.Equal(new FramePolicy("allow-scripts allow-same-origin allow-forms", "fullscreen", "no-referrer", true), FramePolicy.For(Preset(IframeSecurity.Strict), portal));
         Assert.Equal(FramePolicy.Recommended, FramePolicy.For(Preset((IframeSecurity)42), portal));
         Assert.Equal(IframeSecurity.Recommended, new Tab { Name = "new" }.IframeSecurity);
     }
@@ -51,12 +51,14 @@ public sealed class FramePolicyTests
             IframeReferrerPolicy = " NO-REFERRER ",
         };
 
-        Assert.Equal(new FramePolicy("allow-scripts allow-forms", "camera; geolocation", "no-referrer"), FramePolicy.For(tab, new PortalSettings()));
+        Assert.Equal(new FramePolicy("allow-scripts allow-forms", "camera; geolocation", "no-referrer", true), FramePolicy.For(tab, new PortalSettings()));
 
         tab.IframeSandbox = null;
         tab.IframeAllow = " ";
         tab.IframeReferrerPolicy = "unsafe-url";
-        Assert.Equal(new FramePolicy(string.Empty, null, null), FramePolicy.For(tab, new PortalSettings()));
+        Assert.Equal(new FramePolicy(null, null, null, true), FramePolicy.For(tab, new PortalSettings()));
+        tab.IframeSandbox = "";
+        Assert.Equal(string.Empty, FramePolicy.For(tab, new PortalSettings()).Sandbox);
     }
 
     [Fact]
@@ -90,11 +92,42 @@ public sealed class FramePolicyTests
     [Fact]
     public void Restricted_features_a_tab_is_not_granted_are_denied_outright()
     {
-        Assert.Equal("fullscreen; camera 'none'; microphone 'none'; display-capture 'none'; geolocation 'none'; payment 'none'; usb 'none'",
+        Assert.Equal("fullscreen; camera 'none'; microphone 'none'; display-capture 'none'; geolocation 'none'; payment 'none'; usb 'none'; autoplay 'none'; encrypted-media 'none'; picture-in-picture 'none'; clipboard-write 'none'; clipboard-read 'none'; web-share 'none'; speaker-selection 'none'",
             FramePolicy.Strict.AllowAttribute);
         Assert.Equal("camera; geolocation; microphone 'none'; display-capture 'none'; payment 'none'; usb 'none'",
             new FramePolicy("", "camera; geolocation", null).AllowAttribute);
         Assert.Equal(["camera", "geolocation"], new FramePolicy("", "camera; geolocation", null).Features);
+        Assert.Contains("fullscreen 'none'", FramePolicy.For(Preset(IframeSecurity.Custom), new PortalSettings()).AllowAttribute, StringComparison.Ordinal);
+        Assert.Contains("picture-in-picture 'none'", FramePolicy.For(Preset(IframeSecurity.Custom), new PortalSettings()).AllowAttribute, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Removing_an_explicit_feature_denial_is_high_risk_even_when_grants_match()
+    {
+        var portal = new PortalSettings { Sandbox = "", IframeAllow = "fullscreen" };
+        var before = Preset(IframeSecurity.Custom);
+        before.IframeAllow = "fullscreen";
+        var after = Preset(IframeSecurity.Compatible);
+
+        Assert.Equal(FramePolicy.For(before, portal).Features, FramePolicy.For(after, portal).Features);
+        Assert.True(TabRisk.LoosensFrame(before, after, portal, null));
+    }
+
+    [Fact]
+    public void A_loopback_frame_without_a_reachability_answer_keeps_its_local_cover()
+    {
+        for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
+        {
+            var path = Path.Combine(folder.FullName, "src", "HomePort.Web", "wwwroot", "js", "portal.js");
+            if (File.Exists(path))
+            {
+                var script = File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal);
+                Assert.Contains("known === 'unknown' || (coverLocal(pane, frame) && !known)", script, StringComparison.Ordinal);
+                Assert.Contains("if (coverLocal(pane, frame)) {\n      fail(pane, 'local');", script, StringComparison.Ordinal);
+                return;
+            }
+        }
+        Assert.Fail("portal.js not found");
     }
 
     [Fact]
@@ -193,6 +226,12 @@ public sealed class FramePolicyShellTests : IClassFixture<HomePortFactory>
     internal static string Deny(params string[] granted) =>
         string.Concat(SecurityHeaders.RestrictedFeatures.Except(granted).Select(feature => $"; {feature} &#x27;none&#x27;"));
 
+    private static readonly string[] ExactFeatures = ["camera", "microphone", "display-capture", "geolocation", "payment", "usb",
+        "fullscreen", "autoplay", "encrypted-media", "picture-in-picture", "clipboard-write", "clipboard-read", "web-share", "speaker-selection"];
+
+    private static string ExactDeny(params string[] granted) =>
+        string.Concat(ExactFeatures.Except(granted).Select(feature => $"; {feature} &#x27;none&#x27;"));
+
     [Fact]
     public async Task A_same_origin_tab_is_denied_the_camera_another_tab_was_given()
     {
@@ -211,7 +250,7 @@ public sealed class FramePolicyShellTests : IClassFixture<HomePortFactory>
         Assert.StartsWith("camera=(self \"https://deny-camera.example.test\")", shell.Headers.GetValues("Permissions-Policy").Single(), StringComparison.Ordinal);
         Assert.Contains($"title=\"Deny Local\" data-src=\"/local-app/\" src=\"/local-app/\" data-loaded=\"true\" sandbox=\"{FramePolicy.Recommended.Sandbox}\" " +
             $"allow=\"{FramePolicy.Recommended.Allow}{Deny()}\"", html, StringComparison.Ordinal);
-        Assert.Contains($"allow=\"camera{Deny("camera")}\"", html, StringComparison.Ordinal);
+        Assert.Contains($"allow=\"camera{ExactDeny("camera")}\"", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -245,11 +284,11 @@ public sealed class FramePolicyShellTests : IClassFixture<HomePortFactory>
             html, StringComparison.Ordinal);
         Assert.Contains(
             "<iframe class=\"hp-frame\" title=\"Preset Strict\" data-src=\"https://preset-strict.example.test/\" " +
-            $"sandbox=\"allow-scripts allow-same-origin allow-forms\" allow=\"fullscreen{Deny()}\" referrerpolicy=\"no-referrer\"></iframe>",
+            $"sandbox=\"allow-scripts allow-same-origin allow-forms\" allow=\"fullscreen{ExactDeny("fullscreen")}\" referrerpolicy=\"no-referrer\"></iframe>",
             html, StringComparison.Ordinal);
         Assert.Contains(
             "<iframe class=\"hp-frame\" title=\"Preset Custom\" data-src=\"https://preset-custom.example.test/\" " +
-            $"sandbox=\"allow-scripts allow-same-origin\" allow=\"camera{Deny("camera")}\" referrerpolicy=\"origin\"></iframe>",
+            $"sandbox=\"allow-scripts allow-same-origin\" allow=\"camera{ExactDeny("camera")}\" referrerpolicy=\"origin\"></iframe>",
             html, StringComparison.Ordinal);
         Assert.Contains("src=\"https://preset-first.example.test/\" data-loaded=\"true\" sandbox=\"allow-scripts allow-same-origin", html, StringComparison.Ordinal);
     }

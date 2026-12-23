@@ -204,7 +204,10 @@ internal sealed partial class GateTransforms : ITransformProvider
             LogUnreadablePolicy(logger, route.Host);
         }
 
-        if (IsFramedDocument(http) && GateFramingRewrite.Allows(headers, portal, http.Request.Scheme) is { } allowed)
+        var appOrigin = $"{http.Request.Scheme}://{http.Request.Host.ToUriComponent()}";
+        if (IsFramedDocument(http) &&
+            (route.PathPrefix is null || GateFramingRewrite.SameOrigin(appOrigin, portal)) &&
+            GateFramingRewrite.Allows(headers, portal, http.Request.Scheme, appOrigin) is { } allowed)
         {
             services.GetRequiredService<GateFrameHints>().Record(route, refused: !allowed);
         }

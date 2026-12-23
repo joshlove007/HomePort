@@ -72,14 +72,14 @@ internal sealed class TabBody
         bool Has(string field) => sent.Contains(field);
         void Fail(string field, string message) => errors[field] = [message];
 
-        void Text(string field, string? value, int limit, Action<string?> set)
+        void Text(string field, string? value, int limit, Action<string?> set, bool preserveEmpty = false)
         {
             if (!Has(field))
             {
                 return;
             }
 
-            var text = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+            var text = preserveEmpty && value is not null ? value.Trim() : string.IsNullOrWhiteSpace(value) ? null : value.Trim();
             if (text?.Length > limit)
             {
                 Fail(field, $"{field} is at most {limit} characters.");
@@ -140,7 +140,7 @@ internal sealed class TabBody
         Text("localUrl", LocalUrl, 2000, value => tab.LocalUrl = value);
         Text("image", Image, 1000, value => tab.Image = value);
         Text("pingUrl", PingUrl, 2000, value => tab.PingUrl = value);
-        Text("sandbox", Sandbox, 1000, value => tab.IframeSandbox = value);
+        Text("sandbox", Sandbox, 1000, value => tab.IframeSandbox = value, preserveEmpty: true);
         Text("allow", Allow, 1000, value => tab.IframeAllow = value);
         Text("referrerPolicy", ReferrerPolicy, 40, value => tab.IframeReferrerPolicy = value);
         // Who may set it is the call's to say (AdminCall.MaySetOwnerRef).
