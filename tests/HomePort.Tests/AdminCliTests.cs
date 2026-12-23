@@ -475,15 +475,15 @@ public sealed class AdminCliTests : IDisposable
 
     [Theory]
     [InlineData("root@corp.example.test", null)]
-    [InlineData("root", "alias@example.test")]
-    public async Task Create_admin_refuses_a_principal_name_or_other_address_before_asking_for_the_password(string username, string? email)
+    [InlineData("root", "someone@example.test")]
+    public async Task Create_admin_refuses_a_principal_name_or_address_before_asking_for_the_password(string username, string? email)
     {
         await _factory.UpdateAsync(async db =>
         {
             db.Users.Add(new User
             {
                 Username = "someone", Email = "someone@example.test", PrincipalName = "Root@Corp.example.test",
-                OtherEmails = "alias@example.test", Created = DateTime.UtcNow,
+                Created = DateTime.UtcNow,
             });
             await db.SaveChangesAsync(Ct);
         });
