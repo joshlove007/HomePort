@@ -13,5 +13,7 @@
     <Product>HomePort (Homepage Portal)</Product>
     <Copyright>Copyright (c) Josh Lovelace</Copyright>
     <RepositoryUrl>https://github.com/joshlove007/HomePort</RepositoryUrl>
+    <!-- packages.lock.json in every project: CI caches NuGet packages by them. Commit them when a restore changes them. -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
 </Project>
