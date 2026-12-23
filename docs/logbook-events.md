@@ -261,17 +261,18 @@ HomePort checks in this order and answers with the first failure:
 | 8 | The body's `source` equals the registration's `source` (and so its kind is the token owner's kind) | differs | `400 source-mismatch` |
 | 9 | Per-source limits ([section 9](#9-what-homeport-shows-and-does)). Heartbeats use their own bucket. | over | `429 rate-limited` |
 | 10 | Signed with a draining key: the event's `time` is no later than that key's cutoff ([6.1](#61-rotating-a-key)) | later | `400 bad-signature` |
-| 11 | Time window ([7.1](#71-time-window)) | too early / too late | `400 too-old` / `409 time-ahead` |
-| 12 | An acceptance record `(source, id)` exists (for a heartbeat: a kept heartbeat id, [7.2](#72-acceptance-records)) | it does | `202 {"status": "duplicate"}` |
-| 13 | The source is below its cap of acceptance records (heartbeats aren't counted, [7.2](#72-acceptance-records)) | at the cap | `503 store-full` |
+| 11 | An acceptance record `(source, id)` exists (for a heartbeat: a kept heartbeat id, [7.2](#72-acceptance-records)). Checked before the window, so a retry of an event HomePort recorded is `duplicate`, never `too-old`. | it does | `202 {"status": "duplicate"}` |
+| 12 | Time window ([7.1](#71-time-window)) | too early / too late | `400 too-old` / `409 time-ahead` |
+| 13 | The source is below its cap of acceptance records within the 7-day window: 100,000 for events without `critical`, and a separate reserve of 1,000 for events with it (heartbeats aren't counted, [7.2](#72-acceptance-records)) | at the cap that applies | `503 store-full` / `503 critical-store-full` |
 
 Then HomePort accepts the event ([7.2](#72-acceptance-records)) and answers `202 {"status": "accepted"}`.
 
-- The per-token limit of step 3 bounds what junk can cost: verifying and parsing only happen within it. On the four
+- The per-token limit of step 3 bounds what junk can cost: verifying and parsing only happen within it. On the five
   Logbook routes it takes the place of the admin API's general [read and write limits](admin-api.md#rate-limits), and
   like them it counts every request past step 2, including one then refused for its scope. The per-source buckets of
   step 9 count only verified, parsed requests.
-- `429` and `503` carry `Retry-After` in whole seconds, at least 1. For `store-full` it is 600.
+- `429` and `503` carry `Retry-After` in whole seconds, at least 1. For `store-full` and `critical-store-full` it is
+  600.
 - `413`, `415` and `401` use HomePort's usual codes, so a sender acts on those statuses whatever the code
   ([section 4](#4-answers-and-what-a-sender-does)).
 
@@ -292,18 +293,20 @@ and doubles up to 5 minutes; each wait is a random time between half and all of 
 | `403 source-unregistered` | the token has no registration | pauses. If it holds this token but never registered, it registers ([5.2](#52-registering)); otherwise it shows a pairing problem, and, as for `401`, reads the status every 15 minutes and resumes if that answers `200` with `approved` and a current `keyId` it holds. |
 | `403 source-pending` | waiting for the Admin's approval | pauses, reads the status every minute, and resumes once it says `approved` with a current `keyId` the sender holds |
 | `403 source-revoked` | the Admin revoked the source | pauses and asks for pairing again: a new token, a fresh key and new words ([6.3](#63-revocation-and-ending)). Meanwhile, as for `401`, it reads the status every 15 minutes and resumes if that answers `200` with `approved` and a current `keyId` it holds, so a forged `source-revoked` can't stop it for good. |
-| `400 bad-signature`, `400 source-mismatch`, any `415` | sender and HomePort disagree about the source, the key or the request, not about this event | pauses, reads the status every minute, and resumes once it says `approved` with a current `keyId` the sender holds. It re-signs the queued events with that key (a new header, the same body bytes) and signs new ones with it. |
+| any `415` | the sender builds its requests wrongly (a bug, not this event) | pauses and shows the problem. Every 15 minutes it sends one request again: the first queued event, or a fresh heartbeat when nothing is queued. Any `202` (accepted or duplicate) ends the pause; any answer other than `415` is handled as this table says |
+| `400 bad-signature`, `400 source-mismatch` | sender and HomePort disagree about the source or the key, not about this event | pauses, reads the status every minute, and resumes once it says `approved` with a current `keyId` the sender holds. It re-signs the queued events with that key (a new header, the same body bytes) and signs new ones with it. |
 | `409 time-ahead` | the event's `time` is more than 5 minutes ahead of HomePort's clock | sets that entry aside while the others keep going ([7.4](#74-time-ahead-and-clock-limits)), and shows a clock warning |
 | `429 rate-limited` | over a limit | keeps the event and sends no further event before `Retry-After` has passed (heartbeats keep their own schedule) |
 | `503 store-full` | the source has too many recent acceptance records | keeps the event and retries after `Retry-After` |
+| `503 critical-store-full` | the source's reserve of recent `critical` events is full | keeps its `critical` events (they are never a loss for this) and sets them aside while ordinary events keep flowing; after each `Retry-After` it retries one of them, earliest first, and releases the rest once one is accepted |
 | no answer, `500`, `502`, `503` (other), `504` | HomePort didn't answer usefully | keeps the event and retries the same bytes with backoff |
 | anything else | not expected | keeps the event, retries with backoff and logs the status |
 
 A lost answer after HomePort committed is just a retry that comes back `duplicate`, even for a source at its cap of
 records.
 
-The codes of the other intake routes are in [5.2](#52-registering) (registration), [5.6](#56-the-status-read) (status)
-and [6.1](#61-rotating-a-key) (rotation).
+The codes of the other intake routes are in [5.2](#52-registering) (registration), [5.6](#56-the-status-read) (status),
+[5.8](#58-revoking-its-own-token) (revoking its own token) and [6.1](#61-rotating-a-key) (rotation).
 
 ## 5. Pairing
 
@@ -317,9 +320,10 @@ owner scope: a `rigging`-owned token can only ever speak for `rigging://` source
   matching owner scope added in HomePort first. An `external`-owned token can't be a Logbook sender unless a kind is
   defined for it: HomePort doesn't put `logbook:write` on a token whose owner isn't a sender kind, and if such a token
   reaches intake anyway, it is answered `403 auth.scope`.
-- `logbook:write` is never combined with another scope, and a token with it works only on the four Logbook routes
-  (registration, status, rotation and events), apart from revoking itself, which
-  [any token may do](admin-api.md#tokens). Anywhere else it gets `403 auth.scope`.
+- `logbook:write` is never combined with another scope, and a token with it works only on the five Logbook routes
+  (registration, status, rotation, events, and revoking itself, [5.8](#58-revoking-its-own-token)), plus HomePort's
+  usual `DELETE /tokens/{id}` for itself, which [any token may use](admin-api.md#tokens). Anywhere else it gets
+  `403 auth.scope`.
 - A sender that also reads HomePort's API (Rigging does) keeps a separate read token, so each can be revoked alone.
 - The Admin pastes the token into the sender, which stores it encrypted at rest.
 - A `logbook:write` token's end date defaults to 365 days ahead, which is also the most it can be. That limit counts
@@ -453,6 +457,24 @@ source, is a `404`.
 The first registration binds its token for good. There is at most one live registration per `source`. The approved
 `sourceUrl` can't be changed by any request a token makes: changing it means pairing again.
 
+### 5.8 Revoking its own token
+
+A sender usually can't use HomePort's `DELETE /tokens/{id}`, because it doesn't know its token's id. It uses this route
+instead:
+
+```text
+DELETE /api/admin/v1/logbook/sources/me   (Bearer: the source's token)
+204 (no body)
+```
+
+Checks: steps 2 to 4 of [section 3](#3-intake) (`401`, `429`, `403 auth.scope`), as problem+json like every other
+error. Then HomePort revokes the calling token, which ends its registration if it has one, exactly as an Admin
+revoking the token would ([6.3](#63-revocation-and-ending)), audits it, and answers `204`. It's idempotent in effect:
+once the token is revoked, a repeat gets `401` as any revoked token does. Only a `204` confirms the revocation: a
+`401` can also mean a refusal that is only for a while (section 1), so after a `401`, or any answer other than `204`,
+the sender tells its admin to check
+the token in HomePort and revoke it there if it's still live.
+
 ## 6. Rotation and revocation
 
 ### 6.1 Rotating a key
@@ -508,7 +530,9 @@ and records it in the Logbook as a `warning` of its own.
   the status).
 - It saves the new private key and the pending rotation (the exact body and header) before sending, and starts no other
   sends while the rotation is unsettled.
-- No answer, `5xx` or `429`: it retries the same bytes until `expires`.
+- No answer, `5xx` or `429`: it retries the same bytes until `expires`. If `expires` passes without a conclusive
+  answer, it settles the rotation as for "any other answer" below: it reads the status (every minute until it gets an
+  answer) and follows the same rules.
 - `200`: it signs with the new key.
 - Any other answer, or doubt after a restart: it reads the status and signs with whichever of its keys the status says
   is current. "The old key is still current" counts as final only once `expires` plus 5 minutes has passed, because
@@ -548,7 +572,9 @@ without `delivered`, queues its own exception A event for the disconnect, and se
 deleting only once HomePort has accepted or refused each of them for good. If HomePort doesn't take them within about
 a minute (no answer, or a pause), the sender tells its admin that these critical events would never reach HomePort and
 disconnects only after the admin confirms. This is the one way a sender gives up a `critical` event other than a
-refusal for good.
+refusal for good. Last, before deleting its token, the sender revokes it with `DELETE /logbook/sources/me`
+([5.8](#58-revoking-its-own-token)), so the token can't be used again. Only a `204` confirms it; after any answer other than `204`, or
+none, it tells its admin to check the token in HomePort and revoke it there.
 
 ## 7. Delivery
 
@@ -568,9 +594,18 @@ the same two answers.
 - Deduplication is on `(source, id)` only, never on a hash of the body. When two bodies share an `id` (a sender added
   `delivered` to a queued event, [Who delivers an app's alerts](#who-delivers-an-apps-alerts)), the first one accepted
   wins: HomePort keeps its stored data and answers the later one `duplicate`.
-- A record lives until after `time + 7 days`, the end of that event's window. Records in that period are never removed
-  to make space. A source at its cap (100,000 records) gets `503 store-full` for new events until records expire; a
-  resend of an event it already recorded is still `duplicate`, because that check comes first.
+- A record is kept until at least `time + 8 days`, a day past the end of that event's window, so a late retry of an
+  event HomePort recorded still gets `duplicate` (step 11 comes before the window). Records are never removed to make
+  space. A source has two caps: 100,000 records for events without `critical`, and a separate reserve of 1,000 for
+  events with `critical`, which ordinary traffic can't use up. Both caps count only records whose `time` is within the
+  last 7 days (the window); the extra day a record is kept only serves the duplicate check. So a slot frees as soon as
+  an older event leaves the window, which is always before a refused newer event leaves it. A source at its ordinary
+  cap gets `503 store-full` for a new ordinary event until older records leave the window. A resend of an event it already recorded is still `duplicate`, because
+  that check comes first.
+- The critical reserve is also a hard cap on the critical events HomePort stores per source: it never removes the
+  oldest to make room, so they all stay shown. Once it is full, a new `critical` event gets `503 critical-store-full`
+  rather than being dropped, and HomePort sends one "critical backlog full" summary for that source through every
+  security alert channel, once each time the reserve fills.
 - Heartbeats don't use acceptance records or their cap, so `store-full` never blocks them, and a backlog of events
   can't block "last heard". Instead HomePort keeps each accepted heartbeat's `id`, per source and durably (it
   survives a restart), until HomePort's clock has passed that heartbeat's `time` plus 5 minutes, which covers its whole
@@ -593,7 +628,8 @@ Each sender's doc gives its own queue size, admission rule and age limit. Every 
   ordinary entry if it must, and keep it until HomePort accepts it or refuses it for good (one stamped behind becomes
   `too-old` within 7 days; one stamped ahead waits until HomePort's clock reaches it);
 - send queued `critical` events, once released ([Who delivers an app's alerts](#who-delivers-an-apps-alerts)), before
-  any ordinary ones;
+  any ordinary ones, except while they are set aside after `503 critical-store-full`
+  ([section 4](#4-answers-and-what-a-sender-does));
 - count every event it gives up on as a loss ([7.5](#75-losses)).
 
 Delivery is **at least once, for the events a sender keeps**, with no ordering: HomePort sorts by `time`.
@@ -634,7 +670,8 @@ eviction or age (7.3). Heartbeats are never losses.
 - Every loss adds to durable counters per severity, kept outside the queue.
 - When the queue has room and no loss report is queued, the sender queues one `io.logbook.events.dropped.v1`
   ([8.2](#82-iologbookeventsdroppedv1)) with the counts so far, and resets them in the same transaction. If that
-  report is itself lost, its counts go back into the counters.
+  report is itself lost, its counts go back into the counters, and the counters' start time becomes the earlier of
+  their own and the lost report's `since`, so the next report covers both intervals.
 - Reports are coalesced, never one per loss.
 
 ### 7.6 Heartbeats and silence
@@ -687,8 +724,9 @@ it moves `lastHeard`, and HomePort shows `queued` beside it on the sources page.
 | `subject` | left out |
 | `data` | `{ "dropped": { "info": <integer>, "warning": <integer>, "alert": <integer> }, "since": "<time>" }` |
 
-The sender's loss report ([7.5](#75-losses)). `dropped` counts the events lost at each severity since `since`, the
-time (in the `time` format) when the counters were last reset; at least one count is above 0. It goes through the
+The sender's loss report ([7.5](#75-losses)). `dropped` counts the events lost at each severity since `since` (in the `time`
+format): when the counters were last reset or, if an earlier report was lost and its counts merged back, that report's
+`since`, whichever is earlier. At least one count is above 0. It goes through the
 queue like any event. HomePort shows it as a Logbook warning that says how many events, and how many alerts among them,
 the source lost.
 
@@ -745,7 +783,7 @@ its schema is refused with `invalid-envelope`.
 | Heartbeats | 2 a minute | `429 rate-limited` |
 | Alert notifications | 10 an hour | not sent; counted in the next one |
 | Critical alert notifications (`critical`, without `delivered`) | 30 an hour | not sent; one summary an hour, through every channel, with the count |
-| Acceptance records (not heartbeats) | 100,000 | `503 store-full` |
+| Acceptance records in the 7-day window (not heartbeats) | 100,000 without `critical`, plus a reserve of 1,000 with it | `503 store-full` / `503 critical-store-full` |
 
 Each rate limit is a token bucket that starts full: the per-token bucket holds 300 and refills 5 a second; events take
 one from a bucket of 60 that refills 1 a second and one from a bucket of 600 that refills 1 every 6 seconds; heartbeats
@@ -761,7 +799,19 @@ URL, or sends anything but the notifications above.
 This is the OwnWaters rule for every sender:
 
 1. **HomePort delivers routine alerts.** Once an app is a paired source (its registration approved), HomePort
-   delivers that app's routine admin alerts, and the app stops delivering them itself.
+   delivers that app's routine admin alerts, and the app stops delivering them itself. The handoff depends on HomePort
+   being able to deliver: HomePort lets an Admin approve a source only while at least one of its security alert
+   channels (email, webhook or ntfy) is set up and on; otherwise the approval page says why and links to the setup.
+   Whenever any source is approved and no security alert channel is set up and on (turned off, removed, or showing
+   "Needs setup"), HomePort keeps a warning on its overview and sources page that paired apps' routine alerts reach
+   nobody. An Admin who turns off or removes the last such channel is also asked to confirm, and that is audited. A sender can't see HomePort's channels on the wire, so each
+   sender has its own setting, off by default, to deliver routine alerts itself as well, and HomePort's warning tells
+   the Admin to turn it on in each paired app. With it on, the sender treats routine alerts as it treats A/B ones
+   (it delivers them itself, holds them back for up to about a minute, and marks them `delivered` only when its
+   delivery counts), so nothing is sent twice. With it on, rule 2 covers only a routine alert whose own delivery
+   didn't reach anyone (it failed, or the sender restarted during the hold-back). One the sender did deliver, even in
+   a way that doesn't count, isn't delivered again by rule 2; it is still released without `delivered`, so HomePort
+   notifies as usual.
 2. **Fallback, per event.** If any routine admin alert the app would have delivered itself gets no `2xx` from intake
    within about 10 minutes of being queued, or is lost ([7.5](#75-losses)), the app delivers it itself, labelled
    "Logbook didn't confirm". That label belongs to the one event; it is not the "HomePort unreachable" status of
@@ -907,7 +957,7 @@ All binary values are standard base64 unless a member name says otherwise.
     {
       "name": "valid-unknown-type",
       "description": "An unknown type with a valid envelope is accepted and stored generically.",
-      "given": { "registrations": ["rigging-a"], "records": [], "heartbeatIds": [], "recordCap": null, "alertsOff": [] },
+      "given": { "registrations": ["rigging-a"], "records": [], "heartbeatIds": [], "recordCap": null, "criticalReserve": null, "alertsOff": [] },
       "requests": [
         {
           "received": "2026-12-22T14:30:10.000Z",
@@ -939,8 +989,8 @@ All binary values are standard base64 unless a member name says otherwise.
 ```
 
 - A case is a sequence of requests against the state in `given`: the registrations in place, `records` and
-  `heartbeatIds` (each `{ "source", "id", "time" }`) already accepted, `recordCap`, a smaller cap for the test in
-  place of 100,000 (or `null`), and `alertsOff`, the sender kinds whose alerts switch is off (`[]` when none). Each request carries the HomePort clock to use (`received`) and whether HomePort
+  `heartbeatIds` (each `{ "source", "id", "time" }`) already accepted, `recordCap` and `criticalReserve`, smaller caps for the test in
+  place of 100,000 and 1,000 (or `null`), and `alertsOff`, the sender kinds whose alerts switch is off (`[]` when none). Each request carries the HomePort clock to use (`received`) and whether HomePort
   restarts just before it (`restartBefore`), and its `expect` gives the `status`, and either `code` (for problem
   answers) or `json` (for other answers). Where a body parses, `parsed` is the object
   HomePort must get; `known` says whether HomePort applies a type schema; `link` is the link HomePort builds, or
@@ -998,13 +1048,18 @@ All binary values are standard base64 unless a member name says otherwise.
   parameter, a trailing `;`, and a `Content-Encoding` (`415 request.media-type`); no token, and a refused token (`401`,
   any code); a token with another scope (`403 auth.scope`); a token over the per-token limit (`429`, before the scope
   check).
+- **Revoking its own token:** `DELETE /logbook/sources/me` answers `204` and ends the registration; a repeat with the
+  same token gets `401`; an event with that token afterwards gets `401`.
 - **Registration:** an idempotent repeat; `already-registered`; `key-reused` for a key of another source; `source-taken`;
   a registration after the old one's token ended; each malformed member, including a `sourceUrl` with `:443`, a
   trailing `/`, an uppercase letter, `http://`, or an IPv4 number written `01`; the six words for a sample
   registration.
 - **State and time:** `source-unregistered`, `source-pending`, `source-revoked`; `too-old` and `time-ahead`; the same
-  `id` twice (`duplicate`); a resend just before `time + 7 days` (`duplicate`) and just after (`too-old`); `store-full`
-  for a new event and `duplicate` for a recorded one at the cap; a heartbeat accepted while the source is at its cap;
+  `id` twice (`duplicate`); a resend of a recorded event just after `time + 7 days` (`duplicate`, not `too-old`) and a
+  new event just after (`too-old`); `store-full`
+  for a new event and `duplicate` for a recorded one at the cap; a `critical` event accepted while the ordinary cap is
+  full, and `critical-store-full` once its own reserve is full, then accepted once the reserve's oldest record leaves the
+  window; a heartbeat accepted while the source is at its cap;
   the same heartbeat twice (`duplicate`, and `lastHeard` moves once), also across a restart and at the very end of its
   window.
 - **Rotation:** each step of the table in [6.1](#61-rotating-a-key) in order; a byte-identical retry after `expires`
@@ -1021,7 +1076,9 @@ that:
   `alert`, and never with `delivered`, whether or not its own delivery of that event succeeded;
 - for 24 hours after such a change, A/B events and fallback copies go without `delivered`, even when its own delivery
   succeeded through a channel that didn't change, and after 24 hours they carry it again when it does;
-- a banner alone, a failed or late delivery, or a restart during the hold-back never leads to `delivered`.
+- a banner alone, a failed or late delivery, or a restart during the hold-back never leads to `delivered`;
+- with its "deliver routine alerts myself as well" setting on, routine alerts are delivered by the sender too and
+  marked `delivered` only when that delivery counts; with it off (the default once paired), they are left to HomePort.
 
 ## 12. Versions
 
@@ -1108,3 +1165,12 @@ binding, the dedupe key, unknown types, heartbeat ids, token expiry); this list 
     up to 30 an hour per source with an hourly summary beyond. Turning a kind's alerts switch off is a security event.
 18. For 24 hours after any delivery channel is added, changed or removed, no delivery by the sender counts towards
     `delivered`, and the change itself is an A event always sent without `delivered` (Rigging's `io.rigging.channel.changed.v1`).
+19. The handoff of routine alerts depends on HomePort having a working security alert channel, and each sender has a
+    setting to deliver routine alerts itself as well. Events with `critical` have their own reserve of 1,000
+    acceptance records. A lost loss report keeps its `since`. A rotation that reaches `expires` without a conclusive
+    answer is settled by the status read.
+20. New route `DELETE /api/admin/v1/logbook/sources/me`, so a sender can revoke its own token on Disconnect. New code
+    `503 critical-store-full` when a source's reserve of 1,000 recent `critical` events is full. The duplicate check
+    comes before the time window, and records are kept until `time + 8 days`. A `415` makes the sender retry one request
+    (an event, or a heartbeat when nothing is queued) every 15 minutes instead of reading the status, and a
+    `critical-store-full` sets the critical events aside while ordinary ones keep flowing.
