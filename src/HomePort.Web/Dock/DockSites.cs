@@ -110,9 +110,11 @@ internal static class DockSites
         }
 
         var jellyfin = await settings.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken);
-        if (jellyfin.Enabled && !JellyfinHandoff.IsGated(services, jellyfin))
+        if (jellyfin.Enabled)
         {
-            cookies.Add(new(JellyfinSso.CredentialsCookie, "people's Jellyfin sign-in", SignIn: false));
+            cookies.Add(new(JellyfinSso.CredentialsCookie, JellyfinHandoff.IsGated(services, jellyfin)
+                ? "people's Jellyfin sign-in, shared for direct access; the gate's hand-off itself is host-only"
+                : "people's Jellyfin sign-in", SignIn: false));
         }
 
         if ((await settings.GetAsync<PlexSsoSettings>(PlexSsoSettings.Section, cancellationToken)).Enabled)

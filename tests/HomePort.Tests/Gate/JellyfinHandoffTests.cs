@@ -107,16 +107,19 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
     }
 
     [Fact]
-    public async Task Dock_only_warns_about_the_exposed_cookie_for_the_direct_jellyfin_route()
+    public async Task Dock_distinguishes_the_shared_cookie_from_the_gated_handoff()
     {
         await using var scope = fixture.Factory.Services.CreateAsyncScope();
         var cookies = await HomePort.Web.Dock.DockSites.ReachingCookiesAsync(scope.ServiceProvider, "ship.example.test", Ct);
-        Assert.DoesNotContain(cookies, c => c.Name == Credentials);
+        var gated = Assert.Single(cookies, c => c.Name == Credentials);
+        Assert.Contains("shared for direct access", gated.What, StringComparison.Ordinal);
+        Assert.Contains("gate's hand-off itself is host-only", gated.What, StringComparison.Ordinal);
         await SaveJellyfinAsync(enabled: true, host: "direct.example.test");
         try
         {
             cookies = await HomePort.Web.Dock.DockSites.ReachingCookiesAsync(scope.ServiceProvider, "ship.example.test", Ct);
-            Assert.Contains(cookies, c => c.Name == Credentials);
+            var direct = Assert.Single(cookies, c => c.Name == Credentials);
+            Assert.Equal("people's Jellyfin sign-in", direct.What);
         }
         finally
         {
