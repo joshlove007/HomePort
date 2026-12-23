@@ -18,6 +18,7 @@ internal static partial class AdminApiSetup
         services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, AgentAuth.Handler>(AgentAuth.Scheme, null);
         services.AddSingleton<IAuthorizationHandler, AdminApiAccessHandler>();
         services.AddAdminApiRateLimits();
+        services.AddSingleton<Logbook.LogbookLimits>();
         services.AddAdminApiOpenApi();
 
         var setup = new SetupOptions();

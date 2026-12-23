@@ -36,13 +36,21 @@ internal static partial class LogbookSources
     public static bool IsLive(LogbookSource source, DateTime now) =>
         source.State != LogbookSourceState.Revoked && source.Token is { Revoked: null } token && token.Expires > now;
 
-    public static async Task<string> HomeportIdAsync(SettingsStore settings, CancellationToken cancellationToken)
+    /// <summary>Made on first use under the database write lock, so every answer and page gets the same one.</summary>
+    public static async Task<string> HomeportIdAsync(HomePortDb db, SettingsStore settings, CancellationToken cancellationToken)
     {
+        await using var transaction = db.Database.CurrentTransaction is null
+            ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
+            : null;
         var logbook = await settings.GetAsync<LogbookSettings>(LogbookSettings.Section, cancellationToken);
         if (logbook.HomeportId is null)
         {
             logbook.HomeportId = Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
             await settings.SaveAsync(LogbookSettings.Section, logbook, cancellationToken);
+            if (transaction is not null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
         }
 
         return logbook.HomeportId;

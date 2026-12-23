@@ -15,11 +15,6 @@ internal static class AdminApiRateLimits
     public const string Policy = "homeport-admin-api";
     public const string SetupPolicy = "homeport-admin-api-setup";
 
-    /// <summary>The Logbook routes' own limit per token, instead of the read and write ones (docs/logbook-events.md §9).</summary>
-    public const string LogbookPolicy = "homeport-logbook";
-
-    public const int LogbookBurst = 300;
-
     public const int ReadsPerMinute = 300;
     public const int WritesPerMinute = 60;
     public const int SetupCalls = 5;
@@ -48,15 +43,6 @@ internal static class AdminApiRateLimits
                 QueueLimit = 0,
             });
         });
-
-        options.AddPolicy(LogbookPolicy, http =>
-            RateLimitPartition.GetTokenBucketLimiter(AgentAuth.CallerFrom(http.User)?.Key ?? "ip:" + Address(http), _ => new TokenBucketRateLimiterOptions
-            {
-                TokenLimit = LogbookBurst,
-                TokensPerPeriod = 5,
-                ReplenishmentPeriod = TimeSpan.FromSeconds(1),
-                QueueLimit = 0,
-            }));
 
         options.AddPolicy(SetupPolicy, http => RateLimitPartition.GetFixedWindowLimiter("setup:" + Address(http), _ => new FixedWindowRateLimiterOptions
         {

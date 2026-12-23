@@ -111,6 +111,16 @@ public sealed class LogbookPairingTests : IClassFixture<HomePortFactory>
         Assert.Equal("invalid-envelope", await CodeAsync(client, HttpMethod.Post, Sources, token, body.Replace("\"name\"", "\"extra\":1,\"name\"", StringComparison.Ordinal)));
     }
 
+    [Fact]
+    public void The_token_bucket_takes_a_burst_then_says_how_long_to_wait()
+    {
+        using var limits = new LogbookLimits();
+
+        Assert.All(Enumerable.Range(0, LogbookLimits.Burst), _ => Assert.Null(limits.Take("token:1")));
+        Assert.True(limits.Take("token:1") >= 1);
+        Assert.Null(limits.Take("token:2"));
+    }
+
     [Theory]
     [InlineData("""{"a":1,"data":{"b":[0,"x",true]}}""", true)]
     [InlineData("""{"a":1,"a":2}""", false)]

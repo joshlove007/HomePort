@@ -28,8 +28,7 @@ internal static partial class LogbookEndpoints
     public static void MapLogbookApi(this RouteGroupBuilder api)
     {
         var logbook = api.MapGroup("/logbook").WithTags("Logbook")
-            .WithMetadata(new AdminApiAccess(AgentScopes.LogbookWrite, GroupLevels.Admin, AdminRisk.Normal))
-            .RequireRateLimiting(AdminApiRateLimits.LogbookPolicy);
+            .WithMetadata(new AdminApiAccess(AgentScopes.LogbookWrite, GroupLevels.Admin, AdminRisk.Normal));
 
         logbook.MapPost("/sources", RegisterAsync)
             .WithName("logbook.sources.register")
@@ -71,7 +70,7 @@ internal static partial class LogbookEndpoints
         }
 
         var answer = new SourceRegistered(source!.Source, StateName(source.State),
-            await LogbookSources.HomeportIdAsync(http.RequestServices.GetRequiredService<SettingsStore>(), cancellationToken),
+            await LogbookSources.HomeportIdAsync(call!.Db, http.RequestServices.GetRequiredService<SettingsStore>(), cancellationToken),
             LogbookKeys.KeyId(source.CurrentKey), source.Generation);
         return TypedResults.Json(answer, statusCode: status);
     }
@@ -96,7 +95,7 @@ internal static partial class LogbookEndpoints
         }
 
         return TypedResults.Ok(new SourceStatus(source.Source, StateName(source.State),
-            await LogbookSources.HomeportIdAsync(http.RequestServices.GetRequiredService<SettingsStore>(), cancellationToken),
+            await LogbookSources.HomeportIdAsync(call.Db, http.RequestServices.GetRequiredService<SettingsStore>(), cancellationToken),
             LogbookKeys.KeyId(source.CurrentKey), source.Generation, source.LastHeard is { } heard ? Time(heard) : null));
     }
 
@@ -113,7 +112,7 @@ internal static partial class LogbookEndpoints
             : TypedResults.NoContent();
     }
 
-    /// <summary>Steps 0 to 4 of §3 (the per-token limit ran before): size, media type, token, scope.</summary>
+    /// <summary>Steps 0 to 4 of §3, in order: size, media type, token, the per-token limit, scope.</summary>
     private static async Task<(AdminCall? Call, ReadOnlyMemory<byte> Body, IResult? Problem)> AdmitAsync(
         HttpContext http, string? mediaType, CancellationToken cancellationToken)
     {
@@ -143,6 +142,12 @@ internal static partial class LogbookEndpoints
         }
 
         http.User = result.Principal;
+        if (http.RequestServices.GetRequiredService<LogbookLimits>().Take(caller.Key) is { } wait)
+        {
+            http.Response.Headers.RetryAfter = wait.ToString(CultureInfo.InvariantCulture);
+            return (null, default, Problem(StatusCodes.Status429TooManyRequests, "rate-limited", "Too many requests. Wait for the time in Retry-After."));
+        }
+
         if (!caller.Scopes!.Contains(AgentScopes.LogbookWrite) || !LogbookSources.IsSenderKind(caller.OwnerScope))
         {
             const string Refused = "This route needs a logbook:write token of Rigging or SHIP.";
