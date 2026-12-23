@@ -52,6 +52,8 @@
             @foreach (var view in _cards)
             {
                 var card = view.Card;
+                var problemId = Id(card, "problem");
+                var bodyId = Id(card, "body");
                 <article class="hp-widget hp-widget-@card.Type" aria-label="@card.Title" data-hp-widget="@card.Type" data-hp-title="@card.Title"
                          data-hp-src="@card.DataUrl" data-hp-interval="@card.RefreshMs" data-hp-state="loading">
                     <header class="hp-widget-head">
@@ -68,13 +70,14 @@
                         <button type="button" class="hp-widget-action hp-widget-collapsed-retry" data-hp-retry>
                             @HomePortHeader.Svg(Icons.Material.Rounded.Refresh)<span>Retry</span>
                         </button>
-                        <button type="button" class="hp-icon-button hp-widget-icon-button hp-widget-expand" data-hp-expand aria-expanded="false"
+                        <button type="button" class="hp-icon-button hp-widget-icon-button hp-widget-expand" data-hp-expand aria-expanded="false" aria-controls="@($"{problemId} {bodyId}")"
                                 aria-label="Show details about @card.Title" title="Show details">
                             @HomePortHeader.Svg(Icons.Material.Rounded.ExpandMore)
                         </button>
+                        <span class="hp-visually-hidden" role="status" aria-live="polite" aria-atomic="true" data-hp-announcement></span>
                     </header>
                     <div class="hp-skeleton" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
-                    <div class="hp-widget-problem" data-hp-problem data-severity="warn" role="status" hidden>
+                    <div id="@problemId" class="hp-widget-problem" data-hp-problem data-severity="warn" hidden>
                         @HomePortHeader.Svg(Icons.Material.Rounded.WarningAmber)
                         <div>
                             <p class="hp-widget-problem-text" data-hp-problem-text></p>
@@ -87,7 +90,7 @@
                             </div>
                         </div>
                     </div>
-                    <div class="hp-widget-body">
+                    <div id="@bodyId" class="hp-widget-body">
                         <DynamicComponent Type="view.Widget.Component" Parameters="Parameters(card)" />
                     </div>
                 </article>
@@ -125,9 +128,12 @@
     private IReadOnlyList<HomepageCardView> _setup = [];
     private bool _canFix;
     private string _storeKey = string.Empty;
+    private readonly string _instance = Guid.NewGuid().ToString("N");
 
     // Two homepage tabs mean two panes; the stylesheet and scripts only go in the first.
     private bool _first;
+
+    private string Id(HomepageCard card, string part) => $"hp-widget-{_instance}-{card.ItemId}-{part}";
 
     // Which widgets the strip names: a dismissal only holds while this stays the same.
     private string SetupSignature => string.Join(',', _setup.Select(view => view.Card.Type).Order(StringComparer.Ordinal));

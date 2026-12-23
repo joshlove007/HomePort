@@ -107,15 +107,43 @@ public sealed class HomepageChromeTests
             // The collapsed row's parts: "not answering since", its Retry and the toggle that shows the whole card.
             Assert.Contains("data-hp-since", card, StringComparison.Ordinal);
             Assert.Matches("<button type=\"button\" class=\"hp-widget-action hp-widget-collapsed-retry\" data-hp-retry>", card);
-            Assert.Matches("data-hp-expand aria-expanded=\"false\"\\s+aria-label=\"Show details about Test broken\"", card);
+            var controls = Regex.Match(card, "data-hp-expand aria-expanded=\"false\" aria-controls=\"([^\"]+)\"").Groups[1].Value.Split(' ');
+            Assert.Equal(2, controls.Length);
+            Assert.All(controls, id => Assert.Matches($"id=\"{id}\"", card));
+            Assert.Contains("role=\"status\" aria-live=\"polite\" aria-atomic=\"true\" data-hp-announcement", card, StringComparison.Ordinal);
+            Assert.True(card.IndexOf("data-hp-announcement", StringComparison.Ordinal) < card.IndexOf("</header>", StringComparison.Ordinal));
+            Assert.Matches("data-hp-expand aria-expanded=\"false\"\\s+aria-controls=\"[^\"]+\"\\s+aria-label=\"Show details about Test broken\"", card);
             Assert.Contains("class=\"hp-skeleton\"", card, StringComparison.Ordinal);
-            Assert.Matches("<div class=\"hp-widget-problem\"[^>]*hidden", card);
+            Assert.Matches("<div [^>]*class=\"hp-widget-problem\"[^>]*hidden", card);
+            Assert.DoesNotContain("role=\"status\" hidden", card, StringComparison.Ordinal);
             Assert.Contains("<button type=\"button\" class=\"hp-widget-action\" data-hp-retry>Retry</button>", card, StringComparison.Ordinal);
             Assert.DoesNotContain("synthetic-secret", card, StringComparison.Ordinal);
         }
 
         Assert.Contains($"href=\"{HomepageCards.AdminPage}\">Fix in settings</a>", adminCard, StringComparison.Ordinal);
         Assert.DoesNotContain("Fix in settings", userCard, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Repeated_homepage_panes_have_distinct_card_controls()
+    {
+        using var factory = new HomePortFactory { TestServices = services => services.AddSingleton(TestBrokenWidget.Catalog()) };
+        await factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Homepage", Type = TabType.Internal, Url = "api/v2/page/homepage", Enabled = true, IsDefault = true, GroupId = GroupLevels.Guest, Order = 1 });
+            db.Tabs.Add(new Tab { Name = "Second homepage", Type = TabType.Internal, Url = "api/v2/page/homepage", Enabled = true, GroupId = GroupLevels.Guest, Order = 2 });
+            db.HomepageItems.Add(new HomepageItem { Type = "test-broken", Enabled = true, RequiredGroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync();
+        });
+        using var guest = factory.AnonymousClient();
+
+        var html = await guest.GetStringAsync(Home, Cancel);
+        var ids = Regex.Matches(html, "id=\"(hp-widget-[^\"]+)\"").Select(match => match.Groups[1].Value).ToArray();
+        var controls = Regex.Matches(html, "data-hp-expand aria-expanded=\"false\" aria-controls=\"([^\"]+)\"")
+            .SelectMany(match => match.Groups[1].Value.Split(' ')).ToArray();
+        Assert.Equal(4, ids.Length);
+        Assert.Equal(ids.Length, ids.Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(ids.Order(StringComparer.Ordinal), controls.Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -129,6 +157,8 @@ public sealed class HomepageChromeTests
         Assert.DoesNotMatch(@"data\??\.(error|problem)\b|\.message\b|response\.text\(|statusText", chrome);
         Assert.Contains("problem-text", chrome, StringComparison.Ordinal);
         Assert.Contains("text.textContent = problem.text", chrome, StringComparison.Ordinal);
+        Assert.Contains("announcement.textContent = message", chrome, StringComparison.Ordinal);
+        Assert.Contains("details.setAttribute('aria-controls', controls)", chrome, StringComparison.Ordinal);
     }
 
     [Fact]

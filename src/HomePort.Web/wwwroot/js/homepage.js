@@ -432,6 +432,10 @@
     details.type = 'button';
     details.className = 'hp-icon-button hp-widget-icon-button hp-down-details';
     details.setAttribute('data-hp-chip-details', '');
+    const controls = part(card, 'expand')?.getAttribute('aria-controls');
+    if (controls) {
+      details.setAttribute('aria-controls', controls);
+    }
     details.append(...[svgOf(card)].filter(Boolean));
     chip.append(...[logo, text, retry, details].filter(Boolean));
 
@@ -544,6 +548,13 @@
       const text = part(card, 'problem-text');
       if (text) {
         text.textContent = problem.text;
+      }
+    }
+    const announcement = part(card, 'announcement');
+    if (announcement) {
+      const message = problem?.text ?? '';
+      if (announcement.textContent !== message) {
+        announcement.textContent = message;
       }
     }
   };
