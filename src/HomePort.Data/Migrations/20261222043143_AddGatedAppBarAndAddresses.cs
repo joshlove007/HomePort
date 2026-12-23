@@ -81,17 +81,18 @@ public partial class _20261222043143_AddGatedAppBarAndAddresses : Migration
         // Path-mode apps share HomePort's own host, which the old unique Host index can't hold, and can't exist without
         // their prefix: give their tabs back the app's own address (as removing an app address does, whatever the port
         // HomePort's address has) and remove them.
-        migrationBuilder.Sql("""
-            UPDATE "Tabs" SET "Url" = (
-                SELECT "BackendUrl" FROM "GatedApps"
-                WHERE "GatedApps"."TabId" = "Tabs"."Id" AND "GatedApps"."PathPrefix" IS NOT NULL
-                  AND (lower("Tabs"."Url") LIKE '%://' || lower("GatedApps"."Host") || '/%' OR lower("Tabs"."Url") LIKE '%://' || lower("GatedApps"."Host") || ':%')
-                  AND instr(lower("Tabs"."Url"), lower("GatedApps"."PathPrefix")) > 0)
-            WHERE EXISTS (
-                SELECT 1 FROM "GatedApps"
-                WHERE "GatedApps"."TabId" = "Tabs"."Id" AND "GatedApps"."PathPrefix" IS NOT NULL
-                  AND (lower("Tabs"."Url") LIKE '%://' || lower("GatedApps"."Host") || '/%' OR lower("Tabs"."Url") LIKE '%://' || lower("GatedApps"."Host") || ':%')
-                  AND instr(lower("Tabs"."Url"), lower("GatedApps"."PathPrefix")) > 0);
+        const string rest = """substr(lower("Tabs"."Url"), instr(lower("Tabs"."Url"), '://') + 3)""";
+        const string path = $"substr({rest}, instr({rest}, '/'))";
+        // The tab's host is the app's, and its path is under the app's prefix at a whole segment (AppAddresses.PointsAt).
+        const string pointsAtApp = $"""
+            "GatedApps"."TabId" = "Tabs"."Id" AND "GatedApps"."PathPrefix" IS NOT NULL
+              AND (lower("Tabs"."Url") LIKE '%://' || lower("GatedApps"."Host") || '/%' OR lower("Tabs"."Url") LIKE '%://' || lower("GatedApps"."Host") || ':%')
+              AND substr({path}, 1, length("GatedApps"."PathPrefix")) = lower("GatedApps"."PathPrefix")
+              AND substr({path}, length("GatedApps"."PathPrefix") + 1, 1) IN ('', '/', '?', '#')
+            """;
+        migrationBuilder.Sql($"""
+            UPDATE "Tabs" SET "Url" = (SELECT "BackendUrl" FROM "GatedApps" WHERE {pointsAtApp})
+            WHERE EXISTS (SELECT 1 FROM "GatedApps" WHERE {pointsAtApp});
             """);
         migrationBuilder.Sql("""DELETE FROM "GateHandshakeCodes" WHERE "AppId" IN (SELECT "Id" FROM "GatedApps" WHERE "PathPrefix" IS NOT NULL);""");
         migrationBuilder.Sql("""DELETE FROM "GatedApps" WHERE "PathPrefix" IS NOT NULL;""");
