@@ -181,7 +181,8 @@ Rigging then shows "Docked in HomePort (proxied)".
     off (picking a framing choice once may have ticked the redirect fix for you);
   - on **Admin > Sign-in**: **Where the Organizr cookie signs people in** on **Only for forward auth** (or
     **Automatic** with a shared cookie domain set), so a sign-in cookie the app's pages plant on the shared domain
-    can't sign anyone in to HomePort.
+    can't sign anyone in to HomePort. For the same reason, HomePort with 1.2 support stops accepting the older
+    `homeport_session` sign-in cookie before it pairs a gated app.
 - The pairing screen also shows which cookies the gate passes the app, and other gate apps that still read the shared
   sign-in cookie. Naming the cookies in **Cookies the app gets** is recommended; if you do, include the app's own
   cookies or it breaks: Rigging needs `__Host-rigging*`, `rigging_theme` and `.AspNetCore.Antiforgery.*`. That keeps the cookies HomePort sets for other

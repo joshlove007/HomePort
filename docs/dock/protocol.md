@@ -899,8 +899,10 @@ Surface frames (§8.3) use the same attributes as the docked tab of their app.
     `__Host-` prefix: not the host's own pages, not its gate's handshake, and not the gated app's own gate entry. The
     host refuses to pair, and pauses docking, while that doesn't hold (§13.7). In HomePort: **Where the Organizr cookie
     signs people in** in effect only for forward auth (**Only for forward auth**, or **Automatic** with a shared cookie
-    domain set; **Automatic** without one means everywhere, which fails), and **Host-only cookie** on for that gate
-    app. Other gate apps that still read the shared cookie are listed on the pairing screen
+    domain set; **Automatic** without one means everywhere, which fails), **Host-only cookie** on for that gate app,
+    and no fallback to the pre-migration `homeport_session` cookie, which HomePort still reads from older versions:
+    HomePort's 1.2 support has to turn that fallback off, or retire every such ticket, before it pairs gated. Other
+    gate apps that still read the shared cookie are listed on the pairing screen
     as a warning: a tossed cookie could sign someone in to those apps as someone else, never to the host.
   - **Exception, weaker isolation:** a host MAY pair despite its own cookie reaching the app's host, only if the admin
     explicitly accepts, at connect, that the app receives the host's sign-in (§12.1). That pairing doesn't have the
@@ -1012,8 +1014,9 @@ and stops docking the tab while one does, offering "Open in a new window" until 
   off; **Showing inside HomePort** on **Let the app decide**; **Fix http:// redirects** and **Pass the Organizr
   cookie** off);
 - the gate app reads no shared sign-in cookie, and the host accepts none without the `__Host-` prefix as a sign-in of
-  its own (§13.5; in HomePort: **Host-only cookie** on for that gate app, and **Where the Organizr cookie signs people
-  in** in effect only for forward auth, as §13.5 says).
+  its own (§13.5; in HomePort: **Host-only cookie** on for that gate app, **Where the Organizr cookie signs people
+  in** in effect only for forward auth, and no fallback to the pre-migration `homeport_session` cookie, as §13.5
+  says).
 
 The pairing screen also shows, without blocking:
 - which cookies the gate passes the app (HomePort's **Cookies the app gets**). Naming them is RECOMMENDED, and the app's
@@ -1033,6 +1036,11 @@ path, straight to the gate app's backend:
   send the public host name), and the forwarded headers the gate sets on live requests;
 - with no cookies, no credentials and no identity headers;
 - through the gate's own response handling, so the host judges the headers a browser actually gets.
+
+Only a response the app's backend sent counts as proof. A page the gate generates itself (unavailable, maintenance,
+refusal or handshake) carries the gate's own `frame-ancestors`, which says nothing about what the app allows. So the
+host never judges one: at pairing the check fails with "couldn't reach <app>", and on a re-check it's inconclusive,
+like a timeout, so docking pauses until a real answer comes back.
 
 §11.4's who-and-when, size, format and caching rules apply. Its "how" and "where to" are the gate's own for that
 backend (the scheme, certificate setting and address the gate uses for live requests), with one GET, no cookies or
