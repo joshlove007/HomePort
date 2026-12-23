@@ -80,7 +80,7 @@ const page = () => {
   const context = vm.createContext({ document, window, navigator: { platform: 'Linux' }, HTMLElement: Element, Element,
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
     setTimeout: (callback, delay) => { timers.set(++timer, { callback, delay }); return timer; },
-    clearTimeout: id => timers.delete(id) });
+    clearTimeout: id => timers.delete(id), setInterval: () => 0, clearInterval() {} });
   const run = name => vm.runInContext(source(name), context);
   const key = (target, key, extra = {}) => palette.dispatch('keydown', { target, key, ...extra });
   const tick = delay => [...timers].filter(([, entry]) => entry.delay === delay).forEach(([id, entry]) => {
