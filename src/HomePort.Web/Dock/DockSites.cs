@@ -28,17 +28,20 @@ internal static class DockSites
 
     /// <summary>
     /// Why an app on <paramref name="app"/> can't be docked into HomePort on <paramref name="host"/>, or null: never
-    /// HomePort's own host on any port (a same-origin frame could lift its own sandbox, and cookies aren't kept apart by
-    /// port), and never an app HomePort's gate serves (HomePort would sit in its traffic, protocol §2.3).
+    /// HomePort's own host or one of its other names (<c>HomePort__AdditionalHosts</c>) on any port (a same-origin frame
+    /// could lift its own sandbox, cookies aren't kept apart by port, and the gate serves its path-mode apps on every one
+    /// of those names), and never an app HomePort's gate serves (HomePort would sit in its traffic, protocol §2.3).
     /// </summary>
-    public static async Task<string?> RefusalAsync(HomePortDb db, Uri app, Uri host, CancellationToken cancellationToken)
+    public static async Task<string?> RefusalAsync(IServiceProvider services, Uri app, Uri host, CancellationToken cancellationToken)
     {
         var appHost = Gate.GateSettings.NormalizeHostName(app.IdnHost);
-        if (appHost == Gate.GateSettings.NormalizeHostName(host.IdnHost))
+        var ownNames = services.GetRequiredService<HomePortOptions>().AdditionalHosts.Select(name => Gate.GateSettings.NormalizeHostName(name ?? string.Empty).Trim('[', ']'));
+        if (appHost == Gate.GateSettings.NormalizeHostName(host.IdnHost) || ownNames.Contains(appHost.Trim('[', ']')))
         {
             return "That's HomePort's own address. A docked app must have an address of its own, such as https://ship.example.com.";
         }
 
+        var db = services.GetRequiredService<HomePortDb>();
         var hosts = await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).Select(a => a.Host).ToListAsync(cancellationToken);
         return hosts.Any(gated => Gate.GateSettings.NormalizeHostName(gated) == appHost)
             ? "HomePort's gate serves this app, so HomePort would see everything it shows. Dock apps are loaded straight from their own address: take it off the gate first."
@@ -97,6 +100,11 @@ internal static class DockSites
                 ? "HomePort's Organizr-compatible sign-in, which forward-auth gates accept"
                 : "HomePort's Organizr-compatible sign-in, which HomePort itself and forward-auth gates accept", SignIn: true));
         }
+        else if (await OlderSharedCopiesAsync(services, signin.OrganizrCookieHostOnlySince, cancellationToken))
+        {
+            // Kept on HomePort's host now, but the copies browsers got before still go to every host under the domain.
+            cookies.Add(new("organizr_token_…", "HomePort's Organizr-compatible sign-in, from sessions made before it was kept on HomePort's host, until they end", SignIn: true));
+        }
 
         if ((await settings.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken)).Enabled)
         {
@@ -114,6 +122,14 @@ internal static class DockSites
         }
 
         return cookies;
+    }
+
+    /// <summary>Whether a session from before <paramref name="since"/> (any, when it isn't known) is still running.</summary>
+    private static async Task<bool> OlderSharedCopiesAsync(IServiceProvider services, DateTime? since, CancellationToken cancellationToken)
+    {
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        var before = since ?? DateTime.MaxValue;
+        return await services.GetRequiredService<HomePortDb>().Sessions.AnyAsync(s => !s.Revoked && s.Expires > now && s.Created < before, cancellationToken);
     }
 
     /// <summary>Whether a cookie set for <paramref name="domain"/> (<c>.example.com</c>) is sent to <paramref name="host"/>.</summary>

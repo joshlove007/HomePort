@@ -235,12 +235,19 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
 
         using var turnOn = await SendAsync(HttpMethod.Patch, path, token, """{ "enabled": true }""");
         using var looser = await SendAsync(HttpMethod.Patch, path, token, """{ "frameSecurity": "recommended" }""");
-        using var narrower = await SendAsync(HttpMethod.Patch, path, token, """{ "group": "Co-Admin", "frameSecurity": "custom", "sandbox": "allow-scripts" }""");
+        // Strict tells the app nothing about where it's shown; the same sandbox with HomePort's origin as the referrer
+        // tells it more, as does leaving the attribute out (the page's own policy then applies).
+        using var tellsOrigin = await SendAsync(HttpMethod.Patch, path, token,
+            """{ "frameSecurity": "custom", "sandbox": "allow-scripts allow-same-origin allow-forms", "allow": "fullscreen", "referrerPolicy": "origin" }""");
+        using var inherits = await SendAsync(HttpMethod.Patch, path, token, """{ "frameSecurity": "custom", "sandbox": "allow-scripts" }""");
+        using var narrower = await SendAsync(HttpMethod.Patch, path, token, """{ "group": "Co-Admin", "frameSecurity": "custom", "sandbox": "allow-scripts", "referrerPolicy": "no-referrer" }""");
 
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         Assert.Equal("auth.high-risk", await CodeAsync(looseNew));
         Assert.Equal("auth.high-risk", await CodeAsync(turnOn));
         Assert.Equal("auth.high-risk", await CodeAsync(looser));
+        Assert.Equal("auth.high-risk", await CodeAsync(tellsOrigin));
+        Assert.Equal("auth.high-risk", await CodeAsync(inherits));
         Assert.Equal(HttpStatusCode.OK, narrower.StatusCode);
 
         using var approved = await SendAsync(HttpMethod.Patch, path, high, """{ "enabled": true, "group": 4 }""");

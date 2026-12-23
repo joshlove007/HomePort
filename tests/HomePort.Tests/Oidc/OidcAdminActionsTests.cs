@@ -291,14 +291,30 @@ public sealed class OidcAdminActionsTests : IDisposable
     [InlineData("untrusted provider, homeport code", true)]
     [InlineData("untrusted provider, no rule", true)]
     [InlineData("untrusted provider, no rule, broken homeport code", false)]
+    [InlineData("trusted provider, proved a step only through an identity linked before", false)]
+    [InlineData("trusted provider, admins rule", true)]
+    [InlineData("trusted provider, admins rule, mapping may make them an admin", false)]
+    [InlineData("trusted provider, admins rule, missing mapping falls back to co-admin", false)]
     public async Task A_single_sign_on_link_counts_only_while_its_two_factor_rule_can_be_met(string state, bool counts)
     {
         await _test.ConfigureAsync("keycloak");
         await _test.ConfigureAsync("authentik", provider: p =>
         {
-            p.TwoFactor = state.Contains("no rule", StringComparison.Ordinal) ? OidcProviderSettings.TwoFactorNone : OidcProviderSettings.TwoFactorEveryone;
+            p.TwoFactor = state.Contains("no rule", StringComparison.Ordinal) ? OidcProviderSettings.TwoFactorNone
+                : state.Contains("admins rule", StringComparison.Ordinal) ? OidcProviderSettings.TwoFactorAdmins
+                : OidcProviderSettings.TwoFactorEveryone;
             p.TrustProviderTwoFactor = !state.StartsWith("untrusted", StringComparison.Ordinal);
+            if (state.Contains("mapping", StringComparison.Ordinal))
+            {
+                // Sign-in applies the rule after mapping, so a User this mapping may make an Admin is held to the Admins rule.
+                p.GroupMappings = new() { ["HomePort Admins"] = state.Contains("missing", StringComparison.Ordinal) ? 7 : GroupLevels.Admin };
+                p.UpdateGroupsOnLogin = OidcProviderSettings.UpdateOn;
+            }
         });
+        if (state.Contains("missing", StringComparison.Ordinal))
+        {
+            await SaveGlobalAsync(await CallerAsync(await _test.AddUserAsync("fallback-admin", GroupLevels.Admin)), s => s.DefaultGroupId = GroupLevels.CoAdmin);
+        }
         var alice = await _test.AddUserAsync("alice", GroupLevels.User);
         if (state.EndsWith("homeport code", StringComparison.Ordinal))
         {
@@ -312,9 +328,10 @@ public sealed class OidcAdminActionsTests : IDisposable
         {
             var link = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow };
             db.ExternalLogins.AddRange(link, new ExternalLogin { Provider = "authentik", Issuer = FakeIdp.Issuer, Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow });
-            if (state.EndsWith("proved a step before", StringComparison.Ordinal))
+            if (state.Contains("proved a step", StringComparison.Ordinal) && !state.Contains("never", StringComparison.Ordinal))
             {
-                var now = DateTime.UtcNow;
+                // Made before this link: the proof belongs to whatever identity was linked then, not this one.
+                var now = state.Contains("linked before", StringComparison.Ordinal) ? DateTime.UtcNow.AddDays(-1) : DateTime.UtcNow;
                 db.Sessions.Add(new Session
                 {
                     Id = Guid.NewGuid().ToString("N"), UserId = alice.Id, Created = now, LastSeen = now, Expires = now.AddHours(1),

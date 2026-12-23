@@ -111,6 +111,9 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
         "Gated app 'tv.example.com': anyone who finds it can reach it without signing in to HomePort")]
     [InlineData("gate.app.public-paths", "Gated app 3 'tv.example.com': 2 paths made public, open without signing in to HomePort: /api/True, /share",
         "Gated app 'tv.example.com': 2 paths made public, open without signing in to HomePort: /api/True, /share")]
+    // Only the header's id goes: a path that reads like another gated app keeps its number.
+    [InlineData("gate.app.public-paths", "Gated app 3 'tv.example.com': 1 path made public, open without signing in to HomePort: \"/Gated app 12 'demo':status\"",
+        "Gated app 'tv.example.com': 1 path made public, open without signing in to HomePort: \"/Gated app 12 'demo':status\"")]
     [InlineData("homepage.update", "Homepage widget 'x': enabled True, group ３", "Homepage widget 'x': turned on, group ３")]
     [InlineData("homepage.update", "Homepage widget 'x': enabled True, group 99999999999", "Homepage widget 'x': turned on, group 99999999999")]
     [InlineData("tab.update", "Tab 3 'True group 4': enabled False", "Tab 'True group 4': turned off")]
