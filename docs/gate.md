@@ -933,6 +933,9 @@ app's prefix) to standard output, where `docker logs homeport` shows it:
   trusted proxy didn't say); `lan` whether it counts as the app's LAN; `app` the app's id; `bytes` the response body
   sent; `durationMs` until the request was done (for a WebSocket, until it closed).
 - Strings are JSON-escaped, so nothing a client sends can start a line of its own.
+- With another proxy, each forward-auth check by one app's rules (`/auth/check?app=`) is a line too, with
+  `"forwardAuth": true`: `path` and `method` are the ones the proxy named (`path` empty when it named none), `status`
+  is HomePort's answer (`200`, `401`, `302`, `403`, `503`), `bytes` is `0`. Plain group checks aren't logged.
 - Lines are queued in memory and written by one background task: a request never waits for the console, nothing goes
   to the database. If standard output can't keep up (more than 10,000 lines queued), lines are dropped and a warning
   says how many.
@@ -1011,7 +1014,7 @@ HomePort as the proxy. Those options say **Needs HomePort as the proxy** in the 
 | Cookies the app gets (allow list), Pass the Organizr cookie | No | Request rewriting. |
 | Fix http:// redirects | No | Response rewriting. Your proxy may have its own (`proxy_redirect`, Caddy's `header_down`). |
 | `Cache-Control: private` on gated answers | No | Keep shared caches away from gated apps yourself. |
-| Access log, denials per hour | No | Your proxy's own log has the requests. |
+| Access log | With `app=` | Each check is a line in the [access log](#access-log); denials per hour aren't counted. |
 | Unknown hosts get a 404 | No | HomePort only sees the names your proxy sends it. |
 
 ## Who can change it

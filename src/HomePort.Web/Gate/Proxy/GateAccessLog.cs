@@ -11,7 +11,11 @@ namespace HomePort.Web.Gate.Proxy;
 
 /// <summary>One request through the built-in gate, as <see cref="GateAccessLog"/> writes it.</summary>
 internal sealed record GateAccessEntry(
-    DateTimeOffset Time, string Host, string Method, string Path, int Status, long Bytes, long DurationMs, string? Client, bool Lan, string User, int App);
+    DateTimeOffset Time, string Host, string Method, string Path, int Status, long Bytes, long DurationMs, string? Client, bool Lan, string User, int App)
+{
+    /// <summary>A forward-auth check for another proxy, not a request the gate passed on.</summary>
+    public bool Check { get; init; }
+}
 
 /// <summary>
 /// The gate's access log (docs/gate.md "Access log"), on with <c>HomePort__GateAccessLog=true</c>: one JSON line per
@@ -108,6 +112,22 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
     /// <summary>A request whose line is already taken care of (a failed one, written when its error page has gone out).</summary>
     public static bool IsLogged(HttpContext http) => http.Items.ContainsKey(LoggedItem);
 
+    /// <summary>
+    /// The line for a forward-auth check by one app's rules, once it's answered: the page and method the proxy named,
+    /// and HomePort's answer. <paramref name="user"/> is who was signed in, when the check got that far.
+    /// </summary>
+    public void Check(HttpContext http, GateRoute route, string? path, string? user, IReadOnlyList<System.Net.IPNetwork> trustedProxies, long started)
+    {
+        var headers = http.Request.Headers;
+        var method = headers["X-Forwarded-Method"].FirstOrDefault() ?? headers["X-Original-Method"].FirstOrDefault() ?? http.Request.Method;
+        var client = GateRules.ClientAddress(http);
+        Queue(new GateAccessEntry(
+            time.GetUtcNow(), Cut(route.Host, MaxHost), Cut(method, MaxMethod), Cut(path ?? string.Empty, MaxPath), http.Response.StatusCode, 0,
+            (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+            client is null ? null : (client.IsIPv4MappedToIPv6 ? client.MapToIPv4() : client).ToString(),
+            GateRules.IsLan(route, http, trustedProxies), Cut(user ?? Guest, MaxUser), route.Id) { Check = true });
+    }
+
     private void Queue(GateAccessEntry entry)
     {
         if (!_queue.Writer.TryWrite(entry))
@@ -137,6 +157,11 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
             json.WriteBoolean("lan", entry.Lan);
             json.WriteString("user", entry.User);
             json.WriteNumber("app", entry.App);
+            if (entry.Check)
+            {
+                json.WriteBoolean("forwardAuth", true);
+            }
+
             json.WriteEndObject();
         }
 

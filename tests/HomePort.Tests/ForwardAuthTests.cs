@@ -24,10 +24,11 @@ public sealed class ForwardAuthFixture : IDisposable
         Lookups = new FakeHostNameLookups(Clock);
         Factory = new HomePortFactory
         {
-            Settings = [("HomePort:PublicUrl", PublicUrl)],
+            Settings = [("HomePort:PublicUrl", PublicUrl), ("HomePort:GateAccessLog", "true")],
             ConfigureServices = services => services.AddSingleton<TimeProvider>(Clock).AddSingleton<HostNameLookups>(Lookups),
         };
         Client = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        Factory.Services.GetRequiredService<HomePort.Web.Gate.Proxy.GateAccessLog>().Output = TextWriter.Synchronized(AccessLog);
         using var scope = Factory.Services.CreateScope();
         scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(GateSettings.Section, new GateSettings { Hosts = [ProtectedHost] }).GetAwaiter().GetResult();
     }
@@ -37,6 +38,8 @@ public sealed class ForwardAuthFixture : IDisposable
     internal FakeHostNameLookups Lookups { get; }
 
     public HomePortFactory Factory { get; }
+
+    public StringWriter AccessLog { get; } = new();
 
     /// <summary>Sends cookies only when a test adds them, like a proxy's sub-request.</summary>
     public HttpClient Client { get; }
@@ -1182,6 +1185,25 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.OK, openIn.StatusCode);
         Assert.Null(Header(openIn, "Remote-User"));
         Assert.Equal(HttpStatusCode.OK, offIn.StatusCode);
+    }
+
+    [Fact]
+    public async Task App_checks_are_written_to_the_access_log()
+    {
+        var host = await AddAppAsync("logged", app => app.MinGroupId = GroupLevels.User);
+
+        using var refused = await SendAsync("/auth/check?app=auto", headers: [.. App(host, "203.0.113.6"), ("X-Forwarded-Uri", "/api?apikey=hidden"), ("X-Forwarded-Method", "POST")]);
+        var line = string.Empty;
+        for (var i = 0; i < 200 && line.Length == 0; i++)
+        {
+            await Task.Delay(50, Cancel);
+            line = fixture.AccessLog.ToString().Split('\n').FirstOrDefault(l => l.Contains(host, StringComparison.Ordinal)) ?? string.Empty;
+        }
+
+        var entry = JsonElement.Parse(line.Trim());
+        Assert.Equal(("POST", "/api", 401, "guest", true),
+            (entry.GetProperty("method").GetString(), entry.GetProperty("path").GetString(), entry.GetProperty("status").GetInt32(),
+                entry.GetProperty("user").GetString(), entry.GetProperty("forwardAuth").GetBoolean()));
     }
 
     [Fact]
