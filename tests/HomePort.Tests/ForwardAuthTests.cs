@@ -1184,6 +1184,20 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.OK, offIn.StatusCode);
     }
 
+    [Fact]
+    public async Task App_checks_show_the_maintenance_page_only_when_asked()
+    {
+        var user = await SessionCookieAsync(await AddUserAsync("maintenance-user", GroupLevels.User));
+        var host = await AddAppAsync("maint", app => (app.MinGroupId, app.Maintenance, app.MaintenanceMessage) = (GroupLevels.User, true, "Back at noon"));
+
+        using var ignored = await SendAsync("/auth/check?app=auto", user, headers: App(host, "203.0.113.6"));
+        using var shown = await SendAsync("/auth/check?app=auto&maintenance=1", user, headers: App(host, "203.0.113.6"));
+
+        Assert.Equal(HttpStatusCode.OK, ignored.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, shown.StatusCode);
+        Assert.Contains("Back at noon", await shown.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+    }
+
     /// <summary>Adds an enabled gate app on a host of its own (the gate itself stays off) and returns its host.</summary>
     private async Task<string> AddAppAsync(string prefix, Action<GatedApp> configure)
     {

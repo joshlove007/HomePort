@@ -247,7 +247,9 @@
                         <ProxyOnlyHint />
                         <MudSwitch T="bool" @bind-Value="Form.Enabled" Color="Color.Primary" Label="Enabled" />
                         <MudSwitch T="bool" @bind-Value="Form.Maintenance" Color="Color.Warning" Label="Maintenance (show a maintenance page)" />
-                        <ProxyOnlyHint Class="ml-10" />
+                        <MudText Typo="Typo.caption" Class="ml-10 mud-text-secondary">
+                            With another proxy, add <code>maintenance=1</code> to its forward-auth check (Traefik and Caddy only).
+                        </MudText>
                         @if (Form.Maintenance)
                         {
                             <MudTextField T="string" Immediate="true" Label="Maintenance message" @bind-Value="Form.MaintenanceMessage" MaxLength="500" />
