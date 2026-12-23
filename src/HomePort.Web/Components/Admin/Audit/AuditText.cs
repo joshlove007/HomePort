@@ -151,6 +151,7 @@ internal static partial class AuditText
         ["config.apikey"] = "Generated a new API key",
         ["config.tls-weakened"] = "Saved weaker TLS settings",
         ["alerts.settings"] = "Changed security alerts",
+        ["alerts.source-off"] = "Switched off an app's alerts",
         ["alerts.test"] = "Sent a test security alert",
         ["alerts.test.failed"] = "Test security alert failed",
         ["alerts.delivery-failed"] = "Security alert not delivered",

@@ -45,6 +45,37 @@ public sealed class LogbookEntry
 
     [MaxLength(86)]
     public required string Signature { get; set; }
+
+    /// <summary>What happened to its notification (§9); only alerts ever have one.</summary>
+    public LogbookNotify Notify { get; set; }
+
+    /// <summary>When its notification (or the summary that counted it) was queued.</summary>
+    public DateTime? Notified { get; set; }
+}
+
+public enum LogbookNotify
+{
+    /// <summary>Nothing to send.</summary>
+    None,
+
+    /// <summary>Waiting for the notifier.</summary>
+    Pending,
+    Sent,
+
+    /// <summary>Like one sent in the last hour: counted in the next.</summary>
+    Held,
+
+    /// <summary>Over the source's hourly limit: counted in the next notification or summary.</summary>
+    Capped,
+
+    /// <summary>Held or capped, and counted in a notification since.</summary>
+    Reported,
+
+    /// <summary>The kind's alerts were switched off, or no channel was on.</summary>
+    Off,
+
+    /// <summary>The source already delivered it.</summary>
+    BySource,
 }
 
 /// <summary>A heartbeat id already taken, kept until its window has passed. Heartbeats aren't Logbook entries.</summary>

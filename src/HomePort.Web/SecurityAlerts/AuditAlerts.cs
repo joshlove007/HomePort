@@ -90,6 +90,12 @@ internal static partial class AuditAlerts
                     "the gate) without anyone approving them. Revoke it on the API tokens page if this wasn't planned.",
                     entry.Time, "protection-off:admin-high:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
                 break;
+            case SecurityAlertsAdmin.SourceOffAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An app's alerts were switched off",
+                    $"{By(entry)} stopped HomePort sending the alerts an app reports to the Logbook ({(entry.Detail ?? string.Empty).Replace("Switched off ", string.Empty, StringComparison.Ordinal)}). " +
+                    "Its critical events are still sent. Turn it back on under Security alerts if this wasn't planned.",
+                    entry.Time, "protection-off:source-off:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
+                break;
             case ApiTokens.ApiTokensAdmin.HighExtendAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "High-risk API token extended",
                     $"{By(entry)} gave an API token with admin:high another 24 hours: it can make High-risk changes (sign-in, Admins, " +

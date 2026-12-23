@@ -12,6 +12,10 @@ internal enum SecurityEvent
     AgentPlan,
     AppPublic,
     CredentialDue,
+
+    /// <summary>A Logbook source of this kind reported an alert (Logbook.LogbookNotifier).</summary>
+    RiggingAlert,
+    ShipAlert,
     Test,
 }
 
@@ -51,6 +55,8 @@ internal sealed record SecurityAlert(
         SecurityEvent.AgentPlan => "agent-plan",
         SecurityEvent.AppPublic => "app-public",
         SecurityEvent.CredentialDue => "credential-due",
+        SecurityEvent.RiggingAlert => "rigging-alert",
+        SecurityEvent.ShipAlert => "ship-alert",
         _ => "test",
     };
 
@@ -65,6 +71,8 @@ internal sealed record SecurityAlert(
         SecurityEvent.AgentPlan => "Agent plan",
         SecurityEvent.AppPublic => "App made public",
         SecurityEvent.CredentialDue => "Credential due",
+        SecurityEvent.RiggingAlert => "Rigging alert",
+        SecurityEvent.ShipAlert => "SHIP alert",
         _ => "Test",
     };
 }

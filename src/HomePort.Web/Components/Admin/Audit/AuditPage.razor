@@ -17,6 +17,7 @@
 <Actions>
     @if (_isAdmin && !_ended)
     {
+        <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.MenuBook" Href="@Logbook.LogbookPages.Path">Logbook</MudButton>
         <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Href="@ExportUrl" UserAttributes="Download">Export CSV</MudButton>
     }
 </Actions>

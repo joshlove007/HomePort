@@ -104,9 +104,20 @@ internal static partial class LogbookEndpoints
         }
 
         var (status, refusal) = await LogbookIntake.AcceptAsync(call.Db, source.Id, parsed, body, signature, received, cancellationToken);
+        var notifier = http.RequestServices.GetRequiredService<LogbookNotifier>();
         if (refusal is null)
         {
+            if (parsed.Critical is not null && status == "accepted")
+            {
+                notifier.ReserveHasRoom(source.Source);
+            }
+
             return TypedResults.Json(new EventStatus(status!), statusCode: StatusCodes.Status202Accepted);
+        }
+
+        if (refusal.Code == "critical-store-full")
+        {
+            notifier.ReserveFull(source.Source);
         }
 
         if (refusal.Status == StatusCodes.Status503ServiceUnavailable)
