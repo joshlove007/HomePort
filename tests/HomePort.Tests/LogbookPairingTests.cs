@@ -141,6 +141,8 @@ public sealed class LogbookPairingTests : IClassFixture<HomePortFactory>
 
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
         Assert.Contains("frame-ancestors 'none'", string.Join(';', page.Headers.GetValues("Content-Security-Policy")), StringComparison.Ordinal);
+        // The only way there from the menu.
+        Assert.Contains("href=\"/admin/logbook/sources\"", await admin.GetStringAsync(new Uri("/admin/api-tokens", UriKind.Relative), Cancel), StringComparison.Ordinal);
     }
 
     [Theory]

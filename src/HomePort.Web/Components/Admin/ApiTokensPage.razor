@@ -54,6 +54,9 @@
             <MudLink Href="/admin/plans" Typo="Typo.body2">Agent plans</MudLink>: the changes tokens asked for, and what an Admin decided.
         </MudText>
     }
+    <MudText Typo="Typo.body2" Class="mud-text-secondary">
+        <MudLink Href="@Logbook.LogbookSources.SourcesPath" Typo="Typo.body2">Logbook sources</MudLink>: apps that send HomePort events, and which of them you approved.
+    </MudText>
     @if (_created is { } created)
     {
         <MudPaper Outlined="true" Class="pa-4 hp-token-created" role="status">

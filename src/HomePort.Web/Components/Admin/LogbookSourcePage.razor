@@ -71,13 +71,13 @@ else
                     </MudAlert>
                 }
                 <div>
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ApproveAsync" Disabled="@(_busy || !_alertsOn)">The words match: approve</MudButton>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => ApproveAsync(source.Id)" Disabled="@(_busy || !_alertsOn)">The words match: approve</MudButton>
                 </div>
             }
             if (source.State != LogbookSourceState.Revoked)
             {
                 <div>
-                    <MudButton Variant="Variant.Outlined" Color="Color.Error" OnClick="RevokeAsync" Disabled="_busy">Revoke</MudButton>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Error" OnClick="() => RevokeAsync(source.Id)" Disabled="_busy">Revoke</MudButton>
                 </div>
             }
         }
@@ -98,6 +98,8 @@ else
     private bool _busy;
     private bool? _topLevel;
     private DateTime _now;
+    private int _loads;
+    private int? _loadedFor;
 
     /// <summary>
     /// The source's name as HomePort shows it (docs/logbook-events.md §2.5): hidden when it holds characters or spaces the
@@ -140,28 +142,47 @@ else
 
     private protected override async Task LoadAsync()
     {
-        _now = Time.GetUtcNow().UtcDateTime;
-        _source = await ReadAsync(db => db.LogbookSources.AsNoTracking().Include(s => s.Token).FirstOrDefaultAsync(s => s.Id == Id));
+        // The page is reused when the address changes to another source, and loads can overlap: only the latest is shown,
+        // all of it at once, so one source's words are never beside another's details.
+        var load = ++_loads;
+        var id = Id;
+        _loadedFor = id;
+        if (_source?.Id != id)
+        {
+            (_source, _words, _loading) = (null, null, true);
+        }
+
+        var now = Time.GetUtcNow().UtcDateTime;
+        var source = await ReadAsync(db => db.LogbookSources.AsNoTracking().Include(s => s.Token).FirstOrDefaultAsync(s => s.Id == id));
         await using var scope = Scopes.CreateAsyncScope();
-        _alertsOn = await LogbookSources.AlertsCanReachSomeoneAsync(scope.ServiceProvider, CancellationToken.None);
-        _words = _source is null ? null : LogbookKeys.PairingWords(
+        var alertsOn = await LogbookSources.AlertsCanReachSomeoneAsync(scope.ServiceProvider, CancellationToken.None);
+        var words = source is null ? null : LogbookKeys.PairingWords(
             await LogbookSources.HomeportIdAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(),
                 scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None),
-            _source.Source, _source.SourceUrl, _source.RegisteredKey);
-        _loading = false;
+            source.Source, source.SourceUrl, source.RegisteredKey);
+        if (load != _loads)
+        {
+            return;
+        }
+
+        (_source, _words, _alertsOn, _now, _loading) = (source, words, alertsOn, now, false);
     }
 
-    private Task ApproveAsync() => ActAsync((call, id) => LogbookSources.ApproveAsync(call, id, CancellationToken.None), "Source approved");
+    // Another source's address in the same page: load that one.
+    protected override Task OnParametersSetAsync() => _loadedFor == Id ? Task.CompletedTask : LoadAsync();
 
-    private async Task RevokeAsync()
+    // Each decision is for the source whose words the button was shown under, whatever the address says by then.
+    private Task ApproveAsync(int id) => ActAsync(call => LogbookSources.ApproveAsync(call, id, CancellationToken.None), "Source approved");
+
+    private async Task RevokeAsync(int id)
     {
         if (await ConfirmAsync("Revoke source", "HomePort refuses everything it sends from now on. Pairing again takes a new token.", "Revoke"))
         {
-            await ActAsync((call, id) => LogbookSources.RevokeAsync(call, id, CancellationToken.None), "Source revoked");
+            await ActAsync(call => LogbookSources.RevokeAsync(call, id, CancellationToken.None), "Source revoked");
         }
     }
 
-    private async Task ActAsync(Func<AdminCall, int, Task<AdminError?>> act, string done)
+    private async Task ActAsync(Func<AdminCall, Task<AdminError?>> act, string done)
     {
         if (_busy || _topLevel != true)
         {
@@ -171,7 +192,7 @@ else
         _busy = true;
         try
         {
-            await ChangeInScopeAsync((services, caller) => act(AdminCall.ForPage(services, caller), Id), done);
+            await ChangeInScopeAsync((services, caller) => act(AdminCall.ForPage(services, caller)), done);
         }
         finally
         {
