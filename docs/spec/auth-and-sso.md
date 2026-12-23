@@ -550,9 +550,9 @@ where listed in settings.md.
     HomePort recorded this, or imported from Organizr, counts as a directory copy below Co-Admin, unless the audit log
     shows it was set on purpose since the last import, when the account is a directory account, has signed in through
     the directory, or was imported and the directory has its name (checked with the lookup account when the base DN is
-    the domain root; otherwise every imported account counts). An earlier set isn't trusted for a directory account
-    with two-factor sign-in (or one turned off or reset since), where an abandoned directory sign-in could have saved a
-    copy without a trace. What the audit log shows is recorded at startup, so it survives log retention, and a
+    the domain root; otherwise every imported account counts). An earlier set isn't trusted for a directory or
+    imported account with two-factor sign-in (or one turned off or reset since), where an abandoned directory sign-in
+    could have saved a copy without a trace. What the audit log shows is recorded at startup, so it survives log retention, and a
     local account's own password is recorded as such before the account is first linked to the directory. For an
     account that should never use the directory, choose **Make local** on Admin > Users. The last active Admin is never
     locked out by this (`ldap.lastAdminKept`). A promotion to Co-Admin or Admin doesn't keep a copy either, linked or

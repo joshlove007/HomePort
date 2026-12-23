@@ -43,11 +43,15 @@ internal static class DirectoryPasswordCopy
         var viaDirectory = await db.AuditLog
             .Where(e => e.UserId == user.Id && e.Action == "signin.ok" && e.Detail != null && e.Detail.StartsWith("method=" + PasswordSignIn.LdapMethod + " "))
             .MaxAsync(e => (DateTime?)e.Time, cancellationToken);
-        var linked = user.AuthSource == DirectoryIdentity.Provider ||
-            await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken);
+        var linked = await IsDirectoryAccountAsync(db, user, cancellationToken);
+        // Make local changes the account's origin, but not the record that it was imported.
+        var imported = user.AuthSource == HomePort.Import.OrganizrImport.ImportedAuthSource ||
+            await db.ExternalLogins.AnyAsync(
+                l => l.UserId == user.Id && l.Provider == HomePort.Import.OrganizrImport.ImportProvenanceProvider, cancellationToken);
         // Before this was recorded, a directory sign-in saved its copy before the two-factor step, so one abandoned there
         // overwrote the password without an entry: with two-factor sign-in in play, what was set before can't be trusted.
-        var unseen = linked && await HadTwoFactorAsync(db, user, set ?? DateTime.MinValue, cancellationToken);
+        // An imported account may have been linked then and unlinked since.
+        var unseen = (linked || imported) && await HadTwoFactorAsync(db, user, set ?? DateTime.MinValue, cancellationToken);
         if (!unseen && set is not null && (viaDirectory is null || viaDirectory < set))
         {
             await RecordAsync(db, user, fromDirectory: false, cancellationToken);
@@ -74,10 +78,6 @@ internal static class DirectoryPasswordCopy
             return true;
         }
 
-        // Make local changes the account's origin, but not the record that it was imported.
-        var imported = user.AuthSource == HomePort.Import.OrganizrImport.ImportedAuthSource ||
-            await db.ExternalLogins.AnyAsync(
-                l => l.UserId == user.Id && l.Provider == HomePort.Import.OrganizrImport.ImportProvenanceProvider, cancellationToken);
         if (!imported)
         {
             return false;
@@ -150,8 +150,21 @@ internal static class DirectoryPasswordCopy
     /// Whether the account holds a directory password copy that a promotion would keep, asked without the directory: an
     /// imported account never seen signing in through it counts when a directory is set up.
     /// </summary>
-    public static Task<bool> IsKeptOnPromotionAsync(HomePortDb db, User user, CancellationToken cancellationToken) =>
-        IsAsync(db, user, async token => (await DirectoryAsync(db, token)).IsConfigured ? null : false, cancellationToken);
+    public static async Task<bool> IsKeptOnPromotionAsync(HomePortDb db, User user, CancellationToken cancellationToken)
+    {
+        // A directory Co-Admin's password of unknown origin may be a copy saved before they became one.
+        if (user is { GroupId: <= GroupLevels.CoAdmin, PasswordHash: not null, PasswordFromDirectory: null } &&
+            await IsDirectoryAccountAsync(db, user, cancellationToken))
+        {
+            return true;
+        }
+
+        return await IsAsync(db, user, async token => (await DirectoryAsync(db, token)).IsConfigured ? null : false, cancellationToken);
+    }
+
+    private static async Task<bool> IsDirectoryAccountAsync(HomePortDb db, User user, CancellationToken cancellationToken) =>
+        user.AuthSource == DirectoryIdentity.Provider ||
+        await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken);
 
     private static Task<LdapSettings> DirectoryAsync(HomePortDb db, CancellationToken cancellationToken) =>
         new SettingsStore(db, TimeProvider.System).GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);

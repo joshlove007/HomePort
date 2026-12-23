@@ -519,6 +519,28 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task Legacy_privileged_and_once_linked_passwords_of_unknown_origin_count_as_copies()
+    {
+        var coAdmin = await _fixture.AddUserAsync("legacy-coadmin", "Stored-pass-1", GroupLevels.CoAdmin, change: u => u.AuthSource = DirectoryIdentity.Provider);
+        // Imported, set since, and with two-factor sign-in: it may have been linked and overwritten in between.
+        var unlinked = await _fixture.AddUserAsync("legacy-unlinked", "Stored-pass-1", change: u => u.AuthSource = "import");
+        await _fixture.Factory.UpdateAsync(async db =>
+        {
+            db.AuditLog.Add(new AuditEntry { Time = DateTime.UtcNow, Action = "user.password-reset", Detail = AdminAudit.Describe("User", unlinked.Id, unlinked.Username) });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        await _fixture.WithScopeAsync(async s =>
+        {
+            await s.GetRequiredService<SecretStore>().ApplyAsync(PasswordSignIn.TotpSecretName(unlinked.Id), "JBSWY3DPEHPK3PXP");
+            var db = s.GetRequiredService<HomePortDb>();
+            Assert.True(await DirectoryPasswordCopy.IsKeptOnPromotionAsync(db, await db.Users.SingleAsync(u => u.Id == coAdmin.Id, Cancel), Cancel));
+            Assert.True(await DirectoryPasswordCopy.IsAsync(db, await db.Users.SingleAsync(u => u.Id == unlinked.Id, Cancel), _ => Task.FromResult<bool?>(null), Cancel));
+            return true;
+        });
+    }
+
+    [Fact]
     public async Task A_name_that_looks_like_a_field_list_doesnt_show_a_password_was_set()
     {
         var user = await _fixture.AddUserAsync("trick': password, x", "Stored-pass-1", GroupLevels.User, change: u => u.AuthSource = DirectoryIdentity.Provider);
