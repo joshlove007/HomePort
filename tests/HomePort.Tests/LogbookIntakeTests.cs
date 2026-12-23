@@ -74,6 +74,9 @@ public sealed class LogbookIntakeTests : IClassFixture<HomePortFactory>
 
         Assert.Equal((HttpStatusCode.Accepted, "accepted"), await sender.SendAsync(beat));
         Assert.Equal((HttpStatusCode.Accepted, "duplicate"), await sender.SendAsync(beat));
+        // The id is taken, whatever type a later body gives it.
+        Assert.Equal((HttpStatusCode.Accepted, "duplicate"),
+            await sender.SendAsync(beat.Replace(LogbookEvent.HeartbeatType, "io.rigging.plan.applied.v1", StringComparison.Ordinal)));
 
         var source = await _factory.QueryAsync(db => db.LogbookSources.SingleAsync(s => s.Source == sender.Source, Cancel));
         Assert.Equal(3, source.Queued);
@@ -109,16 +112,25 @@ public sealed class LogbookIntakeTests : IClassFixture<HomePortFactory>
     public async Task A_refilled_source_gets_only_what_refilled()
     {
         using var limits = new LogbookLimits();
-        while (limits.TakeSource("rigging://a", heartbeat: false) is null)
+        // Started before anything is taken, so no refill goes unmeasured; a slow runner only raises the bound.
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var admitted = 0;
+        while (admitted <= 60 && elapsed.Elapsed < TimeSpan.FromSeconds(30))
         {
+            if (limits.TakeSource("rigging://a", heartbeat: false) is null)
+            {
+                admitted++;
+            }
+            else
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(50), Cancel);
+            }
         }
 
-        var waited = System.Diagnostics.Stopwatch.StartNew();
-        await Task.Delay(TimeSpan.FromSeconds(1.3), Cancel);
-        var admitted = Enumerable.Range(0, 50).Count(_ => limits.TakeSource("rigging://a", heartbeat: false) is null);
+        admitted += Enumerable.Range(0, 50).Count(_ => limits.TakeSource("rigging://a", heartbeat: false) is null);
 
-        // One a second, whatever fraction of the next one has built up.
-        Assert.InRange(admitted, 1, (int)waited.Elapsed.TotalSeconds + 1);
+        // The burst, then one a second, whatever fraction of the next one has built up.
+        Assert.InRange(admitted, 61, 61 + (int)elapsed.Elapsed.TotalSeconds);
     }
 
     private async Task<Sender> PairAsync(bool approve = true)

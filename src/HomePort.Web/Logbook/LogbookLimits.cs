@@ -10,11 +10,13 @@ internal sealed class LogbookLimits : IDisposable
 {
     public const int Burst = 300;
     public const int PerSecond = 5;
+    private const int MinuteRefillSeconds = 1;
+    private const int HourRefillSeconds = 6;
 
     private readonly PartitionedRateLimiter<string> _tokens = Bucket(Burst, PerSecond, TimeSpan.FromSeconds(1));
     private readonly PartitionedRateLimiter<string> _heartbeats = Bucket(2, 1, TimeSpan.FromSeconds(30));
-    private readonly PartitionedRateLimiter<string> _perMinute = Bucket(60, 1, TimeSpan.FromSeconds(1));
-    private readonly PartitionedRateLimiter<string> _perHour = Bucket(600, 1, TimeSpan.FromSeconds(6));
+    private readonly PartitionedRateLimiter<string> _perMinute = Bucket(60, 1, TimeSpan.FromSeconds(MinuteRefillSeconds));
+    private readonly PartitionedRateLimiter<string> _perHour = Bucket(600, 1, TimeSpan.FromSeconds(HourRefillSeconds));
     private readonly Lock _sources = new();
 
     /// <summary>Takes one request from the token's bucket; over the limit, the seconds to wait (else null).</summary>
@@ -38,16 +40,16 @@ internal sealed class LogbookLimits : IDisposable
                 return beat.IsAcquired ? null : RetryAfter(beat);
             }
 
-            // Only whole tokens count: a zero-permit try would pass on a fraction a real one can't take.
-            var minuteLeft = _perMinute.GetStatistics(source)!.CurrentAvailablePermits;
-            var hourLeft = _perHour.GetStatistics(source)!.CurrentAvailablePermits;
-            if (minuteLeft < 1 || hourLeft < 1)
+            // Only whole tokens count: a zero-permit try would pass on a fraction a real one can't take. A refusal doesn't try
+            // the empty bucket, which may refill in between and lose that token.
+            var minuteEmpty = _perMinute.GetStatistics(source)!.CurrentAvailablePermits < 1;
+            var hourEmpty = _perHour.GetStatistics(source)!.CurrentAvailablePermits < 1;
+            if (minuteEmpty || hourEmpty)
             {
-                using var refusedMinute = minuteLeft < 1 ? _perMinute.AttemptAcquire(source) : null;
-                using var refusedHour = hourLeft < 1 ? _perHour.AttemptAcquire(source) : null;
-                return Math.Max(refusedMinute is null ? 0 : RetryAfter(refusedMinute), refusedHour is null ? 0 : RetryAfter(refusedHour));
+                return hourEmpty ? HourRefillSeconds : MinuteRefillSeconds;
             }
 
+            // Both have one, and only this takes from them.
             _perMinute.AttemptAcquire(source).Dispose();
             _perHour.AttemptAcquire(source).Dispose();
             return null;

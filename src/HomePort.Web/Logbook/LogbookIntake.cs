@@ -28,10 +28,9 @@ internal static class LogbookIntake
             return Refused(StatusCodes.Status403Forbidden, "source-revoked", "An Admin revoked this source.");
         }
 
-        var known = e.IsHeartbeat
-            ? await db.LogbookHeartbeats.AnyAsync(h => h.Source == e.Source && h.EventId == e.Id, cancellationToken)
-            : await db.LogbookEntries.AnyAsync(x => x.Source == e.Source && x.EventId == e.Id, cancellationToken);
-        if (known)
+        // A source's id is taken once, whichever kind it first came as (§7.2).
+        if (await db.LogbookHeartbeats.AnyAsync(h => h.Source == e.Source && h.EventId == e.Id, cancellationToken) ||
+            await db.LogbookEntries.AnyAsync(x => x.Source == e.Source && x.EventId == e.Id, cancellationToken))
         {
             return ("duplicate", null);
         }
