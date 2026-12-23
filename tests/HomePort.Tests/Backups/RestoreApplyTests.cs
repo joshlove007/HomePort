@@ -565,7 +565,8 @@ public sealed class RestoreApplyTests
     [Theory]
     [InlineData("Sessions", "ALTER TABLE Sessions DROP COLUMN Method;")]
     [InlineData("UserIdentifiers", "DROP TABLE UserIdentifiers; CREATE TABLE UserIdentifiers (UserId INTEGER NOT NULL);")]
-    public async Task An_archive_whose_table_lacks_a_column_fails_the_rehearsal(string table, string change)
+    [InlineData("UserIdentifiers", "DROP TABLE UserIdentifiers; CREATE TABLE UserIdentifiers (UserId INTEGER NOT NULL, Kind TEXT NOT NULL, Key TEXT NOT NULL, Note TEXT NOT NULL);")]
+    public async Task An_archive_whose_table_HomePort_cannot_use_fails_the_rehearsal(string table, string change)
     {
         using var data = new TempDirectory();
         using var before = Factory(data);
@@ -581,7 +582,7 @@ public sealed class RestoreApplyTests
         var (report, _) = await BackupsAdmin.RehearseAsync(scope.ServiceProvider, admin, upload, Ct);
 
         Assert.False(report!.Passed);
-        Assert.Contains(report.Problems, problem => problem.Contains($"own model ({table})", StringComparison.Ordinal));
+        Assert.Contains(report.Problems, problem => problem.Contains($"({table})", StringComparison.Ordinal));
     }
 
     [Fact]
