@@ -105,6 +105,7 @@ public sealed class LogbookPairingTests : IClassFixture<HomePortFactory>
         Assert.Equal("auth.required", await CodeAsync(client, HttpMethod.Post, Sources, null, body));
         Assert.Equal("auth.scope", await CodeAsync(client, HttpMethod.Post, Sources, reader, body));
         Assert.Equal("auth.scope", await CodeAsync(client, HttpMethod.Get, "/api/admin/v1/overview", token));
+        Assert.Equal("auth.scope", await CodeAsync(client, HttpMethod.Post, "/mcp", token, """{"jsonrpc":"2.0","id":1,"method":"tools/list"}"""));
         Assert.Equal("request.media-type", await CodeAsync(client, HttpMethod.Post, Sources, token, body, "application/json; charset=utf-16"));
         Assert.Equal("request.too-large", await CodeAsync(client, HttpMethod.Post, Sources, token, new string(' ', LogbookEndpoints.BodyLimit) + body));
         Assert.Equal("invalid-envelope", await CodeAsync(client, HttpMethod.Post, Sources, token, body.Replace("\"name\"", "\"extra\":1,\"name\"", StringComparison.Ordinal)));
