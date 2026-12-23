@@ -18,11 +18,11 @@ internal static class DirectoryPasswordCopy
     /// For a hash saved before <see cref="User.PasswordFromDirectory"/> was recorded, below Co-Admin: a directory
     /// account's, one that signed in through the directory, or an imported one the directory may know (Organizr copied
     /// directory passwords into it) counts as a copy, unless something shows it was set on purpose. When something does,
-    /// that's recorded. <paramref name="directoryMayHaveThem"/> is only asked for an imported account that was never
-    /// linked.
+    /// that's recorded. <paramref name="directoryHasThem"/> is only asked for an imported account that was never linked:
+    /// true (it's there, which is recorded), false (it isn't) or null (can't tell, so it counts for now).
     /// </summary>
     public static async Task<bool> IsAsync(
-        HomePortDb db, User user, Func<CancellationToken, Task<bool>> directoryMayHaveThem, CancellationToken cancellationToken)
+        HomePortDb db, User user, Func<CancellationToken, Task<bool?>> directoryHasThem, CancellationToken cancellationToken)
     {
         if (user.PasswordHash is null)
         {
@@ -78,7 +78,19 @@ internal static class DirectoryPasswordCopy
         var imported = user.AuthSource == HomePort.Import.OrganizrImport.ImportedAuthSource ||
             await db.ExternalLogins.AnyAsync(
                 l => l.UserId == user.Id && l.Provider == HomePort.Import.OrganizrImport.ImportProvenanceProvider, cancellationToken);
-        return imported && await directoryMayHaveThem(cancellationToken);
+        if (!imported)
+        {
+            return false;
+        }
+
+        var found = await directoryHasThem(cancellationToken);
+        if (found == true)
+        {
+            // Kept, so it still counts once the directory account is gone.
+            await RecordAsync(db, user, fromDirectory: true, cancellationToken);
+        }
+
+        return found != false;
     }
 
     private static async Task<bool> HadTwoFactorAsync(HomePortDb db, User user, DateTime since, CancellationToken cancellationToken)
@@ -103,7 +115,7 @@ internal static class DirectoryPasswordCopy
     {
         if (user.PasswordHash is not null && user.PasswordFromDirectory is null && user.GroupId > GroupLevels.CoAdmin &&
             !await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken) &&
-            !await IsAsync(db, user, _ => Task.FromResult(true), cancellationToken))
+            !await IsAsync(db, user, _ => Task.FromResult<bool?>(null), cancellationToken))
         {
             await RecordAsync(db, user, fromDirectory: false, cancellationToken);
         }
@@ -122,7 +134,7 @@ internal static class DirectoryPasswordCopy
         foreach (var user in unknown)
         {
             // An imported account the directory was never asked about stays unknown.
-            await IsAsync(db, user, _ => Task.FromResult(false), cancellationToken);
+            await IsAsync(db, user, _ => Task.FromResult<bool?>(false), cancellationToken);
         }
     }
 
@@ -139,7 +151,7 @@ internal static class DirectoryPasswordCopy
     /// imported account never seen signing in through it counts when a directory is set up.
     /// </summary>
     public static Task<bool> IsKeptOnPromotionAsync(HomePortDb db, User user, CancellationToken cancellationToken) =>
-        IsAsync(db, user, async token => (await DirectoryAsync(db, token)).IsConfigured, cancellationToken);
+        IsAsync(db, user, async token => (await DirectoryAsync(db, token)).IsConfigured ? null : false, cancellationToken);
 
     private static Task<LdapSettings> DirectoryAsync(HomePortDb db, CancellationToken cancellationToken) =>
         new SettingsStore(db, TimeProvider.System).GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
@@ -167,10 +179,11 @@ internal static class DirectoryPasswordCopy
         return entries.Where(e => e.Action != "user.update" || ChangedPassword(e.Detail!)).Max(e => (DateTime?)e.Time);
     }
 
-    // "User 5 'bob': email, password" lists what changed; "local password copy removed" isn't a password set.
+    // "User 5 'bob': email, password" lists what changed; "local password copy removed" isn't a password set. Without a
+    // list the entry ends with the name, which may itself hold "': ".
     private static bool ChangedPassword(string detail)
     {
         var list = detail.LastIndexOf("': ", StringComparison.Ordinal);
-        return list >= 0 && detail[(list + 3)..].Split(", ").Contains("password");
+        return list >= 0 && !detail.EndsWith('\'') && detail[(list + 3)..].Split(", ").Contains("password");
     }
 }

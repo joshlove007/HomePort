@@ -421,30 +421,33 @@ internal sealed partial class PasswordSignIn(
     }
 
     /// <summary>
-    /// Whether the directory may have someone by <paramref name="loginName"/>: yes unless searches with the lookup account
-    /// say there's no such entry, under that name or the name it binds as. When that can't be told (no lookup account, a
-    /// DN as the bind name, a base DN below the domain root, a failed search), yes.
+    /// Whether the directory has someone by <paramref name="loginName"/>, under that name or the name it binds as, going
+    /// by searches with the lookup account. Null when that can't be told (no lookup account, a DN as the bind name, a base
+    /// DN below the domain root, a failed search). The lookup account must be able to see everyone who can sign in.
     /// </summary>
-    private async Task<bool> DirectoryMayHaveAsync(LdapSettings directory, string loginName, CancellationToken cancellationToken)
+    private async Task<bool?> DirectoryMayHaveAsync(LdapSettings directory, string loginName, CancellationToken cancellationToken)
     {
         var bindName = directory.UserPrefix + loginName + directory.UserSuffix;
         // The lookup only searches the base DN, but people outside it can still bind.
         var domainRoot = directory.BaseDn.Split(',').All(part => part.TrimStart().StartsWith("dc=", StringComparison.OrdinalIgnoreCase));
         if (string.IsNullOrWhiteSpace(directory.BindUsername) || bindName.Contains('=', StringComparison.Ordinal) || !domainRoot)
         {
-            return true;
+            return null;
         }
 
+        var unknown = false;
         foreach (var name in new[] { loginName, bindName }.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var found = await ldap.LookUpAsync(directory, name, includePhoto: false, cancellationToken);
-            if (found.Status != LdapBindStatus.Ok || found.LookupFailed || found.Person is not null)
+            if (found.Person is not null)
             {
                 return true;
             }
+
+            unknown |= found.Status != LdapBindStatus.Ok || found.LookupFailed;
         }
 
-        return false;
+        return unknown ? null : false;
     }
 
     private Task<User?> FindUserAsync(string name, CancellationToken cancellationToken) =>
@@ -631,7 +634,7 @@ internal sealed partial class PasswordSignIn(
         // become a way into this account once the directory is bypassed. Admin and Co-Admin hashes are never written
         // from a directory sign-in (docs/spec/auth-and-sso.md §9 item 11), and a password set on purpose stays (§9 item 20).
         if (keepLocalCopy && byUsername && local.GroupId > GroupLevels.CoAdmin &&
-            (local.PasswordHash is null || await DirectoryPasswordCopy.IsAsync(db, local, _ => Task.FromResult(true), cancellationToken)))
+            (local.PasswordHash is null || await DirectoryPasswordCopy.IsAsync(db, local, _ => Task.FromResult<bool?>(null), cancellationToken)))
         {
             var same = LocalPasswords.Verify(local, password, out var needsRehash);
             var hash = !same || needsRehash ? LocalPasswords.Hash(local, password) : local.PasswordHash!;

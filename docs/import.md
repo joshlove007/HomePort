@@ -139,7 +139,8 @@ sign-in and then replaces it with a HomePort hash. A hash in any other format is
 With `both`, an imported hash of someone the directory knows counts as a copy of their directory password: it only
 signs them in while the directory can't be reached ([auth-and-sso.md §9 item 20](spec/auth-and-sso.md#9-deliberate-divergences-recommended-for-homeport-security)).
 Set up the lookup account on *Admin > Sign-in*, with the domain root as the base DN, so HomePort can tell who the
-directory knows; otherwise every imported account below Co-Admin is treated that way while the directory answers.
+directory knows; otherwise every imported account below Co-Admin is treated that way while the directory answers. That
+account must be able to see everyone who can sign in (as any Active Directory account can by default).
 Imported Admins' and Co-Admins'
 passwords are kept as their own: reset them after the import if they may have come from the directory.
 

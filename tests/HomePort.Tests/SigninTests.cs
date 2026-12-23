@@ -508,6 +508,31 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         using var response = await LoginAsync(name, "Organizr-pass-1");
 
         Assert.Equal(expected, response.StatusCode);
+        if (lookupAccount && inDirectory)
+        {
+            // Found once, so it stays a copy after the directory account is gone.
+            _fixture.Ldap.Accounts.Remove(name + "@corp.test");
+            _fixture.Ldap.People.Remove(name);
+            using var again = await LoginAsync(name, "Organizr-pass-1");
+            Assert.Equal(expected, again.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task A_name_that_looks_like_a_field_list_doesnt_show_a_password_was_set()
+    {
+        var user = await _fixture.AddUserAsync("trick': password, x", "Stored-pass-1", GroupLevels.User, change: u => u.AuthSource = DirectoryIdentity.Provider);
+        await _fixture.Factory.UpdateAsync(async db =>
+        {
+            db.AuditLog.Add(new AuditEntry { Time = DateTime.UtcNow, Action = "user.update", Detail = AdminAudit.Describe("User", user.Id, user.Username) });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        Assert.True(await _fixture.WithScopeAsync(async s =>
+        {
+            var db = s.GetRequiredService<HomePortDb>();
+            return await DirectoryPasswordCopy.IsAsync(db, await db.Users.SingleAsync(u => u.Id == user.Id, Cancel), _ => Task.FromResult<bool?>(false), Cancel);
+        }));
     }
 
     [Fact]
