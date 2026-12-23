@@ -79,8 +79,8 @@ else
         }
 
         var text = _address?.Trim() ?? string.Empty;
-        if (!Uri.TryCreate(text.Contains("://", StringComparison.Ordinal) ? text : "https://" + text, UriKind.Absolute, out var address) ||
-            address.Scheme is not ("http" or "https"))
+        var scheme = text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || text.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+        if (!Uri.TryCreate(scheme ? text : "https://" + text, UriKind.Absolute, out var address) || text.Length == 0)
         {
             _error = "Enter the page's address, such as https://sonarr.example.com/api.";
             return;
