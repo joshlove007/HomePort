@@ -384,7 +384,8 @@
     const key = room.changed.get(target) || {};
     // First time, or the page set its own value since: that's the one to give back.
     if (!key[property] || target.style.getPropertyValue(property) !== key[property].set) {
-      key[property] = { value: target.style.getPropertyValue(property), priority: target.style.getPropertyPriority(property) };
+      key[property] = { value: target.style.getPropertyValue(property), priority: target.style.getPropertyPriority(property),
+        computed: property === 'top' ? getComputedStyle(target).top : null };
     }
     target.style.setProperty(property, value, 'important');
     key[property].set = target.style.getPropertyValue(property);
@@ -495,7 +496,10 @@
       const top = parseFloat(style.top);
       const box = target.getBoundingClientRect();
       if (style.position === 'fixed' && !Number.isNaN(top) && !ours(target, 'height') && top < windowHeight && box.bottom > windowHeight + 1) {
-        override(target, 'height', `calc(100vh - ${Math.round(top)}px)`);
+        const inset = style.boxSizing === 'content-box'
+          ? [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth].reduce((total, value) => total + (parseFloat(value) || 0), 0)
+          : 0;
+        override(target, 'height', `calc(100vh - ${Math.round(top)}px${inset ? ` - ${Number(inset.toFixed(2))}px` : ''})`);
       }
     };
     const elements = [...document.body.getElementsByTagName('*')];
@@ -507,8 +511,9 @@
       }
       const style = getComputedStyle(target);
       const box = target.getBoundingClientRect();
-      const top = ours(target, 'top') ? parseFloat(room.changed.get(target).top.value || '0') : parseFloat(style.top);
-      return /^(fixed|sticky)$/.test(style.position) && top === 0 && box.width >= window.innerWidth * .6 &&
+      const saved = ours(target, 'top') ? room.changed.get(target).top : null;
+      const top = parseFloat(saved?.computed || saved?.value || (saved ? '0' : style.top));
+      return /^(fixed|sticky)$/.test(style.position) && !translated(style) && top === 0 && box.width >= window.innerWidth * .6 &&
         box.height >= 24 && box.height <= 120 && (style.position === 'sticky' ? sticksToWindow(target) : heldByWindow(target));
     }).map(target => target.getBoundingClientRect().height);
     for (const target of elements) {
@@ -763,7 +768,7 @@
       theme: !launcherOn || !themeFresh ? profile.theme : themes.includes(data.theme) ? data.theme : 'system',
       avatar: !known ? profile.avatar : signedIn ? safeUrl(data.avatar) : null,
       admin: !known ? profile.admin : signedIn ? safeUrl(data.admin) : null,
-      app: !known ? profile.app : appOf(here),
+      app: !known || (signedIn && !launcherOn && !('here' in data) && !Array.isArray(data.groups)) ? profile.app : appOf(here),
     };
     const redraw = next.avatar !== profile.avatar || next.admin !== profile.admin || JSON.stringify(next.app) !== JSON.stringify(profile.app);
     Object.assign(profile, next);
@@ -1088,7 +1093,7 @@
   };
 
   const focusMenu = (href, theme) => {
-    const again = menu.querySelectorAll('a, button').find(item =>
+    const again = [...menu.querySelectorAll('a, button')].find(item =>
       href ? item.getAttribute('href') === href : theme && item.getAttribute('data-theme') === theme);
     (again || accountButton)?.focus();
   };

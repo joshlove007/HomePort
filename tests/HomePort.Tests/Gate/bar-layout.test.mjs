@@ -58,7 +58,7 @@ class Element extends EventTarget {
       })) found.push(child);
       found.push(...child.querySelectorAll(selector));
     }
-    return found;
+    return Object.assign({ length: found.length, forEach: found.forEach.bind(found), item: index => found[index] || null, [Symbol.iterator]: () => found[Symbol.iterator]() }, found);
   }
   getElementsByTagName() { return this.children.flatMap(child => [child, ...child.getElementsByTagName()]); }
   closest() { return null; }
@@ -71,9 +71,10 @@ class Element extends EventTarget {
   get href() { return this.getAttribute('href'); }
   set href(value) { this.setAttribute('href', value); }
   getBoundingClientRect() {
-    const top = parseFloat(this.style.getPropertyValue('top') || this.spec.top || '0');
+    const topValue = this.style.getPropertyValue('top');
+    const top = parseFloat(topValue?.startsWith('var(') ? this.spec.top : topValue || this.spec.top || '0');
     const heightValue = this.style.getPropertyValue('height') || this.spec.height || '0';
-    const height = heightValue.includes('calc') ? 768 - Number(heightValue.match(/\d+/)?.[0] || 0) : parseFloat(heightValue);
+    const height = heightValue.includes('calc') ? 768 - (heightValue.match(/\d+(?:\.\d+)?/g) || []).reduce((total, value) => total + Number(value), 0) : parseFloat(heightValue);
     const width = parseFloat(this.spec.width || '0');
     return { top, bottom: top + height, left: parseFloat(this.spec.left || '0'), width, height };
   }
@@ -94,7 +95,7 @@ const page = (profile = null, width = 1024, stored = {}, reply = { signedIn: tru
   html.append(body); body.append(layout); layout.append(header, drawer, popup, tallPopup, wide, overlay);
   const window = new EventTarget();
   window.top = window; window.innerWidth = width; window.innerHeight = 768;
-  window.setTimeout = () => 1; window.clearTimeout = () => {}; window.requestAnimationFrame = callback => { callback(); return 1; };
+  window.setTimeout = callback => { callback(); return 0; }; window.clearTimeout = () => {}; window.requestAnimationFrame = callback => { callback(); return 1; };
   window.matchMedia = () => ({ matches: false });
   window.sessionStorage = window.localStorage = {
     getItem: key => stored[key] ?? null,
@@ -107,11 +108,14 @@ const page = (profile = null, width = 1024, stored = {}, reply = { signedIn: tru
   document.createElementNS = (_, tag) => new HTMLElement(tag);
   const computed = target => {
     const spec = target.spec || {};
+    const top = target.style.getPropertyValue('top');
     return {
-      position: spec.position || 'static', top: target.style.getPropertyValue('top') || spec.top || 'auto',
+      position: spec.position || 'static', top: top?.startsWith('var(') ? spec.top : top || spec.top || 'auto',
       left: target.style.getPropertyValue('left') || spec.left || 'auto', right: spec.right || 'auto',
       height: target.style.getPropertyValue('height') || spec.height || '0px', minHeight: 'auto',
-      overflowX: 'visible', overflowY: 'visible', transform: 'none', filter: 'none', perspective: 'none',
+      boxSizing: spec.boxSizing || 'border-box', paddingTop: spec.paddingTop || '0px', paddingBottom: spec.paddingBottom || '0px',
+      borderTopWidth: spec.borderTopWidth || '0px', borderBottomWidth: spec.borderBottomWidth || '0px',
+      overflowX: 'visible', overflowY: 'visible', transform: spec.transform || 'none', filter: 'none', perspective: 'none',
       backdropFilter: 'none', contain: 'none', willChange: 'auto',
     };
   };
@@ -127,7 +131,7 @@ const page = (profile = null, width = 1024, stored = {}, reply = { signedIn: tru
   });
   const config = { portal: 'https://portal.example.test/', app: 'bar.example.test', name: 'Bar', style: 'top', pushDown: true, apps: 'https://portal.example.test/api/bar/apps', account: 'https://portal.example.test/account', theme: 'https://portal.example.test/api/bar/theme', signOut: 'https://portal.example.test/signout', profile };
   vm.runInContext(source.replace('__HOMEPORT_BAR_CONFIG__', JSON.stringify(config)), context);
-  return { html, header, drawer, popup, tallPopup, wide, overlay, calls, stored };
+  return { html, layout, header, drawer, popup, tallPopup, wide, overlay, calls, stored, document };
 };
 
 test('a fixed drawer clipped below a fixed header moves with it, not popups or overlays', () => {
@@ -147,6 +151,30 @@ test('a 240px drawer still moves below a fixed header on a 390px phone', () => {
   assert.equal(app.header.style.getPropertyValue('top'), '56px');
   assert.equal(app.drawer.style.getPropertyValue('top'), '120px');
   assert.equal(app.drawer.style.getPropertyValue('height'), 'calc(100vh - 120px)');
+});
+
+test('later drawers find a CSS-variable header by its original pixel offset, but not a translated header', () => {
+  const app = page();
+  app.header.style.setProperty('top', 'var(--header-top)');
+  app.document.dispatchEvent(new Event('transitionend'));
+  const late = new HTMLElement('aside', { position: 'fixed', top: '64px', left: '0px', width: '240px', height: '704px' });
+  app.layout.append(late);
+  app.document.dispatchEvent(new Event('transitionend'));
+  assert.equal(late.style.getPropertyValue('top'), '120px');
+  app.header.spec.transform = 'matrix(1, 0, 0, 1, 0, -64)';
+  const after = new HTMLElement('aside', { position: 'fixed', top: '64px', left: '0px', width: '240px', height: '704px' });
+  app.layout.append(after);
+  app.document.dispatchEvent(new Event('transitionend'));
+  assert.equal(after.style.getPropertyValue('top'), '');
+});
+
+test('content-box drawers subtract their padding and borders from the remaining viewport', () => {
+  const app = page();
+  const drawer = new HTMLElement('aside', { position: 'fixed', top: '64px', left: '0px', width: '240px', height: '800px',
+    boxSizing: 'content-box', paddingTop: '10px', paddingBottom: '8px', borderTopWidth: '1px', borderBottomWidth: '2px' });
+  app.layout.append(drawer);
+  app.document.dispatchEvent(new Event('transitionend'));
+  assert.equal(drawer.style.getPropertyValue('height'), 'calc(100vh - 120px - 21px)');
 });
 
 test('strict CSP pages fetch profile on their own origin and draw avatar and settings', async () => {
@@ -172,7 +200,7 @@ test('an open account menu refreshes when strict CSP profile arrives without los
   theme.focus();
   assert.equal(bar.shadow.activeElement, theme);
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(menu.querySelectorAll('a').find(item => item.getAttribute('href') === 'https://bar.example.test/.homeport/bar-signin')?.children.find(child => child.tagName === 'span')?.textContent, 'Sign in to HomePort');
+  assert.equal([...menu.querySelectorAll('a')].find(item => item.getAttribute('href') === 'https://bar.example.test/.homeport/bar-signin')?.children.find(child => child.tagName === 'span')?.textContent, 'Sign in to HomePort');
   assert.equal(bar.shadow.activeElement, menu.querySelector('[data-theme]'));
 });
 
@@ -185,4 +213,14 @@ test('a strict CSP profile never resets a saved theme or cached admin link when 
   assert.equal(app.stored['homeport.bar.theme'], 'light');
   assert.equal(app.stored['homeport.bar.admin'], 'https://portal.example.test/admin');
   assert.ok(bar.shadow.querySelector('.settings'));
+});
+
+test('a signed-in strict CSP profile keeps the cached tab name and icon', async () => {
+  const stored = { 'homeport.bar.app:https://portal.example.test/api/bar/apps': JSON.stringify({ name: 'Cached tab', icon: 'https://portal.example.test/icon.png' }) };
+  const app = page('https://bar.example.test/.homeport/bar-profile', 1024, stored);
+  await new Promise(resolve => setImmediate(resolve));
+  const bar = app.html.children.find(child => child.tagName === 'homeport-bar');
+  assert.equal(bar.shadow.querySelector('.app-name').textContent, 'Cached tab');
+  assert.ok(bar.shadow.querySelector('.app-icon'));
+  assert.equal(JSON.parse(app.stored['homeport.bar.app:https://portal.example.test/api/bar/apps']).name, 'Cached tab');
 });
