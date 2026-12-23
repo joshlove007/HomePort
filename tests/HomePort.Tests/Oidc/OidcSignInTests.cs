@@ -305,6 +305,9 @@ public sealed class OidcSignInTests : IDisposable
         Assert.Equal(
             "https://login.microsoftonline.com/contoso.example/v2.0/.well-known/openid-configuration",
             entra.DiscoveryUrlFor(new OidcProviderSettings { TenantId = "contoso.example" }));
+        Assert.Equal(
+            "https://login.microsoftonline.com/contoso.example/v2.0/.well-known/openid-configuration?appid=205f153b-0000",
+            entra.DiscoveryUrlFor(new OidcProviderSettings { TenantId = "contoso.example", ClientId = " 205f153b-0000 " }));
         Assert.Equal(FakeIdp.DiscoveryUrl, entra.DiscoveryUrlFor(new OidcProviderSettings { TenantId = "contoso.example", DiscoveryUrl = FakeIdp.DiscoveryUrl }));
         Assert.Null(entra.DiscoveryUrlFor(new OidcProviderSettings()));
     }
