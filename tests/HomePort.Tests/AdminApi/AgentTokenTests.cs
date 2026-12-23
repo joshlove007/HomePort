@@ -104,6 +104,60 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Extending_pushes_the_end_out_for_the_owner_only_and_never_past_the_kinds_life()
+    {
+        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var other = await _factory.AddUserAsync(Unique("anna"), GroupLevels.Admin);
+        var (created, _) = await CreateAsync(owner, Agent(2, AgentScopes.Read));
+
+        Assert.Equal("token.extend-owner", (await ExtendAsync(other, created!.Id, 10))?.Code);
+        Assert.Equal("token.invalid-days", (await ExtendAsync(owner, created.Id, ApiTokensAdmin.AgentMaxDays + 1))?.Code);
+        Assert.Equal("token.invalid-days", (await ExtendAsync(owner, created.Id, 1))?.Code);
+        Assert.Null(await ExtendAsync(owner, created.Id, ApiTokensAdmin.AgentMaxDays));
+
+        var row = await _factory.QueryAsync(db => db.ApiTokens.SingleAsync(t => t.Id == created.Id, Cancel));
+        Assert.InRange(row.Expires - DateTime.UtcNow, TimeSpan.FromDays(29), TimeSpan.FromDays(30));
+        Assert.Contains(await _factory.AuditAsync("apitoken.extend"), a => a.Detail!.StartsWith($"API token {created.Id} ", StringComparison.Ordinal));
+
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            await ApiTokenRules.RevokeAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(),
+                new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null), TimeProvider.System, created.Id, Cancel);
+        }
+
+        Assert.Equal("token.ended", (await ExtendAsync(owner, created.Id, 5))?.Code);
+    }
+
+    [Fact]
+    public async Task Extending_admin_high_needs_a_fresh_two_factor_code()
+    {
+        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var secret = Totp.NewSecret();
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(owner.Id), secret, Cancel);
+        }
+
+        var step = Totp.StepAt(DateTimeOffset.UtcNow);
+        var (created, _) = await CreateAsync(owner, Agent(1, AgentScopes.AdminHigh) with { TwoFactorCode = Totp.Code(secret, step) });
+        // Short of a full day, so another day is later than now.
+        await _factory.UpdateAsync(db => db.ApiTokens.Where(t => t.Id == created!.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Expires, DateTime.UtcNow.AddHours(1)), Cancel));
+
+        Assert.Equal("token.invalid-days", (await ExtendAsync(owner, created!.Id, 2))?.Code);
+        Assert.Equal("token.high-code", (await ExtendAsync(owner, created.Id, 1, Totp.Code(secret, step)))?.Code);
+        Assert.Null(await ExtendAsync(owner, created.Id, 1, Totp.Code(secret, step + 1)));
+        Assert.Single(await _factory.AuditAsync(ApiTokensAdmin.HighExtendAction), a => a.Detail!.Contains($"API token {created.Id} ", StringComparison.Ordinal));
+    }
+
+    private async Task<AdminError?> ExtendAsync(User owner, int id, int days, string? code = null)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, owner.GroupId, null));
+        return await ApiTokensAdmin.ExtendAsync(call, id, days, code, Cancel);
+    }
+
+    [Fact]
     public async Task Create_token_prints_only_the_token_defaults_to_plan_only_and_audits_the_command_line()
     {
         var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);

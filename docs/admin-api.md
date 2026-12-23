@@ -129,7 +129,8 @@ The interim scope for High-risk changes, until plans with approval replace it:
 - Never by a token, the setup call or `admin create-token`.
 - Ends 24 hours after it's made, at the latest.
 - Audited as `apitoken.create-high` ("HIGH RISK ...") and raised as a "protection off" security alert, so nobody makes
-  one quietly.
+  one quietly. **Extend** on the same page gives it another 24 hours, again only to its Admin and with a fresh code
+  (`apitoken.extend-high`, with the same alert).
 
 ## Errors
 
