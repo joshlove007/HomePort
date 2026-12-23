@@ -67,7 +67,7 @@ public sealed class RssClient(HttpClient http)
         {
             var entries = root.Elements(Atom + "entry").Take(MaxItems).Select(entry => new RssItem(
                 Clip(entry.Element(Atom + "title")?.Value),
-                Link(AtomLink(entry), feedUri),
+                Link((string?)AtomLink(entry)?.Attribute("href"), AtomLink(entry), feedUri),
                 Date(entry.Element(Atom + "published")?.Value ?? entry.Element(Atom + "updated")?.Value)));
             return (Clip(root.Element(Atom + "title")?.Value), [.. entries]);
         }
@@ -85,20 +85,21 @@ public sealed class RssClient(HttpClient http)
             .Take(MaxItems)
             .Select(item => new RssItem(
                 Clip(Child(item, "title")),
-                Link(Child(item, "link"), feedUri),
+                Link(Child(item, "link"), ChildElement(item, "link"), feedUri),
                 Date(Child(item, "pubDate") ?? Child(item, "date"))));
         return (Clip(Child(channel, "title")), [.. items]);
     }
 
-    private static string? Child(XElement element, string name) =>
-        element.Elements().FirstOrDefault(child => child.Name.LocalName == name)?.Value;
+    private static string? Child(XElement element, string name) => ChildElement(element, name)?.Value;
+
+    private static XElement? ChildElement(XElement element, string name) =>
+        element.Elements().FirstOrDefault(child => child.Name.LocalName == name);
 
     // An entry's own page: the link marked "alternate" (or with no rel), else the first.
-    private static string? AtomLink(XElement entry)
+    private static XElement? AtomLink(XElement entry)
     {
         var links = entry.Elements(Atom + "link").ToList();
-        var alternate = links.FirstOrDefault(link => (string?)link.Attribute("rel") is null or "alternate") ?? links.FirstOrDefault();
-        return (string?)alternate?.Attribute("href");
+        return links.FirstOrDefault(link => (string?)link.Attribute("rel") is null or "alternate") ?? links.FirstOrDefault();
     }
 
     private static string Clip(string? text)
@@ -107,15 +108,23 @@ public sealed class RssClient(HttpClient http)
         return clean.Length > MaxTitleLength ? clean[..MaxTitleLength] + "…" : clean;
     }
 
-    private static string? Link(string? text, Uri? feedUri)
+    /// <summary>The link in <paramref name="text"/>, read against the <c>xml:base</c> in force where it was written.</summary>
+    private static string? Link(string? text, XElement? element, Uri? feedUri)
     {
+        var baseUri = element?.AncestorsAndSelf().Reverse()
+            .Select(ancestor => ((string?)ancestor.Attribute(XNamespace.Xml + "base"))?.Trim())
+            .Where(value => !string.IsNullOrEmpty(value))
+            .Aggregate(feedUri, Resolve) ?? feedUri;
         var link = text?.Trim();
-        // A path (/posts/1) is relative here, though Unix would read it as a file name.
-        var uri = link is { Length: > 0 } && link[0] != '/' && Uri.TryCreate(link, UriKind.Absolute, out var absolute) ? absolute
-            : feedUri is not null && Uri.TryCreate(feedUri, link, out var relative) ? relative
-            : null;
+        var uri = link is { Length: > 0 } ? Resolve(baseUri, link) : null;
         return uri is not null && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) ? uri.AbsoluteUri : null;
     }
+
+    // A path (/posts/1) is relative here, though Unix would read it as a file name.
+    private static Uri? Resolve(Uri? baseUri, string? reference) =>
+        reference![0] != '/' && Uri.TryCreate(reference, UriKind.Absolute, out var absolute) ? absolute
+        : baseUri is not null && Uri.TryCreate(baseUri, reference, out var relative) ? relative
+        : null;
 
     private static DateTimeOffset? Date(string? text) =>
         DateTimeOffset.TryParse(text?.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date) ? date : null;
