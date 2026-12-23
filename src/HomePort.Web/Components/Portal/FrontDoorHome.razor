@@ -1,0 +1,101 @@
+@using HomePort.Web.Auth.Oidc
+@using HomePort.Web.Components.Admin
+@using HomePort.Web.Gate
+@using Microsoft.EntityFrameworkCore
+@inject HomePortDb Db
+@inject SettingsStore Settings
+
+@* The start page in front door only mode (PortalMode): the docked apps and the apps behind the gate as large tiles, the
+   person's account, and for Co-Admins and Admins a short status of the front door itself. *@
+<link rel="stylesheet" href="@Assets["css/front-door.css"]" />
+<section class="hp-frontdoor" aria-labelledby="hp-frontdoor-title">
+    <h1 id="hp-frontdoor-title">@(Menu.DisplayName.Length > 0 ? $"Welcome, {Menu.DisplayName}" : "Welcome")</h1>
+    <p class="hp-muted">You're signed in. Open an app below.</p>
+    <ul class="hp-frontdoor-grid" aria-label="Apps">
+        @foreach (var tab in Menu.Tabs)
+        {
+            <TabLink Tab="tab" Large="true" />
+        }
+        <li>
+            <a class="hp-frontdoor-tile" href="/account">
+                <span class="hp-icon-tile hp-frontdoor-glyph">@HomePortHeader.Svg(Icons.Material.Outlined.AccountCircle)</span>
+                <span class="hp-frontdoor-name">Account</span>
+            </a>
+        </li>
+    </ul>
+    @if (Menu.Tabs.Count == 0)
+    {
+        <p class="hp-muted">No apps here yet.@(_status is null ? " Ask your administrator to add yours." : null)</p>
+    }
+
+    @if (_status is { } status)
+    {
+        <section class="hp-card hp-frontdoor-status" aria-labelledby="hp-frontdoor-status-title">
+            <h2 id="hp-frontdoor-status-title">Front door</h2>
+            <dl>
+                <div>
+                    <dt>Apps behind the gate</dt>
+                    <dd>@(status.GateOn ? status.GatedApps.ToString(System.Globalization.CultureInfo.InvariantCulture) : "The gate is off")</dd>
+                </div>
+                <div>
+                    <dt>Sign-in</dt>
+                    <dd>@status.SignIn</dd>
+                </div>
+            </dl>
+            <p class="hp-frontdoor-links">
+                <a href="/admin/gate">Open the gate settings</a>
+                <a href="/admin/tabs">Dock an app</a>
+                @if (Menu.Caller.Meets(GroupLevels.Admin))
+                {
+                    <a href="@PortalSettingsPage.ModeHref">Turn the full portal back on</a>
+                }
+            </p>
+        </section>
+    }
+</section>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    // The request's menu, already read by the layout.
+    private PortalMenu Menu { get; set; } = default!;
+
+    private sealed record Status(bool GateOn, int GatedApps, string SignIn);
+
+    private Status? _status;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Menu = await PortalMenu.GetAsync(HttpContext);
+        if (!Menu.Caller.Meets(GroupLevels.CoAdmin))
+        {
+            return;
+        }
+
+        var cancellationToken = HttpContext.RequestAborted;
+        var gate = await Settings.GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
+        var gated = await Db.GatedApps.CountAsync(app => app.Enabled, cancellationToken);
+        var signin = await Settings.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
+        var ldap = await Settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        var sso = (await OidcConfig.LoadAsync(Settings, cancellationToken)).UsableProviders().Select(p => p.Preset.NameFor(p.Settings)).ToList();
+        _status = new Status(gate.ProxyEnabled, gated, SignInMethods(signin, ldap, sso));
+    }
+
+    /// <summary>How people sign in, in a few words: passwords (HomePort's or the directory's) and the single sign-on providers.</summary>
+    internal static string SignInMethods(SigninSettings signin, LdapSettings ldap, IReadOnlyList<string> sso)
+    {
+        List<string> methods = [];
+        if (signin.Layout != SigninSettings.LayoutSsoOnly || sso.Count == 0)
+        {
+            methods.Add(ldap.UsedForSignIn ? "Directory passwords (LDAP)" : "HomePort passwords");
+        }
+
+        if (sso.Count > 0)
+        {
+            methods.Add("single sign-on with " + string.Join(", ", sso));
+        }
+
+        return string.Join(", ", methods);
+    }
+}

@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Compat;
+using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Homepage;
@@ -51,7 +52,9 @@ internal static class HomepageGate
         return await SettingsSnapshot.ReadAsync(db, async () =>
         {
             var item = await FindItemAsync(db, widget.Type, http.RequestAborted);
-            if (item is not { Enabled: true })
+            // Front door only: no homepage, so every item answers as switched off (its settings are kept).
+            if (item is not { Enabled: true } ||
+                await PortalMode.IsFrontDoorAsync(new SettingsStore(db, http.RequestServices.GetRequiredService<TimeProvider>()), http.RequestAborted))
             {
                 return (null, Disabled(widget.EnabledKey));
             }

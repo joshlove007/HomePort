@@ -333,6 +333,29 @@ HomePort** instead of a sign-in form. Paste the [setup token](#ai-agents) from t
 `docker logs` line to copy), pick a user name and password, and you're signed in as the first Admin. The card only
 takes the token from this machine or a private network address, and never makes an Admin without it.
 
+The card also asks **How will you use HomePort?**: the full portal (a homepage with your apps and widgets), or the
+[front door only](#front-door-only). You can switch later on *Admin > Portal > Portal settings*.
+
+### Front door only
+
+Some people, often small businesses, only want HomePort in front of their apps: one sign-in, the gate's access rules,
+and a home for docked apps like SHIP (people and identity) and Rigging (wiring), without a homepage. Choose **Front
+door only** on the first-run card, in Rigging's install wizard (the setup call's [`portalMode`](admin-api.md#setup-token)),
+or later under *How HomePort is used* on *Admin > Portal > Portal settings* (Admins only). Then:
+
+- After signing in, people land on a page with their docked apps and the apps behind the gate as large tiles, plus
+  their Account. Co-Admins and Admins also see the front door's status: how many apps are behind the gate, how people
+  sign in, and links to the gate and the docking page.
+- The homepage, its widgets, announcements, categories and every other tab are hidden from the menu, Ctrl K search,
+  the app launcher and the HomePort bar on gated apps. The launcher lists the docked apps and gated apps only.
+- The admin menu leaves out Homepage and Announcements (with the widget settings pages). They still open by address.
+- The Organizr-compatible homepage routes still answer, as if every widget were switched off
+  (`409 "<item> module is not enabled"`), so an API client sees an empty homepage.
+- Sign-in, the gate, forward auth, Dock and the admin API work exactly as in the full portal.
+
+Nothing is deleted. Switch back to **Full portal** and the homepage, widgets, tabs, categories and announcements are
+all as you left them.
+
 Or create the first Admin on the server with `create-admin` (a local account in the Admin group; the password
 is asked twice and not echoed, never put it on the command line):
 

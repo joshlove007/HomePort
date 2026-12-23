@@ -10,6 +10,15 @@ internal sealed class PortalSettings
 {
     public const string Section = "portal";
 
+    /// <summary>
+    /// <see cref="PortalMode.Full"/> (the default) or <see cref="PortalMode.FrontDoor"/>: HomePort as the whole portal, or
+    /// only its sign-in, the gate and docked apps. HomePort's own, set at first run or on Admin › Portal › Portal settings.
+    /// </summary>
+    public string Mode { get; set; } = PortalMode.Full;
+
+    [JsonIgnore]
+    public bool IsFrontDoor => PortalMode.Parse(Mode) == PortalMode.FrontDoor;
+
     /// <summary><c>top</c> or <c>bottom</c>: where tabs without a category go in the menu.</summary>
     public string UnsortedTabs { get; set; } = "top";
 

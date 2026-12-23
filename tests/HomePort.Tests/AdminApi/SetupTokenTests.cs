@@ -6,6 +6,7 @@ using HomePort.Data;
 using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
 using HomePort.Web.Hosting;
+using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -54,6 +55,29 @@ public sealed class SetupTokenTests
         agentToken,
     };
 
+    private static Task<bool> IsFrontDoorAsync(HomePortFactory factory) =>
+        factory.QueryAsync(db => PortalMode.IsFrontDoorAsync(new SettingsStore(db, TimeProvider.System), Cancel));
+
+    [Fact]
+    public async Task Setup_can_make_homeport_the_front_door_only_and_refuses_an_unknown_portal_mode()
+    {
+        using var factory = new HomePortFactory { Settings = [SetupOn] };
+        var token = await TokenFileAsync(factory);
+        var admin = new { username = "josh", password = Password };
+
+        using var unknown = await SetupAsync(factory, token, new { admin, portalMode = "kiosk" });
+        var nobodyYet = !await factory.QueryAsync(db => db.Users.AnyAsync(Cancel));
+        using var made = await SetupAsync(factory, token, new { admin, portalMode = "front-door" });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, unknown.StatusCode);
+        Assert.Equal("setup.invalid-portalmode", (await AdminApiTests.ProblemAsync(unknown)).GetProperty("code").GetString());
+        Assert.True(nobodyYet);
+        Assert.Equal(HttpStatusCode.Created, made.StatusCode);
+        Assert.True(await IsFrontDoorAsync(factory));
+        var audit = await factory.QueryAsync(db => db.AuditLog.SingleAsync(a => a.Action == "config.update", Cancel));
+        Assert.Equal(("setup", "Portal mode: full -> front-door"), (audit.Via, audit.Detail));
+    }
+
     [Fact]
     public async Task Setup_makes_the_first_admin_and_an_agent_token_and_then_the_token_is_dead()
     {
@@ -78,6 +102,8 @@ public sealed class SetupTokenTests
         Assert.Equal("setup", (await factory.QueryAsync(db => db.AuditLog.SingleAsync(a => a.Action == "setup.complete", Cancel))).Via);
         Assert.Equal("setup", (await factory.QueryAsync(db => db.AuditLog.SingleAsync(a => a.Action == "user.create", Cancel))).Via);
         Assert.False(File.Exists(Path.Combine(factory.DataPath, "setup-token")));
+        // No portalMode: the full portal, as before.
+        Assert.False(await IsFrontDoorAsync(factory));
 
         // The agent token works on the admin API...
         using var client = factory.AnonymousClient();
@@ -405,9 +431,32 @@ public sealed class SetupTokenTests
         Assert.Contains("id=\"signin-password\"", html, StringComparison.Ordinal);
     }
 
-    private static async Task<HttpResponseMessage> SetupFormAsync(HttpClient client, string ip, string token, string password, string confirm) =>
+    private static async Task<HttpResponseMessage> SetupFormAsync(HttpClient client, string ip, string token, string password, string confirm, string mode = PortalMode.Full) =>
         await SigninFixture.PostSignInPageAsync(client, ip, string.Empty, "setup",
-            ("SetupToken", token), ("Username", "josh"), ("Email", "josh@example.test"), ("Password", password), ("Confirm", confirm));
+            ("SetupToken", token), ("Username", "josh"), ("Email", "josh@example.test"), ("Password", password), ("Confirm", confirm), ("Mode", mode));
+
+    [Theory]
+    [InlineData(PortalMode.Full, false)]
+    [InlineData(PortalMode.FrontDoor, true)]
+    public async Task The_first_run_card_asks_how_homeport_will_be_used_and_keeps_the_answer(string mode, bool frontDoor)
+    {
+        using var factory = new HomePortFactory { Settings = [SetupOn] };
+        var token = await TokenFileAsync(factory);
+        using var client = factory.AnonymousClient();
+        const string ip = "192.168.1.20";
+
+        using var cardRequest = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin", UriKind.Relative));
+        cardRequest.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+        using var cardResponse = await client.SendAsync(cardRequest, Cancel);
+        var card = await cardResponse.Content.ReadAsStringAsync(Cancel);
+        using var made = await SetupFormAsync(client, ip, token, Password, Password, mode);
+
+        Assert.Contains("How will you use HomePort?", card, StringComparison.Ordinal);
+        Assert.Contains("<input type=\"radio\" name=\"Mode\" value=\"full\" checked", card, StringComparison.Ordinal);
+        Assert.Contains("<input type=\"radio\" name=\"Mode\" value=\"front-door\" />", card, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Redirect, made.StatusCode);
+        Assert.Equal(frontDoor, await IsFrontDoorAsync(factory));
+    }
 
     [Fact]
     public void A_setup_token_expires_and_works_only_once()

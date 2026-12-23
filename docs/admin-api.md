@@ -259,7 +259,8 @@ printf 'header = "Authorization: Bearer %s"\n' "$SETUP_TOKEN" |
     -H "Content-Type: application/json" \
     --data '{
       "admin": { "username": "josh", "email": "josh@example.com", "passwordFile": "/run/secrets/homeport_admin_pw" },
-      "agentToken": { "agentName": "Claude Code on josh-pc", "scopes": ["read", "config:plan"], "days": 1 }
+      "agentToken": { "agentName": "Claude Code on josh-pc", "scopes": ["read", "config:plan"], "days": 1 },
+      "portalMode": "full"
     }'
 ```
 
@@ -276,6 +277,10 @@ printf 'header = "Authorization: Bearer %s"\n' "$SETUP_TOKEN" |
   `password` in the body over HTTPS or from a loopback or private address. It's checked like any password (at least 8
   characters) and never repeated, logged or audited.
 - `agentToken` is optional; `scopes` defaults to `read` and `config:plan` (add `config:apply` for changes without approval), `days` to 7 (at most 30). `admin:high` is refused.
+- `portalMode` is optional: `full` (the default, the whole portal) or `front-door` ([front door only](deploy.md#front-door-only):
+  sign-in, the gate and docked apps, without a homepage). Rigging's install wizard sends it. Anything else is refused
+  with `setup.invalid-portalmode` (422). A change is audited as `config.update`; Admins switch it later on
+  *Admin > Portal > Portal settings*.
 - `agentToken.kind` `service` makes a service integration's token instead (Rigging, say): it must name whose items it
   may change in `ownerScope` (`rigging` or `external`, see [Owners](#owners)); `scopes` defaults to `read` and
   `config:plan`, `days` to 90.

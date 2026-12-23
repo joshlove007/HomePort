@@ -23,7 +23,8 @@ internal static partial class SetupEndpoints
     /// <param name="OwnerScope">Whose items the token may change (<c>rigging</c> or <c>external</c>); a service token must say.</param>
     internal sealed record SetupAgentToken(string? AgentName, IReadOnlyList<string>? Scopes, int? Days, string? AllowedNetworks, string? Kind = null, string? OwnerScope = null);
 
-    internal sealed record SetupRequest(SetupAdmin? Admin, SetupAgentToken? AgentToken);
+    /// <param name="PortalMode"><c>full</c> (the default) or <c>front-door</c>: how HomePort is used (<see cref="Tabs.PortalMode"/>).</param>
+    internal sealed record SetupRequest(SetupAdmin? Admin, SetupAgentToken? AgentToken, string? PortalMode = null);
 
     internal sealed record SetupAdminView(int Id, string Username);
 
@@ -137,6 +138,12 @@ internal static partial class SetupEndpoints
             return (null, Invalid("admin", "Send the first Admin: {\"admin\": {\"username\": ..., \"password\" or \"passwordFile\": ...}}."));
         }
 
+        var portalMode = Tabs.PortalMode.Parse(request.PortalMode);
+        if (request.PortalMode is not null && portalMode is null)
+        {
+            return (null, Invalid("portalMode", "portalMode is full (the default) or front-door."));
+        }
+
         var (password, passwordError) = await PasswordAsync(http, admin, setup, cancellationToken);
         if (passwordError is not null)
         {
@@ -207,6 +214,17 @@ internal static partial class SetupEndpoints
                 }
 
                 agentToken = new SetupTokenView(created!.Id, created.Name, created.Token, created.Expires, ApiTokenScopes.Parse(ApiTokenScopes.Format(scopes)));
+            }
+
+            if (portalMode is not null)
+            {
+                var store = new SettingsStore(db, time);
+                var before = await Tabs.PortalMode.IsFrontDoorAsync(store, cancellationToken) ? Tabs.PortalMode.FrontDoor : Tabs.PortalMode.Full;
+                if (portalMode != before)
+                {
+                    AdminAudit.Add(call, "config.update", Tabs.PortalMode.AuditText(before, portalMode));
+                    await Tabs.PortalMode.SaveAsync(store, portalMode, cancellationToken);
+                }
             }
 
             AdminAudit.Add(call, "setup.complete", $"{AdminAudit.Describe("User", user.Id, user.Username)} is the first Admin" +

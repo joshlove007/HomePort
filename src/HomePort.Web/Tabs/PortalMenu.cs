@@ -62,6 +62,12 @@ internal sealed class PortalMenu
 
     public bool UsesSidebar => Navigation == PortalNavigation.Sidebar;
 
+    /// <summary>
+    /// Front door only (<see cref="PortalMode"/>): <see cref="Tabs"/> holds only docked apps and apps behind the gate,
+    /// without categories, in the app launcher, and the start page is the front door's own.
+    /// </summary>
+    public bool FrontDoor => Settings.IsFrontDoor;
+
     /// <summary>All visible tabs in menu order.</summary>
     public required IReadOnlyList<MenuTab> Tabs { get; init; }
 
@@ -185,7 +191,7 @@ internal sealed class PortalMenu
         var categories = await db.Categories.AsNoTracking().ToListAsync(cancellationToken);
 
         var variables = TabUrlContext.For(http, user, groupName);
-
+        var docks = await Dock.DockApps.LoadAsync(settingsStore, cancellationToken);
 
         var visible = TabVisibility.Visible(tabs, caller.GroupId)
             .Select(tab => ToMenuTab(tab, variables))
@@ -199,8 +205,16 @@ internal sealed class PortalMenu
             visible.RemoveAll(tab => tab.Kind == TabKind.Speedtest);
         }
 
+        if (settings.IsFrontDoor)
+        {
+            // The front door lists docked apps and the apps behind the gate; every other tab is kept, only not shown.
+            var gated = http.RequestServices.GetService<Gate.Proxy.GateConfig>()?.Routes.Select(route => route.TabId).OfType<int>().ToHashSet() ?? [];
+            visible.RemoveAll(tab => Dock.DockedTab.For(tab, docks) is null && !gated.Contains(tab.Tab.Id));
+            navigation = PortalNavigation.Launcher;
+        }
+
         // Category 0 is "Unsorted"; tabs pointing at a deleted category are shown as unsorted too.
-        var sorted = categories.Where(c => c.CategoryId != 0).OrderBy(c => c.Order).ThenBy(c => c.Id).ToList();
+        var sorted = categories.Where(c => c.CategoryId != 0 && !settings.IsFrontDoor).OrderBy(c => c.Order).ThenBy(c => c.Id).ToList();
         var knownIds = sorted.Select(c => c.CategoryId).ToHashSet();
         var menuCategories = sorted
             .Select(c => new MenuCategory(
@@ -216,7 +230,7 @@ internal sealed class PortalMenu
             DisplayName = user?.NameToShow ?? caller.Username ?? string.Empty,
             Avatar = AvatarUrl(user?.Image),
             Settings = settings,
-            Docks = await Dock.DockApps.LoadAsync(settingsStore, cancellationToken),
+            Docks = docks,
             NoAppSearch = user is not null && (await settingsStore.GetAsync<UserPortalSettings>(PortalNavigation.UserSection(user.Id), cancellationToken)).NoAppSearch,
             Navigation = navigation,
             Tabs = visible,

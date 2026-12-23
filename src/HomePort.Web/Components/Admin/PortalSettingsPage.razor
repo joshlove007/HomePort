@@ -2,6 +2,7 @@
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @attribute [AdminNav("Portal settings", Icon = Icons.Material.Filled.Tune, Group = "Portal", Order = 30)]
+@attribute [AdminNavSection("Full portal or front door only", ModeHref, Icon = Icons.Material.Filled.DoorFront)]
 @attribute [AdminNavSection("Navigation", NavigationHref, Icon = Icons.Material.Filled.Menu)]
 @attribute [AdminNavSection("Showing apps inside HomePort", FramingHref, Icon = Icons.Material.Filled.WebAsset)]
 @attribute [AdminNavSection("Installable app", InstallableAppHref, Icon = Icons.Material.Filled.InstallDesktop, AdminsOnly = true)]
@@ -9,12 +10,14 @@
 @using HomePort.Web.Admin
 @using HomePort.Web.Pwa
 @using HomePort.Web.Tabs
+@inject NavigationManager Navigation
 
-@* How the portal behaves for everyone, in three cards of one style: navigation, what the portal may show inside
-   itself, and the installable app (Admins only). One unsaved-changes bar saves whichever changed. *@
+@* How the portal behaves for everyone, in cards of one style: full portal or front door only (Admins change it),
+   navigation, what the portal may show inside itself, and the installable app (Admins only). One unsaved-changes bar
+   saves whichever changed. *@
 <PageTitle>Portal settings · Admin · HomePort</PageTitle>
 
-<AdminPageShell Title="Portal settings" Description="How the portal lists tabs, which pages it may show inside itself, and whether it installs as an app.">
+<AdminPageShell Title="Portal settings" Description="How HomePort is used, how the portal lists tabs, which pages it may show inside itself, and whether it installs as an app.">
     <ChildContent>
         @if (_settings is null)
         {
@@ -23,28 +26,68 @@
         else
         {
             <MudStack Spacing="4">
+                <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="@ModeId">
+                    <div class="hp-settings-card-head">
+                        <MudText Typo="Typo.h6" HtmlTag="h2">How HomePort is used</MudText>
+                        <StatusBadge Status="AdminStatus.Ok" Label="@(_savedMode == PortalMode.FrontDoor ? "Front door only" : "Full portal")" />
+                    </div>
+                    <MudText Class="hp-settings-card-help">
+                        Front door only keeps one sign-in, the gate's access rules and your docked apps (like SHIP and Rigging), and hides
+                        the homepage, widgets, announcements and the tab list. Nothing is deleted: switch back to the full portal and
+                        everything is as you left it.
+                    </MudText>
+                    <MudRadioGroup T="string" @bind-Value="_mode" Disabled="_busy || !_isAdmin" Class="hp-radio-stack">
+                        <MudRadio T="string" Value="@PortalMode.Full" Color="Color.Primary">
+                            <span class="hp-radio-title">Full portal</span>
+                            <span class="hp-radio-hint">A homepage with your apps and widgets.</span>
+                        </MudRadio>
+                        <MudRadio T="string" Value="@PortalMode.FrontDoor" Color="Color.Primary">
+                            <span class="hp-radio-title">Front door only</span>
+                            <span class="hp-radio-hint">One sign-in and access rules for your apps, without a homepage.</span>
+                        </MudRadio>
+                    </MudRadioGroup>
+                    @if (!_isAdmin)
+                    {
+                        <MudText Typo="Typo.body2" Class="hp-settings-card-help">Only Admins can change this.</MudText>
+                    }
+                </MudPaper>
+
                 <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="@NavigationId">
                     <div class="hp-settings-card-head">
                         <MudText Typo="Typo.h6" HtmlTag="h2">Navigation</MudText>
                     </div>
-                    <MudText Class="hp-settings-card-help">How the portal lists tabs. People can pick their own style on their account page.</MudText>
+                    @if (_savedMode == PortalMode.FrontDoor)
+                    {
+                        @* Front door only has no sidebar or categories; their settings are kept for the full portal. *@
+                        <MudText Class="hp-settings-card-help">The front door lists its apps in the app launcher. The sidebar and category settings come back with the full portal.</MudText>
+                    }
+                    else
+                    {
+                        <MudText Class="hp-settings-card-help">How the portal lists tabs. People can pick their own style on their account page.</MudText>
+                    }
                     <MudStack Spacing="3">
-                        <MudSelect T="string" @bind-Value="_settings.NavigationStyle" Disabled="_busy" Label="Navigation style"
-                                   HelperText="One or the other: the sidebar (hidden and shown with the menu button), or the app launcher (9-dot button) with tabs at full width. Ctrl+K search works with both.">
-                            <MudSelectItem T="string" Value="@PortalNavigation.Sidebar">Sidebar</MudSelectItem>
-                            <MudSelectItem T="string" Value="@PortalNavigation.Launcher">App launcher</MudSelectItem>
-                        </MudSelect>
-                        <MudSelect T="string" @bind-Value="_settings.UnsortedTabs" Disabled="_busy" Label="Tabs without a category" HelperText="Where the sidebar lists tabs that aren't in a category.">
-                            <MudSelectItem T="string" Value="@("top")">Above the categories</MudSelectItem>
-                            <MudSelectItem T="string" Value="@("bottom")">Below the categories</MudSelectItem>
-                        </MudSelect>
+                        @if (_savedMode != PortalMode.FrontDoor)
+                        {
+                            <MudSelect T="string" @bind-Value="_settings.NavigationStyle" Disabled="_busy" Label="Navigation style"
+                                       HelperText="One or the other: the sidebar (hidden and shown with the menu button), or the app launcher (9-dot button) with tabs at full width. Ctrl+K search works with both.">
+                                <MudSelectItem T="string" Value="@PortalNavigation.Sidebar">Sidebar</MudSelectItem>
+                                <MudSelectItem T="string" Value="@PortalNavigation.Launcher">App launcher</MudSelectItem>
+                            </MudSelect>
+                            <MudSelect T="string" @bind-Value="_settings.UnsortedTabs" Disabled="_busy" Label="Tabs without a category" HelperText="Where the sidebar lists tabs that aren't in a category.">
+                                <MudSelectItem T="string" Value="@("top")">Above the categories</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("bottom")">Below the categories</MudSelectItem>
+                            </MudSelect>
+                        }
                         <MudSelect T="string" @bind-Value="_settings.IconBackgrounds" Disabled="_busy" Label="Icon backgrounds"
                                    HelperText="Behind the app icons in the sidebar, the launcher and search. Subtle helps dark or one-colour logos stand out.">
                             <MudSelectItem T="string" Value="@("none")">None</MudSelectItem>
                             <MudSelectItem T="string" Value="@("subtle")">Subtle</MudSelectItem>
                         </MudSelect>
-                        <MudSwitch T="bool" @bind-Value="_settings.ExpandCategoriesByDefault" Disabled="_busy" Color="Color.Primary" Label="Open every sidebar category when the portal loads" />
-                        <MudSwitch T="bool" @bind-Value="_settings.AutoCollapseCategories" Disabled="_busy" Color="Color.Primary" Label="Opening a sidebar category closes the others" />
+                        @if (_savedMode != PortalMode.FrontDoor)
+                        {
+                            <MudSwitch T="bool" @bind-Value="_settings.ExpandCategoriesByDefault" Disabled="_busy" Color="Color.Primary" Label="Open every sidebar category when the portal loads" />
+                            <MudSwitch T="bool" @bind-Value="_settings.AutoCollapseCategories" Disabled="_busy" Color="Color.Primary" Label="Opening a sidebar category closes the others" />
+                        }
                     </MudStack>
                 </MudPaper>
 
@@ -90,7 +133,7 @@
                     </MudPaper>
                 }
             </MudStack>
-            <UnsavedChangesBar Dirty="_saved.IsDirty(_settings) || _pwaSaved.IsDirty(_pwa)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+            <UnsavedChangesBar Dirty="_saved.IsDirty(_settings) || _pwaSaved.IsDirty(_pwa) || _mode != _savedMode" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
         }
     </ChildContent>
 </AdminPageShell>
@@ -98,6 +141,8 @@
 @code {
     // Each card is a section Ctrl K finds by name (AdminNavSection): the page with the card's id as its fragment.
     public const string Path = "/admin/portal";
+    internal const string ModeId = "mode";
+    internal const string ModeHref = Path + "#" + ModeId;
     internal const string NavigationId = "navigation";
     internal const string FramingId = "showing-apps";
     internal const string InstallableAppId = "installable-app";
@@ -112,6 +157,9 @@
     private readonly FormSnapshot _pwaSaved = new();
     private bool _pwaOffered;
     private bool _busy;
+    private bool _isAdmin;
+    private string _mode = PortalMode.Full;
+    private string _savedMode = PortalMode.Full;
 
     private protected override async Task LoadAsync()
     {
@@ -122,6 +170,8 @@
         settings.FrameSources = settings.LimitsFrameSources ? PortalSettings.TabFrameSources : PortalSettings.AnyFrameSources;
         _settings = settings;
         _saved.Take(settings);
+        _mode = _savedMode = settings.IsFrontDoor ? PortalMode.FrontDoor : PortalMode.Full;
+        _isAdmin = Caller.GroupId == GroupLevels.Admin;
         if (Caller.GroupId == GroupLevels.Admin)
         {
             _pwa = await ReadAsync(db => PwaSettings.ReadAsync(new SettingsStore(db, Time), CancellationToken.None));
@@ -134,13 +184,15 @@
     {
         _settings = _saved.Restore<PortalSettings>();
         _pwa = _pwa is null ? null : _pwaSaved.Restore<PwaSettings>();
+        _mode = _savedMode;
     }
 
-    // The menu and the installable app are separate sections; each is saved only when it changed. The installable app's
-    // choice is read first, since saving the menu reloads the page.
+    // The menu, the installable app and the mode are saved separately, each only when it changed. The other choices are
+    // read first, since saving the menu reloads the page; the mode goes last and reloads the whole page, admin menu included.
     private async Task SaveAsync()
     {
         bool? pwa = _pwa is not null && _pwaSaved.IsDirty(_pwa) ? _pwa.Enabled : null;
+        var mode = _mode != _savedMode ? _mode : null;
         if (_saved.IsDirty(_settings) && !await SaveMenuAsync())
         {
             return;
@@ -157,6 +209,37 @@
             {
                 _busy = false;
             }
+        }
+
+        if (mode is not null && await SaveModeAsync(mode))
+        {
+            Navigation.NavigateTo(Path, forceLoad: true);
+        }
+    }
+
+    // Admins only: it changes what HomePort is for everyone.
+    private async Task<bool> SaveModeAsync(string mode)
+    {
+        _busy = true;
+        try
+        {
+            return await ChangeInScopeAsync(async (services, caller) =>
+            {
+                if (caller.GroupId != GroupLevels.Admin || PortalMode.Parse(mode) is not { } valid)
+                {
+                    return AdminError.NotAuthorized;
+                }
+
+                var store = services.GetRequiredService<SettingsStore>();
+                var before = (await store.GetAsync<PortalSettings>(PortalSettings.Section)).IsFrontDoor ? PortalMode.FrontDoor : PortalMode.Full;
+                AdminAudit.Add(services.GetRequiredService<HomePortDb>(), caller, Time, "config.update", PortalMode.AuditText(before, valid));
+                await PortalMode.SaveAsync(store, valid, CancellationToken.None);
+                return null;
+            }, mode == PortalMode.FrontDoor ? "HomePort is now the front door only" : "The full portal is back") is null;
+        }
+        finally
+        {
+            _busy = false;
         }
     }
 

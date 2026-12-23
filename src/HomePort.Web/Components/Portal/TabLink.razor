@@ -41,12 +41,16 @@
     [Parameter]
     public bool Tile { get; set; }
 
-    private string LinkClass => Tile ? "hp-launcher-tile" : "hp-tablink";
+    /// <summary>A large tile on the front door's start page (<see cref="FrontDoorHome"/>).</summary>
+    [Parameter]
+    public bool Large { get; set; }
 
-    private string NameClass => Tile ? "hp-launcher-name" : "hp-tablink-name";
+    private string LinkClass => Large ? "hp-frontdoor-tile" : Tile ? "hp-launcher-tile" : "hp-tablink";
+
+    private string NameClass => Large ? "hp-frontdoor-name" : Tile ? "hp-launcher-name" : "hp-tablink-name";
 
     // Tile names are cut short, so the full name is a tooltip there.
-    private string? Title => Tile ? Tab.Name : null;
+    private string? Title => Tile || Large ? Tab.Name : null;
 
     private RenderFragment Icon => @<span class="hp-icon-tile"><TabIconView Icon="Tab.Icon" /></span>;
 

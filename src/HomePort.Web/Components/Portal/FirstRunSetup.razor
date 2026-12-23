@@ -84,6 +84,19 @@
                     <p id="firstrun-password-hint" class="hp-signin-hint">At least @PasswordDialog.MinimumLength characters.</p>
                     <label for="firstrun-confirm">Type the password again</label>
                     <input id="firstrun-confirm" name="Confirm" type="password" autocomplete="new-password" required />
+                    @* Rigging's install wizard asks the same (the setup call's portalMode); Admin › Portal settings changes it later. *@
+                    <fieldset class="hp-firstrun-mode">
+                        <legend>How will you use HomePort?</legend>
+                        <label class="hp-firstrun-choice">
+                            <input type="radio" name="Mode" value="@PortalMode.Full" checked="@(Mode != PortalMode.FrontDoor)" />
+                            <span><strong>Full portal</strong>: a homepage with your apps and widgets</span>
+                        </label>
+                        <label class="hp-firstrun-choice">
+                            <input type="radio" name="Mode" value="@PortalMode.FrontDoor" checked="@(Mode == PortalMode.FrontDoor)" />
+                            <span><strong>Front door only</strong>: one sign-in and access rules for your apps, without a homepage</span>
+                        </label>
+                        <p class="hp-signin-hint">You can switch later in Admin › Portal settings. Nothing is lost either way.</p>
+                    </fieldset>
                     <button type="submit" class="hp-button">Make Admin and sign in</button>
                 </form>
             </li>
@@ -131,6 +144,10 @@
     [SupplyParameterFromForm(FormName = "setup")]
     private string? Confirm { get; set; }
 
+    /// <summary><see cref="PortalMode.Full"/> or <see cref="PortalMode.FrontDoor"/>.</summary>
+    [SupplyParameterFromForm(FormName = "setup")]
+    private string? Mode { get; set; }
+
     private bool _addressAccepted;
 
     // Blazor only runs a form's handler if that form is on the page, so a post always renders it first (the token may
@@ -173,7 +190,8 @@
             return;
         }
 
-        var request = new SetupEndpoints.SetupRequest(new SetupEndpoints.SetupAdmin(Username?.Trim(), string.IsNullOrWhiteSpace(Email) ? null : Email.Trim(), Password, null), null);
+        var request = new SetupEndpoints.SetupRequest(new SetupEndpoints.SetupAdmin(Username?.Trim(), string.IsNullOrWhiteSpace(Email) ? null : Email.Trim(), Password, null), null,
+            PortalMode.Parse(Mode));
         var (result, error) = await SetupEndpoints.TrySetupAsync(HttpContext, SetupToken?.Trim(), request, aborted);
         if (error is not null)
         {

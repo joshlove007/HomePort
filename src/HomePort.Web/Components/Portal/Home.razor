@@ -21,6 +21,10 @@
     </HeadContent>
     <p class="hp-muted" data-hp-signin-redirect="@AuthSetup.SignInPath"><a href="@AuthSetup.SignInPath">Sign in</a> to see your apps.</p>
 }
+else if (_frontDoor)
+{
+    <FrontDoorHome />
+}
 else if (_selected is null)
 {
     <section class="hp-hero hp-stack">
@@ -107,6 +111,7 @@ else
     private PortalMenu _menu = default!;
     private MenuTab? _selected;
     private bool _guestRedirect;
+    private bool _frontDoor;
     private TabFrameHints _hints = new();
     private Uri _portal = default!;
 
@@ -115,11 +120,18 @@ else
         // Apps in the panes may sign in through popups (SecurityHeaders.FramingPageOpenerPolicy).
         HttpContext.Response.Headers[SecurityHeaders.OpenerPolicyHeader] = SecurityHeaders.FramingPageOpenerPolicy;
         _menu = await PortalMenu.GetAsync(HttpContext);
-        if (Name is null && !_menu.Caller.IsSignedIn && _menu.Tabs.Count == 0)
+        if (Name is null && !_menu.Caller.IsSignedIn && (_menu.Tabs.Count == 0 || _menu.FrontDoor))
         {
             // Not a server redirect: that would lose a #<name> deep link. Never cached, it changes as tabs do.
             _guestRedirect = true;
             HttpContext.Response.Headers.CacheControl = "no-store";
+            return;
+        }
+
+        if (Name is null && _menu.FrontDoor)
+        {
+            // Front door only: the start page lists the apps; each opens at /tab/<name>.
+            _frontDoor = true;
             return;
         }
 

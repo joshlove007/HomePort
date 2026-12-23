@@ -164,7 +164,11 @@
         // Not prerendered: what the live connection knows; the launcher stays empty and header.js reports the theme.
         Header ??= new HeaderModel { SignedIn = user.IsSignedIn, DisplayName = user.Username ?? string.Empty, ShowAdmin = true, ShowAdminButton = false, Tag = "Admin" };
         _isDarkMode = Theme == HeaderTheme.Dark;
-        _visibleItems = [.. AdminNav.Items.Where(item => user.Meets(item.MaxLevel))];
+        await using (var scope = Scopes.CreateAsyncScope())
+        {
+            var frontDoor = await PortalMode.IsFrontDoorAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None);
+            _visibleItems = AdminNav.ForMode(AdminNav.Items.Where(item => user.Meets(item.MaxLevel)), frontDoor);
+        }
         _folded = ParseFolded(NavFolded, AdminNav.Arrange(_visibleItems).Select(group => group.Group).OfType<string>());
         if (user.Meets(GroupLevels.Admin))
         {

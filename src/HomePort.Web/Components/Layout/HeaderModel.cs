@@ -75,8 +75,8 @@ public sealed record HeaderModel
     internal static async Task<HeaderModel> ForPortalAsync(HttpContext http, PortalMenu menu, bool failed)
     {
         var path = http.Request.Path;
-        var onShell = path == "/" || path.StartsWithSegments("/tab", StringComparison.OrdinalIgnoreCase);
-        var current = path == "/" ? menu.DefaultTab
+        var onShell = (path == "/" && !menu.FrontDoor) || path.StartsWithSegments("/tab", StringComparison.OrdinalIgnoreCase);
+        var current = path == "/" ? (menu.FrontDoor ? null : menu.DefaultTab)
             : onShell ? menu.Find(http.GetRouteValue("Name") as string)
             : null;
         return new HeaderModel
