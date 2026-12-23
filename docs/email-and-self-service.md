@@ -41,29 +41,36 @@ if you want, create their own accounts. All of it is set up by an **Admin** (Co-
 On by default once email is set up (switch it off on *Recovery & sign-up*). The sign-in page's **Forgot password?**
 then opens HomePort's reset page (`/signin/recover`).
 
-- People type their user name, principal name (UPN) or any of their email addresses; the email always goes to the
-  account's primary address. The page **always answers the same way**, whether or not an account
-  matches, and the work (the lookup included) happens in the background, so neither the answer nor how long it takes
-  tells anyone which accounts exist.
+- People type their user name, principal name (UPN) or any of their email addresses. The email goes to the account's
+  primary address **and every other address** on it, as separate messages, so no address sees the others. An account
+  with no usable primary address can still reset through one of its other addresses. The page **always answers the same
+  way**, whether or not an account matches, and the work (the lookup included) happens in the background, so neither
+  the answer nor how long it takes tells anyone which accounts exist.
+- Several accounts may list the same other address (a family mailbox, say). Each is handled on its own, and each email
+  names its account. One request handles at most 5 accounts, those the typed text names (user name, principal name or
+  primary address) first.
 - **Accounts with a HomePort password** get a link that works **once**, for **30 minutes**. Only the newest link
   works, and a link stops working when the account's email or password changes. Opening it changes nothing (mail
   scanners open links too); the person then chooses a new password under the usual rules (at least 8 characters).
   That signs the account out on every device and emails a "your password was changed" notice. **Two-factor sign-in
-  stays on**: the next sign-in still asks for the code.
+  stays on**: the next sign-in still asks for the code. Changing the account's primary or other addresses ends a link
+  already sent.
 - **Directory (LDAP / Active Directory) and single sign-on accounts** can't be reset by HomePort. They get an email
   saying so, with the sign-in page's external reset link (*Admin > Sign-in*, "Forgot password link") when one is set.
   That link is also shown on the reset page for directory accounts. While email reset is off, the sign-in page links
   straight to the external link, as before.
 - **Admins and Co-Admins** are told by email to ask another admin (or run `admin set-password` on the server), unless
-  you switch on *Admins and Co-Admins too*. Off by default: whoever can read an admin's mailbox would otherwise own
-  HomePort.
-- Disabled and locked accounts, and accounts without a usable email (imported `@placeholder.eml` ones), get nothing.
-- **Limits**: 5 requests per 15 minutes from one address, 3 emails per hour per account, 10 bad or used links per 15
-  minutes from one address (reset and confirmation links together, whether opened or submitted; opening a link that
-  works counts nothing). A reset also clears the account's sign-in lockout.
+  you switch on *Admins and Co-Admins too*. Off by default: whoever can read an admin's mailbox (any of their
+  addresses) would otherwise own HomePort.
+- Disabled and locked accounts, and accounts without any usable address (imported `@placeholder.eml` ones), get
+  nothing.
+- **Limits**: 5 requests per 15 minutes from one address, 3 reset emails per hour per account (each sent to all its
+  addresses), 10 bad or used links per 15 minutes from one address (reset and confirmation links together, whether
+  opened or submitted; opening a link that works counts nothing). A reset also clears the account's sign-in lockout.
 - **Audit log**: `user.recovery_request` (a link was emailed), `user.recovery_request.refused` (nothing sent, or
   only a notice, and why; a request that matched no account is recorded without what was typed),
-  `user.recovery_request.error` (the email couldn't be sent), `user.password_reset`, `user.password_reset.rejected`.
+  `user.recovery_request.error` (some or all of the emails couldn't be sent; an address that fails doesn't stop the
+  others), `user.password_reset`, `user.password_reset.rejected`.
 - Organizr's `POST /api/v2/users/recover` (body `email`) does the same and answers 200 with one message for every
   address. Unlike Organizr, it never replaces the password itself.
 
@@ -72,6 +79,24 @@ The optional *Text on the reset page* replaces the page's short explanation.
 HomePort has no username reminder of its own. If another site offers one (SHIP's `/forgot-username`, for example), set
 *Forgot username link* on *Admin > Sign-in* and the sign-in page shows **Forgot username?** (or *Its text*) next to the
 other links. It's hidden while the link is empty, and only `http(s)://` addresses are shown.
+
+## Other email addresses
+
+An account's *Other email addresses* are delivery addresses. Password reset emails, "your password was changed"
+notices and (for admins) [security alerts](development.md#security-alerts) go to them as well as to the primary
+address, one message per address. They are **not** sign-in names and don't identify the account: any number of accounts
+may list the same one, including another account's primary address or user name. There's no limit on their number (the
+list holds up to 100,000 characters; the admin API takes bodies up to 64,000).
+
+Because reset links go there, changing them is sensitive:
+
+- On their own profile, people give their current password (HomePort's or the directory's) to change them. An account
+  with no password (single sign-on only) can't change them itself; an admin can.
+- For an API token, changing them is High risk.
+- Every change made in HomePort is audited, and the addresses known before it get a notice.
+- Addresses a directory or single sign-on provider manages stay read-only and come from there. A provider that doesn't
+  vouch for its names doesn't supply them, and its standard `email` claim only counts when the provider vouches for that
+  address. Map other-address claims only to ones people can't edit freely.
 
 ## Self-registration
 

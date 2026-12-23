@@ -226,18 +226,27 @@ attributes section (`Components/Admin/UserAttributesSection.razor`, Admins only)
   directory photo refresh). It only writes the fields that source manages, only through the link that sign-in used,
   in its own scope and write transaction; failures never affect the sign-in. A value the source no longer has clears
   the field; an entry that couldn't be read changes nothing. It never renames an account (`Username`), and never takes
-  a principal name or address another account has as user name, principal name or address: the old principal name or
-  email stays, a conflicting other address is left out of the list, and a warning and a `user.attributes-collision`
-  audit entry say which. Changes are audited as `user.attributes`. OIDC
+  a principal name or email another account has as user name, principal name or email: the old value stays, and a
+  warning and a `user.attributes-collision` audit entry say which. Other addresses are taken as the source gives them.
+  Changes are audited as `user.attributes`. OIDC
   providers only fill the principal name and addresses when they vouch for their names (Entra members of the
   configured tenant, presets with a login claim, generic providers with "trust usernames"), and the standard `email`
   claim only when the provider vouches for that address.
-- **Sign-in names.** The password sign-in finds the account by user name, else by principal name, primary or other
+- **Other addresses are delivery addresses, not identity.** Password reset mail, "password changed" notices and
+  security alerts go to them too, each address in its own message (`MailAddresses.Of`, `AccountMail`; copies beyond
+  the first wait in `MailOutbox`'s own queue, so a long list holds nobody up). Any number of accounts may list one:
+  `TakenByAsync` and `HoldersAsync` leave them out, and only `ListingAsync` (password reset requests) reads them.
+  There's no limit on their number; `User.OtherEmailsLimit` (100,000 characters) is a sanity bound.
+- **Changing other addresses** in HomePort is a sensitive change (`OtherEmailChanges`): on `/account` it takes the
+  current password again (`OwnerConfirmation`, checked like a sign-in; accounts without a password can't), a token
+  needs `admin:high`, sent reset links stop working, the change is audited and the addresses known before it are
+  emailed once it's committed (`HomePortDb.OnCommit`).
+- **Sign-in names.** The password sign-in finds the account by user name, else by principal name or primary
   address when exactly one account has it (`UserIdentity.FindForSignInAsync`); several accounts mean none, with the
   same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the
   directory link and the lockout counter (`id:<user id>`) are the same whatever was typed. Account creation, edits
-  and new SSO accounts refuse a user name or address that is another account's user name, principal name or address
-  (`UserIdentity.TakenByAsync`). Both compare identifiers with one rule, `UserIdentity.Key` (trimmed, Unicode NFC,
+  and new SSO accounts refuse a user name or address that is another account's user name, principal name or primary
+  address (`UserIdentity.TakenByAsync`). Both compare identifiers with one rule, `UserIdentity.Key` (trimmed, Unicode NFC,
   invariant lower case), in code rather than in SQLite, whose NOCASE only folds ASCII. An account single sign-on creates only gets an email the provider vouches for
   (`OidcIdentity.TrustedEmail`) and no other account has; otherwise it starts without one.
 
@@ -337,7 +346,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   or audit a message body: reset and confirmation emails carry tokens.
 - **Links in emails** use `mailer.LinkBase(settings)`: the email page's `portalUrl`, else `HomePort__PublicUrl`;
   never the request's host. `CanSendLinksAsync` says whether email and a link base are both there.
-- **Background work**: `MailOutbox.TryQueue((services, ct) => ...)` runs work (in its own scope) one item at a time.
+- **Background work**: `MailOutbox.TryQueue((services, ct) => ...)` runs work (in its own scope) one item at a time;
+  `TryQueueCopies` is a second queue for the copies to people's further addresses.
   Anything whose answer must not depend on an account existing queues the whole job there, lookup included.
 - **Tokens** (`SelfService/AccountTokens.cs`, table `AccountTokens`): 32 random bytes, only SHA-256 stored, deleted
   when used inside the caller's write transaction. A reset row carries the account's email and security stamp and
@@ -345,7 +355,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   account only exists once the link is used).
 - **Password reset** (`SelfService/PasswordRecovery.cs`): `/signin/recover` and the compat `POST /api/v2/users/recover`
   call `RequestAsync`, which only checks the per-address limit and queues `ProcessAsync`. That finds accounts with
-  `UserIdentity.HoldersAsync` (user name, principal name, any address) and mails each one's primary address.
+  `UserIdentity.HoldersAsync` (user name, principal name, primary address), then `ListingAsync` (other addresses),
+  and mails every address of each.
   `RecoveryKind` decides per
   account (eligible, directory, single sign-on, admin while `recoveryForAdmins` is off, blocked, no usable email),
   reusing `PasswordChange.OfferAsync`. `/signin/reset?token=` shows the form (a GET changes nothing); `ResetAsync`
@@ -355,7 +366,7 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   off by default. New accounts get `AuthSource = "register"` (`Registration.AuthSource`), `IdentifiersTrusted =
   false`, and a group from `Registration.GroupAsync` (never Admin, Co-Admin or Guest; null closes registration). Name
   checks go through `UserRules.CheckUsernameAsync`/`CheckEmailAsync` (`UserIdentity.TakenByAsync`: anyone's user
-  name, principal name or address) plus directory link subjects. Directory sign-in
+  name, principal name or primary address) plus directory link subjects. Directory sign-in
   refuses to reach a `register` account unless it is linked to it (`PasswordSignIn.UseExistingAccountAsync`).
 - **Limits**: `SelfService/RequestLimits.cs` (singleton, sliding windows per key, bounded memory): `recover-ip:`,
   `recover-user:`, `link-ip:`, `register-ip:` and `mail-test:<admin id>`; the plugins add `invite-ip:`,
@@ -1372,14 +1383,16 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   dropped. The bound counts every alert not finished: queued, being sent or waiting to retry. A few at a time, each delivery
   with one snapshot of the settings and secrets (`SecurityAlertConfig`) that every retry reuses, so a retry never
   sends one server's token to another. Two retries with backoff, waited out without holding a worker, through email
-  (`Mailer`, to each chosen account still in the Admin group separately, so only a refused address is retried and
-  audited; each try first checks the account is still an Admin, enabled, unlocked and at that address), a webhook (JSON `POST`, header
+  (`Mailer`, to each address of each chosen account still in the Admin group separately, so only a refused address is
+  retried and audited; other addresses go after everything else without holding a worker; each try first checks the
+  account is still an Admin, enabled, unlocked and has that address), a webhook (JSON `POST`, header
   `X-HomePort-Signature-256: sha256=<hex HMAC-SHA256 of the body>`) and ntfy (JSON publish, optional bearer token).
   Webhook and ntfy are https only and go through `SecurityAlertNetwork`: the frame check's connection rules, plus
   private LAN addresses only with the channel's "Allow LAN addresses". Each delivery is listed on the page
   (`SecurityAlertDeliveries`, 30 days); a failure is audited as `alerts.delivery-failed` with the channel and reason,
   never the payload. Each channel's (each recipient's, for email) outcome is recorded with the alert's id and the job
-  (`SecurityAlertDelivery.AlertId`, `.Target`: `webhook`, `ntfy`, `email:<user id>`), once, and the alert is only
+  (`SecurityAlertDelivery.AlertId`, `.Target`: `webhook`, `ntfy`, `email:<user id>`, or for another address
+  `email:<user id>:<address hash>`), once, and the alert is only
   finished when every job's outcome is recorded; an alert taken up again after a restart, clean or not, only runs the
   jobs not recorded yet, so a recorded delivery is never sent again. A failure to prepare a delivery (reading the
   settings, secrets or recipients, or for email the mail settings and password read before each try) or to record an outcome keeps the alert (or that job) pending and tries again a minute later without using up a try; a
