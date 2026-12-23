@@ -24,6 +24,12 @@ internal static class AgentScopes
     public const string Backups = "backups";
 
     /// <summary>
+    /// A Logbook sender's scope (docs/logbook-events.md §5.1): only on a service token of Rigging or SHIP, never with
+    /// another scope, and it works only on the Logbook routes.
+    /// </summary>
+    public const string LogbookWrite = "logbook:write";
+
+    /// <summary>
     /// The interim scope for High-risk changes until plans can be approved: only an Admin confirming with a two-factor
     /// code can put it on a token, for at most <see cref="HighMaxLifetime"/>, and never a token or the setup call.
     /// </summary>
@@ -49,6 +55,7 @@ internal static class AgentScopes
         (GateWrite, "Change the built-in gate and forward auth. Letting more people in is High risk."),
         (SecretsWrite, "Set secret values (passwords, keys). They can never be read back."),
         (Backups, "Make, list and download database backups and exports."),
+        (LogbookWrite, "Send signed Logbook events, for Rigging's or SHIP's service token only, and on its own."),
         (AdminHigh, "High-risk changes (sign-in, Admins, the gate's doors) without a plan approval. At most 24 hours; needs your two-factor code."),
     ];
 

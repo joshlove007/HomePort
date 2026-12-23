@@ -262,7 +262,8 @@
     // A scope both APIs share (once the gate's land in /api/v2) is listed once, under the Organizr-compatible API.
     private IEnumerable<(string Name, string Description)> AdminApiScopes =>
         AgentScopes.All.Where(scope => (_agent || !ApiTokenScopes.All.Any(v2 => v2.Name == scope.Name)) &&
-                                       !(_agent && _kind == ApiToken.KindService && scope.Name == AgentScopes.AdminHigh));
+                                       !(_agent && _kind == ApiToken.KindService && scope.Name == AgentScopes.AdminHigh) &&
+                                       !(scope.Name == AgentScopes.LogbookWrite && !(_agent && _kind == ApiToken.KindService)));
 
     private static readonly string[] MainAgentScopes = [AgentScopes.Read, AgentScopes.ConfigPlan, AgentScopes.ConfigApply];
 
@@ -428,6 +429,7 @@
         _extending = token;
         _extendCode = null;
         _extendDays = token.Scopes.Contains(AgentScopes.AdminHigh) ? 1
+            : token.Scopes.Contains(AgentScopes.LogbookWrite) ? ApiTokenRules.MaxDays
             : token.Kind == ApiToken.KindAgent ? ApiTokensAdmin.AgentDefaultDays : ApiTokenRules.DefaultDays;
         Focus.Open("#hp-token-extend");
     }

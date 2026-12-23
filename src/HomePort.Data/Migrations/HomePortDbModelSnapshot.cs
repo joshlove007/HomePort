@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223060606_AddDirectorySignInDisabled";
+    public override string LastMigrationId => "20261223081844_AddLogbookSources";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1019,6 +1019,84 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.ToTable("KnownDevices");
             });
 
+        modelBuilder.Entity("HomePort.Data.LogbookKey", b =>
+            {
+                b.Property<string>("KeyId")
+                    .HasMaxLength(22)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("SourceId")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("KeyId");
+
+                b.ToTable("LogbookKeys");
+            });
+
+        modelBuilder.Entity("HomePort.Data.LogbookSource", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime?>("Approved")
+                    .HasColumnType("TEXT");
+
+                b.Property<byte[]>("CurrentKey")
+                    .IsRequired()
+                    .HasColumnType("BLOB");
+
+                b.Property<int>("Generation")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Kind")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("LastHeard")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("Registered")
+                    .HasColumnType("TEXT");
+
+                b.Property<byte[]>("RegisteredKey")
+                    .IsRequired()
+                    .HasColumnType("BLOB");
+
+                b.Property<string>("Source")
+                    .IsRequired()
+                    .HasMaxLength(60)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SourceUrl")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("State")
+                    .IsRequired()
+                    .HasMaxLength(10)
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("TokenId")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Source");
+
+                b.HasIndex("TokenId")
+                    .IsUnique();
+
+                b.ToTable("LogbookSources");
+            });
+
         modelBuilder.Entity("HomePort.Data.Secret", b =>
             {
                 b.Property<string>("Name")
@@ -1497,6 +1575,16 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasForeignKey("UserId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("HomePort.Data.LogbookSource", b =>
+            {
+                b.HasOne("HomePort.Data.ApiToken", "Token")
+                    .WithMany()
+                    .HasForeignKey("TokenId")
+                    .OnDelete(DeleteBehavior.SetNull);
+
+                b.Navigation("Token");
             });
 
         modelBuilder.Entity("HomePort.Data.Session", b =>

@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Contract | 1.0 |
-| Status | Contract 1.0 draft. HomePort intake not built yet. |
+| Status | Contract 1.0 draft. HomePort has pairing (the token, registration, approval, status read and self-revoke); events and key rotation aren't built yet. |
 | Owner | HomePort, which owns intake, the Logbook and alerts |
 | Senders | Rigging first (its types: [Rigging #39](https://github.com/joshlove007/Rigging/pull/39), `docs/design-events.md`), SHIP's events-out next, later any docked app |
 | Files | This page, [`vectors/pairing-words.txt`](vectors/pairing-words.txt), and `vectors/events-v1.json` ([section 11](#11-test-vectors), added with intake) |

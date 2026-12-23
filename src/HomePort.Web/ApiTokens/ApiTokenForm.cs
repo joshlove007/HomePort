@@ -20,13 +20,23 @@ internal sealed class ApiTokenForm(int days, IEnumerable<string> scopes)
 
     public void Toggle(string scope, bool on)
     {
-        if (on)
+        if (!on)
         {
-            Scopes.Add(scope);
+            Scopes.Remove(scope);
+            return;
+        }
+
+        // logbook:write goes alone, and lasts a year.
+        if (scope == AgentScopes.LogbookWrite)
+        {
+            Scopes.Clear();
+            ChosenDays = ApiTokenRules.MaxDays;
         }
         else
         {
-            Scopes.Remove(scope);
+            Scopes.Remove(AgentScopes.LogbookWrite);
         }
+
+        Scopes.Add(scope);
     }
 }
