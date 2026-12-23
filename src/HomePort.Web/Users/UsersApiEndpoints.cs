@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
+using HomePort.Web.Users.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -12,7 +13,7 @@ namespace HomePort.Web.Users;
 /// <c>/api/admin/v1/users</c> (docs/admin-api.md "People and groups"): the people, with the Users page's own code
 /// (<see cref="UserFormSave"/>, <see cref="SessionActions"/>, <see cref="UserSignIns"/>) and its rules. Everything needs
 /// the <c>users</c> scope; a token's change to an Admin or Co-Admin, making one, letting a locked or disabled account in
-/// again, setting a password or resetting two-factor sign-in is High risk.
+/// again, changing an email address (primary or other), setting a password or resetting two-factor sign-in is High risk.
 /// </summary>
 internal static class UsersApiEndpoints
 {
@@ -226,7 +227,7 @@ internal static class UsersApiEndpoints
             }
 
             var lastBefore = await AdminAudit.LastIdAsync(call.Db, cancellationToken);
-            if (await UserFormSave.UpdateAsync(call.Db, call.Caller, id, form, call.Time, cancellationToken) is { } refused)
+            if (await UserFormSave.UpdateAsync(call.Db, call.Services.GetRequiredService<Mail.MailOutbox>(), call.Caller, id, form, call.Time, cancellationToken) is { } refused)
             {
                 return refused;
             }
@@ -316,8 +317,8 @@ internal static class UsersApiEndpoints
     /// <summary>
     /// High-risk parts of a change to <paramref name="user"/> that <paramref name="form"/> makes, for a token: anything about an
     /// Admin or Co-Admin, making one, letting a locked or disabled account sign in again, and renaming an account or changing
-    /// its primary email. Directory sign-in and the apps behind HomePort go by the user name, and password recovery sends to
-    /// the email, so either is as good as taking the account over.
+    /// its email addresses. Directory sign-in and the apps behind HomePort go by the user name, and password recovery sends to
+    /// the primary and other addresses, so either is as good as taking the account over.
     /// </summary>
     private static AdminError? HighRiskChange(AdminCall call, User user, UserForm form) =>
         user.GroupId <= GroupLevels.CoAdmin ? call.HighRisk("Changing an Admin's or Co-Admin's account", HighRefusal)
@@ -325,6 +326,7 @@ internal static class UsersApiEndpoints
         : (user.Locked && !form.Locked) || (user.Disabled && !form.Disabled) ? call.HighRisk("Letting a locked or disabled account sign in again", HighRefusal)
         : !string.Equals(form.Username.Trim(), user.Username, StringComparison.Ordinal) ? call.HighRisk("Renaming an account", HighRefusal)
         : !UserRules.SameIdentifier(Trimmed(user.Email), Trimmed(form.Email)) ? call.HighRisk("Changing an account's email address", HighRefusal)
+        : OtherEmailChanges.Differ(user, form.OtherEmailList()) ? call.HighRisk("Changing an account's other email addresses", HighRefusal)
         : null;
 
     /// <summary>A group given as its level or its stored name (ignoring ASCII case, as group names are unique); the gate's own aliases don't apply to people.</summary>

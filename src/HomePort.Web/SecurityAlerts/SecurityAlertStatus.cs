@@ -59,7 +59,7 @@ internal sealed record SecurityAlertStatus(int EventsOn, IReadOnlyList<AlertChan
         }
     }
 
-    /// <param name="emailRecipients">How many of the chosen admins an alert would reach now (<see cref="SecurityAlertChannels.RecipientsAsync"/>).</param>
+    /// <param name="emailRecipients">How many addresses of the chosen admins an alert would reach now (<see cref="SecurityAlertChannels.RecipientsAsync"/>).</param>
     /// <param name="lastDelivered">
     /// Whether a channel's latest alert arrived (for email, at every admin it went to), or null if nothing went through it yet.
     /// </param>

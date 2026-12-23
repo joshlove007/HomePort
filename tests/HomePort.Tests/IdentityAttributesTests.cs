@@ -34,30 +34,48 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
     }
 
     [Fact]
-    public async Task People_sign_in_with_their_principal_name_or_any_address_and_the_directory_checks_their_user_name()
+    public async Task People_sign_in_with_their_principal_name_or_primary_address_and_the_directory_checks_their_user_name()
     {
         await UseLdapAsync();
         AddPerson("bea", "Bea", "bea.upn@corp.example", "bea@corp.example", "bea.home@home.example");
         Assert.Equal(HttpStatusCode.OK, await SignInAsync("bea"));
 
-        foreach (var name in new[] { "BEA.UPN@corp.example", "bea@corp.example", "bea.home@home.example" })
+        foreach (var name in new[] { "BEA.UPN@corp.example", "bea@corp.example" })
         {
             Assert.Equal(HttpStatusCode.OK, await SignInAsync(name));
         }
 
-        Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("bea.home@home.example", "Wrong-pass-1"));
-        Assert.All(fixture.Ldap.Binds.Where(b => b.Name.StartsWith("bea", StringComparison.Ordinal)), b => Assert.Equal("bea@corp.test", b.Name));
+        // An other address is only for delivery.
+        Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("bea.home@home.example"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("bea@corp.example", "Wrong-pass-1"));
+        Assert.All(fixture.Ldap.Binds.Where(b => b.Name.StartsWith("bea", StringComparison.Ordinal) && !b.Name.StartsWith("bea.home", StringComparison.Ordinal)), b => Assert.Equal("bea@corp.test", b.Name));
         Assert.Single(await fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.Where(u => u.Username.StartsWith("bea")).ToListAsync(Cancel)));
     }
 
     [Fact]
-    public async Task Local_accounts_take_their_principal_name_and_other_addresses_too()
+    public async Task Local_accounts_sign_in_with_their_principal_name_but_not_an_other_address()
     {
         await UseLocalAsync();
         await fixture.AddUserAsync("cleo", "Cleo-pass-1", change: u => (u.PrincipalName, u.OtherEmails) = ("cleo@long.example", "cleo.alt@example.test"));
 
         Assert.Equal(HttpStatusCode.OK, await SignInAsync("Cleo@Long.Example", "Cleo-pass-1"));
-        Assert.Equal(HttpStatusCode.OK, await SignInAsync("CLEO.ALT@example.test", "Cleo-pass-1"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("cleo.alt@example.test", "Cleo-pass-1"));
+    }
+
+    [Fact]
+    public async Task An_other_address_never_makes_someone_elses_sign_in_name_ambiguous()
+    {
+        await UseLocalAsync();
+        var owner = await fixture.AddUserAsync("owner-mo", "Mo-pass-1", email: "mo@example.test", change: u => u.PrincipalName = "mo@corp.example");
+        await fixture.AddUserAsync("lister-ned", "Ned-pass-1", change: u => u.OtherEmails = "mo@example.test\nmo@corp.example\nowner-mo");
+
+        foreach (var name in new[] { "owner-mo", "mo@example.test", "mo@corp.example" })
+        {
+            Assert.Equal(HttpStatusCode.OK, await SignInAsync(name, "Mo-pass-1"));
+            Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync(name, "Ned-pass-1"));
+        }
+
+        Assert.Null(await fixture.WithScopeAsync(s => UserIdentity.TakenByAsync(s.GetRequiredService<HomePortDb>(), "mo@example.test", owner.Id, Cancel)));
     }
 
     [Fact]
@@ -65,7 +83,7 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
     {
         await UseLocalAsync();
         var first = await fixture.AddUserAsync("dup-one", "Dup-pass-1", email: "shared@example.test");
-        await fixture.AddUserAsync("dup-two", "Dup-pass-2", change: u => u.OtherEmails = "shared@example.test");
+        await fixture.AddUserAsync("dup-two", "Dup-pass-2", email: "shared@example.test");
         using var client = fixture.Factory.AnonymousClient();
 
         using var shared = await SigninFixture.CompatLoginAsync(client, SigninFixture.NewIp(), ("username", "shared@example.test"), ("password", "Dup-pass-1"));
@@ -106,15 +124,14 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
         Assert.Equal(HttpStatusCode.OK, await SignInAsync("fay"));
 
         var fay = await UserAsync("fay");
-        Assert.Equal(("fay@corp.example", "fay.mail@corp.example", "fay.other@corp.example"), (fay.PrincipalName, fay.Email, fay.OtherEmails));
+        // The other addresses are only delivery addresses, so another account's address is taken as the directory gives it.
+        Assert.Equal(("fay@corp.example", "fay.mail@corp.example", "fay.other@corp.example\ntaken@corp.example"), (fay.PrincipalName, fay.Email, fay.OtherEmails));
         var unchanged = await fixture.ReloadAsync(holder.Id);
         Assert.Equal(("held@corp.example", "taken@corp.example"), (unchanged.PrincipalName, unchanged.Email));
         var collisions = (await AuditAsync("user.attributes-collision")).Where(a => a.UserId == fay.Id).ToList();
-        Assert.Equal(3, collisions.Count);
+        Assert.Equal(2, collisions.Count);
         Assert.All(collisions, a => Assert.Contains($"account {holder.Id}", a.Detail, StringComparison.Ordinal));
-        // The principal name and email keep their old values; the other address is only left out of the new list.
-        Assert.Equal(2, collisions.Count(a => a.Detail!.EndsWith("; kept the old value", StringComparison.Ordinal)));
-        Assert.Single(collisions, a => a.Detail!.Contains("the other email address from", StringComparison.Ordinal) && a.Detail.EndsWith("; left that address out", StringComparison.Ordinal));
+        Assert.All(collisions, a => Assert.EndsWith("; kept the old value", a.Detail, StringComparison.Ordinal));
         Assert.Contains(fixture.Factory.Logs.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("already belongs to account", StringComparison.Ordinal));
         // Typing the principal name still finds its holder, never Fay.
         Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("held@corp.example"));
@@ -185,16 +202,17 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
     }
 
     [Fact]
-    public async Task New_and_changed_accounts_cant_take_another_accounts_principal_name_or_address()
+    public async Task New_and_changed_accounts_cant_take_another_accounts_principal_name_or_address_but_may_take_an_other_address()
     {
         await UseLocalAsync();
-        await fixture.AddUserAsync("jo", null, change: u => (u.PrincipalName, u.OtherEmails) = ("jo@corp.example", "jo.alt@example.test"));
+        await fixture.AddUserAsync("jo", null, email: "jo@example.test", change: u => (u.PrincipalName, u.OtherEmails) = ("jo@corp.example", "jo.alt@example.test"));
         var other = await fixture.AddUserAsync("kim", null);
         var admin = await fixture.AddUserAsync("attr-admin2", null, GroupLevels.Admin);
         using var client = await fixture.Factory.SignedInClientAsync(admin);
 
         (await PostAsync(client, "/api/v2/users", new { username = "jo@corp.example", password = "pw", email = "x@example.test" })).AssertError(HttpStatusCode.Conflict, "Username: jo@corp.example or Email: x@example.test is already taken");
-        (await PutAsync(client, $"/api/v2/users/{other.Id}", new { email = "jo.alt@example.test" })).AssertError(HttpStatusCode.Conflict, "Email: jo.alt@example.test is already taken");
+        (await PutAsync(client, $"/api/v2/users/{other.Id}", new { email = "jo@example.test" })).AssertError(HttpStatusCode.Conflict, "Email: jo@example.test is already taken");
+        (await PutAsync(client, $"/api/v2/users/{other.Id}", new { email = "jo.alt@example.test" })).AssertSuccess("User info updated");
     }
 
     [Fact]
@@ -393,7 +411,8 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
             return await fixture.WithScopeAsync(async s =>
             {
                 var db = s.GetRequiredService<HomePortDb>();
-                return (await Web.Admin.AdminWrite.RunAsync(db, () => UserFormSave.UpdateAsync(db, caller, user.Id, form, TimeProvider.System, Cancel), Cancel))?.Message;
+                return (await Web.Admin.AdminWrite.RunAsync(db, () => UserFormSave.UpdateAsync(
+                    db, s.GetRequiredService<Web.Mail.MailOutbox>(), caller, user.Id, form, TimeProvider.System, Cancel), Cancel))?.Message;
             });
         }
 
@@ -418,25 +437,55 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
     public async Task A_local_user_edits_their_own_display_name_principal_name_and_other_addresses_on_the_account_page()
     {
         await UseLocalAsync();
-        var user = await fixture.AddUserAsync("quin", null, email: "quin@example.test");
+        var user = await fixture.AddUserAsync("quin", "Quin-pass-1", email: "quin@example.test", change: u => u.OtherEmails = "quin.old@example.test");
+        await fixture.AddUserAsync("quin-other", null, email: "taken.by.other@example.test");
+        await fixture.Factory.UpdateAsync(db =>
+        {
+            db.AccountTokens.Add(new AccountToken { Purpose = AccountToken.ResetPurpose, TokenHash = "quin", UserId = user.Id, Email = "quin@example.test", SecurityStamp = user.SecurityStamp, Created = DateTime.UtcNow, Expires = DateTime.UtcNow.AddMinutes(30) });
+            return db.SaveChangesAsync(Cancel);
+        });
         using var client = await fixture.Factory.SignedInClientAsync(user);
+        var typed = "Quin.Home@example.test\nquin@example.test\ntaken.by.other@example.test";
 
-        using var saved = await PostProfileAsync(client, ("DisplayName", "Quin Example"), ("PrincipalName", "quin@corp.example"), ("OtherEmails", "Quin.Home@example.test\nquin@example.test"));
+        // Changing the other addresses takes the password again.
+        foreach (var (password, message) in new[] { ("", "Enter your current password"), ("Wrong-pass-1", "isn&#x27;t right") })
+        {
+            using var refused = await PostProfileAsync(client, ("DisplayName", "Quin Example"), ("OtherEmails", typed), ("CurrentPassword", password));
+            Assert.Contains(message, await refused.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        }
+
+        var unchanged = await fixture.ReloadAsync(user.Id);
+        Assert.Equal(((string?)null, "quin.old@example.test"), (unchanged.DisplayName, unchanged.OtherEmails));
+
+        using var saved = await PostProfileAsync(client, ("DisplayName", "Quin Example"), ("PrincipalName", "quin@corp.example"), ("OtherEmails", typed), ("CurrentPassword", "Quin-pass-1"));
 
         Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
         var html = await client.GetStringAsync(saved.Headers.Location!, Cancel);
         Assert.Contains("Your details were saved.", html, StringComparison.Ordinal);
         Assert.Contains("<h1 id=\"profile-name\">Quin Example</h1>", html, StringComparison.Ordinal);
         var after = await fixture.ReloadAsync(user.Id);
-        // The primary address isn't repeated among the others.
-        Assert.Equal(("Quin Example", "quin@corp.example", "quin.home@example.test"), (after.DisplayName, after.PrincipalName, after.OtherEmails));
+        // The primary address isn't repeated among the others, and another account's address is fine.
+        Assert.Equal(("Quin Example", "quin@corp.example", "quin.home@example.test\ntaken.by.other@example.test"), (after.DisplayName, after.PrincipalName, after.OtherEmails));
         Assert.Contains(await AuditAsync("user.update"), a => a.UserId == user.Id && a.Detail!.Contains("display name, principal name, other emails", StringComparison.Ordinal));
+        Assert.False(await fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().AccountTokens.AnyAsync(t => t.UserId == user.Id, Cancel)));
 
-        var holder = await fixture.AddUserAsync("quin-other", null, email: "taken.by.other@example.test");
-        using var refused = await PostProfileAsync(client, ("DisplayName", "Quin"), ("PrincipalName", "quin@corp.example"), ("OtherEmails", "taken.by.other@example.test"));
-        Assert.Contains("Email: taken.by.other@example.test is already taken", await refused.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
-        Assert.Equal("Quin Example", (await fixture.ReloadAsync(user.Id)).DisplayName);
-        Assert.Equal("taken.by.other@example.test", (await fixture.ReloadAsync(holder.Id)).Email);
+        // Sending the same addresses back doesn't need the password.
+        using var renamed = await PostProfileAsync(client, ("DisplayName", "Quin"), ("PrincipalName", "quin@corp.example"), ("OtherEmails", "taken.by.other@example.test\r\nquin.home@example.test"));
+        Assert.Equal(HttpStatusCode.Redirect, renamed.StatusCode);
+        Assert.Equal("Quin", (await fixture.ReloadAsync(user.Id)).DisplayName);
+    }
+
+    [Fact]
+    public async Task An_account_without_a_password_cant_change_its_own_other_addresses()
+    {
+        await UseLocalAsync();
+        var user = await fixture.AddUserAsync("sso-only", null, change: u => u.OtherEmails = "sso.only@example.test");
+        using var client = await fixture.Factory.SignedInClientAsync(user);
+
+        using var refused = await PostProfileAsync(client, ("OtherEmails", "attacker@example.test"), ("CurrentPassword", "anything"));
+
+        Assert.Contains("Your account has no password to confirm this with", await refused.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Equal("sso.only@example.test", (await fixture.ReloadAsync(user.Id)).OtherEmails);
     }
 
     [Fact]
@@ -463,9 +512,9 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
     [Fact]
     public async Task Other_addresses_too_long_together_are_refused_by_edits_and_kept_out_by_sync_never_cut_short()
     {
-        // 17 valid addresses of about 250 characters: under the 20-address limit, over the 4000-character column.
+        // 420 valid addresses of about 250 characters: over the 100,000-character bound.
         static string Long(int i) => $"u{i}{new string('x', 50)}@{new string('a', 60)}.{new string('b', 60)}.{new string('c', 60)}.example.test";
-        var addresses = Enumerable.Range(1, 17).Select(Long).ToArray();
+        var addresses = Enumerable.Range(1, 420).Select(Long).ToArray();
         Assert.All(addresses, a => Assert.InRange(a.Length, 240, 254));
 
         await UseLdapAsync();
@@ -485,7 +534,7 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
             return await UserIdentityEdits.SetOtherEmailsAsync(db, row, addresses, [], Cancel);
         });
         Assert.NotNull(error);
-        Assert.Contains("HomePort keeps at most 4000", error.Message, StringComparison.Ordinal);
+        Assert.Contains("HomePort keeps at most 100000", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -521,7 +570,7 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
         await fixture.AddUserAsync("olaf-u", "Olaf-pass-1", change: u => u.PrincipalName = "Ölaf@corp.example");
         // Data from before this rule: two accounts sharing an address that only differs in a non-ASCII letter's case.
         await fixture.AddUserAsync("unal-a", "Unal-pass-1", change: u => u.PrincipalName = "Ünal@x.example");
-        await fixture.AddUserAsync("unal-b", "Unal-pass-2", change: u => u.OtherEmails = "ünal@x.example");
+        await fixture.AddUserAsync("unal-b", "Unal-pass-2", email: "ünal@x.example");
 
         var refusals = await fixture.WithScopeAsync(async s =>
         {

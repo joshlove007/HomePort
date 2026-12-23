@@ -80,7 +80,7 @@ internal sealed partial class PasswordSignIn(
     public static string NormalizeUsername(string? username) => DirectoryIdentity.NormalizeName(username);
 
     /// <summary>
-    /// Checks a user name (or principal name, or any of the account's email addresses) and password. Doesn't sign in:
+    /// Checks a user name (or principal name, or primary email address) and password. Doesn't sign in:
     /// call <see cref="CompleteAsync"/> after any two-factor check. Every failure counts towards the lockout of the
     /// account, however it was named. The directory is asked with the account's own user name once the typed name found
     /// it, so the bind, the directory link and the lockout are the same whichever name was typed.

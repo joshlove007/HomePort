@@ -35,9 +35,11 @@ public sealed class User
 
     /// <summary>
     /// Further email addresses (AD <c>otherMailbox</c>, say), one per line, lower case, without duplicates, never the
-    /// primary <see cref="Email"/> or <see cref="GuestEmail"/>. People may type any of them at the password sign-in.
+    /// primary <see cref="Email"/> or <see cref="GuestEmail"/>. Delivery addresses only: password reset and security
+    /// emails go to them as well. They don't identify the account, so several accounts may list the same one.
     /// </summary>
-    [MaxLength(OtherEmailsLimit)]
+    // SQLite doesn't enforce the length, so the mapping keeps the value its migrations have; OtherEmailsLimit is the bound.
+    [MaxLength(4000)]
     public string? OtherEmails { get; set; }
 
     /// <summary>
@@ -54,8 +56,11 @@ public sealed class User
     /// </summary>
     public Guid? DirectoryObjectId { get; set; }
 
-    /// <summary>The most characters <see cref="OtherEmails"/> holds.</summary>
-    public const int OtherEmailsLimit = 4000;
+    /// <summary>
+    /// The most characters <see cref="OtherEmails"/> holds: thousands of addresses. There's no limit on their number; this
+    /// only stops a runaway value.
+    /// </summary>
+    public const int OtherEmailsLimit = 100_000;
 
     /// <summary>The addresses in <see cref="OtherEmails"/>.</summary>
     public IReadOnlyList<string> OtherEmailList() =>

@@ -134,7 +134,7 @@ public sealed partial class PasswordRecoveryTests : IClassFixture<SelfServiceFix
     }
 
     [Fact]
-    public async Task A_principal_name_or_any_address_finds_the_account_and_the_link_goes_to_its_primary_address()
+    public async Task A_principal_name_or_any_address_finds_the_account_and_the_link_goes_to_every_address_separately()
     {
         await UseDefaultsAsync();
         await _fixture.AddUserAsync("reset-upn", Password, email: "reset-upn@example.test", change: u =>
@@ -148,12 +148,85 @@ public sealed partial class PasswordRecoveryTests : IClassFixture<SelfServiceFix
         foreach (var typed in new[] { "reset.upn@CORP.example.test", "reset-old@example.test" })
         {
             Assert.Equal(unknown, SelfServiceFixture.Card(await RequestAsync(typed, SigninFixture.NewIp())));
-            var mail = await _fixture.Smtp.WaitForAsync(m => m.To == "reset-upn@example.test" && !seen.Contains(m.Body));
-            seen.Add(mail.Body);
-            Assert.Contains("/signin/reset?token=", mail.Body, StringComparison.Ordinal);
+            var tokens = new List<string>();
+            foreach (var to in new[] { "reset-upn@example.test", "reset-alias@example.test", "reset-old@example.test" })
+            {
+                var mail = await _fixture.Smtp.WaitForAsync(m => m.To == to && !seen.Contains(m.To + m.Body));
+                seen.Add(mail.To + mail.Body);
+                Assert.Contains("\"reset-upn\"", mail.Body, StringComparison.Ordinal);
+                tokens.Add(SelfServiceFixture.TokenIn(mail.Body));
+            }
+
+            Assert.Single(tokens.Distinct());
+        }
+    }
+
+    [Fact]
+    public async Task A_shared_address_reaches_each_account_listing_it_and_cant_crowd_out_the_account_it_names()
+    {
+        await UseDefaultsAsync();
+        const string Shared = "reset-family@example.test";
+        for (var i = 0; i < PasswordRecovery.MatchLimit + 1; i++)
+        {
+            await _fixture.AddUserAsync($"family-{i}", Password, change: u => u.OtherEmails = Shared);
         }
 
-        Assert.DoesNotContain(_fixture.Smtp.Messages, m => m.To is "reset-alias@example.test" or "reset-old@example.test" or "Reset.UPN@corp.example.test");
+        // Made last, so only being named by the address puts it ahead.
+        var owner = await _fixture.AddUserAsync("family-owner", Password, email: Shared);
+
+        await RequestAsync(Shared, SigninFixture.NewIp());
+
+        foreach (var name in new[] { "family-owner", "family-0", $"family-{PasswordRecovery.MatchLimit - 2}" })
+        {
+            await _fixture.Smtp.WaitForAsync(m => m.To == Shared && m.Body.Contains($"\"{name}\"", StringComparison.Ordinal));
+        }
+
+        Assert.Single(await TokensAsync(owner.Id));
+        Assert.Equal(PasswordRecovery.MatchLimit, _fixture.Smtp.Messages.Count(m => m.To == Shared));
+    }
+
+    [Fact]
+    public async Task An_account_with_only_other_addresses_recovers_and_one_refused_address_doesnt_stop_the_rest()
+    {
+        await UseDefaultsAsync();
+        var user = await _fixture.AddUserAsync("reset-others", Password, change: u =>
+            u.OtherEmails = "others-bad@example.test\nothers-a@example.test\nothers-b@example.test");
+        _fixture.Smtp.RefuseRecipient = to => to == "others-bad@example.test";
+        try
+        {
+            await RequestAsync("reset-others", SigninFixture.NewIp());
+
+            var token = SelfServiceFixture.TokenIn((await _fixture.Smtp.WaitForAsync(m => m.To == "others-a@example.test")).Body);
+            await _fixture.Smtp.WaitForAsync(m => m.To == "others-b@example.test");
+            await _fixture.WaitForAuditAsync(PasswordRecovery.RequestAction + ".error", a => a.UserId == user.Id && a.Detail!.StartsWith("1 of 3 emails", StringComparison.Ordinal));
+            using var client = _fixture.Factory.AnonymousClient();
+            var changed = await SelfServiceFixture.TextAsync(await ResetAsync(client, SigninFixture.NewIp(), $"{PasswordRecovery.ResetPath}?token={token}", token, NewPassword, NewPassword));
+            Assert.Contains("Password changed", changed, StringComparison.Ordinal);
+            await _fixture.Smtp.WaitForAsync(m => m.To == "others-b@example.test" && m.Subject == "Your HomePort password was changed");
+        }
+        finally
+        {
+            _fixture.Smtp.RefuseRecipient = null;
+        }
+    }
+
+    [Fact]
+    public async Task Changing_your_own_other_addresses_tells_the_addresses_known_before()
+    {
+        await UseDefaultsAsync();
+        var user = await _fixture.AddUserAsync("notice-me", Password, email: "notice-me@example.test", change: u => u.OtherEmails = "notice-old@example.test");
+        using var client = await _fixture.Factory.SignedInClientAsync(user);
+
+        using var saved = await SelfServiceFixture.PostPageAsync(client, SigninFixture.NewIp(), "/account", "profile-details",
+            [("OtherEmails", "notice-new@example.test"), ("CurrentPassword", Password)]);
+
+        Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
+        foreach (var to in new[] { "notice-me@example.test", "notice-old@example.test" })
+        {
+            await _fixture.Smtp.WaitForAsync(m => m.To == to && m.Subject == "Your HomePort email addresses were changed");
+        }
+
+        Assert.DoesNotContain(_fixture.Smtp.Messages, m => m.To == "notice-new@example.test");
     }
 
     [Fact]

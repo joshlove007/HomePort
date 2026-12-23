@@ -52,12 +52,13 @@ internal enum ResetResult
 
 /// <summary>
 /// "Forgot password?" for HomePort's own passwords. A request (user name, principal name or any of the account's email
-/// addresses; the email goes to the primary one) always gets the same answer and
-/// is handled in the background (<see cref="MailOutbox"/>), lookup included, so neither the answer nor its timing says
-/// whether the account exists. An eligible account gets a single-use link valid for 30 minutes
-/// (<see cref="AccountTokens"/>); directory and single sign-on accounts are told where to reset their password instead.
-/// Using the link sets a new password under the usual rules, signs the account out everywhere and keeps two-factor
-/// sign-in as it is. Requests are limited per address and per account, bad links per address, and all of it is audited.
+/// addresses) always gets the same answer and is handled in the background (<see cref="MailOutbox"/>), lookup included,
+/// so neither the answer nor its timing says whether the account exists. Email goes to the account's primary address
+/// and every other one, as separate messages (<see cref="AccountMail"/>). An eligible account gets a single-use link
+/// valid for 30 minutes (<see cref="AccountTokens"/>); directory and single sign-on accounts are told where to reset
+/// their password instead. Using the link sets a new password under the usual rules, signs the account out everywhere
+/// and keeps two-factor sign-in as it is. Requests are limited per address and per account, bad links per address, and
+/// all of it is audited.
 /// </summary>
 internal static class PasswordRecovery
 {
@@ -67,6 +68,9 @@ internal static class PasswordRecovery
     public const int RequestsPerAddress = 5;
     public const int EmailsPerAccount = 3;
     public const int BadLinksPerAddress = 10;
+
+    /// <summary>The most accounts one request is handled for.</summary>
+    public const int MatchLimit = 5;
 
     public static readonly TimeSpan AddressWindow = TimeSpan.FromMinutes(15);
     public static readonly TimeSpan AccountWindow = TimeSpan.FromHours(1);
@@ -124,11 +128,14 @@ internal static class PasswordRecovery
             return;
         }
 
-        // The user name, principal name or any of the account's addresses, compared like sign-in and the collision checks
-        // compare them. Imports can repeat an address, so a few accounts may match; each is handled on its own, and the
-        // email always goes to the account's primary address, whichever of its names or addresses was typed.
-        var ids = await UserIdentity.HoldersAsync(db, identifier, 5, cancellationToken);
-        var users = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id)).OrderBy(u => u.Id).ToListAsync(cancellationToken);
+        // The user name, principal name or any of the account's addresses, compared like sign-in compares them. Imports can
+        // repeat an address and any number of accounts may list the same other one, so a few accounts may match; each is
+        // handled on its own, and its email goes to its own addresses, whatever was typed. The accounts the text names
+        // (user name, principal name, primary address) come first, so ones that only list it can't crowd them out.
+        var ids = await UserIdentity.HoldersAsync(db, identifier, MatchLimit, cancellationToken);
+        ids.AddRange(await UserIdentity.ListingAsync(db, identifier, ids, MatchLimit - ids.Count, cancellationToken));
+        var found = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id)).ToListAsync(cancellationToken);
+        var users = found.OrderBy(u => ids.IndexOf(u.Id)).ToList();
         if (users.Count == 0)
         {
             Audit(db, time, null, RequestAction + ".refused", $"no account matched; ip={ip}");
@@ -158,12 +165,13 @@ internal static class PasswordRecovery
         var db = services.GetRequiredService<HomePortDb>();
         var time = services.GetRequiredService<TimeProvider>();
         var kind = await KindAsync(db, ldap, settings, user, cancellationToken);
-        var to = user.Email ?? string.Empty;
-        OutgoingMail? notice = kind switch
+        var addresses = MailAddresses.Of(user);
+        var username = user.Username;
+        Func<string, OutgoingMail>? notice = kind switch
         {
-            RecoveryKind.Directory => SelfServiceEmails.ManagedElsewhere(to, user.Username, directory: true, DirectoryResetLink(signin, settings)),
-            RecoveryKind.SingleSignOn => SelfServiceEmails.ManagedElsewhere(to, user.Username, directory: false, ExternalResetLink(signin)),
-            RecoveryKind.AdminAccount => SelfServiceEmails.AdminNotByEmail(to, user.Username),
+            RecoveryKind.Directory => to => SelfServiceEmails.ManagedElsewhere(to, username, directory: true, DirectoryResetLink(signin, settings)),
+            RecoveryKind.SingleSignOn => to => SelfServiceEmails.ManagedElsewhere(to, username, directory: false, ExternalResetLink(signin)),
+            RecoveryKind.AdminAccount => to => SelfServiceEmails.AdminNotByEmail(to, username),
             _ => null,
         };
         if (kind is RecoveryKind.Blocked or RecoveryKind.NoEmail)
@@ -173,11 +181,13 @@ internal static class PasswordRecovery
             return;
         }
 
+        var sentTo = addresses.Count == 1 ? MailAddresses.Mask(addresses[0])
+            : string.Create(CultureInfo.InvariantCulture, $"{MailAddresses.Mask(addresses[0])} and {addresses.Count - 1} more");
         if (notice is not null)
         {
-            Audit(db, time, user, RequestAction + ".refused", $"{Describe(kind)}: told so by email to {MailAddresses.Mask(to)}; ip={ip}");
+            Audit(db, time, user, RequestAction + ".refused", $"{Describe(kind)}: told so by email to {sentTo}; ip={ip}");
             await db.SaveChangesAsync(cancellationToken);
-            await SendAsync(services, user, notice, cancellationToken);
+            await SendAsync(services, user, addresses, notice, cancellationToken);
             return;
         }
 
@@ -185,34 +195,37 @@ internal static class PasswordRecovery
         await AccountTokens.PurgeExpiredAsync(db, now, cancellationToken);
         // Only the newest link works.
         await db.AccountTokens.Where(t => t.UserId == user.Id && t.Purpose == AccountToken.ResetPurpose).ExecuteDeleteAsync(cancellationToken);
-        var row = new AccountToken { Purpose = AccountToken.ResetPurpose, TokenHash = string.Empty, UserId = user.Id, Email = to, SecurityStamp = user.SecurityStamp };
+        var row = new AccountToken { Purpose = AccountToken.ResetPurpose, TokenHash = string.Empty, UserId = user.Id, Email = user.Email ?? string.Empty, SecurityStamp = user.SecurityStamp };
         var token = AccountTokens.Issue(db, row, now, AccountTokens.ResetLifetime);
-        Audit(db, time, user, RequestAction, $"reset link emailed to {MailAddresses.Mask(to)}; ip={ip}");
+        Audit(db, time, user, RequestAction, $"reset link emailed to {sentTo}; ip={ip}");
         await db.SaveChangesAsync(cancellationToken);
 
         var link = Mailer.Link(linkBase, $"{ResetPath.TrimStart('/')}?token={token}");
-        if (!await SendAsync(services, user, SelfServiceEmails.ResetLink(to, user.Username, link), cancellationToken))
-        {
-            await db.AccountTokens.Where(t => t.Id == row.Id).ExecuteDeleteAsync(cancellationToken);
-        }
+        // A link nobody received is withdrawn.
+        await SendAsync(services, user, addresses, to => SelfServiceEmails.ResetLink(to, username, link), cancellationToken, unsent: row.Id);
     }
 
-    /// <summary>Sends, or audits why it couldn't. Never throws for a mail failure.</summary>
-    private static async Task<bool> SendAsync(IServiceProvider services, User user, OutgoingMail mail, CancellationToken cancellationToken)
-    {
-        try
+    /// <summary>
+    /// Sends to each address, and audits what couldn't be sent. Never throws for a mail failure. When nothing at all was
+    /// sent, the token <paramref name="unsent"/> is deleted.
+    /// </summary>
+    private static Task SendAsync(
+        IServiceProvider services, User user, IReadOnlyList<string> addresses, Func<string, OutgoingMail> compose, CancellationToken cancellationToken, int? unsent = null) =>
+        AccountMail.SendAsync(services, addresses, compose, async (provider, delivery, token) =>
         {
-            await services.GetRequiredService<Mailer>().SendAsync(mail, cancellationToken);
-            return true;
-        }
-        catch (MailException exception)
-        {
-            var db = services.GetRequiredService<HomePortDb>();
-            Audit(db, services.GetRequiredService<TimeProvider>(), user, RequestAction + ".error", exception.Message);
-            await db.SaveChangesAsync(cancellationToken);
-            return false;
-        }
-    }
+            if (delivery.Problem is not { } problem)
+            {
+                return;
+            }
+
+            var db = provider.GetRequiredService<HomePortDb>();
+            Audit(db, provider.GetRequiredService<TimeProvider>(), user, RequestAction + ".error", problem);
+            await db.SaveChangesAsync(token);
+            if (delivery.Sent == 0 && unsent is { } id)
+            {
+                await db.AccountTokens.Where(t => t.Id == id).ExecuteDeleteAsync(token);
+            }
+        }, cancellationToken);
 
     public static async Task<RecoveryKind> KindAsync(HomePortDb db, LdapSettings ldap, SelfServiceSettings settings, User user, CancellationToken cancellationToken)
     {
@@ -221,7 +234,7 @@ internal static class PasswordRecovery
             return RecoveryKind.Blocked;
         }
 
-        if (!MailAddresses.IsUsable(user.Email))
+        if (MailAddresses.Of(user).Count == 0)
         {
             return RecoveryKind.NoEmail;
         }
@@ -243,7 +256,8 @@ internal static class PasswordRecovery
 
     /// <summary>
     /// The account a reset link is for, while the link still works: unexpired and unused, recovery still on, the
-    /// account still eligible, with the same email and security stamp as when the link was sent. Null otherwise.
+    /// account still eligible, with the same primary email and security stamp as when the link was sent (a change of
+    /// the other addresses deletes the link). Null otherwise.
     /// </summary>
     public static async Task<User?> CheckLinkAsync(IServiceProvider services, string? token, CancellationToken cancellationToken)
     {
@@ -313,7 +327,7 @@ internal static class PasswordRecovery
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == row.UserId, cancellationToken);
-        if (user is null || user.SecurityStamp != row.SecurityStamp || !UserRules.SameIdentifier(user.Email, row.Email))
+        if (user is null || user.SecurityStamp != row.SecurityStamp || !UserRules.SameIdentifier(user.Email ?? string.Empty, row.Email))
         {
             return null;
         }
@@ -389,8 +403,8 @@ internal static class PasswordRecovery
         await transaction.CommitAsync(cancellationToken);
 
         services.GetRequiredService<SignInThrottle>().RecordSuccess(SignInThrottle.AccountKey(user.Id));
-        var notice = SelfServiceEmails.PasswordChanged(user.Email!, user.Username);
-        services.GetRequiredService<MailOutbox>().TryQueue((provider, ct) => SendAsync(provider, user, notice, ct));
+        var addresses = MailAddresses.Of(user);
+        services.GetRequiredService<MailOutbox>().TryQueue((provider, ct) => SendAsync(provider, user, addresses, to => SelfServiceEmails.PasswordChanged(to, user.Username), ct));
         return ResetResult.Changed;
     }
 

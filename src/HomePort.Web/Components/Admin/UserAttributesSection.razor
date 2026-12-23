@@ -209,9 +209,9 @@ else
     private static string Help(Card card, IdentityField field) => field switch
     {
         IdentityField.Username => "Shown read-only; HomePort never renames an account" + (card.IsDirectory ? string.Empty : ". Names new accounts"),
-        IdentityField.OtherEmails => card.IsDirectory
+        IdentityField.OtherEmails => (card.IsDirectory
             ? "All values of each attribute count; from proxyAddresses only the smtp: entries"
-            : "All values of each claim count",
+            : "All values of each claim count") + ". Password reset emails go to them",
         _ => "Several names: the first with a value wins",
     };
 

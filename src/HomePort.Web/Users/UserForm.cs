@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Mail;
 using HomePort.Web.Users.Identity;
 
 namespace HomePort.Web.Users;
@@ -83,7 +84,7 @@ internal static class UserFormSave
         return null;
     }
 
-    public static async Task<AdminError?> UpdateAsync(HomePortDb db, CurrentUser caller, int id, UserForm form, TimeProvider time, CancellationToken cancellationToken)
+    public static async Task<AdminError?> UpdateAsync(HomePortDb db, MailOutbox outbox, CurrentUser caller, int id, UserForm form, TimeProvider time, CancellationToken cancellationToken)
     {
         var user = await db.Users.FindAsync([id], cancellationToken);
         if (user is null)
@@ -96,6 +97,8 @@ internal static class UserFormSave
             return notAdmin;
         }
 
+        var known = MailAddresses.Of(user);
+        var othersChange = OtherEmailChanges.Differ(user, form.OtherEmailList());
         var changed = new List<string>();
         var identifierChanged = false;
         var username = form.Username.Trim();
@@ -175,6 +178,11 @@ internal static class UserFormSave
         }
 
         AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
+        if (othersChange && changed.Contains("other emails"))
+        {
+            OtherEmailChanges.Announce(db, outbox, known, user.Username);
+        }
+
         await db.SaveChangesAsync(cancellationToken);
         return null;
     }

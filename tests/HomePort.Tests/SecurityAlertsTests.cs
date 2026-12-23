@@ -1092,6 +1092,40 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task Alert_email_goes_to_admins_other_addresses_too_each_address_once()
+    {
+        await using var smtp = new SelfService.FakeSmtpServer();
+        await StoreAsync(HomePort.Web.Mail.MailSettings.Section, new HomePort.Web.Mail.MailSettings
+        {
+            Host = "127.0.0.1",
+            Port = smtp.Port,
+            Security = HomePort.Web.Mail.MailSettings.SecurityNone,
+            FromAddress = "homeport@example.test",
+        });
+        var first = await Factory.AddUserAsync("alerts-other-one", GroupLevels.Admin);
+        var second = await Factory.AddUserAsync("alerts-other-two", GroupLevels.Admin);
+        await Factory.UpdateAsync(async db =>
+        {
+            var one = await db.Users.SingleAsync(u => u.Id == first.Id, Ct);
+            (one.Email, one.OtherEmails) = ("one-admin@example.test", "team-alerts@example.test\none-phone@example.test");
+            var two = await db.Users.SingleAsync(u => u.Id == second.Id, Ct);
+            (two.Email, two.OtherEmails) = (null, "team-alerts@example.test\ntwo-phone@example.test");
+            await db.SaveChangesAsync(Ct);
+        });
+        await UseSettingsAsync(s => s.Email = new() { Enabled = true, UserIds = [first.Id, second.Id] });
+
+        var alert = new SecurityAlert(SecurityEvent.ImportRun, $"Other addresses check {Guid.NewGuid():N}", "Synthetic", Now, "other-addresses-check");
+        await DeliverWithOwnSenderAsync(alert);
+
+        Assert.Equal(
+            ["one-admin@example.test", "one-phone@example.test", "team-alerts@example.test", "two-phone@example.test"],
+            smtp.Messages.Where(m => m.Subject == SecurityAlertPayload.EmailSubject(alert)).Select(m => m.To).Order(StringComparer.Ordinal));
+        var rows = await ReadDbAsync(db => db.SecurityAlertDeliveries.Where(d => d.AlertId == alert.Id).ToListAsync(Ct));
+        Assert.Equal(4, rows.Select(d => d.Target).Distinct().Count());
+        Assert.All(rows, d => Assert.True(d.Delivered));
+    }
+
+    [Fact]
     public async Task Urgent_alerts_go_before_the_backlog()
     {
         await UseWebhookAsync();

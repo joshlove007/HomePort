@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using HomePort.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -19,7 +21,8 @@ internal sealed record SecurityAlertRetry(IReadOnlyList<TimeSpan> Delays)
 /// as one summary as soon as there's room again.
 /// <para>
 /// Each delivery reads the settings and secrets once (<see cref="SecurityAlertConfig"/>) and every retry uses that same
-/// snapshot. Email goes to each chosen admin separately, so only the addresses that failed are retried and audited. A
+/// snapshot. Email goes to each of the chosen admins' addresses separately, so only the addresses that failed are
+/// retried and audited. A
 /// retry waits for its backoff without taking a worker, so a failing channel never holds up other alerts. Every
 /// delivery is listed for the Security alerts page; one that failed for good is audited too (channel and reason, no
 /// payload). Alerts not finished yet (<see cref="Pending"/>) and the held-back count are saved with the watcher's
@@ -44,6 +47,7 @@ internal sealed partial class SecurityAlertSender(
     private readonly Queue<SecurityAlert> _normal = new();
     private readonly SemaphoreSlim _available = new(0);
     private readonly SemaphoreSlim _running = new(Parallel, Parallel);
+    private readonly SemaphoreSlim _copying = new(Parallel, Parallel);
     private readonly Dictionary<Guid, Open> _open = [];
     private readonly Dictionary<SecurityEvent, int> _heldBack = [];
     private readonly HashSet<Guid> _tests = [];
@@ -308,11 +312,41 @@ internal sealed partial class SecurityAlertSender(
             return;
         }
 
-        await Task.WhenAll(jobs.Select(job => AttemptAsync(job, cancellationToken)));
+        await Task.WhenAll(jobs.Where(job => !job.IsCopy).Select(job => AttemptAsync(job, cancellationToken)));
+        var copies = jobs.Where(job => job.IsCopy).ToList();
+        if (copies.Count > 0)
+        {
+            _ = SendCopiesAsync(copies);
+        }
     }
 
-    // Reads the settings and secrets once and makes one job per channel (per admin for email), leaving out those already
-    // recorded for this alert (Target): after a restart only what wasn't finished is sent.
+    // Emails to admins' other addresses, after everything else and without a worker: however long the list is, it never
+    // holds up another alert.
+    private async Task SendCopiesAsync(List<Job> jobs)
+    {
+        var stopping = _stopping;
+        try
+        {
+            foreach (var job in jobs)
+            {
+                await _copying.WaitAsync(stopping);
+                try
+                {
+                    await AttemptAsync(job, stopping);
+                }
+                finally
+                {
+                    _copying.Release();
+                }
+            }
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        {
+        }
+    }
+
+    // Reads the settings and secrets once and makes one job per channel (per admin address for email), leaving out those
+    // already recorded for this alert (Target): after a restart only what wasn't finished is sent.
     private async Task<List<Job>> PrepareAsync(Open open, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
@@ -510,7 +544,7 @@ internal sealed partial class SecurityAlertSender(
         public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    // One channel (one admin, for email) of one alert, with the settings and secrets it was started with.
+    // One channel (one admin address, for email) of one alert, with the settings and secrets it was started with.
     private sealed class Job(Open open, AlertChannel channel, EmailRecipient? recipient, SecurityAlertConfig config)
     {
         public Open Open { get; } = open;
@@ -521,10 +555,19 @@ internal sealed partial class SecurityAlertSender(
 
         public SecurityAlertConfig Config { get; } = config;
 
-        /// <summary>Which job of the alert this is, as recorded: <c>webhook</c>, <c>ntfy</c>, <c>email</c> or <c>email:&lt;user id&gt;</c>.</summary>
+        /// <summary>An email to an address that isn't the admin's primary one.</summary>
+        public bool IsCopy => Recipient is { Primary: false };
+
+        /// <summary>
+        /// Which job of the alert this is, as recorded: <c>webhook</c>, <c>ntfy</c>, <c>email</c>,
+        /// <c>email:&lt;user id&gt;</c>, or for another address <c>email:&lt;user id&gt;:&lt;its hash&gt;</c>.
+        /// </summary>
         public string Target => Recipient is { } to
-            ? $"email:{to.UserId.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
+            ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"email:{to.UserId}{(to.Primary ? "" : ":" + Hash(to.Address))}")
             : SecurityAlertChannels.Name(Channel);
+
+        private static string Hash(string address) =>
+            Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(address.ToLowerInvariant())))[..16];
 
         public int Attempts { get; set; }
 

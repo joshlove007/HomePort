@@ -32,7 +32,7 @@ public sealed class SecurityAlertDelivery
     /// <summary>The alert's id, so an alert taken up again after a restart skips the channels already done with it.</summary>
     public Guid? AlertId { get; set; }
 
-    /// <summary>Which of the alert's jobs this was: <c>webhook</c>, <c>ntfy</c>, <c>email</c> or <c>email:&lt;user id&gt;</c>.</summary>
+    /// <summary>Which of the alert's jobs this was: <c>webhook</c>, <c>ntfy</c>, <c>email</c>, <c>email:&lt;user id&gt;</c> or <c>email:&lt;user id&gt;:&lt;address hash&gt;</c>.</summary>
     [MaxLength(40)]
     public string? Target { get; set; }
 }
