@@ -38,13 +38,13 @@ internal sealed class LogbookLimits : IDisposable
                 return beat.IsAcquired ? null : RetryAfter(beat);
             }
 
-            // A zero-permit try asks whether a token is there without taking one.
-            using var minute = _perMinute.AttemptAcquire(source, 0);
-            using var hour = _perHour.AttemptAcquire(source, 0);
-            if (!minute.IsAcquired || !hour.IsAcquired)
+            // Only whole tokens count: a zero-permit try would pass on a fraction a real one can't take.
+            var minuteLeft = _perMinute.GetStatistics(source)!.CurrentAvailablePermits;
+            var hourLeft = _perHour.GetStatistics(source)!.CurrentAvailablePermits;
+            if (minuteLeft < 1 || hourLeft < 1)
             {
-                using var refusedMinute = minute.IsAcquired ? null : _perMinute.AttemptAcquire(source);
-                using var refusedHour = hour.IsAcquired ? null : _perHour.AttemptAcquire(source);
+                using var refusedMinute = minuteLeft < 1 ? _perMinute.AttemptAcquire(source) : null;
+                using var refusedHour = hourLeft < 1 ? _perHour.AttemptAcquire(source) : null;
                 return Math.Max(refusedMinute is null ? 0 : RetryAfter(refusedMinute), refusedHour is null ? 0 : RetryAfter(refusedHour));
             }
 

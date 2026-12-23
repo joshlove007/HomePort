@@ -105,6 +105,22 @@ public sealed class LogbookIntakeTests : IClassFixture<HomePortFactory>
         Assert.Null(limits.TakeSource("rigging://b", heartbeat: false));
     }
 
+    [Fact]
+    public async Task A_refilled_source_gets_only_what_refilled()
+    {
+        using var limits = new LogbookLimits();
+        while (limits.TakeSource("rigging://a", heartbeat: false) is null)
+        {
+        }
+
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        await Task.Delay(TimeSpan.FromSeconds(1.3), Cancel);
+        var admitted = Enumerable.Range(0, 50).Count(_ => limits.TakeSource("rigging://a", heartbeat: false) is null);
+
+        // One a second, whatever fraction of the next one has built up.
+        Assert.InRange(admitted, 1, (int)waited.Elapsed.TotalSeconds + 1);
+    }
+
     private async Task<Sender> PairAsync(bool approve = true)
     {
         var owner = await _factory.AddUserAsync("josh-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
