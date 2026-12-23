@@ -55,6 +55,23 @@ The suite runs on busy machines and in random order, so a test never depends on 
   wait is only a guard that turns a hang into a failure, minutes rather than seconds.
 - Tests sharing a factory (`IClassFixture`) seed the users, tabs and settings they rely on themselves.
 
+### Packages and CI test shards
+
+Package versions live in `Directory.Packages.props`, and every project commits its `packages.lock.json` (CI caches
+NuGet packages by them). A restore updates the lock files when a package changes; commit them with the change, or CI
+fails the pull request. Dependabot doesn't always update the lock files of projects that only get a package through a
+project reference, so on its NuGet pull requests run `dotnet restore HomePort.slnx` and push the lock files it changed
+(CI only warns there).
+
+CI runs `tests/HomePort.Tests` in four shards (`.github/scripts/test-shard.sh`), balanced by the seconds each class took
+in `.github/scripts/test-timings.txt`; classes not in the file go by a hash of their name. Each shard uploads its class
+times as an artifact, so to refresh the file from a green run:
+
+```bash
+gh run download <run-id> -p 'test-timings-*' -D timings
+cat timings/*/*.txt | LC_ALL=C sort -t "$(printf '\t')" -k2,2gr -k1,1 > .github/scripts/test-timings.txt && rm -r timings
+```
+
 ### Bootstrap settings
 
 Read from the `HomePort` configuration section, so environment variables are `HomePort__<Name>`. Everything else is
@@ -1205,8 +1222,10 @@ HomePort's own API for admins, scripts and AI agents lives under `/api/admin/v1`
 - Errors are problem details: return `AdminError` with a `Code` and answer `error.ToProblem()`. Single resources answer
   an `ETag` (`ETags.For`, `ETags.With`) and check `If-Match` with `ETags.Mismatch`. `POST`s that are safe to replay add
   `.WithIdempotency()`; never on an answer that carries a secret, since answers are stored.
-- With a token, `call.Caller` is the token's Admin marked `IsScopedToken`, so level checks never take it for a full
-  Admin. A token can never make tokens (`ApiTokensAdmin` refuses any call that came with one).
+- With a token, `call.Caller` is the token's Admin, with the Admin group and marked `IsScopedToken`. Level checks
+  such as `CurrentUser.Meets` look only at the group, so they pass for it: refuse `call.IsToken` explicitly for
+  anything only a person may do, and check `call.Allows(scope)` for anything beyond the endpoint's scope. A token can
+  never make tokens (`ApiTokensAdmin` refuses any call that came with one).
 
 ### Settings
 

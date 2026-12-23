@@ -40,7 +40,7 @@ internal static class DockConnect
             return new(null, "Enter the app's own address, such as https://ship.example.com, without variables.");
         }
 
-        if (DockSites.Refusal(url, host) is { } refusal)
+        if (await DockSites.RefusalAsync(services, url, host, cancellationToken) is { } refusal)
         {
             return new(null, refusal);
         }
@@ -106,7 +106,7 @@ internal static class DockConnect
             return (null, invalid.Message);
         }
 
-        if (DockSites.Refusal(new Uri(manifest.Origin), host) is { } refusal)
+        if (await DockSites.RefusalAsync(services, new Uri(manifest.Origin), host, cancellationToken) is { } refusal)
         {
             return (null, refusal);
         }
@@ -227,6 +227,11 @@ internal static class DockConnect
             DockManifest.FromSnapshot(dock.Manifest, dock.Origin) is not { } manifest)
         {
             return DockOutcome.Failed("This tab isn't docked any more.");
+        }
+
+        if (await DockSites.RefusalAsync(services, new Uri(manifest.Origin), host, cancellationToken) is { } refusal)
+        {
+            return DockOutcome.Failed(refusal);
         }
 
         var gate = await DockGate.ReadAsync(services, new Uri(dock.Origin), host, cancellationToken);
@@ -430,7 +435,7 @@ internal static class DockConnect
     {
         var db = services.GetRequiredService<HomePortDb>();
         var settings = services.GetRequiredService<SettingsStore>();
-        if (DockSites.Refusal(new Uri(manifest.Origin), host) is { } refusal)
+        if (await DockSites.RefusalAsync(services, new Uri(manifest.Origin), host, cancellationToken) is { } refusal)
         {
             return DockOutcome.Failed(refusal);
         }

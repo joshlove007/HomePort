@@ -67,7 +67,14 @@
         @* A new-window tab without an address of its own: offer one, with the name it would get. *@
         @if (_offer is { } offer)
         {
-            @if (offer.Subdomains && (offer.Problem is null || offer.Name is not null))
+            @if (offer.Manual is { } manual)
+            {
+                <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true">
+                    This tab already uses <strong>@manual.Host</strong>, an app added on the gate. Manage its address and
+                    HomePort bar on <MudLink Href="/admin/gate">Admin > Gate</MudLink>; it keeps this address.
+                </MudAlert>
+            }
+            else if (offer.Subdomains && (offer.Problem is null || offer.Name is not null))
             {
                 <MudText Typo="Typo.body2" Class="mb-2">
                     Give it an address of its own, such as <strong>@(offer.Name ?? "app").@offer.Domain</strong>: people open it there

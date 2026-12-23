@@ -207,6 +207,13 @@ public sealed class SetupTokenTests
             Assert.Equal("token.invalid-ownerscope", (await AdminApiTests.ProblemAsync(unlimited)).GetProperty("code").GetString());
         }
 
+        // An explicit empty list is refused, never taken for the defaults.
+        using (var none = await SetupAsync(factory, token, Body(agentToken: new { kind = "service", agentName = "Rigging on nas", ownerScope = "rigging", scopes = Array.Empty<string>() })))
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, none.StatusCode);
+            Assert.Equal("token.invalid-scopes", (await AdminApiTests.ProblemAsync(none)).GetProperty("code").GetString());
+        }
+
         using var response = await SetupAsync(factory, token,
             Body(agentToken: new { kind = "service", agentName = "Rigging on nas", ownerScope = "rigging", scopes = AgentScopes }));
 
@@ -299,6 +306,22 @@ public sealed class SetupTokenTests
 
         Assert.Null(await SetupEndpoints.ReadPasswordFileAsync(folder.Path, Path.Combine(folder.Path, "big"), Cancel));
         Assert.Null(await SetupEndpoints.ReadPasswordFileAsync(folder.Path, folder.Path, Cancel));
+        // A path that makes no sense is refused like any other bad file, not a server error.
+        Assert.Null(await SetupEndpoints.ReadPasswordFileAsync(folder.Path, Path.Combine(folder.Path, "bad\0name"), Cancel));
+        // Only the first line counts, spaces kept: a second line couldn't be typed at sign-in.
+        await File.WriteAllTextAsync(Path.Combine(folder.Path, "two-lines"), " correct horse \r\nsecond line\n", Cancel);
+        Assert.Equal(" correct horse ", await SetupEndpoints.ReadPasswordFileAsync(folder.Path, Path.Combine(folder.Path, "two-lines"), Cancel));
+        // A named pipe is never opened: that would wait for a writer while the setup token stays claimed.
+        if (!OperatingSystem.IsWindows() && File.Exists("/usr/bin/mkfifo"))
+        {
+            var pipe = Path.Combine(folder.Path, "pipe");
+            using (var mkfifo = System.Diagnostics.Process.Start("/usr/bin/mkfifo", pipe)!)
+            {
+                await mkfifo.WaitForExitAsync(Cancel);
+            }
+
+            Assert.Null(await Task.Run(() => SetupEndpoints.ReadPasswordFileAsync(folder.Path, pipe, Cancel), Cancel).WaitAsync(TimeSpan.FromSeconds(10), Cancel));
+        }
         try
         {
             File.CreateSymbolicLink(Path.Combine(folder.Path, "link"), Path.Combine(outside.Path, "elsewhere"));

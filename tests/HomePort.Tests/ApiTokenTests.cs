@@ -315,7 +315,8 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
         Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(HttpMethod.Get, "/api/v2/config", revoked, "198.51.100.20"));
         var refused = await _factory.AuditAsync("apitoken.refused");
         Assert.Contains(refused, a => a.Detail!.StartsWith($"API token {expiredId} ", StringComparison.Ordinal) && a.Detail.EndsWith(": expired", StringComparison.Ordinal));
-        Assert.Contains(refused, a => a.Detail!.StartsWith($"API token {revokedId} ", StringComparison.Ordinal) && a.Detail.EndsWith(": revoked", StringComparison.Ordinal));
+        var revokedEntry = Assert.Single(refused, a => a.Detail!.StartsWith($"API token {revokedId} ", StringComparison.Ordinal) && a.Detail.EndsWith(": revoked", StringComparison.Ordinal));
+        Assert.Equal((owner.Id, owner.Username, $"api:{revokedId}"), (revokedEntry.UserId, revokedEntry.Username, revokedEntry.Via));
         var revoke = Assert.Single(await _factory.AuditAsync("apitoken.revoke"), a => a.Detail!.StartsWith($"API token {revokedId} ", StringComparison.Ordinal));
         Assert.Equal(owner.Id, revoke.UserId);
     }
@@ -329,6 +330,15 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
 
         Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(HttpMethod.Get, "/api/v2/config", token, "198.51.100.21"));
     }
+
+    [Theory]
+    [InlineData("::ffff:192.0.2.0/120", "192.0.2.7", true)]
+    [InlineData("::ffff:192.0.2.0/120", "::ffff:192.0.2.7", true)]
+    [InlineData("192.0.2.0/24", "::ffff:192.0.2.7", true)]
+    [InlineData("::ffff:192.0.2.0/120", "198.51.100.7", false)]
+    [InlineData("192.0.2.0/24", "2001:db8::7", false)]
+    public void Allowed_networks_match_an_ipv4_client_however_either_side_writes_it(string networks, string client, bool allowed) =>
+        Assert.Equal(allowed, ApiTokenAuth.AllowedFrom(networks, IPAddress.Parse(client)));
 
     [Theory]
     [InlineData(ApiTokenScopes.Admin, true, false)]

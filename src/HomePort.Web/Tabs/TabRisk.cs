@@ -28,9 +28,10 @@ internal static class TabRisk
     }
 
     /// <summary>
-    /// The app in an iframe tab may do something it couldn't before: a <c>sandbox</c> token or an <c>allow</c> feature it
-    /// didn't have, or no sandbox at all. Compares what the portal would render (<see cref="Rendered"/>), its Dock
-    /// pairing's frame included; a tab that wasn't shown in a frame before is compared with Recommended, as a new tab is.
+    /// The app in an iframe tab may do or learn something it couldn't before: a <c>sandbox</c> token or an <c>allow</c>
+    /// feature it didn't have, no sandbox at all, or a <c>referrerpolicy</c> that tells it more about where it's shown.
+    /// Compares what the portal would render (<see cref="Rendered"/>), its Dock pairing's frame included; a tab that wasn't
+    /// shown in a frame before is compared with Recommended, as a new tab is.
     /// </summary>
     public static bool LoosensFrame(Tab before, Tab after, PortalSettings portal, DockApp? dock)
     {
@@ -43,8 +44,25 @@ internal static class TabRisk
         var now = Rendered(after, portal, dock);
         var sandbox = old.Sandbox is not null &&
             (now.Sandbox is null || PortalSettings.Tokens(now.Sandbox).Except(PortalSettings.Tokens(old.Sandbox)).Any());
-        return sandbox || now.Features.Except(old.Features).Any();
+        var (cross, same, downgrade) = Discloses(old.ReferrerPolicy);
+        var told = Discloses(now.ReferrerPolicy);
+        var referrer = told.Cross > cross || told.Same > same || told.Downgrade > downgrade;
+        return sandbox || referrer || now.Features.Except(old.Features).Any();
     }
+
+    /// <summary>
+    /// What a <c>referrerpolicy</c> tells the app about where it's shown, for a cross-origin app, a same-origin one and
+    /// one over plain http from an https page: 0 nothing, 1 HomePort's origin, 2 the whole address. Without the attribute
+    /// the page's own policy applies, which HomePort sends as <c>strict-origin-when-cross-origin</c>.
+    /// </summary>
+    private static (int Cross, int Same, int Downgrade) Discloses(string? policy) => policy switch
+    {
+        "no-referrer" => (0, 0, 0),
+        "same-origin" => (0, 2, 0),
+        "strict-origin" => (1, 1, 0),
+        "origin" => (1, 1, 1),
+        _ => (1, 2, 0),
+    };
 
     /// <summary>
     /// The frame the portal gives an iframe tab (<see cref="PortalMenu.FrameFor"/>): its Dock pairing's while that still

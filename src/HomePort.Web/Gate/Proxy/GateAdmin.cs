@@ -250,7 +250,8 @@ internal static class GateAdmin
     /// What saving the tracked <paramref name="app"/> opens to anyone that wasn't open before, or null: the whole app
     /// when it becomes public (<see cref="IsPublic"/>), or else the paths the gate now lets anyone reach and didn't before
     /// (a rule added or changed to <c>public</c>, a sign-in rule or path dropped), asked of the gate's own rules
-    /// (<see cref="GatePathRules.Access"/>) for each path a rule or the paths mode names, then and now. So a rule under a
+    /// (<see cref="GatePathRules.Access"/>) for each path a rule or the paths mode names, in other cases and with a page
+    /// below it too, then and now. So a rule under a
     /// path that was already public, or on a LAN-only app, opens nothing. Call it before the save, while the database
     /// still holds the app as it was; then add the opening's action and detail after it, once per save.
     /// </summary>
@@ -265,10 +266,52 @@ internal static class GateAdmin
         var now = GateConfig.ToRoute(app, [], null, [], 0);
         var then = before is null ? null : GateConfig.ToRoute(before, [], null, [], 0);
         IEnumerable<string> named = [.. app.PathRules.Select(rule => rule.Prefix), .. before?.PathRules.Select(rule => rule.Prefix) ?? [], .. before?.PathPrefixes ?? []];
-        List<string> opened = [.. named.Where(path => path.StartsWith('/')).Distinct(StringComparer.Ordinal).Where(path => IsOpen(now, path) && !IsOpen(then, path))];
+        List<string> opened =
+        [
+            .. named.Where(path => path.StartsWith('/')).Distinct(StringComparer.Ordinal)
+                .SelectMany(Spellings)
+                .Where(spelling => IsOpen(now, spelling.Probe) && !IsOpen(then, spelling.Probe))
+                .Select(spelling => spelling.Shown)
+                .Distinct(StringComparer.OrdinalIgnoreCase),
+        ];
         return opened.Count > 0 ? new GateOpening(opened) : null;
 
         static bool IsOpen(GateRoute? route, string path) => route is not null && GatePathRules.Access(route, new PathString(path)).IsPublic;
+
+        // Each path as written, in lower and upper case and with a page below it: rules match case-sensitively and sign-in
+        // paths don't, and a page below may be covered only by a shorter rule or path. Any of them can open on its own.
+        static IEnumerable<(string Shown, string Probe)> Spellings(string path)
+        {
+            var parts = path.Split('/');
+            var spellings = new HashSet<string>(StringComparer.Ordinal) { path, path.ToLowerInvariant(), path.ToUpperInvariant() };
+            for (var index = 1; index < parts.Length; index++)
+            {
+                var part = parts[index];
+                if (part.Length == 0 || !part.Any(char.IsAsciiLetter))
+                {
+                    continue;
+                }
+
+                foreach (var variant in new[] { TitleCase(part), InverseTitleCase(part) })
+                {
+                    var copy = (string[])parts.Clone();
+                    copy[index] = variant;
+                    spellings.Add(string.Join('/', copy));
+                }
+            }
+
+            spellings.Add(string.Join('/', parts.Select((part, index) => index == 0 ? part : TitleCase(part))));
+            spellings.Add(string.Join('/', parts.Select((part, index) => index == 0 ? part : InverseTitleCase(part))));
+            return spellings.SelectMany(spelling => new[]
+            {
+                (AuditRedaction.LooksSecret(path) ? path : spelling, spelling),
+                (AuditRedaction.LooksSecret(path) ? path : spelling, spelling.TrimEnd('/') + "/homeport-check"),
+            });
+        }
+
+        static string TitleCase(string part) => part.Length == 0 ? part : char.ToUpperInvariant(part[0]) + part[1..].ToLowerInvariant();
+
+        static string InverseTitleCase(string part) => part.Length == 0 ? part : char.ToLowerInvariant(part[0]) + part[1..].ToUpperInvariant();
     }
 
     /// <summary>The <see cref="PublicAction"/> entry's detail: the app by id and address (the alert reads the address).</summary>
@@ -282,12 +325,17 @@ internal static class GateAdmin
     /// </summary>
     internal static string PublicPathsDetail(GatedApp app, IReadOnlyList<string> paths)
     {
-        List<string> shown = [.. paths.Where(path => !AuditRedaction.LooksSecret(path)).Take(3)];
+        List<string> shown = [.. paths.Where(path => !AuditRedaction.LooksSecret(path)).Take(3).Select(Quoted)];
         var rest = paths.Count - shown.Count;
         var list = shown.Count == 0 ? string.Empty : ": " + string.Join(", ", shown) + (rest > 0 ? $" and {rest} more" : string.Empty);
         return AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix) +
                string.Create(CultureInfo.InvariantCulture, $": {paths.Count} {(paths.Count == 1 ? "path" : "paths")} made public, open without signing in to HomePort{list}");
     }
+
+    // A path with anything but letters, digits and ._~-/ in it (a space, a comma) is quoted, so ", " or " and 2 more"
+    // inside it never reads as the list's own separators: the alert then gives the count instead of a wrong path.
+    private static string Quoted(string path) =>
+        path.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '.' or '_' or '~' or '-') ? path : "\"" + path + "\"";
 
     /// <summary>
     /// Checks <paramref name="form"/> and puts it on a tracked app (new or existing) without saving. Returns the app and

@@ -515,6 +515,33 @@ public sealed class GateImportTests
         var wiki = await EditAsync("wiki.example.com");
         wiki.PathPrefixes = "/edit";
         Assert.Null(await Save(wiki));
+        // A spelling nothing names can open too: sign-in paths ignore case and rules don't, so dropping the /api sign-in
+        // path opens /API even though /api itself stays public under its rule.
+        Assert.Null(await Save(new GateAppForm
+        {
+            Host = "notes.example.com", BackendUrl = "http://192.168.1.10:3001", Mode = GateMode.Paths, PathPrefixes = "/api, /login",
+            PathRules = [Rule("/api", GatePathAccess.Public)],
+        }));
+        var notes = await EditAsync("notes.example.com");
+        notes.PathPrefixes = "/login";
+        Assert.Null(await Save(notes));
+        // A mixed spelling matches no exact public rule: removing the case-insensitive sign-in path opens it too.
+        Assert.Null(await Save(new GateAppForm
+        {
+            Host = "mixed.example.com", BackendUrl = "http://192.168.1.10:3002", Mode = GateMode.Paths, PathPrefixes = "/api/data, /login",
+            PathRules = [Rule("/api/data", GatePathAccess.Public), Rule("/API", GatePathAccess.Public)],
+        }));
+        var mixed = await EditAsync("mixed.example.com");
+        mixed.PathPrefixes = "/login";
+        Assert.Null(await Save(mixed));
+        Assert.Null(await Save(new GateAppForm
+        {
+            Host = "secret.example.com", BackendUrl = "http://192.168.1.10:3003", Mode = GateMode.Paths, PathPrefixes = "/hooks, /login",
+            PathRules = [Rule("/hooks/plexToken=abc123", GatePathAccess.Public)],
+        }));
+        var secret = await EditAsync("secret.example.com");
+        secret.PathPrefixes = "/login";
+        Assert.Null(await Save(secret));
 
         var made = await QueryAsync(factory, db => db.AuditLog.AsNoTracking().Where(a => a.Action.StartsWith(GateAdmin.PublicAction)).OrderBy(a => a.Id)
             .Select(a => new { a.Action, a.Detail }).ToListAsync(Cancel));
@@ -522,6 +549,8 @@ public sealed class GateImportTests
             [
                 GateAdmin.PublicPathsAction, GateAdmin.PublicPathsAction, GateAdmin.PublicPathsAction, GateAdmin.PublicPathsAction, GateAdmin.PublicPathsAction,
                 GateAdmin.PublicAction, GateAdmin.PublicAction, GateAdmin.PublicPathsAction,
+                GateAdmin.PublicAction, GateAdmin.PublicPathsAction, GateAdmin.PublicAction, GateAdmin.PublicPathsAction,
+                GateAdmin.PublicAction, GateAdmin.PublicPathsAction,
             ],
             made.Select(a => a.Action));
         const string Open = "made public, open without signing in to HomePort";
@@ -531,6 +560,10 @@ public sealed class GateImportTests
         Assert.EndsWith($"1 path {Open}: /Share", made[3].Detail, StringComparison.Ordinal);
         Assert.EndsWith($"'vault.example.com': 1 path {Open}", made[4].Detail, StringComparison.Ordinal);
         Assert.EndsWith($"'wiki.example.com': 1 path {Open}: /admin", made[7].Detail, StringComparison.Ordinal);
+        Assert.EndsWith($"'notes.example.com': 1 path {Open}: /API", made[9].Detail, StringComparison.Ordinal);
+        Assert.EndsWith($"'mixed.example.com': 1 path {Open}: /Api/data", made[11].Detail, StringComparison.Ordinal);
+        Assert.EndsWith($"'secret.example.com': 2 paths {Open}: /hooks and 1 more", made[13].Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("abc123", made[13].Detail, StringComparison.Ordinal);
     }
 
     [Fact]

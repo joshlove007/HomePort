@@ -45,8 +45,9 @@ internal sealed record AdminVia(string Kind, int? TokenId = null, string? TokenN
 /// </summary>
 /// <param name="Services">The scope of this request or change: its <see cref="HomePortDb"/>, <c>SettingsStore</c>, <c>SecretStore</c>.</param>
 /// <param name="Caller">
-/// The person the change is made for. With a token it's the token's owner (always an Admin at that moment) marked
-/// <see cref="CurrentUser.IsScopedToken"/>, so rules that decide by level never take it for a full Admin; check
+/// The person the change is made for. With a token it's the token's owner (always an Admin at that moment), with the
+/// Admin group and marked <see cref="CurrentUser.IsScopedToken"/>. <see cref="CurrentUser.Meets"/> looks only at the
+/// group, so it passes for a token: refuse <see cref="IsToken"/> explicitly for what only a person may do, and check
 /// <see cref="Allows"/> for anything beyond what the endpoint's scope already covers.
 /// </param>
 /// <param name="Scopes">The token's scopes; null for a page, a session on the API, the command line or the setup call.</param>

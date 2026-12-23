@@ -124,6 +124,8 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
         using var refused = new StringWriter();
         var high = AdminCommands.Parse(["create-token", "--for", owner.Username, "--agent", "x", "--scopes", "read,admin:high"])!;
         Assert.Equal(1, await AdminCommands.RunAsync(high, _factory.Services, TextReader.Null, refused));
+        // A refusal goes to standard error: a script saving standard output never saves it as a token.
+        Assert.Empty(refused.ToString());
         Assert.Null(AdminCommands.Parse(["create-token", "--agent", "x"]));
         Assert.Null(AdminCommands.Parse(["create-token", "--for", "josh", "--agent", "x", "--name", "y"]));
         Assert.Null(AdminCommands.Parse(["create-token", "--for", "josh", "--service", "Rigging on nas"]));
@@ -159,6 +161,16 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
         using var again = new StringWriter();
         Assert.Equal(1, await AdminCommands.RunAsync(command, _factory.Services, TextReader.Null, again));
         Assert.Equal(token, (await File.ReadAllTextAsync(path, Cancel)).Trim());
+
+        // A path that isn't one is refused before any token is made, so none is left working that nobody has.
+        var other = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        foreach (var bad in new[] { "", "bad\0name" })
+        {
+            var badOut = AdminCommands.Parse(["create-token", "--for", other.Username, "--name", "nas script", "--scopes", "read", "--out", bad])!;
+            Assert.Equal(1, await AdminCommands.RunAsync(badOut, _factory.Services, TextReader.Null, TextWriter.Null));
+        }
+
+        Assert.False(await _factory.QueryAsync(db => db.ApiTokens.AnyAsync(t => t.UserId == other.Id && t.Revoked == null, Cancel)));
     }
 
     [Fact]

@@ -88,13 +88,14 @@ internal static class AdminTokenCommand
         var scopes = options.Scopes ?? (service ? ServiceDefaults : agent ? AgentScopes.AgentDefaults : []);
         if (scopes.Contains(AgentScopes.AdminHigh))
         {
-            return await AdminCommands.RefuseAsync(services, command, output,
+            return await AdminCommands.RefuseAsync(services, command, Console.Error,
                 "admin:high can't be made on the command line: make it on the API tokens page with your two-factor code.");
         }
 
-        if (options.Out is { } target && (File.Exists(target) || Directory.Exists(target)))
+        if (options.Out is { } target && (!IsUsablePath(target) || File.Exists(target) || Directory.Exists(target)))
         {
-            return await AdminCommands.RefuseAsync(services, command, output, "That file exists already; name a new one for the token.");
+            return await AdminCommands.RefuseAsync(services, command, Console.Error,
+                IsUsablePath(target) ? "That file exists already; name a new one for the token." : "--out needs the path of a new file.");
         }
 
         ApiTokenRules.NewApiToken? created = null;
@@ -115,7 +116,7 @@ internal static class AdminTokenCommand
 
         if (error is not null)
         {
-            return await AdminCommands.RefuseAsync(services, command, output, error.Message);
+            return await AdminCommands.RefuseAsync(services, command, Console.Error, error.Message);
         }
 
         var ends = created!.Expires.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
@@ -125,12 +126,12 @@ internal static class AdminTokenCommand
             {
                 PrivateFile.Write(path, created.Token + "\n");
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
                 // The token was made but nobody has it: revoke it rather than leave it working.
                 await AdminCommands.InScopeAsync(services, (scope, db) => AdminWrite.RunAsync(db, () =>
                     ApiTokensAdmin.RevokeAsync(AdminCall.ForCommandLine(scope), created.Id, null, CancellationToken.None), CancellationToken.None));
-                return await AdminCommands.RefuseAsync(services, command, output,
+                return await AdminCommands.RefuseAsync(services, command, Console.Error,
                     File.Exists(path)
                         ? "That file exists already; nothing was written to it and the token was revoked again. Name a new file."
                         : $"Couldn't write the token to that file ({exception.GetType().Name}); it was revoked again.");
@@ -144,5 +145,23 @@ internal static class AdminTokenCommand
         await Console.Error.WriteLineAsync($"Made API token {created.Id.ToString(CultureInfo.InvariantCulture)} '{created.Name}', ending {ends} UTC. It's shown once:");
         await output.WriteLineAsync(created.Token);
         return 0;
+    }
+
+    private static bool IsUsablePath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        try
+        {
+            Path.GetFullPath(path);
+            return true;
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or IOException)
+        {
+            return false;
+        }
     }
 }

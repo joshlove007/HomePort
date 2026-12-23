@@ -70,6 +70,7 @@ public abstract class AppCardWidget : HomepageWidgetComponent
             return AppCardSettings.BrowserLink(settings.LinkUrl);
         }
 
-        return app.LinkToUrl && IntegrationServer.TryNormalize(settings.Url, out var uri) ? uri.AbsoluteUri : null;
+        // Through BrowserLink too: a URL with user info (user:password@host) is never handed to the browser.
+        return app.LinkToUrl && IntegrationServer.TryNormalize(settings.Url, out var uri) ? AppCardSettings.BrowserLink(uri.AbsoluteUri) : null;
     }
 }
