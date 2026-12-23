@@ -654,7 +654,7 @@ HomePort looks twice a day for its own credentials that are due:
   app sign-on keys (Jellyfin, Seerr), the email (SMTP) password, the directory's bind password, the
   Organizr-compatible API key and the security alerts' webhook secret and ntfy token.
 
-Each one shows on the admin Overview (*Stored credentials*, with a link to the page that replaces it), is written
+Each one shows on the admin Overview (*Stored credentials*, each with a link to the page that replaces it), is written
 once to the audit log and raises a *Credential due* security alert (switch it off on *Admin > Security alerts*).
 Single sign-on client secrets and certificates have their own expiry warnings on the provider pages. Settings that
 read a Docker secret file aren't tracked: rotate the file and HomePort reads the new value at its next use.

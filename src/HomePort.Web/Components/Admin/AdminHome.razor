@@ -144,6 +144,18 @@ else
                                     var external = row.Href.StartsWith("https://", StringComparison.Ordinal);
                                     <a class="hp-health-link" href="@row.Href" target="@(external ? "_blank" : null)" rel="@(external ? "noopener" : null)">@row.LinkText</a>
                                 }
+                                @if (row.Items is { } items)
+                                {
+                                    <details class="hp-health-items" open="@(items.Count <= 3)">
+                                        <summary>What's due</summary>
+                                        <ul>
+                                            @foreach (var item in items)
+                                            {
+                                                <li><a class="hp-health-link" href="@item.Href">@item.Text</a></li>
+                                            }
+                                        </ul>
+                                    </details>
+                                }
                             </dd>
                         </div>
                     }

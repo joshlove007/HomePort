@@ -112,10 +112,20 @@ public sealed partial class OperationsTests(HomePortFactory factory) : IClassFix
             text.Contains("public", StringComparison.OrdinalIgnoreCase) || text.Contains("Jellyfin", StringComparison.Ordinal));
         Assert.Equal(3, due.Count);
 
-        // Each is written to the audit log once; the next look finds them reminded already.
-        Assert.Equal(3, await CredentialReminders.RemindAsync(db, widgets, now, Ct));
-        Assert.Equal(0, await CredentialReminders.RemindAsync(db, widgets, now.AddHours(12), Ct));
-        Assert.Equal(3, await db.AuditLog.CountAsync(e => e.Action == CredentialReminders.Action, Ct));
+        // Each is written to the audit log once; the next look finds them reminded already, even after the entries are pruned.
+        var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        Assert.Equal(3, await CredentialReminders.RemindAsync(db, settings, widgets, now, Ct));
+        await db.AuditLog.Where(e => e.Action == CredentialReminders.Action).ExecuteDeleteAsync(Ct);
+        Assert.Equal(0, await CredentialReminders.RemindAsync(db, settings, widgets, now.AddHours(12), Ct));
+
+        // A second token that reads the same gets its own reminder.
+        await factory.UpdateAsync(async other =>
+        {
+            other.ApiTokens.Add(Token(owner, "ops soon", now.AddDays(10)));
+            await other.SaveChangesAsync(Ct);
+        });
+        Assert.Equal(1, await CredentialReminders.RemindAsync(db, settings, widgets, now.AddHours(24), Ct));
+        Assert.Equal(1, await db.AuditLog.CountAsync(e => e.Action == CredentialReminders.Action, Ct));
     }
 
     [Fact]
