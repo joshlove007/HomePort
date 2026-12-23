@@ -473,7 +473,9 @@ then shows HomePort's sign-in page. The bar itself never posts anything to sign 
   under the bar's height, such as **Jellyfin's own header** and its drawer) moves down by the bar's height too. Menus
   and tooltips a script placed lower, under their anchor, already follow the moved page and are left alone, as are
   anything placed with a transform (Floating UI's popups) and overlay containers that cover the whole window or have no
-  size of their own (Angular's and MUI's), whose popups are placed by their anchors.
+  size of their own (Angular's and MUI's), whose popups are placed by their anchors. A fixed drawer clipped below a
+  full-width fixed header (for example MudBlazor's `top: 64px` below a 65px header) moves with that header too, and
+  stays within the window's bottom edge.
 - Pages sized to the window (an `<html>` at 100%, as Sonarr, Radarr and qBittorrent have, or a shell at `100vh`, as
   many single-page apps have) become the bar's height shorter, so their bottom (a status bar, a pager) stays in sight.
 - The bar looks again whenever the page changes (a single-page app's new view, a drawer opening) or the window resizes,
@@ -529,8 +531,9 @@ How it works:
   `X-HomePort-Bar: skipped-csp`. If it would run the script but its `connect-src` (or `default-src`) wouldn't let the
   page fetch from HomePort's address (HomePort reads `*`, schemes, hosts, `*.domain` and a scheme-qualified `https://*`,
   which allows that scheme only), the bar comes without its launcher, a plain "Open HomePort" link instead, and the
-  answer says `X-HomePort-Bar: injected-no-launcher` (the tag carries `data-homeport-launcher="off"`). Changed pages
-  otherwise say `X-HomePort-Bar: injected`.
+  answer says `X-HomePort-Bar: injected-no-launcher` (the tag carries `data-homeport-launcher="off"`). The top bar
+  still gets the person's picture and settings link through the app's own `/.homeport/bar-profile` (see below), so
+  a strict `connect-src 'self'` doesn't hide them. Changed pages otherwise say `X-HomePort-Bar: injected`.
 - `/.homeport/bar.js` is the same for everyone: HomePort's address, the app's host and name and its bar settings,
   nothing about the person asking. It reads no cookies, carries no tokens and reads nothing from the page but the layout
   it makes room in. The gate serves it on hosts with the bar on, and answers 404 on every other gated host. The bar
@@ -561,6 +564,13 @@ How it works:
   which fills the variables in on HomePort's side when it's opened, so none of those values reach the app's page. A tab
   with a font icon comes with the icon's outline (SVG path data made from the bundled fonts), which the bar draws
   itself.
+- **Strict CSP profile:** when the launcher is off, `GET <app>/.homeport/bar-profile` on the app's own origin returns
+  only whether HomePort knows the person, their picture, their theme and (for Co-Admins and Admins) the HomePort
+  settings link. It never returns the app list or other users' data. It uses the gate's host-only handshake cookie when
+  the app has one; when that cookie hasn't been set yet on an open or LAN-allowed app, the menu can start the
+  handshake explicitly through `<app>/.homeport/bar-signin`. An external origin is refused. A stored picture is served from `<app>/.homeport/bar-avatar` so
+  `img-src 'self'` works too; external picture URLs remain subject to the app's own policy. Both answers are private
+  and never cached. This only works for the app's own origin: HomePort doesn't loosen or rewrite the app's CSP.
 - **The theme choice** in the bar is `POST <PublicUrl>/api/bar/theme?host=<app host>&theme=light|dark|system`, a
   simple request with HomePort's cookies, answered only for the same origins as the list (with the same CORS headers);
   it sets or clears HomePort's `homeport_theme` cookie and nothing else.

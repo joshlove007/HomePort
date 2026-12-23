@@ -186,6 +186,8 @@ public sealed class BarFixture : IAsyncLifetime
                 new GatedApp { Host = "bar.example.com", BackendUrl = Backend.Url, AllowLocalBackend = true, Mode = GateMode.Paths, PathPrefixes = ["/admin"], InjectBar = true },
                 new GatedApp { Host = "top.example.com", BackendUrl = Backend.Url, AllowLocalBackend = true, Mode = GateMode.Paths, PathPrefixes = ["/admin"], InjectBar = true, BarStyle = GateBarStyle.TopBar },
                 new GatedApp { Host = "over.example.com", BackendUrl = Backend.Url, AllowLocalBackend = true, Mode = GateMode.Paths, PathPrefixes = ["/admin"], InjectBar = true, BarStyle = GateBarStyle.TopBar, BarOverlapsPage = true },
+                new GatedApp { Host = "cookie.example.com", BackendUrl = Backend.Url, AllowLocalBackend = true, Mode = GateMode.Open, HostOnlyCookie = true, InjectBar = true },
+                new GatedApp { Host = "portal.example.com", PathPrefix = "/barpath", BackendUrl = Backend.Url, AllowLocalBackend = true, Mode = GateMode.Open, SameOriginConfirmed = true, InjectBar = true },
                 new GatedApp { Host = "plain.example.com", BackendUrl = Backend.Url, AllowLocalBackend = true, Mode = GateMode.Paths, PathPrefixes = ["/admin"] });
             await db.SaveChangesAsync();
         });
@@ -463,7 +465,8 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
         Assert.Contains(
             "{\"portal\":\"https://portal.example.com/\",\"app\":\"bar.example.com\",\"name\":\"Bar\",\"style\":\"pill\",\"pushDown\":true," +
             "\"apps\":\"https://portal.example.com/api/bar/apps?host=bar.example.com\",\"account\":\"https://portal.example.com/account\"," +
-            "\"theme\":\"https://portal.example.com/api/bar/theme?host=bar.example.com\",\"signOut\":\"https://portal.example.com/signout\"}",
+            "\"theme\":\"https://portal.example.com/api/bar/theme?host=bar.example.com\",\"signOut\":\"https://portal.example.com/signout\"," +
+            "\"profile\":\"http://bar.example.com/.homeport/bar-profile\"}",
             script, StringComparison.Ordinal);
         Assert.Equal(script, await signedIn.Content.ReadAsStringAsync(Cancel));
         Assert.DoesNotContain(user.Username, script, StringComparison.Ordinal);
@@ -545,10 +548,65 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
         Assert.DoesNotContain("innerHTML", script, StringComparison.Ordinal);
         Assert.DoesNotContain("<iframe", script, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Authorization", script, StringComparison.OrdinalIgnoreCase);
-        // Two requests, the app list and the theme choice, with the browser's own credentials and no headers of their own.
+        // Two requests, the app list (or same-origin profile when the CSP forbids it) and the theme choice.
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Count(script, @"\bfetch\("));
-        Assert.Contains("fetch(config.apps, { credentials: 'include', cache: 'no-store', mode: 'cors', redirect: 'error' })", script, StringComparison.Ordinal);
+        Assert.Contains("const source = launcherOn ? config.apps : config.profile", script, StringComparison.Ordinal);
+        Assert.Contains("fetch(source, { credentials: 'include', cache: 'no-store', mode: launcherOn ? 'cors' : 'same-origin', redirect: 'error' })", script, StringComparison.Ordinal);
         Assert.Contains("fetch(`${config.theme}&theme=${choice}`, { method: 'POST', credentials: 'include', mode: 'cors', cache: 'no-store', redirect: 'error' })", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_same_origin_profile_refuses_other_sites_and_never_exposes_a_guest_picture()
+    {
+        using var guest = await SendAsync("bar.example.com", BarProfile.ProfilePath, dest: "empty");
+        using var json = JsonDocument.Parse(await guest.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("signedIn").ValueKind);
+        Assert.EndsWith("/.homeport/bar-signin", json.RootElement.GetProperty("signInUrl").GetString(), StringComparison.Ordinal);
+        Assert.False(json.RootElement.TryGetProperty("admin", out _));
+        Assert.False(json.RootElement.TryGetProperty("avatar", out _));
+
+        using var denied = await SendAsync("bar.example.com", BarProfile.ProfilePath, dest: "empty",
+            headers: [("Origin", "https://evil.example"), ("Sec-Fetch-Site", "cross-site")]);
+        using var sameSite = await SendAsync("bar.example.com", BarProfile.SignInPath, dest: "empty",
+            headers: [("Sec-Fetch-Site", "same-site")]);
+        using var image = await SendAsync("bar.example.com", "/.homeport/bar-avatar", dest: "image");
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, sameSite.StatusCode);
+        Assert.False(denied.Headers.Contains("Access-Control-Allow-Origin"));
+        Assert.Equal(HttpStatusCode.NotFound, image.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_rejected_host_only_cookie_still_restarts_the_handshake_on_an_open_app()
+    {
+        using var response = await SendAsync("cookie.example.com", BarProfile.ProfilePath, dest: "empty",
+            headers: [("Cookie", "__Host-homeport_gate=invalid")]);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Cancel));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("http://cookie.example.com/.homeport/bar-signin", json.RootElement.GetProperty("signInUrl").GetString());
+        Assert.False(json.RootElement.GetProperty("signedIn").GetBoolean());
+    }
+
+    [Fact]
+    public async Task The_strict_csp_profile_uses_the_request_origin_and_resolves_the_portal_avatar()
+    {
+        var route = Route("portal.example.com");
+        var script = BarScript.Build(BarFixture.PublicUrl, route, "https://alias.example.com/barpath");
+        Assert.Contains("\"profile\":\"https://alias.example.com/barpath/.homeport/bar-profile\"", script, StringComparison.Ordinal);
+        using var actual = await SendAsync("portal.example.com", "/barpath" + BarScript.Path, dest: "script");
+        Assert.Contains("\"profile\":\"http://portal.example.com/barpath/.homeport/bar-profile\"", await actual.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+
+        var user = await fixture.Factory.AddUserAsync("bar-avatar-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == user.Id, Cancel)).Image = "/images/old-avatar.png";
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var response = await SendAsync("portal.example.com", "/barpath" + BarProfile.ProfilePath, dest: "empty",
+            headers: [("Cookie", await SessionCookieAsync(user))]);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal("https://portal.example.com/images/old-avatar.png", json.RootElement.GetProperty("avatar").GetString());
     }
 
     [Fact]

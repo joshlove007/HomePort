@@ -5,6 +5,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
+using HomePort.Web.Users.Avatars;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,6 +42,69 @@ public sealed class GateSignInTests
         // A handshake through HomePort (3 hops), never the sign-in page.
         Assert.Equal(3, redirects);
         Assert.True(factory.Services.GetRequiredService<GateConfig>().Match(new Microsoft.AspNetCore.Http.HostString("grafana.example.com"))!.HostOnlyCookie);
+    }
+
+    [Fact]
+    public async Task The_strict_csp_bar_profile_uses_the_apps_host_only_homeport_session()
+    {
+        await using var backend = await GateBackend.StartAsync();
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        var admin = await factory.AddUserAsync("bar-host-admin", GroupLevels.Admin);
+        var files = factory.Services.GetRequiredService<AvatarFiles>();
+        var image = await files.SaveAsync(HomePort.Tests.Avatars.TestImages.Png, upload: true, Cancel);
+        await factory.UpdateAsync(async db =>
+        {
+            (await db.Users.FindAsync([admin.Id], Cancel))!.Image = image;
+            await db.SaveChangesAsync(Cancel);
+        });
+        var appId = await AddAppWithDefaultsAsync(factory, admin, "bar-host.example.com", backend.Url);
+        await factory.UpdateAsync(db => db.GatedApps.Where(a => a.Id == appId).ExecuteUpdateAsync(a => a.SetProperty(x => x.InjectBar, true), Cancel));
+        await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
+        var browser = await Browser.SignedInAsync(factory, admin);
+        (await browser.FollowAsync(new Uri("https://bar-host.example.com/"))).Response.Dispose();
+
+        using var profile = await browser.GetAsync(new Uri("https://bar-host.example.com/.homeport/bar-profile"));
+        using var json = JsonDocument.Parse(await profile.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
+        Assert.True(json.RootElement.GetProperty("signedIn").GetBoolean());
+        Assert.Equal(PublicUrl + "/admin", json.RootElement.GetProperty("admin").GetString());
+        Assert.False(json.RootElement.TryGetProperty("groups", out _));
+        Assert.Contains("private", profile.Headers.CacheControl?.ToString(), StringComparison.Ordinal);
+        Assert.Contains("no-store", profile.Headers.CacheControl?.ToString(), StringComparison.Ordinal);
+        Assert.Equal("same-origin", profile.Headers.GetValues("Cross-Origin-Resource-Policy").Single());
+        var avatar = json.RootElement.GetProperty("avatar").GetString()!;
+        Assert.StartsWith("https://bar-host.example.com/.homeport/bar-avatar?v=", avatar, StringComparison.Ordinal);
+        using var picture = await browser.GetAsync(new Uri(avatar));
+        Assert.Equal(HttpStatusCode.OK, picture.StatusCode);
+        Assert.Equal("image/png", picture.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(HomePort.Tests.Avatars.TestImages.Png, await picture.Content.ReadAsByteArrayAsync(Cancel));
+    }
+
+    [Fact]
+    public async Task An_open_host_only_app_can_start_the_handshake_from_the_strict_csp_bar()
+    {
+        await using var backend = await GateBackend.StartAsync();
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        var admin = await factory.AddUserAsync("bar-open-admin", GroupLevels.Admin);
+        var appId = await AddAppWithDefaultsAsync(factory, admin, "bar-open.example.com", backend.Url);
+        await factory.UpdateAsync(db => db.GatedApps.Where(a => a.Id == appId).ExecuteUpdateAsync(a =>
+            a.SetProperty(x => x.Mode, GateMode.Open).SetProperty(x => x.InjectBar, true), Cancel));
+        await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
+        var browser = await Browser.SignedInAsync(factory, admin);
+
+        using var unknown = await browser.GetAsync(new Uri("https://bar-open.example.com/.homeport/bar-profile"));
+        using var json = JsonDocument.Parse(await unknown.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("signedIn").ValueKind);
+        var signIn = json.RootElement.GetProperty("signInUrl").GetString()!;
+        Assert.Equal("https://bar-open.example.com/.homeport/bar-signin", signIn);
+
+        var (response, redirects) = await browser.FollowAsync(new Uri(signIn));
+        using var _ = response;
+        Assert.True(redirects > 0);
+        using var known = await browser.GetAsync(new Uri("https://bar-open.example.com/.homeport/bar-profile"));
+        using var signedIn = JsonDocument.Parse(await known.Content.ReadAsStringAsync(Cancel));
+        Assert.True(signedIn.RootElement.GetProperty("signedIn").GetBoolean());
+        Assert.Equal(PublicUrl + "/admin", signedIn.RootElement.GetProperty("admin").GetString());
     }
 
     [Fact]
@@ -218,7 +282,7 @@ public sealed class GateSignInTests
             }
         }
 
-        private async Task<HttpResponseMessage> GetAsync(Uri url)
+        public async Task<HttpResponseMessage> GetAsync(Uri url)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url.PathAndQuery, UriKind.Relative));
             request.Headers.Host = url.Host;
