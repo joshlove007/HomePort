@@ -106,6 +106,12 @@ else
             caller = new ForwardAuthIdentity(user.Id, user.Username, user.Email, user.GroupId, null);
         }
 
+        // A change applied outside this process (the CLI) only reaches the gate on its next request: pick it up first.
+        await using (var scope = Scopes.CreateAsyncScope())
+        {
+            await Config.CheckExternalAsync(scope.ServiceProvider, CancellationToken.None);
+        }
+
         _trial = GateSimulator.Try(Config, Hosts, Options.GetTrustedProxyNetworks(), address, caller, from);
         if (_trial is null)
         {

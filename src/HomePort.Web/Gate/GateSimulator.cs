@@ -30,7 +30,9 @@ internal static class GateSimulator
             reasons.Add("The built-in gate is off: this is what a forward-auth check with app= decides.");
         }
 
-        var access = GatePathRules.Access(route, route.AppPath(path));
+        var access = config.Enabled ? GatePathRules.Access(route, route.AppPath(path))
+            : ForwardAuthEndpoints.PagePath(Target(address)) is { } page ? GatePathRules.Access(route, page)
+            : GatePathRules.UnknownPathAccess(route);
         var lan = GateRules.IsLan(from, route.LanNetworks, trustedProxies);
         reasons.Add(lan ? "The address counts as this app's local network." : "The address doesn't count as this app's local network.");
         if (access.Refuses(lan))
@@ -70,5 +72,13 @@ internal static class GateSimulator
         }
 
         return new GateTrial(true, "Let in", reasons);
+    }
+
+    // The path and query as typed (what another proxy passes on), without the fragment a browser never sends.
+    private static string Target(Uri address)
+    {
+        var text = address.OriginalString.Split('#')[0];
+        var slash = text.IndexOf('/', text.IndexOf("://", StringComparison.Ordinal) + 3);
+        return slash < 0 ? "/" : text[slash..];
     }
 }
