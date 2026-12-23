@@ -1139,6 +1139,7 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Outside, ("X-Forwarded-Uri", "/admin/%2e%2e/api")));
         Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Outside, ("X-Forwarded-Uri", "/./api")));
         Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Lan, ("X-Forwarded-Uri", "/admin%0A")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Outside, ("X-Forwarded-Uri", "/api#/../admin")));
         Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Lan, ("X-Forwarded-Uri", "/ADMIN")));
         Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Outside, ("X-Forwarded-Uri", "/API")));
         Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Lan, ("X-Forwarded-Uri", "/api%2F..%2Fadmin")));
