@@ -321,11 +321,11 @@ internal static class UsersApiEndpoints
         : !UserRules.SameIdentifier(Trimmed(user.Email), Trimmed(form.Email)) ? call.HighRisk("Changing an account's email address", HighRefusal)
         : null;
 
-    /// <summary>A group given as its level or its stored name (ignoring case); the gate's own aliases don't apply to people.</summary>
+    /// <summary>A group given as its level or its stored name (ignoring ASCII case, as group names are unique); the gate's own aliases don't apply to people.</summary>
     private static int? GroupLevel(JsonElement value, IEnumerable<(int Id, string Name)> groups) => value.ValueKind switch
     {
         JsonValueKind.Number when value.TryGetInt32(out var number) => number,
-        JsonValueKind.String => groups.Where(g => string.Equals(g.Name, value.GetString()!.Trim(), StringComparison.OrdinalIgnoreCase)).Select(g => (int?)g.Id).FirstOrDefault(),
+        JsonValueKind.String => groups.Where(g => UserRules.SameIdentifier(g.Name, value.GetString()!.Trim())).Select(g => (int?)g.Id).FirstOrDefault(),
         _ => null,
     };
 
