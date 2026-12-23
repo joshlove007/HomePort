@@ -280,9 +280,34 @@ internal static class GateAdmin
 
         // Each path as written, in lower and upper case and with a page below it: rules match case-sensitively and sign-in
         // paths don't, and a page below may be covered only by a shorter rule or path. Any of them can open on its own.
-        static IEnumerable<(string Shown, string Probe)> Spellings(string path) =>
-            new[] { path, path.ToLowerInvariant(), path.ToUpperInvariant() }.Distinct(StringComparer.Ordinal)
-                .SelectMany(spelling => new[] { (spelling, spelling), (spelling, spelling.TrimEnd('/') + "/homeport-check") });
+        static IEnumerable<(string Shown, string Probe)> Spellings(string path)
+        {
+            var parts = path.Split('/');
+            var spellings = new HashSet<string>(StringComparer.Ordinal) { path, path.ToLowerInvariant(), path.ToUpperInvariant() };
+            for (var index = 1; index < parts.Length; index++)
+            {
+                var part = parts[index];
+                if (part.Length == 0 || !part.Any(char.IsAsciiLetter))
+                {
+                    continue;
+                }
+
+                foreach (var variant in new[] { TitleCase(part), InverseTitleCase(part) })
+                {
+                    var copy = (string[])parts.Clone();
+                    copy[index] = variant;
+                    spellings.Add(string.Join('/', copy));
+                }
+            }
+
+            spellings.Add(string.Join('/', parts.Select((part, index) => index == 0 ? part : TitleCase(part))));
+            spellings.Add(string.Join('/', parts.Select((part, index) => index == 0 ? part : InverseTitleCase(part))));
+            return spellings.SelectMany(spelling => new[] { (spelling, spelling), (spelling, spelling.TrimEnd('/') + "/homeport-check") });
+        }
+
+        static string TitleCase(string part) => part.Length == 0 ? part : char.ToUpperInvariant(part[0]) + part[1..].ToLowerInvariant();
+
+        static string InverseTitleCase(string part) => part.Length == 0 ? part : char.ToLowerInvariant(part[0]) + part[1..].ToUpperInvariant();
     }
 
     /// <summary>The <see cref="PublicAction"/> entry's detail: the app by id and address (the alert reads the address).</summary>
