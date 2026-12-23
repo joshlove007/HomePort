@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using HomePort.Data;
 
 namespace HomePort.Web.Gate.Proxy;
 
@@ -11,12 +12,13 @@ public sealed record AppAddressReport(bool Works, IReadOnlyList<string> Problems
 
 /// <summary>
 /// Tests a path-mode app (docs/gate.md "HomePort bar and app addresses") the way people will use it: its start page as
-/// the gate forwards it (prefix kept or stripped), following its redirects as the gate rewrites them, then the
-/// root-relative links on the page: those outside the prefix would land on HomePort's own pages, and a few scripts and
-/// style sheets under it must answer. It talks to the app directly (the public address needs a signed-in person), with
-/// the headers the gate sends. Page bodies are never rewritten, so this is how the editor finds out.
+/// the gate forwards it (prefix kept or stripped), following its redirects as the gate rewrites them with the cookies
+/// set on the way, then the root-relative links on the page: those outside the prefix would land on HomePort's own
+/// pages, and a few scripts and style sheets under it must answer. It talks to the app directly (the public address needs
+/// a signed-in person), with the headers the gate sends and the app's host name and certificate settings. Page bodies are
+/// never rewritten, so this is how the editor finds out.
 /// </summary>
-internal sealed partial class AppAddressTest(HttpClient client)
+internal sealed partial class AppAddressTest(HttpClient client, IHttpClientFactory? clients = null)
 {
     public const string HelpUrl = Admin.Overview.AdminOverview.RepositoryUrl + "/blob/main/docs/gate.md#homeport-bar-and-app-addresses";
 
@@ -27,22 +29,23 @@ internal sealed partial class AppAddressTest(HttpClient client)
     private static readonly string[] ArrApps = ["sonarr", "radarr", "lidarr", "readarr", "prowlarr", "whisparr", "bazarr"];
     private const int MaxAssets = 8;
 
-    /// <param name="backend">Where the app really runs.</param>
+    /// <param name="app">The path-mode app, as saved.</param>
     /// <param name="publicBase">HomePort's address without a trailing slash, as the app's pages see it.</param>
-    /// <param name="prefix">The app's prefix, such as <c>/jellyfin</c>.</param>
     /// <param name="appName">The tab's name, for the hint.</param>
-    public async Task<AppAddressReport> RunAsync(Uri backend, string publicBase, string prefix, bool strip, string appName, CancellationToken cancellationToken)
+    public async Task<AppAddressReport> RunAsync(GatedApp app, string publicBase, string appName, CancellationToken cancellationToken)
     {
         var problems = new List<string>();
         var publicUri = new Uri(publicBase);
         var publicOrigin = Hosting.SecurityHeaders.Origin(publicUri);
+        var run = new Run(app, new Uri(app.BackendUrl), publicUri, app.PathPrefix!);
+        var (backend, prefix, strip) = (run.Backend, run.Prefix, app.StripPathPrefix);
         var path = prefix + "/";
         string? html = null;
         string? title = null;
         var hostCookies = false;
         for (var hop = 0; ; hop++)
         {
-            using var response = await SendAsync(backend, publicUri, prefix, strip, path, cancellationToken);
+            using var response = await SendAsync(run, path, cancellationToken);
             if (response is null)
             {
                 problems.Add($"{appName} didn't answer at {backend.GetLeftPart(UriPartial.Authority)}.");
@@ -84,7 +87,7 @@ internal sealed partial class AppAddressTest(HttpClient client)
 
         if (html is not null)
         {
-            await CheckLinksAsync(html, backend, publicUri, prefix, strip, problems, cancellationToken);
+            await CheckLinksAsync(html, run, path, problems, cancellationToken);
         }
 
         // The gate drops them in path mode (they'd cover all of HomePort's address): sign-in breaks without them.
@@ -100,9 +103,13 @@ internal sealed partial class AppAddressTest(HttpClient client)
                 : Hint(appName + " " + title + " " + backend.Port, prefix));
     }
 
-    private async Task CheckLinksAsync(string html, Uri backend, Uri publicUri, string prefix, bool strip, List<string> problems, CancellationToken cancellationToken)
+    private async Task CheckLinksAsync(string html, Run run, string page, List<string> problems, CancellationToken cancellationToken)
     {
-        if (BaseTag().Match(html) is { Success: true } baseTag && baseTag.Groups[1].Value.StartsWith('/') && !GatePathPrefix.IsUnder(baseTag.Groups[1].Value, prefix))
+        var prefix = run.Prefix;
+        // Relative links resolve against the base's folder: with <base href="/app"> (no slash), "x.js" is /x.js.
+        if (BaseTag().Match(html) is { Success: true } baseTag &&
+            Uri.TryCreate(new Uri(Hosting.SecurityHeaders.Origin(run.Public) + page), WebUtility.HtmlDecode(baseTag.Groups[1].Value).Trim(), out var baseUrl) &&
+            Uri.TryCreate(baseUrl, "x", out var probe) && !GatePathPrefix.IsUnder(probe.AbsolutePath, prefix))
         {
             problems.Add($"Its pages set <base href=\"{baseTag.Groups[1].Value}\">, so their links point outside {prefix}/.");
         }
@@ -123,7 +130,7 @@ internal sealed partial class AppAddressTest(HttpClient client)
 
         foreach (var asset in rootLinks.Where(url => GatePathPrefix.IsUnder(url, prefix) && IsAsset(url)).Take(MaxAssets))
         {
-            using var response = await SendAsync(backend, publicUri, prefix, strip, asset, cancellationToken);
+            using var response = await SendAsync(run, asset, cancellationToken);
             if (response is null || !response.IsSuccessStatusCode)
             {
                 problems.Add($"{asset.Split('?')[0]} answers {(response is null ? "nothing" : $"HTTP {(int)response.StatusCode}")}.");
@@ -140,27 +147,70 @@ internal sealed partial class AppAddressTest(HttpClient client)
                                           path.EndsWith(".mjs", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>One request for a public path, as the gate forwards it (prefix kept or stripped, HomePort's host and prefix named).</summary>
-    private async Task<HttpResponseMessage?> SendAsync(Uri backend, Uri publicUri, string prefix, bool strip, string publicPath, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage?> SendAsync(Run run, string publicPath, CancellationToken cancellationToken)
     {
-        var appPath = strip && GatePathPrefix.IsUnder(publicPath, prefix) ? publicPath[prefix.Length..] : publicPath;
+        var (app, backend, publicUri, prefix) = (run.App, run.Backend, run.Public, run.Prefix);
+        var appPath = app.StripPathPrefix && GatePathPrefix.IsUnder(publicPath, prefix) ? publicPath[prefix.Length..] : publicPath;
         if (!appPath.StartsWith('/'))
         {
             appPath = "/" + appPath;
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(backend.GetLeftPart(UriPartial.Path).TrimEnd('/') + appPath));
-        request.Headers.Host = publicUri.Authority;
+        if (app.PreserveHost)
+        {
+            request.Headers.Host = publicUri.Authority;
+        }
+
         request.Headers.TryAddWithoutValidation("X-Forwarded-Proto", publicUri.Scheme);
         request.Headers.TryAddWithoutValidation("X-Forwarded-Host", publicUri.Authority);
         request.Headers.TryAddWithoutValidation("X-Forwarded-Prefix", prefix);
         request.Headers.Accept.ParseAdd("text/html,*/*");
+        var address = new Uri(Hosting.SecurityHeaders.Origin(publicUri) + publicPath);
+        if (run.Cookies.GetCookieHeader(address) is { Length: > 0 } cookies)
+        {
+            request.Headers.TryAddWithoutValidation("Cookie", cookies);
+        }
+
         try
         {
-            return await client.SendAsync(request, cancellationToken);
+            var sender = app.AcceptAnyCertificate && clients is not null ? clients.CreateClient(GateHealth.UnverifiedClient) : client;
+            var response = await sender.SendAsync(request, cancellationToken);
+            run.Keep(response, address);
+            return response;
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             return null;
+        }
+    }
+
+    // One test run: the app and the cookies a browser would hold by now (on HomePort's address, as the gate rewrites them).
+    private sealed record Run(GatedApp App, Uri Backend, Uri Public, string Prefix)
+    {
+        public CookieContainer Cookies { get; } = new();
+
+        public void Keep(HttpResponseMessage response, Uri address)
+        {
+            if (!response.Headers.TryGetValues("Set-Cookie", out var fields))
+            {
+                return;
+            }
+
+            foreach (var field in fields)
+            {
+                if (GatePathPrefix.CookiePath(field, Prefix, App.StripPathPrefix, Backend.AbsolutePath.TrimEnd('/')) is { } kept)
+                {
+                    try
+                    {
+                        Cookies.SetCookies(address, kept);
+                    }
+                    catch (CookieException)
+                    {
+                        // A browser would refuse this one too.
+                    }
+                }
+            }
         }
     }
 

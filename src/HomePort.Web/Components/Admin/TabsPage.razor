@@ -424,12 +424,12 @@ else
 
         await Gate.ReloadAsync();
         if (outcome is { PathMode: true, Action: "Created" or "Updated", AppId: { } appId } &&
-            await ReadAsync(db => db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == appId)) is { PathPrefix: { } prefix } app &&
-            Uri.TryCreate(app.BackendUrl, UriKind.Absolute, out var backend) && Uri.TryCreate(Options.PublicUrl, UriKind.Absolute, out var portal))
+            await ReadAsync(db => db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == appId)) is { PathPrefix: not null } app &&
+            Uri.TryCreate(app.BackendUrl, UriKind.Absolute, out _) && Uri.TryCreate(Options.PublicUrl, UriKind.Absolute, out var portal))
         {
             await using var scope = Scopes.CreateAsyncScope();
             var report = await scope.ServiceProvider.GetRequiredService<AppAddressTest>()
-                .RunAsync(backend, portal.GetLeftPart(UriPartial.Authority), prefix, app.StripPathPrefix, tab.Name, CancellationToken.None);
+                .RunAsync(app, portal.GetLeftPart(UriPartial.Authority), tab.Name, CancellationToken.None);
             address.Outcome = outcome with { Report = report };
         }
 
