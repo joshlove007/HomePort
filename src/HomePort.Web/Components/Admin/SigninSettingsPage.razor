@@ -147,7 +147,8 @@
                     @if (_backgroundUrl is not null)
                     {
                         <div style="max-width:480px" class="mt-4">
-                            <MudSlider T="int" @bind-Value="_dim" Min="SigninBackgroundSettings.MinDim" Max="SigninBackgroundSettings.MaxDim" Step="5" Color="Color.Primary">
+                            <MudSlider T="int" @bind-Value="_dim" Min="SigninBackgroundSettings.MinDim" Max="SigninBackgroundSettings.MaxDim" Step="5" Color="Color.Primary"
+                                       aria-label="Dim the photo, percent">
                                 Dim the photo: @_dim % (saved with Save)
                             </MudSlider>
                         </div>

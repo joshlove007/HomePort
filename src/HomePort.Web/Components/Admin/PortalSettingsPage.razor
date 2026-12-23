@@ -36,7 +36,7 @@
                         the homepage, widgets, announcements and the tab list. Nothing is deleted: switch back to the full portal and
                         everything is as you left it.
                     </MudText>
-                    <MudRadioGroup T="string" @bind-Value="_mode" Disabled="_busy || !_isAdmin" Class="hp-radio-stack">
+                    <MudRadioGroup T="string" @bind-Value="_mode" Disabled="_busy || !_isAdmin" Class="hp-radio-stack" aria-label="Portal mode">
                         <MudRadio T="string" Value="@PortalMode.Full" Color="Color.Primary">
                             <span class="hp-radio-title">Full portal</span>
                             <span class="hp-radio-hint">A homepage with your apps and widgets.</span>
