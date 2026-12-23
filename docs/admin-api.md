@@ -11,9 +11,9 @@ as it is for Organizr's scripts and apps.
 - A [setup token](#setup-token) so a fresh install can be set up without a browser.
 
 This page covers the foundation (authentication, scopes, errors, concurrency, the setup token, tokens, the overview and
-diagnostics), the resources so far: [tabs, categories and groups](#tabs-categories-and-groups) and the
-[gate](#gate), and [plans](#plans), which an Admin [approves](#approving-an-agents-plan). More (people, settings, ...)
-are added area by area and listed in the OpenAPI document.
+diagnostics), [tabs, categories and groups](#tabs-categories-and-groups), [people](#people-and-groups), the
+[homepage](#homepage), [announcements](#announcements), the [gate](#gate), and [plans](#plans), which an Admin
+[approves](#approving-an-agents-plan). More (settings, ...) are listed in the OpenAPI document as they're added.
 
 ## Agents
 
@@ -49,7 +49,8 @@ users of the machine could read it. The examples below write this as `hp_curl`:
 
 - Only `Authorization: Bearer hp_...` works here. Organizr's `Token` header, `?apikey=` and the install-wide Organizr
   API key don't: they can't be scoped or named.
-- A request with a bearer token is judged by the token alone, even if it also carries a session cookie.
+- A request that says `Authorization: Bearer` is judged by the token alone, even if it also carries a session cookie;
+  without a token after it, it's refused.
 - A token works while it hasn't ended or been revoked, its Admin can still sign in (an Admin, not locked or disabled),
   and the request comes from one of its networks, if it has any. It acts with its Admin's rights, never more, and only
   within its scopes.
@@ -274,9 +275,9 @@ printf 'header = "Authorization: Bearer %s"\n' "$SETUP_TOKEN" |
 ```
 
 - The password comes from `passwordFile` (a file in `/run/secrets`, a [Docker secret](deploy.md#6-secrets)), or from
-  `password` in the body over HTTPS or from a loopback or private address. It's checked like any password (at least 8
-  characters) and never repeated, logged or audited.
-- `agentToken` is optional; `scopes` defaults to `read` and `config:plan` (add `config:apply` for changes without approval), `days` to 7 (at most 30). `admin:high` is refused.
+  `password` in the body over HTTPS or from a loopback or private address. From a file only the first line counts. It's
+  checked like any password (at least 8 characters) and never repeated, logged or audited. The body is at most 16 KB.
+- `agentToken` is optional; `scopes`, when left out, defaults to `read` and `config:plan` (an empty list is refused) (add `config:apply` for changes without approval), `days` to 7 (at most 30). `admin:high` is refused.
 - `portalMode` is optional: `full` (the default, the whole portal) or `front-door` ([front door only](deploy.md#front-door-only):
   sign-in, the gate and docked apps, without a homepage). Rigging's install wizard sends it. Anything else is refused
   with `setup.invalid-portalmode` (422). A change is audited as `config.update`; Admins switch it later on
@@ -300,11 +301,12 @@ standard output while there's no Admin and the token hasn't run out.
 With a shell on the server, an agent token can be made without the API:
 
 ```bash
-docker exec homeport dotnet HomePort.Web.dll admin create-token --for josh --agent "Claude Code on nas" \
-  --scopes read,config:plan --days 1 > ~/.homeport/token
+(umask 077; set -o noclobber; docker exec homeport dotnet HomePort.Web.dll admin create-token --for josh \
+  --agent "Claude Code on nas" --scopes read,config:plan --days 1 > ~/.homeport/token)
 ```
 
-Standard output gets only the token (the description goes to standard error), or `--out <file>` writes it to a file
+The subshell makes the file readable by you alone (`umask 077`) and refuses to overwrite one already there
+(`noclobber`). Standard output gets only the token (the description and any refusal go to standard error), or `--out <file>` writes it to a file
 only its owner can read (mode 600). `--name <name>` makes a script token instead; `--from 192.168.1.0/24` limits where
 it may be used. `admin:high` is refused. Audited as `apitoken.create` through `cli`. See [admin-cli.md](admin-cli.md).
 
@@ -361,6 +363,9 @@ need Co-Admin, like those.
 | `DELETE /tabs/{id}` | `config:apply` | Delete a tab. Takes `If-Match`. `204`. |
 | `GET /tabs/order` | `read` | `{ "ids": [...] }`: every tab's id in menu order, with an `ETag`. |
 | `PUT /tabs/order` | `config:apply` | The same shape: every tab's id once, in the new order. Takes `If-Match`. |
+| `PUT /tabs/by-name/{name}` | `config:apply` | For applying a config file: the tab with that name (ignoring case) gets the fields the body gives, as `PATCH`; without one, a new tab is made from the body, as `POST` (`201`). Sending it again changes nothing. The body's `name`, if any, must be the one in the address: rename with `PATCH /tabs/{id}`. Takes `If-Match` (`412` when the tab is gone). |
+| `POST /tabs/{id}/frame-check` | `config:apply` | The tab editor's "Can it show inside HomePort?" for the tab's address, as a portal on `PublicUrl` would frame it: `{ "verdict": "allowed"/"blocked"/"unknown", "message", "suggestNewWindow" }`. The portal remembers a clear answer. Counts against the token owner's 6 checks a minute (`429` past them) and is audited. |
+| `GET /tabs/{id}/reachable` | `config:apply` | Whether the tab's app answers HomePort: `{ "state": "up"/"down"/"unknown" }`, as the portal asks; kept for 30 seconds unless `?fresh=true`. An address with variables, or that isn't http(s), is `unknown` without contacting anything. |
 | `GET /categories`, `GET /categories/{id}` | `read` | Categories in menu order; one with its `ETag`. `{id}` is the row id. |
 | `POST /categories` | `config:apply` | `{ "name", "image", "default", "ownerRef" }`. Takes `Idempotency-Key`. |
 | `PATCH`, `DELETE /categories/{id}` | `config:apply` | Take `If-Match`. A deleted category's tabs stay and show as Unsorted. |
@@ -454,6 +459,54 @@ name (`"Power User"`). The `ETag` leaves out `lastLogin`.
   addresses, display names, group images and signing out someone who isn't an Admin or Co-Admin are Normal.
 - Every change is audited as on the pages (`user.create`, `user.update`, `user.password-reset`, `user.signout-all`,
   `user.2fa.reset`, `user.delete`, `group.*`) with the token in `Via`, so the security alerts for new Admins follow it.
+
+## Homepage
+
+Widgets as *Admin > Homepage* shows them, in homepage order. Sessions need Co-Admin. Reads need `read`; writes need
+`config:apply`.
+
+| Route | |
+| --- | --- |
+| `GET /homepage/widgets` | Every installed widget, plus items whose widget isn't in this version, as `{ "items": [...] }`. |
+| `GET /homepage/widgets/{type}` | One installed widget by type (`welcome`, `plex`, ...), with its `ETag`. `404` if it isn't installed. |
+| `PUT /homepage/widgets/{type}` | Change `enabled`, `group` and/or `refreshSeconds`; fields left out stay as they are. Takes `If-Match`. |
+| `PUT /homepage/order` | `{ "types": ["welcome", "bookmarks"] }`: place these widget types first in this order, with the rest after them in their existing order. Duplicates are ignored. The answer is the updated list. |
+
+A widget: `{ "type": "welcome", "title": "Welcome", "installed": true, "enabled": false, "group": 4, "order": 1,
+"refreshSeconds": null, "status": "off" }`. `group` is who sees it and anyone more privileged; a group may be a level
+or name (`"User"`), `998`/`"anyone signed in"`, or `999`/`"everyone"`. A stored group with one of those names wins
+over the alias; use its level to avoid ambiguity. `refreshSeconds` is a number from 5 to 86,400, `0` to load once, or
+`null` to use the widget's default. `status` is `off`, `needs-setup`, `problem` or `ok`.
+Widgets with a saved place come before those still at their default position; `order` is their one-based place in the list.
+
+Switching a widget on or widening who sees an enabled widget is High risk for a token: it needs `admin:high`. Narrowing
+access, switching off and changing refresh are Normal. The `ETag` covers enabled state, group and refresh, not order or
+status. Changes are audited as `homepage.update` or `homepage.reorder`, with the token in `Via`.
+
+## Announcements
+
+The portal banners and sign-in notices, with the rules of *Admin > Announcements*. Reads need `read`; writes need
+`config:apply` and an Admin's session (a Co-Admin can't write). A public announcement shows on the sign-in page to
+anyone, so creating one or editing it while it stays public is High risk for a token: it needs `admin:high`.
+Taking it off the sign-in page and deleting it are Normal.
+
+| Route | |
+| --- | --- |
+| `GET /announcements` | Every announcement, newest first, as `{ "items": [...] }`. |
+| `GET /announcements/{id}` | One announcement, with its `ETag`. |
+| `POST /announcements` | Add an announcement. `201` with `Location` and `ETag`. Takes `Idempotency-Key`. |
+| `PATCH /announcements/{id}` | Change only the fields in the body. Takes `If-Match`. |
+| `DELETE /announcements/{id}` | Delete an announcement. Takes `If-Match`. `204`. |
+
+An announcement: `{ "id": 12, "title": "Maintenance", "text": "Back soon", "severity": "warning", "starts": null,
+"ends": null, "groups": [], "public": false, "dismissible": true, "created": "2026-12-22T12:00:00Z",
+"updated": "2026-12-22T12:00:00Z", "dismissed": 0 }`. `severity` is `info`, `warning` or `critical`; `starts` and
+`ends` are ISO 8601 times with an explicit offset (`Z` for UTC, or `+hh:mm`/`-hh:mm`; `null` removes a limit); responses use UTC. `groups` is a list of levels or names (`["User"]`), empty for
+everyone signed in. Only an announcement for everyone can also be public. `dismissible` starts `true`; `dismissed` is
+the number of people who closed it and isn't part of the `ETag`. `PATCH` also accepts `"showAgain": true` to show it
+again to people who closed it. Title is required (120 characters maximum), and text is at most 2,000 characters.
+
+Every change is audited as `announcement.create`, `announcement.update` or `announcement.delete`, with the token in `Via`.
 
 ## Plans
 A plan is a list of changes an agent (or a service like Rigging) asks for, which an Admin approves before anything
@@ -627,9 +680,10 @@ internal sealed record AdminVia(string Kind, int? TokenId = null, string? TokenN
 - **Audit:** `AdminAudit.Add(call, "tab.update", detail)` stamps who and `Via`.
 - **Refusals:** return an `AdminError` with a `Code`; the API answers `error.ToProblem()`, compat routes
   `error.ToCompatResult()`.
-- **With a token**, `call.Caller` is the token's Admin marked `IsScopedToken`: rules that decide by level never take it
-  for a full Admin. Check `call.Allows(...)` for anything beyond the endpoint's scope (a literal secret needs
-  `secrets:write`).
+- **With a token**, `call.Caller` is the token's Admin, with the Admin group and marked `IsScopedToken`. Level
+  checks such as `CurrentUser.Meets` look only at the group, so they pass for it: refuse `call.IsToken` explicitly for
+  anything only a person may do, and check `call.Allows(...)` for anything beyond the endpoint's scope (a literal
+  secret needs `secrets:write`).
 - **Owned items** (tabs, gated apps): before changing, deleting or planning a change to one, return
   `call.MayChange(item.Owner)` when it isn't null; give new ones `Owner = call.OwnerForNew`.
 - **High risk:** return `call.HighRisk("Showing a tab to more people", refusal)` when it isn't null: it refuses a token

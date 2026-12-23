@@ -1036,6 +1036,12 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
         });
         var (admin, tab) = await SetUpAsync("Manual " + Suffix(), gateOn: true, lan: false, wildcard: true, url: $"https://{host}/");
 
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            var offer = await AppAddresses.PlanAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider, tab,
+                new AppAddressRequest { OwnAddress = true }, Cancel);
+            Assert.Equal(host, offer.Manual?.Host);
+        }
         var outcome = await SyncAsync(admin, tab.Id, new AppAddressRequest());
 
         Assert.Equal("Uses", outcome.Outcome?.Action);

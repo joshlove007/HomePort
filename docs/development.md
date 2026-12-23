@@ -1216,8 +1216,10 @@ HomePort's own API for admins, scripts and AI agents lives under `/api/admin/v1`
 - Errors are problem details: return `AdminError` with a `Code` and answer `error.ToProblem()`. Single resources answer
   an `ETag` (`ETags.For`, `ETags.With`) and check `If-Match` with `ETags.Mismatch`. `POST`s that are safe to replay add
   `.WithIdempotency()`; never on an answer that carries a secret, since answers are stored.
-- With a token, `call.Caller` is the token's Admin marked `IsScopedToken`, so level checks never take it for a full
-  Admin. A token can never make tokens (`ApiTokensAdmin` refuses any call that came with one).
+- With a token, `call.Caller` is the token's Admin, with the Admin group and marked `IsScopedToken`. Level checks
+  such as `CurrentUser.Meets` look only at the group, so they pass for it: refuse `call.IsToken` explicitly for
+  anything only a person may do, and check `call.Allows(scope)` for anything beyond the endpoint's scope. A token can
+  never make tokens (`ApiTokensAdmin` refuses any call that came with one).
 
 ### Settings
 

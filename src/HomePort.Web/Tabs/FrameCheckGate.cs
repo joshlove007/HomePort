@@ -25,9 +25,11 @@ internal sealed class FrameCheckGate(TimeProvider time)
     /// <summary>
     /// Checks <paramref name="rawUrl"/> (a tab address, variables and all) as the calling admin's portal would open it.
     /// Null when the caller already used up this minute's checks; <see cref="Unfillable"/>, without contacting
-    /// anything, when it uses a variable that has no value for them here.
+    /// anything, when it uses a variable that has no value for them here. <paramref name="via"/> marks the audit entry of
+    /// a check made through the admin API.
     /// </summary>
-    public static async Task<FrameCheckResult?> RunAsync(IServiceProvider services, CurrentUser caller, string? rawUrl, Uri portal, string? komga, CancellationToken cancellationToken)
+    public static async Task<FrameCheckResult?> RunAsync(
+        IServiceProvider services, CurrentUser caller, string? rawUrl, Uri portal, string? komga, CancellationToken cancellationToken, string? via = null)
     {
         var db = services.GetRequiredService<HomePortDb>();
         if (await ExpandAsync(db, caller, rawUrl, portal.Authority, komga, cancellationToken) is not (true, var url))
@@ -45,7 +47,7 @@ internal sealed class FrameCheckGate(TimeProvider time)
             ? $"{uri.IdnHost}:{uri.Port.ToString(CultureInfo.InvariantCulture)}"
             : "an address that isn't http(s)";
         AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "tab.framecheck",
-            $"Frame check of {target}: {result.Verdict.ToString().ToLowerInvariant()}");
+            $"Frame check of {target}: {result.Verdict.ToString().ToLowerInvariant()}", via);
         await db.SaveChangesAsync(cancellationToken);
         return result;
     }
