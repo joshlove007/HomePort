@@ -37,6 +37,8 @@ public sealed class PortalModeApiTests
         using var same = await SendAsync(client, HttpMethod.Put, token, """{"mode":"front-door"}""", changed.Headers.ETag!.ToString());
         Assert.Equal(HttpStatusCode.OK, same.StatusCode);
         Assert.Single(await factory.AuditAsync("config.update"), entry => entry.Detail == "Portal mode: full -> front-door");
+        using var replay = await SendAsync(client, HttpMethod.Put, token, """{"mode":"front-door"}""", etag, "portal-mode-retry");
+        Assert.Equal(HttpStatusCode.PreconditionFailed, replay.StatusCode);
     }
 
     [Fact]
