@@ -25,11 +25,17 @@ internal sealed partial class AvatarRefreshService(
     {
         var plan = new AvatarRefreshPlan();
         var lastSweep = DateTimeOffset.MinValue;
+        var idsChecked = false;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
                 heartbeat.Beat(SchedulerHeartbeat.Avatars, time.GetUtcNow());
+                if (!idsChecked)
+                {
+                    await attributes.BackfillMissingAsync(stoppingToken);
+                    idsChecked = true;
+                }
                 if (time.GetUtcNow() - lastSweep >= SweepInterval)
                 {
                     lastSweep = time.GetUtcNow();
