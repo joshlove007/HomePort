@@ -71,6 +71,13 @@ internal sealed class SigninSettings
     /// </summary>
     public bool OrganizrCookieHostOnly { get; set; }
 
+    /// <summary>
+    /// When <see cref="OrganizrCookieHostOnly"/> was last turned on. Copies set on the cookie domain by sessions made
+    /// before then stay in browsers until those sessions end. Null while it's off, or when it was turned on before
+    /// HomePort kept this (then every session still running may have one).
+    /// </summary>
+    public DateTime? OrganizrCookieHostOnlySince { get; set; }
+
     /// <summary>What <see cref="OrganizrCookieForwardAuthOnly"/> means now, with its default applied.</summary>
     public bool OrganizrCookieOnlyForForwardAuth(Hosting.HomePortOptions options) =>
         OrganizrCookieForwardAuthOnly ?? !string.IsNullOrWhiteSpace(options.CookieDomain);

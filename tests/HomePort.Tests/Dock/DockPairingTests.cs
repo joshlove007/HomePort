@@ -492,6 +492,33 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.False((await SavedAsync("Check again")).Dock!.LastCheckAllowed);
     }
 
+    [Fact]
+    public async Task Check_again_refuses_an_app_HomePorts_gate_now_serves()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Gated later"), Ct))).TabId!.Value;
+        var gated = new GatedApp { Host = new Uri(FakeDockApp.Origin).Host, BackendUrl = "http://192.168.1.20:8080" };
+        await _fixture.Host.UpdateAsync(async db =>
+        {
+            db.GatedApps.Add(gated);
+            await db.SaveChangesAsync(Ct);
+        });
+        try
+        {
+            // The gate's own framing headers would pass the check, which then proves nothing about the app.
+            var outcome = await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct));
+
+            Assert.False(outcome.Succeeded);
+            Assert.Contains("gate serves this app", outcome.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await _fixture.Host.UpdateAsync(db => db.GatedApps.Where(a => a.Id == gated.Id).ExecuteDeleteAsync(Ct));
+        }
+    }
+
     private Task<bool> BlockedAsync(int tabId) => InScopeAsync(async services =>
     {
         var tab = await services.GetRequiredService<HomePortDb>().Tabs.AsNoTracking().SingleAsync(t => t.Id == tabId, Ct);

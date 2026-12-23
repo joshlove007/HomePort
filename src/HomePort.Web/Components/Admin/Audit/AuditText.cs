@@ -285,10 +285,10 @@ internal static partial class AuditText
         }
 
         // Paths made public (GateAdmin.PublicPathsDetail) are paths as typed, which the replacements below would change
-        // (/api/True): only the app's id goes, as for any gated app.
+        // (/api/True): only the app's id goes, as for any gated app, and only in the header, never inside a path.
         if (action == Gate.Proxy.GateAdmin.PublicPathsAction)
         {
-            return IdBeforeName().Replace(detail, "$1 $2");
+            return IdBeforeName().Replace(detail, "$1 $2", 1);
         }
 
         var visibility = VisibilityAreas.Any(area => action.StartsWith(area, StringComparison.Ordinal));

@@ -345,6 +345,9 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         await AuditAsync(GateAdmin.PublicPathsAction, "Gated app 6 'hooks.example.com': 1 path made public, open without signing in to HomePort", admin);
         // A path that doesn't read as a plain one isn't repeated.
         await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 4 'nas.example.com': 2 paths {Open}/<b>hp_secret</b>, /x", admin);
+        // Nor one holding the list's own separators, which the detail quotes: the alert counts instead of naming a wrong path.
+        await AuditAsync(GateAdmin.PublicPathsAction, GateAdmin.PublicPathsDetail(new GatedApp { Id = 8, Host = "odd.example.com", BackendUrl = "http://192.168.1.8" }, ["/status and 2 more"]), admin);
+        await AuditAsync(GateAdmin.PublicPathsAction, GateAdmin.PublicPathsDetail(new GatedApp { Id = 8, Host = "odd.example.com", BackendUrl = "http://192.168.1.8" }, ["/api, /share"]), admin);
 
         var alerts = await ScanAsync();
         Assert.All(alerts, alert => Assert.Equal(SecurityEvent.AppPublic, alert.Event));
@@ -352,6 +355,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
             [
                 "A path on tv.example.com was made public: /api", "Paths on tv.example.com were made public: /api/v2, /share",
                 "Paths on tv.example.com were made public: /a, /b, /c and 2 more", "A path on hooks.example.com was made public", "Paths on nas.example.com were made public",
+                "A path on odd.example.com was made public", "A path on odd.example.com was made public",
             ],
             alerts.Select(a => a.Title));
         Assert.StartsWith("alerts-paths-admin made /api on tv.example.com public: HomePort no longer asks people to sign in before they reach it.", alerts[0].Text, StringComparison.Ordinal);

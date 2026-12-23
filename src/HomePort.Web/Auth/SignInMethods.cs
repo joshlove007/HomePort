@@ -35,8 +35,9 @@ internal static class SignInMethods
         var secrets = services.GetRequiredService<SecretStore>();
         foreach (var link in links.Where(l => ExternalLoginKinds.IsSso(l.Provider)))
         {
+            var provider = oidc.GetProvider(link.Provider);
             if (await SsoLinkWorksAsync(oidc, cache, certificates, secrets, files, link, cancellationToken) &&
-                await SsoTwoFactorMetAsync(db, secrets, link.Provider, oidc.GetProvider(link.Provider), user, cancellationToken))
+                await SsoTwoFactorMetAsync(db, secrets, link, provider, StrictestGroup(oidc.Global, provider, user), user, cancellationToken))
             {
                 return true;
             }
@@ -73,27 +74,40 @@ internal static class SignInMethods
 
     /// <summary>
     /// Whether a single sign-on would get past the provider's two-factor rule (<see cref="OidcAssurance.Decide"/>) for
-    /// <paramref name="user"/> in their group now. A provider whose own second step isn't trusted asks for the HomePort
-    /// code of anyone who has one, so that code must work. Otherwise: nothing asked of them; their HomePort code, which
-    /// sign-in falls back to; or, when the provider's own second step is trusted, a sign-in with this provider where it
-    /// proved one before. Without any of those the sign-in would be refused, so the link isn't a way in.
+    /// <paramref name="user"/> landing in <paramref name="group"/>. A provider whose own second step isn't trusted asks for
+    /// the HomePort code of anyone who has one, so that code must work. Otherwise: nothing asked of them; their HomePort
+    /// code, which sign-in falls back to; or, when the provider's own second step is trusted, a sign-in through this very
+    /// link (made since it was linked) where the provider proved one. Without any of those the sign-in would be refused,
+    /// so the link isn't a way in.
     /// </summary>
     private static async Task<bool> SsoTwoFactorMetAsync(
-        HomePortDb db, SecretStore secrets, string providerId, OidcProviderSettings provider, User user, CancellationToken cancellationToken)
+        HomePortDb db, SecretStore secrets, ExternalLogin link, OidcProviderSettings provider, int group, User user, CancellationToken cancellationToken)
     {
         if (!provider.TrustProviderTwoFactor && await secrets.ExistsAsync(PasswordSignIn.TotpSecretName(user.Id), cancellationToken))
         {
             return await CodeUsableAsync(secrets, user, cancellationToken);
         }
 
-        if (!OidcAssurance.Requires(provider.TwoFactor, user.GroupId) || await CodeUsableAsync(secrets, user, cancellationToken))
+        if (!OidcAssurance.Requires(provider.TwoFactor, group) || await CodeUsableAsync(secrets, user, cancellationToken))
         {
             return true;
         }
 
-        var method = OidcSessionInfo.MethodFor(providerId);
+        // A session from before this link was made proves nothing about it: it may be an earlier, since-replaced identity's.
+        var method = OidcSessionInfo.MethodFor(link.Provider);
+        var linked = link.Linked;
         return provider.TrustProviderTwoFactor &&
-               await db.Sessions.AnyAsync(s => s.UserId == user.Id && s.Method == method && s.SecondFactor == OidcAssurance.ByProvider, cancellationToken);
+               await db.Sessions.AnyAsync(s => s.UserId == user.Id && s.Method == method && s.SecondFactor == OidcAssurance.ByProvider && s.Created >= linked, cancellationToken);
+    }
+
+    /// <summary>
+    /// The most privileged group a sign-in with <paramref name="provider"/> may put <paramref name="user"/> in: with group
+    /// updates on, any group its mapping names, since sign-in applies the two-factor rule after mapping.
+    /// </summary>
+    private static int StrictestGroup(OidcSettings global, OidcProviderSettings provider, User user)
+    {
+        var mappings = provider.GroupMappings is { Count: > 0 } own ? own : global.GroupMappings;
+        return provider.ShouldUpdateGroups(global) && mappings is { Count: > 0 } ? Math.Min(user.GroupId, mappings.Values.Min()) : user.GroupId;
     }
 
     /// <summary>
