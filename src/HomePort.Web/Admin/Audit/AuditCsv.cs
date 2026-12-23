@@ -7,7 +7,7 @@ namespace HomePort.Web.Admin.Audit;
 /// <summary>Writes audit entries as CSV (RFC 4180) that is safe to open in a spreadsheet.</summary>
 internal static class AuditCsv
 {
-    public const string Header = "Time (UTC),User id,User,Action,Result,Detail";
+    public const string Header = "Time (UTC),User id,User,Action,Result,Detail,Via";
 
     public static async Task WriteAsync(Stream output, IAsyncEnumerable<AuditEntry> entries, CancellationToken cancellationToken)
     {
@@ -28,7 +28,8 @@ internal static class AuditCsv
         Cell(AuditRedaction.Redact(entry.Username)),
         Cell(entry.Action),
         Cell(AuditOutcomes.Failed(entry.Action) ? "failure" : "success"),
-        Cell(AuditRedaction.Redact(entry.Detail)));
+        Cell(AuditRedaction.Redact(entry.Detail)),
+        Cell(AuditRedaction.Redact(entry.Via)));
 
     /// <summary>
     /// A cell a spreadsheet won't run as a formula: values starting with = + - @ (or a tab or carriage return) get a

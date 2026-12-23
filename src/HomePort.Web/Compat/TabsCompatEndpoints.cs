@@ -83,9 +83,7 @@ internal static class TabsCompatEndpoints
                 return invalid;
             }
 
-            await TabRules.ClearOtherDefaultsAsync(db, tab, cancellationToken);
-            db.Tabs.Add(tab);
-            await db.SaveChangesAsync(cancellationToken);
+            await TabsAdmin.CreateTabAsync(db, tab, cancellationToken);
             AdminAudit.Add(db, CompatCaller.From(http), time, "tab.create", AdminAudit.Describe("Tab", tab.Id, tab.Name));
             await db.SaveChangesAsync(cancellationToken);
             return null;
@@ -132,8 +130,7 @@ internal static class TabsCompatEndpoints
                 return invalid;
             }
 
-            await TabRules.ClearOtherDefaultsAsync(db, tab, cancellationToken);
-            await db.SaveChangesAsync(cancellationToken);
+            await TabsAdmin.UpdateTabAsync(db, tab, cancellationToken);
             // A tab with an app address on the gate: removed when it no longer opens "this window", its group kept equal
             // to the tab's, and only an Admin may change either (the same rules as the tab editor).
             (gateChanged, var addressError) = await AppAddresses.SyncFromApiAsync(db, http.RequestServices, CompatCaller.From(http), time, tab);
@@ -175,10 +172,7 @@ internal static class TabsCompatEndpoints
     internal static async Task ApplyOrderAsync(HomePortDb db, IReadOnlyList<(int Id, int Order)> items, CurrentUser caller, TimeProvider time, CancellationToken cancellationToken) =>
         await AdminWrite.RunAsync(db, async () =>
         {
-            foreach (var (id, position) in items)
-            {
-                await db.Tabs.Where(t => t.Id == id).ExecuteUpdateAsync(s => s.SetProperty(t => t.Order, position), cancellationToken);
-            }
+            await TabsAdmin.ReorderTabAsync(db, items, cancellationToken);
 
             AdminAudit.Add(db, caller, time, "tab.reorder", $"{items.Count} tab(s)");
             await db.SaveChangesAsync(cancellationToken);
@@ -208,8 +202,9 @@ internal static class TabsCompatEndpoints
                 return refused;
             }
 
-            db.Tabs.Remove(tab);
-            AdminAudit.Add(db, CompatCaller.From(http), time, "tab.delete", AdminAudit.Describe("Tab", tab.Id, tab.Name));
+            var tabId = tab.Id;
+            await TabsAdmin.DeleteTabAsync(db, tab, cancellationToken);
+            AdminAudit.Add(db, CompatCaller.From(http), time, "tab.delete", AdminAudit.Describe("Tab", tabId, tab.Name));
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
