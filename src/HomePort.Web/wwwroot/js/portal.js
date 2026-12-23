@@ -740,6 +740,22 @@
     link.href = url;
   });
 
+  const reportLocation = (pane, detail) => {
+    frameOf(pane).dataset.src = pane.dataset.dockOrigin + detail.path;
+    paneLinks(pane, frameOf(pane).dataset.src);
+    if (pane.dataset.state === 'pending' || pane.dataset.state === 'loading') {
+      stopWatch(pane);
+      pane.dataset.state = 'loaded';
+    }
+    if (pane === current) {
+      history.replaceState(history.state, '', tabHash(pane));
+      setTitle(pane);
+      document.querySelectorAll('[data-hp-tab-newwindow]').forEach(link => {
+        link.href = frameUrl(pane);
+      });
+    }
+  };
+
   // A docked app's page from the address: loaded with the pane when it hasn't loaded yet, otherwise asked for. Back
   // and Forward raise both popstate and hashchange, so the same page asked for within a second goes once.
   const asked = new WeakMap();
@@ -767,6 +783,9 @@
         next.timer = setTimeout(() => {
           if (asked.get(pane) === next) {
             forgetAsked(pane);
+            if (next.deferred) {
+              reportLocation(pane, next.deferred);
+            }
           }
         }, 4000);
         asked.set(pane, next);
@@ -785,24 +804,13 @@
     }
     if (kind === 'location') {
       // Kept on the frame, so a pane that's closed after a while (timeout "close") opens again at the same page.
-      frameOf(pane).dataset.src = pane.dataset.dockOrigin + event.detail.path;
       const last = asked.get(pane);
       if (last && last.path !== event.detail.path && Date.now() - last.at < 4000) {
+        last.deferred = event.detail;
         return;
       }
       forgetAsked(pane);
-      paneLinks(pane, frameOf(pane).dataset.src);
-      if (pane.dataset.state === 'pending' || pane.dataset.state === 'loading') {
-        stopWatch(pane);
-        pane.dataset.state = 'loaded';
-      }
-      if (pane === current) {
-        history.replaceState(history.state, '', tabHash(pane));
-        setTitle(pane);
-        document.querySelectorAll('[data-hp-tab-newwindow]').forEach(link => {
-          link.href = frameUrl(pane);
-        });
-      }
+      reportLocation(pane, event.detail);
     } else if (kind === 'ready') {
       forgetAsked(pane);
       // Its hello proves it works: neither "Not loading?" nor the no-hello bar applies.
