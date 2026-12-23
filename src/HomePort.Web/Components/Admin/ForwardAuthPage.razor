@@ -20,6 +20,7 @@
                     <MudCardContent>
                         <MudText Class="mb-2"><code>/auth/check?group=4</code> answers 200, 401 when nobody is signed in (with an <code>X-HomePort-Signin</code> link to send them to), or 403 when they're signed in but their group isn't allowed. Add <code>&amp;redirect=1</code> to get a redirect instead of the 401.</MudText>
                         <MudText Class="mb-2"><code>/api/v2/auth/4</code> is the Organizr-compatible form for an existing nginx gate: 200 or 401.</MudText>
+                        <MudText Class="mb-2"><code>/auth/check?app=auto</code> decides by the rules of the app on Admin > Gate whose host the proxy names (LAN modes, allow lists and path rules included); a host that is no app's gets the group check. Only a trusted proxy can ask for it. <MudLink Href="@AdminPageShell.DocsUrl("forward-auth.md#one-apps-rules")" Target="_blank">How it works</MudLink></MudText>
                         <MudText Class="mb-2">The group is the highest level allowed: 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, 998 anyone signed in, 999 everyone.</MudText>
                         <MudText Class="mud-text-secondary">
                             Proxies HomePort trusts to forward client addresses and the original URL:

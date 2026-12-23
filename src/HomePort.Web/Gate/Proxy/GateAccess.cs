@@ -69,6 +69,15 @@ internal static class GatePathRules
         return route.Mode == GateMode.LanOnly ? access with { LanOnly = true } : access;
     }
 
+    // A '%' left after decoding makes a path ambiguous (Segments), so it gets every rule and the mode at once.
+    private static readonly PathString AnyReading = new("/%");
+
+    /// <summary>
+    /// The access when the path isn't known (a forward-auth check whose proxy didn't say which page was asked for): the
+    /// strictest one, as for a path backends could read in every way, so no rule can be skipped by leaving it out.
+    /// </summary>
+    public static GateAccess UnknownPathAccess(GateRoute route) => Access(route, AnyReading);
+
     private static GateAccess RulesAccess(GateRoute route, PathString path)
     {
         var fallback = AppAccess(route, path);

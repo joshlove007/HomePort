@@ -73,6 +73,7 @@
                     Give it an address of its own, such as <strong>@(offer.Name ?? "app").@offer.Domain</strong>: people open it there
                     through HomePort, signed in, with the HomePort bar to switch apps.
                 </MudText>
+                <ProxyOnlyHint />
                 <div class="hp-address-row">
                     <MudTextField T="string" Value="@(State.Request.Name ?? offer.Name)" ValueChanged="SetNameAsync" DebounceInterval="400" Immediate="true"
                                   Label="Name" Variant="Variant.Outlined" Margin="Margin.Dense" Adornment="Adornment.End" AdornmentText="@($".{offer.Domain}")"
@@ -150,6 +151,7 @@
                         }
                         (@(plan.Prefix is null ? "a subdomain" : "a path on HomePort's own address")), for the people who see the tab, signed in.
                     </MudText>
+                    <ProxyOnlyHint />
                 }
                 @NameStatus(plan)
                 @foreach (var note in plan.Notes)
@@ -226,6 +228,7 @@
 
         <fieldset class="hp-bar-choice">
             <legend>HomePort bar on its pages</legend>
+            <ProxyOnlyHint />
             <MudRadioGroup T="GateBarChoice" Value="@(State.Request.Bar ?? GateBarChoice.Pill)" ValueChanged="SetBar">
                 @foreach (var (choice, name, hint) in BarChoices)
                 {

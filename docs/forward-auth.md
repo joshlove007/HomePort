@@ -8,11 +8,13 @@ There are two endpoints:
 
 | Endpoint | For | Answers |
 | --- | --- | --- |
-| `/auth/check?group=N` | New setups (nginx `auth_request`, Traefik `forwardAuth`, Caddy `forward_auth`) | `200` allowed, `401` not signed in (with a sign-in link), `403` signed in but not allowed |
+| `/auth/check?group=N` | New setups (nginx `auth_request`, Traefik `forwardAuth`, Caddy `forward_auth`, Nginx Proxy Manager) | `200` allowed, `401` not signed in (with a sign-in link), `403` signed in but not allowed |
+| `/auth/check?app=auto` | The same, by an app's rules on Admin > Gate: LAN modes, allow lists, path rules ([One app's rules](#one-apps-rules)) | As above; `403` also off the LAN for a LAN-only app or path |
 | `/api/v2/auth/N` | An existing Organizr gate, unchanged | `200` allowed, `401` anything else |
 
 Both accept any HTTP method, need no request body, never set a cookie and contact no other service (DNS only for
-host names an admin allowed in allow and deny lists). To have HomePort proxy the apps itself instead, see the [built-in gate](gate.md).
+host names an admin allowed in allow and deny lists). To have HomePort proxy the apps itself instead, see the [built-in gate](gate.md);
+what each way can do is in [Gate or any proxy?](gate.md#gate-or-any-proxy).
 
 ## Before you start
 
@@ -54,9 +56,21 @@ does. Blocked and disabled accounts have no valid session, so they only pass `99
 
 | Query | Meaning |
 | --- | --- |
-| `group` | The threshold above. Default `998`. |
+| `group` | The threshold above. Default `998`. With `app=auto`, only used when the app isn't found. |
+| `app` | `auto`, or an app's host: decide by that app's rules on Admin > Gate instead, see [One app's rules](#one-apps-rules). |
 | `rd` | Optional page to return to after signing in. Otherwise HomePort builds it from `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Uri` (or `X-Original-URI`), only when the request comes from a trusted proxy. Either way it must be on a protected host (or HomePort's public host); an `X-Forwarded-Host` that isn't one gives a link without `rd`. These endpoints are the only place HomePort reads `X-Forwarded-Host`. |
 | `redirect=1` | Answer a `302` to the sign-in page instead of the `401`, for proxies that pass the check's answer to the browser (Traefik, Caddy). |
+
+How each proxy uses the answers:
+
+| Proxy | Allowed | Not signed in | Signed in but not allowed, or off the LAN |
+| --- | --- | --- | --- |
+| nginx `auth_request`, Nginx Proxy Manager | `200`: nginx proxies the request | `401`: nginx's `error_page 401` redirects to `X-HomePort-Signin` | `403`: nginx's own 403 |
+| Traefik `forwardAuth` | `200`: Traefik proxies the request | `302` with `redirect=1`, passed to the browser | `403`, passed to the browser |
+| Caddy `forward_auth` | `200`: Caddy proxies the request | `302` with `redirect=1`, passed to the browser | `403`, passed to the browser |
+
+nginx treats any answer but `2xx`, `401` and `403` from the check as an error (`500`), so HomePort never sends it a redirect
+unless asked to.
 
 On `200` the response carries `Remote-User` (the short user name), `Remote-Email` (the primary address),
 `Remote-Groups` (the group's name) and `Remote-Name` (the display name, else the user name) for signed-in people. On `401` it carries `X-HomePort-Signin` with the absolute sign-in URL, for example
@@ -100,6 +114,7 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Original-URI $request_uri;
+        proxy_set_header X-Forwarded-Uri $request_uri;
     }
 
     location @homeport_signin {
@@ -113,7 +128,9 @@ on every request: otherwise a browser could send them itself, for example on a p
 where HomePort answers without them.
 
 Set `X-Forwarded-For` to `$remote_addr` (not `$proxy_add_x_forwarded_for`) so the browser can't add addresses of its
-own; HomePort uses the last entry either way.
+own; HomePort uses the last entry either way. `auth_request` passes the browser's own headers on to the check, so set
+every `X-Forwarded-*` header HomePort reads (and both `X-Original-URI` and `X-Forwarded-Uri`): one left out is whatever
+the browser sent.
 
 ### Traefik
 
@@ -154,12 +171,119 @@ sonarr.example.com {
         request_header -Remote-Name
         forward_auth homeport:8080 {
             uri /auth/check?group=4&redirect=1
+            # Call HomePort by its own name: Caddy otherwise passes the app's Host on, which the built-in gate would
+            # take for the app itself if it serves that host too. The app's host still goes along in X-Forwarded-Host.
+            header_up Host {upstream_hostport}
             copy_headers Remote-User Remote-Email Remote-Groups Remote-Name
         }
         reverse_proxy sonarr:8989
     }
 }
 ```
+
+Caddy sends `X-Forwarded-Proto`, `-Host`, `-Uri` and `-For` itself (ignoring the browser's unless you set
+`trusted_proxies`) and passes the `302` to the browser.
+
+### Nginx Proxy Manager
+
+Nginx Proxy Manager has no forward-auth switch, so the check goes in the proxy host's **Advanced** tab (Custom Nginx
+Configuration). A `location /` there replaces the one Nginx Proxy Manager would write, so this one proxies the app
+itself, to the scheme, host and port on the **Details** tab (`$forward_scheme`, `$server`, `$port`). Add Nginx Proxy
+Manager's Docker network to `HomePort__TrustedProxyNetworks`.
+
+```nginx
+location / {
+    auth_request /homeport-auth;
+    auth_request_set $homeport_signin $upstream_http_x_homeport_signin;
+    auth_request_set $homeport_user $upstream_http_remote_user;
+    auth_request_set $homeport_email $upstream_http_remote_email;
+    auth_request_set $homeport_groups $upstream_http_remote_groups;
+    auth_request_set $homeport_name $upstream_http_remote_name;
+    error_page 401 = @homeport_signin;
+
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Remote-User $homeport_user;
+    proxy_set_header Remote-Email $homeport_email;
+    proxy_set_header Remote-Groups $homeport_groups;
+    proxy_set_header Remote-Name $homeport_name;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $http_connection;
+    proxy_pass $forward_scheme://$server:$port;
+}
+
+location = /homeport-auth {
+    internal;
+    proxy_pass http://homeport:8080/auth/check?group=4;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Original-URI $request_uri;
+    proxy_set_header X-Forwarded-Uri $request_uri;
+}
+
+location @homeport_signin {
+    return 302 $homeport_signin;
+}
+```
+
+Leave the **Custom locations** tab empty and **Cache Assets** off for this host: a custom location, and the
+location for images, scripts and styles that **Cache Assets** adds, skip the check (and the cache would hand one
+person's files to everyone). The host's **Access List** stops applying too, because Nginx Proxy Manager only writes it
+into the `location /` this snippet replaces: set it to Publicly Accessible and use the app's LAN mode or rules on
+Admin > Gate (`?app=`), or copy its `allow` and `deny` lines into the `location /` above.
+
+## One app's rules
+
+With `app`, `/auth/check` decides by one app's rules on Admin > Gate, the way the [built-in gate](gate.md#apps) would:
+its mode (sign-in everywhere, LAN skips sign-in, LAN only, sign-in on some paths, no sign-in), its group, its
+**Also allow** users and groups, its LAN networks (or the gate's) and its [path rules](gate.md#path-rules). The app has
+to be on Admin > Gate and enabled, with a host of its own; **Proxy the hosts below** can stay off, since HomePort
+doesn't proxy anything here.
+
+| `app=` | Which app | When it can't be used |
+| --- | --- | --- |
+| `auto` | The one whose host the proxy names in `X-Forwarded-Host` (its last entry, port ignored). For a single middleware shared by every app (Traefik, Caddy). | The group check, as without `app` |
+| A host, `sonarr.example.com` | That one, whatever the request says. For a block written per app (nginx, Nginx Proxy Manager), where a browser's own `X-Forwarded-Host` can't change the answer. | `403` for everyone |
+
+- **Only from a trusted proxy.** The rules go by what the proxy says about the browser's request, so HomePort only
+  applies them when the check comes straight from `HomePort__TrustedProxyNetworks`.
+- **When the app can't be used** (the check isn't from a trusted proxy, or the host is no enabled app's, a path-mode
+  app's or HomePort's own): `app=auto` gets the group check, `group` or anyone signed in by default, so
+  `?app=auto&group=4` is the rules where an app has them and Users and up everywhere else. An app named outright gets
+  a `403`, whatever `group` says: falling back could let in more than that app's rules would. Turning such an app off
+  on Admin > Gate therefore shuts it, as it would in the gate.
+- **The client** is the proxy's `X-Forwarded-For` entry (the last one), as in the gate. A proxy that names no client
+  is never on the LAN.
+- **The page** is the proxy's `X-Forwarded-Uri` or `X-Original-URI`, decoded as HomePort decodes the paths it serves.
+  The proxy hands the app the path as the browser sent it, so a path with `.` or `..` segments or an encoded slash
+  gets every rule at once (the app might read `/admin/../api` as part of `/admin`). So does a check where neither header
+  is there, both are there with different values (one may be the browser's own), or the value isn't a path (or has a `#`): sign-in by
+  the most privileged group a rule names, and LAN only if any rule or the mode is.
+- **Answers:** `200`; `401` with `X-HomePort-Signin` (or `302` with `redirect=1`) for someone who has to sign in; `403`
+  for someone signed in but not allowed, and for anyone off the LAN on a LAN-only app or path, signed in or not, with
+  no sign-in link.
+- **Who's signed in** goes in `Remote-User`, `Remote-Email`, `Remote-Groups` and `Remote-Name` only as the gate would
+  send it: for someone allowed, not in **No sign-in** mode (unless a path rule asked them to sign in), and never with
+  **Send who's signed in** off for the app.
+- **The caller** is read as on the other checks, except that the Organizr-compatible cookie doesn't count on a request
+  another site's page made (`Sec-Fetch-Site: cross-site`), as in the gate. The app's **Host-only cookie** setting doesn't
+  apply: only HomePort's own gate can set a cookie on the app's host.
+
+The snippets above change in one place:
+
+| Proxy | Change |
+| --- | --- |
+| Traefik | `address: "http://homeport:8080/auth/check?app=auto&group=4&redirect=1"` |
+| Caddy | `uri /auth/check?app=auto&group=4&redirect=1` |
+| nginx, Nginx Proxy Manager | `proxy_pass http://homeport:8080/auth/check?app=sonarr.example.com;` (keep setting `X-Forwarded-For`, `X-Original-URI` and `X-Forwarded-Uri`) |
+
+Maintenance, framing, the HomePort bar, timeouts, upload limits and cookie rules stay with the built-in gate; see
+[Gate or any proxy?](gate.md#gate-or-any-proxy).
 
 ## `/api/v2/auth/N` (Organizr compatible)
 
@@ -211,8 +335,8 @@ to its config:
 - On `401` the gate sends people to the portal's root, as before. The LAN bypass (`satisfy any`) stays in nginx.
 - To return people to the page they asked for, switch a location to `/auth/check` as in the nginx example above.
 - To retire the gate, the [built-in gate](gate.md#importing-gate-rules) takes its hosts, LAN bypass, LAN-only hosts and
-  per-path rules from a small import file. These endpoints decide by group only; LAN-only and path rules exist only in
-  the built-in gate.
+  per-path rules from a small import file. Those rules also work with the nginx gate kept in front:
+  `/auth/check?app=<host>` decides by them ([One app's rules](#one-apps-rules)).
 
 ### Jellyfin's cookie without the built-in gate
 

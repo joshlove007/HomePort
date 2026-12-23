@@ -165,6 +165,22 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     public GateRoute? Find(int id) => Routes.FirstOrDefault(route => route.Id == id);
 
     /// <summary>
+    /// The enabled app with a host of its own whose rules a forward-auth check asks for (<c>host</c> or <c>host:port</c>),
+    /// whether or not the gate itself is on; null for any other name, path-mode apps and HomePort's own host.
+    /// </summary>
+    public GateRoute? MatchForwardAuth(string? host)
+    {
+        if (string.IsNullOrEmpty(host) || host.Length > 255 || !Uri.TryCreate($"http://{host}/", UriKind.Absolute, out var uri) ||
+            uri.PathAndQuery != "/" || uri.UserInfo.Length > 0)
+        {
+            return null;
+        }
+
+        var name = GateSettings.NormalizeHostName(uri.IdnHost);
+        return name != PortalHost && Volatile.Read(ref _current).ForwardAuthByHost.TryGetValue(name, out var route) ? route : null;
+    }
+
+    /// <summary>
     /// The domain the Organizr-compatible cookie is shared on (<c>HomePort__CookieDomain</c>), or null when it stays on
     /// HomePort's host (no cookie domain, or <c>signin.organizrCookieHostOnly</c>). As of the last reload.
     /// </summary>
@@ -201,9 +217,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             var signin = await ReadAsync<Auth.SigninSettings>(scope.ServiceProvider, Auth.SigninSettings.Section, cancellationToken);
             var sharedCookieDomain = signin.OrganizrCookieHostOnly || string.IsNullOrWhiteSpace(options.CookieDomain) ? null : options.CookieDomain.Trim();
             Volatile.Write(ref _sharedCookieDomain, sharedCookieDomain);
-            var apps = enabled
-                ? await db.GatedApps.AsNoTracking().Where(a => a.Enabled).OrderBy(a => a.Id).ToListAsync(cancellationToken)
-                : [];
+            // Forward auth reads the apps' rules whether or not HomePort proxies them (docs/forward-auth.md "One app's rules").
+            var enabledApps = await db.GatedApps.AsNoTracking().Where(a => a.Enabled).OrderBy(a => a.Id).ToListAsync(cancellationToken);
+            var apps = enabled ? enabledApps : [];
 
             var globalLan = GateRules.ParseNetworks(gate.LanNetworks).Networks;
             var (jellyfinHost, jellyfinEnabled) = enabled ? await JellyfinHostAsync(scope.ServiceProvider, cancellationToken) : (null, false);
@@ -244,10 +260,22 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
                 }
             }
 
+            var forwardAuth = new Dictionary<string, GateRoute>(StringComparer.Ordinal);
+            foreach (var app in enabledApps.Where(app => app.PathPrefix is null))
+            {
+                if (ToRoute(app, globalLan, PortalOrigin, HomePortFrameAncestors, revision) is { } route && route.Host != PortalHost)
+                {
+                    forwardAuth.TryAdd(route.Host, route);
+                }
+            }
+
             var routes = byHost.Values.Concat(byPrefix).OrderBy(route => route.Id).ToList();
             proxy.Update([.. routes.Select(ToRouteConfig)], [.. routes.Select(ToClusterConfig)]);
             // Longest prefix first, so /apps/x wins over a (never reserved, but possible) /apps.
-            Volatile.Write(ref _current, new Snapshot(enabled, byHost.ToFrozenDictionary(StringComparer.Ordinal), [.. byPrefix.OrderByDescending(route => route.PathPrefix!.Length)]));
+            Volatile.Write(ref _current, new Snapshot(enabled, byHost.ToFrozenDictionary(StringComparer.Ordinal), [.. byPrefix.OrderByDescending(route => route.PathPrefix!.Length)])
+            {
+                ForwardAuthByHost = forwardAuth.ToFrozenDictionary(StringComparer.Ordinal),
+            });
             // Whatever changed (an app, the gate, where the shared cookie goes) may have fixed a loop: count afresh.
             loops.ForgetAll();
             LogReloaded(logger, enabled ? "on" : "off", routes.Count);
@@ -431,6 +459,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     private sealed record Snapshot(bool Enabled, FrozenDictionary<string, GateRoute> ByHost, IReadOnlyList<GateRoute> ByPrefix)
     {
         public static Snapshot Off { get; } = new(false, FrozenDictionary<string, GateRoute>.Empty, []);
+
+        /// <summary>Every enabled app with a host of its own, gate on or off, for <see cref="MatchForwardAuth"/>.</summary>
+        public FrozenDictionary<string, GateRoute> ForwardAuthByHost { get; init; } = FrozenDictionary<string, GateRoute>.Empty;
     }
 
     private sealed record EndpointIndex(IReadOnlyList<Endpoint> List, Dictionary<string, Endpoint> ByRoute);

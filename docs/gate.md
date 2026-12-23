@@ -6,7 +6,8 @@ app and proxies the request with Microsoft's [YARP](https://github.com/dotnet/ya
 and are edited on **Admin > Gate**; a change applies at once, without a reload or a config file.
 
 It is **off by default**. Nothing changes for any host until an Admin turns it on and adds apps. The
-[forward-auth endpoints](forward-auth.md) keep working either way.
+[forward-auth endpoints](forward-auth.md) keep working either way. Using a reverse proxy of your own instead? See
+[Gate or any proxy?](#gate-or-any-proxy) for what it can and can't do with HomePort's rules.
 
 ## Before you turn it on
 
@@ -166,8 +167,9 @@ How a request finds its rule:
   (that's the mode); the same prefix twice (ignoring case) isn't allowed. A trailing `/` is dropped.
 - On a `lan-only` app the rules only narrow it for LAN clients (a sign-in rule makes them sign in); nobody else gets in.
 
-The [forward-auth endpoints](forward-auth.md) decide by group, not by app, so these rules (and `lan-only`) belong to
-the built-in gate; a proxy using forward auth keeps its own `location` and `allow` rules.
+The [forward-auth endpoints](forward-auth.md) apply these rules too when the proxy asks with `?app=auto`
+([One app's rules](forward-auth.md#one-apps-rules)), by the page the proxy names in `X-Forwarded-Uri` or
+`X-Original-URI`; without one, every rule applies at once.
 
 ### Who gets what
 
@@ -945,6 +947,53 @@ The host is the request's `Host` header, never `X-Forwarded-Host`; DSM's rules a
 [Optional upgrade: subdomains](#optional-upgrade-subdomains) pass the name the browser used. A proxy that rewrites
 `Host` and only names the browser's host in `X-Forwarded-Host` gets its requests refused as unknown hosts; HomePort
 logs a warning saying so once.
+
+## Gate or any proxy?
+
+Who gets in is always HomePort's call, but the requests don't have to go through HomePort. There are two ways to run:
+
+- **HomePort is the proxy.** Your reverse proxy (or DSM) sends the app's host to HomePort, and the gate does
+  everything on this page.
+- **Your proxy, HomePort's rules.** Caddy, Traefik, Nginx Proxy Manager or nginx proxies the app itself and asks HomePort
+  about each request through [forward auth](forward-auth.md). `/auth/check?app=auto` applies an app's rules from
+  Admin > Gate ([One app's rules](forward-auth.md#one-apps-rules)): its mode, group, allow lists, LAN networks and path
+  rules. The app has to be on Admin > Gate and enabled; **Proxy the hosts below** can stay off.
+
+Everything that changes the request or the answer on its way, or needs HomePort to own the address, only works with
+HomePort as the proxy. Those options say **Needs HomePort as the proxy** in the app editor and the tab editor.
+
+| Feature | Over forward auth | Notes |
+| --- | --- | --- |
+| Sign-in everywhere (`gate`) | Yes | `?group=N`, or `?app=auto` for the app's group and allow lists. |
+| LAN skips sign-in (`lan`) | Yes | `?app=auto`. The client is the trusted proxy's `X-Forwarded-For` entry; a proxy that names nobody, or isn't trusted, never counts as the LAN. |
+| LAN only (`lan-only`) | Yes | `?app=auto` answers `403` off the LAN, signed in or not, never a sign-in link. |
+| Sign-in on some paths (`paths`) | Yes | `?app=auto`, by the proxy's `X-Forwarded-Uri` or `X-Original-URI`. |
+| No sign-in (`open`) | Yes | `?app=auto` answers `200` and names nobody, or leave forward auth off for the app. |
+| Group (highest group allowed) | Yes | `?group=N` or `?app=auto`. |
+| Also allow users / groups | Yes | `?app=auto` only. |
+| LAN networks (the app's or the gate's) | Yes | `?app=auto` only. |
+| Path rules (sign-in, public, LAN only, same as the app) | Yes | `?app=auto` only. Without a usable page from the proxy (none, two that disagree, not a path, `.` or `..` segments), every rule applies at once. |
+| Who's signed in (`Remote-*`), **Send who's signed in** | Yes | On every `200` for someone signed in; with `?app=` only as the gate would send them (not in `open` mode, not with the switch off). The proxy copies them and must drop the browser's own. |
+| Sign-in redirect | Yes | `401` with `X-HomePort-Signin` (nginx, NPM), or a `302` with `redirect=1` (Traefik, Caddy). |
+| Security alerts for public apps | Yes | They come from saving the rules, whoever enforces them. |
+| Showing inside HomePort (framing, frame hint) | No | Rewrites the app's `frame-ancestors`. Your proxy can set fixed headers instead. |
+| HomePort bar | No | Added to the app's pages on the way back. |
+| Host-only cookie (handshake) | No | Needs `/.homeport/handshake` on the app's host. Forward auth reads the shared Organizr-compatible cookie (`HomePort__CookieDomain`). |
+| Jellyfin's hand-off | No | Needs `/.homeport/jellyfin` on Jellyfin's host. Without the gate the parent-domain `jellyfin_credentials` still works ([forward-auth.md](forward-auth.md#jellyfins-cookie-without-the-built-in-gate)). |
+| Plex sign-on | No | Plex Web has to run under HomePort's own address (path mode). |
+| Seerr sign-on | Yes | `connect.sid` sits on the shared cookie domain. |
+| Path mode (an app under HomePort's address) | No | HomePort owns that address. |
+| Maintenance page | No | Forward auth ignores it; the app stays reachable. |
+| Health checks | Partly | They only run while the gate is on (**Proxy the hosts below**). |
+| Idle and connect timeouts, upload limit | No | Set them in your proxy. |
+| Send the public host name | No | Your proxy decides the `Host` the app gets. |
+| Removing identity headers the browser sent | No | Your proxy must (see the snippets in [forward-auth.md](forward-auth.md)). |
+| Keeping HomePort's cookies from the app, both ways | No | The app gets the Organizr-compatible cookie and could set cookies for the shared domain. |
+| Cookies the app gets (allow list), Pass the Organizr cookie | No | Request rewriting. |
+| Fix http:// redirects | No | Response rewriting. Your proxy may have its own (`proxy_redirect`, Caddy's `header_down`). |
+| `Cache-Control: private` on gated answers | No | Keep shared caches away from gated apps yourself. |
+| Access log, denials per hour | No | Your proxy's own log has the requests. |
+| Unknown hosts get a 404 | No | HomePort only sees the names your proxy sends it. |
 
 ## Who can change it
 
