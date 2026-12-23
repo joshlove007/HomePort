@@ -32,7 +32,7 @@ internal sealed class DockUpdate(DockManifest old, DockManifest fresh)
     /// <summary>Another app id: not an update of this app at all (protocol 1.1 §11.4), so it's never taken.</summary>
     public bool DifferentApp => old.Id != fresh.Id;
 
-    public bool GatedWithdrawn => old.HostGateAllowed && !fresh.HostGateAllowed;
+    public bool GatedWithdrawn => !DifferentApp && old.HostGateAllowed && !fresh.HostGateAllowed;
 
     /// <summary>Every difference, one plain sentence each; empty when the manifest is the same.</summary>
     public IReadOnlyList<string> Changes

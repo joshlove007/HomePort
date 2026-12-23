@@ -5,6 +5,7 @@ using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Dock;
@@ -205,6 +206,8 @@ public sealed class DockGateTests
         var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, db.Sessions.Single().Id);
         var tabId = db.Tabs.Single().Id;
         var fresh = DockManifest.Parse(FakeDockApp.DefaultManifest, old.Origin, out _)!;
+        var different = DockManifest.Parse(fresh.Json.Replace(fresh.Id, "other.app", StringComparison.Ordinal), old.Origin, out _)!;
+        Assert.False(await DockConnect.WithdrawIfNeededAsync(services, caller, tabId, different, Ct));
         Assert.True(await DockConnect.WithdrawIfNeededAsync(services, caller, tabId, fresh, Ct));
         Assert.Equal(TabType.NewWindow, (await db.Tabs.FindAsync([tabId], Ct))!.Type);
         Assert.Null(await DockApps.FindAsync(services.GetRequiredService<SettingsStore>(), tabId, Ct));
@@ -238,6 +241,10 @@ public sealed class DockGateTests
         app.FrameAncestors.Add(Host.ToString().TrimEnd('/'));
         var request = new DockRequest([], [], [], false) { GatedAcknowledged = true };
         var tab = new Tab { Name = "Gated", Image = "dashboard-icons::ship", Enabled = true, GroupId = GroupLevels.User };
+        db.Tabs.Add(tab);
+        await db.SaveChangesAsync(Ct);
+        db.GatedApps.Single().TabId = tab.Id;
+        await db.SaveChangesAsync(Ct);
 
         wrong = true;
         var failed = await DockConnect.ConnectManuallyAsync(services, caller, Host, manifest, request, tab, Ct);
@@ -247,6 +254,8 @@ public sealed class DockGateTests
         var saved = await DockConnect.ConnectManuallyAsync(services, caller, Host, manifest, request, tab, Ct);
         Assert.True(saved.Succeeded, saved.Message);
         Assert.True((await DockApps.FindAsync(services.GetRequiredService<SettingsStore>(), saved.TabId!.Value, Ct))!.Gated);
+        Assert.True(await db.GatedApps.AnyAsync(a => a.TabId == tab.Id, Ct));
+        Assert.Equal(App.ToString(), (await db.Tabs.FindAsync([tab.Id], Ct))!.Url);
 
         wrong = true;
         var recheck = await DockConnect.CheckAgainAsync(services, caller, saved.TabId.Value, Host, Ct);

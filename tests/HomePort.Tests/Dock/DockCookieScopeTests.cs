@@ -109,7 +109,7 @@ public sealed class DockCookieScopeTests : IClassFixture<DockCookieScopeTests.Fi
     [Fact]
     public async Task Retirement_also_blocks_the_old_cookie_on_an_http_alias_when_the_public_url_is_https()
     {
-        await using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.test")] };
+        await using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.test"), ("HomePort:AdditionalHosts:0", "alias.example.test")] };
         await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(SigninSettings.Section, new SigninSettings { RetireLegacySessionCookie = true }, Ct));
         await using var scope = factory.Services.CreateAsyncScope();
         var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
@@ -117,6 +117,18 @@ public sealed class DockCookieScopeTests : IClassFixture<DockCookieScopeTests.Fi
         http.Request.Host = new HostString("alias.example.test");
         http.Request.Headers.Cookie = "homeport_session=old";
         Assert.Null(new SessionCookieManager().GetRequestCookie(http, AuthSetup.CookieName));
+    }
+
+    [Fact]
+    public async Task A_retired_http_alias_redirects_sign_in_to_the_public_https_address()
+    {
+        await using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.test"), ("HomePort:AdditionalHosts:0", "alias.example.test")] };
+        await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(SigninSettings.Section, new SigninSettings { RetireLegacySessionCookie = true }, Ct));
+        using var client = factory.AnonymousClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "http://alias.example.test/signin?rd=%2Faccount");
+        using var response = await client.SendAsync(request, Ct);
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("https://portal.example.test/signin?rd=%2Faccount", response.Headers.Location!.AbsoluteUri);
     }
 
     [Theory]

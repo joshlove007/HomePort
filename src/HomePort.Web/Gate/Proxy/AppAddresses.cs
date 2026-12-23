@@ -366,6 +366,13 @@ internal static class AppAddresses
     public static async Task<(AppAddressOutcome? Outcome, AdminError? Error)> SyncAsync(
         HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab, AppAddressRequest request, string? via = null)
     {
+        if (tab.Id != 0 && tab.Type == TabType.Iframe &&
+            await Dock.DockApps.FindAsync(services.GetRequiredService<SettingsStore>(), tab.Id, CancellationToken.None) is { Gated: true } dock &&
+            Dock.DockApps.Applies(tab, dock))
+        {
+            return (null, null);
+        }
+
         var plan = await PlanAsync(db, services, tab, request);
         var admin = IsAdmin(caller);
         if (!plan.Wanted)
