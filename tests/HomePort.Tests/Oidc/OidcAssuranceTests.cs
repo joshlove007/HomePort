@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
 using HomePort.Data;
@@ -450,7 +451,11 @@ public sealed partial class OidcAssuranceTests : IDisposable
         var page = new Uri(callback.Headers.Location!.OriginalString, UriKind.Relative);
         var html = await client.GetStringAsync(page, Ct);
 
-        using var wrong = await SigninFixture.PostFormAsync(client, "203.0.113.7", page, html, "signin-2fa", ("PendingKey", PendingKey().Match(html).Groups[1].Value), ("Code", "000000"));
+        // Not one of the codes the real clock could accept around now.
+        var step = Totp.StepAt(_test.Time.GetUtcNow());
+        var accepted = Enumerable.Range(-3, 7).Select(offset => Totp.Code("JBSWY3DPEHPK3PXP", step + offset)).ToHashSet();
+        var wrongCode = Enumerable.Range(0, 1_000_000).Select(n => n.ToString("D6", CultureInfo.InvariantCulture)).First(c => !accepted.Contains(c));
+        using var wrong = await SigninFixture.PostFormAsync(client, "203.0.113.7", page, html, "signin-2fa", ("PendingKey", PendingKey().Match(html).Groups[1].Value), ("Code", wrongCode));
 
         Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
         Assert.False(await _test.WithDbAsync(db => db.AuditLog.AnyAsync(a => a.Action == "oidc.link", Ct)));
