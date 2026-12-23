@@ -15,7 +15,7 @@ public sealed class DatabaseTests
         using var factory = new HomePortFactory();
         await factory.UpdateAsync(async db =>
         {
-            await db.Settings.Where(setting => setting.Name == "tabs.custom-sandbox-null-v1").ExecuteDeleteAsync(cancel);
+            await db.Settings.Where(setting => setting.Name == TabSandboxMigration.Marker).ExecuteDeleteAsync(cancel);
             db.Tabs.AddRange(
                 new Tab { Name = "old-null", IframeSecurity = IframeSecurity.Custom },
                 new Tab { Name = "old-empty", IframeSecurity = IframeSecurity.Custom, IframeSandbox = "" },

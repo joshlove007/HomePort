@@ -1033,7 +1033,8 @@ microphone and screen capture are off by default; a tab that needs them (a video
   ticking `allow-top-navigation` warns that the app can replace HomePort without a click. Choosing Custom the first
   time starts from what the tab had. Saved values go through `PortalSettings.Tokens` (lowercase words and dashes
   only); a null sandbox leaves the attribute out, while an explicitly empty list renders `sandbox=""` (nothing allowed).
-  An unknown preset number reads as Recommended.
+  An unknown preset number reads as Recommended. Existing Custom rows with null are converted to explicitly empty
+  once at startup, so an upgrade doesn't silently remove their sandbox.
 - **Permissions-Policy** on the tab shell is per feature: `camera=(self "<origin>" ...)` lists only the origins of the
   caller's iframe tabs whose `allow` grants that feature, and a feature no tab gets stays `()`. Every other response
   sends `camera=(), microphone=(), display-capture=(), geolocation=(), payment=(), usb=()`.

@@ -6,7 +6,7 @@ namespace HomePort.Data;
 /// <summary>Preserves the old empty-sandbox meaning for saved Custom tabs before null becomes explicitly unsandboxed.</summary>
 internal static class TabSandboxMigration
 {
-    private const string Marker = "tabs.custom-sandbox-null-v1";
+    internal const string Marker = "tabs.custom-sandbox-null-v1";
 
     public static async Task ApplyAsync(HomePortDb db, TimeProvider time, CancellationToken cancellationToken)
     {
