@@ -238,7 +238,7 @@
         if (_status is not null && HttpContext is { Response.HasStarted: false } http)
         {
             // This page alone may connect to the app's exact origin, for its status reads (protocol §8.4).
-            http.Response.Headers.ContentSecurityPolicy = SecurityHeaders.BuildContentSecurityPolicy(Options.FrameAncestors, connectSources: [_status.Origin]);
+            http.Response.Headers.ContentSecurityPolicy = SecurityHeaders.CredentialCsp(Options.FrameAncestors, [_status.Origin]);
         }
 
         _groups = loaded.Groups;
