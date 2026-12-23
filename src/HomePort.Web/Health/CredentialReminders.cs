@@ -37,7 +37,11 @@ internal static partial class CredentialReminders
     /// <summary>The audit action of a reminder (<see cref="AuditAlerts"/> raises its alert); written once per credential and date.</summary>
     public const string Action = "credential.due";
 
-    public static async Task<IReadOnlyList<CredentialDue>> FindAsync(HomePortDb db, HomepageWidgets widgets, DateTime now, CancellationToken cancellationToken)
+    public static Task<IReadOnlyList<CredentialDue>> FindAsync(HomePortDb db, HomepageWidgets widgets, DateTime now, CancellationToken cancellationToken) =>
+        FindAsync(db, widgets, now, withUnused: false, cancellationToken);
+
+    // withUnused: also stored secrets a setting reads from a file instead at the moment.
+    private static async Task<IReadOnlyList<CredentialDue>> FindAsync(HomePortDb db, HomepageWidgets widgets, DateTime now, bool withUnused, CancellationToken cancellationToken)
     {
         var due = new List<CredentialDue>();
         var tokenLimit = now.AddDays(TokenWarnDays);
@@ -56,7 +60,7 @@ internal static partial class CredentialReminders
             .OrderBy(s => s.Updated)
             .Select(s => new { s.Name, s.Updated })
             .ToListAsync(cancellationToken);
-        var fromFiles = await ReadFromFilesAsync(db, cancellationToken);
+        var fromFiles = withUnused ? [] : await ReadFromFilesAsync(db, cancellationToken);
         foreach (var secret in secrets.Where(s => !fromFiles.Contains(s.Name)))
         {
             if (Describe(secret.Name, widgets) is { } stored)
@@ -118,39 +122,41 @@ internal static partial class CredentialReminders
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         var due = await FindAsync(db, widgets, now, cancellationToken);
         var memory = await settings.GetAsync<CredentialReminderMemory>(CredentialReminderMemory.Section, cancellationToken);
-        var reminded = memory.Reminded?.ToHashSet(StringComparer.Ordinal);
-        var texts = due.Select(d => d.Text).ToList();
-        // Before there was a memory, the audit log was it: each entry there stands for one credential.
-        var logged = reminded is not null ? [] : (await db.AuditLog.AsNoTracking()
+        var reminded = memory.Reminded?.ToHashSet(StringComparer.Ordinal) ??
+            await FromAuditAsync(db, await FindAsync(db, widgets, now, withUnused: true, cancellationToken), cancellationToken);
+        var fresh = due.Where(d => !reminded.Contains(d.Key)).ToList();
+        db.AuditLog.AddRange(fresh.Select(d => new AuditEntry { Time = now, Action = Action, Detail = d.Text }));
+
+        // A reminded credential that drops off the list for a while (its secret read from a file, say) stays remembered
+        // while it's still the same one.
+        var kept = reminded.Intersect(await ExistingKeysAsync(db, now, cancellationToken));
+        await settings.SaveAsync(CredentialReminderMemory.Section, new CredentialReminderMemory { Reminded = [.. kept.Union(due.Select(d => d.Key))] }, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return fresh.Count;
+    }
+
+    // Before there was a memory, the audit log was it: each entry there stands for one credential.
+    private static async Task<HashSet<string>> FromAuditAsync(HomePortDb db, IReadOnlyList<CredentialDue> candidates, CancellationToken cancellationToken)
+    {
+        var texts = candidates.Select(d => d.Text).ToList();
+        var logged = (await db.AuditLog.AsNoTracking()
             .Where(entry => entry.Action == Action && entry.Detail != null && texts.Contains(entry.Detail))
             .Select(entry => entry.Detail!)
             .ToListAsync(cancellationToken))
             .CountBy(text => text, StringComparer.Ordinal)
             .ToDictionary(StringComparer.Ordinal);
-        var fresh = due.Where(d =>
+        var reminded = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var candidate in candidates)
         {
-            if (reminded is not null)
+            if (logged.TryGetValue(candidate.Text, out var count) && count > 0)
             {
-                return !reminded.Contains(d.Key);
+                logged[candidate.Text] = count - 1;
+                reminded.Add(candidate.Key);
             }
+        }
 
-            if (!logged.TryGetValue(d.Text, out var count) || count == 0)
-            {
-                return true;
-            }
-
-            logged[d.Text] = count - 1;
-            return false;
-        }).ToList();
-        db.AuditLog.AddRange(fresh.Select(d => new AuditEntry { Time = now, Action = Action, Detail = d.Text }));
-
-        // A reminded credential that drops off the list for a while (its secret read from a file, say) stays remembered
-        // while it's still the same one.
-        var kept = reminded is null ? [] : reminded.Intersect(await ExistingKeysAsync(db, now, cancellationToken));
-        await settings.SaveAsync(CredentialReminderMemory.Section, new CredentialReminderMemory { Reminded = [.. kept.Union(due.Select(d => d.Key))] }, cancellationToken);
-        await db.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        return fresh.Count;
+        return reminded;
     }
 
     /// <summary>

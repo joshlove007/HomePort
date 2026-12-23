@@ -118,20 +118,17 @@ public sealed partial class OperationsTests(HomePortFactory factory) : IClassFix
         {
             other.ApiTokens.Add(Token(owner, "ops soon", now.AddDays(10)));
             other.AuditLog.Add(new AuditEntry { Time = now.AddDays(-1), Action = CredentialReminders.Action, Detail = $"API token \"ops soon\" expires on {now.AddDays(10):yyyy-MM-dd}" });
-            await other.SaveChangesAsync(Ct);
-        });
-        var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
-        Assert.Equal(3, await CredentialReminders.RemindAsync(db, settings, widgets, now, Ct));
-        await db.AuditLog.Where(e => e.Action == CredentialReminders.Action).ExecuteDeleteAsync(Ct);
-        Assert.Equal(0, await CredentialReminders.RemindAsync(db, settings, widgets, now.AddHours(12), Ct));
-
-        // A secret read from a file for a while, then stored again as it was, isn't reminded of again.
-        await factory.UpdateAsync(async other =>
-        {
+            // Already reminded of, and read from a file at the first look.
+            other.AuditLog.Add(new AuditEntry { Time = now.AddDays(-1), Action = CredentialReminders.Action, Detail = $"The email (SMTP) password unchanged since {now.AddDays(-400):yyyy-MM-dd}" });
             other.Settings.Add(new SettingsSection { Name = MailSettings.Section, Json = """{"passwordFile":"file:/run/secrets/smtp"}""", Updated = now });
             await other.SaveChangesAsync(Ct);
         });
-        Assert.Equal(0, await CredentialReminders.RemindAsync(db, settings, widgets, now.AddHours(18), Ct));
+        var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        Assert.Equal(2, await CredentialReminders.RemindAsync(db, settings, widgets, now, Ct));
+        await db.AuditLog.Where(e => e.Action == CredentialReminders.Action).ExecuteDeleteAsync(Ct);
+        Assert.Equal(0, await CredentialReminders.RemindAsync(db, settings, widgets, now.AddHours(12), Ct));
+
+        // Stored again as it was, the password isn't reminded of again.
         await db.Settings.Where(s => s.Name == MailSettings.Section).ExecuteDeleteAsync(Ct);
         Assert.Equal(0, await CredentialReminders.RemindAsync(db, settings, widgets, now.AddHours(20), Ct));
 
