@@ -104,6 +104,28 @@ public sealed class PeopleApiTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task A_token_never_makes_identifiers_trusted_and_creates_accounts_locked_when_asked()
+    {
+        var (token, _) = await TokenAsync(AgentScopes.Users);
+        var person = await _factory.AddUserAsync(Unique("api-trust"), GroupLevels.User);
+        await _factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == person.Id, Cancel)).IdentifiersTrusted = true;
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        using var renamed = await SendAsync(HttpMethod.Patch, $"/users/{person.Id}", token, $$"""{ "username": "{{Unique("api-renamed")}}" }""");
+        using var created = await SendAsync(HttpMethod.Post, "/users", token,
+            $$"""{ "username": "{{Unique("api-locked")}}", "password": "Synthetic-pass-1", "locked": true, "disabled": true }""");
+
+        Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+        Assert.False(await _factory.QueryAsync(db => db.Users.Where(u => u.Id == person.Id).Select(u => u.IdentifiersTrusted).SingleAsync(Cancel)));
+        var view = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel));
+        Assert.True(view.GetProperty("locked").GetBoolean());
+        Assert.True(view.GetProperty("disabled").GetBoolean());
+    }
+
+    [Fact]
     public async Task Groups_are_added_changed_and_deleted_with_the_groups_pages_rules()
     {
         var (token, tokenId) = await TokenAsync(AgentScopes.Users);

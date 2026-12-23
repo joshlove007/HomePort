@@ -334,10 +334,11 @@ internal static class UserRules
     /// Admin editing someone else vouches for the new value (<see cref="User.IdentifiersTrusted"/> becomes true); when
     /// people change their own, or a Co-Admin changes anyone's, single sign-on no longer links to the account by them
     /// automatically (docs/spec/auth-and-sso.md §9 item 7). <see cref="User.AuthSource"/> stays the account's origin.
-    /// <paramref name="caller"/> must carry the group as it is now, as the compat routes and admin pages have it.
+    /// <paramref name="caller"/> must carry the group as it is now, as the compat routes and admin pages have it. An API
+    /// token acts for an Admin but is never one here: what it changes isn't trusted.
     /// </summary>
     public static void NoteIdentifierChange(CurrentUser caller, User user) =>
-        user.IdentifiersTrusted = caller.Id != user.Id && caller.GroupId == GroupLevels.Admin;
+        user.IdentifiersTrusted = caller.Id != user.Id && caller.GroupId == GroupLevels.Admin && !caller.IsScopedToken;
 
     /// <summary>
     /// Whether two usernames or emails are the same the way the database compares them (SQLite NOCASE folds ASCII A-Z

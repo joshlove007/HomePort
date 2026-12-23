@@ -172,6 +172,11 @@ else
             return;
         }
 
-        await ChangeInScopeAsync((services, caller) => GroupsAdmin.DeleteAsync(AdminCall.ForPage(services, caller), group.Id, CancellationToken.None), $"Deleted {group.Name}");
+        // A group someone else deleted meanwhile is gone either way.
+        await ChangeInScopeAsync(async (services, caller) =>
+        {
+            var error = await GroupsAdmin.DeleteAsync(AdminCall.ForPage(services, caller), group.Id, CancellationToken.None);
+            return error is { Status: StatusCodes.Status404NotFound } ? null : error;
+        }, $"Deleted {group.Name}");
     }
 }

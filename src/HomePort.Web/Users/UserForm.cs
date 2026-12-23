@@ -69,6 +69,7 @@ internal static class UserFormSave
         }
 
         user!.GroupId = form.GroupId;
+        (user.Locked, user.Disabled) = (form.Locked, form.Disabled);
         var changed = new List<string>();
         if (await ApplyIdentityAsync(db, user, form, changed, cancellationToken) is { } identityError)
         {
