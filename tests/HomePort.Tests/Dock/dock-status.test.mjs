@@ -90,7 +90,7 @@ const pageWith = ({ self, ids = [], answers }) => {
   document.createElement = () => new FakeElement();
   const fetch = async (url, options) => {
     requests.push({ url, options });
-    const answer = answers.shift() ?? { status: 500 };
+    const answer = (await answers.shift()) ?? { status: 500 };
     return { status: answer.status ?? 200, ok: (answer.status ?? 200) === 200, json: async () => answer.body };
   };
   const context = vm.createContext({
@@ -192,6 +192,23 @@ test('coming back to the list asks again', async () => {
   assert.equal(page.requests.length, 2);
   assert.match(page.cells[0].text, /All set/);
   assert.equal(page.reloads(), 0);
+});
+
+test('a 401 that arrives after leaving the list is dropped', async () => {
+  let answerLate;
+  const late = new Promise(resolve => { answerLate = resolve; });
+  const page = pageWith({ ids: [ME], answers: [late, { body: { users: [{ id: ME }] } }] });
+  await settle();
+
+  page.goTo('/admin/tabs');
+  answerLate({ status: 401 });
+  await settle();
+  page.goTo('/admin/users');
+  await new Promise(resolve => setTimeout(resolve, 250));
+
+  assert.equal(page.requests.length, 2);
+  assert.match(page.cells[0].text, /All set/);
+  assert.doesNotMatch(page.sourceElement.text, /Sign in/);
 });
 
 test('arriving in place at a plan or logbook page loads it, for its stricter policy', async () => {

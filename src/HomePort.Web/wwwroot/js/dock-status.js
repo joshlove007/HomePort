@@ -322,9 +322,10 @@
       location.reload();
       return;
     }
-    // Left the user list: the next visit asks again, as the app's answers may have changed by then.
+    // Left the user list: the next visit asks again, as the app's answers may have changed by then. Answers still on
+    // their way are dropped.
     if (sources().length === 0) {
-      current = null;
+      forget();
       signedOut = false;
       filter = 'all';
     }
