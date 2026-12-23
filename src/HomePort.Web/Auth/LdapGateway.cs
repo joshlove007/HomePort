@@ -49,7 +49,11 @@ internal sealed record LdapPerson(
     Guid? DirectoryObjectId = null);
 
 /// <summary><see cref="Error"/> is the directory's own message (never contains the password); <see cref="Server"/> the configured host that answered (or was tried last).</summary>
-internal sealed record LdapBindResult(LdapBindStatus Status, string? Error = null, LdapPerson? Person = null, string? Server = null);
+internal sealed record LdapBindResult(LdapBindStatus Status, string? Error = null, LdapPerson? Person = null, string? Server = null)
+{
+    /// <summary>The person lookup after the bind failed, so no <see cref="Person"/> doesn't mean there's none.</summary>
+    public bool LookupFailed { get; init; }
+}
 
 /// <summary>
 /// The only code that talks to the directory, through System.DirectoryServices.Protocols: one connection per configured
@@ -188,7 +192,9 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
                 }
             }
 
-            return new LdapBindResult(LdapBindStatus.Ok, null, lookup is null ? null : Find(connection, lookup, settings.DirectoryType), host);
+            var failed = false;
+            var person = lookup is null ? null : Find(connection, lookup, settings.DirectoryType, out failed);
+            return new LdapBindResult(LdapBindStatus.Ok, null, person, host) { LookupFailed = failed };
         }
         catch (DirectoryException) when (refused.Value)
         {
@@ -264,8 +270,9 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
         : Guid.TryParse(entryUuid?.Trim(), out var uuid) && uuid != Guid.Empty ? uuid
         : null;
 
-    private static LdapPerson? Find(LdapConnection connection, LdapLookup lookup, string directoryType)
+    private static LdapPerson? Find(LdapConnection connection, LdapLookup lookup, string directoryType, out bool failed)
     {
+        failed = false;
         var activeDirectory = directoryType is not ("openLdap" or "freeIpa");
         string[] groupAttributes = lookup.Groups is null ? [] : activeDirectory ? ["memberOf", "primaryGroupID"] : ["memberOf"];
         string[] text = [.. StandardAttributes.Concat(lookup.Attributes ?? []).Concat(groupAttributes).Distinct(StringComparer.OrdinalIgnoreCase)];
@@ -301,6 +308,7 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
         catch (DirectoryException)
         {
             // The bind already succeeded; a person we can't read is still signed in, just without directory details.
+            failed = true;
             return null;
         }
     }

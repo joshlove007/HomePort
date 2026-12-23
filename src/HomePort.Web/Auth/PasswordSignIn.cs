@@ -421,18 +421,28 @@ internal sealed partial class PasswordSignIn(
     }
 
     /// <summary>
-    /// Whether the directory may have someone by <paramref name="loginName"/>: yes unless a lookup with the lookup account
-    /// says there's no such entry. Without one it can't tell, so yes.
+    /// Whether the directory may have someone by <paramref name="loginName"/>: yes unless searches with the lookup account
+    /// say there's no such entry, under that name or the name it binds as. When that can't be told (no lookup account, a
+    /// DN as the bind name, a failed search), yes.
     /// </summary>
     private async Task<bool> DirectoryMayHaveAsync(LdapSettings directory, string loginName, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(directory.BindUsername))
+        var bindName = directory.UserPrefix + loginName + directory.UserSuffix;
+        if (string.IsNullOrWhiteSpace(directory.BindUsername) || bindName.Contains('=', StringComparison.Ordinal))
         {
             return true;
         }
 
-        var found = await ldap.LookUpAsync(directory, loginName, includePhoto: false, cancellationToken);
-        return found.Status != LdapBindStatus.Ok || found.Person is not null;
+        foreach (var name in new[] { loginName, bindName }.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var found = await ldap.LookUpAsync(directory, name, includePhoto: false, cancellationToken);
+            if (found.Status != LdapBindStatus.Ok || found.LookupFailed || found.Person is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private Task<User?> FindUserAsync(string name, CancellationToken cancellationToken) =>
