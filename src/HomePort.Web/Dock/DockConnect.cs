@@ -40,7 +40,7 @@ internal static class DockConnect
             return new(null, "Enter the app's own address, such as https://ship.example.com, without variables.");
         }
 
-        if (await DockSites.RefusalAsync(db, url, host, cancellationToken) is { } refusal)
+        if (DockSites.Refusal(url, host) is { } refusal)
         {
             return new(null, refusal);
         }
@@ -48,7 +48,7 @@ internal static class DockConnect
         var gate = await DockGate.ReadAsync(services, url, host, cancellationToken);
         if (gate.App is not null && gate.Problem is { } problem)
         {
-            return new(null, problem);
+            return new(null, problem) { GateProblem = true };
         }
 
         if (!services.GetRequiredService<FrameCheckGate>().TryStart(admin.Id!.Value))
@@ -106,7 +106,7 @@ internal static class DockConnect
             return (null, invalid.Message);
         }
 
-        if (await DockSites.RefusalAsync(db, new Uri(manifest.Origin), host, cancellationToken) is { } refusal)
+        if (DockSites.Refusal(new Uri(manifest.Origin), host) is { } refusal)
         {
             return (null, refusal);
         }
@@ -118,8 +118,16 @@ internal static class DockConnect
         }
         request = request with { Gated = gate.Gated };
 
+        if (gate.Gated && !services.GetRequiredService<FrameCheckGate>().TryStart(admin.Id!.Value))
+        {
+            return (null, FrameCheckGate.LimitMessage);
+        }
         if (gate.Gated && await ProofAsync(services, new Uri(manifest.Origin), cancellationToken) is { } proof)
         {
+            if (draft.Id != 0)
+            {
+                await PauseAsync(services, draft.Id, proof == DockGate.Changed, cancellationToken);
+            }
             return (null, proof);
         }
 
@@ -236,6 +244,10 @@ internal static class DockConnect
                 return DockOutcome.Failed(problem);
             }
 
+            if (!services.GetRequiredService<FrameCheckGate>().TryStart(admin.Id!.Value))
+            {
+                return DockOutcome.Failed(FrameCheckGate.LimitMessage);
+            }
             if (await ProofAsync(services, new Uri(dock.Origin), cancellationToken) is { } proof)
             {
                 await PauseAsync(services, tabId, changed: proof == DockGate.Changed, cancellationToken);
@@ -243,7 +255,7 @@ internal static class DockConnect
             }
         }
 
-        var check = await FramingAsync(services, admin, host, manifest, cancellationToken);
+        var check = await FramingAsync(services, admin, host, manifest, cancellationToken, quota: dock.Gated);
         if (check.Error == FrameCheckGate.LimitMessage)
         {
             return DockOutcome.Failed(check.Error);
@@ -301,6 +313,39 @@ internal static class DockConnect
         return null;
     }
 
+    /// <summary>A withdrawn gated permission ends docking immediately and leaves a new-window fallback.</summary>
+    public static async Task<bool> WithdrawIfNeededAsync(IServiceProvider services, CurrentUser caller, int tabId, DockManifest fresh, CancellationToken cancellationToken)
+    {
+        if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
+        {
+            return false;
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        var settings = services.GetRequiredService<SettingsStore>();
+        var dock = await DockApps.FindAsync(settings, tabId, cancellationToken);
+        if (dock is not { Gated: true } || fresh.Origin != dock.Origin ||
+            DockManifest.FromSnapshot(dock.Manifest, dock.Origin) is not { } old || !new DockUpdate(old, fresh).GatedWithdrawn)
+        {
+            return false;
+        }
+
+        await AdminWrite.RunAsync(db, async () =>
+        {
+            if (await db.Tabs.FindAsync([tabId], cancellationToken) is { } tab)
+            {
+                tab.Type = TabType.NewWindow;
+                tab.SameWindow = false;
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            await DockApps.UpdateAsync(db, settings, apps => Task.FromResult(apps.Apps.Remove(tabId)), cancellationToken);
+            Audit(services, admin, "tab.dock.remove", $"Gated docking withdrawn for tab {DockRules.Number(tabId)} from {dock.Origin}");
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        return true;
+    }
+
     /// <summary>
     /// Takes a newer manifest for a docked tab that needs no new approval (see <see cref="DockUpdate"/>): its grants
     /// narrow to what the app still offers, and the tab follows a new embed path once that page passes the framing check.
@@ -317,10 +362,9 @@ internal static class DockConnect
 
         // The pairing's proof covered the page the tab opened; a new one needs its own.
         var current = await DockApps.FindAsync(settings, tabId, cancellationToken);
-        if (current is { Gated: true } && DockManifest.FromSnapshot(current.Manifest, current.Origin) is { } old &&
-            new DockUpdate(old, fresh).GatedWithdrawn)
+        if (await WithdrawIfNeededAsync(services, caller, tabId, fresh, cancellationToken))
         {
-            return await UndockAsync(services, caller, tabId, cancellationToken);
+            return null;
         }
         var moved = current is not null && DockManifest.FromSnapshot(current.Manifest, current.Origin)?.EmbedPath != fresh.EmbedPath;
         if (moved && (await FramingAsync(services, admin, host, fresh, cancellationToken)) is { Value: null } refused)
@@ -386,7 +430,7 @@ internal static class DockConnect
     {
         var db = services.GetRequiredService<HomePortDb>();
         var settings = services.GetRequiredService<SettingsStore>();
-        if (await DockSites.RefusalAsync(db, new Uri(manifest.Origin), host, cancellationToken) is { } refusal)
+        if (DockSites.Refusal(new Uri(manifest.Origin), host) is { } refusal)
         {
             return DockOutcome.Failed(refusal);
         }
@@ -401,8 +445,16 @@ internal static class DockConnect
             return DockOutcome.Failed("Whether HomePort's gate serves this app changed during pairing. Start again.");
         }
         request = request with { Gated = gate.Gated };
+        if (gate.Gated && !services.GetRequiredService<FrameCheckGate>().TryStart(admin.Id!.Value))
+        {
+            return DockOutcome.Failed(FrameCheckGate.LimitMessage);
+        }
         if (gate.Gated && await ProofAsync(services, new Uri(manifest.Origin), cancellationToken) is { } proof)
         {
+            if (draft.Id != 0)
+            {
+                await PauseAsync(services, draft.Id, proof == DockGate.Changed, cancellationToken);
+            }
             return DockOutcome.Failed(proof);
         }
         var cookies = await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).IdnHost, cancellationToken);
@@ -411,7 +463,7 @@ internal static class DockConnect
             return DockOutcome.Failed($"HomePort's sign-in reaches {manifest.Name}'s address. Accept that on the tab first, or narrow HomePort__CookieDomain.");
         }
 
-        var check = await FramingAsync(services, admin, host, manifest, cancellationToken);
+        var check = await FramingAsync(services, admin, host, manifest, cancellationToken, quota: gate.Gated);
         if (check.Value is not { } framing)
         {
             return DockOutcome.Failed(check.Error!);
@@ -543,9 +595,9 @@ internal static class DockConnect
             return Task.FromResult(true);
         }, cancellationToken);
 
-    private static async Task<DockFetchResult<DockFraming>> FramingAsync(IServiceProvider services, CurrentUser admin, Uri host, DockManifest manifest, CancellationToken cancellationToken)
+    private static async Task<DockFetchResult<DockFraming>> FramingAsync(IServiceProvider services, CurrentUser admin, Uri host, DockManifest manifest, CancellationToken cancellationToken, bool quota = false)
     {
-        if (!services.GetRequiredService<FrameCheckGate>().TryStart(admin.Id!.Value))
+        if (!quota && !services.GetRequiredService<FrameCheckGate>().TryStart(admin.Id!.Value))
         {
             return new(null, FrameCheckGate.LimitMessage);
         }

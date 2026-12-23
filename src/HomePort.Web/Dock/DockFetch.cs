@@ -28,6 +28,8 @@ internal sealed record DockFetchResult<T>(T? Value, string? Error) where T : cla
 {
     /// <summary>The app answered and said no (framing refused), as opposed to no usable answer at all.</summary>
     public bool Refused { get; init; }
+
+    public bool GateProblem { get; init; }
 }
 
 /// <summary>

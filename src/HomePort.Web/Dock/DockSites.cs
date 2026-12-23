@@ -5,7 +5,6 @@ using HomePort.Web.Sso.Jellyfin;
 using HomePort.Web.Sso.Plex;
 using HomePort.Web.Sso.Seerr;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace HomePort.Web.Dock;
@@ -31,7 +30,7 @@ internal static class DockSites
     /// HomePort's own host on any port (a same-origin frame could lift its own sandbox, and cookies aren't kept apart by
     /// port); an app HomePort's gate serves must be explicitly allowed by its manifest (protocol §13.7).
     /// </summary>
-    public static async Task<string?> RefusalAsync(HomePortDb db, Uri app, Uri host, CancellationToken cancellationToken)
+    public static string? Refusal(Uri app, Uri host)
     {
         var appHost = Gate.GateSettings.NormalizeHostName(app.IdnHost);
         if (appHost == Gate.GateSettings.NormalizeHostName(host.IdnHost))
@@ -39,10 +38,7 @@ internal static class DockSites
             return "That's HomePort's own address. A docked app must have an address of its own, such as https://ship.example.com.";
         }
 
-        var hosts = await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null && a.Enabled).Select(a => a.Host).ToListAsync(cancellationToken);
-        return hosts.Any(gated => Gate.GateSettings.NormalizeHostName(gated) == appHost) && (app.Scheme != Uri.UriSchemeHttps || !app.IsDefaultPort)
-            ? "HomePort's gate serves this host. Gated docking needs exactly https:// with the default port."
-            : null;
+        return null;
     }
 
     /// <summary>

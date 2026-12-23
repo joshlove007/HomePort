@@ -100,6 +100,11 @@ internal static partial class GateMiddleware
             return;
         }
 
+        if (GateDockCors.IsPreflight(context.Request) && await GateDockCors.PreflightAsync(context, route))
+        {
+            return;
+        }
+
         // A LAN-only app or path has nothing for anyone else, the gate's own paths (handshake, bar script) included.
         var appPath = route.AppPath(context.Request.Path);
         var lanOnly = GatePathRules.Access(route, appPath).LanOnly;
@@ -196,6 +201,19 @@ internal static partial class GateMiddleware
         var trusted = services.GetRequiredService<HomePortOptions>().GetTrustedProxyNetworks();
         var access = GatePathRules.Access(route, route.AppPath(http.Request.Path));
         var lan = (access.LanOnly || access.Need == GateNeed.SignInUnlessLan) && GateRules.IsLan(route, http, trusted);
+        if (GateDockCors.IsPreflight(http.Request) && await Dock.DockGate.PairingAsync(http, route) is not null)
+        {
+            if (access.Refuses(lan))
+            {
+                await RefuseOffLanAsync(http, route);
+                return;
+            }
+            if (route.Maintenance)
+            {
+                await GatePages.MaintenanceAsync(http, route);
+                return;
+            }
+        }
         await Sso.Jellyfin.JellyfinHandoff.CheckAsync(http, route);
 
         // LAN-only comes first: someone off the LAN learns nothing, not even that the app is in maintenance.
@@ -228,6 +246,12 @@ internal static partial class GateMiddleware
             LogDenied(logger, route.Host, caller.Username);
             services.GetRequiredService<GateDenials>().Count(route.Id);
             await DenyAsync(http, route, caller);
+            return;
+        }
+
+        if (GateDockCors.IsPreflight(http.Request) && await Dock.DockGate.PairingAsync(http, route) is not null)
+        {
+            GatePages.Status(http, StatusCodes.Status405MethodNotAllowed);
             return;
         }
 
@@ -302,14 +326,24 @@ internal static partial class GateMiddleware
             else
             {
                 GatePages.Status(http, StatusCodes.Status403Forbidden);
+                await GateDockCors.RefusalAsync(http, route);
             }
 
+            return;
+        }
+
+        if (http.Request.Headers["Sec-Fetch-Dest"] == "iframe" && await Dock.DockGate.PairingAsync(http, route) is { } pairing &&
+            !pairing.App.GatedPaused && !pairing.App.GatedChanged)
+        {
+            GatePages.Status(http, StatusCodes.Status302Found);
+            http.Response.Headers.Location = GateDockSignin.StartUrl(http, route, ReturnUrl(http));
             return;
         }
 
         if (!browser)
         {
             GatePages.Status(http, StatusCodes.Status401Unauthorized);
+            await GateDockCors.RefusalAsync(http, route);
             return;
         }
 
@@ -338,6 +372,7 @@ internal static partial class GateMiddleware
         else
         {
             GatePages.Status(http, StatusCodes.Status403Forbidden);
+            await GateDockCors.RefusalAsync(http, route);
         }
     }
 

@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Dock;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -82,6 +83,19 @@ public sealed class DockCookieScopeTests : IClassFixture<DockCookieScopeTests.Fi
 
         Assert.Null(refused.Url);
         Assert.NotNull(accepted.Url);
+    }
+
+    [Fact]
+    public async Task Retirement_also_blocks_the_old_cookie_on_an_http_alias_when_the_public_url_is_https()
+    {
+        await using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.test")] };
+        await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(SigninSettings.Section, new SigninSettings { RetireLegacySessionCookie = true }, Ct));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        http.Request.Scheme = "http";
+        http.Request.Host = new HostString("alias.example.test");
+        http.Request.Headers.Cookie = "homeport_session=old";
+        Assert.Null(new SessionCookieManager().GetRequestCookie(http, AuthSetup.CookieName));
     }
 
     [Theory]

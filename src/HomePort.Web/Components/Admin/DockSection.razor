@@ -242,7 +242,7 @@
     {
         <div class="hp-choice-hint mt-1" role="status">@taken</div>
     }
-    @if (_message is { } message && (_dock is not null || !Detect || Show || _undocked))    {
+    @if (_message is { } message && (_dock is not null || !Detect || Show || _undocked || _gateProblem))    {
         <MudAlert Severity="@(_failed ? Severity.Warning : Severity.Success)" Variant="Variant.Text" Dense="true" Class="mt-1" role="status">@message</MudAlert>
     }
 </div>
@@ -343,6 +343,7 @@
 
     // Undocked here: its confirmation stays in sight although the Dock part is otherwise quiet.
     private bool _undocked;
+    private bool _gateProblem;
 
     // Another tab already docks the app at this address (one app per origin), so it isn't offered here.
     private string? _conflict;
@@ -459,6 +460,7 @@
         _busy = true;
         _limited = false;
         _conflict = null;
+        _gateProblem = false;
         if (!quiet)
         {
             _message = null;
@@ -479,7 +481,8 @@
             {
                 _manifest = null;
                 _limited = found.Error == FrameCheckGate.LimitMessage;
-                if (!quiet || found.Error?.Contains("gate", StringComparison.OrdinalIgnoreCase) == true)
+                _gateProblem = found.GateProblem;
+                if (!quiet || _gateProblem)
                 {
                     Say(found.Error!, failed: true);
                 }
@@ -730,6 +733,16 @@
                 return;
             }
 
+            if (await DockConnect.WithdrawIfNeededAsync(scope.ServiceProvider, await CallerAsync(), Tab.Id, fresh, CancellationToken.None))
+            {
+                Tab.Type = TabType.NewWindow;
+                Tab.SameWindow = false;
+                _undocked = true;
+                await LoadAsync();
+                Say("The app no longer allows gated docking. It now opens in a new window.", failed: true);
+                await Changed.InvokeAsync();
+                return;
+            }
             _message = null;
             _update = new DockUpdate(_snapshot, fresh);
             _fresh = fresh;

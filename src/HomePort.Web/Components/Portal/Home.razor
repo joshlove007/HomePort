@@ -2,6 +2,7 @@
 @page "/tab/{Name}"
 @using System.Text.Json
 @using HomePort.Web.Hosting
+@using HomePort.Web.Gate.Proxy
 @inject NavigationManager Navigation
 @inject HomePortOptions Options
 @inject SettingsStore SettingsStore
@@ -41,7 +42,8 @@ else if (_selected is null)
 else
 {
     var canEdit = _menu.Caller.Meets(GroupLevels.CoAdmin);
-    <div class="hp-shell" data-hp-shell data-hp-initial="@_selected.Name" data-hp-names="@(JsonSerializer.Serialize(_menu.Tabs.Select(t => t.Name)))">
+    <div class="hp-shell" data-hp-shell data-hp-initial="@_selected.Name" data-hp-names="@(JsonSerializer.Serialize(_menu.Tabs.Select(t => t.Name)))"
+         data-dock-signed-in="@(_menu.Caller.IsSignedIn && DockSignedIn == "1" ? GateDockSignin.Channel : null)">
         @* The selected app stays under the page colour until it has loaded (portal.js), so dark mode doesn't flash white;
            the cover (and hiding it from Tab and screen readers) only applies under .hp-scripted, so without JavaScript nothing covers it. *@
         @foreach (var tab in _menu.PortalTabs)
@@ -117,6 +119,9 @@ else
     /// <summary>"1" when portal.js split a #AC/DC hash into the name and At: then a tab with the whole name wins.</summary>
     [SupplyParameterFromQuery(Name = "hash")]
     public string? Hash { get; set; }
+
+    [SupplyParameterFromQuery(Name = GateDockSignin.SignalParameter)]
+    public string? DockSignedIn { get; set; }
 
     private bool FromHash => Hash == "1";
 

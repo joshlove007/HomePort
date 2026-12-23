@@ -8,6 +8,18 @@
     return;
   }
 
+  const dockSignIn = document.querySelector('[data-dock-signed-in]')?.dataset.dockSignedIn;
+  if (dockSignIn) {
+    try {
+      if ('BroadcastChannel' in window) {
+        const channel = new BroadcastChannel(dockSignIn);
+        channel.postMessage({ signedIn: true });
+        channel.close();
+      }
+    } catch { /* Storage is the fallback. */ }
+    try { localStorage.setItem(dockSignIn, String(Date.now())); } catch { /* No channel or storage: the frame offers Reload. */ }
+  }
+
   // --- Sidebar and its menu button ----------------------------------------------------------------------------
   // Wide screens: the menu button hides and shows the sidebar, remembered per account in local storage (the same hash
   // of the user id as the categories below; js/portal-start.js applies it before the first paint). Narrow screens:

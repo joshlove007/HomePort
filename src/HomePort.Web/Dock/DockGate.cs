@@ -18,6 +18,35 @@ internal static class DockGate
     public const string Changed = "Whether HomePort's gate serves this app changed. Pair it again before docking it; you can open it in a new window meanwhile.";
     public const string Paused = "HomePort couldn't verify that its gate is in the public path. Docking is paused; open the app in a new window until the proof passes again.";
 
+    /// <summary>The active gated pairing for a gate host, including its tab for the framed sign-in return.</summary>
+    internal static async Task<(DockApp App, DockManifest Manifest, Tab Tab)?> PairingAsync(HttpContext http, GateRoute route)
+    {
+        if (route.PathPrefix is not null)
+        {
+            return null;
+        }
+
+        var services = http.RequestServices;
+        var apps = await DockApps.LoadAsync(services.GetRequiredService<SettingsStore>(), http.RequestAborted);
+        foreach (var (id, app) in apps.Apps)
+        {
+            if (!app.Gated || !Uri.TryCreate(app.Origin, UriKind.Absolute, out var origin) ||
+                origin.Scheme != Uri.UriSchemeHttps || !origin.IsDefaultPort || GateSettings.NormalizeHostName(origin.IdnHost) != route.Host ||
+                DockManifest.FromSnapshot(app.Manifest, app.Origin) is not { } manifest)
+            {
+                continue;
+            }
+
+            var tab = await services.GetRequiredService<HomePortDb>().Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id, http.RequestAborted);
+            if (tab is not null && DockApps.Applies(tab, app))
+            {
+                return (app, manifest, tab);
+            }
+        }
+
+        return null;
+    }
+
     public static async Task<DockGateInfo> ReadAsync(IServiceProvider services, Uri app, Uri host, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();

@@ -184,6 +184,32 @@ public sealed class DockGateTests
     }
 
     [Fact]
+    public async Task A_withdrawn_gated_manifest_converts_the_tab_to_a_new_window()
+    {
+        await using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", Host.ToString())] };
+        await ConfigureGateAsync(factory);
+        var admin = await factory.AddUserAsync("dock-withdraw", GroupLevels.Admin);
+        using var client = await factory.SignedInClientAsync(admin);
+        var old = DockManifest.Parse(FakeDockApp.DefaultManifest.Replace("\"url\": \"/\"", "\"url\": \"/\", \"hostGate\": \"allowed\"", StringComparison.Ordinal), App.ToString().TrimEnd('/'), out _)!;
+        await factory.UpdateAsync(async db =>
+        {
+            var tab = new Tab { Name = "Withdraw", Url = App.ToString(), Image = "dashboard-icons::ship", Enabled = true, GroupId = GroupLevels.User, Type = TabType.Iframe };
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Ct);
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(DockApps.Section, new DockApps { Apps = new() { [tab.Id] = new DockApp { Origin = old.Origin, Gated = true, Manifest = old.Json } } }, Ct);
+        });
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<HomePortDb>();
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, db.Sessions.Single().Id);
+        var tabId = db.Tabs.Single().Id;
+        var fresh = DockManifest.Parse(FakeDockApp.DefaultManifest, old.Origin, out _)!;
+        Assert.True(await DockConnect.WithdrawIfNeededAsync(services, caller, tabId, fresh, Ct));
+        Assert.Equal(TabType.NewWindow, (await db.Tabs.FindAsync([tabId], Ct))!.Type);
+        Assert.Null(await DockApps.FindAsync(services.GetRequiredService<SettingsStore>(), tabId, Ct));
+    }
+
+    [Fact]
     public async Task A_gated_pairing_requires_public_proof_and_a_backend_framing_answer()
     {
         await using var app = new FakeDockApp();
