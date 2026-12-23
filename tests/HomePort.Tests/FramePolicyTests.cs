@@ -102,6 +102,18 @@ public sealed class FramePolicyTests
     }
 
     [Fact]
+    public void Removing_an_explicit_feature_denial_is_high_risk_even_when_grants_match()
+    {
+        var portal = new PortalSettings { Sandbox = "", IframeAllow = "fullscreen" };
+        var before = Preset(IframeSecurity.Custom);
+        before.IframeAllow = "fullscreen";
+        var after = Preset(IframeSecurity.Compatible);
+
+        Assert.Equal(FramePolicy.For(before, portal).Features, FramePolicy.For(after, portal).Features);
+        Assert.True(TabRisk.LoosensFrame(before, after, portal, null));
+    }
+
+    [Fact]
     public void A_loopback_frame_without_a_reachability_answer_keeps_its_local_cover()
     {
         for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)

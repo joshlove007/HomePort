@@ -67,6 +67,18 @@ internal sealed record FramePolicy(string? Sandbox, string? Allow, string? Refer
     /// <summary>The <c>allow</c> features the tab is granted, one per entry (for the Permissions-Policy header).</summary>
     public IReadOnlyList<string> Features => PortalSettings.Tokens(Allow);
 
+    /// <summary>The editor features explicitly denied for this preset, rather than left to the browser's defaults.</summary>
+    public IReadOnlyList<string> DeniedFeatures
+    {
+        get
+        {
+            var restricted = Exact
+                ? Hosting.SecurityHeaders.RestrictedFeatures.Concat(FeatureChoices.Select(choice => choice.Value)).Distinct()
+                : Hosting.SecurityHeaders.RestrictedFeatures;
+            return [.. restricted.Except(Features)];
+        }
+    }
+
     /// <summary>
     /// The <c>allow</c> attribute as rendered: <see cref="Allow"/>, then <c>&lt;feature&gt; 'none'</c> for every feature
     /// the portal's Permissions-Policy restricts that this tab isn't granted. Leaving a feature out isn't enough: camera,
@@ -78,10 +90,7 @@ internal sealed record FramePolicy(string? Sandbox, string? Allow, string? Refer
         get
         {
             var granted = Features;
-            var restricted = Exact
-                ? Hosting.SecurityHeaders.RestrictedFeatures.Concat(FeatureChoices.Select(choice => choice.Value)).Distinct()
-                : Hosting.SecurityHeaders.RestrictedFeatures;
-            var denied = restricted.Where(feature => !granted.Contains(feature)).Select(feature => $"{feature} 'none'");
+            var denied = DeniedFeatures.Select(feature => $"{feature} 'none'");
             return string.Join("; ", [.. granted, .. denied]);
         }
     }

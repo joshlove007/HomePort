@@ -21,8 +21,9 @@ internal sealed class GateFrameHints(GateConfig config, TimeProvider time)
         !string.IsNullOrWhiteSpace(host) &&
         IsBlockedRoute(config.Match(new HostString(host)));
 
-    private bool IsBlockedRoute(GateRoute? route) =>
+    private bool IsBlockedRoute(GateRoute? route, Uri? portal = null) =>
         route is not null &&
+        (portal is null || GateFramingRewrite.SameOrigin(route.PortalOrigin, GateFramingRewrite.Origin(portal))) &&
         _hints.TryGetValue(route.Id, out var hint) &&
         hint.RouteId == route.RouteId &&
         hint.Expires > time.GetUtcNow();
@@ -44,9 +45,9 @@ internal sealed class GateFrameHints(GateConfig config, TimeProvider time)
         if (string.Equals(uri.IdnHost, config.PortalHost, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(uri.IdnHost, portal?.IdnHost, StringComparison.OrdinalIgnoreCase))
         {
-            return IsBlockedRoute(config.MatchPath(uri.AbsolutePath));
+            return IsBlockedRoute(config.MatchPath(uri.AbsolutePath), portal);
         }
-        return IsBlocked(uri.IdnHost);
+        return IsBlockedRoute(config.Match(new HostString(uri.IdnHost)), portal);
     }
 
     internal void Record(GateRoute route, bool refused)

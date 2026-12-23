@@ -154,7 +154,7 @@ internal static class GateFramingRewrite
     /// can't be read. <paramref name="pageScheme"/> is the gated page's own scheme, which a source without one inherits.
     /// Used for the portal's "refuses framing" hint, so a doubtful source counts as not matching.
     /// </summary>
-    public static bool? Allows(IHeaderDictionary headers, string origin, string pageScheme)
+    public static bool? Allows(IHeaderDictionary headers, string origin, string pageScheme, string? appOrigin = null)
     {
         if (Parse(headers.ContentSecurityPolicy) is not { } fields || !Uri.TryCreate(origin, UriKind.Absolute, out var target))
         {
@@ -164,13 +164,18 @@ internal static class GateFramingRewrite
         var lists = fields.SelectMany(policies => policies).Select(FirstAncestors).OfType<string[]>().ToList();
         if (lists.Count > 0)
         {
-            return lists.All(sources => sources.Any(source => Matches(source, target, pageScheme)));
+            return lists.All(sources => sources.Any(source => Matches(source, target, pageScheme, appOrigin)));
         }
 
-        // The gated host is never HomePort's own, so SAMEORIGIN refuses HomePort too.
         return !FrameOptions(headers).Any(value =>
-            value.Equals("DENY", StringComparison.OrdinalIgnoreCase) || value.Equals("SAMEORIGIN", StringComparison.OrdinalIgnoreCase));
+            value.Equals("DENY", StringComparison.OrdinalIgnoreCase) ||
+            (value.Equals("SAMEORIGIN", StringComparison.OrdinalIgnoreCase) && !SameOrigin(origin, appOrigin)));
     }
+
+    internal static bool SameOrigin(string? left, string? right) =>
+        Uri.TryCreate(left, UriKind.Absolute, out var a) && Uri.TryCreate(right, UriKind.Absolute, out var b) &&
+        string.Equals(a.Scheme, b.Scheme, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(a.IdnHost, b.IdnHost, StringComparison.OrdinalIgnoreCase) && a.Port == b.Port;
 
     /// <summary>
     /// The origin of <paramref name="url"/> as a CSP source: scheme, host in punycode (an IPv6 address keeps its
@@ -326,7 +331,7 @@ internal static class GateFramingRewrite
     /// CSP source matching, enough for a hint: <c>*</c>, scheme-only, and host sources with <c>*</c> or <c>*.</c> hosts and
     /// ports. A host source without a scheme takes <paramref name="pageScheme"/>'s (an http page's also allows https).
     /// </summary>
-    private static bool Matches(string source, Uri target, string pageScheme)
+    private static bool Matches(string source, Uri target, string pageScheme, string? appOrigin)
     {
         if (source == "*")
         {
@@ -336,6 +341,11 @@ internal static class GateFramingRewrite
         if (IsSchemeOnly(source))
         {
             return SchemeMatches(source[..^1], target.Scheme);
+        }
+
+        if (source.Equals(Self, StringComparison.OrdinalIgnoreCase))
+        {
+            return SameOrigin(target.GetLeftPart(UriPartial.Authority), appOrigin);
         }
 
         if (source.StartsWith('\''))
