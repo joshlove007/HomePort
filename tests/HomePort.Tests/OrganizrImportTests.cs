@@ -57,12 +57,11 @@ public sealed class OrganizrImportTests
 
             var users = await db.Users.OrderBy(u => u.Id).ToListAsync(Cancel);
             Assert.Equal(["admin", "alice", "carol"], users.Select(u => u.Username));
-            // The fixture signs in through LDAP ('both'), so imported accounts become directory accounts with their own link.
-            Assert.All(users, u => Assert.Equal(DirectoryIdentity.Provider, u.AuthSource));
+            // Global LDAP says what sign-in may try, not which imported people are directory accounts.
+            Assert.All(users, u => Assert.Equal(OrganizrImport.ImportedAuthSource, u.AuthSource));
             Assert.All(users, u => Assert.True(u.IdentifiersTrusted));
             var ldapLinks = await db.ExternalLogins.Where(l => l.Provider == DirectoryIdentity.Provider).OrderBy(l => l.UserId).ToListAsync(Cancel);
-            Assert.Equal([(1, "admin"), (2, "alice"), (3, "carol")], ldapLinks.Select(l => (l.UserId, l.Subject)));
-            Assert.All(ldapLinks, l => Assert.Equal(DirectoryIdentity.Issuer(["ldap://dc1.example.test, ldaps://dc2.example.test"], false, string.Empty), l.Issuer));
+            Assert.Empty(ldapLinks);
             Assert.Equal(OrganizrFixture.BcryptHash, users[0].PasswordHash);
             Assert.True(OrganizrImport.IsBcryptHash(users[0].PasswordHash));
             Assert.Equal("https://www.gravatar.com/avatar/0", users[0].Image);
@@ -674,7 +673,7 @@ public sealed class OrganizrImportTests
             admin.DisplayName = "Kept By The Same Person";
             admin.DonorId = "same-persons-donor-id";
             admin.OtherEmails = "same.person@example.test";
-            Assert.Equal(DirectoryIdentity.Provider, admin.AuthSource);
+            Assert.Equal(OrganizrImport.ImportedAuthSource, admin.AuthSource);
             (await db.Users.SingleAsync(u => u.Id == 3, Cancel)).Disabled = true;
             await db.SaveChangesAsync(Cancel);
             Assert.Empty(await db.Sessions.Where(s => s.UserId == 1).ToListAsync(Cancel));
@@ -1157,6 +1156,7 @@ public sealed class OrganizrImportTests
         organizr.Execute($"UPDATE users SET password = '{localHash}' WHERE id = 1");
 
         await RunAsync(factory, organizr, apply: true);
+        await SeedDirectoryLinksAsync(factory, [1]);
         using var viaDirectory = await SigninFixture.CompatLoginAsync(factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "admin"), ("password", "Dir-pass-1"));
         directory.Outage = HomePort.Web.Auth.LdapBindStatus.Unreachable;
         using var viaLocalHash = await SigninFixture.CompatLoginAsync(factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "admin"), ("password", "Local-pass-1"));
@@ -1279,6 +1279,7 @@ public sealed class OrganizrImportTests
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
         await RunAsync(factory, organizr, apply: true);
+        await SeedDirectoryLinksAsync(factory, [1, 2, 3]);
         organizr.EditConfig("'authBackendHost' => 'ldap://dc1.example.test, ldaps://dc2.example.test'", "'authBackendHost' => 'ldaps://dc-new.example.test'");
 
         await RunAsync(factory, organizr, apply: true);
@@ -1297,6 +1298,7 @@ public sealed class OrganizrImportTests
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
         await RunAsync(factory, organizr, apply: true);
+        await SeedDirectoryLinksAsync(factory, [3]);
         await factory.UpdateAsync(async db =>
         {
             // Carol edited her own email (no longer trusted for single sign-on) and an admin disabled her.
@@ -1330,6 +1332,7 @@ public sealed class OrganizrImportTests
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
         await RunAsync(factory, organizr, apply: true);
+        await SeedDirectoryLinksAsync(factory, [3]);
         await factory.UpdateAsync(async db =>
         {
             var carol = await db.Users.SingleAsync(u => u.Id == 3, Cancel);
@@ -1364,11 +1367,75 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
+    public async Task Re_importing_never_relinks_an_account_an_admin_made_local()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        await SeedDirectoryLinksAsync(factory, [3]);
+        await factory.UpdateAsync(async db =>
+        {
+            var carol = await db.Users.SingleAsync(u => u.Id == 3, Cancel);
+            carol.AuthSource = UserRules.LocalSource;
+            carol.DirectorySignInDisabled = true;
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        await RunAsync(factory, organizr, apply: true);
+        await factory.UpdateAsync(async db =>
+        {
+            var carol = await db.Users.SingleAsync(u => u.Id == 3, Cancel);
+            Assert.True(carol.DirectorySignInDisabled);
+            Assert.Equal(UserRules.LocalSource, carol.AuthSource);
+            Assert.False(await db.ExternalLogins.AnyAsync(l => l.UserId == 3 && l.Provider == DirectoryIdentity.Provider, Cancel));
+        });
+    }
+
+    [Fact]
+    public async Task Re_importing_an_auto_linked_account_leaves_it_an_imported_account()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        // What a first directory sign-in leaves behind: a link, without making the account a directory account.
+        var issuer = DirectoryIdentity.Issuer(["ldap://dc1.example.test, ldaps://dc2.example.test"], false, string.Empty);
+        await factory.UpdateAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = issuer, Subject = "carol", UserId = 3, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        await RunAsync(factory, organizr, apply: true);
+
+        var carol = await factory.QueryAsync(db => db.Users.SingleAsync(u => u.Id == 3, Cancel));
+        Assert.Equal(OrganizrImport.ImportedAuthSource, carol.AuthSource);
+    }
+
+    [Fact]
+    public async Task A_row_given_to_someone_else_loses_the_old_accounts_local_only_flag()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Users.Add(new User { Id = 3, Username = "someone-else", AuthSource = UserRules.LocalSource, DirectorySignInDisabled = true, Created = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        await RunAsync(factory, organizr, apply: true);
+
+        var user = await factory.QueryAsync(db => db.Users.SingleAsync(u => u.Id == 3, Cancel));
+        Assert.Equal("carol", user.Username);
+        Assert.False(user.DirectorySignInDisabled);
+    }
+
+    [Fact]
     public async Task Re_importing_after_a_rename_in_homeport_keeps_the_same_account_and_its_access()
     {
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
         await RunAsync(factory, organizr, apply: true);
+        await SeedDirectoryLinksAsync(factory, [3]);
         var carol = await factory.QueryAsync(db => db.Users.SingleAsync(u => u.Id == 3, Cancel));
         using var client = await factory.SignedInClientAsync(carol);
         // While the directory manages user names they can't be changed in HomePort; with that off,
@@ -1398,7 +1465,7 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
-    public async Task Re_importing_keeps_one_directory_link_per_user_and_leaves_names_someone_else_holds()
+    public async Task Re_importing_keeps_explicit_links_and_does_not_take_names_someone_else_holds()
     {
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
@@ -1411,9 +1478,10 @@ public sealed class OrganizrImportTests
         });
 
         await RunAsync(factory, organizr, apply: true);
+        await SeedDirectoryLinksAsync(factory, [1, 2]);
         var report = await RunAsync(factory, organizr, apply: true);
 
-        Assert.Contains(report.Warnings, w => w.Message.StartsWith("User 'carol' isn't linked to the directory", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Warnings, w => w.Message.StartsWith("User 'carol' isn't linked to the directory", StringComparison.Ordinal));
         await factory.UpdateAsync(async db =>
         {
             var links = await db.ExternalLogins.Where(l => l.Provider == DirectoryIdentity.Provider).OrderBy(l => l.UserId).Select(l => new { l.UserId, l.Subject }).ToListAsync(Cancel);
@@ -1778,6 +1846,24 @@ public sealed class OrganizrImportTests
         Assert.DoesNotContain("unmapped.breezometerToken", page, StringComparison.Ordinal);
         Assert.DoesNotContain("ldap.bindPassword", page, StringComparison.Ordinal);
         Assert.DoesNotContain("fake-", page, StringComparison.Ordinal);
+    }
+
+    private static async Task SeedDirectoryLinksAsync(HomePortFactory factory, IEnumerable<int> ids)
+    {
+        var issuer = DirectoryIdentity.Issuer(["ldap://dc1.example.test, ldaps://dc2.example.test"], false, string.Empty);
+        await factory.UpdateAsync(async db =>
+        {
+            foreach (var id in ids)
+            {
+                var user = await db.Users.SingleAsync(u => u.Id == id, Cancel);
+                if (!await db.ExternalLogins.AnyAsync(l => l.UserId == id && l.Provider == DirectoryIdentity.Provider, Cancel))
+                {
+                    db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = issuer, Subject = DirectoryIdentity.Subject(user.Username), UserId = id, Linked = DateTime.UtcNow });
+                }
+                user.AuthSource = DirectoryIdentity.Provider;
+            }
+            await db.SaveChangesAsync(Cancel);
+        });
     }
 
     private static async Task<ImportReport> RunAsync(HomePortFactory factory, OrganizrFixture organizr, bool apply, ImportOptions? options = null)

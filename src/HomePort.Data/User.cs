@@ -54,6 +54,9 @@ public sealed class User
     /// </summary>
     public Guid? DirectoryObjectId { get; set; }
 
+    /// <summary>An admin explicitly made this account local-only; directory sign-in must not link it again.</summary>
+    public bool DirectorySignInDisabled { get; set; }
+
     /// <summary>The most characters <see cref="OtherEmails"/> holds.</summary>
     public const int OtherEmailsLimit = 4000;
 
@@ -98,7 +101,7 @@ public sealed class User
     /// <summary>The last TOTP time step accepted, so a code can't be used twice.</summary>
     public long? TotpLastStep { get; set; }
 
-    /// <summary>Where the account came from: <c>local</c>, <c>ldap</c>, <c>oidc</c> or <c>import</c>. Never changed by later edits.</summary>
+    /// <summary>Where the account came from: <c>local</c>, <c>ldap</c>, <c>oidc</c> or <c>import</c>. An explicit admin conversion to local changes it.</summary>
     [MaxLength(50)]
     public string AuthSource { get; set; } = "local";
 

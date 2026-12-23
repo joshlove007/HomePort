@@ -24,6 +24,8 @@ internal static class AdminCli
           reset-2fa <user>                   Turn off the account's two-factor sign-in
           link-ldap <user>                   Make it a directory account, linked to the configured directory
                                              under its own user name
+          make-local <user>                  Remove its directory link and stop directory sign-in; requires a
+                                             HomePort password
           link-oidc <user> <provider> <subject> [--issuer <issuer>]
                                              Link a single sign-on identity (Entra ID: the user's object id)
           unlink <user> <provider> [--force] Remove the account's link for a provider (or ldap)

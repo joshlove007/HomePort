@@ -54,7 +54,8 @@ internal static class PasswordChange
     /// changing its source, and later directory sign-ins overwrite its HomePort password).
     /// </summary>
     public static PasswordChangeOffer Offer(User user, LdapSettings ldap, bool directoryLinked) =>
-        ldap.Mode == LdapSettings.External || (ldap.UsedForSignIn && (user.AuthSource == DirectoryIdentity.Provider || directoryLinked)) ? PasswordChangeOffer.Directory
+        user.DirectorySignInDisabled ? (string.IsNullOrEmpty(user.PasswordHash) ? PasswordChangeOffer.NoPassword : PasswordChangeOffer.Available)
+        : ldap.Mode == LdapSettings.External || (ldap.UsedForSignIn && (user.AuthSource == DirectoryIdentity.Provider || directoryLinked)) ? PasswordChangeOffer.Directory
         : string.IsNullOrEmpty(user.PasswordHash) ? PasswordChangeOffer.NoPassword
         : PasswordChangeOffer.Available;
 

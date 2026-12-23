@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222230614_AddUserIdentifiers";
+    public override string LastMigrationId => "20261223060606_AddDirectorySignInDisabled";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1340,6 +1340,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
 
                 b.Property<Guid?>("DirectoryObjectId")
                     .HasColumnType("TEXT");
+
+                b.Property<bool>("DirectorySignInDisabled")
+                    .HasColumnType("INTEGER");
 
                 b.Property<bool>("Disabled")
                     .HasColumnType("INTEGER");

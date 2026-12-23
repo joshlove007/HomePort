@@ -320,6 +320,29 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
     }
 
     [Fact]
+    public async Task A_linked_account_that_isnt_a_directory_account_cant_be_made_an_admin()
+    {
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser });
+        AddPerson("ida", "HP Power");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("ida"));
+        var ida = await UserAsync("ida");
+        // An imported account that picked up its link by signing in through the directory keeps its own origin.
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == ida.Id, Cancel)).AuthSource = "import";
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("linked-promoting-admin", null, GroupLevels.Admin));
+
+        (await PutAsync(admin, $"/api/v2/users/{ida.Id}", new { group_id = GroupLevels.Admin })).AssertError(HttpStatusCode.Conflict,
+            "ida has a directory link but isn't a directory account. Choose Make local first, then Link to directory if they should sign in with the directory.");
+
+        var kept = await UserAsync("ida");
+        Assert.NotEqual(GroupLevels.Admin, kept.GroupId);
+        Assert.NotNull(kept.PasswordHash);
+    }
+
+    [Fact]
     public async Task The_refresh_looks_a_long_name_up_by_the_whole_name_not_the_link_s_cut()
     {
         var name = "pre." + new string('p', 226);

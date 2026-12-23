@@ -80,6 +80,7 @@ internal static class DirectoryLinks
         }
 
         user.AuthSource = DirectoryIdentity.Provider;
+        user.DirectorySignInDisabled = false;
         // A new way into the account: whatever was pending for it (a two-factor challenge) starts over.
         user.RotateSecurityStamp();
         await db.SaveChangesAsync(cancellationToken);

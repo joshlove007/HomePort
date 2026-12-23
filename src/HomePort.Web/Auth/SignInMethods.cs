@@ -46,10 +46,10 @@ internal static class SignInMethods
         var ldap = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         var issuer = PasswordSignIn.DirectoryIssuer(ldap);
         var subject = PasswordSignIn.DirectorySubject(DirectoryIdentity.NormalizeName(user.Username));
-        var viaDirectory = ldap.UsedForSignIn &&
+        var viaDirectory = !user.DirectorySignInDisabled && ldap.UsedForSignIn &&
                            (user.GroupId > GroupLevels.CoAdmin || user.AuthSource == DirectoryIdentity.Provider) &&
                            links.Any(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && l.Subject == subject);
-        var viaPassword = !string.IsNullOrEmpty(user.PasswordHash) && ldap.Mode != LdapSettings.External;
+        var viaPassword = !string.IsNullOrEmpty(user.PasswordHash) && (ldap.Mode != LdapSettings.External || user.DirectorySignInDisabled);
         return (viaDirectory || viaPassword) && await TwoFactorUsableAsync(secrets, user, cancellationToken);
     }
 

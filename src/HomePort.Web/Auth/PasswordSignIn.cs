@@ -120,7 +120,9 @@ internal sealed partial class PasswordSignIn(
         // One snapshot of the directory settings for the whole sign-in: the bind, the issuer of any link and the account
         // checks all refer to the same directory, even if an admin changes the settings meanwhile.
         var directory = await settingsStore.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
-        var directorySignIn = directory.UsedForSignIn ? await ldap.SignInAsync(directory, loginName, password, cancellationToken) : null;
+        var directorySignIn = directory.UsedForSignIn && local?.DirectorySignInDisabled != true
+            ? await ldap.SignInAsync(directory, loginName, password, cancellationToken)
+            : null;
         if (directorySignIn?.Person is { } person)
         {
             DirectoryPhoto.Remember(http, person);
@@ -232,7 +234,7 @@ internal sealed partial class PasswordSignIn(
         }
 
         // "external" means the directory only, even when it's switched off or has no servers: fail closed.
-        if (directory.Mode == LdapSettings.External)
+        if (directory.Mode == LdapSettings.External && local?.DirectorySignInDisabled != true)
         {
             return await FailAsync(ip, account, local, settings, cancellationToken);
         }
@@ -534,6 +536,10 @@ internal sealed partial class PasswordSignIn(
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         await db.Entry(local).ReloadAsync(cancellationToken);
         if (db.Entry(local).State == EntityState.Detached)
+        {
+            return DirectoryOutcome.Refused;
+        }
+        if (local.DirectorySignInDisabled)
         {
             return DirectoryOutcome.Refused;
         }
