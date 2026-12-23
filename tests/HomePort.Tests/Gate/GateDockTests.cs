@@ -135,6 +135,9 @@ public sealed class GateDockTests
         Assert.True(SecurityHeaders.IsCredentialPath("/account/security"));
         Assert.True(SecurityHeaders.IsCredentialPath("/admin/users"));
         Assert.True(SecurityHeaders.IsCredentialPath("/admin/api-tokens"));
+        Assert.True(SecurityHeaders.IsCredentialPath("/admin/signin"));
+        Assert.True(SecurityHeaders.IsCredentialPath("/admin/oidc/entra"));
+        Assert.True(SecurityHeaders.IsCredentialPath("/admin/backups"));
         Assert.False(SecurityHeaders.IsCredentialPath("/gate/dock-signin"));
         var status = SecurityHeaders.CredentialCsp([], ["https://ship.example.test"]);
         Assert.Contains("connect-src 'self' https://ship.example.test", status, StringComparison.Ordinal);
