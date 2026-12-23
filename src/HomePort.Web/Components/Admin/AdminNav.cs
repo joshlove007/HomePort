@@ -92,6 +92,20 @@ internal static class AdminNav
     /// <summary>The Homepage page, every widget settings page's parent.</summary>
     public const string HomepagePath = "/admin/homepage";
 
+    public const string AnnouncementsPath = "/admin/announcements";
+
+    /// <summary>
+    /// Pages only the full portal uses: the homepage, its widgets and announcements, with their sections. Front door
+    /// only (<see cref="Tabs.PortalMode"/>) leaves them out of the menu and Ctrl K; they still open by address.
+    /// </summary>
+    public static bool IsPortalOnly(AdminNavItem item) =>
+        item.Group == HomepageGroup ||
+        new[] { item.Href, item.Parent }.Any(href => href is not null && (SamePath(href, HomepagePath) || SamePath(href, AnnouncementsPath)));
+
+    /// <summary><paramref name="items"/> without the <see cref="IsPortalOnly"/> pages when <paramref name="frontDoor"/>.</summary>
+    public static IReadOnlyList<AdminNavItem> ForMode(IEnumerable<AdminNavItem> items, bool frontDoor) =>
+        [.. items.Where(item => !frontDoor || !IsPortalOnly(item))];
+
     /// <summary>
     /// The most entries the menu may have, so it fits a laptop screen without scrolling (about 34px a link and 28px a
     /// group heading under the 64px header). A page that isn't opened every month is a section or a sub-page instead.

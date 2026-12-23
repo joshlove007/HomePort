@@ -198,7 +198,7 @@ else
 
         if (Overview is not null)
         {
-            _links = QuickLinksFor(Caller);
+            _links = QuickLinksFor(Caller, await ReadAsync(db => Tabs.PortalMode.IsFrontDoorAsync(new SettingsStore(db, Time), CancellationToken.None)));
             return;
         }
 
@@ -215,7 +215,7 @@ else
             }
 
             // From the caller as they are now: someone demoted since the page opened loses the links they can't open.
-            _links = QuickLinksFor(caller);
+            _links = QuickLinksFor(caller, await Tabs.PortalMode.IsFrontDoorAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None));
             Overview = await AdminOverview.LoadAsync(scope.ServiceProvider, caller, withActivity: true, CancellationToken.None);
         }
         finally
@@ -224,10 +224,10 @@ else
         }
     }
 
-    internal static IReadOnlyList<AdminNavItem> QuickLinksFor(CurrentUser caller) =>
+    internal static IReadOnlyList<AdminNavItem> QuickLinksFor(CurrentUser caller, bool frontDoor) =>
     [
         .. QuickLinks
-            .Select(href => AdminNav.Items.FirstOrDefault(item => item.Href == href))
+            .Select(href => AdminNav.ForMode(AdminNav.Items, frontDoor).FirstOrDefault(item => item.Href == href))
             .OfType<AdminNavItem>()
             .Where(item => caller.Meets(item.MaxLevel)),
     ];

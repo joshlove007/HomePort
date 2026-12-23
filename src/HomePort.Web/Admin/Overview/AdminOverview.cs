@@ -10,6 +10,7 @@ using HomePort.Web.Health;
 using HomePort.Web.Homepage;
 using HomePort.Web.SecurityAlerts;
 using HomePort.Web.Settings;
+using HomePort.Web.Tabs;
 using HomePort.Web.Users;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -73,14 +74,20 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         // Admins only, like the Security alerts page.
         var alerts = isAdmin ? await SecurityAlertStatus.LoadAsync(services, cancellationToken) : null;
 
+        // Front door only has no homepage, so its widgets are neither a step nor a health row.
+        var frontDoor = await PortalMode.IsFrontDoorAsync(settings, cancellationToken);
         var setup = new List<SetupStep>
         {
             new("Add your apps as tabs", tabs > 0 ? $"{HumanText.Count(tabs, "tab")} in the menu." : "Tabs are the apps in the portal's menu.", "/admin/tabs", tabs > 0),
-            new("Turn on homepage widgets",
-                widgetTypes.Count > 0 ? $"{HumanText.Count(widgetTypes.Count, "widget")} on." : "Live cards for media, downloads, calendars and more.",
-                "/admin/homepage", widgetTypes.Count > 0),
-            new("Choose how people sign in", SignInHint(sso, ldap), "/admin/signin", sso.Count > 0 || ldap.UsedForSignIn || signinSaved),
         };
+        if (!frontDoor)
+        {
+            setup.Add(new("Turn on homepage widgets",
+                widgetTypes.Count > 0 ? $"{HumanText.Count(widgetTypes.Count, "widget")} on." : "Live cards for media, downloads, calendars and more.",
+                "/admin/homepage", widgetTypes.Count > 0));
+        }
+
+        setup.Add(new("Choose how people sign in", SignInHint(sso, ldap), "/admin/signin", sso.Count > 0 || ldap.UsedForSignIn || signinSaved));
 
         if (isAdmin)
         {
@@ -117,7 +124,10 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
             health.Add(CredentialsRow(await CredentialReminders.FindAsync(db, services.GetRequiredService<HomepageWidgets>(), now, cancellationToken)));
         }
 
-        health.Add(WidgetRow(widgetTypes, services.GetRequiredService<WidgetHealth>(), services.GetRequiredService<HomepageWidgets>(), now));
+        if (!frontDoor)
+        {
+            health.Add(WidgetRow(widgetTypes, services.GetRequiredService<WidgetHealth>(), services.GetRequiredService<HomepageWidgets>(), now));
+        }
         if (SsoRow(oidc, services.GetRequiredService<EntraCertificate>(), now) is { } ssoRow)
         {
             health.Add(ssoRow);

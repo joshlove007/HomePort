@@ -28,7 +28,7 @@ internal static class QuickSwitcherEntries
         List<QuickSwitcherEntry> entries = [.. menu.LauncherGroups.SelectMany(group => group.Tabs).Select(tab => ForTab(tab, categoryOf.GetValueOrDefault(tab)))];
         if (menu.Caller.Meets(GroupLevels.CoAdmin))
         {
-            List<AdminNavItem> visible = [.. AdminNav.Items.Where(item => menu.Caller.Meets(item.MaxLevel))];
+            List<AdminNavItem> visible = [.. AdminNav.ForMode(AdminNav.Items, menu.FrontDoor).Where(item => menu.Caller.Meets(item.MaxLevel))];
             entries.AddRange(AdminNav.Arrange(visible)
                 .SelectMany(group => group.Items)
                 .Select(item => ForAdminPage(item, item.Group is null ? "Admin" : $"Admin · {item.Group}", deeper: false)));

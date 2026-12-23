@@ -1,5 +1,6 @@
 @using HomePort.Web.Announcements
 @using HomePort.Web.SelfService
+@using HomePort.Web.Tabs
 @inject TimeProvider Time
 
 @* Announcements (Admin > Portal > Announcements). In the portal (the "bar") they sit at the top of the content column,
@@ -171,7 +172,10 @@
         var db = HttpContext.RequestServices.GetRequiredService<HomePortDb>();
         var now = Time.GetUtcNow().UtcDateTime;
         var caller = CurrentUser.From(HttpContext);
-        _items = SignInPage
+        // Announcements belong to the full portal: front door only keeps them, unseen, until it's back.
+        var frontDoor = await PortalMode.IsFrontDoorAsync(new SettingsStore(db, Time), HttpContext.RequestAborted);
+        _items = frontDoor ? []
+            : SignInPage
             ? await AnnouncementRules.PublicAsync(db, now, HttpContext.RequestAborted)
             : await AnnouncementRules.ForCallerAsync(db, caller, now, HttpContext.RequestAborted);
         _reminder = Bar ? await PasswordExpiry.ReminderAsync(HttpContext, now) : null;

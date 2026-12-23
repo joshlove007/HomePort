@@ -855,6 +855,65 @@
 .hp-signin-page .hp-firstrun-more .hp-firstrun-command {
   margin: .4rem 0 0;
 }
+
+/* How HomePort will be used: two choices, each a card with its radio button. */
+.hp-signin-page .hp-firstrun-mode {
+  margin: .25rem 0 1rem;
+  padding: 0;
+  border: 0;
+}
+
+.hp-signin-page .hp-firstrun-mode legend {
+  margin-bottom: .5rem;
+  padding: 0;
+  font-weight: 600;
+}
+
+.hp-signin-page .hp-signin-form .hp-firstrun-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: .65rem;
+  margin-bottom: .5rem;
+  padding: .75rem .9rem;
+  border: 1px solid var(--hp-signin-field-border);
+  border-radius: 8px;
+  font-size: .95rem;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.hp-signin-page .hp-firstrun-choice > span {
+  display: grid;
+  gap: .15rem;
+}
+
+.hp-signin-page .hp-firstrun-choice > span > span {
+  color: var(--hp-muted);
+}
+
+.hp-signin-page .hp-firstrun-choice:has(input:checked) {
+  border-color: var(--hp-blue);
+  background: var(--hp-selected-bg);
+}
+
+.hp-signin-page .hp-signin-form .hp-firstrun-choice input[type="radio"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: .15rem 0 0;
+  padding: 0;
+  accent-color: var(--hp-blue);
+}
+
+.hp-signin-page .hp-signin-form .hp-firstrun-choice input[type="radio"]:focus-visible {
+  outline: 2px solid var(--hp-signin-focus);
+  outline-offset: 2px;
+}
+
+.hp-signin-page .hp-firstrun-mode .hp-signin-hint {
+  margin: .25rem 0 0;
+}
 /* The sign-in loop card (Components/Portal/SignInLoopCard.razor): what to change sits apart from what happened. */
 .hp-signin-page .hp-signin-loop .hp-signin-hint {
   margin: .75rem 0 1.25rem;
