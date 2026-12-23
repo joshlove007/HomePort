@@ -238,6 +238,44 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
     private async Task<HttpClient> CoAdminAsync() =>
         await _factory.Host.SignedInClientAsync(await _factory.Host.AddUserAsync("fake-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.CoAdmin));
 
+    [Theory]
+    [InlineData("https://portal.example.test/app/", "https://portal.example.test/", "same-origin")]
+    [InlineData("https://ship.example.test/", "https://portal.example.test/", "same-site")]
+    [InlineData("https://ship.example.test/", "https://portal.other.test/", "cross-site")]
+    [InlineData("https://ship.example.test/", "http://portal.example.test/", "cross-site")]
+    [InlineData("http://ship.example.test/", "http://portal.example.test/", "")]
+    public async Task The_probe_sends_the_browsers_fetch_metadata(string app, string portal, string site)
+    {
+        var check = new FrameCheck(new FrameCheckSettings(TimeSpan.FromSeconds(5), _ => _factory.App), Microsoft.Extensions.Logging.Abstractions.NullLogger<FrameCheck>.Instance);
+
+        await check.CheckAsync(app, new Uri(portal), Ct);
+
+        var request = Assert.Single(_factory.App.Requests);
+        Assert.Equal(site, request.Headers.TryGetValues("Sec-Fetch-Site", out var values) ? values.Single() : string.Empty);
+        Assert.Equal(site.Length == 0, !request.Headers.Contains("Sec-Fetch-Dest"));
+    }
+
+    [Fact]
+    public async Task Redirects_keep_the_least_trusted_fetch_site()
+    {
+        _factory.App.Respond = (request, _) =>
+        {
+            if (request.RequestUri!.Port == 8443)
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri("https://portal.example.test/final");
+                return Task.FromResult(redirect);
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        };
+        var check = new FrameCheck(new FrameCheckSettings(TimeSpan.FromSeconds(5), _ => _factory.App), Microsoft.Extensions.Logging.Abstractions.NullLogger<FrameCheck>.Instance);
+
+        await check.CheckAsync("https://portal.example.test:8443/", new Uri("https://portal.example.test"), Ct);
+
+        Assert.Equal(["same-site", "same-site"], _factory.App.Requests.Select(r => r.Headers.GetValues("Sec-Fetch-Site").Single()));
+    }
+
     [Fact]
     public async Task Redirects_to_another_host_are_not_followed()
     {

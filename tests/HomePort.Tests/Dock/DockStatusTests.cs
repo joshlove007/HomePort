@@ -18,15 +18,16 @@ public sealed class DockStatusTests : IClassFixture<HomePortFactory>
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>The fake app docked in a tab everyone signed in sees, granted <paramref name="grants"/>, with a status endpoint.</summary>
-    private async Task DockAsync(string grants = "theme status", string surfaces = "")
+    private async Task DockAsync(string grants = "theme status", string surfaces = "", HomePortFactory? factory = null)
     {
+        factory ??= _factory;
         var node = JsonNode.Parse(FakeDockApp.DefaultManifest)!.AsObject();
         node["capabilities"]!.AsArray().Add("status");
         node["capabilities"]!.AsArray().Add("surfaces");
         node["status"] = JsonNode.Parse("""{ "path": "/api/dock/v1/status" }""");
         node["links"] = JsonNode.Parse("""[{ "rel": "signin", "path": "/signin" }]""");
         node["surfaces"] = JsonNode.Parse("""{ "account.security": { "path": "/dock/surface/security" } }""");
-        await _factory.UpdateAsync(async db =>
+        await factory.UpdateAsync(async db =>
         {
             var settings = new SettingsStore(db, TimeProvider.System);
             await settings.SaveAsync(LdapSettings.Section, new LdapSettings { Mode = LdapSettings.External, DirectoryType = "activeDirectory" }, Ct);
@@ -52,7 +53,13 @@ public sealed class DockStatusTests : IClassFixture<HomePortFactory>
             });
         }
 
-        return await _factory.SignedInClientAsync(user);
+        var client = _factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://homepage.example.test"), AllowAutoRedirect = false,
+        });
+        using var response = await client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Ct);
+        response.EnsureSuccessStatusCode();
+        return client;
     }
 
     private static string ConnectSrc(HttpResponseMessage response) =>
@@ -88,6 +95,58 @@ public sealed class DockStatusTests : IClassFixture<HomePortFactory>
     {
         await DockAsync(grants: "theme");
         using var client = await SignedInAsync(GroupLevels.Admin);
+
+        using var users = await client.GetAsync(new Uri("/admin/users", UriKind.Relative), Ct);
+
+        Assert.Equal("connect-src 'self'", ConnectSrc(users));
+        Assert.DoesNotContain("data-hp-dock-status-source", await users.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stale_cross_site_grant_is_skipped_for_a_working_same_site_source()
+    {
+        await DockAsync();
+        await _factory.UpdateAsync(async db =>
+        {
+            var store = new SettingsStore(db, TimeProvider.System);
+            var apps = await DockApps.LoadAsync(store, Ct);
+            var existing = apps.Apps.Single();
+            var cross = new Tab { Id = -1, Name = "Cross site", Url = "https://ship.other.test/", Image = "dashboard-icons::ship", Enabled = true, GroupId = GroupLevels.User, Type = TabType.Iframe };
+            db.Tabs.Add(cross);
+            await db.SaveChangesAsync(Ct);
+            var manifest = System.Text.Json.Nodes.JsonNode.Parse(existing.Value.Manifest)!.AsObject();
+            apps.Apps[cross.Id] = new DockApp { Origin = "https://ship.other.test", Manifest = manifest.ToJsonString(), Grants = "status" };
+            await store.SaveAsync(DockApps.Section, apps, Ct);
+        });
+        var host = new Uri("https://homepage.example.test");
+        var source = await _factory.QueryAsync(db => DockStatus.FindAsync(db, new SettingsStore(db, TimeProvider.System), GroupLevels.User, host, Ct));
+        Assert.Equal(FakeDockApp.Origin, source?.Origin);
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Tabs.RemoveRange(db.Tabs.Where(t => t.Id == -1));
+            await db.SaveChangesAsync(Ct);
+            var store = new SettingsStore(db, TimeProvider.System);
+            var apps = await DockApps.LoadAsync(store, Ct);
+            apps.Apps.Remove(-1);
+            await store.SaveAsync(DockApps.Section, apps, Ct);
+        });
+    }
+
+    [Fact]
+    public async Task An_alias_page_uses_its_actual_origin_not_the_configured_public_url()
+    {
+        using var factory = new HomePortFactory
+        {
+            Settings = [("HomePort:PublicUrl", "https://homepage.example.test"), ("HomePort:AdditionalHosts:0", "home.other.test")],
+        };
+        await DockAsync(factory: factory);
+        var user = await factory.AddUserAsync("status-alias", GroupLevels.Admin);
+        using var client = factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://home.other.test"), AllowAutoRedirect = false,
+        });
+        using var signin = await client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Ct);
+        signin.EnsureSuccessStatusCode();
 
         using var users = await client.GetAsync(new Uri("/admin/users", UriKind.Relative), Ct);
 
@@ -133,9 +192,10 @@ public sealed class DockStatusTests : IClassFixture<HomePortFactory>
 
     [Theory]
     [InlineData("https://ship.example.test", "https://homepage.example.test/", true)]
+    [InlineData("https://ship.example.test", "https://homepage.other.test/", false)]
     [InlineData("https://ship.example.test", "http://homepage.example.test/", false)]
     [InlineData("http://ship.example.test", "https://homepage.example.test/", false)]
-    public void Status_needs_https_on_both_sides(string app, string host, bool possible)
+    public void Status_needs_https_on_both_sides_and_the_same_site(string app, string host, bool possible)
     {
         var manifest = DockManifest.Parse(FakeDockApp.DefaultManifest.Replace("\"pairing\"", "\"status\": {\"path\": \"/api/status\"}, \"pairing\"", StringComparison.Ordinal), app, out _)!;
 

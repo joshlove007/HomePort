@@ -82,6 +82,9 @@ internal sealed record GateRoute(
     /// <summary>Jellyfin single sign-on is on (only read for the <see cref="JellyfinHost"/>).</summary>
     public bool JellyfinSsoEnabled { get; init; }
 
+    /// <summary>The configured browser base path for Jellyfin's web pages, with no trailing slash.</summary>
+    public string JellyfinBasePath { get; init; } = string.Empty;
+
     /// <summary>The app's path rules, longest prefix first (<see cref="GatePathRules"/>).</summary>
     public IReadOnlyList<GateRouteRule> PathRules { get; init; } = [];
 
@@ -104,6 +107,57 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 {
     public const string RoutePrefix = "homeport-gate-";
     public const string AppIdMetadata = "homeport.gateAppId";
+    private const string ExternalSection = "gate.reload";
+
+    private readonly SemaphoreSlim _checking = new(1, 1);
+    private long _version;
+    private string? _externalStamp;
+
+    internal sealed class ReloadStamp
+    {
+        public string? Value { get; set; }
+    }
+
+    /// <summary>Lets a running web app see a gate change committed by the separate CLI process.</summary>
+    public static Task PublishAsync(IServiceProvider services, CancellationToken cancellationToken) =>
+        services.GetRequiredService<SettingsStore>().SaveAsync(ExternalSection, new ReloadStamp { Value = Guid.NewGuid().ToString("N") }, cancellationToken);
+
+    /// <summary>Reads the shared stamp only when another connection committed; reloads the routes if the CLI changed the gate.</summary>
+    public async Task CheckExternalAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        if (services.GetService<DatabaseVersion>() is not { } versions)
+        {
+            return;
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        var version = versions.Read(db);
+        if (version == Volatile.Read(ref _version))
+        {
+            return;
+        }
+
+        await _checking.WaitAsync(cancellationToken);
+        try
+        {
+            if (version == _version)
+            {
+                return;
+            }
+
+            var stamp = await db.Settings.AsNoTracking().Where(s => s.Name == ExternalSection).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
+            if (stamp != _externalStamp)
+            {
+                await ReloadAsync(CancellationToken.None);
+            }
+
+            _version = version;
+        }
+        finally
+        {
+            _checking.Release();
+        }
+    }
 
     /// <summary>Cluster metadata: the connect timeout in seconds, read by the gate's HTTP client factory.</summary>
     public const string ConnectTimeoutMetadata = "homeport.connectTimeout";
@@ -206,6 +260,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         {
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            var externalStamp = await db.Settings.AsNoTracking().Where(s => s.Name == ExternalSection).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
             var gate = await ReadAsync<GateSettings>(scope.ServiceProvider, GateSettings.Section, cancellationToken);
             if (gate.LanNetworks is null || gate.LanNetworks.Any(network => network is null))
             {
@@ -222,7 +277,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             var apps = enabled ? enabledApps : [];
 
             var globalLan = GateRules.ParseNetworks(gate.LanNetworks).Networks;
-            var (jellyfinHost, jellyfinEnabled) = enabled ? await JellyfinHostAsync(scope.ServiceProvider, cancellationToken) : (null, false);
+            var (jellyfinHost, jellyfinEnabled, jellyfinBasePath) = enabled ? await JellyfinHostAsync(scope.ServiceProvider, cancellationToken) : (null, false, string.Empty);
             var revision = ++_revision;
             var byHost = new Dictionary<string, GateRoute>(StringComparer.Ordinal);
             var byPrefix = new List<GateRoute>();
@@ -252,7 +307,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
                 if (ToRoute(app, globalLan, PortalOrigin, HomePortFrameAncestors, revision) is { } route && route.Host != PortalHost)
                 {
                     route = route with { HostOnlyCookie = UsesHandshake(route.Host, null, route.HostOnlyCookie, sharedCookieDomain) };
-                    byHost.TryAdd(route.Host, route.Host == jellyfinHost ? route with { JellyfinHost = true, JellyfinSsoEnabled = jellyfinEnabled } : route);
+                    byHost.TryAdd(route.Host, route.Host == jellyfinHost ? route with { JellyfinHost = true, JellyfinSsoEnabled = jellyfinEnabled, JellyfinBasePath = jellyfinBasePath } : route);
                 }
                 else
                 {
@@ -278,6 +333,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             {
                 ForwardAuthByHost = forwardAuth.ToFrozenDictionary(StringComparer.Ordinal),
             });
+            _externalStamp = externalStamp;
             // Whatever changed (an app, the gate, where the shared cookie goes) may have fixed a loop: count afresh.
             loops.ForgetAll();
             LogReloaded(logger, enabled ? "on" : "off", routes.Count);
@@ -304,7 +360,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         }
     }
 
-    private async Task<(string? Host, bool Enabled)> JellyfinHostAsync(IServiceProvider services, CancellationToken cancellationToken)
+    private async Task<(string? Host, bool Enabled, string BasePath)> JellyfinHostAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         try
         {
@@ -313,11 +369,15 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         catch (System.Text.Json.JsonException)
         {
             LogUnreadable(logger, Sso.Jellyfin.JellyfinSsoSettings.Section);
-            return (null, false);
+            return (null, false, string.Empty);
         }
     }
 
-    public void Dispose() => _reloading.Dispose();
+    public void Dispose()
+    {
+        _checking.Dispose();
+        _reloading.Dispose();
+    }
 
     /// <summary>Where YARP's route endpoints live (the data source <c>MapReverseProxy</c> added).</summary>
     internal void UseEndpoints(EndpointDataSource source) => _endpoints = source;

@@ -103,6 +103,8 @@ plugin needs a script-readable value; the cookie can't be HttpOnly). Like every 
   HomePort's session never goes to Jellyfin's host. When a browser opens Jellyfin's web page without
   `jellyfin_credentials`, the gate makes a quick round trip to HomePort, which hands back the credentials of the
   person's sign-in (kept encrypted on HomePort's own host) as a host-only `jellyfin_credentials` on Jellyfin's host.
+  The gate's hand-off itself stays host-only. The web page may be under a base path such as `/jellyfin/web/`;
+  plain HTTP LAN navigations also work when the browser omits Fetch Metadata.
   Someone not signed in to HomePort comes straight back to Jellyfin's own sign-in, apps are never redirected, and a
   `jellyfin_credentials` the browser already has is kept. The gate takes the handed-over copy back once that HomePort
   session ends, someone else signs in to HomePort in that browser, or SSO is turned off

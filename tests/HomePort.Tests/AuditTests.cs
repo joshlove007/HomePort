@@ -98,9 +98,9 @@ public sealed class AuditTests
     [Fact]
     public void Csv_rows_mask_secrets_and_name_the_result()
     {
-        var row = AuditCsv.Row(new AuditEntry { Time = Now, UserId = 7, Username = "=bob", Action = "signin.failed", Detail = "token=abc123, ip=10.0.0.1" });
+        var row = AuditCsv.Row(new AuditEntry { Time = Now, UserId = 7, Username = "=bob", Action = "signin.failed", Detail = "token=abc123, ip=10.0.0.1", Via = "api:12" });
 
-        Assert.Equal("2026-12-18T12:00:00Z,7,'=bob,signin.failed,failure,\"token=***, ip=10.0.0.1\"", row);
+        Assert.Equal("2026-12-18T12:00:00Z,7,'=bob,signin.failed,failure,\"token=***, ip=10.0.0.1\",api:12", row);
     }
 
     [Fact]
@@ -411,7 +411,7 @@ public sealed class AuditTests
         Assert.Equal(Encoding.UTF8.Preamble.ToArray(), bytes[..3]);
         var lines = csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(AuditCsv.Header, lines[0]);
-        Assert.Equal(",,'=cmd,signin.failed,failure,\"password=***, ip=10.0.0.9\"", lines[1][lines[1].IndexOf(',', StringComparison.Ordinal)..]);
+        Assert.Equal(",,'=cmd,signin.failed,failure,\"password=***, ip=10.0.0.9\",", lines[1][lines[1].IndexOf(',', StringComparison.Ordinal)..]);
         Assert.Equal(2, lines.Length);
         Assert.DoesNotContain("0123456789abcdef", csv, StringComparison.Ordinal);
         var export = Assert.Single(await factory.AuditAsync("audit.export"));

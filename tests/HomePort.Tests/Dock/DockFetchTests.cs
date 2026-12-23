@@ -101,7 +101,24 @@ public sealed class DockFetchTests : IAsyncLifetime
         Assert.False(result.Value?.AnySite);
         var request = Assert.Single(_app.Requests);
         Assert.Equal("iframe", request.FetchDest);
+        Assert.Equal("same-site", request.FetchSite);
         Assert.Equal(string.Empty, request.Cookie);
+    }
+
+    [Theory]
+    [InlineData("https://ship.example.test/", "https://homepage.example.test/", "same-site")]
+    [InlineData("https://ship.example.test/", "https://ship.example.test/", "same-origin")]
+    [InlineData("https://ship.example.test/", "http://homepage.example.test/", "cross-site")]
+    [InlineData("http://ship.example.test/", "http://homepage.example.test/", "")]
+    public async Task The_framing_probe_sends_browser_fetch_metadata(string app, string host, string site)
+    {
+        _app.FrameAncestors.Add(host.TrimEnd('/'));
+
+        await _fetch.FramingAsync(new Uri(app), new Uri(host), sameSite: true, Ct);
+
+        var request = Assert.Single(_app.Requests);
+        Assert.Equal(site, request.FetchSite);
+        Assert.Equal(site.Length == 0 ? string.Empty : "iframe", request.FetchDest);
     }
 
     [Fact]
