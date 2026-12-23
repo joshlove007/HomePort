@@ -463,7 +463,8 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
         Assert.Contains(
             "{\"portal\":\"https://portal.example.com/\",\"app\":\"bar.example.com\",\"name\":\"Bar\",\"style\":\"pill\",\"pushDown\":true," +
             "\"apps\":\"https://portal.example.com/api/bar/apps?host=bar.example.com\",\"account\":\"https://portal.example.com/account\"," +
-            "\"theme\":\"https://portal.example.com/api/bar/theme?host=bar.example.com\",\"signOut\":\"https://portal.example.com/signout\"}",
+            "\"theme\":\"https://portal.example.com/api/bar/theme?host=bar.example.com\",\"signOut\":\"https://portal.example.com/signout\"," +
+            "\"profile\":\"https://bar.example.com/.homeport/bar-profile\"}",
             script, StringComparison.Ordinal);
         Assert.Equal(script, await signedIn.Content.ReadAsStringAsync(Cancel));
         Assert.DoesNotContain(user.Username, script, StringComparison.Ordinal);
@@ -545,10 +546,29 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
         Assert.DoesNotContain("innerHTML", script, StringComparison.Ordinal);
         Assert.DoesNotContain("<iframe", script, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Authorization", script, StringComparison.OrdinalIgnoreCase);
-        // Two requests, the app list and the theme choice, with the browser's own credentials and no headers of their own.
+        // Two requests, the app list (or same-origin profile when the CSP forbids it) and the theme choice.
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Count(script, @"\bfetch\("));
-        Assert.Contains("fetch(config.apps, { credentials: 'include', cache: 'no-store', mode: 'cors', redirect: 'error' })", script, StringComparison.Ordinal);
+        Assert.Contains("const source = launcherOn ? config.apps : config.profile", script, StringComparison.Ordinal);
+        Assert.Contains("fetch(source, { credentials: 'include', cache: 'no-store', mode: launcherOn ? 'cors' : 'same-origin', redirect: 'error' })", script, StringComparison.Ordinal);
         Assert.Contains("fetch(`${config.theme}&theme=${choice}`, { method: 'POST', credentials: 'include', mode: 'cors', cache: 'no-store', redirect: 'error' })", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_same_origin_profile_refuses_other_sites_and_never_exposes_a_guest_picture()
+    {
+        using var guest = await SendAsync("bar.example.com", BarProfile.ProfilePath, dest: "empty");
+        using var json = JsonDocument.Parse(await guest.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("signedIn").ValueKind);
+        Assert.EndsWith("/.homeport/bar-signin", json.RootElement.GetProperty("signInUrl").GetString(), StringComparison.Ordinal);
+        Assert.False(json.RootElement.TryGetProperty("admin", out _));
+        Assert.False(json.RootElement.TryGetProperty("avatar", out _));
+
+        using var denied = await SendAsync("bar.example.com", BarProfile.ProfilePath, dest: "empty",
+            headers: [("Origin", "https://evil.example"), ("Sec-Fetch-Site", "cross-site")]);
+        using var image = await SendAsync("bar.example.com", "/.homeport/bar-avatar", dest: "image");
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        Assert.False(denied.Headers.Contains("Access-Control-Allow-Origin"));
+        Assert.Equal(HttpStatusCode.NotFound, image.StatusCode);
     }
 
     [Fact]

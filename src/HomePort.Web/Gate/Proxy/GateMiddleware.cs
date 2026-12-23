@@ -153,6 +153,12 @@ internal static partial class GateMiddleware
             return;
         }
 
+        if (BarProfile.IsRequest(appPath))
+        {
+            await BarProfile.ServeAsync(context, route);
+            return;
+        }
+
         if (config.EndpointFor(route) is not { RequestDelegate: { } proxy } endpoint)
         {
             await GatePages.UnavailableAsync(context);
@@ -231,10 +237,7 @@ internal static partial class GateMiddleware
         }
 
         // The compat cookie is SameSite=None: on a request another site's page made, only the HomePort cookie counts.
-        var crossSite = http.Request.Headers["Sec-Fetch-Site"].ToString() == "cross-site";
-        var caller = route.HostOnlyCookie
-            ? await GateHandshake.ReadHostCookieAsync(http, route, http.RequestAborted)
-            : await ForwardAuthCaller.ResolveAsync(http, allowApiKey: false, allowCompatCookie: !crossSite, http.RequestAborted);
+        var caller = await CallerAsync(http, route, http.RequestAborted);
         var allowed = GateRules.IsAllowed(route, caller, access);
         var needsSignIn = access.NeedsSignIn(lan);
         if (caller.UserId is not null)
@@ -303,6 +306,12 @@ internal static partial class GateMiddleware
             await GatePages.UnavailableAsync(http);
         }
     }
+
+    /// <summary>The gate's HomePort identity, including the host-only handshake when the app uses it.</summary>
+    internal static Task<ForwardAuthIdentity> CallerAsync(HttpContext http, GateRoute route, CancellationToken cancellationToken) =>
+        route.HostOnlyCookie
+            ? GateHandshake.ReadHostCookieAsync(http, route, cancellationToken)
+            : ForwardAuthCaller.ResolveAsync(http, allowApiKey: false, allowCompatCookie: http.Request.Headers["Sec-Fetch-Site"].ToString() != "cross-site", cancellationToken);
 
     // YARP notes Kestrel's "request body too large" as a client error, alone or with the failed copy to the app (inner exceptions included).
     private static bool IsTooLarge(Exception? e) => e switch

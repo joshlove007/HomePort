@@ -18,7 +18,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="Dock\*.js;Dock\*.mjs" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Dock\*.js;Dock\*.mjs;Gate\*.mjs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Accessibility\*.mjs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

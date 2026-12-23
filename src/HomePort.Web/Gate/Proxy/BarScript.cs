@@ -80,7 +80,8 @@ internal static class BarScript
             $"{portalBase}{BarApps.Path}?{app}",
             portalBase + "/account",
             $"{portalBase}{BarApps.ThemePath}?{app}",
-            portalBase + Auth.SignOutEndpoints.SignOutPath));
+            portalBase + Auth.SignOutEndpoints.SignOutPath,
+            (route.PathPrefix is { } pathPrefix ? portalBase + pathPrefix : BarApps.OriginFor(route.Host, new Uri(portalBase))) + BarProfile.ProfilePath));
     }
 
     /// <summary>Every value is JSON-encoded, which also escapes <c>&lt;</c>, quotes and line separators.</summary>
@@ -114,5 +115,6 @@ internal static class BarScript
         [property: JsonPropertyName("apps")] string Apps,
         [property: JsonPropertyName("account")] string Account,
         [property: JsonPropertyName("theme")] string Theme,
-        [property: JsonPropertyName("signOut")] string SignOut);
+        [property: JsonPropertyName("signOut")] string SignOut,
+        [property: JsonPropertyName("profile"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Profile = null);
 }

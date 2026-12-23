@@ -20,6 +20,7 @@
   const filterFrom = 12;
   const refreshAfter = 30000;
   // The gate leaves the launcher out where the page's CSP wouldn't let it fetch from HomePort (connect-src).
+  // The small profile still comes from this app's own origin, so a strict CSP doesn't lose the picture or settings link.
   const launcherOn = document.currentScript?.dataset.homeportLauncher !== 'off';
   const topStyle = config.style === 'top';
 
@@ -497,7 +498,20 @@
         override(target, 'height', `calc(100vh - ${Math.round(top)}px)`);
       }
     };
-    for (const target of document.body.getElementsByTagName('*')) {
+    const elements = [...document.body.getElementsByTagName('*')];
+    // A clipped drawer can start below a fixed header (MudBlazor: top 64px) rather than at the window's top. Treat
+    // that as the same layout anchor, but never move popups, menus or floating tooltips that happen to be nearby.
+    const anchors = elements.filter(target => {
+      if (target === host || !(target instanceof HTMLElement)) {
+        return false;
+      }
+      const style = getComputedStyle(target);
+      const box = target.getBoundingClientRect();
+      const top = ours(target, 'top') ? parseFloat(room.changed.get(target).top.value || '0') : parseFloat(style.top);
+      return /^(fixed|sticky)$/.test(style.position) && top === 0 && box.width >= window.innerWidth * .6 &&
+        box.height >= 24 && box.height <= 120 && (style.position === 'sticky' ? sticksToWindow(target) : heldByWindow(target));
+    }).map(target => target.getBoundingClientRect().height);
+    for (const target of elements) {
       if (target === host || !(target instanceof HTMLElement)) {
         continue;
       }
@@ -516,7 +530,10 @@
       const top = parseFloat(style.top);
       const box = target.getBoundingClientRect();
       const coversWindow = box.width >= window.innerWidth * 0.9 && box.height >= windowHeight * 0.9;
-      if (style.top === 'auto' || Number.isNaN(top) || top < 0 || top >= barHeight || translated(style) ||
+      const belowHeader = style.position === 'fixed' && (parseFloat(style.left) === 0 || parseFloat(style.right) === 0) &&
+        box.width <= Math.min(window.innerWidth * .9, 480) && box.height >= windowHeight * .3 &&
+        anchors.some(height => Math.abs(top - height) <= 2);
+      if (style.top === 'auto' || Number.isNaN(top) || top < 0 || (top >= barHeight && !belowHeader) || translated(style) ||
           box.width === 0 || box.height === 0 || coversWindow ||
           (style.position === 'sticky' ? !sticksToWindow(target) : !heldByWindow(target))) {
         continue;
@@ -735,6 +752,7 @@
   // What HomePort says about the person: kept for the next page, and the bar redrawn when it changed.
   const learn = (data, themeFresh) => {
     const signedIn = data.signedIn === true;
+    const known = data.signedIn === true || data.signedIn === false;
     // The app's own tab when HomePort knows it (an app made from a tab), else the first tile on this app's address.
     const here = !signedIn ? null
       : data.here && typeof data.here === 'object' ? data.here
@@ -742,10 +760,10 @@
         ? data.groups.flatMap(group => (Array.isArray(group?.apps) ? group.apps : [])).find(app => app?.current === true)
         : null;
     const next = {
-      theme: !themeFresh ? profile.theme : themes.includes(data.theme) ? data.theme : 'system',
-      avatar: signedIn ? safeUrl(data.avatar) : null,
-      admin: signedIn ? safeUrl(data.admin) : null,
-      app: appOf(here),
+      theme: !launcherOn || !themeFresh ? profile.theme : themes.includes(data.theme) ? data.theme : 'system',
+      avatar: !known ? profile.avatar : signedIn ? safeUrl(data.avatar) : null,
+      admin: !known ? profile.admin : signedIn ? safeUrl(data.admin) : null,
+      app: !known ? profile.app : appOf(here),
     };
     const redraw = next.avatar !== profile.avatar || next.admin !== profile.admin || JSON.stringify(next.app) !== JSON.stringify(profile.app);
     Object.assign(profile, next);
@@ -925,6 +943,10 @@
 
   // On each page (for the theme, the picture and the settings link) and again when the launcher opens after a while.
   const load = retrying => {
+    const source = launcherOn ? config.apps : config.profile;
+    if (!source) {
+      return;
+    }
     if (isOpen() && (!answer || retrying)) {
       showLoading();
       panel.focus();
@@ -935,7 +957,7 @@
     loading = true;
     // After any theme write under way, so the answer carries the choice just made.
     const asked = themeChoices;
-    themeWrites.then(() => fetch(config.apps, { credentials: 'include', cache: 'no-store', mode: 'cors', redirect: 'error' })
+    themeWrites.then(() => fetch(source, { credentials: 'include', cache: 'no-store', mode: launcherOn ? 'cors' : 'same-origin', redirect: 'error' })
       .then(response => {
         if (!response.ok) {
           throw new Error('HomePort answered ' + response.status);
@@ -1069,6 +1091,9 @@
     if (answer?.signedIn === false) {
       items.push(menuLink(safeUrl(answer.signInUrl) || config.portal, paths.account, 'Sign in to HomePort'));
     } else {
+      if (answer?.signedIn === null && answer.signInUrl) {
+        items.push(menuLink(safeUrl(answer.signInUrl) || config.portal, paths.account, 'Sign in to HomePort'));
+      }
       items.push(menuLink(safeUrl(config.account) || config.portal, paths.account, 'Account'));
       if (profile.admin) {
         items.push(menuLink(profile.admin, paths.settings, 'Settings'));
@@ -1318,7 +1343,7 @@
     html.append(host);
   });
   observer.observe(html, { childList: true });
-  if (launcherOn) {
+  if (launcherOn || config.profile) {
     load(false);
   }
 })(__HOMEPORT_BAR_CONFIG__);
