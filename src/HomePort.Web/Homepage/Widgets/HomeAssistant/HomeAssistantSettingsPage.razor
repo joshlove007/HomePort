@@ -1,0 +1,10 @@
+@page "/admin/homepage/homeassistant"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Home Assistant", Icon = Icons.Material.Filled.Home, Group = "Homepage", EditsRefresh = true, Order = 70)]
+@using HomePort.Web.Homepage.Widgets.AppCards
+
+<PageTitle>Home Assistant · Homepage · Admin · HomePort</PageTitle>
+
+<AppCardSettingsForm Type="@HomeAssistantWidget.TypeId" Description="The entities you pick from Home Assistant, with their states, on the homepage." />

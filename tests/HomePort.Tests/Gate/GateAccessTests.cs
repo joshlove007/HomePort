@@ -561,7 +561,9 @@ public sealed class GateImportTests
         // The allow lists are named; Power User needs no mention, since User and every lower number get in anyway.
         Assert.Equal(
             "LAN skips sign-in · http://192.168.0.21/ · On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere: Admin → User, plus import-friend, signed in · " +
-            "/admin: Admins only, signed in, even on your LAN · /api: anyone, no sign-in",
+            "/admin: Admins only, signed in, even on your LAN · /api: anyone, no sign-in · " +
+            "/api in another letter case (/API): on your LAN anyone, no sign-in; elsewhere Admin → User, plus import-friend, signed in · " +
+            "Paths with %-escapes, \\, ;, // or a part ending in a dot: Admins only, signed in, even on your LAN",
             preview.Changes[2].Details);
         Assert.NotNull(preview.LanChange);
         Assert.Equal(1, await QueryAsync(factory, db => db.GatedApps.CountAsync(Cancel)));

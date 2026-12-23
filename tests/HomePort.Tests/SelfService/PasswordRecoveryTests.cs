@@ -9,7 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace HomePort.Tests.SelfService;
 
 /// <summary>"Forgot password?": the request page, the emailed link and the Organizr-compatible route.</summary>
-public sealed class PasswordRecoveryTests : IClassFixture<SelfServiceFixture>
+public sealed partial class PasswordRecoveryTests : IClassFixture<SelfServiceFixture>
 {
     private const string Password = "Old-horse-battery-1";
     private const string NewPassword = "New-staple-correct-2";
@@ -191,6 +191,81 @@ public sealed class PasswordRecoveryTests : IClassFixture<SelfServiceFixture>
 
         Assert.Contains("That's a lot of attempts", await SelfServiceFixture.TextAsync(await ResetAsync(client, ip, PasswordRecovery.ResetPath, "made-up", NewPassword, NewPassword)), StringComparison.Ordinal);
         Assert.True((await _fixture.AuditAsync(PasswordRecovery.ResetAction + ".rejected")).Count >= PasswordRecovery.BadLinksPerAddress);
+    }
+
+    [Fact]
+    public async Task Opening_bad_links_counts_toward_the_same_limit_and_is_audited()
+    {
+        await UseDefaultsAsync();
+        using var client = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+        for (var i = 0; i < PasswordRecovery.BadLinksPerAddress; i++)
+        {
+            Assert.Contains("This link doesn't work", await SelfServiceFixture.GetPageAsync(client, ip, $"{PasswordRecovery.ResetPath}?token=opened-{i}"), StringComparison.Ordinal);
+        }
+
+        Assert.Contains("That's a lot of attempts", await SelfServiceFixture.GetPageAsync(client, ip, $"{PasswordRecovery.ResetPath}?token=opened-x"), StringComparison.Ordinal);
+        Assert.Contains("That's a lot of attempts", await SelfServiceFixture.TextAsync(await ResetAsync(client, ip, PasswordRecovery.ResetPath, "made-up", NewPassword, NewPassword)), StringComparison.Ordinal);
+        Assert.True((await _fixture.AuditAsync(PasswordRecovery.ResetAction + ".rejected")).Count(a => a.Detail!.Contains("(opened)", StringComparison.Ordinal) && a.Detail.EndsWith($"ip={ip}", StringComparison.Ordinal))
+            == PasswordRecovery.BadLinksPerAddress);
+    }
+
+    [Fact]
+    public async Task A_cross_site_form_post_cant_test_links_without_being_counted()
+    {
+        await UseDefaultsAsync();
+        using var client = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+        var html = await SelfServiceFixture.GetPageAsync(client, ip, RecoverPage);
+        var antiforgery = AntiforgeryValue().Match(html).Groups[1].Value;
+        for (var i = 0; i < PasswordRecovery.BadLinksPerAddress; i++)
+        {
+            using var post = new HttpRequestMessage(HttpMethod.Post, new Uri(PasswordRecovery.ResetPath, UriKind.Relative))
+            {
+                Content = new FormUrlEncodedContent([new("_handler", "reset"), new("__RequestVerificationToken", antiforgery), new("Token", $"cross-{i}"),
+                    new("NewPassword", NewPassword), new("ConfirmPassword", NewPassword)]),
+            };
+            post.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+            post.Headers.Add("Sec-Fetch-Site", "cross-site");
+            using var response = await client.SendAsync(post, Cancel);
+            Assert.Contains("This link doesn't work", WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync(Cancel)), StringComparison.Ordinal);
+        }
+
+        Assert.Contains("That's a lot of attempts", await SelfServiceFixture.GetPageAsync(client, ip, $"{PasswordRecovery.ResetPath}?token=after"), StringComparison.Ordinal);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex("name=\"__RequestVerificationToken\" value=\"([^\"]+)\"")]
+    private static partial System.Text.RegularExpressions.Regex AntiforgeryValue();
+
+    [Fact]
+    public async Task Another_sites_images_pointing_at_bad_links_dont_use_up_the_visitors_limit()
+    {
+        await UseDefaultsAsync();
+        using var client = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+        for (var i = 0; i <= PasswordRecovery.BadLinksPerAddress; i++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"{PasswordRecovery.ResetPath}?token=img-{i}", UriKind.Relative));
+            request.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+            request.Headers.Add("Sec-Fetch-Dest", "image");
+            request.Headers.Add("Sec-Fetch-Site", "cross-site");
+            using var response = await client.SendAsync(request, Cancel);
+        }
+
+        Assert.Contains("This link doesn't work", await SelfServiceFixture.GetPageAsync(client, ip, $"{PasswordRecovery.ResetPath}?token=opened"), StringComparison.Ordinal);
+        Assert.DoesNotContain(await _fixture.AuditAsync(PasswordRecovery.ResetAction + ".rejected"), a => a.Detail!.EndsWith($"ip={ip}", StringComparison.Ordinal) && a.Detail.Contains("img", StringComparison.Ordinal));
+        Assert.Single(await _fixture.AuditAsync(PasswordRecovery.ResetAction + ".rejected"), a => a.Detail!.EndsWith($"ip={ip}", StringComparison.Ordinal));
+
+        // Nor can such a request tell a good link from a bad one without being counted: it isn't looked up at all.
+        await _fixture.AddUserAsync("reset-probe", Password, email: "reset-probe@example.test");
+        await RequestAsync("reset-probe@example.test", SigninFixture.NewIp());
+        var token = SelfServiceFixture.TokenIn((await _fixture.Smtp.WaitForAsync(m => m.To == "reset-probe@example.test")).Body);
+        using var probe = new HttpRequestMessage(HttpMethod.Get, new Uri($"{PasswordRecovery.ResetPath}?token={token}", UriKind.Relative));
+        probe.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+        probe.Headers.Add("Sec-Fetch-Dest", "image");
+        using var probed = await client.SendAsync(probe, Cancel);
+        Assert.DoesNotContain("reset-probe", await probed.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Contains("reset-probe", await SelfServiceFixture.GetPageAsync(client, ip, $"{PasswordRecovery.ResetPath}?token={token}"), StringComparison.Ordinal);
     }
 
     [Fact]

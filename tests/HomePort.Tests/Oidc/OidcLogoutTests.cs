@@ -299,6 +299,71 @@ public sealed partial class OidcLogoutTests : IDisposable
         Assert.Null((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).IdTokenHint);
     }
 
+    [Fact]
+    public async Task A_long_sid_ends_only_its_own_session_even_when_another_shares_its_first_200_characters()
+    {
+        var start = new string('s', 200);
+        await _test.ConfigureAsync(provider: p => p.BackChannelLogout = true);
+        foreach (var sid in new[] { start + "-one", start + "-two" })
+        {
+            _test.Idp.Claims["sid"] = sid;
+            using var client = _test.Client();
+            using var signedIn = await _test.SignInAsync(client);
+            Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        }
+
+        using var response = await PostLogoutAsync(_test.Idp.LogoutToken(new() { ["sid"] = start + "-two" }));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var sessions = await _test.WithDbAsync(db => db.Sessions.ToListAsync(Ct));
+        Assert.Equal(2, sessions.Count);
+        Assert.All(sessions, s => Assert.StartsWith("sha256:", s.ProviderSid, StringComparison.Ordinal));
+        Assert.Single(sessions, s => s.Revoked);
+    }
+
+    [Theory]
+    [InlineData(250)]
+    [InlineData(200)]
+    [InlineData(0)]
+    public async Task A_session_from_before_sids_were_hashed_still_ends_by_its_sid(int length)
+    {
+        // Before, a sid was kept as it was, cut at 200 characters, even one that starts like a hashed one.
+        var sid = length == 0 ? "sha256:legacy-session" : new string('t', length);
+        await SignedInAsync(p => p.BackChannelLogout = true);
+        await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.ProviderSid, OidcSessionInfo.Cut(sid)), Ct));
+
+        using var response = await PostLogoutAsync(_test.Idp.LogoutToken(new() { ["sid"] = sid }));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(await RevokedAsync());
+    }
+
+    [Fact]
+    public async Task A_new_session_whose_sid_is_the_start_of_a_longer_one_isnt_ended_with_it()
+    {
+        var shorter = new string('v', 200);
+        await SignedInAsync(p => p.BackChannelLogout = true);
+        await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.ProviderSid, OidcSessionInfo.StoredSid(shorter)), Ct));
+
+        using var response = await PostLogoutAsync(_test.Idp.LogoutToken(new() { ["sid"] = shorter + "-longer" }));
+
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(s => s.Revoked, Ct)));
+    }
+
+    [Theory]
+    [InlineData(300)]
+    [InlineData(0)]
+    public void A_logout_noted_before_the_session_exists_is_found_by_the_sid_the_sign_in_stores(int length)
+    {
+        var sid = length == 0 ? "sha256:not-really-a-hash" : new string('u', length);
+        var logouts = new OidcRecentLogouts(TimeProvider.System);
+
+        logouts.Note("keycloak", sid, signed: true);
+
+        Assert.True(logouts.Has("keycloak", OidcSessionInfo.StoredSid(sid)));
+        Assert.False(logouts.Has("keycloak", OidcSessionInfo.StoredSid(sid + "x")));
+    }
+
     // Alice signs in with the fake provider, which names its session sid-1.
     private async Task<HttpClient> SignedInAsync(Action<OidcProviderSettings>? provider = null)
     {

@@ -1495,6 +1495,13 @@ A widget is one folder, `src/HomePort.Web/Homepage/Widgets/<Name>/`, and nothing
 The component is only the card's body: the homepage draws the same chrome around every widget (below), so a widget
 doesn't render its own title, loading state or error message.
 
+A card that shows a few lines from one app with an optional key (Home Assistant, Immich, Nextcloud, RSS,
+Vaultwarden) is an *app card*: its widget inherits `AppCardWidget`, declares an `AppCardApp` (names, the secret, how to
+read the app into `AppCardLine`s) and renders `<AppCardMarkup />`; its settings page is `<AppCardSettingsForm Type="..."
+/>`. The shared parts (`Homepage/Widgets/AppCards/`) give it the cached reading, the failures, the settings rules (the
+URL, the secret, Home Assistant's entities and the link are an admin's) and the card's markup. Add its secret to
+`CredentialBindings`.
+
 The attribute is the registration; widgets are found at startup. Its `Type` is the widget's id (`HomepageItem.Type`,
 lower case, the importer's names: `plex`, `emby`, `jellyfin`, `speedtest`, `unifi`, `qbittorrent`, `tautulli`, `bookmarks`). Optional
 properties: `Order` (position until an admin orders the homepage), `DefaultGroupId` (who sees the card until an admin
@@ -1572,7 +1579,7 @@ How it fits together:
   refreshing on its own interval, since some of those fields stay live (SHIP's broker line). A card that shows some data
   with a note (one of two servers down) has no `failure`.
 - **Markup.** Mark elements with `data-hp-*` and `homepage.js` fills them in from the JSON (text and checked attribute
-  values only, never HTML): `data-hp-text="path"`, `data-hp-datetime`, `data-hp-attr="href:url; title:name"`
+  values only, never HTML): `data-hp-text="path"`, `data-hp-datetime`, `data-hp-date` (a short date), `data-hp-attr="href:url; title:name"`
   (http(s) URLs only, no `on*` or `style`), `data-hp-show`/`data-hp-hide` (truthiness, an empty list is false),
   `data-hp-class="name:path"`, `data-hp-percent` (for `<div class="hp-bar"><span data-hp-percent="progress"></span></div>`)
   and `data-hp-list="path"` with a `<template>` child repeated per item (paths inside are relative to the item, `.` is

@@ -25,11 +25,12 @@ internal static class WidgetCategories
     public static string Of(string type) => type.ToLowerInvariant() switch
     {
         "plex" or "emby" or "jellyfin" or "tautulli" or "ombi" or "overseerr" or "sonarr" or "radarr" or "lidarr" => Media,
-        "calendar" or "couchpotato" or "sickrage" or "trakt" or "jellystat" or "embylivetvtracker" => Media,
+        "calendar" or "couchpotato" or "sickrage" or "trakt" or "jellystat" or "embylivetvtracker" or "immich" => Media,
         "qbittorrent" or "deluge" or "transmission" or "sabnzbd" or "nzbget" or "jackett" or "prowlarr" => Downloads,
         var queue when queue.EndsWith("queue", StringComparison.Ordinal) => Downloads,
         "pihole" or "adguard" or "unifi" or "speedtest" => Network,
         "netdata" or "uptimekuma" or "healthchecks" or "octoprint" or "monitorr" or "prompage" or "ship" => Monitoring,
+        "homeassistant" or "nextcloud" or "vaultwarden" => Monitoring,
         _ => Other,
     };
 }
