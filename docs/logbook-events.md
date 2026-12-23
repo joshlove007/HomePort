@@ -602,8 +602,9 @@ the same two answers.
   an older event leaves the window, which is always before a refused newer event leaves it. A source at its ordinary
   cap gets `503 store-full` for a new ordinary event until older records leave the window. A resend of an event it already recorded is still `duplicate`, because
   that check comes first.
-- The critical reserve is also a hard cap on the critical events HomePort stores per source: it never removes the
-  oldest to make room, so they all stay shown. Once it is full, a new `critical` event gets `503 critical-store-full`
+- The critical reserve is also a hard cap on recent critical events per source: at most 1,000 acceptance records
+  with `critical` inside the 7-day window. HomePort never removes the oldest to make room, so they all stay shown.
+  Once it is full, a new `critical` event gets `503 critical-store-full`
   rather than being dropped, and HomePort sends one "critical backlog full" summary for that source through every
   security alert channel, once each time the reserve fills.
 - Heartbeats don't use acceptance records or their cap, so `store-full` never blocks them, and a backlog of events
@@ -812,7 +813,7 @@ This is the OwnWaters rule for every sender:
    didn't reach anyone (it failed, or the sender restarted during the hold-back). One the sender did deliver, even in
    a way that doesn't count, isn't delivered again by rule 2; it is still released without `delivered`, so HomePort
    notifies as usual.
-2. **Fallback, per event.** If any routine admin alert the app would have delivered itself gets no `2xx` from intake
+2. **Fallback, per event.** If any routine admin alert the app would have delivered itself gets no `202` (`accepted` or `duplicate`) from intake
    within about 10 minutes of being queued, or is lost ([7.5](#75-losses)), the app delivers it itself, labelled
    "Logbook didn't confirm". That label belongs to the one event; it is not the "HomePort unreachable" status of
    [7.7](#77-when-homeport-is-unreachable), which is about no answers at all. If the event is still queued, the app
@@ -965,7 +966,7 @@ All binary values are standard base64 unless a member name says otherwise.
           "method": "POST",
           "path": "/api/admin/v1/logbook/events",
           "token": "rigging-token",
-          "headers": { "Content-Type": "application/cloudevents+json", "Logbook-Signature": "keyid=\"...\", sig=\"...\"" },
+          "headers": [ ["Content-Type", "application/cloudevents+json"], ["Logbook-Signature", "keyid=\"...\", sig=\"...\""] ],
           "signedWith": "test-key-a",
           "parserCase": true,
           "schemaNamespace": null,
@@ -997,6 +998,7 @@ All binary values are standard base64 unless a member name says otherwise.
   `null`; `notified` is `true` only when HomePort sends a notification for this event: a newly accepted `alert`
   without `delivered` that either has `critical` and is within the critical cap, or has no `critical`, its switch on,
   and isn't held back by the deduplication or the hourly limit of section 9.
+- `headers` is an array of `[name, value]` pairs in the order sent, so a case can send a header twice.
 - `signedWith` names the key that made the signature, or is `null` when the header is made up. Registration, status
   and rotation requests use the same request shape with their own paths.
 - `parserCase` is `true` for an event request whose outcome a strict parser alone decides, given the kind of the
