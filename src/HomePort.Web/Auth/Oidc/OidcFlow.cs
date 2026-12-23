@@ -85,6 +85,11 @@ internal static partial class OidcFlow
             parameters["acr_values"] = acrValues;
         }
 
+        if (options?.IdTokenHint is { } idTokenHint)
+        {
+            parameters["id_token_hint"] = idTokenHint;
+        }
+
         return QueryHelpers.AddQueryString(discovery.AuthorizationEndpoint!, parameters);
     }
 
@@ -266,7 +271,7 @@ internal static partial class OidcFlow
         var step = OidcAssurance.Decide(provider, group, proved, pending.Retried, retryAcr is not null, hasCode);
         var info = OidcSessionInfo.From(
             providerId, redeemed.IdClaims, step == TwoFactorStep.Continue && provider.TrustProviderTwoFactor && proved ? OidcAssurance.ByProvider : null,
-            provider.SignOutAtProvider ? OidcSessionInfo.ProtectIdToken(services, tokens.IdToken) : null);
+            provider.KeepsIdTokenHint ? OidcSessionInfo.ProtectIdToken(services, tokens.IdToken) : null);
         switch (step)
         {
             case TwoFactorStep.RetryAtProvider:
@@ -524,4 +529,8 @@ internal static partial class OidcFlow
 }
 
 /// <summary>Extra authorization request parameters: a re-check (<c>prompt=none</c>) or asking once more for a second step.</summary>
-internal sealed record OidcStartOptions(string? Prompt = null, string? AcrValues = null, bool Retried = false, string? Recheck = null);
+internal sealed record OidcStartOptions(string? Prompt = null, string? AcrValues = null, bool Retried = false, string? Recheck = null, string? IdTokenHint = null)
+{
+    // The generated ToString would print the ID token.
+    public override string ToString() => $"OidcStartOptions {{ Prompt = {Prompt} }}";
+}

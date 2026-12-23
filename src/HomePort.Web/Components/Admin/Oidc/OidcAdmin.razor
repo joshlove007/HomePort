@@ -35,8 +35,8 @@ else
 
     <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Providers</MudText>
     <ul class="hp-access-providers">
-        <ShipSignOnCard Providers="SetUpProviders" />
-        @foreach (var preset in OidcPresets.All)
+        @ShipCard()
+        @foreach (var preset in OidcPresets.All.Where(p => p.Id != OidcPresets.Ship))
         {
             var provider = _config!.GetProvider(preset.Id);
             var name = AdminName(preset, provider);
@@ -167,6 +167,8 @@ else
     private List<ExternalLogin> _myLinks = [];
     private CurrentUser _caller = CurrentUser.Guest;
     private bool _isAdmin;
+    private OidcPreset? _ship;
+    private string _layout = SigninSettings.LayoutSsoFirst;
     private bool _busy;
     private readonly FormSnapshot _saved = new();
 
@@ -218,15 +220,6 @@ else
         return missing;
     }
 
-    /// <summary>The providers that have what sign-in needs (where they are and a client ID): names and discovery URLs.</summary>
-    private List<(string Name, string? DiscoveryUrl)> SetUpProviders =>
-    [
-        .. OidcPresets.All
-            .Select(preset => (Preset: preset, Provider: _config!.GetProvider(preset.Id)))
-            .Where(p => Missing(p.Preset, p.Provider).Count == 0)
-            .Select(p => (AdminName(p.Preset, p.Provider), p.Preset.DiscoveryUrlFor(p.Provider))),
-    ];
-
     private static string Sentence(List<string> items) => items.Count == 1 ? items[0] : $"{string.Join(", ", items[..^1])} and {items[^1]}";
 
     private ProviderState State(OidcPreset preset, OidcProviderSettings provider) =>
@@ -240,6 +233,7 @@ else
     {
         OidcPresets.Entra => "Microsoft Entra ID",
         OidcPresets.Synology => "Synology SSO Server",
+        OidcPresets.Ship => "Your password portal",
         "pocketid" => "Pocket ID",
         "google" => "Google accounts",
         "generic" => "Any OpenID Connect provider",
@@ -269,8 +263,21 @@ else
             .Where(l => l.UserId == _caller.Id && !ExternalLoginKinds.NotSso.Contains(l.Provider))
             .OrderBy(l => l.Provider)
             .ToListAsync();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        _ship = ShipSignIn.Find(_config, await ShipSignIn.AddressesAsync(db, store, CancellationToken.None));
+        _layout = (await store.GetAsync<SigninSettings>(SigninSettings.Section)).Layout;
         _saved.Take(Snapshot);
     }
+
+    private RenderFragment ShipCard() => __builder =>
+    {
+        var provider = _ship is null ? null : _config!.GetProvider(_ship.Id);
+        var state = _ship is null ? new ProviderState(AdminStatus.Off, "Not set up") : State(_ship, provider!);
+        var canLink = _ship is not null && state.Status == AdminStatus.Ok && !_myLinks.Any(l => l.Provider == _ship.Id);
+        <ShipSignOnCard ProviderId="@_ship?.Id" Status="state.Status" Word="@state.Word" Needs="@state.Needs" Layout="@_layout" IsAdmin="_isAdmin"
+                        Detail="@(_ship is null || _ship.Id == OidcPresets.Ship ? state.Detail : $"through {AdminName(_ship, provider!)}")"
+                        OnLink="canLink ? EventCallback.Factory.Create<string>(this, Link) : default" />
+    };
 
     /// <summary>
     /// Gets the form ready to send, or says what's wrong. Only an Admin's form carries group changes: anyone else's sends

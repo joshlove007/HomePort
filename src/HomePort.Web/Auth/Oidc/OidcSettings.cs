@@ -157,6 +157,10 @@ internal sealed class OidcProviderSettings
     [JsonIgnore]
     public bool UsesCertificate => ClientAuth == AuthCertificate;
 
+    /// <summary>Whether sessions keep the ID token (encrypted) for <c>id_token_hint</c>: to sign out there, or to re-check.</summary>
+    [JsonIgnore]
+    public bool KeepsIdTokenHint => SignOutAtProvider || RecheckHours > 0;
+
     [JsonIgnore]
     public bool IsPublicClient => ClientAuth == AuthNone;
 

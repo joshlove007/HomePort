@@ -3,7 +3,8 @@
 How HomePort signs people in to the apps behind its tabs. Signing in to HomePort itself (passwords, LDAP, OpenID
 Connect) is in [spec/auth-and-sso.md](spec/auth-and-sso.md) §2 and §6; the identity provider extras HomePort adds on
 top (signing-key pins, two-factor, signing out together, re-checks) are at the end of this page, under
-[Signing in to HomePort with an identity provider](#signing-in-to-homeport-with-an-identity-provider).
+[Signing in to HomePort with an identity provider](#signing-in-to-homeport-with-an-identity-provider). Setting up SHIP
+as that provider is under [Sign in with SHIP](#sign-in-with-ship).
 
 ## Plex
 
@@ -165,6 +166,44 @@ The token goes only to the Seerr URL the admin configured, from HomePort's serve
 send it to a Seerr that hasn't finished its setup, because Seerr makes the first person who signs in with Plex there its
 admin.
 
+## Sign in with SHIP
+
+SHIP 1.4 and later is an OpenID Connect provider ([SHIP's guide](https://github.com/joshlove007/SHIP/blob/main/docs/oidc-provider.md);
+it needs the SHIP broker). **Admin → Sign-in → Single sign-on → SHIP → Set up SHIP sign-in** sets HomePort up from
+SHIP's address:
+
+1. **Where SHIP is.** Filled in from what HomePort already knows: the password portal (when it's SHIP), a docked SHIP
+   tab or the SHIP widget. **Check SHIP** reads `<address>/.well-known/openid-configuration` and compares SHIP's issuer
+   with the address, which must be the same.
+2. **Register HomePort in SHIP**, under **Settings, Apps (sign in with SHIP)**: set the issuer if the provider is off,
+   then add an app with client ID `homeport`, the redirect URI the page shows
+   (`https://<homeport>/api/v2/oidc/ship/callback`), **Who may sign in**, the **Scopes** `openid`, `profile` and `email`
+   and, to use group mappings, `groups` with **Groups the app may see** (SHIP requires it with `groups`; list the groups
+   your mappings use). Tick **Home portal**, save, and use **New secret** to get the client secret.
+3. **Paste the client ID and secret** and turn it on. This also switches single sign-on on. SHIP gets its own provider
+   entry (`oidc.ship`); everything else is on that provider's page, as for any provider.
+
+The setup page also offers, both on for a new setup:
+
+- **Link people to the HomePort account with their user name** (`trustUsernames`). SHIP's user names are your
+  directory's, so family members land in the account they already have on their first sign-in. Turn it off if SHIP lets
+  people register themselves. Only accounts whose name HomePort trusts (directory, import, admin-made) are linked, and
+  never Admins or Co-Admins.
+- **Admins and Co-Admins need a second step** (`twoFactor: admins`, with `twoFactorAcr: mfa`, which HomePort asks SHIP
+  for).
+
+On the sign-in page, **Sign in with SHIP** is the first, filled button. With the default layout (single sign-on first)
+the password form is behind a link below it; with **Password form first** SHIP's button is below the form. Password
+sign-in always stays available, also at `/signin#local`.
+
+**Link your own account.** Admin accounts are never linked automatically: sign in as you do today, then use **Link my
+account to SHIP** on Admin → Single sign-on (or on the setup page right after turning it on).
+
+**Already set up by hand?** A provider (usually *Other OpenID Connect*) whose discovery URL is on SHIP's address, or
+that's named SHIP, is recognised: the SHIP card shows it, its button becomes *Sign in with SHIP* (unless you named it
+something else) and comes first, and its links and redirect URI stay as they are. The setup page doesn't make a second
+one.
+
 ## Signing in to HomePort with an identity provider
 
 These settings are per provider, on the provider's admin page (**Admin → Sign-in → Single sign-on → the provider**).
@@ -264,7 +303,7 @@ All three are off by default.
 **Sign out at the provider too.** When someone whose session came from this provider signs out of HomePort, HomePort
 ends its own session first, then sends the browser to the provider's `end_session_endpoint` (from its discovery
 document) with `id_token_hint`, `client_id` and `post_logout_redirect_uri`. The ID token for the hint is kept on the
-session only while this is on, encrypted with HomePort's data protection keys. Register the **post-logout redirect
+session only while this or re-checking is on, encrypted with HomePort's data protection keys. Register the **post-logout redirect
 URI** the card shows (`https://<homeport>/signed-out`) at the provider; it leads to HomePort's sign-in page. The audit
 log records `signout.oidc-provider`. The Organizr-compatible logout API (`/api/v2/logout`) only ends the HomePort
 session.
@@ -319,7 +358,10 @@ Provider notes:
 ### Re-checking sign-ins
 
 **Re-check sign-in every N hours** (0, the default, is off; 4 is a good start). On the first top-level page load of a
-HomePort page after N hours, HomePort sends the browser to the provider with `prompt=none` and straight back:
+HomePort page after N hours, HomePort sends the browser to the provider with `prompt=none` (and, as `id_token_hint`,
+the ID token of the sign-in, which SHIP requires) and straight back. A session started before re-checks were on has no
+ID token kept: with SHIP, which refuses `prompt=none` without one, that session ends at its first re-check and the person
+signs in again.
 
 - the provider still knows the person: the session goes on, with a fresh `auth_time`, and the group mapping is applied
   again as at sign-in (when the provider updates groups at sign-in). If the group they now land in needs a second step

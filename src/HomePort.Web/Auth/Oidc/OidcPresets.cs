@@ -66,10 +66,16 @@ internal static class OidcPresets
 {
     public const string Entra = "entra";
     public const string Synology = "synology";
+    public const string Ship = "ship";
 
-    /// <summary>In sign-in button order. The first six are Organizr's; <c>google</c> and <c>generic</c> are HomePort's.</summary>
+    /// <summary>
+    /// In sign-in button order. Entra to Zitadel are Organizr's; <c>ship</c>, <c>google</c> and <c>generic</c> are
+    /// HomePort's. SHIP is first, so it's the main button; like the generic provider, its user names link existing
+    /// accounts only when an admin says so.
+    /// </summary>
     public static IReadOnlyList<OidcPreset> All { get; } =
     [
+        new(Ship, "SHIP", "openid,profile,email", "groups", 5, null),
         new(Entra, "Microsoft", "openid,profile,email,User.Read", "groups", 10, "preferred_username"),
         new(Synology, "Synology", "openid,email,groups", "groups", 20, "username"),
         new("authentik", "Authentik", "openid,profile,email,groups", "groups", 30, "preferred_username"),

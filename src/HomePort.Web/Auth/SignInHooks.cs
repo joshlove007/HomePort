@@ -3,7 +3,11 @@ using HomePort.Data;
 namespace HomePort.Web.Auth;
 
 /// <summary>A button on the sign-in page, for example "Sign in with Microsoft".</summary>
-public sealed record SignInButton(string Key, string Label, string StartUrl, int Order = 100);
+public sealed record SignInButton(string Key, string Label, string StartUrl, int Order = 100)
+{
+    /// <summary>A logo to show instead of the one the key stands for.</summary>
+    public string? Logo { get; init; }
+}
 
 /// <summary>
 /// A finished sign-in. <see cref="Method"/> is <c>local</c>, <c>ldap</c>, <c>oidc:entra</c> and so on.
