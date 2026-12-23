@@ -1,4 +1,4 @@
-// The docked apps' place in HomePort's chrome (docs/dock/protocol.md §8.2): the open app's sections after its name in
+// The docked apps' place in HomePort's chrome (the Dock spec §8.2): the open app's sections after its name in
 // the header, and its badge on its tab's links. Everything comes from dock-host.js's "hp:dock" events, already
 // checked; it's drawn with textContent and fixed attribute names only, inside these bounded spots. Plain JavaScript.
 (() => {

@@ -7,18 +7,19 @@ public sealed class DockManifestTests
 {
     private const string App = "https://ship.example.test";
 
-    private static string Docs(string file)
+    // A copy of the Dock spec's example manifest (joshlove007/OwnWaters-Dock, example-dock-app.json at c3ec100).
+    private static string SpecExample()
     {
         for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
         {
-            var path = Path.Combine(folder.FullName, "docs", "dock", file);
+            var path = Path.Combine(folder.FullName, "tests", "HomePort.Tests", "Dock", "example-dock-app.json");
             if (File.Exists(path))
             {
                 return File.ReadAllText(path);
             }
         }
 
-        throw new FileNotFoundException(file);
+        throw new FileNotFoundException("example-dock-app.json");
     }
 
     private static DockManifest Valid(string json)
@@ -51,7 +52,7 @@ public sealed class DockManifestTests
     [Fact]
     public void The_specs_example_is_valid()
     {
-        var manifest = Valid(Docs("example-dock-app.json"));
+        var manifest = Valid(SpecExample());
 
         Assert.Equal("SHIP", manifest.Name);
         Assert.Equal([1], manifest.SupportedVersions);

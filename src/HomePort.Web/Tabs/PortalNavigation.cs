@@ -37,6 +37,6 @@ internal sealed class UserPortalSettings
     /// <summary><c>sidebar</c>, <c>launcher</c>, or empty to follow the site default.</summary>
     public string NavigationStyle { get; set; } = string.Empty;
 
-    /// <summary>Don't send what they type in Ctrl+K to docked apps (docs/dock/protocol.md §12.4).</summary>
+    /// <summary>Don't send what they type in Ctrl+K to docked apps (the Dock spec §12.4).</summary>
     public bool NoAppSearch { get; set; }
 }

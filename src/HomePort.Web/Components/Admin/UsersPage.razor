@@ -38,7 +38,7 @@
     </MudChipSet>
     @if (_status is { } status)
     {
-        @* A docked app's account status (docs/dock/protocol.md §8.4): js/dock-status.js reads it in the browser, with the
+        @* A docked app's account status (the Dock spec §8.4): js/dock-status.js reads it in the browser, with the
            admin's own sign-in there, and draws it and its filters here and in the column. It never reaches the server. *@
         <div class="hp-dock-status-source" data-hp-dock-status-source data-url="@status.Url" data-tab="@status.TabName" data-signin="@status.SignInUrl"></div>
     }

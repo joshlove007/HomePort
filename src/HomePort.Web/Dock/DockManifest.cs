@@ -21,7 +21,7 @@ public sealed record DockSearch(int MaxResults, int TimeoutMs, int MinQueryLengt
 
 /// <summary>
 /// An app's Dock manifest (<c>/.well-known/dock-app.json</c>, protocol §11), checked against
-/// <c>docs/dock/dock-app.schema.json</c> and the protocol's own rules: every path (§9) against the app's origin, text
+/// the Dock spec's <c>dock-app.schema.json</c> and the protocol's own rules: every path (§9) against the app's origin, text
 /// cleaned (§6). Unknown fields are ignored; anything else wrong is an error and the manifest isn't used.
 /// </summary>
 public sealed class DockManifest

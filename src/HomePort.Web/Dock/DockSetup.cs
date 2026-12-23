@@ -1,6 +1,6 @@
 namespace HomePort.Web.Dock;
 
-/// <summary>Services for docking apps (docs/dock/protocol.md): the fetches, and pairings in progress.</summary>
+/// <summary>Services for docking apps (the Dock spec): the fetches, and pairings in progress.</summary>
 internal static class DockSetup
 {
     public static void AddHomePortDock(this WebApplicationBuilder builder)

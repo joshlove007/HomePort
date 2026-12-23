@@ -4,13 +4,13 @@ Some apps can **dock** into HomePort: they open in a tab like any other app, but
 first. The app's pages show up in HomePort's top bar, HomePort's light or dark mode applies inside it, the address bar
 follows the page you're on, the app can flag its tab ("Recovery not set up"), and Ctrl+K searches the app too.
 
-Docking uses the open [Dock protocol](dock/protocol.md). HomePort speaks wire version 1, document revision 1.1.0. Revision 1.2.0, still a draft, adds docking for apps HomePort's own gate serves; see [How far HomePort and the app are kept apart](#how-far-homeport-and-the-app-are-kept-apart).
+Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md), which lives in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock). HomePort speaks wire version 1, document revision 1.1.0. Revision 1.2.0 adds docking for apps HomePort's own gate serves; see [How far HomePort and the app are kept apart](#how-far-homeport-and-the-app-are-kept-apart).
 
 ## Before you start
 
 - **The app needs its own address**, such as `https://ship.example.com`. An app on a path of HomePort's own address
   can't be docked. Nor, today, can one HomePort's built-in gate serves: HomePort would sit in its traffic. Dock 1.2
-  lets such an app dock as a *gated* app, if the app allows it ([below](#gated-apps-dock-12-draft)).
+  lets such an app dock as a *gated* app, if the app allows it ([below](#gated-apps-dock-12-coming-to-homeport)).
 - **Use https.** HomePort on https only docks apps on https. (On a plain-http test install, an http app on a private
   network address works too.)
 - **Open HomePort at its public address** (`HomePort__PublicUrl`) when you dock: the app sends you back there.
@@ -133,7 +133,7 @@ alone. Gated follows from HomePort's gate serving the app, and both admins ackno
 A docked app is still a separate site in a frame, with HomePort's strictest frame settings: it can't replace the
 HomePort page, read HomePort's pages, or see your HomePort sign-in (unless you accepted weaker isolation above). It can
 only write text into its own tab: its sections, title, badge and search results. HomePort never sends it your other
-tabs or anything you type, except search text when you granted **Search** and, from Dock 1.2 (draft), what you've
+tabs or anything you type, except search text when you granted **Search** and, from Dock 1.2 (coming to HomePort), what you've
 typed on an admin page for a card that takes it (a host name, container or project). What it does share, when you
 granted it: the directory object ID of the person open in **Admin › Users**, to the user editor card, and, from your
 browser, the object IDs on that page for **Account status**. HomePort can't read the app's pages either.
@@ -161,7 +161,7 @@ The trade-off: if HomePort itself were ever broken into, a fake password box in 
 only for a HomePort you run yourself, on the same site, over https. Without the option, a password box inside a
 HomePort tab is a warning sign.
 
-### Gated apps (Dock 1.2, draft)
+### Gated apps (Dock 1.2, coming to HomePort)
 
 Some apps sit behind HomePort's own gate on purpose, such as Rigging, the OwnWaters app that wires the others up, which
 only Admins reach. Every page of such an app already passes through HomePort, so **HomePort can see everything it
