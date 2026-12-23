@@ -79,6 +79,7 @@ internal static class LogbookIntake
                 Body = body.ToArray(),
                 KeyId = signature.KeyId,
                 Signature = signature.Text,
+                Notify = e.Severity != "alert" ? LogbookNotify.None : e.Delivered ? LogbookNotify.BySource : LogbookNotify.Pending,
             });
         }
 

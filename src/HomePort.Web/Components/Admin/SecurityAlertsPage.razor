@@ -182,6 +182,11 @@
                         <MudSwitch T="bool" @bind-Value="_settings.AgentPlan" Color="Color.Primary" Label="An AI agent or service asked for a change (a plan waits for approval)" />
                         <MudSwitch T="bool" @bind-Value="_settings.AppPublic" Color="Color.Primary" Label="An app or a path of one was made public (anyone can reach it without signing in to HomePort)" />
                         <MudSwitch T="bool" @bind-Value="_settings.CredentialDue" Color="Color.Primary" Label="An API token is about to expire, or a stored key or password is a year old (with a reminder to replace it)" />
+                        <MudSwitch T="bool" @bind-Value="_settings.AlertsFromRigging" Color="Color.Primary" Label="Alerts from Rigging" />
+                        <MudSwitch T="bool" @bind-Value="_settings.AlertsFromShip" Color="Color.Primary" Label="Alerts from SHIP" />
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                            Alerts these apps send to the <MudLink Href="/admin/logbook" Typo="Typo.body2">Logbook</MudLink>. Their critical events are sent even when this is off.
+                        </MudText>
                         <MudText Typo="Typo.body2" Class="mud-text-secondary">A restore puts accounts, groups, passwords and settings back to the archive's at the next start.</MudText>
                     </MudCardContent>
                 </MudCard>

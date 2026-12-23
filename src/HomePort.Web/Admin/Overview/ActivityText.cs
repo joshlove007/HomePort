@@ -70,6 +70,7 @@ internal static partial class ActivityText
         ["database.restore.staged"] = "got a restore ready for the next start",
         ["database.restore.cancel"] = "cancelled a restore",
         ["alerts.settings"] = "changed the security alert settings",
+        ["alerts.source-off"] = "switched off an app's alerts",
         ["alerts.test"] = "sent a test security alert",
         ["mail.update"] = "changed the email settings",
         ["mail.test"] = "sent a test email",

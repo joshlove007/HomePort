@@ -88,6 +88,19 @@ internal sealed partial class SecurityAlertSender(
         }
     }
 
+    /// <summary>
+    /// Queues <paramref name="alert"/> only when there's a place for it, without counting it as held back: a Logbook
+    /// critical alert waits and is tried again (docs/logbook-events.md §9).
+    /// </summary>
+    public bool TryQueueWhenRoom(SecurityAlert alert)
+    {
+        lock (_lock)
+        {
+            FlushHeldBack();
+            return TryEnqueue(alert);
+        }
+    }
+
     /// <summary>Alerts queued or being delivered (retries included), for the watcher's checkpoint. No secrets in them.</summary>
     public List<SecurityAlert> Pending()
     {

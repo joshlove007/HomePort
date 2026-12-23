@@ -1,0 +1,253 @@
+@page "/admin/logbook"
+@page "/admin/logbook/{Id:long}"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Logbook", Icon = Icons.Material.Outlined.MenuBook, Group = "System", Parent = "/admin/audit", Order = 62)]
+@inherits AdminPage
+@using System.Text.Json
+@using HomePort.Web.Admin.Audit
+@using HomePort.Web.Logbook
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Logbook · Admin · HomePort</PageTitle>
+
+@* Events apps sent, newest first. Types, severities and times HomePort checked; names, subjects and data are what the
+   source says, shown as text only (§2.5). *@
+<AdminPageShell Title="Logbook" Wide="true" Docs="logbook-events.md#9-what-homeport-shows-and-does"
+                Parent="@(Id is null ? null : LogbookPages.Path)"
+                Description="What your apps reported. Alerts are also sent through your security alert channels.">
+<ChildContent>
+<BrowserZone>
+@if (_ended)
+{
+    <MudAlert Severity="Severity.Error">Your session ended or you can no longer view the Logbook. Reload the page to sign in again.</MudAlert>
+}
+else if (_loading)
+{
+    <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="200px" aria-label="Loading the Logbook" />
+}
+else if (Id is not null)
+{
+    @if (_entry is not { } entry)
+    {
+        <MudAlert Severity="Severity.Info">That entry isn't in the Logbook. <MudLink Href="@LogbookPages.Path">See the Logbook</MudLink>.</MudAlert>
+    }
+    else
+    {
+        <section class="hp-plan-card">
+            <dl class="hp-plan-facts">
+                <div><dt>Type</dt><dd><code>@entry.Type</code></dd></div>
+                <div><dt>Severity</dt><dd>@SeverityWords(entry)</dd></div>
+                <div><dt>From</dt><dd>@LogbookNotifier.AppName(LogbookNotifier.KindOf(entry.Source)) · <code>@entry.Source</code></dd></div>
+                <div><dt>Happened</dt><dd><LocalTime Value="entry.Time" /></dd></div>
+                <div><dt>Received</dt><dd><LocalTime Value="entry.Received" /></dd></div>
+                @if (entry.Subject is { } subject)
+                {
+                    <div><dt>Subject</dt><dd><span class="hp-plan-untrusted">@AuditRedaction.Redact(subject)</span></dd></div>
+                }
+                <div><dt>Notification</dt><dd>@NotifyWords(entry)</dd></div>
+                @if (_link is { } link)
+                {
+                    <div><dt>In the app</dt><dd><MudLink Href="@link" Target="_blank" rel="noopener noreferrer">@link</MudLink></dd></div>
+                }
+            </dl>
+        </section>
+        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-4 mb-1">What the source reported</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Its own words: HomePort checks the signature, not what they say.</MudText>
+        <pre class="hp-plan-untrusted" style="white-space: pre-wrap; word-break: break-word">@_data</pre>
+    }
+}
+else
+{
+    <MudStack Row="true" Spacing="3" Class="mb-3" Wrap="Wrap.Wrap">
+        <MudSelect T="string" Value="_severity" ValueChanged="SetSeverityAsync" Label="Severity" Dense="true" Style="max-width: 12rem">
+            <MudSelectItem T="string" Value="@string.Empty">All</MudSelectItem>
+            <MudSelectItem T="string" Value="@("alert")">Alerts</MudSelectItem>
+            <MudSelectItem T="string" Value="@("warning")">Warnings</MudSelectItem>
+            <MudSelectItem T="string" Value="@("info")">Info</MudSelectItem>
+        </MudSelect>
+        <MudSelect T="string" Value="_source" ValueChanged="SetSourceAsync" Label="From" Dense="true" Style="max-width: 16rem">
+            <MudSelectItem T="string" Value="@string.Empty">All sources</MudSelectItem>
+            @foreach (var source in _sources)
+            {
+                <MudSelectItem T="string" Value="@source">@LogbookNotifier.AppName(LogbookNotifier.KindOf(source)) · @LogbookNotifier.Install(source)</MudSelectItem>
+            }
+        </MudSelect>
+        <MudSpacer />
+        <MudLink Href="@LogbookSources.SourcesPath">Sources</MudLink>
+    </MudStack>
+    @if (_entries.Count == 0)
+    {
+        <MudPaper Outlined="true" Elevation="0"><EmptyState Icon="@Icons.Material.Outlined.MenuBook" Text="Nothing here yet." /></MudPaper>
+    }
+    else
+    {
+        <MudTable T="LogbookEntry" Items="_entries" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
+            <HeaderContent>
+                <MudTh>Time</MudTh>
+                <MudTh>Severity</MudTh>
+                <MudTh>From</MudTh>
+                <MudTh>Type</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Time"><MudLink Href="@($"{LogbookPages.Path}/{context.Id}")"><LocalTime Value="context.Time" /></MudLink></MudTd>
+                <MudTd DataLabel="Severity">@SeverityWords(context)</MudTd>
+                <MudTd DataLabel="From">@LogbookNotifier.AppName(LogbookNotifier.KindOf(context.Source)) · <code>@LogbookNotifier.Install(context.Source)</code></MudTd>
+                <MudTd DataLabel="Type"><code>@context.Type</code></MudTd>
+            </RowTemplate>
+        </MudTable>
+        @if (_more)
+        {
+            <MudButton Variant="Variant.Text" Class="mt-2" OnClick="ShowMoreAsync">Show more</MudButton>
+        }
+    }
+}
+</BrowserZone>
+</ChildContent>
+</AdminPageShell>
+
+@code {
+    private const int PageSize = 100;
+
+    /// <summary>How much of an entry's data is shown; the stored copy is whole.</summary>
+    internal const int ShownData = 4000;
+
+    [Parameter]
+    public long? Id { get; set; }
+
+    private List<LogbookEntry> _entries = [];
+    private LogbookEntry? _entry;
+    private string? _data;
+    private string? _link;
+    private string _severity = string.Empty;
+    private string _source = string.Empty;
+    private List<string> _sources = [];
+    private bool _ended;
+    private int _limit = PageSize;
+    private bool _more;
+    private bool _loading = true;
+    private int _loads;
+    private (long?, string, string, int)? _loaded;
+
+    private protected override async Task LoadAsync()
+    {
+        var load = ++_loads;
+        var (id, severity, source, limit) = (Id, _severity, _source, _limit);
+        _loaded = (id, severity, source, limit);
+        // A page stays open as long as its connection: an Admin demoted or signed out since gets nothing more.
+        if (await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is not { GroupId: GroupLevels.Admin })
+        {
+            (_ended, _loading, _entries, _entry, _data, _link, _sources, _more) = (true, false, [], null, null, null, [], false);
+            return;
+        }
+
+        if (id is { } wanted)
+        {
+            var entry = await ReadAsync(db => db.LogbookEntries.AsNoTracking().FirstOrDefaultAsync(e => e.Id == wanted));
+            // Only an address an Admin approved (§2.6): a pending or rejected registration's mustn't become a link.
+            var sourceUrl = entry is null ? null : await ReadAsync(db => db.LogbookSources.AsNoTracking()
+                .Where(s => s.Source == entry.Source && s.Approved != null).OrderByDescending(s => s.Id).Select(s => s.SourceUrl).FirstOrDefaultAsync());
+            if (load == _loads)
+            {
+                (_entry, _data, _link) = (entry, entry is null ? null : Data(entry.Body), entry is null ? null : Link(entry.Body, sourceUrl));
+                _loading = false;
+            }
+
+            return;
+        }
+
+        var sources = await ReadAsync(db => db.LogbookSources.AsNoTracking().Where(s => s.Approved != null).Select(s => s.Source).Distinct().ToListAsync());
+        var entries = await ReadAsync(db => db.LogbookEntries.AsNoTracking()
+            .Where(e => (severity == string.Empty || e.Severity == severity) && (source == string.Empty || e.Source == source))
+            .OrderByDescending(e => e.Time).ThenByDescending(e => e.Id).Take(limit + 1).ToListAsync());
+        if (load == _loads)
+        {
+            (_sources, _entries, _more, _loading) = ([.. sources.Order(StringComparer.Ordinal)], [.. entries.Take(limit)], entries.Count > limit, false);
+        }
+    }
+
+    protected override Task OnParametersSetAsync() => _loaded == (Id, _severity, _source, _limit) ? Task.CompletedTask : LoadAsync();
+
+    private Task SetSeverityAsync(string severity)
+    {
+        (_severity, _limit) = (severity, PageSize);
+        return LoadAsync();
+    }
+
+    private Task SetSourceAsync(string source)
+    {
+        (_source, _limit) = (source, PageSize);
+        return LoadAsync();
+    }
+
+    private Task ShowMoreAsync()
+    {
+        _limit += PageSize;
+        return LoadAsync();
+    }
+
+    private static string SeverityWords(LogbookEntry entry) => entry.Severity switch
+    {
+        "alert" => entry.Critical is null ? "Alert" : "Critical alert",
+        "warning" => "Warning",
+        _ => "Info",
+    };
+
+    private static string NotifyWords(LogbookEntry entry) => entry.Notify switch
+    {
+        LogbookNotify.Pending or LogbookNotify.Queued => "Waiting to be sent",
+        LogbookNotify.Sent => "Sent",
+        LogbookNotify.Held or LogbookNotify.Capped => "Held back (too many like it)",
+        LogbookNotify.Reporting or LogbookNotify.Reported => "Counted in a later notification",
+        LogbookNotify.Off => "Not sent: alerts or channels were off",
+        LogbookNotify.BySource => $"Also delivered by {LogbookNotifier.AppName(LogbookNotifier.KindOf(entry.Source))}",
+        _ => "None for this severity",
+    };
+
+    /// <summary>The data as JSON text, secrets masked and cut for display.</summary>
+    internal static string Data(byte[] body)
+    {
+        var data = System.Text.Json.Nodes.JsonNode.Parse(body)!["data"];
+        var text = Masked(data)?.ToJsonString(ShownJson) ?? "null";
+        return text.Length > ShownData ? text[..ShownData] + "\n…" : text;
+    }
+
+    // Each value on its own, before escaping can hide a secret from the patterns; a secret's name masks all of its value.
+    private static System.Text.Json.Nodes.JsonNode? Masked(System.Text.Json.Nodes.JsonNode? node) => node switch
+    {
+        System.Text.Json.Nodes.JsonObject members => new System.Text.Json.Nodes.JsonObject(members.Select((member, index) => KeyValuePair.Create(
+            // A name can be a secret itself. Names are letters and digits, so a numbered mask can't collide with one.
+            AuditRedaction.LooksSecret(member.Key) ? AuditRedaction.Mask + index : member.Key,
+            AuditRedaction.LooksSecret(member.Key + "=x") ? AuditRedaction.Mask : Masked(member.Value)))),
+        System.Text.Json.Nodes.JsonArray items => new System.Text.Json.Nodes.JsonArray([.. items.Select(Masked)]),
+        System.Text.Json.Nodes.JsonValue value when value.GetValueKind() == JsonValueKind.String => Shown(value.GetValue<string>()),
+        _ => node?.DeepClone(),
+    };
+
+    // Masked whole when only its percent-decoded form shows the secret.
+    private static string Shown(string value) =>
+        Uri.UnescapeDataString(value) is var decoded && decoded != value && AuditRedaction.LooksSecret(decoded)
+            ? AuditRedaction.Mask
+            : AuditRedaction.Redact(value);
+
+    // Shown as text (Razor encodes it), so only what JSON itself needs is escaped.
+    private static readonly JsonSerializerOptions ShownJson = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    /// <summary>The link into the source (§2.6): its approved address followed by a plain path, or null.</summary>
+    internal static string? Link(byte[] body, string? sourceUrl)
+    {
+        using var document = JsonDocument.Parse(body);
+        return sourceUrl is not null && document.RootElement.GetProperty("data").TryGetProperty("link", out var value) &&
+               value.ValueKind == JsonValueKind.String && value.GetString() is { Length: >= 1 and <= 256 } path && path.StartsWith('/') &&
+               !path.Contains("//", StringComparison.Ordinal) && !path.Contains('\\') && !path.Contains(':') && path.All(c => c is >= '!' and <= '~') &&
+               // Only the query and fragment: an id in the path looks like a token and isn't one. Decoded too, as the source reads it.
+               !(path.IndexOfAny(['?', '#']) is >= 0 and var query &&
+                 (AuditRedaction.LooksSecret(path[query..]) || AuditRedaction.LooksSecret(Uri.UnescapeDataString(path[query..]))))
+            ? sourceUrl + path
+            : null;
+    }
+}

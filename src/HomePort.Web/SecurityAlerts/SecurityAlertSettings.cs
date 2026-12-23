@@ -43,6 +43,12 @@ internal sealed class SecurityAlertSettings
     /// <summary>An API token is about to expire, or a stored key or password hasn't changed in a year (Health.CredentialReminders).</summary>
     public bool CredentialDue { get; set; } = true;
 
+    /// <summary>Alerts Rigging sends to the Logbook. Its critical events are sent whatever this says.</summary>
+    public bool AlertsFromRigging { get; set; } = true;
+
+    /// <summary>Alerts SHIP sends to the Logbook, likewise.</summary>
+    public bool AlertsFromShip { get; set; } = true;
+
     public EmailChannel Email { get; set; } = new();
 
     public WebhookChannel Webhook { get; set; } = new();
@@ -62,6 +68,8 @@ internal sealed class SecurityAlertSettings
         SecurityEvent.AgentPlan => AgentPlan,
         SecurityEvent.AppPublic => AppPublic,
         SecurityEvent.CredentialDue => CredentialDue,
+        SecurityEvent.RiggingAlert => AlertsFromRigging,
+        SecurityEvent.ShipAlert => AlertsFromShip,
         _ => true,
     };
 

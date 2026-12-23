@@ -356,6 +356,9 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
             entry.HasIndex(e => new { e.Source, e.EventId }).IsUnique();
             entry.HasIndex(e => new { e.Source, e.Time });
             entry.HasIndex(e => e.Received);
+            entry.Property(e => e.Notify).HasConversion<string>().HasMaxLength(10);
+            entry.HasIndex(e => e.Notify);
+            entry.HasIndex(e => e.CountedIn);
         });
 
         modelBuilder.Entity<LogbookHeartbeat>().HasIndex(h => new { h.Source, h.EventId }).IsUnique();

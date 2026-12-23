@@ -1,0 +1,168 @@
+using System.Text;
+using HomePort.Data;
+using HomePort.Web.Components.Admin;
+using HomePort.Web.Logbook;
+using HomePort.Web.SecurityAlerts;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Logbook;
+
+/// <summary>Logbook alert notifications (docs/logbook-events.md §9).</summary>
+public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
+{
+    // A stopped clock, so only the test's own calls settle anything.
+    private readonly SecurityAlertsFixture _fixture;
+    private readonly HomePortFactory _factory;
+
+    public LogbookNotifierTests(SecurityAlertsFixture fixture) => (_fixture, _factory) = (fixture, fixture.Factory);
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private DateTime Now => _fixture.Clock.GetUtcNow().UtcDateTime;
+
+    private static string Source() => "rigging://" + Guid.NewGuid().ToString("N");
+
+    [Fact]
+    public async Task Repeats_are_held_and_counted_in_the_next_one_and_each_source_is_capped()
+    {
+        await ChannelAsync();
+        var source = Source();
+        var first = await AddAsync(source, "host/a");
+        var repeat = await AddAsync(source, "host/a");
+        for (var i = 0; i < LogbookNotifier.HourlyLimit - 1; i++)
+        {
+            await AddAsync(source, "host/other" + i);
+        }
+
+        var over = await AddAsync(source, "host/over");
+        await DeliverAsync();
+
+        Assert.Equal(LogbookNotify.Sent, await StateAsync(first));
+        Assert.Equal(LogbookNotify.Held, await StateAsync(repeat));
+        Assert.Equal(LogbookNotify.Capped, await StateAsync(over));
+
+        // An hour on, the next alert like the first says what was held and capped.
+        var earlier = Now.AddHours(-2);
+        await _factory.UpdateAsync(db => db.LogbookEntries.Where(e => e.Source == source && e.Notified != null)
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.Notified, earlier), Cancel));
+        var next = await AddAsync(source, "host/a");
+        var sent = await DeliverAsync();
+
+        var alert = Assert.Single(sent, a => a.ThrottleKey == "logbook:" + next);
+        Assert.Contains("1 more like it", alert.Text, StringComparison.Ordinal);
+        Assert.Contains("1 other alert(s)", alert.Text, StringComparison.Ordinal);
+        Assert.StartsWith("Rigging (" + LogbookNotifier.Install(source) + ") reported an alert of type io.rigging.exposure.changed.v1", alert.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("host/a", alert.Text, StringComparison.Ordinal);
+        Assert.Equal(LogbookNotify.Reported, await StateAsync(repeat));
+    }
+
+    [Fact]
+    public async Task A_kinds_switch_silences_ordinary_alerts_but_never_critical_ones()
+    {
+        await ChannelAsync(rigging: false);
+        var source = Source();
+        var ordinary = await AddAsync(source, "a");
+        var critical = await AddAsync(source, "b", critical: "tier0");
+
+        var sent = await DeliverAsync();
+
+        Assert.Equal(LogbookNotify.Off, await StateAsync(ordinary));
+        Assert.Equal(LogbookNotify.Sent, await StateAsync(critical));
+        Assert.True(Assert.Single(sent, a => a.ThrottleKey == "logbook:" + critical).Privileged);
+    }
+
+    [Fact]
+    public async Task An_alert_a_restart_lost_is_queued_again_and_capped_critical_ones_are_summed_up()
+    {
+        await ChannelAsync();
+        var source = Source();
+        // As a run that stopped before delivering it left it.
+        var lost = await AddAsync(source, "lost", critical: "tier0", state: LogbookNotify.Queued);
+        var counting = await AddAsync(source, "same", state: LogbookNotify.Queued);
+        var counted = await AddAsync(source, "same", state: LogbookNotify.Reported);
+        await _factory.UpdateAsync(db => db.LogbookEntries.Where(e => e.Id == counted)
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.CountedIn, counting), Cancel));
+        var over = 0L;
+        for (var i = 0; i < LogbookNotifier.CriticalHourlyLimit; i++)
+        {
+            over = await AddAsync(source, "c" + i, critical: "tier0");
+        }
+
+        var sent = await DeliverAsync();
+
+        Assert.Contains(sent, a => a.ThrottleKey == "logbook:" + lost);
+        Assert.Contains("1 more like it", Assert.Single(sent, a => a.ThrottleKey == "logbook:" + counting).Text, StringComparison.Ordinal);
+        Assert.Equal(LogbookNotify.Sent, await StateAsync(lost));
+        Assert.Equal(1, Assert.Single(sent, a => a.ThrottleKey == "logbook:critical-summary:" + source).Count);
+        Assert.Equal(LogbookNotify.Reported, await StateAsync(over));
+    }
+
+    [Fact]
+    public void A_data_link_only_ever_points_into_the_source()
+    {
+        static byte[] Body(string link) => Encoding.UTF8.GetBytes("{\"data\":{\"link\":\"" + link + "\"}}");
+
+        Assert.Equal("https://rigging.example.com/apps/1", LogbookPage.Link(Body("/apps/1"), "https://rigging.example.com"));
+        Assert.Equal("https://rigging.example.com/hosts/9a1c3e5f7b2d4a6c8e0f", LogbookPage.Link(Body("/hosts/9a1c3e5f7b2d4a6c8e0f"), "https://rigging.example.com"));
+        Assert.Null(LogbookPage.Link(Body("//evil.example.com"), "https://rigging.example.com"));
+        Assert.Null(LogbookPage.Link(Body("apps"), "https://rigging.example.com"));
+        Assert.Null(LogbookPage.Link(Body("/a?u=javascript:1"), "https://rigging.example.com"));
+        Assert.Null(LogbookPage.Link(Body("/reset?token=x1"), "https://rigging.example.com"));
+        Assert.Null(LogbookPage.Link(Body("/reset?to%6ben=x1"), "https://rigging.example.com"));
+    }
+
+    [Fact]
+    public void Shown_data_masks_secrets_value_by_value()
+    {
+        var shown = LogbookPage.Data("""{"data":{"password":{"was":"household-password"},"note":"token=abc123","url":"/r?to%6ben=hunter22","app":"a+b","Abcdef0123456789Abcdef0123456789":1}}"""u8.ToArray());
+
+        Assert.DoesNotContain("hunter22", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Abcdef0123456789", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("household-password", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("abc123", shown, StringComparison.Ordinal);
+        Assert.Contains("a+b", shown, StringComparison.Ordinal);
+    }
+
+    // One look that queues, and one after delivery that settles. Returns what the first queued.
+    private async Task<IReadOnlyList<SecurityAlert>> DeliverAsync()
+    {
+        var notifier = _factory.Services.GetRequiredService<LogbookNotifier>();
+        var sender = _factory.Services.GetRequiredService<SecurityAlertSender>();
+        var queued = await notifier.ScanAsync(Cancel);
+        foreach (var alert in queued)
+        {
+            await sender.FinishedAsync(alert.Id).WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        }
+
+        await notifier.ScanAsync(Cancel);
+        return queued;
+    }
+
+    private async Task ChannelAsync(bool rigging = true)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var settings = new SecurityAlertSettings { AlertsFromRigging = rigging };
+        settings.Ntfy.Enabled = true;
+        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(SecurityAlertSettings.Section, settings, Cancel);
+    }
+
+    private async Task<long> AddAsync(string source, string subject, string? critical = null, LogbookNotify state = LogbookNotify.Pending)
+    {
+        var entry = new LogbookEntry
+        {
+            Source = source, EventId = Guid.NewGuid().ToString("N"), Type = "io.rigging.exposure.changed.v1", Subject = subject,
+            Time = Now, Received = Now, Severity = "alert", Critical = critical, Body = "{\"data\":{}}"u8.ToArray(),
+            KeyId = "k", Signature = "s", Notify = state, Notified = state == LogbookNotify.Queued ? Now : null,
+        };
+        await _factory.UpdateAsync(async db =>
+        {
+            db.LogbookEntries.Add(entry);
+            await db.SaveChangesAsync(Cancel);
+        });
+        return entry.Id;
+    }
+
+    private Task<LogbookNotify> StateAsync(long id) =>
+        _factory.QueryAsync(db => db.LogbookEntries.Where(e => e.Id == id).Select(e => e.Notify).SingleAsync(Cancel));
+}

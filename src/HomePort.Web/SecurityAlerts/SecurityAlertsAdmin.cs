@@ -23,6 +23,9 @@ internal static partial class SecurityAlertsAdmin
     public const string ReenterNtfy = "Enter the ntfy topic and token again (or clear them) when you change the ntfy server.";
     public const int MinSecretLength = 16;
     public const int TestsPerWindow = 10;
+
+    /// <summary>The audit action for a Logbook sender kind's alerts being switched off.</summary>
+    public const string SourceOffAction = "alerts.source-off";
     public static readonly TimeSpan TestWindow = TimeSpan.FromMinutes(10);
 
     /// <summary>An ntfy topic: 1 to 64 letters, digits, <c>-</c> and <c>_</c>.</summary>
@@ -132,6 +135,11 @@ internal static partial class SecurityAlertsAdmin
         await secrets.ApplyAsync(SecurityAlertSettings.NtfyTopicName, SecretStore.KeepsStored(typed.NtfyTopic) ? null : topic);
         await secrets.ApplyAsync(SecurityAlertSettings.NtfyTokenName, typed.NtfyToken);
         AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "alerts.settings", Describe(submitted, typed));
+        // Switching an app's alerts off is a security event of its own: it's emailed (AuditAlerts).
+        foreach (var kind in new[] { SecurityEvent.RiggingAlert, SecurityEvent.ShipAlert }.Where(kind => saved.IsOn(kind) && !submitted.IsOn(kind)))
+        {
+            AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), SourceOffAction, $"Switched off {SecurityAlert.Words(kind).ToLowerInvariant()}s");
+        }
         await db.SaveChangesAsync();
         return null;
     }
