@@ -213,13 +213,18 @@
   const announce = () => document.dispatchEvent(new CustomEvent('hp:paletterows'));
   const clearRows = () => list?.querySelectorAll('li[data-hp-dock-row]').forEach(li => li.remove());
 
-  const heading = text => {
+  const heading = (name, message, separator = ' \u00b7 ') => {
     const li = document.createElement('li');
     li.setAttribute('role', 'presentation');
     li.className = 'hp-palette-group';
     li.dataset.hpDockRow = '';
-    li.lang = 'en';
-    li.textContent = text;
+    const tab = document.createElement('span');
+    tab.lang = 'und';
+    tab.textContent = name;
+    const label = document.createElement('span');
+    label.lang = 'en';
+    label.textContent = message;
+    li.append(tab, separator, label);
     return li;
   };
 
@@ -264,7 +269,7 @@
     panes().filter(pane => has(pane, 'sections')).forEach(pane => {
       const matches = sectionsOf(pane).items.filter(item => fold(item.label).includes(wanted));
       if (matches.length > 0) {
-        list.append(heading(`${pane.dataset.tab} \u00b7 Sections`));
+        list.append(heading(pane.dataset.tab, 'Sections'));
         matches.forEach(item => list.append(row(pane, item.label, null, item.path)));
       }
     });
@@ -277,7 +282,7 @@
       return;
     }
     if (detail.late) {
-      const li = heading(`${pane.dataset.tab} didn't answer`);
+      const li = heading(pane.dataset.tab, "didn't answer", ' ');
       li.classList.add('hp-palette-late');
       list.append(li);
       announce();
@@ -285,7 +290,7 @@
     }
     const kinds = [...new Set(detail.items.map(item => item.kind))];
     kinds.forEach(kind => {
-      list.append(heading(`${pane.dataset.tab} \u00b7 ${kindLabel(kind)}`));
+      list.append(heading(pane.dataset.tab, kindLabel(kind)));
       detail.items.filter(item => item.kind === kind).forEach(item => list.append(row(pane, item.label, item.detail, item.path)));
     });
     announce();

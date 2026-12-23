@@ -32,6 +32,8 @@ class Element {
   scrollIntoView() {}
   click() { this.clicked = true; }
   appendChild(child) { this.children = this.children.filter(item => item !== child); this.children.push(child); }
+  append(...children) { this.children.push(...children); }
+  querySelectorAll() { return []; }
 }
 
 const page = () => {
@@ -65,18 +67,20 @@ const page = () => {
   const options = rows.map(row => row.children[0]);
   list.children = [...rows];
   palette.querySelector = selector => selector === 'input' ? input : selector === '.hp-palette-empty' ? empty
-    : selector === '.hp-palette-box' ? box : selector === '[data-hp-palette-count]' ? count : null;
+    : selector === '.hp-palette-box' ? box : selector === '[role="listbox"]' ? list : null;
   palette.querySelectorAll = selector => selector.startsWith('button') ? [close] : selector === '[role="option"]' ? options
     : list.children.filter(row => !row.hidden).map(row => row.children[0]);
   document.getElementById = id => id === 'hp-palette' ? palette : id === 'hp-admin-main' ? main : null;
-  document.querySelector = selector => selector === '[data-hp-palette-open]' ? opener : null;
+  document.querySelector = selector => selector === '[data-hp-palette-open]' ? opener
+    : selector === '[data-hp-palette-count]' ? count : selector === '[data-hp-shell]' ? palette : null;
   document.querySelectorAll = selector => selector === '[data-hp-palette-open]' ? [opener] : [];
-  const window = { HomePortHeader: { closeLauncher() {} } };
+  const window = { HomePortHeader: { closeLauncher() {} }, addEventListener() {} };
   const context = vm.createContext({ document, window, navigator: { platform: 'Linux' }, HTMLElement: Element, Element,
-    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } } });
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
+    setTimeout: callback => { callback(); return 1; }, clearTimeout() {} });
   const run = name => vm.runInContext(source(name), context);
   const key = (target, key, extra = {}) => palette.dispatch('keydown', { target, key, ...extra });
-  return { document, palette, input, close, empty, count, opener, main, options, run, key };
+  return { document, palette, list, input, close, empty, count, opener, main, options, window, run, key };
 };
 
 test('opening, arrows, result counts, Escape and reopening keep combobox and opener in sync', () => {
@@ -145,4 +149,22 @@ test('IME composition is not treated as a shortcut and the admin skip focuses it
   skip.closest = selector => selector === '[data-hp-skip]' ? skip : null;
   p.document.dispatch('click', { target: skip });
   assert.equal(p.document.activeElement, p.main);
+});
+
+test('Dock headings mark only their English words, not the user-supplied tab name', () => {
+  const p = page();
+  const pane = new Element();
+  pane.dataset = { tab: 'Événements', dockOrigin: 'https://apps.example.test', dockGrants: 'search' };
+  p.document.querySelectorAll = selector => selector === '.hp-pane[data-dock-origin]' ? [pane] : [];
+  p.document.createElement = () => new Element();
+  p.window.HomePortDock = { state: () => ({ welcomed: true, granted: ['search'] }), dropQueued() {}, cancelSearch() {}, search() {} };
+  p.run('dock-ui.js');
+  p.palette.hidden = false;
+  p.document.dispatch('hp:palettequery', { detail: { query: 'x' } });
+  p.document.dispatch('hp:dock', { detail: { kind: 'results', pane, query: 'x', items: [{ kind: 'people', label: 'One', path: '/one' }] } });
+  const heading = p.list.children.find(item => item.className === 'hp-palette-group');
+  assert.deepEqual(heading.children.map(child => typeof child === 'string' ? child : [child.lang, child.textContent]),
+    [['und', 'Événements'], ' · ', ['en', 'People']]);
+  const row = p.list.children.find(item => item.children?.[0]?.className === 'hp-palette-option');
+  assert.equal(row.children[0].lang, 'und');
 });

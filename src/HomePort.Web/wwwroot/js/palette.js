@@ -17,7 +17,7 @@
   const closeButtons = [...palette.querySelectorAll('button[data-hp-palette-close]')];
   const empty = palette.querySelector('.hp-palette-empty');
   const box = palette.querySelector('.hp-palette-box');
-  const count = palette.querySelector('[data-hp-palette-count]');
+  const count = document.querySelector('[data-hp-palette-count]');
   const options = [...palette.querySelectorAll('[role="option"]')];
   let active = null;
   let opener = null;
