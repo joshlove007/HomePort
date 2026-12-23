@@ -890,7 +890,7 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 
 ### Docked apps
 
-HomePort is a Dock host: wire version 1, with gated pairing and backend fetches from document revision 1.2.1 of [the Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md) (the spec;
+HomePort is a Dock host: wire version 1, document revision 1.2.1 of [the Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md) (the spec;
 the admin guide is [docking.md](docking.md)). Everything is in `Dock/`, plus `Components/Admin/DockSection.razor` (the
 tab editor's part) and `DockReturnPage.razor` (`/admin/dock/return`). In the tab editor, `DockSection` (`Detect`) looks
 for a manifest once the address has settled for 600 ms (an Admin only; each look counts against the frame check's
@@ -921,6 +921,10 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   origin and each hop is sent through the backend again. `DockGateProof` checks `/.homeport/dock-proof/{nonce}` on the
   exact public https origin before pairing and on re-checks; only that enabled gate host may answer, with a separate
   host-bound HMAC. A different HTTP answer requires a new pairing, while a timeout or network failure pauses docking.
+  `GateDockCors` answers exact status/badge preflights from the pairing snapshot, before gate access; actual GETs still
+  follow the gate's access rule. Gate-generated `401`/`403` responses carry CORS only for the paired origin and path.
+  `GateDockSignin` redirects a gated iframe guest to a credential-free page on HomePort's own origin; its script listens
+  on `BroadcastChannel`/storage and reloads the app when the top-level sign-in returns to the docked tab.
 - **Pairing** (`DockPairing`, `DockConnect`). `state` is 32 random bytes, kept in memory as a SHA-256 hash for 10
   minutes with the admin, their session, HomePort's origin, the manifest and a copy of the tab being edited. The
   approval page opens at the top level. `/admin/dock/return` only shows what came back (`Referrer-Policy: no-referrer`,
@@ -973,6 +977,13 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   to 4,000 px, 10 a second), turns `dock:open` into `/tab/<name>?at=<path>` (2 a second per app), and sets the box's
   `data-state` (`ready`, or `nohello` after 4 s, which shows the link to the tab). Pages with a surface send COOP
   `same-origin-allow-popups`, as the portal does.
+  `DockSurfaces.Subject` validates the manifest-declared `container`, `project` and `hostname` kinds; `admin.user`
+  implicitly takes `user`. The frame carries the kind separately and `dock-host.js` rechecks it before `dock:context`.
+  New subject kinds on a known surface need pairing again. The Rigging wiring UI itself is not implemented.
+- **Browser badges** (§8.5; `DockedTab.BadgesUrl`, `js/dock-ui.js`). The browser reads at most once a minute while
+  a visible menu entry exists and no frame has welcomed; it never reads from the host server. The portal widens
+  `connect-src` to those exact, same-site https origins. Only the first valid badge is shown; non-200, refused CORS and
+  network failures clear the fetched marker. A loaded frame's live badge takes precedence.
 - **Status reads** (§8.4; `DockStatus`, `js/dock-status.js`). The `status` capability is offered and granted only when
   the app and HomePort are both on https (`DockStatus.Possible`), since the app requires `Sec-Fetch-Site`.
   `DockStatus.FindAsync` finds the endpoint for a caller's group (an https app docked in a tab they see, granted
@@ -1076,6 +1087,19 @@ body transform. Anything it drops or can't read is counted in `GateResponseIssue
 (per app per hour, shown on Admin > Gate) and logged at most once an hour per app, never with a cookie value. A new
 response change belongs there too, with a test in `tests/HomePort.Tests/Gate/GateFramingTests.cs` (the fake backend
 `GateBackend` sends any header with `h=Name:Value` and any status with `status=`).
+
+### UI language and accessibility
+
+The page is still English (`<html lang="en">`). The shared quick switcher and skip links can also use French when the
+browser's `Accept-Language` requests it; translated fragments declare their own `lang`. Other UI is English, and missing
+translations fall back to English. This scaffold deliberately doesn't change the web project's invariant globalization
+or require ICU in the Docker image.
+
+Add a key and English value to `Components/UiText-en.json`, and its French value to `UiText-fr.json`. Read it in
+static Razor with `UiText.For(HttpContext.Request)`, or use `HeaderModel.UiLanguage` when a header survives into
+interactive rendering. Keep user-supplied names and unlocalized app content out of translated containers (`lang="und"`
+means unknown). Set the document language only once its main content is translated. The quick switcher keeps its combobox
+and opener in sync, traps focus, and announces result counts; the portal and admin have a keyboard skip link.
 
 ### Header
 
@@ -1519,6 +1543,11 @@ A widget is one folder, `src/HomePort.Web/Homepage/Widgets/<Name>/`, and nothing
 
 The component is only the card's body: the homepage draws the same chrome around every widget (below), so a widget
 doesn't render its own title, loading state or error message.
+
+The homepage keeps an empty polite live region per card outside the card, so a failure can be announced without
+hiding and revealing the region itself, even when the card collapses to a chip. Its collapsed-details button names
+the problem and body IDs it controls; the "Not answering" chip copies those IDs. IDs are unique even when two
+homepage panes render the same card.
 
 A card that shows a few lines from one app with an optional key (Home Assistant, Immich, Nextcloud, RSS,
 Vaultwarden) is an *app card*: its widget inherits `AppCardWidget`, declares an `AppCardApp` (names, the secret, how to

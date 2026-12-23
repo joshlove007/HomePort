@@ -57,6 +57,9 @@ public sealed record HeaderModel
     /// <summary>The "Search" pill (wide screens) that opens the quick switcher, <c>#hp-palette</c>, which the page renders.</summary>
     public bool ShowSearch { get; init; }
 
+    /// <summary>The translated header controls; carried into interactive admin rendering.</summary>
+    public string UiLanguage { get; init; } = "en";
+
     /// <summary>
     /// Reload and open-in-a-new-window buttons for the open iframe tab. Rendered when true, shown while
     /// <see cref="FrameUrl"/> is set; portal.js keeps them current as tabs change (<c>hp:tabshown</c>).
@@ -96,6 +99,7 @@ public sealed record HeaderModel
             FrameUrl = current is { Kind: TabKind.Iframe } ? current.Url : null,
             ShowSignIn = !path.Equals(AuthSetup.SignInPath, StringComparison.OrdinalIgnoreCase),
             Theme = HeaderTheme.From(http),
+            UiLanguage = UiText.For(http.Request).Language,
         };
     }
 }

@@ -19,6 +19,10 @@ internal static class GateValidators
     private const string Marker = "-hpf";
     private const int TagLength = 8;
 
+    internal static bool HasGateTag(System.Net.Http.Headers.HttpRequestHeaders headers) =>
+        new[] { HeaderNames.IfNoneMatch, HeaderNames.IfRange, HeaderNames.IfMatch }.Any(name =>
+            headers.TryGetValues(name, out var values) && values.Any(value => value.Contains(Marker, StringComparison.Ordinal)));
+
     /// <summary>The tag for these settings, or null when the gate doesn't rewrite the app's framing (nothing to tag).</summary>
     public static string? Tag(GateFraming framing, string? portalOrigin, IReadOnlyList<string> extraOrigins)
     {

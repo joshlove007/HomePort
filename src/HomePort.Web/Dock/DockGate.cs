@@ -58,6 +58,11 @@ internal static class DockGate
         var signin = await settings.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
         var forwardOnly = signin.OrganizrCookieOnlyForForwardAuth(services.GetRequiredService<HomePortOptions>());
         var active = found is { Enabled: true } && gate.ProxyEnabled && services.GetRequiredService<GateConfig>().Enabled;
+        return Info(app, host, found, entry, active, signin, forwardOnly);
+    }
+
+    private static DockGateInfo Info(Uri app, Uri host, GatedApp? found, IReadOnlyList<GatedApp> entry, bool active, SigninSettings signin, bool forwardOnly)
+    {
         var readers = entry.Where(a => a.Enabled && a.Id != found?.Id && !a.HostOnlyCookie).Select(a => a.Host).ToList();
         var cookies = found is null || !active ? null : found.ForwardCookies == GateCookieForwarding.OnlyNamed
             ? (found.CookieAllowList.Count == 0 ? "No app cookies (the list is empty)." : string.Join(", ", found.CookieAllowList))
@@ -141,6 +146,59 @@ internal static class DockGate
         }
 
         return Current(await ReadAsync(services, new Uri(dock.Origin), host, cancellationToken), dock);
+    }
+
+    /// <summary>One shared gate/settings snapshot for every dock in a portal menu.</summary>
+    internal static async Task<Dictionary<int, string>> CurrentManyAsync(IServiceProvider services, IEnumerable<KeyValuePair<int, DockApp>> docks, CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<int, string>();
+        var list = docks.ToList();
+        if (list.Count == 0)
+        {
+            return result;
+        }
+
+        var options = services.GetRequiredService<HomePortOptions>();
+        if (!Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var host))
+        {
+            foreach (var (id, dock) in list.Where(entry => entry.Value.GatedChanged || entry.Value.GatedPaused))
+            {
+                result[id] = dock.GatedChanged ? Changed : Paused;
+            }
+            return result;
+        }
+
+        var config = services.GetRequiredService<GateConfig>();
+        if (!config.Enabled && list.All(entry => !entry.Value.Gated && !entry.Value.GatedChanged && !entry.Value.GatedPaused))
+        {
+            return result;
+        }
+
+        var settings = services.GetRequiredService<SettingsStore>();
+        var gate = await settings.GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
+        var signin = await settings.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
+        var entries = await services.GetRequiredService<HomePortDb>().GatedApps.AsNoTracking().Where(app => app.PathPrefix == null).ToListAsync(cancellationToken);
+        var forwardOnly = signin.OrganizrCookieOnlyForForwardAuth(options);
+        foreach (var (id, dock) in list)
+        {
+            if (dock.GatedChanged)
+            {
+                result[id] = Changed;
+                continue;
+            }
+            if (!Uri.TryCreate(dock.Origin, UriKind.Absolute, out var app))
+            {
+                continue;
+            }
+            var name = GateSettings.NormalizeHostName(app.IdnHost);
+            var found = entries.FirstOrDefault(entry => GateSettings.NormalizeHostName(entry.Host) == name);
+            var active = found is { Enabled: true } && gate.ProxyEnabled && config.Enabled;
+            if (Current(Info(app, host, found, entries, active, signin, forwardOnly), dock) is { } pause)
+            {
+                result[id] = pause;
+            }
+        }
+        return result;
     }
 
     /// <summary>Gate reloads record a serving transition, so turning it off and on cannot revive an old pairing.</summary>

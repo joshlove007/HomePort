@@ -251,6 +251,13 @@ guest's copy to someone signed in (or the other way round). HomePort's own secur
 headers are not added to the app's responses. WebSockets and streaming pass through, and request bodies have no size
 limit on gated hosts (Kestrel's usual 30 MB doesn't apply), so large uploads reach the app as they arrive.
 
+For a gated Dock pairing, the gate leaves the app's framing headers, redirects and validators alone. Its own
+maintenance, refusal and error pages may be framed only by HomePort's origin, not by the app's own origin or another
+site. A signed-out iframe gets a credential-free **Sign in to HomePort** page on HomePort's own origin; the button
+opens HomePort at the top level and returns to the docked tab. The gate answers Dock status/badge preflights for exact
+snapshot paths and the paired host only; no preflight reaches the app. The GET still needs the gate's access and the
+app's own session. Gate-generated `401`/`403` answers carry CORS only for those exact paths and that host.
+
 ## Showing inside HomePort
 
 Many apps refuse to be shown inside another site's frame (`X-Frame-Options` or a `Content-Security-Policy` with

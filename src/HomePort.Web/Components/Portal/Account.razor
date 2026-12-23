@@ -16,9 +16,11 @@
 
 <PageTitle>Profile · HomePort</PageTitle>
 
-<AccountShell Section="/account">
+<AccountShell Section="/account" Title="@(_surface is null ? null : "Profile")">
     @if (_user is { } user)
     {
+        @if (_surface is null)
+        {
         <section class="hp-account-card hp-profile" aria-labelledby="profile-name">
             <a class="hp-profile-avatar" href="@AvatarEndpoints.PagePath" aria-label="Change your profile picture">
                 @if (_picture is not null)
@@ -50,6 +52,7 @@
                 </ul>
             </div>
         </section>
+        }
 
         @if (_surface is { } surface)
         {

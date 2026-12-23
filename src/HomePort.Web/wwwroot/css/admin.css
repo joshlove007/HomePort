@@ -15,6 +15,15 @@
   padding-top: var(--hp-header-height, 64px);
 }
 
+.hp-admin-skip {
+  position: fixed;
+  z-index: calc(var(--mud-zindex-appbar) + 1);
+}
+
+#hp-admin-main:focus {
+  outline: none;
+}
+
 .hp-admin .mud-drawer-fixed.mud-drawer-clipped-always {
   top: var(--hp-header-height, 64px);
   height: calc(100% - var(--hp-header-height, 64px));

@@ -90,6 +90,44 @@ public sealed class DockSurfaceTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task A_docked_profile_has_one_avatar_and_name_and_the_local_profile_keeps_its_own()
+    {
+        await DockAsync(GroupLevels.User, "account.profile");
+        using var client = await SignedInAsync(GroupLevels.User);
+
+        var docked = await client.GetStringAsync(new Uri("/account", UriKind.Relative), Ct);
+
+        Assert.Contains("data-dock-surface=\"account.profile\"", docked, StringComparison.Ordinal);
+        Assert.Contains("<h1>Profile</h1>", docked, StringComparison.Ordinal);
+        Assert.DoesNotContain("class=\"hp-profile-avatar\"", docked, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"profile-name\"", docked, StringComparison.Ordinal);
+
+        await DockAsync(GroupLevels.User, "");
+        var local = await client.GetStringAsync(new Uri("/account", UriKind.Relative), Ct);
+        Assert.Contains("class=\"hp-profile-avatar\"", local, StringComparison.Ordinal);
+        Assert.Contains("id=\"profile-name\"", local, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_docked_security_card_owns_two_factor_and_the_separate_HomePort_factor_is_explicit()
+    {
+        await DockAsync(GroupLevels.User, "account.security");
+        using var client = await SignedInAsync(GroupLevels.User);
+
+        var docked = await client.GetStringAsync(new Uri("/account/security", UriKind.Relative), Ct);
+        Assert.Contains("data-dock-surface=\"account.security\"", docked, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"security-2fa\"", docked, StringComparison.Ordinal);
+        Assert.DoesNotContain("Set up two-factor sign-in", docked, StringComparison.Ordinal);
+        Assert.Contains("Manage HomePort's separate password sign-in factor", docked, StringComparison.Ordinal);
+
+        var manage = await client.GetStringAsync(new Uri("/account/security?homeport-2fa=1", UriKind.Relative), Ct);
+        Assert.Contains("id=\"security-2fa\"", manage, StringComparison.Ordinal);
+        Assert.Contains("Set up two-factor sign-in", manage, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-dock-surface", manage, StringComparison.Ordinal);
+        Assert.Contains("Back to Surface SHIP security", manage, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task People_who_cant_open_the_tab_get_HomePorts_own_card()
     {
         await DockAsync(GroupLevels.CoAdmin, "account.security");
@@ -159,5 +197,33 @@ public sealed class DockSurfaceTests : IClassFixture<HomePortFactory>
         });
 
         Assert.Equal(expected, subject);
+    }
+
+    [Theory]
+    [InlineData("container", "Rigging_1.2-name", "Rigging_1.2-name")]
+    [InlineData("container", "/rigging", null)]
+    [InlineData("project", "rigging.v1", "rigging.v1")]
+    [InlineData("project", "Rigging", null)]
+    [InlineData("hostname", "RIGGING.Example.test", "rigging.example.test")]
+    [InlineData("hostname", "192.168.1.10", null)]
+    [InlineData("hostname", "rigging.example.test.", null)]
+    [InlineData("hostname", "rigging.example.test:443", null)]
+    [InlineData("hostname", "bad_label.example.test", null)]
+    public void Typed_subjects_are_complete_and_limited_to_the_declared_kinds(string kind, string id, string? expected)
+    {
+        var view = new DockSurfaceView("rigging.wire", "Rigging", "https://ship.example.test", "/", 80, null, null, null, "surfaces")
+        {
+            Subjects = ["container", "project", "hostname"],
+        };
+        Assert.Equal(expected, DockSurfaces.Subject(view, kind, id));
+        Assert.Null(DockSurfaces.Subject(view, "user", Guid));
+    }
+
+    [Fact]
+    public void New_subject_kinds_need_approval_again()
+    {
+        var old = DockManifest.Parse(FakeDockApp.DefaultManifest.Replace("\"pairing\"", "\"surfaces\":{\"rigging.wire\":{\"path\":\"/wire\",\"subjects\":[\"hostname\"]}},\"pairing\"", StringComparison.Ordinal), FakeDockApp.Origin, out _)!;
+        var fresh = DockManifest.Parse(old.Json.Replace("\"hostname\"", "\"hostname\",\"container\"", StringComparison.Ordinal), FakeDockApp.Origin, out _)!;
+        Assert.True(new DockUpdate(old, fresh).NeedsApproval);
     }
 }

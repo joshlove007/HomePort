@@ -2,6 +2,8 @@ using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
+using System.Globalization;
+using System.Net;
 
 namespace HomePort.Web.Dock;
 
@@ -9,7 +11,10 @@ namespace HomePort.Web.Dock;
 /// A surface HomePort shows on one of its own pages (protocol §8.3): the docked app's small page, framed like its tab,
 /// in a HomePort card. <see cref="Grants"/> are the capabilities that apply in a surface frame.
 /// </summary>
-public sealed record DockSurfaceView(string Name, string TabName, string Origin, string Src, int MinHeight, string? Sandbox, string? Allow, string? ReferrerPolicy, string Grants);
+public sealed record DockSurfaceView(string Name, string TabName, string Origin, string Src, int MinHeight, string? Sandbox, string? Allow, string? ReferrerPolicy, string Grants)
+{
+    public IReadOnlyList<string> Subjects { get; init; } = [];
+}
 
 internal static class DockSurfaces
 {
@@ -42,10 +47,52 @@ internal static class DockSurfaces
             var docked = new DockedTab(app, manifest);
             var grants = DockRules.Join(DockGrants.SurfaceCapabilities.Where(docked.Grants.Contains));
             var frame = docked.Frame;
-            return new DockSurfaceView(surface, tab.Name, app.Origin, app.Origin + declared.Path, declared.MinHeight, frame.Sandbox, frame.AllowAttribute, frame.ReferrerPolicy, grants);
+            return new DockSurfaceView(surface, tab.Name, app.Origin, app.Origin + declared.Path, declared.MinHeight, frame.Sandbox, frame.AllowAttribute, frame.ReferrerPolicy, grants)
+            {
+                Subjects = surface == "admin.user" ? [.. declared.Subjects.Append("user").Distinct()] : declared.Subjects,
+            };
         }
 
         return null;
+    }
+
+    /// <summary>Only complete values of the kinds this surface explicitly takes; admin.user implicitly takes user.</summary>
+    internal static string? Subject(DockSurfaceView surface, string? kind, string? id)
+    {
+        if (kind is null || id is null || !surface.Subjects.Contains(kind, StringComparer.Ordinal) || surface.Name.StartsWith("account.", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return kind switch
+        {
+            "user" when surface.Name == "admin.user" && Guid.TryParseExact(id, "D", out var guid) && guid != Guid.Empty && id == guid.ToString("D") => id,
+            "container" when id.Length is >= 1 and <= 128 && char.IsAsciiLetterOrDigit(id[0]) && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-') => id,
+            "project" when DockRules.IsToken(id) => id,
+            "hostname" => Hostname(id),
+            _ => null,
+        };
+    }
+
+    private static string? Hostname(string value)
+    {
+        if (value.Length == 0 || value.EndsWith('.') || value.Any(char.IsWhiteSpace) || value.Contains(':'))
+        {
+            return null;
+        }
+
+        string ascii;
+        try { ascii = new IdnMapping().GetAscii(value).ToLowerInvariant(); }
+        catch (ArgumentException) { return null; }
+        var labels = ascii.Split('.');
+        if (ascii.Length > 253 || labels.Length < 2 || labels[^1].All(char.IsAsciiDigit) || IPAddress.TryParse(ascii, out _) ||
+            labels.Any(label => label.Length is < 1 or > 63 || label[0] == '-' || label[^1] == '-' ||
+                label.Any(c => !char.IsAsciiLetterLower(c) && !char.IsAsciiDigit(c) && c != '-')))
+        {
+            return null;
+        }
+
+        return ascii;
     }
 
     /// <summary>
