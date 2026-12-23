@@ -59,6 +59,7 @@ internal static partial class ActivityText
         ["logbook.source.register"] = "registered a Logbook source",
         ["logbook.source.approve"] = "approved a Logbook source",
         ["logbook.source.revoke"] = "revoked a Logbook source",
+        ["logbook.source.rotate"] = "replaced a Logbook source's key",
         ["apitoken.clear"] = "cleared ended API tokens",
         ["database.backup"] = "made a backup",
         ["database.backup.delete"] = "deleted a backup",

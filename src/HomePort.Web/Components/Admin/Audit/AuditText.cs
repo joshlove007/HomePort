@@ -200,6 +200,7 @@ internal static partial class AuditText
         ["logbook.source.register"] = "A Logbook source registered",
         ["logbook.source.approve"] = "Approved a Logbook source",
         ["logbook.source.revoke"] = "Revoked a Logbook source",
+        ["logbook.source.rotate"] = "A Logbook source replaced its key",
     };
 
     // Media requests from the homepage widgets: homepage.request.<verb>.
