@@ -218,6 +218,10 @@ else
     // Each value on its own, before escaping can hide a secret from the patterns; a secret's name masks all of its value.
     private static System.Text.Json.Nodes.JsonNode? Masked(System.Text.Json.Nodes.JsonNode? node) => node switch
     {
+        // Untrusted text with characters that could disguise it isn't shown (§2.5).
+        System.Text.Json.Nodes.JsonObject { Count: 1 } wrapper when wrapper["untrusted"] is System.Text.Json.Nodes.JsonValue text &&
+            text.GetValueKind() == JsonValueKind.String && !LogbookText.IsPlain(text.GetValue<string>()) =>
+            new System.Text.Json.Nodes.JsonObject { ["untrusted"] = LogbookText.Unusual },
         System.Text.Json.Nodes.JsonObject members => new System.Text.Json.Nodes.JsonObject(members.Select((member, index) => KeyValuePair.Create(
             // A name can be a secret itself. Names are letters and digits, so a numbered mask can't collide with one.
             AuditRedaction.LooksSecret(member.Key) ? AuditRedaction.Mask + index : member.Key,

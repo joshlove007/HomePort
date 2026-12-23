@@ -20,6 +20,9 @@ internal sealed record LogbookEvent(
 
 internal static partial class LogbookEvents
 {
+    /// <summary>Whether HomePort checks this type's data exactly (§2.4); others are kept as they are.</summary>
+    public static bool IsKnown(string type) => type is LogbookEvent.HeartbeatType or LogbookEvent.DroppedType;
+
     /// <summary>The event, when the body passes every rule for a sender of <paramref name="kind"/>; else null.</summary>
     public static LogbookEvent? Parse(ReadOnlyMemory<byte> body, string kind)
     {

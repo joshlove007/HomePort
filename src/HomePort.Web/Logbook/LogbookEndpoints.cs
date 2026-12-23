@@ -115,7 +115,8 @@ internal static partial class LogbookEndpoints
             return Problem(StatusCodes.Status400BadRequest, "bad-signature", "That key was replaced before the event happened.");
         }
 
-        var (status, refusal) = await LogbookIntake.AcceptAsync(call.Db, source.Id, parsed, body, signature, received, cancellationToken);
+        var (status, refusal) = await LogbookIntake.AcceptAsync(
+            call.Db, http.RequestServices.GetRequiredService<LogbookCaps>(), source.Id, parsed, body, signature, received, cancellationToken);
         var notifier = http.RequestServices.GetRequiredService<LogbookNotifier>();
         if (refusal is null)
         {

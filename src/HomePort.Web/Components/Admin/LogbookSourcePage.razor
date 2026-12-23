@@ -108,12 +108,9 @@ else
     internal static string Shown(LogbookSource source)
     {
         var name = source.Name;
-        if (name.StartsWith(' ') || name.EndsWith(' ') || name.EnumerateRunes().Any(rune => rune.Value != ' ' && System.Text.Rune.GetUnicodeCategory(rune) is
-                System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.PrivateUse
-                or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator
-                or System.Globalization.UnicodeCategory.SpaceSeparator))
+        if (!LogbookText.IsPlain(name))
         {
-            return "(hidden: unusual characters)";
+            return LogbookText.Unusual;
         }
 
         return HomePort.Web.Admin.Audit.AuditRedaction.LooksSecret(name) ? "(hidden: looks like a credential)" : name;

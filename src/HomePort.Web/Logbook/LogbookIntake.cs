@@ -3,23 +3,25 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Logbook;
 
+/// <summary>
+/// Acceptance records a source may have inside the past window: ordinary events, and its critical reserve (§7.2). Tests
+/// use smaller ones.
+/// </summary>
+internal sealed record LogbookCaps(int Ordinary = 100_000, int Critical = 1_000);
+
 /// <summary>Taking a parsed, verified event (docs/logbook-events.md §3 steps 11 to 13 and §7).</summary>
 internal static class LogbookIntake
 {
     public static readonly TimeSpan PastWindow = TimeSpan.FromDays(7);
     public static readonly TimeSpan FutureSkew = TimeSpan.FromMinutes(5);
 
-    /// <summary>Acceptance records a source may have inside the past window: ordinary events, and its critical reserve.</summary>
-    public const int Cap = 100_000;
-    public const int CriticalCap = 1_000;
-
     /// <summary>
     /// Records the event in one write-locked transaction and answers <c>accepted</c> or <c>duplicate</c>, or why not. The
     /// registration is read again inside, so a revocation that committed meanwhile wins.
     /// </summary>
     public static async Task<(string? Status, LogbookRefusal? Refusal)> AcceptAsync(
-        HomePortDb db, int sourceId, LogbookEvent e, ReadOnlyMemory<byte> body, LogbookSignature signature, DateTime received,
-        CancellationToken cancellationToken)
+        HomePortDb db, LogbookCaps caps, int sourceId, LogbookEvent e, ReadOnlyMemory<byte> body, LogbookSignature signature,
+        DateTime received, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         var source = await db.LogbookSources.FirstOrDefaultAsync(s => s.Id == sourceId, cancellationToken);
@@ -65,7 +67,7 @@ internal static class LogbookIntake
             // HomePort's own notes (no key) don't use the source's records.
             var recent = await db.LogbookEntries.CountAsync(
                 x => x.Source == e.Source && x.Time >= since && (x.Critical != null) == critical && x.KeyId != string.Empty, cancellationToken);
-            if (recent >= (critical ? CriticalCap : Cap))
+            if (recent >= (critical ? caps.Critical : caps.Ordinary))
             {
                 return Refused(StatusCodes.Status503ServiceUnavailable, critical ? "critical-store-full" : "store-full",
                     "This source has too many recent events. Retry later.");

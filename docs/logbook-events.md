@@ -1008,7 +1008,12 @@ All binary values are standard base64 unless a member name says otherwise.
 - `links` and `untrusted` test [2.6](#26-links) and the character rules of [2.5](#25-names-and-untrusted-text) on their own:
   `href` is `null` for a link that fails, and `ok` is `false` for text a sender must leave out (and HomePort shows as
   hidden).
-- The vectors use a second sender kind, `ship`, as if its owner scope existed already; HomePort's tests enable it.
+- A request with `repeat` is sent that many times, each expecting the same answer (for the per-token limit).
+- The vectors use a second sender kind, `ship`.
+- The cases about one sender's own types (a known A/B type without `critical`, a channel-change type sent with
+  `delivered`) come when HomePort implements that sender's catalogue.
+- HomePort writes the file with `HOMEPORT_WRITE_VECTORS=1 dotnet test ... --filter-class *LogbookVectorWriter`; the keys
+  stay, the signatures change.
 
 ### 11.2 Cases the file must have
 

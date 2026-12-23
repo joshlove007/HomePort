@@ -19,6 +19,7 @@ internal static partial class AdminApiSetup
         services.AddSingleton<IAuthorizationHandler, AdminApiAccessHandler>();
         services.AddAdminApiRateLimits();
         services.AddSingleton<Logbook.LogbookLimits>();
+        services.AddSingleton(new Logbook.LogbookCaps());
         services.AddSingleton<Logbook.LogbookNotifier>();
         services.AddHostedService(provider => provider.GetRequiredService<Logbook.LogbookNotifier>());
         services.AddAdminApiOpenApi();
