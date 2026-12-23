@@ -48,6 +48,10 @@
                     <MudTextField Immediate="true" @bind-Value="_form.Url" Label="SHIP URL" Placeholder="https://ship.example.com" Class="mt-2" Disabled="!_isAdmin"
                                   MaxLength="ShipAdmin.MaxUrlLength"
                                   HelperText="The address HomePort's server uses to reach SHIP. https, or plain http on your local network only." />
+                    @if (_fromDock is not null && _form.Url == _fromDock)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block" role="status">Filled in from the docked SHIP tab. Save to use it.</MudText>
+                    }
                     <MudTextField Immediate="true" @bind-Value="_token" Label="Metrics token" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin" autocomplete="new-password"
                                   MaxLength="HomePort.Integrations.Ship.ShipClient.MaxTokenLength"
                                   HelperText="Write-only. The token in SHIP's ship_metrics_token secret. Type it again when you change the URL." />
@@ -110,7 +114,17 @@
         _refreshSeconds = _form.RefreshMs / 1000;
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
         _saved.Take(Snapshot);
+        // Offered once, so Discard goes back to the saved settings. Filled in after the snapshot, so the unsaved-changes
+        // bar offers to save it.
+        _fromDock = !_offeredFromDock && _isAdmin && string.IsNullOrWhiteSpace(_form.Url)
+            ? await ReadAsync(db => ShipAdmin.DockedUrlAsync(db, new SettingsStore(db, Time), CancellationToken.None))
+            : null;
+        _offeredFromDock = true;
+        _form.Url = _fromDock ?? _form.Url;
     }
+
+    private string? _fromDock;
+    private bool _offeredFromDock;
 
     // With a saved address, the page says straight away whether SHIP answers, and what failed if it doesn't.
     private bool _checkedOnLoad;
@@ -121,7 +135,8 @@
         if (!_checkedOnLoad && _form is { } form)
         {
             _checkedOnLoad = true;
-            if (!string.IsNullOrWhiteSpace(form.Url))
+            // Only a saved address: nothing, a token file's token included, goes to an address the admin hasn't saved.
+            if (!string.IsNullOrWhiteSpace(form.Url) && _fromDock is null)
             {
                 await TestAsync();
                 StateHasChanged();

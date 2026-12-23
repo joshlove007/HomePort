@@ -3,6 +3,8 @@ using HomePort.Integrations;
 using HomePort.Integrations.Ship;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Dock;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Homepage.Widgets.Ship;
 
@@ -20,6 +22,23 @@ internal static class ShipAdmin
     public const string ReenterToken = "Enter the metrics token again when you change SHIP's URL.";
 
     public const string InvalidToken = "A SHIP metrics token is 16 to 4096 letters, digits and - . _ ~ + / =, as in SHIP's token file.";
+
+    /// <summary>SHIP's id in its Dock manifest.</summary>
+    public const string DockId = "io.github.joshlove007.ship";
+
+    /// <summary>Where the docked SHIP tab says SHIP is, to fill in an empty SHIP URL; null when none is docked.</summary>
+    public static async Task<string?> DockedUrlAsync(HomePortDb db, SettingsStore settings, CancellationToken cancellationToken)
+    {
+        var docked = (await DockApps.LoadAsync(settings, cancellationToken)).Apps;
+        var ids = docked.Keys.ToList();
+        var tabs = await db.Tabs.AsNoTracking().Where(t => ids.Contains(t.Id)).OrderBy(t => t.Id).ToListAsync(cancellationToken);
+        return tabs.Where(tab => DockApps.Applies(tab, docked[tab.Id]))
+            .Select(tab => docked[tab.Id])
+            .Where(app => DockManifest.FromSnapshot(app.Manifest, app.Origin)?.Id == DockId)
+            // The address SHIP was found under, which keeps a base path such as /ship.
+            .Select(app => app.ManifestBase?.TrimEnd('/') ?? app.Origin)
+            .FirstOrDefault(url => ShipSettings.UrlProblem(url) is null);
+    }
 
     /// <summary>Saves the settings and the token (<c>***Secure***</c> or null keeps it, empty removes it), and audits it.</summary>
     public static async Task<AdminError?> SaveAsync(

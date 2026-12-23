@@ -12,6 +12,7 @@ using HomePort.Web.SecurityAlerts;
 using HomePort.Web.SelfService;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace HomePort.Tests.Logbook;
 
@@ -232,7 +233,9 @@ public sealed class LogbookVectorTests
         var text = await response.Content.ReadAsStringAsync(Cancel);
         var expect = request["expect"]!.AsObject();
 
-        Assert.Equal((HttpStatusCode)expect["status"]!.GetValue<int>(), response.StatusCode);
+        Assert.True((HttpStatusCode)expect["status"]!.GetValue<int>() == response.StatusCode,
+            $"Expected {expect["status"]}, got {(int)response.StatusCode} {text}\n" +
+            string.Join('\n', factory.Logs.Entries.Where(e => e.Level >= LogLevel.Warning).Select(e => e.Message)));
         if (expect["code"] is { } code)
         {
             Assert.Equal(code.Text(), JsonNode.Parse(text)!["code"].Text());
