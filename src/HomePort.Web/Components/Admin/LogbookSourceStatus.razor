@@ -1,0 +1,26 @@
+@using HomePort.Web.Logbook
+
+@if (Source.State == LogbookSourceState.Revoked)
+{
+    <StatusBadge Status="AdminStatus.Off" Label="Revoked" />
+}
+else if (!LogbookSources.IsLive(Source, Now))
+{
+    <StatusBadge Status="AdminStatus.Off" Label="Ended with its token" />
+}
+else if (Source.State == LogbookSourceState.Pending)
+{
+    <StatusBadge Status="AdminStatus.NeedsSetup" Label="Waiting for approval" />
+}
+else
+{
+    <StatusBadge Status="AdminStatus.Ok" Label="Approved" />
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public LogbookSource Source { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public DateTime Now { get; set; }
+}
