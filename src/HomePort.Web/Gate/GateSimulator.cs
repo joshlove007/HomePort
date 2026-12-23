@@ -78,7 +78,7 @@ internal static class GateSimulator
     private static string Target(Uri address)
     {
         var text = address.OriginalString.Split('#')[0];
-        var slash = text.IndexOf('/', text.IndexOf("://", StringComparison.Ordinal) + 3);
-        return slash < 0 ? "/" : text[slash..];
+        var start = text.IndexOfAny(['/', '?'], text.IndexOf("://", StringComparison.Ordinal) + 3);
+        return start < 0 ? "/" : text[start] == '?' ? "/" + text[start..] : text[start..];
     }
 }

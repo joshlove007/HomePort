@@ -1204,6 +1204,7 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         Assert.Equal("Refused (403): local network only", Try("/private/x", user, "203.0.113.6").Verdict);
         // As the check reads it: dot segments are kept, so every rule applies.
         Assert.Equal("Refused (403): local network only", Try("/private/../", null, "203.0.113.6").Verdict);
+        Assert.Equal("Asked to sign in", Try("?next=/private", null, "203.0.113.6").Verdict);
         Assert.Null(HomePort.Web.Gate.GateSimulator.Try(config, hosts, [], new Uri("https://unknown.example.com/"), null, null));
     }
 
