@@ -73,8 +73,19 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         try
         {
             UserIdentifier.SyncAsync(this, async: false, CancellationToken.None).GetAwaiter().GetResult();
-            var saved = base.SaveChanges(acceptAllChangesOnSuccess);
-            transaction?.Commit();
+            if (transaction is null)
+            {
+                return base.SaveChanges(acceptAllChangesOnSuccess);
+            }
+
+            // Changes count as saved only once the transaction is committed, so a failed commit leaves them to save again.
+            var saved = base.SaveChanges(acceptAllChangesOnSuccess: false);
+            transaction.Commit();
+            if (acceptAllChangesOnSuccess)
+            {
+                ChangeTracker.AcceptAllChanges();
+            }
+
             return saved;
         }
         finally
@@ -91,10 +102,18 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         try
         {
             await UserIdentifier.SyncAsync(this, async: true, cancellationToken);
-            var saved = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
-            if (transaction is not null)
+            if (transaction is null)
             {
-                await transaction.CommitAsync(cancellationToken);
+                return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+            }
+
+            // Changes count as saved only once the transaction is committed, so a failed commit leaves them to save again.
+            // Once written, the commit isn't abandoned because the caller went away.
+            var saved = await base.SaveChangesAsync(acceptAllChangesOnSuccess: false, cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
+            if (acceptAllChangesOnSuccess)
+            {
+                ChangeTracker.AcceptAllChanges();
             }
 
             return saved;
