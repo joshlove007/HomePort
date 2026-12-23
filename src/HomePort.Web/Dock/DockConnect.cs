@@ -45,6 +45,12 @@ internal static class DockConnect
             return new(null, refusal);
         }
 
+        var gate = await DockGate.ReadAsync(services, url, host, cancellationToken);
+        if (gate.App is not null && gate.Problem is { } problem)
+        {
+            return new(null, problem);
+        }
+
         if (!services.GetRequiredService<FrameCheckGate>().TryStart(admin.Id!.Value))
         {
             return new(null, FrameCheckGate.LimitMessage);
@@ -105,12 +111,19 @@ internal static class DockConnect
             return (null, refusal);
         }
 
+        var gate = await DockGate.ReadAsync(services, new Uri(manifest.Origin), host, cancellationToken);
+        if (DockGate.Refusal(gate, manifest, request.GatedAcknowledged) is { } gatedRefusal)
+        {
+            return (null, gatedRefusal);
+        }
+        request = request with { Gated = gate.Gated };
+
         if (await DockApps.ConflictAsync(db, services.GetRequiredService<SettingsStore>(), manifest, draft.Id, cancellationToken) is { } conflict)
         {
             return (null, conflict);
         }
 
-        if ((await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).IdnHost, cancellationToken)).Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
+        if (!request.Gated && (await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).IdnHost, cancellationToken)).Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
         {
             return (null, "Tick the box accepting that the app receives HomePort's sign-in first.");
         }
@@ -127,7 +140,7 @@ internal static class DockConnect
     /// <paramref name="returnedSurfaces"/> its <c>surfaces</c> (1.1).
     /// </summary>
     public static async Task<DockOutcome> FinishAsync(IServiceProvider services, CurrentUser caller, string? state, string? result, string? returned,
-        string? returnedSurfaces, CancellationToken cancellationToken)
+        string? returnedSurfaces, CancellationToken cancellationToken, string? gated = null)
     {
         if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
         {
@@ -144,6 +157,11 @@ internal static class DockConnect
             return DockOutcome.Failed(result == "denied"
                 ? $"{pending.Manifest.Name}'s admin didn't approve it. Nothing was changed."
                 : $"{pending.Manifest.Name} couldn't finish pairing. Nothing was changed.");
+        }
+
+        if ((gated == "1") != pending.Request.Gated)
+        {
+            return DockOutcome.Failed("The app didn't acknowledge the same gated trust level HomePort asked for. Nothing was changed.");
         }
 
         var approved = DockRules.Tokens(returned);
@@ -329,8 +347,18 @@ internal static class DockConnect
             return DockOutcome.Failed(refusal);
         }
 
+        var gate = await DockGate.ReadAsync(services, new Uri(manifest.Origin), host, cancellationToken);
+        if (DockGate.Refusal(gate, manifest, request.GatedAcknowledged) is { } gatedRefusal)
+        {
+            return DockOutcome.Failed(gatedRefusal);
+        }
+        if (gate.Gated != request.Gated && !manual)
+        {
+            return DockOutcome.Failed("Whether HomePort's gate serves this app changed during pairing. Start again.");
+        }
+        request = request with { Gated = gate.Gated };
         var cookies = await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).IdnHost, cancellationToken);
-        if (cookies.Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
+        if (!request.Gated && cookies.Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
         {
             return DockOutcome.Failed($"HomePort's sign-in reaches {manifest.Name}'s address. Accept that on the tab first, or narrow HomePort__CookieDomain.");
         }
@@ -412,7 +440,8 @@ internal static class DockConnect
                 Paired = now,
                 PairedBy = admin.Username,
                 Manual = manual,
-                WeakerIsolationAccepted = request.WeakerIsolationAccepted && cookies.Any(c => c.SignIn),
+                Gated = request.Gated,
+                WeakerIsolationAccepted = !request.Gated && request.WeakerIsolationAccepted && cookies.Any(c => c.SignIn),
                 LastCheck = now,
                 LastCheckAllowed = true,
             };

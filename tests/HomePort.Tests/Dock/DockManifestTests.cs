@@ -135,7 +135,9 @@ public sealed class DockManifestTests
         var withStatus = Valid(With("status", """{"path": "/api/dock/v1/status"}"""));
         var withAgent = Valid(With("agent", """{"openapi": "/openapi.json"}"""));
 
-        Assert.Equal([new DockSurface("account.security", "/dock/surface/security", 160), new DockSurface("admin.user", "/dock/surface/user", 80)], manifest.Surfaces);
+        Assert.Equal([("account.security", "/dock/surface/security", 160), ("admin.user", "/dock/surface/user", 80)],
+            manifest.Surfaces.Select(s => (s.Name, s.Path, s.MinHeight)));
+        Assert.All(manifest.Surfaces, s => Assert.Empty(s.Subjects));
         Assert.Equal("/api/dock/v1/status", withStatus.StatusPath);
         Assert.Equal(new DockAgent(null, "/openapi.json"), withAgent.Agent);
     }
@@ -144,9 +146,35 @@ public sealed class DockManifestTests
     public void More_than_eight_surfaces_is_an_error()
     {
         var surfaces = string.Join(',', Enumerable.Range(0, 9).Select(i => $$"""
-            "s{{i}}": {"path": "/s{{i}}"}
+            "test.s{{i}}": {"path": "/s{{i}}"}
             """));
         Invalid(With("surfaces", $"{{{surfaces}}}"));
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("\"refused\"", false)]
+    [InlineData("\"future\"", false)]
+    [InlineData("true", false)]
+    [InlineData("\"allowed\"", true)]
+    public void Gated_permission_is_explicit_and_unknown_values_refuse(string? value, bool allowed)
+    {
+        var embed = value is null ? "{}" : $"{{\"hostGate\":{value}}}";
+        Assert.Equal(allowed, Valid(With("embed", embed)).HostGateAllowed);
+    }
+
+    [Fact]
+    public void Badges_and_typed_surface_subjects_are_checked()
+    {
+        var manifest = Valid(With("badges", """{"path":"/dock/badges"}"""));
+        Assert.Equal("/dock/badges", manifest.BadgesPath);
+        Invalid(With("badges", """{"path":"/dock/badges?q=1"}"""));
+        Invalid(With("badges", """{"path":"/dock/badges#x"}"""));
+        var subjects = Valid(With("surfaces", """{"rigging.wire":{"path":"/wire","subjects":["container","project","hostname"]}}"""));
+        Assert.Equal(["container", "project", "hostname"], subjects.Surfaces[0].Subjects);
+        Invalid(With("surfaces", """{"rigging.wire":{"path":"/wire","subjects":["container","container"]}}"""));
+        Invalid(With("surfaces", """{"account.security":{"path":"/","subjects":["hostname"]}}"""));
+        Invalid(With("surfaces", """{"admin.other":{"path":"/"}}"""));
     }
 
     [Fact]

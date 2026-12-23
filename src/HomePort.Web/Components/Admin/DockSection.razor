@@ -22,6 +22,10 @@
             {
                 <div class="mt-1"><span class="hp-chip hp-chip-warning">Weaker isolation</span> HomePort's sign-in still reaches this app's address (HomePort__CookieDomain).</div>
             }
+            @if (dock.Gated)
+            {
+                <div class="mt-1"><span class="hp-chip hp-chip-warning">Gated</span> HomePort serves this app through its own gate and can see everything it shows.</div>
+            }
         </MudAlert>
         @if (IsAdmin)
         {
@@ -91,6 +95,26 @@
             {
                 <p class="mt-2 mb-0">Tick what @manifest.Name may do from now on. Pairing again opens its own page for its admin, and the tab keeps what it has now until that's done.</p>
             }
+            @if (_gate?.App is not null)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-1">
+                    @DockGate.Notice(manifest.Name)
+                    <div>@(_gate.App.SendIdentityHeaders ? "The gate sends the signed-in person's identity to the app." : "The gate does not send the signed-in person's identity to the app.")</div>
+                    <div>Cookies the app gets: @_gate.Cookies</div>
+                    @if (_gate.SharedReaders.Count > 0)
+                    {
+                        <div>Other gate apps still reading the shared sign-in cookie: @string.Join(", ", _gate.SharedReaders).</div>
+                    }
+                </MudAlert>
+                @if (DockGate.Refusal(_gate, manifest, true) is { } reason)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true" Class="mt-1">@reason</MudAlert>
+                }
+                else
+                {
+                    <MudCheckBox T="bool" @bind-Value="_gatedAcknowledged" Dense="true" Color="Color.Error" Label="@DockGate.Notice(manifest.Name)" />
+                }
+            }
             @if (manifest.Sections.Count > 0)
             {
                 <p class="mt-2 mb-0">Its sections, shown in HomePort's menu: @string.Join(", ", manifest.Sections.Select(s => s.Label)). Each person only sees the ones @manifest.Name shows them.</p>
@@ -151,7 +175,7 @@
                     </MudAlert>
                 }
             }
-            @if (_cookies.Count > 0)
+            @if (_cookies.Count > 0 && _gate?.Gated != true)
             {
                 <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-1">
                     Because of HomePort__CookieDomain, browsers also send @AppHost: @string.Join("; ", _cookies.Select(c => $"{c.What} ({c.Name})")).
@@ -276,6 +300,8 @@
     private bool _sameSite;
     private bool _sameSiteConfirmed;
     private bool _acceptCookies;
+    private bool _gatedAcknowledged;
+    private DockGateInfo? _gate;
     private string? _hostProblem;
 
     private Uri Host => DockConnect.HostFor(Options, new Uri(Navigation.BaseUri));
@@ -294,7 +320,8 @@
     private bool Lookable => Detect ? DockableAddress : Dockable;
 
     private bool Ready => !_busy && _hostProblem is null && (!_manifest!.SameSiteRequired || !_sameSite || _sameSiteConfirmed) &&
-                          (!_cookies.Any(c => c.SignIn) || _acceptCookies);
+                          (_gate?.Gated == true ? _gatedAcknowledged : !_cookies.Any(c => c.SignIn) || _acceptCookies) &&
+                          (_gate is null || _manifest is null || DockGate.Refusal(_gate, _manifest, true) is null);
 
     protected override async Task OnInitializedAsync()
     {
@@ -446,7 +473,7 @@
             {
                 _manifest = null;
                 _limited = found.Error == FrameCheckGate.LimitMessage;
-                if (!quiet)
+                if (!quiet || found.Error?.Contains("gate", StringComparison.OrdinalIgnoreCase) == true)
                 {
                     Say(found.Error!, failed: true);
                 }
@@ -478,6 +505,7 @@
             // Consent is for this app only: never carried over from one looked up before.
             _sameSiteConfirmed = false;
             _acceptCookies = false;
+            _gatedAcknowledged = false;
             _capabilities.Clear();
             // Search starts unticked: it sends what people type to the app (protocol §12.4).
             _capabilities.UnionWith(DockGrants.Known(manifest.Capabilities, DockGrants.Capabilities).Where(token => token != "search"));
@@ -524,7 +552,8 @@
         _manifest = manifest;
         _manifestFor = address;
         _sameSite = DockSites.SameSite(AppHost, HostName);
-        _cookies = await DockSites.ReachingCookiesAsync(services, AppHost, CancellationToken.None);
+        _gate = await DockGate.ReadAsync(services, new Uri(manifest.Origin), Host, CancellationToken.None);
+        _cookies = _gate.Gated ? [] : await DockSites.ReachingCookiesAsync(services, AppHost, CancellationToken.None);
         _hostProblem = Uri.TryCreate(Options.PublicUrl, UriKind.Absolute, out var configured) &&
                        DockRules.Origin(configured) != DockRules.Origin(new Uri(Navigation.BaseUri))
             ? $"You're using HomePort at {DockRules.Origin(new Uri(Navigation.BaseUri))}, but its public address is {DockRules.Origin(configured)}. Open HomePort there to dock apps, so {manifest.Name} sends you back to the same place."
@@ -578,6 +607,7 @@
                 DockGrants.Surfaces, _ => true);
             _sameSiteConfirmed = true;
             _acceptCookies = dock.WeakerIsolationAccepted;
+            _gatedAcknowledged = false;
             _update = null;
             _reapproving = true;
         }
@@ -598,7 +628,7 @@
 
     private DockRequest Request => new([.. _capabilities.Where(token => token != "surfaces" && (token != "status" || (_manifest is not null && DockStatus.Possible(_manifest, Host)))),
         .. _surfaces.Count > 0 ? new[] { "surfaces" } : []],
-        [.. _permissions], [.. _sandbox], _acceptCookies) { Surfaces = [.. _surfaces] };
+        [.. _permissions], [.. _sandbox], _acceptCookies) { Surfaces = [.. _surfaces], GatedAcknowledged = _gatedAcknowledged, Gated = _gate?.Gated == true };
 
     // The manifest on show still belongs to the address in the editor.
     private bool Current()

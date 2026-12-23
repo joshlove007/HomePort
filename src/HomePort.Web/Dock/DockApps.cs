@@ -40,6 +40,11 @@ public sealed class DockApp
     /// <summary>Paired without the app's pairing page: its admin added HomePort by hand (protocol §10.8).</summary>
     public bool Manual { get; set; }
 
+    public bool Gated { get; set; }
+
+    /// <summary>Gated docking is paused while its gate or proof no longer matches.</summary>
+    public bool GatedPaused { get; set; }
+
     /// <summary>The admin accepted at pairing that a HomePort sign-in cookie reaches the app's host (protocol §13.5).</summary>
     public bool WeakerIsolationAccepted { get; set; }
 

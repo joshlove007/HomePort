@@ -11,6 +11,10 @@ internal sealed record DockRequest(IReadOnlyList<string> Capabilities, IReadOnly
 {
     /// <summary>The surfaces ticked (protocol §8.3); asked for only with the <c>surfaces</c> capability.</summary>
     public IReadOnlyList<string> Surfaces { get; init; } = [];
+
+    public bool GatedAcknowledged { get; init; }
+
+    public bool Gated { get; init; }
 }
 
 /// <summary>A pairing on its way through the app's approval page (protocol §10.2), bound to the admin and their session.</summary>
@@ -75,6 +79,11 @@ internal sealed class DockPairing(TimeProvider time)
         if (permissions.Count > 0)
         {
             parameters = [.. parameters, ("permissions", DockRules.Join(permissions))];
+        }
+
+        if (request.Gated)
+        {
+            parameters = [.. parameters, ("gated", "1")];
         }
 
         var query = string.Join('&', parameters.Select(p => $"{p.Name}={Uri.EscapeDataString(p.Value)}"));

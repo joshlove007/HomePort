@@ -142,6 +142,12 @@ internal sealed class SessionCookieManager : ICookieManager
         var legacy = _inner.GetRequestCookie(context, SessionCookie.LegacyName);
         if (!string.IsNullOrEmpty(legacy))
         {
+            if (context.RequestServices.GetRequiredService<HomePort.Data.SettingsStore>()
+                .GetAsync<SigninSettings>(SigninSettings.Section, context.RequestAborted).GetAwaiter().GetResult().RetireLegacySessionCookie)
+            {
+                return null;
+            }
+
             SessionCookie.NoteLegacy(context);
         }
 

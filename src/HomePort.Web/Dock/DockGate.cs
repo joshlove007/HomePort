@@ -1,0 +1,78 @@
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Gate;
+using HomePort.Web.Gate.Proxy;
+using HomePort.Web.Hosting;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Dock;
+
+/// <summary>The gated trust level (Dock 1.2 §13.7), separate from ordinary cookie-scope warnings.</summary>
+internal sealed record DockGateInfo(GatedApp? App, bool Active, string? Problem, bool ForwardAuthOnly, string? Cookies, IReadOnlyList<string> SharedReaders)
+{
+    public bool Gated => Active && App is not null;
+}
+
+internal static class DockGate
+{
+    public static async Task<DockGateInfo> ReadAsync(IServiceProvider services, Uri app, Uri host, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var settings = services.GetRequiredService<SettingsStore>();
+        var gate = await settings.GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
+        var name = GateSettings.NormalizeHostName(app.IdnHost);
+        var entry = await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).ToListAsync(cancellationToken);
+        var found = entry.FirstOrDefault(a => GateSettings.NormalizeHostName(a.Host) == name);
+        var signin = await settings.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
+        var forwardOnly = signin.OrganizrCookieOnlyForForwardAuth(services.GetRequiredService<HomePortOptions>());
+        var active = found is { Enabled: true } && gate.ProxyEnabled && services.GetRequiredService<GateConfig>().Enabled;
+        var readers = entry.Where(a => a.Enabled && a.Id != found?.Id && !a.HostOnlyCookie).Select(a => a.Host).ToList();
+        var cookies = found is null ? null : found.ForwardCookies == GateCookieForwarding.OnlyNamed
+            ? (found.CookieAllowList.Count == 0 ? "No app cookies (the list is empty)." : string.Join(", ", found.CookieAllowList))
+            : "All cookies the browser sends, except HomePort's own credentials.";
+        string? problem = null;
+        if (found is not null && !active)
+        {
+            problem = "HomePort's gate isn't serving this app: turn the gate on and enable this gate entry.";
+        }
+        else if (active && (app.Scheme != Uri.UriSchemeHttps || !app.IsDefaultPort || host.Scheme != Uri.UriSchemeHttps || !DockSites.SameSite(app.IdnHost, host.IdnHost)))
+        {
+            problem = "Gated docking needs HomePort and the app on the same site, both over https, at exactly the gate host on the default port.";
+        }
+        else if (active && found is not null)
+        {
+            if (!found.PreserveHost) problem = "Turn on Send the public host name for this gate app.";
+            else if (found.InjectBar) problem = "Turn off the HomePort bar for this gate app.";
+            else if (found.Framing != GateFraming.AppDecides) problem = "Set Showing inside HomePort to Let the app decide for this gate app.";
+            else if (found.FixHttpRedirects) problem = "Turn off Fix http:// redirects for this gate app.";
+            else if (found.PassPortalCookies) problem = "Turn off Pass the Organizr cookie for this gate app.";
+            else if (!found.HostOnlyCookie) problem = "Turn on Host-only cookie for this gate app.";
+            else if (!forwardOnly) problem = "Set Where the Organizr cookie signs people in to Only for forward auth (or Automatic with a shared cookie domain).";
+            else if (!signin.RetireLegacySessionCookie) problem = "Turn on Retire the legacy homeport_session cookie on Admin > Sign-in before pairing a gated app.";
+        }
+
+        return new(found, active, problem, forwardOnly, cookies, readers);
+    }
+
+    public static string? Refusal(DockGateInfo info, DockManifest manifest, bool acknowledged = false)
+    {
+        if (info.App is null)
+        {
+            return null;
+        }
+
+        if (info.Problem is { } problem)
+        {
+            return problem;
+        }
+
+        if (!manifest.HostGateAllowed)
+        {
+            return $"{manifest.Name} doesn't allow gated docking (embed.hostGate must be allowed). HomePort's gate already sees everything it shows.";
+        }
+
+        return acknowledged ? null : $"Acknowledge that HomePort serves {manifest.Name} through its own gate and can see everything it shows; docking adds no separation.";
+    }
+
+    public static string Notice(string name) => $"HomePort serves {name} through its own gate, so HomePort can see everything {name} shows. Docking adds no separation between them.";
+}

@@ -71,6 +71,9 @@ internal sealed class SigninSettings
     /// </summary>
     public bool OrganizrCookieHostOnly { get; set; }
 
+    /// <summary>Retires the pre-migration homeport_session fallback, required before gated docking.</summary>
+    public bool RetireLegacySessionCookie { get; set; }
+
     /// <summary>What <see cref="OrganizrCookieForwardAuthOnly"/> means now, with its default applied.</summary>
     public bool OrganizrCookieOnlyForForwardAuth(Hosting.HomePortOptions options) =>
         OrganizrCookieForwardAuthOnly ?? !string.IsNullOrWhiteSpace(options.CookieDomain);

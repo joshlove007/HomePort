@@ -29,7 +29,7 @@ internal static class DockSites
     /// <summary>
     /// Why an app on <paramref name="app"/> can't be docked into HomePort on <paramref name="host"/>, or null: never
     /// HomePort's own host on any port (a same-origin frame could lift its own sandbox, and cookies aren't kept apart by
-    /// port), and never an app HomePort's gate serves (HomePort would sit in its traffic, protocol §2.3).
+    /// port); an app HomePort's gate serves must be explicitly allowed by its manifest (protocol §13.7).
     /// </summary>
     public static async Task<string?> RefusalAsync(HomePortDb db, Uri app, Uri host, CancellationToken cancellationToken)
     {
@@ -40,8 +40,8 @@ internal static class DockSites
         }
 
         var hosts = await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).Select(a => a.Host).ToListAsync(cancellationToken);
-        return hosts.Any(gated => Gate.GateSettings.NormalizeHostName(gated) == appHost)
-            ? "HomePort's gate serves this app, so HomePort would see everything it shows. Dock apps are loaded straight from their own address: take it off the gate first."
+        return hosts.Any(gated => Gate.GateSettings.NormalizeHostName(gated) == appHost) && (app.Scheme != Uri.UriSchemeHttps || !app.IsDefaultPort)
+            ? "HomePort's gate serves this host. Gated docking needs exactly https:// with the default port."
             : null;
     }
 
