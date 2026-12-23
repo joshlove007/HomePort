@@ -250,7 +250,10 @@ public sealed class LogbookVectorTests
         }
 
         await factory.Services.GetRequiredService<LogbookNotifier>().ScanAsync(Cancel);
-        var added = (await EntriesAsync(factory)).Where(e => before.All(b => b.Id != e.Id)).ToList();
+        var after = await EntriesAsync(factory);
+        // Nothing sent changes what's stored (a duplicate with another body least of all).
+        Assert.All(before, b => Assert.Equal(Stored(b), Stored(after.Single(a => a.Id == b.Id))));
+        var added = after.Where(e => before.All(b => b.Id != e.Id)).ToList();
         var parsed = expect["parsed"];
         if (parsed is null || parsed["type"].Text() == LogbookEvent.HeartbeatType)
         {
@@ -275,6 +278,9 @@ public sealed class LogbookVectorTests
             Assert.Equal(expect["known"]!.GetValue<bool>(), LogbookEvents.IsKnown(parsed["type"].Text()));
         }
     }
+
+    private static (string, string, string, bool, string, string?, DateTime, DateTime) Stored(LogbookEntry e) =>
+        (Convert.ToBase64String(e.Body), e.KeyId, e.Signature, e.DeliveredBySource, e.Severity, e.Critical, e.Time, e.Received);
 
     // The sources' events; HomePort's own notes have no key.
     private static Task<List<LogbookEntry>> EntriesAsync(HomePortFactory factory) =>
