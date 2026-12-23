@@ -22,6 +22,7 @@ internal static class OidcAdminActions
     public const string AdminGroupsAdminOnly = "Only Admins can map people to the Admin or Co-Admin group.";
     public const string UnknownClientAuth = "Choose how HomePort proves itself to the provider: a client secret, nothing (a public client) or, for Entra ID, a certificate.";
     public const string InvalidPin = "A pinned signing key must be a SHA-256 thumbprint: 43 characters of base64url.";
+    public const string TooManyPins = "At most 20 pinned signing keys may be saved.";
     public const string ReenterClientSecret =
         "Enter the client secret again, or clear it. You changed where HomePort finds this provider (the discovery URL or tenant), " +
         "and HomePort only sends a stored secret to the provider it was saved for.";
@@ -90,7 +91,13 @@ internal static class OidcAdminActions
                 return UnknownClientAuth;
             }
 
-            if (OidcKeyPins.Normalize(submitted.PinnedKeys) is var pins && (pins.Count > OidcKeyPins.MaxPins || !pins.All(OidcKeyPins.IsWellFormed)))
+            var pins = OidcKeyPins.Normalize(submitted.PinnedKeys);
+            if (pins.Count > OidcKeyPins.MaxPins)
+            {
+                return TooManyPins;
+            }
+
+            if (!pins.All(OidcKeyPins.IsWellFormed))
             {
                 return InvalidPin;
             }

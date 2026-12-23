@@ -77,7 +77,8 @@
     results.setAttribute('aria-busy', 'true');
     status.textContent = 'Searching…';
     try {
-      const response = await fetch(searchPath + encodeURIComponent(query), {
+      const segment = query === '.' || query === '..' ? query + ' ' : query;
+      const response = await fetch(searchPath + encodeURIComponent(segment), {
         credentials: 'same-origin',
         cache: 'no-store',
         headers: { Accept: 'application/json' },

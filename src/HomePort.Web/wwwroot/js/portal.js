@@ -748,7 +748,7 @@
     const frame = frameOf(pane);
     const clean = dock?.cleanPath(path, pane.dataset.dockOrigin);
     const last = asked.get(pane);
-    if (!frame || clean === null || clean === undefined || dockPage(pane)?.path === clean ||
+    if (!frame || clean === null || clean === undefined || (dockPage(pane)?.path === clean && (!last || last.path === clean)) ||
         (last?.path === clean && Date.now() - last.at < 1000)) {
       return;
     }
@@ -769,6 +769,10 @@
     if (kind === 'location') {
       // Kept on the frame, so a pane that's closed after a while (timeout "close") opens again at the same page.
       frameOf(pane).dataset.src = pane.dataset.dockOrigin + event.detail.path;
+      const last = asked.get(pane);
+      if (last && last.path !== event.detail.path) {
+        return;
+      }
       asked.delete(pane);
       paneLinks(pane, frameOf(pane).dataset.src);
       if (pane.dataset.state === 'pending' || pane.dataset.state === 'loading') {
