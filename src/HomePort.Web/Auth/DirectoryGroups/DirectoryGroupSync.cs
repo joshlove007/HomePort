@@ -214,16 +214,14 @@ internal static partial class DirectoryGroupSync
 
     /// <summary>
     /// For a group change made by hand (the Users page, the users API), inside the caller's write transaction: a directory
-    /// account, or any account with a directory link, moving up to Co-Admin or Admin loses the local copy of its directory
-    /// password that sign-ins saved while it was below that, its security stamp changes and its sessions end (sessions don't
-    /// check the stamp, so an open one would otherwise carry on with the new rights), as when the mapping promotes it. True
-    /// when it did; the caller saves the account and names <see cref="PasswordCleared"/> in its audit entry, after the group change.
+    /// account moving up to Co-Admin or Admin loses the local copy of its directory password that sign-ins saved while it
+    /// was below that, its security stamp changes and its sessions end (sessions don't check the stamp, so an open one
+    /// would otherwise carry on with the new rights), as when the mapping promotes it. True when it did; the caller saves
+    /// the account and names <see cref="PasswordCleared"/> in its audit entry, after the group change.
     /// </summary>
     public static async Task<bool> ForgetPasswordCopyOnPromotionAsync(HomePortDb db, User user, int from, int to, CancellationToken cancellationToken)
     {
-        if (to > GroupLevels.CoAdmin || to >= from || user.PasswordHash is null ||
-            (user.AuthSource != DirectoryIdentity.Provider &&
-             !await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken)))
+        if (user.AuthSource != DirectoryIdentity.Provider || to > GroupLevels.CoAdmin || to >= from || user.PasswordHash is null)
         {
             return false;
         }

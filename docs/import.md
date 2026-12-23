@@ -141,7 +141,9 @@ directory. With `both`, new imports therefore keep accounts local (`AuthSource` 
 without creating directory links. An Admin can explicitly link a real directory account on **Admin > Users > More
 actions > Link to directory**. An Admin or Co-Admin needs that explicit link before directory sign-in can reach them
 (auth-and-sso.md §9 item 11). An ordinary account may also gain a link after a successful directory sign-in under its
-own user name.
+own user name. Such a linked account that isn't a directory account can't be moved up to Co-Admin or Admin until an
+Admin chooses **Make local** (then **Link to directory** if it should use the directory), so it's never left without a
+way to sign in.
 
 With `external`, Organizr only let people in through the directory, so each imported account is linked by user name and
 becomes a directory account.

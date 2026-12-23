@@ -320,7 +320,7 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
     }
 
     [Fact]
-    public async Task A_promotion_of_a_linked_account_that_isnt_a_directory_account_drops_the_copy_too()
+    public async Task A_linked_account_that_isnt_a_directory_account_cant_be_made_an_admin()
     {
         await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser });
         AddPerson("ida", "HP Power");
@@ -334,9 +334,12 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         });
         using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("linked-promoting-admin", null, GroupLevels.Admin));
 
-        (await PutAsync(admin, $"/api/v2/users/{ida.Id}", new { group_id = GroupLevels.Admin })).AssertSuccess("User info updated");
+        (await PutAsync(admin, $"/api/v2/users/{ida.Id}", new { group_id = GroupLevels.Admin })).AssertError(HttpStatusCode.Conflict,
+            "ida has a directory link but isn't a directory account. Choose Make local first, then Link to directory if they should sign in with the directory.");
 
-        Assert.Null((await UserAsync("ida")).PasswordHash);
+        var kept = await UserAsync("ida");
+        Assert.NotEqual(GroupLevels.Admin, kept.GroupId);
+        Assert.NotNull(kept.PasswordHash);
     }
 
     [Fact]
