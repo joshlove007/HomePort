@@ -52,7 +52,13 @@ public sealed class DockStatusTests : IClassFixture<HomePortFactory>
             });
         }
 
-        return await _factory.SignedInClientAsync(user);
+        var client = _factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://homepage.example.test"), AllowAutoRedirect = false,
+        });
+        using var response = await client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Ct);
+        response.EnsureSuccessStatusCode();
+        return client;
     }
 
     private static string ConnectSrc(HttpResponseMessage response) =>
@@ -93,6 +99,36 @@ public sealed class DockStatusTests : IClassFixture<HomePortFactory>
 
         Assert.Equal("connect-src 'self'", ConnectSrc(users));
         Assert.DoesNotContain("data-hp-dock-status-source", await users.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stale_cross_site_grant_is_skipped_for_a_working_same_site_source()
+    {
+        await DockAsync();
+        await _factory.UpdateAsync(async db =>
+        {
+            var store = new SettingsStore(db, TimeProvider.System);
+            var apps = await DockApps.LoadAsync(store, Ct);
+            var existing = apps.Apps.Single();
+            var cross = new Tab { Id = -1, Name = "Cross site", Url = "https://ship.other.test/", Image = "dashboard-icons::ship", Enabled = true, GroupId = GroupLevels.User, Type = TabType.Iframe };
+            db.Tabs.Add(cross);
+            await db.SaveChangesAsync(Ct);
+            var manifest = System.Text.Json.Nodes.JsonNode.Parse(existing.Value.Manifest)!.AsObject();
+            apps.Apps[cross.Id] = new DockApp { Origin = "https://ship.other.test", Manifest = manifest.ToJsonString(), Grants = "status" };
+            await store.SaveAsync(DockApps.Section, apps, Ct);
+        });
+        var host = new Uri("https://homepage.example.test");
+        var source = await _factory.QueryAsync(db => DockStatus.FindAsync(db, new SettingsStore(db, TimeProvider.System), GroupLevels.User, host, Ct));
+        Assert.Equal(FakeDockApp.Origin, source?.Origin);
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Tabs.RemoveRange(db.Tabs.Where(t => t.Id == -1));
+            await db.SaveChangesAsync(Ct);
+            var store = new SettingsStore(db, TimeProvider.System);
+            var apps = await DockApps.LoadAsync(store, Ct);
+            apps.Apps.Remove(-1);
+            await store.SaveAsync(DockApps.Section, apps, Ct);
+        });
     }
 
     [Fact]

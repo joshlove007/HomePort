@@ -37,13 +37,33 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
 
         public HomePortFactory Host { get; }
 
-        public Fixture() => Host = new HomePortFactory
+        public Func<Task>? BeforeFrame { get; set; }
+
+        public Fixture()
         {
-            Settings = [("HomePort:PublicUrl", HostUrl)],
-            TestServices = services => services.AddSingleton(new DockFetchSettings(TimeSpan.FromMinutes(5), (_, _) => new KeptHandler(App.Handler))),
-        };
+            Host = new HomePortFactory
+            {
+                Settings = [("HomePort:PublicUrl", HostUrl)],
+                TestServices = services => services.AddSingleton(new DockFetchSettings(TimeSpan.FromMinutes(5), (_, _) => new InterceptFrame(App.Handler, this))),
+            };
+        }
 
         private const string HostUrl = "https://homepage.example.test";
+
+        private sealed class InterceptFrame(HttpMessageHandler inner, Fixture owner) : HttpMessageHandler
+        {
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                if (request.RequestUri?.AbsolutePath == "/" && owner.BeforeFrame is { } before)
+                {
+                    owner.BeforeFrame = null;
+                    await before();
+                }
+
+                using var invoker = new HttpMessageInvoker(inner, disposeHandler: false);
+                return await invoker.SendAsync(request, cancellationToken);
+            }
+        }
 
         public async ValueTask DisposeAsync()
         {
@@ -464,6 +484,22 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         var (tab, dock) = await SavedAsync("Undock me");
         Assert.NotNull(tab);
         Assert.Null(dock);
+    }
+
+    [Fact]
+    public async Task A_demotion_during_the_framing_probe_refuses_the_write()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        _fixture.BeforeFrame = () => _fixture.Host.UpdateAsync(db => db.Users.Where(u => u.Id == admin.Id)
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.CoAdmin), Ct));
+
+        var outcome = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Demoted during docking"), Ct));
+
+        Assert.False(outcome.Succeeded);
+        Assert.Equal(DockConnect.AdminsOnly.Message, outcome.Message);
+        Assert.Null((await SavedAsync("Demoted during docking")).Tab);
     }
 
     [Fact]

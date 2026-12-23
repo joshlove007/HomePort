@@ -256,6 +256,27 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
     }
 
     [Fact]
+    public async Task Redirects_keep_the_least_trusted_fetch_site()
+    {
+        _factory.App.Respond = (request, _) =>
+        {
+            if (request.RequestUri!.Port == 8443)
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri("https://portal.example.test/final");
+                return Task.FromResult(redirect);
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        };
+        var check = new FrameCheck(new FrameCheckSettings(TimeSpan.FromSeconds(5), _ => _factory.App), Microsoft.Extensions.Logging.Abstractions.NullLogger<FrameCheck>.Instance);
+
+        await check.CheckAsync("https://portal.example.test:8443/", new Uri("https://portal.example.test"), Ct);
+
+        Assert.Equal(["same-site", "same-site"], _factory.App.Requests.Select(r => r.Headers.GetValues("Sec-Fetch-Site").Single()));
+    }
+
+    [Fact]
     public async Task Redirects_to_another_host_are_not_followed()
     {
         _factory.App.Respond = (request, _) =>

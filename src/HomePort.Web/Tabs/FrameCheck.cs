@@ -81,6 +81,7 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
         }
 
         var host = uri.IdnHost;
+        var site = FetchSite(uri, portal);
         // Browsers make an exception for this computer's own addresses, so those aren't mixed content (and aren't contacted).
         if (portal.Scheme == Uri.UriSchemeHttps && uri.Scheme == Uri.UriSchemeHttp && !IsLoopbackHost(uri))
         {
@@ -105,8 +106,8 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
                 {
                     request.Headers.TryAddWithoutValidation("Sec-Fetch-Dest", "iframe");
                     request.Headers.TryAddWithoutValidation("Sec-Fetch-Mode", "navigate");
-                    request.Headers.TryAddWithoutValidation("Sec-Fetch-Site", SameOrigin(uri, portal) ? "same-origin"
-                        : Dock.DockSites.SameSite(uri, portal) ? "same-site" : "cross-site");
+                    site = LeastTrusted(site, FetchSite(uri, portal));
+                    request.Headers.TryAddWithoutValidation("Sec-Fetch-Site", site);
                 }
                 using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token);
                 if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
@@ -292,6 +293,12 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
 
     private static bool SameOrigin(Uri a, Uri b) =>
         a.Scheme == b.Scheme && a.Port == b.Port && string.Equals(a.IdnHost, b.IdnHost, StringComparison.OrdinalIgnoreCase);
+
+    private static string FetchSite(Uri app, Uri portal) => SameOrigin(app, portal) ? "same-origin"
+        : Dock.DockSites.SameSite(app, portal) ? "same-site" : "cross-site";
+
+    private static string LeastTrusted(string a, string b) =>
+        a == "cross-site" || b == "cross-site" ? "cross-site" : a == "same-site" || b == "same-site" ? "same-site" : "same-origin";
 
     private static string Origin(Uri uri) => uri.GetLeftPart(UriPartial.Authority);
 

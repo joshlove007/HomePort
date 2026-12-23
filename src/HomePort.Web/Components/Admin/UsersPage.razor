@@ -232,7 +232,7 @@
         {
             var store = new SettingsStore(db, Time);
             var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section);
-            return (await DockStatus.FindAsync(db, store, Caller.GroupId, CancellationToken.None), ldap.DirectoryType == "activeDirectory");
+            return (await DockStatus.FindAsync(db, store, Caller.GroupId, DockConnect.HostFor(Options, new Uri(Navigation.BaseUri)), CancellationToken.None), ldap.DirectoryType == "activeDirectory");
         });
         if (_status is not null && HttpContext is { Response.HasStarted: false } http)
         {

@@ -370,6 +370,12 @@ internal static class DockConnect
         var gateChanged = false;
         var error = await AdminWrite.RunAsync(db, async () =>
         {
+            if (await AdminPage.ResolveCallerAsync(db, admin, now, cancellationToken) is not { GroupId: GroupLevels.Admin } current)
+            {
+                return AdminsOnly;
+            }
+
+            admin = current;
             // Checked again inside the write, so two pairings finishing together can't both dock one origin.
             if (await DockApps.ConflictAsync(db, settings, manifest, draft.Id, cancellationToken) is { } conflict)
             {
