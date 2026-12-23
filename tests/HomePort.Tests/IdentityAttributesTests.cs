@@ -155,8 +155,16 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
         Assert.Equal("held@corp.example", (await UserAsync("fay")).PrincipalName);
         Assert.Equal([IdentityField.Email], (await SkippedAsync(fay.Id)).Select(s => s.Field).Order());
 
-        // Without the directory link there's nothing to say any more.
+        // Without the directory link there's nothing to say any more, and linking again doesn't bring the old note back.
+        var link = await fixture.Factory.QueryAsync(db => db.ExternalLogins.AsNoTracking().SingleAsync(l => l.UserId == fay.Id, Cancel));
         await fixture.Factory.UpdateAsync(db => db.ExternalLogins.Where(l => l.UserId == fay.Id).ExecuteDeleteAsync(Cancel));
+        Assert.Empty(await SkippedAsync(fay.Id));
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            (link.Id, link.Linked) = (0, DateTime.UtcNow.AddSeconds(1));
+            db.ExternalLogins.Add(link);
+            await db.SaveChangesAsync(Cancel);
+        });
         Assert.Empty(await SkippedAsync(fay.Id));
     }
 
