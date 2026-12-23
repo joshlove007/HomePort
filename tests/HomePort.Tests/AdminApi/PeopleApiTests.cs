@@ -154,7 +154,13 @@ public sealed class PeopleApiTests : IClassFixture<HomePortFactory>
 
         using var notRenamed = await SendAsync(HttpMethod.Patch, $"/groups/{GroupLevels.User}", token, """{ "name": "Admins" }""");
         using var reimaged = await SendAsync(HttpMethod.Patch, $"/groups/{id}", token, """{ "image": "plugins/images/groups/user.png" }""", ifMatch: created.Headers.ETag!.Tag);
-        using var renamed = await SendAsync(HttpMethod.Patch, $"/groups/{id}", high, $$"""{ "name": "{{name}} 2" }""");
+        // A group may be called what the gate calls its "anyone signed in" threshold; by name, people get the group.
+        using var renamed = await SendAsync(HttpMethod.Patch, $"/groups/{id}", high, """{ "name": "Anyone signed in" }""");
+        var member = await _factory.AddUserAsync(Unique("api-member"), GroupLevels.User);
+        using var joined = await SendAsync(HttpMethod.Patch, $"/users/{member.Id}", token, """{ "group": "anyone signed in" }""");
+        Assert.Equal(id, JsonElement.Parse(await joined.Content.ReadAsStringAsync(Cancel)).GetProperty("group").GetInt32());
+        using var left = await SendAsync(HttpMethod.Patch, $"/users/{member.Id}", token, """{ "group": "User" }""");
+        Assert.Equal(HttpStatusCode.OK, left.StatusCode);
         using var coAdminDefault = await SendAsync(HttpMethod.Patch, $"/groups/{GroupLevels.CoAdmin}", token, """{ "default": true }""");
         using var builtIn = await SendAsync(HttpMethod.Delete, $"/groups/{GroupLevels.User}", token);
         using var deleted = await SendAsync(HttpMethod.Delete, $"/groups/{id}", token);
@@ -166,7 +172,7 @@ public sealed class PeopleApiTests : IClassFixture<HomePortFactory>
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
 
         var audit = await _factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => (a.Via == $"api:{tokenId}" || a.Via == $"api:{highId}") && a.Action != "api.refused").OrderBy(a => a.Id).Select(a => a.Action).ToListAsync(Cancel));
-        Assert.Equal(["group.create", "group.update", "group.update", "group.delete"], audit);
+        Assert.Equal(["group.create", "group.update", "group.update", "user.update", "user.update", "group.delete"], audit);
     }
 
     private async Task<(string Token, int Id)> TokenAsync(params string[] scopes)

@@ -3,7 +3,6 @@ using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
-using HomePort.Web.Gate.Proxy;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -322,6 +321,14 @@ internal static class UsersApiEndpoints
         : !UserRules.SameIdentifier(Trimmed(user.Email), Trimmed(form.Email)) ? call.HighRisk("Changing an account's email address", HighRefusal)
         : null;
 
+    /// <summary>A group given as its level or its stored name (ignoring case); the gate's own aliases don't apply to people.</summary>
+    private static int? GroupLevel(JsonElement value, IEnumerable<(int Id, string Name)> groups) => value.ValueKind switch
+    {
+        JsonValueKind.Number when value.TryGetInt32(out var number) => number,
+        JsonValueKind.String => groups.Where(g => string.Equals(g.Name, value.GetString()!.Trim(), StringComparison.OrdinalIgnoreCase)).Select(g => (int?)g.Id).FirstOrDefault(),
+        _ => null,
+    };
+
     private static string? Trimmed(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     /// <summary>Runs shared code that audits without a Via, then gives its entries this call's Via.</summary>
@@ -394,7 +401,7 @@ internal static class UsersApiEndpoints
         {
             var groups = (await db.Groups.AsNoTracking().OrderBy(g => g.Id).Select(g => new { g.Id, g.Name }).ToListAsync(cancellationToken))
                 .Select(g => (g.Id, g.Name)).ToList();
-            if (body.Group is { } element && GateImport.GroupId(element, groups) is >= 0 and <= GroupLevels.Max and var id)
+            if (body.Group is { } element && GroupLevel(element, groups) is >= 0 and <= GroupLevels.Max and var id)
             {
                 form.GroupId = id;
             }
