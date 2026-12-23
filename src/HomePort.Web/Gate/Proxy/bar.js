@@ -20,6 +20,7 @@
   const filterFrom = 12;
   const refreshAfter = 30000;
   // The gate leaves the launcher out where the page's CSP wouldn't let it fetch from HomePort (connect-src).
+  // The small profile still comes from this app's own origin, so a strict CSP doesn't lose the picture or settings link.
   const launcherOn = document.currentScript?.dataset.homeportLauncher !== 'off';
   const topStyle = config.style === 'top';
 
@@ -383,7 +384,8 @@
     const key = room.changed.get(target) || {};
     // First time, or the page set its own value since: that's the one to give back.
     if (!key[property] || target.style.getPropertyValue(property) !== key[property].set) {
-      key[property] = { value: target.style.getPropertyValue(property), priority: target.style.getPropertyPriority(property) };
+      key[property] = { value: target.style.getPropertyValue(property), priority: target.style.getPropertyPriority(property),
+        computed: property === 'top' ? getComputedStyle(target).top : null };
     }
     target.style.setProperty(property, value, 'important');
     key[property].set = target.style.getPropertyValue(property);
@@ -494,10 +496,27 @@
       const top = parseFloat(style.top);
       const box = target.getBoundingClientRect();
       if (style.position === 'fixed' && !Number.isNaN(top) && !ours(target, 'height') && top < windowHeight && box.bottom > windowHeight + 1) {
-        override(target, 'height', `calc(100vh - ${Math.round(top)}px)`);
+        const inset = style.boxSizing === 'content-box'
+          ? [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth].reduce((total, value) => total + (parseFloat(value) || 0), 0)
+          : 0;
+        override(target, 'height', `calc(100vh - ${Math.round(top)}px${inset ? ` - ${Number(inset.toFixed(2))}px` : ''})`);
       }
     };
-    for (const target of document.body.getElementsByTagName('*')) {
+    const elements = [...document.body.getElementsByTagName('*')];
+    // A clipped drawer can start below a fixed header (MudBlazor: top 64px) rather than at the window's top. Treat
+    // that as the same layout anchor, but never move popups, menus or floating tooltips that happen to be nearby.
+    const anchors = elements.filter(target => {
+      if (target === host || !(target instanceof HTMLElement)) {
+        return false;
+      }
+      const style = getComputedStyle(target);
+      const box = target.getBoundingClientRect();
+      const saved = ours(target, 'top') ? room.changed.get(target).top : null;
+      const top = parseFloat(saved?.computed || saved?.value || (saved ? '0' : style.top));
+      return /^(fixed|sticky)$/.test(style.position) && !translated(style) && top === 0 && box.width >= window.innerWidth * .6 &&
+        box.height >= 24 && box.height <= 120 && (style.position === 'sticky' ? sticksToWindow(target) : heldByWindow(target));
+    }).map(target => target.getBoundingClientRect().height);
+    for (const target of elements) {
       if (target === host || !(target instanceof HTMLElement)) {
         continue;
       }
@@ -516,7 +535,10 @@
       const top = parseFloat(style.top);
       const box = target.getBoundingClientRect();
       const coversWindow = box.width >= window.innerWidth * 0.9 && box.height >= windowHeight * 0.9;
-      if (style.top === 'auto' || Number.isNaN(top) || top < 0 || top >= barHeight || translated(style) ||
+      const belowHeader = style.position === 'fixed' && (parseFloat(style.left) === 0 || parseFloat(style.right) === 0) &&
+        box.width <= Math.min(window.innerWidth * .9, 480) && box.height >= windowHeight * .3 &&
+        box.bottom >= windowHeight - 2 && anchors.some(height => Math.abs(top - height) <= 2);
+      if (style.top === 'auto' || Number.isNaN(top) || top < 0 || (top >= barHeight && !belowHeader) || translated(style) ||
           box.width === 0 || box.height === 0 || coversWindow ||
           (style.position === 'sticky' ? !sticksToWindow(target) : !heldByWindow(target))) {
         continue;
@@ -735,6 +757,7 @@
   // What HomePort says about the person: kept for the next page, and the bar redrawn when it changed.
   const learn = (data, themeFresh) => {
     const signedIn = data.signedIn === true;
+    const known = data.signedIn === true || data.signedIn === false;
     // The app's own tab when HomePort knows it (an app made from a tab), else the first tile on this app's address.
     const here = !signedIn ? null
       : data.here && typeof data.here === 'object' ? data.here
@@ -742,10 +765,10 @@
         ? data.groups.flatMap(group => (Array.isArray(group?.apps) ? group.apps : [])).find(app => app?.current === true)
         : null;
     const next = {
-      theme: !themeFresh ? profile.theme : themes.includes(data.theme) ? data.theme : 'system',
-      avatar: signedIn ? safeUrl(data.avatar) : null,
-      admin: signedIn ? safeUrl(data.admin) : null,
-      app: appOf(here),
+      theme: !launcherOn || !themeFresh ? profile.theme : themes.includes(data.theme) ? data.theme : 'system',
+      avatar: !known ? profile.avatar : signedIn ? safeUrl(data.avatar) : null,
+      admin: !known ? profile.admin : signedIn ? safeUrl(data.admin) : null,
+      app: !known || (signedIn && !launcherOn && !('here' in data) && !Array.isArray(data.groups)) ? profile.app : appOf(here),
     };
     const redraw = next.avatar !== profile.avatar || next.admin !== profile.admin || JSON.stringify(next.app) !== JSON.stringify(profile.app);
     Object.assign(profile, next);
@@ -753,6 +776,8 @@
     applyTheme();
     if (redraw) {
       render(true);
+    } else if (isMenuOpen()) {
+      fillMenu();
     }
   };
 
@@ -925,6 +950,10 @@
 
   // On each page (for the theme, the picture and the settings link) and again when the launcher opens after a while.
   const load = retrying => {
+    const source = launcherOn ? config.apps : config.profile;
+    if (!source) {
+      return;
+    }
     if (isOpen() && (!answer || retrying)) {
       showLoading();
       panel.focus();
@@ -935,7 +964,7 @@
     loading = true;
     // After any theme write under way, so the answer carries the choice just made.
     const asked = themeChoices;
-    themeWrites.then(() => fetch(config.apps, { credentials: 'include', cache: 'no-store', mode: 'cors', redirect: 'error' })
+    themeWrites.then(() => fetch(source, { credentials: 'include', cache: 'no-store', mode: launcherOn ? 'cors' : 'same-origin', redirect: 'error' })
       .then(response => {
         if (!response.ok) {
           throw new Error('HomePort answered ' + response.status);
@@ -1063,12 +1092,24 @@
     return created;
   };
 
+  const focusMenu = (href, theme) => {
+    const again = [...menu.querySelectorAll('a, button')].find(item =>
+      href ? item.getAttribute('href') === href : theme && item.getAttribute('data-theme') === theme);
+    (again || accountButton)?.focus();
+  };
+
   // Filled when it opens, so it says what HomePort said last (signed in or not, the settings link).
   const fillMenu = () => {
+    const active = menu.contains(root.activeElement) ? root.activeElement : null;
+    const activeHref = active?.getAttribute('href');
+    const activeTheme = active?.getAttribute('data-theme');
     const items = [];
     if (answer?.signedIn === false) {
       items.push(menuLink(safeUrl(answer.signInUrl) || config.portal, paths.account, 'Sign in to HomePort'));
     } else {
+      if (answer?.signedIn === null && answer.signInUrl) {
+        items.push(menuLink(safeUrl(answer.signInUrl) || config.portal, paths.account, 'Sign in to HomePort'));
+      }
       items.push(menuLink(safeUrl(config.account) || config.portal, paths.account, 'Account'));
       if (profile.admin) {
         items.push(menuLink(profile.admin, paths.settings, 'Settings'));
@@ -1077,6 +1118,9 @@
     items.push(element('hr'), themeChoice(), element('hr'), menuLink(config.portal, paths.home, 'Back to HomePort'));
     items.push(...[signOutLink('', true)].filter(Boolean));
     menu.replaceChildren(...items);
+    if (active) {
+      focusMenu(activeHref, activeTheme);
+    }
   };
 
   const setMenuOpen = (open, returnFocus) => {
@@ -1247,6 +1291,9 @@
   // Draws the bar for the current state; the open launcher stays open, and focus goes back to the control just used.
   const render = keepFocus => {
     const active = keepFocus ? root.activeElement?.className : null;
+    const menuFocus = keepFocus && menu.contains(root.activeElement) ? root.activeElement : null;
+    const menuHref = menuFocus?.getAttribute('href');
+    const menuTheme = menuFocus?.getAttribute('data-theme');
     const asTop = topStyle && !state.mini && !fallback;
     if (!asTop) {
       // The pill has no account menu: its launcher's footer holds those links.
@@ -1256,7 +1303,9 @@
     place(asTop);
     container.replaceChildren(asTop ? buildTop() : buildPill());
     setRoom(asTop && config.pushDown === true);
-    if (active) {
+    if (menuFocus && isMenuOpen()) {
+      focusMenu(menuHref, menuTheme);
+    } else if (active) {
       const again = container.querySelector(`.${active.split(' ')[0]}`) || container.querySelector('button, a');
       again?.focus();
     }
@@ -1318,7 +1367,7 @@
     html.append(host);
   });
   observer.observe(html, { childList: true });
-  if (launcherOn) {
+  if (launcherOn || config.profile) {
     load(false);
   }
 })(__HOMEPORT_BAR_CONFIG__);

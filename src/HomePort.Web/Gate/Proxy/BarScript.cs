@@ -46,7 +46,7 @@ internal static class BarScript
             return;
         }
 
-        var script = Encoding.UTF8.GetBytes(Build(SignInLinks.PortalBase(http), route));
+        var script = Encoding.UTF8.GetBytes(Build(SignInLinks.PortalBase(http), route, route.PublicBase(http.Request.Scheme, http.Request.Host)));
         var etag = $"\"{Convert.ToHexStringLower(SHA256.HashData(script))[..16]}\"";
         var headers = response.Headers;
         headers.ContentType = "text/javascript; charset=utf-8";
@@ -68,7 +68,7 @@ internal static class BarScript
     }
 
     /// <summary>The script for one app (<paramref name="portalBase"/> without a trailing slash).</summary>
-    internal static string Build(string portalBase, GateRoute route)
+    internal static string Build(string portalBase, GateRoute route, string? appBase = null)
     {
         var app = route.PathPrefix is { } path ? $"path={Uri.EscapeDataString(path)}" : $"host={Uri.EscapeDataString(route.Host)}";
         return Build(new BarConfig(
@@ -80,7 +80,8 @@ internal static class BarScript
             $"{portalBase}{BarApps.Path}?{app}",
             portalBase + "/account",
             $"{portalBase}{BarApps.ThemePath}?{app}",
-            portalBase + Auth.SignOutEndpoints.SignOutPath));
+            portalBase + Auth.SignOutEndpoints.SignOutPath,
+            (appBase ?? (route.PathPrefix is { } pathPrefix ? portalBase + pathPrefix : BarApps.OriginFor(route.Host, new Uri(portalBase)))) + BarProfile.ProfilePath));
     }
 
     /// <summary>Every value is JSON-encoded, which also escapes <c>&lt;</c>, quotes and line separators.</summary>
@@ -114,5 +115,6 @@ internal static class BarScript
         [property: JsonPropertyName("apps")] string Apps,
         [property: JsonPropertyName("account")] string Account,
         [property: JsonPropertyName("theme")] string Theme,
-        [property: JsonPropertyName("signOut")] string SignOut);
+        [property: JsonPropertyName("signOut")] string SignOut,
+        [property: JsonPropertyName("profile"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Profile = null);
 }
