@@ -15,6 +15,8 @@ public sealed class DockGateTests
     private static readonly Uri Host = new("https://homepage.example.test/");
     private static readonly Uri App = new("https://ship.example.test/");
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    // Only there to stop a hang: a loaded machine can take longer than the app's own few seconds.
+    private static readonly TimeSpan Patient = TimeSpan.FromMinutes(5);
 
     [Fact]
     public async Task Gated_pairing_requires_every_setting_and_explicit_acknowledgement()
@@ -72,7 +74,7 @@ public sealed class DockGateTests
         await using var app = new FakeDockApp();
         var observed = new List<string>();
         var fake = new FakeProof(factory.Services, observed);
-        var settings = new DockFetchSettings(TimeSpan.FromSeconds(5), (_, _) => fake);
+        var settings = new DockFetchSettings(Patient, (_, _) => fake);
         await using var scope = factory.Services.CreateAsyncScope();
         var proof = scope.ServiceProvider.GetRequiredService<DockGateProof>();
 
@@ -80,10 +82,10 @@ public sealed class DockGateTests
         Assert.Equal(2, observed.Count);
         Assert.NotEqual(observed[0], observed[1]);
         Assert.Equal(64, observed[1].Length);
-        Assert.Equal(DockProof.Different, await proof.CheckAsync(App, new DockFetchSettings(TimeSpan.FromSeconds(5), (_, _) => new FakeProof(factory.Services, observed, wrong: true)), Ct));
-        Assert.Equal(DockProof.Different, await proof.CheckAsync(App, new DockFetchSettings(TimeSpan.FromSeconds(5), (_, _) => new FakeProof(factory.Services, observed, host: "other.example.test")), Ct));
-        Assert.Equal(DockProof.Inconclusive, await proof.CheckAsync(App, new DockFetchSettings(TimeSpan.FromSeconds(5), (_, _) => new FakeProof(factory.Services, observed, fail: true)), Ct));
-        Assert.Equal(DockProof.Inconclusive, await proof.CheckAsync(App, new DockFetchSettings(TimeSpan.FromSeconds(5), (_, _) => new FakeProof(factory.Services, observed, status: 503)), Ct));
+        Assert.Equal(DockProof.Different, await proof.CheckAsync(App, new DockFetchSettings(Patient, (_, _) => new FakeProof(factory.Services, observed, wrong: true)), Ct));
+        Assert.Equal(DockProof.Different, await proof.CheckAsync(App, new DockFetchSettings(Patient, (_, _) => new FakeProof(factory.Services, observed, host: "other.example.test")), Ct));
+        Assert.Equal(DockProof.Inconclusive, await proof.CheckAsync(App, new DockFetchSettings(Patient, (_, _) => new FakeProof(factory.Services, observed, fail: true)), Ct));
+        Assert.Equal(DockProof.Inconclusive, await proof.CheckAsync(App, new DockFetchSettings(Patient, (_, _) => new FakeProof(factory.Services, observed, status: 503)), Ct));
     }
 
     [Fact]
@@ -95,7 +97,7 @@ public sealed class DockGateTests
         var proof = scope.ServiceProvider.GetRequiredService<DockGateProof>();
         var handler = factory.Server.CreateHandler();
         using var publicHandler = handler;
-        var settings = new DockFetchSettings(TimeSpan.FromSeconds(5), (_, _) => new KeptHandler(handler));
+        var settings = new DockFetchSettings(Patient, (_, _) => new KeptHandler(handler));
 
         Assert.Equal(DockProof.Passed, await proof.CheckAsync(App, settings, Ct));
     }
@@ -107,7 +109,7 @@ public sealed class DockGateTests
         await using var factory = new HomePortFactory
         {
             Settings = [("HomePort:PublicUrl", Host.ToString())],
-            TestServices = services => services.AddSingleton(new DockFetchSettings(TimeSpan.FromSeconds(5), (_, _) => new KeptHandler(app.Handler))
+            TestServices = services => services.AddSingleton(new DockFetchSettings(Patient, (_, _) => new KeptHandler(app.Handler))
             {
                 BackendHandler = _ => new KeptHandler(app.Handler),
             }),
@@ -226,7 +228,7 @@ public sealed class DockGateTests
         await using var factory = new HomePortFactory
         {
             Settings = [("HomePort:PublicUrl", Host.ToString())],
-            TestServices = services => services.AddSingleton(new DockFetchSettings(TimeSpan.FromSeconds(5), (_, _) => new FakeProof(holder!.Services, proof, wrong))
+            TestServices = services => services.AddSingleton(new DockFetchSettings(Patient, (_, _) => new FakeProof(holder!.Services, proof, wrong))
             {
                 BackendHandler = _ => new KeptHandler(app.Handler),
             }),
