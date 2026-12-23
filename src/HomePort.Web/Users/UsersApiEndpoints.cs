@@ -149,7 +149,7 @@ internal static class UsersApiEndpoints
             return problem!;
         }
 
-        var form = new UserForm { GroupId = await DefaultGroupAsync(call.Db, cancellationToken) };
+        var form = new UserForm();
         if (await ApplyAsync(call.Db, body, sent, form, cancellationToken) is { } invalid)
         {
             return invalid;
@@ -160,6 +160,12 @@ internal static class UsersApiEndpoints
         int? created = null;
         var error = await AdminWrite.RunAsync(call.Db, async () =>
         {
+            // Read under the write lock, so a default changed meanwhile isn't overwritten with the old one.
+            if (!sent.Contains("group"))
+            {
+                form.GroupId = await DefaultGroupAsync(call.Db, cancellationToken);
+            }
+
             var lastBefore = await AdminAudit.LastIdAsync(call.Db, cancellationToken);
             if (await UserFormSave.CreateAsync(call.Db, call.Caller, form, call.Time, Components.Admin.PasswordDialog.MinimumLength, cancellationToken) is { } refused)
             {
