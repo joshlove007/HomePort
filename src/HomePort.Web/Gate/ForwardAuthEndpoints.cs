@@ -144,6 +144,13 @@ internal static class ForwardAuthEndpoints
             return await AppCheckAsync(http, app, cancellationToken);
         }
 
+        // An app named outright that can't be used here (unknown, turned off, or the caller isn't a trusted proxy) is
+        // refused: the group check could let in more than the app's own rules would. Only app=auto falls back to it.
+        if (query["app"] is { Count: > 0 } named && !(named.Count == 1 && named[0] == "auto"))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
         var threshold = await ThresholdAsync(http, query["group"].FirstOrDefault(), GroupLevels.AnySignedIn, cancellationToken);
         var caller = await ForwardAuthCaller.ResolveAsync(http, allowApiKey: false, cancellationToken);
         if (GroupLevels.Allows(caller.GroupId, threshold))
@@ -161,9 +168,9 @@ internal static class ForwardAuthEndpoints
     }
 
     /// <summary>
-    /// The gate app whose rules <c>?app=</c> asks for, or null for the group check: <c>app=auto</c> is the app named by
+    /// The gate app whose rules <c>?app=</c> asks for, or null: <c>app=auto</c> is the app named by
     /// <c>X-Forwarded-Host</c>, any other value names the app's host itself. Only a trusted proxy can ask (its forwarded
-    /// client address and page are what the rules go by), and a name that is no enabled app's leaves the group check.
+    /// client address and page are what the rules go by), and only for an enabled app.
     /// </summary>
     private static GateRoute? RequestedApp(HttpContext http)
     {

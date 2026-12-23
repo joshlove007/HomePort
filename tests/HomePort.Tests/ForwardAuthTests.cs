@@ -1067,26 +1067,29 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
     }
 
     [Fact]
-    public async Task App_checks_never_believe_forwarded_headers_from_anyone_but_a_trusted_proxy_and_fall_back_to_the_group_check()
+    public async Task App_checks_never_believe_forwarded_headers_from_anyone_but_a_trusted_proxy()
     {
         var host = await AddAppAsync("spoof", app => (app.Mode, app.LanCidrs, app.PathRules) =
             (GateMode.Lan, ["192.168.0.0/24"], [new GatePathRule { Prefix = "/api", Access = GatePathAccess.Public }]));
 
         // A client calling HomePort directly, claiming a LAN address, the app's host and a public page.
         using var untrusted = await SendAsync("/auth/check?app=auto", from: "203.0.113.5", headers: [.. App(host, "192.168.0.10"), ("X-Forwarded-Uri", "/api")]);
-        using var untrustedPinned = await SendAsync($"/auth/check?app={host}", from: "203.0.113.5", headers: [.. App(host, "192.168.0.10"), ("X-Forwarded-Uri", "/api")]);
+        using var untrustedPinned = await SendAsync($"/auth/check?app={host}&group=999", from: "203.0.113.5", headers: [.. App(host, "192.168.0.10"), ("X-Forwarded-Uri", "/api")]);
         using var untrustedEveryone = await SendAsync("/auth/check?app=auto&group=999", from: "203.0.113.5", headers: App(host, "203.0.113.6"));
-        // A trusted proxy naming a host that is no app's: the group check, as without ?app=.
+        // app=auto naming a host that is no app's: the group check, as without ?app=.
         using var unknown = await SendAsync("/auth/check?app=auto", headers: App("nothing.example.com", "192.168.0.10"));
+        using var unknownEveryone = await SendAsync("/auth/check?app=auto&group=999", headers: App("nothing.example.com", "203.0.113.6"));
+        // An app named outright that can't be used is refused, whatever the group says.
         using var unknownPinned = await SendAsync("/auth/check?app=nothing.example.com&group=999", headers: App(host, "203.0.113.6"));
-        using var twice = await SendAsync($"/auth/check?app=auto&app={host}", headers: App(host, "192.168.0.10"));
+        using var twice = await SendAsync($"/auth/check?app=auto&app={host}&group=999", headers: App(host, "192.168.0.10"));
 
         Assert.Equal(HttpStatusCode.Unauthorized, untrusted.StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, untrustedPinned.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, untrustedPinned.StatusCode);
         Assert.Equal(HttpStatusCode.OK, untrustedEveryone.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, unknown.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, unknownPinned.StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, twice.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, unknownEveryone.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, unknownPinned.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, twice.StatusCode);
     }
 
     [Fact]

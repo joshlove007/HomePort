@@ -56,7 +56,7 @@ does. Blocked and disabled accounts have no valid session, so they only pass `99
 
 | Query | Meaning |
 | --- | --- |
-| `group` | The threshold above. Default `998`. With `app`, only used when the app isn't found. |
+| `group` | The threshold above. Default `998`. With `app=auto`, only used when the app isn't found. |
 | `app` | `auto`, or an app's host: decide by that app's rules on Admin > Gate instead, see [One app's rules](#one-apps-rules). |
 | `rd` | Optional page to return to after signing in. Otherwise HomePort builds it from `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Uri` (or `X-Original-URI`), only when the request comes from a trusted proxy. Either way it must be on a protected host (or HomePort's public host); an `X-Forwarded-Host` that isn't one gives a link without `rd`. These endpoints are the only place HomePort reads `X-Forwarded-Host`. |
 | `redirect=1` | Answer a `302` to the sign-in page instead of the `401`, for proxies that pass the check's answer to the browser (Traefik, Caddy). |
@@ -233,7 +233,9 @@ location @homeport_signin {
 
 Leave the **Custom locations** tab empty and **Cache Assets** off for this host: a custom location, and the
 location for images, scripts and styles that **Cache Assets** adds, skip the check (and the cache would hand one
-person's files to everyone).
+person's files to everyone). The host's **Access List** stops applying too, because Nginx Proxy Manager only writes it
+into the `location /` this snippet replaces: set it to Publicly Accessible and use the app's LAN mode or rules on
+Admin > Gate (`?app=`), or copy its `allow` and `deny` lines into the `location /` above.
 
 ## One app's rules
 
@@ -243,17 +245,18 @@ its mode (sign-in everywhere, LAN skips sign-in, LAN only, sign-in on some paths
 to be on Admin > Gate and enabled, with a host of its own; **Proxy the hosts below** can stay off, since HomePort
 doesn't proxy anything here.
 
-| `app=` | Which app |
-| --- | --- |
-| `auto` | The one whose host the proxy names in `X-Forwarded-Host` (its last entry, port ignored). For a single middleware shared by every app (Traefik, Caddy). |
-| A host, `sonarr.example.com` | That one, whatever the request says. For a block written per app (nginx, Nginx Proxy Manager), where a browser's own `X-Forwarded-Host` can't change the answer. |
+| `app=` | Which app | When it can't be used |
+| --- | --- | --- |
+| `auto` | The one whose host the proxy names in `X-Forwarded-Host` (its last entry, port ignored). For a single middleware shared by every app (Traefik, Caddy). | The group check, as without `app` |
+| A host, `sonarr.example.com` | That one, whatever the request says. For a block written per app (nginx, Nginx Proxy Manager), where a browser's own `X-Forwarded-Host` can't change the answer. | `403` for everyone |
 
 - **Only from a trusted proxy.** The rules go by what the proxy says about the browser's request, so HomePort only
-  looks at `app` when the check comes straight from `HomePort__TrustedProxyNetworks`. From anywhere else, `app` is
-  ignored and `group` decides, as it would without it.
-- **An app it can't find changes nothing.** A host that is no enabled app's (or a path-mode app's, or HomePort's own)
-  gets the group check: `group`, or anyone signed in by default. So `?app=auto&group=4` is the rules where an app has
-  them and Users and up everywhere else.
+  applies them when the check comes straight from `HomePort__TrustedProxyNetworks`.
+- **When the app can't be used** (the check isn't from a trusted proxy, or the host is no enabled app's, a path-mode
+  app's or HomePort's own): `app=auto` gets the group check, `group` or anyone signed in by default, so
+  `?app=auto&group=4` is the rules where an app has them and Users and up everywhere else. An app named outright gets
+  a `403`, whatever `group` says: falling back could let in more than that app's rules would. Turning such an app off
+  on Admin > Gate therefore shuts it, as it would in the gate.
 - **The client** is the proxy's `X-Forwarded-For` entry (the last one), as in the gate. A proxy that names no client
   is never on the LAN.
 - **The page** is the proxy's `X-Forwarded-Uri` or `X-Original-URI`, decoded as HomePort decodes the paths it serves.
