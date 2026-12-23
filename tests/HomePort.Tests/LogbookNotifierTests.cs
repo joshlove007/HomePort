@@ -109,6 +109,7 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
         Assert.Null(LogbookPage.Link(Body("apps"), "https://rigging.example.com"));
         Assert.Null(LogbookPage.Link(Body("/a?u=javascript:1"), "https://rigging.example.com"));
         Assert.Null(LogbookPage.Link(Body("/reset?token=x1"), "https://rigging.example.com"));
+        Assert.Null(LogbookPage.Link(Body("/reset?to%6ben=x1"), "https://rigging.example.com"));
     }
 
     [Fact]
