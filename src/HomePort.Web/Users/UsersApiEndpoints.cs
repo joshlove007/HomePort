@@ -97,7 +97,7 @@ internal static class UsersApiEndpoints
             .ProducesValidationProblem(StatusCodes.Status422UnprocessableEntity);
 
         users.MapDelete("/{id:int}", DeleteAsync)
-            .RequireAdminApi(AgentScopes.Users)
+            .RequireAdminApi(AgentScopes.Users, risk: AdminRisk.High)
             .WithName("users.delete")
             .WithSummary("Delete an account and what's only theirs; takes If-Match")
             .Produces(StatusCodes.Status204NoContent)
@@ -246,19 +246,14 @@ internal static class UsersApiEndpoints
     {
         var error = await AdminWrite.RunAsync(call.Db, async () =>
         {
-            if (await call.Db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken) is not { } user)
+            if (await ViewAsync(call, id, cancellationToken) is not { } view)
             {
                 return NotFound;
             }
 
-            if (ETags.Mismatch((await ViewAsync(call, id, cancellationToken))!.ETag, ifMatch) is { } changedSince)
+            if (ETags.Mismatch(view.ETag, ifMatch) is { } changedSince)
             {
                 return changedSince;
-            }
-
-            if (user.GroupId <= GroupLevels.CoAdmin && call.HighRisk("Deleting an Admin or Co-Admin", HighRefusal) is { } high)
-            {
-                return high;
             }
 
             return await StampedAsync(call, () => UserFormSave.DeleteAsync(call.Db, call.Caller, id, call.Time, cancellationToken), cancellationToken);

@@ -70,12 +70,16 @@ public sealed class PeopleApiTests : IClassFixture<HomePortFactory>
         using var unlock = await SendAsync(HttpMethod.Patch, $"/users/{id}", token, """{ "locked": false }""");
         Assert.Equal("auth.high-risk", await CodeAsync(unlock));
 
+        // Deleting frees the name and address for someone else to claim, so it's High risk too.
         using var signedOut = await SendAsync(HttpMethod.Delete, $"/users/{id}/sessions", token);
-        using var deleted = await SendAsync(HttpMethod.Delete, $"/users/{id}", token);
+        using var notDeleted = await SendAsync(HttpMethod.Delete, $"/users/{id}", token);
+        var (high, highId) = await RawTokenAsync(AgentScopes.Users, AgentScopes.AdminHigh);
+        using var deleted = await SendAsync(HttpMethod.Delete, $"/users/{id}", high);
         Assert.Equal(HttpStatusCode.NoContent, signedOut.StatusCode);
+        Assert.Equal("auth.high-risk", await CodeAsync(notDeleted));
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
 
-        var audit = await _factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Via == $"api:{tokenId}" && a.Action != "api.refused").OrderBy(a => a.Id).Select(a => a.Action).ToListAsync(Cancel));
+        var audit = await _factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => (a.Via == $"api:{tokenId}" || a.Via == $"api:{highId}") && a.Action != "api.refused").OrderBy(a => a.Id).Select(a => a.Action).ToListAsync(Cancel));
         Assert.Equal(["user.create", "user.update", "user.signout-all", "user.delete"], audit);
     }
 
