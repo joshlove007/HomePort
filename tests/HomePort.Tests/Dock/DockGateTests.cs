@@ -256,6 +256,10 @@ public sealed class DockGateTests
         Assert.True((await DockApps.FindAsync(services.GetRequiredService<SettingsStore>(), saved.TabId!.Value, Ct))!.Gated);
         Assert.True(await db.GatedApps.AnyAsync(a => a.TabId == tab.Id, Ct));
         Assert.Equal(App.ToString(), (await db.Tabs.FindAsync([tab.Id], Ct))!.Url);
+        tab.GroupId = GroupLevels.Admin;
+        var synced = await AppAddresses.SyncAsync(db, services, caller, TimeProvider.System, tab, new AppAddressRequest());
+        Assert.NotNull(synced.Outcome);
+        Assert.Equal(GroupLevels.Admin, db.GatedApps.Single().MinGroupId);
 
         wrong = true;
         var recheck = await DockConnect.CheckAgainAsync(services, caller, saved.TabId.Value, Host, Ct);

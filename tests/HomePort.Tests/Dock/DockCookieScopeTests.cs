@@ -129,6 +129,9 @@ public sealed class DockCookieScopeTests : IClassFixture<DockCookieScopeTests.Fi
         using var response = await client.SendAsync(request, Ct);
         Assert.Equal(System.Net.HttpStatusCode.Redirect, response.StatusCode);
         Assert.Equal("https://portal.example.test/signin?rd=%2Faccount", response.Headers.Location!.AbsoluteUri);
+        using var publicHost = new HttpRequestMessage(HttpMethod.Get, "http://portal.example.test/signin");
+        using var fallback = await client.SendAsync(publicHost, Ct);
+        Assert.Equal(System.Net.HttpStatusCode.OK, fallback.StatusCode);
     }
 
     [Theory]
