@@ -675,6 +675,10 @@ public sealed partial class AdminApiTests : IClassFixture<HomePortFactory>
         Assert.All(routes.EnumerateObject(), path => Assert.StartsWith("/api/v2", path.Name, StringComparison.Ordinal));
         Assert.Equal(GroupLevels.CoAdmin, routes.GetProperty("/api/v2/categories").GetProperty("get").GetProperty("x-homeport-group").GetInt32());
         Assert.True(routes.TryGetProperty("/api/v2/auth/{group}", out _));
+        static IEnumerable<string?> Query(JsonElement operation) =>
+            operation.GetProperty("parameters").EnumerateArray().Where(p => p.GetProperty("in").GetString() == "query").Select(p => p.GetProperty("name").GetString());
+        Assert.Contains("includeGroups", Query(routes.GetProperty("/api/v2/users").GetProperty("get")));
+        Assert.Contains("blacklist", Query(routes.GetProperty("/api/v2/auth/{group}").GetProperty("get")));
         // Every placeholder in a path is declared, as OpenAPI requires.
         Assert.All(routes.EnumerateObject(), path => Assert.All(path.Value.EnumerateObject(), operation =>
             Assert.All(System.Text.RegularExpressions.Regex.Matches(path.Name, @"\{([^}]+)\}"), placeholder =>

@@ -12,7 +12,7 @@ internal static class HomepageCompatEndpoints
 
     public static void MapHomepageCompat(this RouteGroupBuilder api)
     {
-        api.MapGet("/homepage/image", HomepageImages.GetAsync);
+        api.MapGet("/homepage/image", HomepageImages.GetAsync).WithCompatQuery("source", "img", "height", "width", "type", "key");
 
         // A Later route (docs/spec/api/index.md) stubbed with 501: fetching any URL a caller names is a request forgery
         // risk, and the spec doesn't narrow it down enough to offer safely. The body is never read.

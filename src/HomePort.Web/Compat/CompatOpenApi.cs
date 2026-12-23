@@ -10,6 +10,9 @@ namespace HomePort.Web.Compat;
 /// <summary>The lowest-privileged group level a compat route lets in (0 is Admin), for its OpenAPI operation.</summary>
 internal sealed record CompatGroupLevel(int MaxLevel);
 
+/// <summary>Query parameters a compat route reads from the request, for its OpenAPI operation.</summary>
+internal sealed record CompatQuery(IReadOnlyList<string> Names);
+
 /// <summary>
 /// The Organizr-compatible routes' OpenAPI document at <c>/openapi/compat.json</c>, served like the admin API's
 /// (<see cref="AdminApiOpenApi"/>). The handlers read their own bodies, so it lists routes, parameters and levels, not
@@ -18,6 +21,10 @@ internal sealed record CompatGroupLevel(int MaxLevel);
 internal static partial class CompatOpenApi
 {
     public const string DocumentName = "compat";
+
+    public static TBuilder WithCompatQuery<TBuilder>(this TBuilder builder, params string[] names)
+        where TBuilder : IEndpointConventionBuilder =>
+        builder.WithMetadata(new CompatQuery(names));
 
     public static void AddCompatOpenApi(this IServiceCollection services) => services.AddOpenApi(DocumentName, options =>
     {
@@ -50,6 +57,7 @@ internal static partial class CompatOpenApi
 
             // Handlers that read a route value from the request rather than take it still need it declared.
             AddPathParameters(operation, context.Description.RelativePath!);
+            AddQueryParameters(operation, context.Description.ActionDescriptor.EndpointMetadata.OfType<CompatQuery>().SelectMany(q => q.Names));
 
             // Grouped by the first part of the path: tabs, users, homepage...
             var area = context.Description.RelativePath![prefix.Length..].Split('/')[0];
@@ -73,6 +81,7 @@ internal static partial class CompatOpenApi
                 },
             };
             AddPathParameters(operation, pattern);
+            AddQueryParameters(operation, ["group", "whitelist", "blacklist"]);
             document.Paths[pattern] = new OpenApiPathItem { Operations = new Dictionary<HttpMethod, OpenApiOperation> { [HttpMethod.Get] = operation } };
         }
     }
@@ -88,6 +97,17 @@ internal static partial class CompatOpenApi
                     Name = name, In = ParameterLocation.Path, Required = true, Schema = new OpenApiSchema { Type = JsonSchemaType.String },
                 });
             }
+        }
+    }
+
+    private static void AddQueryParameters(OpenApiOperation operation, IEnumerable<string> names)
+    {
+        foreach (var name in names)
+        {
+            (operation.Parameters ??= []).Add(new OpenApiParameter
+            {
+                Name = name, In = ParameterLocation.Query, Schema = new OpenApiSchema { Type = JsonSchemaType.String },
+            });
         }
     }
 

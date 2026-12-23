@@ -14,7 +14,7 @@ internal static class GroupsCompatEndpoints
 {
     public static RouteGroupBuilder MapGroupsCompat(this RouteGroupBuilder api)
     {
-        api.MapGet("/groups", ListAsync).RequireCompatGroup(GroupLevels.CoAdmin);
+        api.MapGet("/groups", ListAsync).RequireCompatGroup(GroupLevels.CoAdmin).WithCompatQuery("includeUsers");
         api.MapGet("/groups/{id:int}", GetAsync).RequireCompatGroup(GroupLevels.CoAdmin);
         api.MapPost("/groups", CreateAsync).RequireCompatGroup(GroupLevels.CoAdmin).RequireCompatFormKey();
         api.MapPut("/groups/{id:int}", UpdateAsync).RequireCompatGroup(GroupLevels.CoAdmin);
