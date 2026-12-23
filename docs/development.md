@@ -1338,6 +1338,9 @@ secret, the ntfy topic (on ntfy.sh, a read credential) and token are write-only 
 nothing but the page's save writes it. A topic or token only stays with the ntfy server it was saved for (scheme and host compared without case, the path (a
 trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
 
+- **Logbook alerts** (`Logbook/LogbookNotifier.cs`) from Rigging and SHIP go through the same delivery, with their own
+  limits and switches ([section 9 of the contract](logbook-events.md)). Their state is on the entry, and
+  `/admin/logbook` lists them.
 - **Watcher** (`SecurityAlertWatcher`, a hosted service): every 5 seconds it reads the audit entries after its cursor
   in order (`AuditAlerts` turns them into alerts, and follows `user.create`/`user.update`/`invite.redeem`/`user.delete`
   group changes, `gate.proxy` switches and `config.tls-weakened`, so a change undone before the next look still
