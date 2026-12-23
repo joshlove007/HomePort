@@ -193,6 +193,7 @@ passwords: Organizr's hashes are checked at the next sign-in and replaced with H
 | Email, password reset and self-registration | [email-and-self-service.md](docs/email-and-self-service.md) |
 | Invites, Chat, Health checks and ShuckStop plugins | [plugins.md](docs/plugins.md) |
 | API tokens for scripts | [api-tokens.md](docs/api-tokens.md) |
+| Logbook events: the contract apps use to send signed events to HomePort (1.0 draft, not built yet) | [logbook-events.md](docs/logbook-events.md) |
 | Backup and restore | [backup.md](docs/backup.md) |
 | Developing HomePort: settings, layout, conventions | [development.md](docs/development.md) |
 | Design decisions | [design.md](docs/design.md) |
