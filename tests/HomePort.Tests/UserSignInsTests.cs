@@ -177,6 +177,30 @@ public sealed class UserSignInsTests : IDisposable
     }
 
     [Fact]
+    public async Task Unlinking_the_directory_never_turns_on_password_sign_in()
+    {
+        await SetUpDirectoryAndSsoAsync();
+        var admin = await CallerAsync(await AddUserAsync("root", GroupLevels.Admin));
+        var user = await AddUserAsync("unlinked", GroupLevels.User);
+        Assert.Null(await RunAsync(admin, (services, caller) => UserSignIns.LinkDirectoryAsync(services, caller, user.Id, Ct)));
+        await _factory.UpdateAsync(async db =>
+        {
+            var row = await db.Users.SingleAsync(u => u.Id == user.Id, Ct);
+            row.DirectoryObjectId = Guid.NewGuid();
+            await db.SaveChangesAsync(Ct);
+        });
+
+        Assert.Null(await RunAsync(admin, async (services, caller) =>
+            (await UserSignIns.RemoveLinksAsync(services, caller, user.Id, DirectoryIdentity.Provider, SecretFiles.None, Ct)).Error));
+
+        var after = await _factory.QueryAsync(db => db.Users.SingleAsync(u => u.Id == user.Id, Ct));
+        Assert.False(after.DirectorySignInDisabled);
+        Assert.Equal(DirectoryIdentity.Provider, after.AuthSource);
+        Assert.Null(after.DirectoryObjectId);
+        Assert.DoesNotContain(DirectoryIdentity.Provider, await ProvidersAsync(user.Id));
+    }
+
+    [Fact]
     public async Task Making_an_account_local_requires_an_admin_and_a_homeport_password()
     {
         await SetUpDirectoryAndSsoAsync();

@@ -107,7 +107,6 @@ public sealed partial class OrganizrImport
                 previous.Linked = run.Now;
                 holders[subject] = user.Id;
             }
-            user.AuthSource = DirectoryIdentity.Provider;
         }
 
         await db.SaveChangesAsync(cancellationToken);

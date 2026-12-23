@@ -199,8 +199,9 @@ public sealed partial class OrganizrImport
                     user.OtherEmails = null;
                     // And whatever tied payments to them: the new owner must never see the old one's donations.
                     user.DonorId = null;
-                    // And the directory entry the old owner signed in as.
+                    // And the directory entry the old owner signed in as, or an Admin having made them local.
                     user.DirectoryObjectId = null;
+                    user.DirectorySignInDisabled = false;
                 }
 
                 idsByName.Remove(FoldAscii(user.Username));

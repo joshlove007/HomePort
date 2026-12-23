@@ -136,15 +136,11 @@ internal static class UserSignIns
         {
             db.ExternalLogins.RemoveRange(links);
             user.RotateSecurityStamp();
+            // Unlinking never makes the stored password work where it didn't (a directory account's is a copy of its
+            // directory password); only MakeLocalAsync does that.
             if (provider == DirectoryIdentity.Provider)
             {
-                user.DirectorySignInDisabled = true;
                 user.DirectoryObjectId = null;
-                user.IdentifiersTrusted = false;
-                if (user.AuthSource == DirectoryIdentity.Provider)
-                {
-                    user.AuthSource = UserRules.LocalSource;
-                }
             }
             // Otherwise the next sign-in with the provider would link the account again by its name or email.
             if (links.Any(l => ExternalLoginKinds.IsSso(l.Provider)))

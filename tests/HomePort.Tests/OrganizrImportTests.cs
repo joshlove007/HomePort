@@ -1396,6 +1396,44 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
+    public async Task Re_importing_an_auto_linked_account_leaves_it_an_imported_account()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        // What a first directory sign-in leaves behind: a link, without making the account a directory account.
+        var issuer = DirectoryIdentity.Issuer(["ldap://dc1.example.test, ldaps://dc2.example.test"], false, string.Empty);
+        await factory.UpdateAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = issuer, Subject = "carol", UserId = 3, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        await RunAsync(factory, organizr, apply: true);
+
+        var carol = await factory.QueryAsync(db => db.Users.SingleAsync(u => u.Id == 3, Cancel));
+        Assert.Equal(OrganizrImport.ImportedAuthSource, carol.AuthSource);
+    }
+
+    [Fact]
+    public async Task A_row_given_to_someone_else_loses_the_old_accounts_local_only_flag()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Users.Add(new User { Id = 3, Username = "someone-else", AuthSource = UserRules.LocalSource, DirectorySignInDisabled = true, Created = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        await RunAsync(factory, organizr, apply: true);
+
+        var user = await factory.QueryAsync(db => db.Users.SingleAsync(u => u.Id == 3, Cancel));
+        Assert.Equal("carol", user.Username);
+        Assert.False(user.DirectorySignInDisabled);
+    }
+
+    [Fact]
     public async Task Re_importing_after_a_rename_in_homeport_keeps_the_same_account_and_its_access()
     {
         using var factory = new HomePortFactory();
