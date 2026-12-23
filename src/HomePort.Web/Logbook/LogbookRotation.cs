@@ -94,22 +94,22 @@ internal static class LogbookRotation
         source.RotationHash = hash;
         source.Generation = request.Generation;
         db.LogbookKeys.Add(new LogbookKey { KeyId = keyId, SourceId = source.Id });
-        db.LogbookEntries.Add(Note(source.Source, RotatedType, now, new { keyId, generation = source.Generation }));
+        db.LogbookEntries.Add(Note(source.Source, RotatedType, "warning", now, new { keyId, generation = source.Generation }));
         AdminAudit.Add(call, "logbook.source.rotate", AdminAudit.Describe("Logbook source", source.Id, source.Source));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(CancellationToken.None);
         return (new RotationAccepted(keyId, source.Generation, source.PreviousKeyRetires.Value), null);
     }
 
-    /// <summary>A <c>warning</c> of HomePort's own about a source: no key or signature.</summary>
-    public static LogbookEntry Note(string source, string type, DateTime now, object data) => new()
+    /// <summary>A note of HomePort's own about a source: no key or signature.</summary>
+    public static LogbookEntry Note(string source, string type, string severity, DateTime now, object data) => new()
     {
         Source = source,
         EventId = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)),
         Type = type,
         Time = now,
         Received = now,
-        Severity = "warning",
+        Severity = severity,
         Body = JsonSerializer.SerializeToUtf8Bytes(new { data }),
         KeyId = string.Empty,
         Signature = string.Empty,

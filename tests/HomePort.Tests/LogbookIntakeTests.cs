@@ -183,6 +183,27 @@ public sealed class LogbookIntakeTests : IClassFixture<HomePortFactory>
         Assert.False((await sender.GetStatusAsync()).Body.TryGetProperty("drainingKeyId", out _));
     }
 
+    [Fact]
+    public async Task A_silent_source_is_noted_once_until_its_next_heartbeat()
+    {
+        using var sender = await PairAsync();
+        var approved = DateTime.UtcNow.AddHours(-2);
+        await _factory.UpdateAsync(db => db.LogbookSources.Where(s => s.Source == sender.Source)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Approved, approved), Cancel));
+        var notifier = _factory.Services.GetRequiredService<LogbookNotifier>();
+
+        await notifier.ScanAsync(Cancel);
+        await notifier.ScanAsync(Cancel);
+        Assert.Equal(1, await NotesAsync(sender.Source, LogbookSilence.SilentType));
+
+        Assert.Equal((HttpStatusCode.Accepted, "accepted"), await sender.SendAsync(sender.Event(LogbookEvent.HeartbeatType, "info", new { queued = 0 })));
+        Assert.Equal(1, await NotesAsync(sender.Source, LogbookSilence.HeardType));
+        Assert.Null(await _factory.QueryAsync(db => db.LogbookSources.Where(s => s.Source == sender.Source).Select(s => s.SilentSince).SingleAsync(Cancel)));
+    }
+
+    private Task<int> NotesAsync(string source, string type) =>
+        _factory.QueryAsync(db => db.LogbookEntries.CountAsync(e => e.Source == source && e.Type == type, Cancel));
+
     private Task RetiresAsync(string source, DateTime when) => _factory.UpdateAsync(db => db.LogbookSources.Where(s => s.Source == source)
         .ExecuteUpdateAsync(s => s.SetProperty(x => x.PreviousKeyRetires, when), Cancel));
 

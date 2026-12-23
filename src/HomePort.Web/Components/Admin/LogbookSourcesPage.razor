@@ -43,6 +43,14 @@ else
         </RowTemplate>
     </MudTable>
 }
+@if (_sources is { Count: > 0 })
+{
+    <MudStack Row="true" Spacing="3" Class="mt-4" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+        <MudNumericField T="int" @bind-Value="_silence" Label="Warn when a source is silent for (minutes)" Min="20" Max="10080"
+                         Margin="Margin.Dense" Style="max-width: 22rem" />
+        <MudButton Variant="Variant.Outlined" OnClick="SaveSilenceAsync">Save</MudButton>
+    </MudStack>
+}
 </BrowserZone>
 </ChildContent>
 </AdminPageShell>
@@ -50,10 +58,17 @@ else
 @code {
     private List<LogbookSource>? _sources;
     private DateTime _now;
+    private int _silence;
 
     private protected override async Task LoadAsync()
     {
         _now = Time.GetUtcNow().UtcDateTime;
         _sources = await ReadAsync(db => db.LogbookSources.AsNoTracking().Include(s => s.Token).OrderByDescending(s => s.Id).ToListAsync());
+        await using var scope = Scopes.CreateAsyncScope();
+        _silence = (await scope.ServiceProvider.GetRequiredService<SettingsStore>()
+            .GetAsync<LogbookSettings>(LogbookSettings.Section, CancellationToken.None)).SilenceMinutes;
     }
+
+    private Task SaveSilenceAsync() => ChangeInScopeAsync(
+        (services, caller) => LogbookSources.SetSilenceAsync(services, caller, _silence, CancellationToken.None), "Saved");
 }

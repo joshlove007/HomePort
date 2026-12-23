@@ -52,6 +52,11 @@ internal static class LogbookIntake
             db.LogbookHeartbeats.Add(new LogbookHeartbeat { Source = e.Source, EventId = e.Id, Until = e.Time + FutureSkew });
             source.LastHeard = source.LastHeard is { } last && last > received ? last : received;
             source.Queued = e.Queued;
+            if (source.SilentSince is not null)
+            {
+                source.SilentSince = null;
+                db.LogbookEntries.Add(LogbookRotation.Note(source.Source, LogbookSilence.HeardType, "info", received, new { }));
+            }
         }
         else
         {
