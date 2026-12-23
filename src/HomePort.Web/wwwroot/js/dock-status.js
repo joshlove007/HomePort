@@ -305,6 +305,11 @@
   window.addEventListener('focus', again);
   document.addEventListener('visibilitychange', again);
 
+  // Plan and Logbook pages have a stricter policy (SecurityHeaders.TopLevelOnlyPaths) that arriving in place wouldn't
+  // give them, so they load afresh.
+  const topLevelOnly = () => /\/admin\/(plans|logbook)(\/|$)/i.test(location.pathname);
+  const loadedTopLevelOnly = topLevelOnly();
+
   // The user list redraws its rows (search, edits): new ones are read, and every row keeps its facts and the filter.
   let pending = 0;
   const ours = node => node instanceof Element && node.closest('[data-hp-dock-status-id], [data-hp-dock-status-source]') !== null;
@@ -312,6 +317,16 @@
     // What this script draws itself doesn't count.
     if (records.every(record => ours(record.target))) {
       return;
+    }
+    if (!loadedTopLevelOnly && topLevelOnly()) {
+      location.reload();
+      return;
+    }
+    // Left the user list: the next visit asks again, as the app's answers may have changed by then.
+    if (sources().length === 0) {
+      current = null;
+      signedOut = false;
+      filter = 'all';
     }
     clearTimeout(pending);
     pending = setTimeout(() => {

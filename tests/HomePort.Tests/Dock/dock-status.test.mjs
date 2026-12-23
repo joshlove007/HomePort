@@ -83,7 +83,10 @@ const pageWith = ({ self, ids = [], answers }) => {
   const document = new EventTarget();
   document.visibilityState = 'visible';
   document.body = {};
-  document.querySelectorAll = selector => (selector === '[data-hp-dock-status-source]' ? [sourceElement] : selector === '[data-hp-dock-status-id]' ? cells : []);
+  let shown = true;
+  document.querySelectorAll = selector => (!shown ? [] : selector === '[data-hp-dock-status-source]' ? [sourceElement] : selector === '[data-hp-dock-status-id]' ? cells : []);
+  let reloads = 0;
+  const location = { pathname: '/admin/users', reload() { reloads += 1; } };
   document.createElement = () => new FakeElement();
   const fetch = async (url, options) => {
     requests.push({ url, options });
@@ -92,14 +95,20 @@ const pageWith = ({ self, ids = [], answers }) => {
   };
   const context = vm.createContext({
     window, document, fetch, URL, Date, Number, Math, String, Array, Set, Map, Boolean, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-    location: { pathname: '/admin/users', reload() {} }, setTimeout, clearTimeout, encodeURIComponent, Element: FakeElement,
+    location, setTimeout, clearTimeout, encodeURIComponent, Element: FakeElement,
     MutationObserver: class { constructor(callback) { observers.push(callback); } observe() {} },
   });
   vm.runInContext(source, context);
   // An unrelated change elsewhere on the page.
   const elsewhere = () => observers.forEach(callback => callback([{ target: {} }]));
   const addCell = id => cells.push(new FakeElement({ hpDockStatusId: id }, { hidden: false }));
-  return { sourceElement, cells, requests, elsewhere, addCell };
+  // In-app navigation: the address changes and the page's content is swapped, the document (and script) staying.
+  const goTo = pathname => {
+    location.pathname = pathname;
+    shown = pathname === '/admin/users';
+    elsewhere();
+  };
+  return { sourceElement, cells, requests, elsewhere, addCell, goTo, reloads: () => reloads };
 };
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
@@ -172,6 +181,30 @@ test('other changes on the page don\'t ask again, signed in or out', async () =>
   assert.equal(self.requests.length, 1);
   assert.equal(out.requests.length, 1);
 });
+test('coming back to the list asks again', async () => {
+  const page = pageWith({ ids: [ME], answers: [{ body: { users: [{ id: ME, locked: true }] } }, { body: { users: [{ id: ME }] } }] });
+  await settle();
+
+  page.goTo('/admin/tabs');
+  page.goTo('/admin/users');
+  await new Promise(resolve => setTimeout(resolve, 250));
+
+  assert.equal(page.requests.length, 2);
+  assert.match(page.cells[0].text, /All set/);
+  assert.equal(page.reloads(), 0);
+});
+
+test('arriving in place at a plan or logbook page loads it, for its stricter policy', async () => {
+  for (const path of ['/admin/plans', '/admin/logbook/7']) {
+    const page = pageWith({ ids: [ME], answers: [] });
+    await settle();
+
+    page.goTo(path);
+
+    assert.equal(page.reloads(), 1, path);
+  }
+});
+
 test('a later 401 forgets what the earlier session could see', async () => {
   const page = pageWith({ ids: [ME], answers: [{ body: { users: [{ id: ME, locked: true, lastSignIn: '2026-12-01' }] } }, { status: 401 }] });
   await settle();

@@ -1020,7 +1020,8 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   `[data-hp-dock-status-source]`; Account › Security adds a source with `data-self` when the app's card isn't there.
   Admin pages change in place and keep the first page's policy, so every admin page's response widens `connect-src` to
   the app's exact origin (`AdminLayout`, plan and logbook pages excepted), and so does Account › Security; a document loaded before
-  the app was paired reloads once on the CSP violation to get its own.
+  the app was paired reloads once on the CSP violation to get its own. Arriving in place at a plan or logbook page also
+  loads it again (`dock-status.js`), so it gets its stricter policy, and leaving the user list drops what was read.
   `dock-status.js` (loaded on admin pages and the Security page) fetches `?ids=` (100 a request, `credentials:
   'include'`, `Dock-Request: 1`) or `?ids=self`, drops any object with a wrong type, draws chips and filters with
   `textContent`, shows `self` only when its id is the person's, and shows the sign-in prompt on 401, reading again on
