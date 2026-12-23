@@ -96,14 +96,15 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
             var changed = false;
             if (link.DirectoryObjectId is null)
             {
-                changed = await DirectoryObjectIds.BackfillAsync(scopes, link.UserId, person.DirectoryObjectId, logger, cancellationToken);
+                changed = await DirectoryObjectIds.BackfillAsync(scopes, link.UserId, new IdentityLink(DirectoryIdentity.Provider, issuer, link.Subject),
+                    person.DirectoryObjectId, logger, cancellationToken);
             }
 
             if (mapsAttributes && IdentityValues.FromDirectory(person, ldap.Attributes, ldap.AttributeDefaults) is { } values)
             {
                 var applied = await IdentitySync.ApplyAsync(
                     scopes, link.UserId, DirectoryIdentity.Provider, new IdentityLink(DirectoryIdentity.Provider, issuer, link.Subject), values, logger, cancellationToken);
-                changed = applied is { Changed: true };
+                changed |= applied is { Changed: true };
             }
 
             // The refresh never refuses anyone: "no match means no sign-in" only applies when they sign in.
