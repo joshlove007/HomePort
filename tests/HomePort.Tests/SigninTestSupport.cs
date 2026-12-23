@@ -16,6 +16,10 @@ internal sealed class FakeLdapGateway : LdapGateway
 
     public Dictionary<string, LdapPerson> People { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    public HashSet<string> Ambiguous { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public HashSet<string> FailedLookups { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>When set, every bind answers with this (for example <see cref="LdapBindStatus.Unreachable"/>).</summary>
     public LdapBindStatus? Outage { get; set; }
 
@@ -62,10 +66,18 @@ internal sealed class FakeLdapGateway : LdapGateway
             return new LdapBindResult(LdapBindStatus.Ok);
         }
 
+        if (lookup?.LoginName is { } failed && FailedLookups.Contains(failed))
+        {
+            return new LdapBindResult(LdapBindStatus.Ok) { SearchNotFound = false };
+        }
+        if (lookup?.LoginName is { } ambiguous && lookup.Unique && Ambiguous.Contains(ambiguous))
+        {
+            return new LdapBindResult(LdapBindStatus.Ok) { SearchNotFound = false };
+        }
         var person = lookup?.LoginName is { } login && People.TryGetValue(login, out var found)
             ? found with { Photo = lookup.IncludePhoto ? found.Photo : null, PhotoRead = lookup.IncludePhoto, Groups = GroupsFor(login, found.Groups, lookup.Groups) }
             : null;
-        return new LdapBindResult(LdapBindStatus.Ok, null, person);
+        return new LdapBindResult(LdapBindStatus.Ok, null, person) { SearchNotFound = lookup is null ? null : person is null };
     }
 
     // Groups only when asked for, like the real lookup; a person stored without groups is one whose groups can't be read.

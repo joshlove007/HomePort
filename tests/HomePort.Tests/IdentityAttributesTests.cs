@@ -339,6 +339,118 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
     }
 
     [Fact]
+    public async Task A_trusted_email_on_the_directory_parent_domain_can_fill_a_missing_id_only_when_unique()
+    {
+        await UseLdapAsync(ldap =>
+        {
+            ldap.BaseDn = "DC=local,DC=corp,DC=test";
+            ldap.BindUsername = "svc-email@corp.test";
+        });
+        fixture.Ldap.Accounts["svc-email@corp.test"] = "Lookup-pass-1";
+        await fixture.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(LdapSettings.BindPasswordSecret, "Lookup-pass-1", Cancel);
+            return true;
+        });
+        var id = Guid.NewGuid();
+        AddPerson("email-alias", "Alias", "alias@corp.test", "alias@corp.test");
+        fixture.Ldap.People["alias@corp.test"] = new LdapPerson("alias@corp.test", "Not the alias display name", null, DirectoryObjectId: id);
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("email-alias"));
+        var user = await UserAsync("email-alias");
+        fixture.Ldap.People.Remove("email-alias");
+
+        var service = fixture.Factory.Services.GetRequiredService<DirectoryAttributeRefresh>();
+        Assert.Equal(new DirectoryAttributeRefreshResult(1), await service.BackfillMissingAsync(Cancel));
+        Assert.Equal(id, (await fixture.ReloadAsync(user.Id)).DirectoryObjectId);
+        Assert.Equal("Alias", (await fixture.ReloadAsync(user.Id)).DisplayName);
+        Assert.Contains(fixture.Ldap.Binds, b => b.Lookup?.LoginName == "alias@corp.test" && b.Lookup.Unique);
+    }
+
+    [Theory]
+    [InlineData("external")]
+    [InlineData("untrusted")]
+    [InlineData("ambiguous")]
+    public async Task An_external_untrusted_or_ambiguous_email_never_fills_a_directory_id(string kind)
+    {
+        await UseLdapAsync(ldap =>
+        {
+            ldap.BaseDn = "DC=local,DC=corp,DC=test";
+            ldap.BindUsername = "svc-email-" + kind + "@corp.test";
+        });
+        var serviceAccount = "svc-email-" + kind + "@corp.test";
+        fixture.Ldap.Accounts[serviceAccount] = "Lookup-pass-1";
+        await fixture.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(LdapSettings.BindPasswordSecret, "Lookup-pass-1", Cancel);
+            return true;
+        });
+        var username = "email-" + kind;
+        var email = kind == "external" ? username + "@gmail.com" : username + "@corp.test";
+        AddPerson(username, "Alias", email, email);
+        fixture.Ldap.People[email] = new LdapPerson(email, "Alias", null, DirectoryObjectId: Guid.NewGuid());
+        if (kind == "ambiguous")
+        {
+            fixture.Ldap.Ambiguous.Add(email);
+        }
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync(username));
+        var user = await UserAsync(username);
+        fixture.Ldap.People.Remove(username);
+        if (kind == "untrusted")
+        {
+            await fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.IdentifiersTrusted, false), Cancel));
+        }
+
+        var service = fixture.Factory.Services.GetRequiredService<DirectoryAttributeRefresh>();
+        await service.BackfillMissingAsync(Cancel);
+        Assert.Null((await fixture.ReloadAsync(user.Id)).DirectoryObjectId);
+        if (kind == "ambiguous")
+        {
+            Assert.Contains(fixture.Ldap.Binds, b => b.Lookup?.LoginName == email && b.Lookup.Unique);
+        }
+        else
+        {
+            Assert.DoesNotContain(fixture.Ldap.Binds, b => b.Lookup?.LoginName == email);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_ambiguous_or_failed_linked_name_never_falls_back_to_email(bool ambiguous)
+    {
+        await UseLdapAsync(ldap =>
+        {
+            ldap.BaseDn = "DC=local,DC=corp,DC=test";
+            ldap.BindUsername = "svc-primary-" + (ambiguous ? "ambiguous" : "failed") + "@corp.test";
+        });
+        var serviceAccount = "svc-primary-" + (ambiguous ? "ambiguous" : "failed") + "@corp.test";
+        fixture.Ldap.Accounts[serviceAccount] = "Lookup-pass-1";
+        await fixture.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(LdapSettings.BindPasswordSecret, "Lookup-pass-1", Cancel);
+            return true;
+        });
+        var username = "primary-" + (ambiguous ? "ambiguous" : "failed");
+        var email = username + "@corp.test";
+        AddPerson(username, "Alias", email, email);
+        fixture.Ldap.People[email] = new LdapPerson(email, "Alias", null, DirectoryObjectId: Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync(username));
+        var user = await UserAsync(username);
+        if (ambiguous)
+        {
+            fixture.Ldap.Ambiguous.Add(username);
+        }
+        else
+        {
+            fixture.Ldap.FailedLookups.Add(username);
+        }
+
+        await fixture.Factory.Services.GetRequiredService<DirectoryAttributeRefresh>().BackfillMissingAsync(Cancel);
+        Assert.Null((await fixture.ReloadAsync(user.Id)).DirectoryObjectId);
+        Assert.DoesNotContain(fixture.Ldap.Binds, b => b.Lookup?.LoginName == email);
+    }
+
+    [Fact]
     public async Task The_portal_shows_the_display_name_and_falls_back_to_the_user_name()
     {
         var named = await fixture.AddUserAsync("mia", null, change: u => u.DisplayName = "Mia Example");

@@ -55,6 +55,18 @@ internal static class LdapNames
         return start == rdns.Count ? null : string.Join(',', rdns.Skip(start).Select(rdn => "DC=" + Rfc4514Value(rdn[0].Value)));
     }
 
+    /// <summary>The trailing DC values as a DNS domain (for example <c>local.corp.test</c>), or null without one.</summary>
+    public static string? DomainName(string dn)
+    {
+        var parts = Rdns(dn);
+        var values = new List<string>();
+        for (var i = parts.Count - 1; i >= 0 && parts[i] is [var only] && only.Attribute.Equals("dc", StringComparison.OrdinalIgnoreCase) && only.Value.Length > 0; i--)
+        {
+            values.Insert(0, only.Value);
+        }
+        return values.Count == 0 ? null : string.Join('.', values).ToLowerInvariant();
+    }
+
     // A value written back into a DN, with the characters RFC 4514 reserves escaped.
     private static string Rfc4514Value(string value)
     {

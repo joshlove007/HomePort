@@ -58,7 +58,7 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
         var links = await db.ExternalLogins.AsNoTracking()
             .Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && !l.User!.Disabled)
             .OrderBy(l => l.UserId)
-            .Select(l => new { l.UserId, l.Subject, l.User!.Username, l.User!.DirectoryObjectId })
+            .Select(l => new { l.UserId, l.Subject, l.User!.Username, l.User!.DirectoryObjectId, l.User!.Email, l.User!.IdentifiersTrusted })
             .ToListAsync(cancellationToken);
         if (idsOnly || (!mapsAttributes && groupQuery is null))
         {
@@ -74,7 +74,10 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
         var updated = 0;
         foreach (var link in links)
         {
-            var result = await directory.LookUpAsync(ldap, LookupName(link.Username, link.Subject), includePhoto: false, cancellationToken, groupQuery);
+            var name = LookupName(link.Username, link.Subject);
+            var result = link.DirectoryObjectId is null
+                ? await directory.LookUpUniqueAsync(ldap, name, cancellationToken, groupQuery)
+                : await directory.LookUpAsync(ldap, name, includePhoto: false, cancellationToken, groupQuery);
             if (result.Status != LdapBindStatus.Ok)
             {
                 LogStopped(logger, result.Status);
@@ -88,9 +91,26 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
                 return new DirectoryAttributeRefreshResult(updated, DirectoryChanged: true);
             }
 
+            var emailFallback = false;
             if (result.Person is not { } person)
             {
-                continue;
+                if (result.SearchNotFound != true || link.DirectoryObjectId is not null || !link.IdentifiersTrusted || TrustedEmail(link.Email, ldap) is not { } email)
+                {
+                    continue;
+                }
+                result = await directory.LookUpUniqueAsync(ldap, email, cancellationToken);
+                if (result.Status != LdapBindStatus.Ok)
+                {
+                    LogStopped(logger, result.Status);
+                    return new DirectoryAttributeRefreshResult(updated, FailedBind: result.Status);
+                }
+                if (result.Person is not { } byEmail)
+                {
+                    LogEmailUnmatched(logger, link.UserId);
+                    continue;
+                }
+                person = byEmail;
+                emailFallback = true;
             }
 
             var changed = false;
@@ -100,7 +120,7 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
                     person.DirectoryObjectId, logger, cancellationToken);
             }
 
-            if (mapsAttributes && IdentityValues.FromDirectory(person, ldap.Attributes, ldap.AttributeDefaults) is { } values)
+            if (!emailFallback && mapsAttributes && IdentityValues.FromDirectory(person, ldap.Attributes, ldap.AttributeDefaults) is { } values)
             {
                 var applied = await IdentitySync.ApplyAsync(
                     scopes, link.UserId, DirectoryIdentity.Provider, new IdentityLink(DirectoryIdentity.Provider, issuer, link.Subject), values, logger, cancellationToken);
@@ -108,7 +128,7 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
             }
 
             // The refresh never refuses anyone: "no match means no sign-in" only applies when they sign in.
-            if (groupQuery is not null)
+            if (!emailFallback && groupQuery is not null)
             {
                 try
                 {
@@ -139,6 +159,25 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
     internal static string LookupName(string username, string subject) =>
         PasswordSignIn.IsOwnDirectoryName(username, subject) ? PasswordSignIn.NormalizeUsername(username) : subject;
 
+    /// <summary>Only an imported or admin-vouched email on the directory's DNS domain (or its parent) may identify a linked account.</summary>
+    internal static string? TrustedEmail(string? email, LdapSettings ldap)
+    {
+        if (string.IsNullOrWhiteSpace(email) || User.IsReservedEmail(email) || LdapNames.DomainName(ldap.BaseDn) is not { } directory)
+        {
+            return null;
+        }
+        var at = email.LastIndexOf('@');
+        if (at <= 0 || at == email.Length - 1)
+        {
+            return null;
+        }
+        var domain = email[(at + 1)..].ToLowerInvariant();
+        return domain.Contains('.') && Uri.CheckHostName(domain) == UriHostNameType.Dns &&
+               (domain == directory || directory.EndsWith("." + domain, StringComparison.Ordinal))
+            ? email
+            : null;
+    }
+
     [LoggerMessage(EventId = 765, Level = LogLevel.Warning, Message = "Directory attribute refresh stopped: the lookup account's bind failed ({Status}). Check the lookup account on the sign-in settings page")]
     private static partial void LogStopped(ILogger logger, LdapBindStatus status);
 
@@ -150,4 +189,7 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
 
     [LoggerMessage(EventId = 775, Level = LogLevel.Warning, Message = "Directory refresh couldn't apply the group mapping to user {UserId}; they keep their group")]
     private static partial void LogGroupsFailed(ILogger logger, Exception exception, int userId);
+
+    [LoggerMessage(EventId = 776, Level = LogLevel.Information, Message = "Directory ID refresh: linked user {UserId} wasn't found by a unique trusted email either")]
+    private static partial void LogEmailUnmatched(ILogger logger, int userId);
 }

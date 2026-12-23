@@ -126,7 +126,9 @@ HomePort shows what the app knows about directory accounts, read-only:
   Locked, Password expiring, Recovery not set and No MFA. It covers Active Directory accounts HomePort knows the object
   ID of, and the app answers only for the accounts you manage there. HomePort fills missing object IDs for linked
   accounts at startup and during the scheduled directory refresh; **Admin › Profiles › Refresh linked accounts now**
-  retries it immediately. It never guesses a directory account from an unlinked name.
+  retries it immediately. If the linked name has a confirmed zero-result lookup, HomePort may try a trusted email on
+  the directory's DNS domain or its parent domain, but only when it finds exactly one entry. An ambiguous or failed
+  username lookup never falls back. It never guesses from an unlinked name or an external email.
 - **Account › Security** shows each person their own status, when the app's password card isn't there to show it.
 
 Your browser reads it from the app with your own sign-in there; HomePort's server never sees it, and the page may

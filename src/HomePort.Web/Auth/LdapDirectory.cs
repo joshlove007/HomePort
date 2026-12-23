@@ -66,6 +66,13 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore sec
     /// their groups only when <paramref name="groups"/> says so.
     /// </summary>
     public async Task<LdapBindResult> LookUpAsync(LdapSettings ldap, string username, bool includePhoto, CancellationToken cancellationToken, LdapGroupQuery? groups = null)
+        => await LookUpAsync(ldap, username, includePhoto, unique: false, cancellationToken, groups);
+
+    /// <summary>A lookup that must identify exactly one entry, used when a trusted email is a fallback for a linked account.</summary>
+    public Task<LdapBindResult> LookUpUniqueAsync(LdapSettings ldap, string username, CancellationToken cancellationToken, LdapGroupQuery? groups = null) =>
+        LookUpAsync(ldap, username, includePhoto: false, unique: true, cancellationToken, groups);
+
+    private async Task<LdapBindResult> LookUpAsync(LdapSettings ldap, string username, bool includePhoto, bool unique, CancellationToken cancellationToken, LdapGroupQuery? groups = null)
     {
         if (!ldap.Enabled || !ldap.IsConfigured || string.IsNullOrWhiteSpace(ldap.BaseDn) || string.IsNullOrWhiteSpace(username))
         {
@@ -73,7 +80,7 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore sec
         }
 
         var bindPassword = await secrets.GetAsync(LdapSettings.BindPasswordSecret, cancellationToken) ?? string.Empty;
-        var lookup = new LdapLookup(null, username, ldap.BaseDn, includePhoto, ldap.AttributeNames(), groups);
+        var lookup = new LdapLookup(null, username, ldap.BaseDn, includePhoto, ldap.AttributeNames(), groups, unique);
         var result = await gateway.BindAsync(ldap, ldap.BindUsername.Trim(), bindPassword, lookup, cancellationToken);
         if (result.Status != LdapBindStatus.Ok)
         {
