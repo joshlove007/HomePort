@@ -10,12 +10,14 @@ internal sealed record GateTrial(bool Allowed, string Verdict, IReadOnlyList<str
 /// <summary>Decides a made-up request the way the gate (or a forward-auth check, while it's off) would, without sending it.</summary>
 internal static class GateSimulator
 {
-    public static GateTrial? Try(GateConfig config, IReadOnlyList<IPNetwork> trustedProxies, Uri address, ForwardAuthIdentity? caller, IPAddress? from)
+    public static GateTrial? Try(
+        GateConfig config, UnknownHosts hosts, IReadOnlyList<IPNetwork> trustedProxies, Uri address, ForwardAuthIdentity? caller, IPAddress? from)
     {
         var host = new HostString(address.IdnHost);
         // Decoded as the gate decodes it, so an encoded slash stays encoded.
         var path = new PathString(Uri.UnescapeDataString(address.AbsolutePath.Replace("%2F", "%252F", StringComparison.OrdinalIgnoreCase)));
-        var route = config.Enabled ? config.Match(host) ?? (GateSettings.NormalizeHostName(address.IdnHost) == config.PortalHost ? config.MatchPath(path) : null)
+        // As GateMiddleware picks it: an app's own host first, else a path-mode app on a name HomePort answers for.
+        var route = config.Enabled ? config.Match(host) ?? (hosts.IsKnown(host) ? config.MatchPath(path) : null)
             : config.MatchForwardAuth(address.IdnHost);
         if (route is null)
         {
