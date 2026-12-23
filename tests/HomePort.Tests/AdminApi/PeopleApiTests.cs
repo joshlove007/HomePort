@@ -93,7 +93,8 @@ public sealed class PeopleApiTests : IClassFixture<HomePortFactory>
         using var password = await SendAsync(HttpMethod.Put, $"/users/{person.Id}/password", token, """{ "password": "Synthetic-pass-2" }""");
         using var twoFactor = await SendAsync(HttpMethod.Post, $"/users/{person.Id}/reset-2fa", token);
         using var signOutAdmin = await SendAsync(HttpMethod.Delete, $"/users/{admin.Id}/sessions", token);
-        Assert.All([makeAdmin, promote, touchAdmin, password, twoFactor, signOutAdmin], response => Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode));
+        using var email = await SendAsync(HttpMethod.Patch, $"/users/{person.Id}", token, """{ "email": "someone.else@example.test" }""");
+        Assert.All([makeAdmin, promote, touchAdmin, password, twoFactor, signOutAdmin, email], response => Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode));
         Assert.Equal("auth.high-risk", await CodeAsync(promote));
         Assert.Equal("auth.high-risk", await CodeAsync(password));
 

@@ -421,27 +421,28 @@ Accounts and groups, with the code and rules of *Admin > Users* and *Admin > Gro
 | --- | --- | --- |
 | `GET /users` | `users` | Every account, by id: `{ "items": [...] }`. |
 | `GET /users/{id}`, `GET /users/by-name/{name}` | `users` | One account (the name ignores case), with its `ETag`. |
-| `POST /users` | `users` | Add an account with a HomePort password: `{ "username", "password", "email", "displayName", "principalName", "otherEmails", "group", "locked", "disabled" }`. Starts in the default group unless `group` says otherwise. `201` with `Location` and `ETag`. |
+| `POST /users` | `users` | Add an account with a HomePort password: `{ "username", "password", "email", "displayName", "principalName", "otherEmails", "group", "locked", "disabled" }`. Starts in the default group unless `group` says otherwise. `201` with `Location` and `ETag`. Takes `Idempotency-Key`. |
 | `PATCH /users/{id}` | `users` | Change the fields the body gives (not the password). Takes `If-Match`. |
 | `DELETE /users/{id}` | `users` | Delete the account, its sessions, sign-in links and two-factor secret. Takes `If-Match`. `204`. |
 | `PUT /users/{id}/password` | `users`, High | `{ "password" }`: a new HomePort password; every session of the account ends. `204`. |
 | `DELETE /users/{id}/sessions` | `users` (High for an Admin or Co-Admin) | Sign the account out everywhere. `204`. |
-| `POST /users/{id}/reset-2fa` | `users`, High (Admins) | Turn off two-factor sign-in, for a lost phone. `204`. |
-| `POST /groups` | `users` | `{ "name", "image", "default" }`: a group at the next free level. |
+| `POST /users/{id}/reset-2fa` | `users`, High (Admins) | Turn off two-factor sign-in, for a lost phone. `204`. Takes `Idempotency-Key`. |
+| `POST /groups` | `users` | `{ "name", "image", "default" }`: a group at the next free level. Takes `Idempotency-Key`. |
 | `PATCH /groups/{id}` | `users` | Rename it, change its image, or `"default": true` to make it the group new accounts start in. Takes `If-Match`. |
 | `DELETE /groups/{id}` | `users` | Delete a custom group nobody is in. Takes `If-Match`. `204`. |
 
 An account as read: `{ "id", "username", "displayName", "email", "principalName", "otherEmails": [...], "group",
-"locked", "disabled", "authSource", "hasPassword", "twoFactor", "created", "lastLogin" }`. Never a password, a hash or
-a two-factor secret. `group` may be written as a level or a name (`"Power User"`). The `ETag` leaves out `lastLogin`.
+"locked", "disabled", "authSource", "hasPassword", "twoFactor", "created", "lastLogin" }`. `hasPassword` says whether a
+HomePort password is stored. Never a password, a hash or a two-factor secret. `group` may be written as a level or a
+name (`"Power User"`). The `ETag` leaves out `lastLogin`.
 
 - **The Users page's rules**: unique user names and addresses (also against everyone's principal names and other
   addresses), the reserved guest address, fields a directory or single sign-on provider manages stay read-only, nobody
   changes their own group, locks or deletes themselves, and the last Admin stays.
 - **High risk** (`admin:high` from a token, `403` `auth.high-risk` without it): anything about an Admin's or Co-Admin's
   account, making someone an Admin or Co-Admin (adding one too), letting a locked or disabled account sign in again,
-  setting a password, resetting two-factor sign-in, and making Co-Admin the group new accounts start in. Locking,
-  disabling, narrowing a group and signing out someone who isn't an Admin or Co-Admin are Normal.
+  changing someone's email address (password recovery sends there), setting a password, resetting two-factor sign-in,
+  and making Co-Admin the group new accounts start in. Locking, disabling, narrowing a group and signing out someone who isn't an Admin or Co-Admin are Normal.
 - Every change is audited as on the pages (`user.create`, `user.update`, `user.password-reset`, `user.signout-all`,
   `user.2fa.reset`, `user.delete`, `group.*`) with the token in `Via`, so the security alerts for new Admins follow it.
 

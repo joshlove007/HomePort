@@ -4,6 +4,7 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Gate.Proxy;
+using HomePort.Web.Users.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -30,7 +31,7 @@ internal static class UsersApiEndpoints
 
         public static UserView From(User user, bool twoFactor) => new(
             user.Id, user.Username, user.DisplayName, user.Email, user.PrincipalName, user.OtherEmailList(), user.GroupId, user.Locked, user.Disabled,
-            user.AuthSource, UserRules.HasHomePortPassword(user), twoFactor, user.Created, user.LastLogin);
+            user.AuthSource, !string.IsNullOrEmpty(user.PasswordHash), twoFactor, user.Created, user.LastLogin);
     }
 
     internal sealed record UserList(IReadOnlyList<UserView> Items);
@@ -80,7 +81,9 @@ internal static class UsersApiEndpoints
 
         users.MapPost("/", CreateAsync)
             .RequireAdminApi(AgentScopes.Users)
+            .WithIdempotency()
             .WithName("users.create")
+            .Accepts<UserBody>("application/json")
             .WithSummary("Add an account with a HomePort password; making an Admin or Co-Admin is High risk")
             .Produces<UserView>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status409Conflict)
@@ -89,6 +92,7 @@ internal static class UsersApiEndpoints
         users.MapPatch("/{id:int}", PatchAsync)
             .RequireAdminApi(AgentScopes.Users)
             .WithName("users.update")
+            .Accepts<UserBody>("application/json")
             .WithSummary("Change the fields the body gives; takes If-Match")
             .Produces<UserView>()
             .ProducesProblem(StatusCodes.Status412PreconditionFailed)
@@ -104,6 +108,7 @@ internal static class UsersApiEndpoints
         users.MapPut("/{id:int}/password", SetPasswordAsync)
             .RequireAdminApi(AgentScopes.Users, risk: AdminRisk.High)
             .WithName("users.set-password")
+            .Accepts<PasswordBody>("application/json")
             .WithSummary("Set a new HomePort password and sign the account out everywhere")
             .Produces(StatusCodes.Status204NoContent);
 
@@ -115,6 +120,7 @@ internal static class UsersApiEndpoints
 
         users.MapPost("/{id:int}/reset-2fa", ResetTwoFactorAsync)
             .RequireAdminApi(AgentScopes.Users, GroupLevels.Admin, AdminRisk.High)
+            .WithIdempotency()
             .WithName("users.reset-2fa")
             .WithSummary("Turn off the account's two-factor sign-in, for a lost phone")
             .Produces(StatusCodes.Status204NoContent);
@@ -315,12 +321,14 @@ internal static class UsersApiEndpoints
 
     /// <summary>
     /// High-risk parts of a change to <paramref name="user"/> that <paramref name="form"/> makes, for a token: anything about an
-    /// Admin or Co-Admin, making one, and letting a locked or disabled account sign in again.
+    /// Admin or Co-Admin, making one, letting a locked or disabled account sign in again, and changing the primary email
+    /// (password recovery sends there, so it's as good as setting the password).
     /// </summary>
     private static AdminError? HighRiskChange(AdminCall call, User user, UserForm form) =>
         user.GroupId <= GroupLevels.CoAdmin ? call.HighRisk("Changing an Admin's or Co-Admin's account", HighRefusal)
         : form.GroupId <= GroupLevels.CoAdmin ? call.HighRisk("Making someone an Admin or Co-Admin", HighRefusal)
         : (user.Locked && !form.Locked) || (user.Disabled && !form.Disabled) ? call.HighRisk("Letting a locked or disabled account sign in again", HighRefusal)
+        : UserIdentity.Key(user.Email ?? "") != UserIdentity.Key(form.Email ?? "") ? call.HighRisk("Changing an account's email address", HighRefusal)
         : null;
 
     /// <summary>Runs shared code that audits without a Via, then gives its entries this call's Via.</summary>

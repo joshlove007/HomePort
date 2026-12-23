@@ -51,7 +51,9 @@ internal static class GroupsApiEndpoints
 
         groups.MapPost("/", CreateAsync)
             .RequireAdminApi(AgentScopes.Users)
+            .WithIdempotency()
             .WithName("groups.create")
+            .Accepts<GroupBody>("application/json")
             .WithSummary("Add a group at the next free level")
             .Produces<GroupView>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status409Conflict);
@@ -59,6 +61,7 @@ internal static class GroupsApiEndpoints
         groups.MapPatch("/{id:int}", PatchAsync)
             .RequireAdminApi(AgentScopes.Users)
             .WithName("groups.update")
+            .Accepts<GroupBody>("application/json")
             .WithSummary("Rename a group, change its image or make it the default; takes If-Match")
             .Produces<GroupView>()
             .ProducesProblem(StatusCodes.Status412PreconditionFailed);
