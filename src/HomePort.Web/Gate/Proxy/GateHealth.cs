@@ -45,7 +45,7 @@ internal sealed partial class GateHealth(GateConfig config, IHttpClientFactory c
     /// <summary>Checks every gated app now (also after an admin saves), at most four at a time.</summary>
     public async Task CheckAllAsync(CancellationToken cancellationToken)
     {
-        var routes = config.Routes.ToList();
+        var routes = config.HealthRoutes;
         foreach (var id in _status.Keys.Where(id => routes.All(route => route.Id != id)))
         {
             _status.TryRemove(id, out _);
