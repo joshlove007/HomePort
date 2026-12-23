@@ -751,7 +751,11 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         await UseLookupAccountAsync();
         AddPerson("ren", "HP Power");
         Assert.Equal(HttpStatusCode.OK, await SignInAsync("ren"));
-        await fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Username == "ren").ExecuteUpdateAsync(u => u.SetProperty(x => x.Username, "ren-renamed"), Cancel));
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Username == "ren", Cancel)).Username = "ren-renamed";
+            await db.SaveChangesAsync(Cancel);
+        });
         using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("renamed-admin", null, GroupLevels.Admin));
 
         var result = await PostPreviewAsync(admin, "ren", mapping);

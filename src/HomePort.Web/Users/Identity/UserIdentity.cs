@@ -92,8 +92,7 @@ internal static class UserIdentity
             return byName;
         }
 
-        var key = Key(name);
-        var ids = (await IdentifiersAsync(db, cancellationToken)).Where(row => row.Has(key)).Select(row => row.Id).Take(2).ToList();
+        var ids = await HoldersAsync(db, name, 2, cancellationToken);
         return ids.Count == 1 ? await db.Users.FirstOrDefaultAsync(u => u.Id == ids[0], cancellationToken) : null;
     }
 
@@ -104,7 +103,11 @@ internal static class UserIdentity
     public static async Task<int?> TakenByAsync(HomePortDb db, string value, int exceptUserId, CancellationToken cancellationToken)
     {
         var key = Key(value);
-        return (await IdentifiersAsync(db, cancellationToken)).FirstOrDefault(row => row.Id != exceptUserId && row.Has(key))?.Id;
+        return await db.UserIdentifiers.AsNoTracking()
+            .Where(row => row.Key == key && row.UserId != exceptUserId)
+            .OrderBy(row => row.UserId)
+            .Select(row => (int?)row.UserId)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     /// <summary>
@@ -115,41 +118,15 @@ internal static class UserIdentity
     public static async Task<List<int>> HoldersAsync(HomePortDb db, string value, int max, CancellationToken cancellationToken)
     {
         var key = Key(value);
-        return [.. (await IdentifiersAsync(db, cancellationToken)).Where(row => row.Has(key)).Select(row => row.Id).Order().Take(max)];
+        return await db.UserIdentifiers.AsNoTracking()
+            .Where(row => row.Key == key)
+            .Select(row => row.UserId)
+            .Distinct()
+            .OrderBy(id => id)
+            .Take(max)
+            .ToListAsync(cancellationToken);
     }
 
-    /// <summary>
-    /// How identifiers compare, for sign-in matching and collision checks alike: trimmed, Unicode NFC, lower-cased with
-    /// the invariant culture. SQLite's NOCASE only folds ASCII, so this is done here rather than in the database.
-    /// </summary>
-    public static string Key(string value)
-    {
-        var trimmed = value.Trim();
-        try
-        {
-            trimmed = trimmed.Normalize(System.Text.NormalizationForm.FormC);
-        }
-        catch (ArgumentException)
-        {
-            // Not valid Unicode (a lone surrogate): compare it as it is.
-        }
-
-        return trimmed.ToLowerInvariant();
-    }
-
-    // Every account's identifiers, read in one small query: a home portal has tens or hundreds of accounts.
-    private static async Task<List<IdentifierRow>> IdentifiersAsync(HomePortDb db, CancellationToken cancellationToken) =>
-        [.. (await db.Users.AsNoTracking()
-                .Select(u => new { u.Id, u.Username, u.Email, u.PrincipalName, u.OtherEmails })
-                .ToListAsync(cancellationToken))
-            .Select(u => new IdentifierRow(u.Id, u.Username, u.Email, u.PrincipalName, u.OtherEmails))];
-
-    private sealed record IdentifierRow(int Id, string Username, string? Email, string? PrincipalName, string? OtherEmails)
-    {
-        public bool Has(string key) =>
-            Key(Username) == key ||
-            (Email is { } email && Key(email) == key) ||
-            (PrincipalName is { } principal && Key(principal) == key) ||
-            (OtherEmails ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries).Any(address => Key(address) == key);
-    }
+    /// <summary>How identifiers compare (<see cref="UserIdentifier.KeyOf"/>): trimmed, Unicode NFC, lower-cased.</summary>
+    public static string Key(string value) => UserIdentifier.KeyOf(value);
 }

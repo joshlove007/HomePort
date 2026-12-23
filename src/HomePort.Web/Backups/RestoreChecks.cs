@@ -137,6 +137,7 @@ internal static class RestoreChecks
                     await CheckIntegrityAsync(db, problems, cancellationToken);
                     await CheckTablesAsync(db, problems, cancellationToken);
                     await CheckReadableAsync(db, problems, cancellationToken);
+                    await CheckIdentifiersFillAsync(db, problems, cancellationToken);
                     problems.AddRange(SettingsCheck.Problems(path));
                     if (problems.Count == 0 && !await db.Users.AnyAsync(u => u.GroupId == GroupLevels.Admin && !u.Disabled, cancellationToken))
                     {
@@ -229,10 +230,36 @@ internal static class RestoreChecks
     // Reads the main tables through HomePort's own model, so a value it can't map shows up here rather than after a
     // restart. The sign-in tables are empty by now, but reading them still checks their columns (an archive whose
     // Sessions has no Method column would let nobody sign in). Rows are streamed: a big table is never held in memory.
+    /// <summary>
+    /// The first start after a restore fills the (cleared) account identifier index, so a table that can be read but not
+    /// written would stop HomePort starting. Filling it here, on the copy, finds that first.
+    /// </summary>
+    private static async Task CheckIdentifiersFillAsync(HomePortDb db, List<string> problems, CancellationToken cancellationToken)
+    {
+        if (problems.Count > 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await UserIdentifier.FillAsync(db, cancellationToken);
+        }
+        catch (Exception exception) when (exception is DbUpdateException or SqliteException)
+        {
+            problems.Add("HomePort can't index the restored accounts' names and addresses (UserIdentifiers).");
+        }
+        finally
+        {
+            db.ChangeTracker.Clear();
+        }
+    }
+
     private static async Task CheckReadableAsync(HomePortDb db, List<string> problems, CancellationToken cancellationToken)
     {
         var unreadable = new List<string>();
         await ReadAsync("Users", db.Users);
+        await ReadAsync("UserIdentifiers", db.UserIdentifiers);
         await ReadAsync("Groups", db.Groups);
         await ReadAsync("Categories", db.Categories);
         await ReadAsync("Tabs", db.Tabs);

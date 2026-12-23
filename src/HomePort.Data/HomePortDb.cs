@@ -61,6 +61,69 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<AgentPlan> AgentPlans => Set<AgentPlan>();
 
+    public DbSet<UserIdentifier> UserIdentifiers => Set<UserIdentifier>();
+
+    // An account's identifier rows are read and written in one write-locked transaction (the caller's, else one of its
+    // own), so two saves changing the same account at once can't both keep the key they wrote.
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        using var transaction = Database.CurrentTransaction is null && UserIdentifier.HasChanges(this)
+            ? Database.BeginTransaction(System.Data.IsolationLevel.Serializable)
+            : null;
+        try
+        {
+            UserIdentifier.SyncAsync(this, async: false, CancellationToken.None).GetAwaiter().GetResult();
+            if (transaction is null)
+            {
+                return base.SaveChanges(acceptAllChangesOnSuccess);
+            }
+
+            // Changes count as saved only once the transaction is committed, so a failed commit leaves them to save again.
+            var saved = base.SaveChanges(acceptAllChangesOnSuccess: false);
+            transaction.Commit();
+            if (acceptAllChangesOnSuccess)
+            {
+                ChangeTracker.AcceptAllChanges();
+            }
+
+            return saved;
+        }
+        finally
+        {
+            UserIdentifier.Forget(this);
+        }
+    }
+
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        await using var transaction = Database.CurrentTransaction is null && UserIdentifier.HasChanges(this)
+            ? await Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
+            : null;
+        try
+        {
+            await UserIdentifier.SyncAsync(this, async: true, cancellationToken);
+            if (transaction is null)
+            {
+                return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+            }
+
+            // Changes count as saved only once the transaction is committed, so a failed commit leaves them to save again.
+            // Once written, the commit isn't abandoned because the caller went away.
+            var saved = await base.SaveChangesAsync(acceptAllChangesOnSuccess: false, cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
+            if (acceptAllChangesOnSuccess)
+            {
+                ChangeTracker.AcceptAllChanges();
+            }
+
+            return saved;
+        }
+        finally
+        {
+            UserIdentifier.Forget(this);
+        }
+    }
+
     /// <summary>
     /// Call after changing users or sessions with <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> in a way that can end or
     /// narrow access (revoking sessions, for example), so caches of access decisions drop what they read. Tracked changes
