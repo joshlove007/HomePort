@@ -161,6 +161,15 @@ public sealed class AppCardTests
         // A relative link is read against the feed's own address.
         var relative = RssClient.Parse(Encoding.UTF8.GetBytes("""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Rel</title><link href="/posts/1"/></entry></feed>"""), new Uri("https://blog.example/feed.xml"))!.Value;
         Assert.Equal("https://blog.example/posts/1", Assert.Single(relative.Items).Link);
+
+        // xml:base, on the feed or nearer, moves where relative links point.
+        var based = RssClient.Parse(Encoding.UTF8.GetBytes("""
+            <feed xmlns="http://www.w3.org/2005/Atom" xml:base="/blog/">
+            <entry><title>One</title><link href="1"/></entry>
+            <entry xml:base="https://mirror.example/posts/"><title>Two</title><link href="2"/></entry>
+            </feed>
+            """), new Uri("https://blog.example/feed.xml"))!.Value;
+        Assert.Equal(["https://blog.example/blog/1", "https://mirror.example/posts/2"], based.Items.Select(item => item.Link));
     }
 
     [Fact]

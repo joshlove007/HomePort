@@ -952,7 +952,8 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   only from that pane's `iframe.contentWindow` and exactly its origin, as a plain object under 16 KiB with an integer
   `dock` and a `dock:` type, granted after the handshake, with every field checked (text rules, §9 paths, limits;
   a wrong type drops the message) and the §6 rates (token buckets per pane). It answers each hello (5 a document) with
-  the intersection of the hello's capabilities and the pane's grants, sends `dock:theme` on `hp:themechange` (the
+  the intersection of the hello's capabilities and the pane's grants, and for a docked tab `host.tab`, its own path
+  (`/tab/<encoded name>`, never a full URL), so the app can send a direct visit back to it. It sends `dock:theme` on `hp:themechange` (the
   mode, and `--hp-blue` as `accent` when it's a plain colour), and
   posts only to the pane's origin. It raises `hp:dock` events (`ready`, `location`, `sections`, `badge`, `results`,
   `shortcut`, `reset` on a new document, `nohello` 4 s after a load without one) and offers `window.HomePortDock`
@@ -962,7 +963,8 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
 - **`portal.js`**: the hash is `#<encoded tab>/<path>` (a whole hash that is a tab's name wins); a docked pane skips
   the reachability question, stays covered until its first `location` (1.5 s at most), keeps the address in step with
   `replaceState` only, pushes the tab's last page when switching to it, and sets the title and the header's Open in a
-  new window from the page. `nohello` shows the hint bar (`data-hint="dock"`, "<app> didn't connect"). After a hello,
+  new window from the page. `nohello` shows the hint bar (`data-hint="dock"`, "<app> didn't connect"), which for a
+  docked pane sits under the frame, never over it, since an app may refuse clicks on anything covered. After a hello,
   the "Not loading?" bar never comes back for that load, and a late "down" from the server is ignored.
 - **Surfaces** (§8.3; `DockSurfaces`, `Components/Portal/DockSurfaceFrame.razor`). `DockGrants.Surfaces` lists the
   three HomePort has a place for; pairing asks for the ticked ones (`surfaces=`), grants what comes back, and runs the
@@ -1414,8 +1416,9 @@ running build with `latest` once a day and keeps the answer in memory for the Ov
 metrics; builds without a published tag skip it. `CredentialReminders` lists API tokens ending within 14 days (script and service tokens made to last longer) and
 stored secrets that are credentials for something else and a year old (`Describe` decides which: never people's own
 secrets, single sign-on secrets, the install secret or addresses kept as secrets). `CredentialReminderWorker` writes
-each one once to the audit log as `credential.due` (the text is the memory: a new expiry date or a changed secret
-makes new text), and `AuditAlerts` turns that into a *Credential due* alert through `CredentialReminders.AlertText`: a
+each one once to the audit log as `credential.due`, keyed by token or secret and date in the
+`health.credentialReminders` setting (so audit retention can't bring a reminder back, and two tokens that read the same
+each get one), and `AuditAlerts` turns that into a *Credential due* alert through `CredentialReminders.AlertText`: a
 token's name was typed by someone, so the alert gives only its date; a stored credential is named in `Describe`'s words.
 
 MudBlazor's stylesheet is linked by its fingerprinted name, which the SDK doesn't precompress for package assets, so

@@ -226,6 +226,22 @@ public sealed class GateSummaryTests(GateSummaryFixture fixture) : IClassFixture
         Assert.StartsWith("On your LAN (10.0.0.0/8): anyone, no sign-in · Elsewhere: Admin → User", withLan.Text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_mixed_case_is_warned_about_when_both_cases_have_rules()
+    {
+        var app = new GatedApp
+        {
+            Host = "x.example.com",
+            BackendUrl = "http://192.0.2.1/",
+            MinGroupId = GroupLevels.User,
+            PathRules = [new GatePathRule { Prefix = "/admin", Access = GatePathAccess.Public }, new GatePathRule { Prefix = "/ADMIN", Access = GatePathAccess.SignIn }],
+        };
+
+        var summary = GateSummary.For(app, [], new GateNames(Groups, new Dictionary<int, string>()));
+
+        Assert.Contains("/admin in another letter case (/Admin): ", summary.Text, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(GateMode.Gate, "Sign-in everywhere")]
     [InlineData(GateMode.Lan, "LAN skips sign-in · 2 path rules")]

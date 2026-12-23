@@ -68,7 +68,8 @@ internal static class OverviewEndpoints
         [.. overview.Setup.Select(step => new SetupItem(step.Title, step.Hint, step.Href, step.Done, step.Optional))];
 
     private static List<HealthItem> Health(AdminOverview overview) =>
-        [.. overview.Health.Select(row => new HealthItem(row.Label, row.Value, row.Level.ToString().ToLowerInvariant(), row.Detail))];
+        [.. overview.Health.Select(row => new HealthItem(row.Label, row.Value, row.Level.ToString().ToLowerInvariant(),
+            row.Items is { } items ? string.Join("; ", items.Select(item => item.Text)) : row.Detail))];
 
     private static async Task<IResult> DiagnosticsAsync(AdminCall call, string? format, CancellationToken cancellationToken)
     {
