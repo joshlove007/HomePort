@@ -14,6 +14,7 @@ internal static class ApiTokenScopes
     public const string HomepageRead = "homepage:read";
     public const string ForwardAuth = "forward-auth";
     public const string Admin = "admin";
+    public const string MetricsRead = "metrics:read";
 
     /// <summary>Every scope with what it allows, in the order the admin page lists them.</summary>
     public static IReadOnlyList<(string Name, string Description)> All { get; } =
@@ -25,18 +26,26 @@ internal static class ApiTokenScopes
         (Admin, "Everything the Organizr API key can do, on every /api/v2 route."),
     ];
 
+    /// <summary>Scopes for HomePort's own endpoints outside both APIs.</summary>
+    public static IReadOnlyList<(string Name, string Description)> Own { get; } =
+    [
+        (MetricsRead, "Read HomePort's own Prometheus metrics: GET /metrics (counts only, no names). Nothing on /api/v2 or the admin API."),
+    ];
+
     private const string ApiPrefix = CompatEndpoints.BasePath + "/";
 
-    /// <summary>A scope of the Organizr-compatible API or of the admin API (<see cref="AdminApi.AgentScopes"/>).</summary>
-    public static bool IsKnown(string scope) => All.Any(s => s.Name == scope) || AdminApi.AgentScopes.IsKnown(scope);
+    /// <summary>A scope of the Organizr-compatible API, of the admin API (<see cref="AdminApi.AgentScopes"/>) or of <see cref="Own"/>.</summary>
+    public static bool IsKnown(string scope) => All.Any(s => s.Name == scope) || AdminApi.AgentScopes.IsKnown(scope) || Own.Any(s => s.Name == scope);
 
     /// <summary>
-    /// The stored form: known scopes only, once each, in <see cref="All"/>'s order then the admin API's, space separated.
+    /// The stored form: known scopes only, once each, in <see cref="All"/>'s order then the admin API's and <see cref="Own"/>'s,
+    /// space separated.
     /// </summary>
     public static string Format(IEnumerable<string> scopes)
     {
         var set = scopes.ToHashSet(StringComparer.Ordinal);
-        return string.Join(' ', All.Select(s => s.Name).Concat(AdminApi.AgentScopes.Names).Distinct(StringComparer.Ordinal).Where(set.Contains));
+        return string.Join(' ', All.Select(s => s.Name).Concat(AdminApi.AgentScopes.Names).Concat(Own.Select(s => s.Name))
+            .Distinct(StringComparer.Ordinal).Where(set.Contains));
     }
 
     public static IReadOnlyList<string> Parse(string? stored) =>

@@ -9,11 +9,17 @@
   box-sizing: border-box;
 }
 
-/* The portal's bar: in the content column only (not over the sidebar). Open, it scrolls rather than push the app away. */
+/* The portal's bar: in the content column only (not over the sidebar). Open, it scrolls rather than push the app away,
+   and while it scrolls it takes keyboard focus (AnnouncementBanner, js/announcements.js). */
 .hp-announcements-bar {
   max-height: 50vh;
   padding: 8px 16px;
   overflow-y: auto;
+}
+
+.hp-announcements-bar:focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: -2px;
 }
 
 .hp-announcements-signin {
@@ -22,6 +28,19 @@
   margin-bottom: 16px;
   padding: 0;
   overflow: visible;
+}
+
+/* Nothing to close above the sign-in card, so no room kept for a close button and the title runs the full width. */
+.hp-announcements-signin .hp-announcement {
+  padding-right: 16px;
+}
+
+.hp-announcements-signin .hp-announcement-body {
+  padding-right: 0;
+}
+
+.hp-announcements-signin .hp-announcement-title {
+  text-wrap: pretty;
 }
 
 .hp-announcement {
@@ -96,7 +115,7 @@
   padding: 0 4px;
   border-radius: 4px;
   background: color-mix(in srgb, var(--hp-text) 8%, transparent);
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-family: var(--hp-font-mono);
   font-size: .875em;
 }
 

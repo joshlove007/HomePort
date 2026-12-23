@@ -4,6 +4,7 @@
 //
 //   data-hp-text="path"         text content (dot paths into the JSON; "." is the value itself)
 //   data-hp-datetime="path"     an ISO date shown in the visitor's locale
+//   data-hp-date="path"         an ISO date as a short date in the visitor's locale (22 Dec)
 //   data-hp-attr="name:path"    attributes, "; " separated; href/src only take http(s) URLs, on* and style are refused
 //   data-hp-show / data-hp-hide="path"   shown or hidden by truthiness (an empty list is false)
 //   data-hp-class="name:path"   classes toggled by truthiness
@@ -87,7 +88,7 @@
 
   const minimumInterval = 5000;
   const maximumListItems = 500;
-  const bindings = '[data-hp-text], [data-hp-datetime], [data-hp-attr], [data-hp-show], [data-hp-hide], [data-hp-class], [data-hp-percent], [data-hp-list]';
+  const bindings = '[data-hp-text], [data-hp-datetime], [data-hp-date], [data-hp-attr], [data-hp-show], [data-hp-hide], [data-hp-class], [data-hp-percent], [data-hp-list]';
   const urlAttributes = new Set(['href', 'src', 'action', 'formaction', 'poster', 'cite', 'xlink:href']);
 
   const valueAt = (data, path) => {
@@ -172,6 +173,11 @@
         element.textContent = Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
       }
 
+      if (set.hpDate !== undefined) {
+        const date = new Date(valueAt(data, set.hpDate));
+        element.textContent = Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+      }
+
       if (set.hpAttr !== undefined) {
         pairs(set.hpAttr).forEach(([name, path]) => setAttribute(element, name, valueAt(data, path)));
       }
@@ -211,12 +217,14 @@
   }
 
   // A 200 answer whose "failure" field says the card has nothing to show (HomepageCardFailure.cs); "failureNames" can
-  // name the parts of a card that failed (the calendar's sources), by the names HomePort gave them.
+  // name the parts of a card that failed (the calendar's sources), by the names HomePort gave them. "explained": the
+  // card's own fields say what's wrong, so they show instead of the problem panel.
   class CardFailure extends Error {
-    constructor(kind, names) {
+    constructor(kind, names, explained = false) {
       super(`Card failure ${kind}`);
       this.kind = kind;
       this.names = names;
+      this.explained = explained;
     }
   }
 
@@ -308,16 +316,20 @@
 
   const fullTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 
-  // "Updated 2m ago", the exact local time shown on hover and focus (homepage.css) and read out with it.
+  // "Updated 2m ago", the exact local time shown on hover and focus (homepage.css) and read out with it. In a narrow card
+  // only "2m ago" shows; the word stays for screen readers.
   const showUpdated = card => {
     const element = part(card, 'updated');
     const at = Number(card.dataset.hpUpdatedAt);
     if (element && at > 0) {
       const full = fullTime.format(new Date(at));
+      const word = document.createElement('span');
+      word.className = 'hp-widget-updated-word';
+      word.textContent = 'Updated ';
       const exact = document.createElement('span');
       exact.className = 'hp-visually-hidden';
       exact.textContent = ` (${full})`;
-      element.replaceChildren(`Updated ${relative(Date.now() - at)}`, exact);
+      element.replaceChildren(word, relative(Date.now() - at), exact);
       element.dataset.hpFull = full;
       element.setAttribute('datetime', new Date(at).toISOString());
     }
@@ -589,9 +601,15 @@
       setStatus(card, 'ok');
       showProblem(card, null);
     } else if (good.length === 0) {
+      const shown = blocking ?? bad[0];
       card.dataset.hpState = 'error';
       setStatus(card, blocking ? 'error' : 'warn');
-      showProblem(card, (blocking ?? bad[0]).problem);
+      if (shown.explained) {
+        // The card's own fields say what's wrong (HomepageCardFailure.cs, failureExplained).
+        card.setAttribute('data-hp-loaded', '');
+      }
+
+      showProblem(card, shown.explained ? null : shown.problem);
     } else {
       // Some of it worked: the regions that failed say so in their own line, the card's own failure in its panel.
       const own = state.get(card).result;
@@ -690,7 +708,12 @@
         throw error?.name === 'AbortError' ? error : new UnreadableError();
       });
       if (data && typeof data === 'object' && typeof data.failure === 'string' && data.failure !== '') {
-        throw new CardFailure(data.failure, data.failureNames);
+        const explained = card && data.failureExplained === true;
+        if (explained) {
+          bind(region, data);
+        }
+
+        throw new CardFailure(data.failure, data.failureNames, explained);
       }
 
       entry.blocked = false;
@@ -706,10 +729,12 @@
       region.dispatchEvent(new CustomEvent('hp:data', { bubbles: true, detail: data }));
     } catch (error) {
       const problem = problemOf(error, titleOf(region));
-      entry.blocked = problem.severity === 'error';
-      entry.failures = entry.blocked ? 0 : Math.min(entry.failures + 1, 32);
+      // A card that explains its own problem still shows live parts (SHIP's broker line): it keeps its own interval.
+      const explained = error instanceof CardFailure && error.explained;
+      entry.blocked = problem.severity === 'error' && !explained;
+      entry.failures = entry.blocked || explained ? 0 : Math.min(entry.failures + 1, 32);
       entry.since = entry.failures === 0 ? 0 : entry.failures === 1 || !entry.since ? Date.now() : entry.since;
-      entry.result = { ok: false, problem };
+      entry.result = { ok: false, problem, explained };
       if (!card) {
         showError(region, problem.text);
       }

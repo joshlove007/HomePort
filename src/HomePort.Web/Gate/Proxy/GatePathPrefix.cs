@@ -36,7 +36,7 @@ internal static class GatePathPrefix
             var kept = new List<string>();
             foreach (var field in headers.SetCookie)
             {
-                if (CookiePath(field ?? string.Empty, prefix, route.StripPathPrefix) is { } rewritten)
+                if (CookiePath(field ?? string.Empty, prefix, route.StripPathPrefix, route.Backend.AbsolutePath.TrimEnd('/')) is { } rewritten)
                 {
                     kept.Add(rewritten);
                 }
@@ -62,8 +62,9 @@ internal static class GatePathPrefix
     /// (<c>http://upstream/base/login</c> is <c>/login</c> to the app); one on the backend outside it can't be reached
     /// through the gate and is left alone. A relative redirect (<c>../login</c>, <c>next</c>) and dot segments
     /// (<c>/web/../../login</c>) are resolved against the address the app answered first, as the browser would, so
-    /// they can't climb out of the prefix. One that can't be read becomes the app's start page under the prefix.
-    /// Anything else (another site) is left alone.
+    /// they can't climb out of the prefix, keeping doubled slashes as browsers do. One that can't be read becomes the app's
+    /// start page under the prefix. Anything else (another site) is left alone. As browsers read it, a backslash counts as
+    /// a slash only before the query; the query and fragment are kept as the app sent them.
     /// </summary>
     /// <param name="requestPath">The public path (and query) of the request the redirect answers, such as <c>/app/logout</c>.</param>
     internal static string Location(string location, string prefix, bool strip, string publicOrigin, Uri backend, string requestPath)
@@ -75,7 +76,7 @@ internal static class GatePathPrefix
         // at the backend or the public host is rewritten like an absolute URL. Any other host is left alone.
         var schemeRelative = url.Length > 1 && url[0] is '/' or '\\' && url[1] is '/' or '\\';
         var resolved = schemeRelative
-            ? publicOrigin[..publicOrigin.IndexOf(':')] + "://" + url[2..].Replace('\\', '/')
+            ? publicOrigin[..publicOrigin.IndexOf(':')] + "://" + SlashesBeforeQuery(url[2..])
             : url;
 
         if (Uri.TryCreate(resolved, UriKind.Absolute, out var absolute) && absolute.Scheme is "http" or "https")
@@ -86,18 +87,18 @@ internal static class GatePathPrefix
             var onPublic = string.Equals(Hosting.SecurityHeaders.Origin(absolute), publicOrigin, StringComparison.OrdinalIgnoreCase);
             if (onBackend)
             {
-                return WithoutBase(absolute.PathAndQuery + absolute.Fragment, basePath) is { } appPath
+                return WithoutBase(PathAsSent(absolute, resolved), basePath) is { } appPath
                     ? publicOrigin + UnderPrefix(appPath, prefix, strip)
                     : location;
             }
 
-            return onPublic ? publicOrigin + UnderPrefix(absolute.PathAndQuery + absolute.Fragment, prefix, strip: false) : location;
+            return onPublic ? publicOrigin + UnderPrefix(PathAsSent(absolute, resolved), prefix, strip: false) : location;
         }
 
         // The address the app answered, as it saw it (prefix stripped or not, under the backend's base path).
         var backendOrigin = backend.GetLeftPart(UriPartial.Authority);
         var appRequest = strip && IsUnder(requestPath, prefix) ? requestPath[prefix.Length..] : requestPath;
-        var answered = new Uri(backendOrigin + basePath + "/" + appRequest.TrimStart('/'));
+        var answered = new Uri(backendOrigin + basePath + (appRequest.StartsWith('/') ? appRequest : "/" + appRequest));
         // A path (/login, or \login as browsers read it) is built by hand: on Linux "/login" alone parses as a file path.
         Uri? target = null;
         var found = !schemeRelative && (url.StartsWith('/') || url.StartsWith('\\')
@@ -114,8 +115,27 @@ internal static class GatePathPrefix
             return location;
         }
 
-        var path = target.PathAndQuery + target.Fragment;
+        var path = PathAsSent(target, url);
         return UnderPrefix(WithoutBase(path, basePath) ?? path, prefix, strip);
+    }
+
+    /// <summary>Backslashes as slashes up to the query (<c>\\a\\b?x=\\y</c> is <c>/a/b?x=\\y</c>), as browsers read a URL.</summary>
+    private static string SlashesBeforeQuery(string url) =>
+        url.IndexOfAny(['?', '#']) is var end and >= 0 ? url[..end].Replace('\\', '/') + url[end..] : url.Replace('\\', '/');
+
+    /// <summary>
+    /// <paramref name="target"/>'s path with the query and fragment exactly as <paramref name="sent"/> has them: .NET
+    /// escapes a backslash there (<c>%5C</c>), browsers don't. A bare <c>#part</c> keeps the page's own query.
+    /// </summary>
+    private static string PathAsSent(Uri target, string sent)
+    {
+        if (sent.IndexOfAny(['?', '#']) is not (var at and >= 0))
+        {
+            return target.PathAndQuery + target.Fragment;
+        }
+
+        var tail = sent[at..];
+        return target.AbsolutePath + (at == 0 && tail[0] == '#' ? target.Query : string.Empty) + tail;
     }
 
     /// <summary>A backend path without the backend's base path (<c>/base/login</c> is <c>/login</c>); null when it isn't under it.</summary>
@@ -130,9 +150,11 @@ internal static class GatePathPrefix
     /// the prefix stripped, the app's path is put under it (<c>/</c> becomes <c>/jellyfin</c>); with it kept, a path
     /// outside it becomes the prefix. A cookie without a <c>Path</c> gets the prefix too: its default would be the
     /// request's folder, which for the bare prefix (<c>/jellyfin</c>, <c>/jellyfin?x</c>) is <c>/</c> (RFC 6265 5.1.4).
-    /// Null for a <c>__Host-</c> cookie, which only works with <c>Path=/</c>, all of HomePort's origin: it's dropped.
+    /// A backend with a base path (<c>http://upstream/base/</c>) loses it first, as redirects do: <c>Path=/base/web</c> is
+    /// <c>/web</c> to the app, and a path outside the base counts as <c>/</c>. Null for a <c>__Host-</c> cookie, which
+    /// only works with <c>Path=/</c>, all of HomePort's origin: it's dropped.
     /// </summary>
-    internal static string? CookiePath(string field, string prefix, bool strip)
+    internal static string? CookiePath(string field, string prefix, bool strip, string basePath = "")
     {
         if (GateTransforms.SetCookieName(field).StartsWith(HostCookiePrefix, StringComparison.OrdinalIgnoreCase))
         {
@@ -150,6 +172,11 @@ internal static class GatePathPrefix
             }
 
             var path = pair.Length > 1 ? pair[1].Trim() : string.Empty;
+            if (basePath.Length > 0 && path.StartsWith('/'))
+            {
+                path = WithoutBase(path, basePath) ?? "/";
+            }
+
             var mapped = strip
                 ? prefix + (path is "" or "/" ? string.Empty : path.StartsWith('/') ? path.TrimEnd('/') : "/" + path)
                 : path.StartsWith('/') && IsUnder(path, prefix) ? path : prefix;

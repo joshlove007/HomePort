@@ -39,7 +39,7 @@
   padding: 4px 12px;
   border-radius: 8px;
   background: rgba(var(--mud-palette-primary-rgb), .08);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--hp-font-mono);
   font-size: 1.25rem;
   font-weight: 600;
   letter-spacing: .08em;

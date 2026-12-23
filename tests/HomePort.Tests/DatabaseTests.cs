@@ -143,4 +143,143 @@ public sealed class DatabaseTests
         var audit = await db.AuditLog.SingleAsync(a => a.Action == "user.update" && a.Detail!.Contains("had-guest-email"), cancel);
         Assert.Contains(User.GuestEmail, audit.Detail, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Plans_rigging_tokens_made_before_sharing_become_shared_once_per_client_ref()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), $"homeport-shared-plans-{Guid.NewGuid():N}.db");
+        try
+        {
+            var options = new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={path};Pooling=False").Options;
+            await using (var db = new HomePortDb(options))
+            {
+                var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+                var all = db.Database.GetMigrations().ToList();
+                var sharing = all.FindIndex(m => m.EndsWith("_ShareRiggingPlans", StringComparison.Ordinal));
+                Assert.True(sharing > 0, "The shared plans migration is missing");
+                await migrator.MigrateAsync(all[sharing - 1], cancel);
+
+                var connection = db.Database.GetDbConnection();
+                await connection.OpenAsync(cancel);
+                await ExecuteAsync(connection, "PRAGMA foreign_keys = OFF", cancel);
+                foreach (var (id, kind, owner) in new[] { (1, "service", "rigging"), (2, "service", "rigging"), (3, "agent", "rigging"), (4, "service", "external") })
+                {
+                    await InsertAsync(connection, "ApiTokens", new() { ["Id"] = id, ["Kind"] = kind, ["OwnerScope"] = owner, ["Name"] = $"t{id}", ["TokenHash"] = $"h{id}" }, cancel);
+                }
+
+                foreach (var (id, token, clientRef) in new (string, int, string?)[] { ("a", 1, "x"), ("b", 2, "x"), ("c", 3, "x"), ("d", 4, "y"), ("e", 1, null) })
+                {
+                    await InsertAsync(connection, "AgentPlans", new() { ["Id"] = id, ["CreatedByTokenId"] = token, ["ClientRef"] = clientRef }, cancel);
+                }
+
+                await connection.CloseAsync();
+                await migrator.MigrateAsync(cancellationToken: cancel);
+            }
+
+            await using (var db = new HomePortDb(options))
+            {
+                var shared = await db.AgentPlans.OrderBy(p => p.Id).Select(p => p.SharedOwner).ToListAsync(cancel);
+                Assert.Equal(["rigging", null, null, null, "rigging"], shared);
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task Going_back_before_app_addresses_removes_path_mode_apps_and_gives_their_tabs_the_apps_address()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), $"homeport-path-down-{Guid.NewGuid():N}.db");
+        try
+        {
+            var options = new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={path};Pooling=False").Options;
+            await using var db = new HomePortDb(options);
+            var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+            var all = db.Database.GetMigrations().ToList();
+            var addresses = all.FindIndex(m => m.EndsWith("_AddGatedAppBarAndAddresses", StringComparison.Ordinal));
+            Assert.True(addresses > 0, "The app addresses migration is missing");
+            await migrator.MigrateAsync(all[addresses], cancel);
+
+            var connection = db.Database.GetDbConnection();
+            await connection.OpenAsync(cancel);
+            await InsertAsync(connection, "Tabs", new() { ["Id"] = 1, ["Name"] = "Jellyfin", ["Url"] = "https://portal.example.com/jelly/" }, cancel);
+            await InsertAsync(connection, "Tabs", new() { ["Id"] = 2, ["Name"] = "Sonarr", ["Url"] = "https://elsewhere.example.com/" }, cancel);
+            await InsertAsync(connection, "GatedApps", new() { ["Id"] = 1, ["Host"] = "portal.example.com", ["PathPrefix"] = "/jelly", ["BackendUrl"] = "http://192.168.0.22:8096/", ["TabId"] = 1 }, cancel);
+            await InsertAsync(connection, "GatedApps", new() { ["Id"] = 2, ["Host"] = "portal.example.com", ["PathPrefix"] = "/sonarr", ["BackendUrl"] = "http://192.168.0.23:8989/", ["TabId"] = 2 }, cancel);
+            await InsertAsync(connection, "GatedApps", new() { ["Id"] = 3, ["Host"] = "wiki.example.com", ["BackendUrl"] = "http://192.168.0.24/" }, cancel);
+            // HomePort on a port of its own: the tab's address has it, the app's host doesn't.
+            await InsertAsync(connection, "Tabs", new() { ["Id"] = 3, ["Name"] = "Radarr", ["Url"] = "https://Portal.example.com:8443/radarr/" }, cancel);
+            await InsertAsync(connection, "GatedApps", new() { ["Id"] = 4, ["Host"] = "portal.example.com", ["PathPrefix"] = "/radarr", ["BackendUrl"] = "http://192.168.0.25:7878/", ["TabId"] = 3 }, cancel);
+            await InsertAsync(connection, "GateHandshakeCodes", new() { ["Id"] = "code", ["AppId"] = 1, ["SessionId"] = "s" }, cancel);
+
+            await migrator.MigrateAsync(all[addresses - 1], cancel);
+
+            Assert.Equal(["wiki.example.com"], await ReadAsync(connection, """SELECT "Host" FROM "GatedApps" """, cancel));
+            Assert.Empty(await ReadAsync(connection, """SELECT "Id" FROM "GateHandshakeCodes" """, cancel));
+            // The tab that opened the path-mode app opens the app itself again; one pointing elsewhere is left alone.
+            Assert.Equal(["http://192.168.0.22:8096/", "https://elsewhere.example.com/", "http://192.168.0.25:7878/"], await ReadAsync(connection, """SELECT "Url" FROM "Tabs" ORDER BY "Id" """, cancel));
+            await connection.CloseAsync();
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            File.Delete(path);
+        }
+    }
+
+    private static async Task<List<string>> ReadAsync(System.Data.Common.DbConnection connection, string sql, CancellationToken cancel)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await using var reader = await command.ExecuteReaderAsync(cancel);
+        var values = new List<string>();
+        while (await reader.ReadAsync(cancel))
+        {
+            values.Add(reader.GetValue(0).ToString()!);
+        }
+
+        return values;
+    }
+
+    private static async Task ExecuteAsync(System.Data.Common.DbConnection connection, string sql, CancellationToken cancel)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync(cancel);
+    }
+
+    /// <summary>Inserts a row as an older schema had it: the given values, and 0 in every other required column.</summary>
+    private static async Task InsertAsync(System.Data.Common.DbConnection connection, string table, Dictionary<string, object?> values, CancellationToken cancel)
+    {
+        var columns = new List<string>(values.Keys);
+        await using (var info = connection.CreateCommand())
+        {
+            info.CommandText = $"SELECT name FROM pragma_table_info('{table}') WHERE \"notnull\" = 1 AND dflt_value IS NULL AND pk = 0";
+            await using var reader = await info.ExecuteReaderAsync(cancel);
+            while (await reader.ReadAsync(cancel))
+            {
+                if (!values.ContainsKey(reader.GetString(0)))
+                {
+                    columns.Add(reader.GetString(0));
+                }
+            }
+        }
+
+        await using var insert = connection.CreateCommand();
+        insert.CommandText = $"INSERT INTO \"{table}\" ({string.Join(", ", columns.Select(c => $"\"{c}\""))}) VALUES ({string.Join(", ", columns.Select((_, i) => $"@p{i}"))})";
+        for (var i = 0; i < columns.Count; i++)
+        {
+            var parameter = insert.CreateParameter();
+            parameter.ParameterName = $"@p{i}";
+            parameter.Value = values.TryGetValue(columns[i], out var value) ? value ?? DBNull.Value : 0;
+            insert.Parameters.Add(parameter);
+        }
+
+        await insert.ExecuteNonQueryAsync(cancel);
+    }
 }

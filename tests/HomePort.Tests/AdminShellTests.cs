@@ -311,20 +311,45 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     [Theory]
     [InlineData("dark")]
     [InlineData("light")]
-    public async Task Warning_snackbars_have_readable_text_on_their_amber(string theme)
+    public async Task Filled_primary_and_status_colours_have_readable_text_from_the_shared_tokens(string theme)
     {
-        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync($"shell-warning-{theme}", GroupLevels.CoAdmin));
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync($"shell-fills-{theme}", GroupLevels.CoAdmin));
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/admin", UriKind.Relative));
         request.Headers.Add("Cookie", $"homeport_theme={theme}");
         using var response = await client.SendAsync(request, Ct);
         var html = await response.Content.ReadAsStringAsync(Ct);
 
-        // A warning snackbar is a filled warning alert: --mud-palette-warning-text on --mud-palette-warning.
+        // docs/branding/tokens.md: primary and the four status colours, white on a fill in light and navy in dark.
         var palette = theme == "dark" ? HomePortTheme.Theme.PaletteDark : HomePortTheme.Theme.PaletteLight;
-        Assert.Contains($"--mud-palette-warning: {palette.Warning};", html, StringComparison.Ordinal);
-        Assert.Contains($"--mud-palette-warning-text: {palette.WarningContrastText};", html, StringComparison.Ordinal);
-        var contrast = Contrast(palette.WarningContrastText, palette.Warning);
-        Assert.True(contrast >= 4.5, $"{palette.WarningContrastText} on {palette.Warning}: {contrast:0.00}");
+        var (primary, onFill) = theme == "dark" ? ("#60a5fa", "#0f172a") : ("#1d4ed8", "#ffffff");
+        Assert.Equal(primary, palette.Primary.ToString(MudBlazor.Utilities.MudColorOutputFormats.Hex));
+        foreach (var (name, fill, text) in new[]
+                 {
+                     ("primary", palette.Primary, palette.PrimaryContrastText),
+                     ("success", palette.Success, palette.SuccessContrastText),
+                     ("warning", palette.Warning, palette.WarningContrastText),
+                     ("error", palette.Error, palette.ErrorContrastText),
+                     ("info", palette.Info, palette.InfoContrastText),
+                 })
+        {
+            Assert.Equal(onFill, text.ToString(MudBlazor.Utilities.MudColorOutputFormats.Hex));
+            Assert.Contains($"--mud-palette-{name}: {fill};", html, StringComparison.Ordinal);
+            Assert.Contains($"--mud-palette-{name}-text: {text};", html, StringComparison.Ordinal);
+            var contrast = Contrast(text, fill);
+            Assert.True(contrast >= 4.5, $"{name}: {text} on {fill}: {contrast:0.00}");
+        }
+    }
+
+    [Fact]
+    public async Task The_admin_font_stack_reaches_the_browser_with_one_set_of_quotes()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-fonts", GroupLevels.CoAdmin));
+
+        var html = await GetHtmlAsync(client, "/admin");
+
+        // MudBlazor quotes names with a space; quoting them in the theme too made '"Segoe UI"', which matches no font.
+        Assert.Contains("--mud-typography-default-family: Inter, 'Segoe UI Variable Text', 'Segoe UI', system-ui", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("'\"", html, StringComparison.Ordinal);
     }
 
     private static double Contrast(MudBlazor.Utilities.MudColor a, MudBlazor.Utilities.MudColor b)
@@ -369,7 +394,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         var live = System.Text.RegularExpressions.Regex.Matches(dark, @"--mud-palette-([a-z-]+): ([^;]+);")
             .GroupBy(m => m.Groups[1].Value)
             .ToDictionary(g => g.Key, g => g.First().Groups[2].Value.Trim());
-        foreach (var name in new[] { "background", "background-gray", "surface", "primary", "primary-rgb", "action-default-hover", "text-primary", "lines-default" })
+        foreach (var name in new[] { "background", "background-gray", "surface", "primary", "primary-rgb", "primary-text", "error", "error-text", "warning-darken", "action-default-hover", "text-primary", "lines-default", "lines-inputs" })
         {
             Assert.Contains($"--mud-palette-{name}: {live[name]};", HomePortTheme.SystemDarkCss, StringComparison.Ordinal);
         }
@@ -622,7 +647,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     public void Every_widget_lands_in_a_gallery_category_and_only_the_general_ones_in_other()
     {
         // On purpose in Other: widgets about no app. Anything else in Other is a new widget nobody sorted.
-        string[] general = ["welcome", "bookmarks", "donate", "weather", "youtube", .. Enumerable.Range(1, 8).Select(i => $"customhtml{i:00}")];
+        string[] general = ["welcome", "bookmarks", "donate", "weather", "youtube", "rss", .. Enumerable.Range(1, 8).Select(i => $"customhtml{i:00}")];
         var widgets = _factory.Services.GetRequiredService<HomepageWidgets>().All;
 
         Assert.All(widgets, widget =>

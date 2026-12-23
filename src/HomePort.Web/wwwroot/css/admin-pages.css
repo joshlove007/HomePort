@@ -621,35 +621,34 @@
   text-decoration: underline;
 }
 
-/* Alert text (and its icon) half status colour, half text colour: MudBlazor's own is 2.7:1 (warning) to 3.6:1 (info)
-   on its tint, this is at least 5:1 in both themes. MudBlazor's variables follow the admin's light/dark choice, dialogs
-   included, which the --hp-* status tokens (scoped to .hp-admin) don't. */
+/* Alert text (and its icon) in the status colour's strong shade (HomePortTheme's ...Darken, docs/branding/tokens.md):
+   6:1 or more on its tint in both themes. MudBlazor's variables follow the admin's light/dark choice, dialogs included. */
 .mud-alert.mud-alert-text-info,
 .mud-alert.mud-alert-outlined-info,
 .mud-alert-text-info .mud-alert-icon,
 .mud-alert-outlined-info .mud-alert-icon {
-  color: color-mix(in srgb, var(--mud-palette-info) 50%, var(--mud-palette-text-primary));
+  color: var(--mud-palette-info-darken);
 }
 
 .mud-alert.mud-alert-text-success,
 .mud-alert.mud-alert-outlined-success,
 .mud-alert-text-success .mud-alert-icon,
 .mud-alert-outlined-success .mud-alert-icon {
-  color: color-mix(in srgb, var(--mud-palette-success) 50%, var(--mud-palette-text-primary));
+  color: var(--mud-palette-success-darken);
 }
 
 .mud-alert.mud-alert-text-warning,
 .mud-alert.mud-alert-outlined-warning,
 .mud-alert-text-warning .mud-alert-icon,
 .mud-alert-outlined-warning .mud-alert-icon {
-  color: color-mix(in srgb, var(--mud-palette-warning) 50%, var(--mud-palette-text-primary));
+  color: var(--mud-palette-warning-darken);
 }
 
 .mud-alert.mud-alert-text-error,
 .mud-alert.mud-alert-outlined-error,
 .mud-alert-text-error .mud-alert-icon,
 .mud-alert-outlined-error .mud-alert-icon {
-  color: color-mix(in srgb, var(--mud-palette-error) 50%, var(--mud-palette-text-primary));
+  color: var(--mud-palette-error-darken);
 }
 
 /* Their tint is the matching status token's -bg (MudBlazor's dark one is a neutral grey, #1f232b), and a link in them

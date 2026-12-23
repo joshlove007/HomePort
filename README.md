@@ -51,8 +51,8 @@ from scratch in C# on .NET 11, runs as one small container with a SQLite databas
 **Homepage**
 - Cards that refresh on their own: Plex, Jellyfin, Emby, Tautulli, JellyStat, Sonarr, Radarr, Lidarr, Seerr and Ombi
   requests, qBittorrent, Transmission, Deluge, SABnzbd, NZBGet and more, Pi-hole, AdGuard Home, Uptime Kuma, SHIP, UniFi,
-  Netdata, Speedtest, Weather & Air, a calendar with iCal feeds, bookmarks and custom HTML. See the
-  [full list](https://github.com/joshlove007/HomePort/wiki/Homepage-widgets).
+  Netdata, Speedtest, Weather & Air, Home Assistant, Immich, Nextcloud, Vaultwarden, RSS feeds, a calendar with iCal
+  feeds, bookmarks and custom HTML. See the [full list](https://github.com/joshlove007/HomePort/wiki/Homepage-widgets).
 - Data is fetched by the server, so API keys never reach the browser, and each card has its own group.
 
 **Sign-in and single sign-on**

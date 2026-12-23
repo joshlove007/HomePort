@@ -10,7 +10,7 @@
   padding: 8px 12px;
   border-radius: 8px;
   background: rgba(var(--mud-palette-primary-rgb), .08);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--hp-font-mono);
   font-size: .9375rem;
   overflow-wrap: anywhere;
   user-select: all;
@@ -26,14 +26,14 @@
   padding: 0 8px;
   border: 1px solid var(--mud-palette-lines-inputs);
   border-radius: 999px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--hp-font-mono);
   font-size: .75rem;
   line-height: 20px;
   white-space: nowrap;
 }
 
 .hp-token-prefix {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--hp-font-mono);
   font-size: .8125rem;
   white-space: nowrap;
 }
@@ -65,7 +65,7 @@
   border: 1px solid var(--mud-palette-lines-inputs);
   border-radius: 999px;
   color: var(--mud-palette-text-secondary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--hp-font-mono);
   font-size: .75rem;
   line-height: 18px;
   white-space: nowrap;

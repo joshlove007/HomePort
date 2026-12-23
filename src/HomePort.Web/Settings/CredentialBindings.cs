@@ -75,6 +75,9 @@ internal static class CredentialBindings
         new("homepage.jackett", ["homepage.jackett.apiKey"], [], IntegrationAddress),
         new("homepage.prowlarr", ["homepage.prowlarr.apiKey"], [], IntegrationAddress),
         new("homepage.octoprint", ["homepage.octoprint.apiKey"], [], IntegrationAddress),
+        new("homepage.homeassistant", ["homepage.homeassistant.token"], [], IntegrationAddress),
+        new("homepage.immich", ["homepage.immich.apiKey"], [], IntegrationAddress),
+        new("homepage.nextcloud", ["homepage.nextcloud.token"], [], IntegrationAddress),
         new("sso.jellyfin", ["sso.jellyfin.apiKey"], ["apiKeyFile"], SsoAddress),
         new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"], SsoAddress, Identity: ["fallbackUser"]),
         // The bind account's password goes to the directory's hosts, with LDAPS or StartTLS as set.
@@ -224,7 +227,10 @@ internal static class CredentialBindings
 
         if (section == SettingsMap.LdapSection)
         {
-            return [.. ListEntries(Read("hosts")).Select(host => new ServerAddress("hosts", host))];
+            // An entry can list several hosts, as the directory client reads it (LdapSettings).
+            return [.. ListEntries(Read("hosts"))
+                .SelectMany(entry => entry.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                .Select(host => new ServerAddress("hosts", host))];
         }
 
         if (All.FirstOrDefault(b => b.Section == section) is not { } binding)
@@ -235,7 +241,7 @@ internal static class CredentialBindings
             {
                 // The plugin requests each item's addresses itself, the internal one and the external one, for the items it runs.
                 found.AddRange(HealthCheckItem.Parse(Text(Read("items")))
-                    .Where(item => item.Enabled)
+                    .Where(item => item.Runs)
                     .SelectMany(item => item.Urls())
                     .Select(url => new ServerAddress("items", url)));
             }
@@ -260,16 +266,23 @@ internal static class CredentialBindings
     }
 
     /// <summary>
-    /// The entries of a URL list its client actually calls: Tautulli and SABnzbd only the first, HealthChecks at most
-    /// <see cref="HealthChecksSettings.MaxInstances"/>; every other list as typed.
+    /// The entries of a URL list its client actually calls, each one whole: Tautulli and SABnzbd only the first,
+    /// HealthChecks at most <see cref="HealthChecksSettings.MaxInstances"/>, every entry of a Sonarr-style or Pi-hole
+    /// list; any other address as typed (a comma in it is part of the URL).
     /// </summary>
     private static IEnumerable<string> UsedEntries(string section, string raw) => section switch
     {
         Integrations.Tautulli.TautulliSettings.Section => [Integrations.Tautulli.TautulliSettings.First(raw)],
         SabnzbdSettings.Section => [SabnzbdSettings.FirstEntry(raw)],
         HealthChecksSettings.Section => HealthChecksSettings.SplitList(raw).Take(HealthChecksSettings.MaxInstances),
+        PiholeSettings.Section => PiholeSettings.Entries(raw),
+        _ when ArrListSections.Contains(section) => ArrSettings.Positions(raw),
         _ => [raw],
     };
+
+    // The sections whose URL is a comma-separated list paired with their keys by position (ArrAddresses).
+    private static readonly HashSet<string> ArrListSections =
+        new(["homepage.sonarr", "homepage.radarr", "homepage.lidarr", "homepage.couchpotato", "homepage.sickrage"], StringComparer.Ordinal);
 
     /// <summary>
     /// The importer's loopback check for secrets that hold addresses (<see cref="SecretAddresses"/>): the iCal feeds the

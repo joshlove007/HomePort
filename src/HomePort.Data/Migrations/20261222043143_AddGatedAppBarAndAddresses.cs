@@ -78,6 +78,24 @@ public partial class _20261222043143_AddGatedAppBarAndAddresses : Migration
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        // Path-mode apps share HomePort's own host, which the old unique Host index can't hold, and can't exist without
+        // their prefix: give their tabs back the app's own address (as removing an app address does, whatever the port
+        // HomePort's address has) and remove them.
+        migrationBuilder.Sql("""
+            UPDATE "Tabs" SET "Url" = (
+                SELECT "BackendUrl" FROM "GatedApps"
+                WHERE "GatedApps"."TabId" = "Tabs"."Id" AND "GatedApps"."PathPrefix" IS NOT NULL
+                  AND (lower("Tabs"."Url") LIKE '%://' || lower("GatedApps"."Host") || '/%' OR lower("Tabs"."Url") LIKE '%://' || lower("GatedApps"."Host") || ':%')
+                  AND instr(lower("Tabs"."Url"), lower("GatedApps"."PathPrefix")) > 0)
+            WHERE EXISTS (
+                SELECT 1 FROM "GatedApps"
+                WHERE "GatedApps"."TabId" = "Tabs"."Id" AND "GatedApps"."PathPrefix" IS NOT NULL
+                  AND (lower("Tabs"."Url") LIKE '%://' || lower("GatedApps"."Host") || '/%' OR lower("Tabs"."Url") LIKE '%://' || lower("GatedApps"."Host") || ':%')
+                  AND instr(lower("Tabs"."Url"), lower("GatedApps"."PathPrefix")) > 0);
+            """);
+        migrationBuilder.Sql("""DELETE FROM "GateHandshakeCodes" WHERE "AppId" IN (SELECT "Id" FROM "GatedApps" WHERE "PathPrefix" IS NOT NULL);""");
+        migrationBuilder.Sql("""DELETE FROM "GatedApps" WHERE "PathPrefix" IS NOT NULL;""");
+
         migrationBuilder.DropIndex(
             name: "IX_GatedApps_Host",
             table: "GatedApps");

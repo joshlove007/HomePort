@@ -432,9 +432,17 @@ happens. Each step is one of the writes above, run by the same code, with the sa
 | Route | Scope | |
 | --- | --- | --- |
 | `POST /plans` | `config:plan` (Admins) | Make a plan. `201` with the plan. Takes `Idempotency-Key`. |
-| `GET /plans?clientRef=` | `config:plan` | Your plans, newest first (a session sees everyone's), at most 50; with `clientRef`, yours with that `clientRef`, however old. |
+| `GET /plans?clientRef=` | `config:plan` | Your plans ([whose](#whose-plans)), newest first (a session sees everyone's), at most 50; with `clientRef`, yours with that `clientRef`, however old. |
 | `GET /plans/{id}` | `config:plan` | One of your plans and its `status`. |
-| `POST /plans/{id}/cancel` | `config:plan` | Withdraw a pending plan you made. |
+| `POST /plans/{id}/cancel` | `config:plan` | Withdraw a pending plan of yours ([whose](#whose-plans)). |
+
+### Whose plans
+
+A token reads, finds by `clientRef` and cancels its own plans, and its `clientRef`s are unique among them. Rigging's
+tokens (owner `rigging`, any kind but `agent`) share theirs: any of them sees every plan another made, revoked,
+expired and cleared tokens' included, so a replacement token finds what its predecessor asked for, a `clientRef` is unique across
+them all, and any of them may cancel a pending one. `external` tokens don't share: several unrelated tools may use that
+owner. Agent tokens and tokens without an owner keep their own. A session sees everyone's.
 
 There's no route that approves or applies a plan: that's an Admin on the [approval page](#approving-an-agents-plan),
 never a token, whatever its scopes.
@@ -479,13 +487,15 @@ hp_curl -s https://homeport.example.com/api/admin/v1/plans -X POST -H "Content-T
   to send one (an unknown field such as `hash` is `422`).
 - **`clientRef`** (optional): your own id for the plan, so you find it again with `GET /plans?clientRef=` after a
   restart or a lost answer. 1 to 100 printable characters once trimmed (nothing invisible or that turns text around);
-  else `422`. It's unique per token: making a second plan with one you already used is `409`
+  else `422`. It's unique per maker ([below](#whose-plans)): making a second plan with one you already used is `409`
   `plan.client-ref-exists`, with that plan's id in the problem's `planId`. It's saved with the plan, in the same
   transaction, and shown to the Admin as data.
 - **Limits.** At most 50 steps. A plan waits 24 hours, then it's `expired`. Plans aren't pruned: applied, rejected,
   stale, cancelled and expired plans keep their status and `clientRef` (restoring a backup clears them).
 - **Status:** `pending`, `applied`, `stale`, `rejected` (with the Admin's `reason`), `cancelled` or `expired`. Poll
   `GET /plans/{id}` and tell the person its `approvalUrl`.
+- **`createdByToken`**: `{ "id": 31, "name": "Rigging on nas" }`, the token that made it; `null` for a person, or
+  once that token has been cleared.
 - **The note** is shown to the Admin folded away, as "the agent's own words, not checked by HomePort". Describe the
   plan there if you like; the Admin decides by the changes HomePort shows.
 - Steps can't refer to an id an earlier step creates (except a category by name), and an order step lists ids that

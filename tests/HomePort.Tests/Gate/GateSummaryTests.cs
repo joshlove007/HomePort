@@ -151,17 +151,26 @@ public sealed class GateSummaryTests(GateSummaryFixture fixture) : IClassFixture
     [InlineData("vault.example.com",
         "On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere: Admin → User, plus summary-friend, signed in · " +
         "/admin: Admins only, signed in, even on your LAN · /api: anyone, no sign-in · " +
-        "/api/internal: on your LAN anyone, no sign-in; elsewhere refused, even signed in · /docs: Admin → User, plus summary-friend, signed in, even on your LAN")]
+        "/api/internal: on your LAN anyone, no sign-in; elsewhere refused, even signed in · /docs: Admin → User, plus summary-friend, signed in, even on your LAN · " +
+        "/api in another letter case (/API): on your LAN anyone, no sign-in; elsewhere Admin → User, plus summary-friend, signed in · " +
+        "Paths with %-escapes, \\, ;, // or a part ending in a dot: on your LAN Admins only, signed in; elsewhere refused, even signed in")]
     [InlineData("solver.example.com",
         "On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere: refused, even signed in · " +
-        "/admin: on your LAN Admin → Co-Admin, signed in; elsewhere refused, even signed in")]
+        "/admin: on your LAN Admin → Co-Admin, signed in; elsewhere refused, even signed in · " +
+        "Paths with %-escapes, \\, ;, // or a part ending in a dot: on your LAN Admin → Co-Admin, signed in; elsewhere refused, even signed in")]
     [InlineData("wiki.example.com",
-        "Everywhere: anyone, no sign-in · /edit, /Settings: Admin → Power User, plus the User group, signed in · /settings/help: anyone, no sign-in")]
+        "Everywhere: anyone, no sign-in · /edit, /Settings: Admin → Power User, plus the User group, signed in · /settings/help: anyone, no sign-in · " +
+        "/settings/help in another letter case (/SETTINGS/HELP): Admin → Power User, plus the User group, signed in · " +
+        "Paths with %-escapes, \\, ;, // or a part ending in a dot: Admin → Power User, plus the User group, signed in")]
     [InlineData("strict.example.com", "Everywhere: Admins, plus summary-friend and the User group, signed in")]
     [InlineData("anyone.example.com",
-        "Everywhere: any signed-in user except the Guest group · /lan: on your LAN anyone, no sign-in; elsewhere refused, even signed in · /open: anyone, no sign-in")]
+        "Everywhere: any signed-in user except the Guest group · /lan: on your LAN anyone, no sign-in; elsewhere refused, even signed in · /open: anyone, no sign-in · " +
+        "/lan in another letter case (/LAN): on your LAN any signed-in user except the Guest group; elsewhere refused, even signed in · " +
+        "/open in another letter case (/OPEN): any signed-in user except the Guest group · " +
+        "Paths with %-escapes, \\, ;, // or a part ending in a dot: on your LAN any signed-in user except the Guest group; elsewhere refused, even signed in")]
     [InlineData("guests.example.com", "Everywhere: any signed-in user, the Guest group included")]
-    [InlineData("cased.example.com", "Everywhere: anyone, no sign-in · /Admin: Admin → User, signed in · /admin: anyone, no sign-in")]
+    [InlineData("cased.example.com", "Everywhere: anyone, no sign-in · /Admin: Admin → User, signed in · /admin: anyone, no sign-in · " +
+        "/admin in another letter case (/ADMIN): Admin → User, signed in · Paths with %-escapes, \\, ;, // or a part ending in a dot: Admin → User, signed in")]
     public async Task The_summary_reads_as_one_answer(string host, string text)
     {
         var (_, summary) = await SummaryAsync(host);
@@ -211,7 +220,8 @@ public sealed class GateSummaryTests(GateSummaryFixture fixture) : IClassFixture
 
         Assert.Equal(
             "Everywhere: Admin → User, plus bob, carol, dave, 2 more and the Guest group, signed in (no LAN networks are set, so nobody counts as on your LAN) · " +
-            "/a, /b: anyone, no sign-in · Not counted yet: a path rule that isn't finished",
+            "/a, /b: anyone, no sign-in · /a in another letter case (/A): Admin → User, plus bob, carol, dave, 2 more and the Guest group, signed in · /b in another letter case (/B): Admin → User, plus bob, carol, dave, 2 more and the Guest group, signed in · " +
+            "Paths with %-escapes, \\, ;, // or a part ending in a dot: Admin → User, plus bob, carol, dave, 2 more and the Guest group, signed in · Not counted yet: a path rule that isn't finished",
             withoutLan.Text);
         Assert.StartsWith("On your LAN (10.0.0.0/8): anyone, no sign-in · Elsewhere: Admin → User", withLan.Text, StringComparison.Ordinal);
     }

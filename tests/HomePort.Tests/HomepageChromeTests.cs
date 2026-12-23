@@ -193,6 +193,35 @@ public sealed class HomepageChromeTests
     }
 
     [Fact]
+    public void The_focus_ring_and_field_outlines_stand_out_in_both_themes()
+    {
+        var css = File.ReadAllText(Path.Combine(WebRoot(), "app.css"));
+        var blocks = new[]
+        {
+            Block(css, ":root {"),
+            Block(css, "@media (prefers-color-scheme: dark) {\n  :root {"),
+            Block(css, "[data-theme=\"light\"] {"),
+            Block(css, "[data-theme=\"dark\"] {"),
+        };
+
+        // docs/branding/tokens.md: the ring is the primary colour, and a field's outline needs 3:1 to be seen as one.
+        foreach (var block in blocks)
+        {
+            foreach (var name in new[] { "focus", "input-border" })
+            {
+                foreach (var behind in new[] { Token(block, "surface"), Token(block, "bg") })
+                {
+                    var colour = Token(block, name);
+                    Assert.True(Contrast(colour, behind) >= 3, $"--hp-{name} {colour} on {behind}: {Contrast(colour, behind):0.00}");
+                }
+            }
+        }
+
+        Assert.Equal("#1d4ed8", Token(blocks[0], "focus"));
+        Assert.Equal("#60a5fa", Token(blocks[3], "focus"));
+    }
+
+    [Fact]
     public void Widget_status_text_uses_the_status_colours()
     {
         var root = Path.Combine(WebRoot(), "..");

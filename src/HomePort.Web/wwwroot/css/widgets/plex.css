@@ -100,7 +100,7 @@
 
 .hp-plex-stream:focus-visible,
 .hp-plex-poster:focus-visible {
-  outline: 2px solid var(--hp-blue);
+  outline: 2px solid var(--hp-focus);
   outline-offset: 2px;
 }
 
@@ -160,4 +160,33 @@
     grid-auto-columns: 6.25rem;
     gap: .6rem;
   }
+}
+
+/* Search: a pill-shaped box above the blocks, and the results as one more row of posters. */
+.hp-plex-search {
+  display: flex;
+  gap: .5rem;
+  margin-bottom: 1rem;
+}
+
+.hp-plex-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  box-sizing: border-box;
+  padding: 0 .9rem;
+  border: 1px solid var(--hp-input-border);
+  border-radius: 999px;
+  background: var(--hp-bg);
+  color: var(--hp-text);
+  font: inherit;
+}
+
+.hp-plex-search input:focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 0;
+}
+
+.hp-plex-results-status {
+  margin: 0 0 .6rem;
 }

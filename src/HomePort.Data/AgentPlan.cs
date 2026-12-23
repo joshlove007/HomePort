@@ -63,6 +63,13 @@ public sealed class AgentPlan
     [MaxLength(100)]
     public string? ClientRef { get; set; }
 
+    /// <summary>
+    /// The owner whose tokens all share this plan (<c>rigging</c>: any of Rigging's tokens finds it, a replacement too);
+    /// null when only its maker does. Kept on the plan, so clearing the old token changes nothing.
+    /// </summary>
+    [MaxLength(20)]
+    public string? SharedOwner { get; set; }
+
     /// <summary>Through what it was made, as <see cref="AuditEntry.Via"/> records it (<c>api:12</c>, <c>ui</c>, <c>cli</c>).</summary>
     [MaxLength(100)]
     public string? CreatedVia { get; set; }

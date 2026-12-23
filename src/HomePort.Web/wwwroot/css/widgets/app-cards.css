@@ -1,0 +1,75 @@
+/* The simple app cards (Homepage/Widgets/AppCards): one row per line, the label on the left and the value on the right.
+   A feed's entries are links that may take two lines. Colours are app.css tokens. */
+.hp-appcard-note {
+  margin: 0 0 8px;
+  font-size: .875rem;
+}
+
+.hp-appcard-lines {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hp-appcard-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.hp-appcard-line[hidden],
+.hp-appcard-line [hidden] {
+  display: none;
+}
+
+.hp-appcard-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+a.hp-appcard-label {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+a.hp-appcard-label:hover {
+  text-decoration: underline;
+}
+
+a.hp-appcard-label:focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 2px;
+}
+
+.hp-appcard-value {
+  flex-shrink: 0;
+  color: var(--hp-muted);
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* A feed's entry: the title, then its date under it. */
+.hp-appcard-line:has(> .hp-appcard-date:not([hidden])) {
+  flex-direction: column;
+  gap: 0;
+}
+
+.hp-appcard-date {
+  color: var(--hp-muted);
+  font-size: .8125rem;
+}
+
+.hp-appcard-foot {
+  margin: 12px 0 0;
+}

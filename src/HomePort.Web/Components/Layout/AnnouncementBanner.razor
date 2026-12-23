@@ -15,7 +15,9 @@
     {
         <link rel="stylesheet" href="@Assets["css/password-expiry.css"]" />
     }
-    <section id="@(Bar ? BarId : null)" class="@Classes" aria-label="Announcements" data-hp-announcements="@(Bar ? "bar" : null)">
+    @* The bar scrolls once it's taller than its cap, so the keyboard can reach it; js/announcements.js takes it out of
+       the tab order again while it doesn't scroll. *@
+    <section id="@(Bar ? BarId : null)" class="@Classes" aria-label="Announcements" data-hp-announcements="@(Bar ? "bar" : null)" tabindex="@(Bar ? "0" : null)">
         @for (var index = 0; index < Count; index++)
         {
             if (index == ReminderAt && _reminder is { } reminder)
@@ -45,7 +47,8 @@
                 }
                 @if (Preview && item.Dismissible)
                 {
-                    <button type="button" class="hp-announcement-close" aria-label="@($"Dismiss {item.Title}")" title="Dismiss" disabled>
+                    @* Only a picture of the close button: it does nothing here, so screen readers and the keyboard skip it. *@
+                    <button type="button" class="hp-announcement-close" title="People can close it" aria-hidden="true" tabindex="-1" disabled>
                         @HomePortHeader.Svg(Icons.Material.Filled.Close)
                     </button>
                 }

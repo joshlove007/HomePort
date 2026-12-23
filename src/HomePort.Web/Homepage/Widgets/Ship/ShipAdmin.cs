@@ -92,7 +92,7 @@ internal static class ShipAdmin
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(IntegrationHttp.DefaultTimeout + TimeSpan.FromSeconds(5));
-            var reading = await ShipFeed.FetchAsync(services.GetRequiredService<IntegrationClients>(), server, send.Value, timeout.Token);
+            var reading = await ShipFeed.FetchAsync(services.GetRequiredService<IntegrationClients>(), server, send.Value, timeout.Token, caller: cancellationToken);
             return reading.Outcome switch
             {
                 ShipOutcome.Ok => (true, reading.Metrics?.BrokerConnected == false

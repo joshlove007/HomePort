@@ -1,0 +1,10 @@
+@page "/admin/homepage/rss"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("RSS", Icon = Icons.Material.Filled.RssFeed, Group = "Homepage", EditsRefresh = true, Order = 73)]
+@using HomePort.Web.Homepage.Widgets.AppCards
+
+<PageTitle>RSS · Homepage · Admin · HomePort</PageTitle>
+
+<AppCardSettingsForm Type="@RssWidget.TypeId" Description="The newest entries of a news feed or blog (RSS or Atom) on the homepage, each a link." />

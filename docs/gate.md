@@ -36,7 +36,9 @@ certificate, local backend), **Who gets in** (mode, group, allow lists, LAN netw
 first, with a summary at its top that is worked out again as the fields change: who gets in on the LAN and elsewhere,
 and for every path rule (`On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere: Admin → User, plus bob, signed
 in · /admin: Admins only, signed in, even on your LAN`). It asks the gate's own rules what each path needs, so it says
-what the gate does. The table shows the same summary as the tooltip of an app's Mode. Escape, Cancel or a click beside
+what the gate does. Where the gate is stricter than those lines, the summary says so too: another letter case of a
+rule's path (`/api in another letter case (/API): ...`) and paths a backend might read more than one way (with
+`%`-escapes, `\`, `;`, `//` or a part ending in a dot) get every answer that could apply. The table shows the same summary as the tooltip of an app's Mode. Escape, Cancel or a click beside
 the panel closes it, asking first if something changed; focus goes back to the button that opened it.
 
 | Field | Meaning |
@@ -718,8 +720,13 @@ instead, for apps that only use relative links. Either way the gate sends `X-For
 the app's redirects so they stay under the prefix (`Location: /login` becomes `/jellyfin/login`; redirects to the
 app's own backend address or HomePort's host become paths under the prefix, without the backend's own base path:
 with the backend `http://nas/base/`, `http://nas/base/login` becomes `/jellyfin/login`; relative redirects like
-`../login` and dot segments like `/web/../../login` are resolved first, so they can't climb out of the prefix; a
-scheme-relative `//host/...` counts as an absolute URL), and keeps its cookies' `Path` under it.
+`../login` and dot segments like `/web/../../login` are resolved first, so they can't climb out of the prefix, keeping
+doubled slashes as browsers do; a scheme-relative `//host/...` counts as an absolute URL; a backslash counts as a slash
+only before the query, and the query and fragment stay as the app sent them; with **Fix http:// redirects to https** on, an
+`http://` redirect to HomePort's own host becomes `https://` first and then gets the prefix), and keeps its cookies'
+`Path` under it (without the backend's base path, as for redirects). A page load of the bare prefix (`GET /jellyfin`)
+is sent to `/jellyfin/` first, query and all, so the app's relative links resolve under it; other methods go to the
+app as they are.
 Page bodies, HTML and JavaScript are never rewritten: that breaks in subtle ways. Instead HomePort tests.
 
 ### The test after saving
@@ -922,7 +929,7 @@ look like phishing and leave host-only cookies there. Path-mode apps answer only
 
 These work on any name, as before:
 
-- `/healthz`, for probes;
+- `/healthz` and `/healthz/ready`, for probes, and `/metrics` (it needs its API token anyway);
 - `/.homeport/probe/...`, the [wildcard test](#homeport-bar-and-app-addresses);
 - the [forward-auth endpoints](forward-auth.md) (`/auth/check`, `/api/v2/auth/...`): a proxy calls them by an internal
   name (`homeport:8080`) and names the protected app in `X-Forwarded-Host`, which only these endpoints read (from a

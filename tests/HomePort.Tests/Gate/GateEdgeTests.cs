@@ -60,6 +60,11 @@ public sealed class GateEdgeFixture : IAsyncLifetime
                 {
                     Host = "portal.example.com", PathPrefix = "/edgeapp", BackendUrl = Backend.Url, AllowLocalBackend = true, Mode = GateMode.Open,
                     SameOriginConfirmed = true,
+                },
+                new GatedApp
+                {
+                    Host = "portal.example.com", PathPrefix = "/fixapp", BackendUrl = Backend.Url, AllowLocalBackend = true, Mode = GateMode.Open,
+                    SameOriginConfirmed = true, StripPathPrefix = true, FixHttpRedirects = true,
                 });
             await db.SaveChangesAsync();
             foreach (var app in await db.GatedApps.ToListAsync())
@@ -182,6 +187,7 @@ public sealed class GateEdgeTests(GateEdgeFixture fixture) : IClassFixture<GateE
     [InlineData("127.0.0.1:8080", "/signin")]
     [InlineData("[::1]", "/signin")]
     [InlineData("stranger.example.com", "/healthz")]
+    [InlineData("stranger.example.com", "/healthz/ready")]
     public async Task HomePorts_own_names_and_healthz_still_work(string host, string path)
     {
         using var response = await SendAsync(host, path, html: true);
@@ -205,6 +211,37 @@ public sealed class GateEdgeTests(GateEdgeFixture fixture) : IClassFixture<GateE
         Assert.Equal(secret, await probe.Content.ReadAsStringAsync(Cancel));
         Assert.Equal(HttpStatusCode.OK, pathApp.StatusCode);
         Assert.Equal("/edgeapp/web", (await EchoAsync(pathApp)).GetProperty("path").GetString());
+    }
+
+    [Fact]
+    public async Task A_path_mode_apps_bare_prefix_sends_page_loads_to_its_folder_with_the_query()
+    {
+        using var bare = await SendAsync("portal.example.com", "/edgeapp?x=1&y=%2F", html: true);
+        using var head = new HttpRequestMessage(HttpMethod.Head, new Uri("/edgeapp", UriKind.Relative));
+        head.Headers.Host = "portal.example.com";
+        head.Headers.Add(HomePortFactory.RemoteAddressHeader, "127.0.0.1");
+        using var headed = await fixture.Client.SendAsync(head, Cancel);
+        using var post = new HttpRequestMessage(HttpMethod.Post, new Uri("/edgeapp", UriKind.Relative)) { Content = new StringContent("x") };
+        post.Headers.Host = "portal.example.com";
+        post.Headers.Add(HomePortFactory.RemoteAddressHeader, "127.0.0.1");
+        using var posted = await fixture.Client.SendAsync(post, Cancel);
+
+        Assert.Equal(HttpStatusCode.Found, bare.StatusCode);
+        Assert.Equal("/edgeapp/?x=1&y=%2F", bare.Headers.Location?.OriginalString);
+        Assert.Equal(HttpStatusCode.Found, headed.StatusCode);
+        Assert.Equal("/edgeapp/", headed.Headers.Location?.OriginalString);
+        // Anything but a page load goes to the app as it is.
+        Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
+        Assert.Equal("/edgeapp", (await EchoAsync(posted)).GetProperty("path").GetString());
+    }
+
+    [Fact]
+    public async Task An_http_redirect_to_homeports_own_host_gets_https_and_the_prefix()
+    {
+        using var response = await SendAsync("portal.example.com", "/fixapp/web?status=302&h=Location:http://portal.example.com/login%3Fnext%3D%2F");
+
+        Assert.Equal(HttpStatusCode.Found, response.StatusCode);
+        Assert.Equal("https://portal.example.com/fixapp/login?next=/", response.Headers.Location?.OriginalString);
     }
 
     [Fact]
