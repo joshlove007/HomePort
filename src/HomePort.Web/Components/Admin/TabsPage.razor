@@ -409,7 +409,14 @@ else
             }
         }
 
+        // A rejected save is rolled back, so a new tab must forget the ID and address it was given.
+        var (id, url) = (tab.Id, tab.Url);
         var error = await SaveTabAsync(tab, isNew, address);
+        if (error is not null && isNew)
+        {
+            (tab.Id, tab.Url) = (id, url);
+        }
+
         if (error is not null || address.Outcome is not { } outcome)
         {
             return error;

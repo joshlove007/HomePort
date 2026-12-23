@@ -40,6 +40,18 @@ public sealed class FramePolicyTests
     }
 
     [Fact]
+    public void Starting_custom_keeps_what_the_tab_had_including_no_sandbox_at_all()
+    {
+        var unsandboxed = Preset(IframeSecurity.Compatible);
+        FramePolicy.StartCustom(unsandboxed, new PortalSettings { Sandbox = "", IframeAllow = "fullscreen" });
+        Assert.Equal((null, "fullscreen", null), (unsandboxed.IframeSandbox, unsandboxed.IframeAllow, unsandboxed.IframeReferrerPolicy));
+
+        var recommended = Preset(IframeSecurity.Recommended);
+        FramePolicy.StartCustom(recommended, new PortalSettings());
+        Assert.Equal(FramePolicy.Recommended.Sandbox, recommended.IframeSandbox);
+    }
+
+    [Fact]
     public void Custom_values_go_through_the_token_filter()
     {
         var tab = new Tab
