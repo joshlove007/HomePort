@@ -14,8 +14,9 @@ using Microsoft.Extensions.DependencyInjection;
 namespace HomePort.Tests;
 
 /// <summary>
-/// A HomePort with the gate on and four tabs: SHIP (docked), Files (behind the gate), Sonarr (an ordinary iframe tab in
-/// the Media category) and Docs (a link). Each test picks the portal mode it needs.
+/// A HomePort with the gate on and five tabs: SHIP (docked), Files (behind the gate, made for its tab), Wiki (a link to an
+/// app added on the Gate page, without a tab of its own), Sonarr (an ordinary iframe tab in the Media category) and Docs
+/// (a link). Each test picks the portal mode it needs.
 /// </summary>
 public sealed class FrontDoorFixture : IAsyncLifetime
 {
@@ -30,7 +31,8 @@ public sealed class FrontDoorFixture : IAsyncLifetime
             db.Categories.Add(new Category { CategoryId = 7, Name = "Media", Order = 1 });
             var ship = Tab("SHIP", "https://ship.example.test/", TabType.Iframe);
             var files = Tab("Files", "https://files.example.com/", TabType.NewWindow);
-            db.Tabs.AddRange(ship, files, Tab("Sonarr", "https://sonarr.example.test/", TabType.Iframe, categoryId: 7), Tab("Docs", "https://docs.example.test/", TabType.NewWindow));
+            db.Tabs.AddRange(ship, files, Tab("Sonarr", "https://sonarr.example.test/", TabType.Iframe, categoryId: 7), Tab("Docs", "https://docs.example.test/", TabType.NewWindow),
+                Tab("Wiki", "https://wiki.example.com/start", TabType.NewWindow));
             await db.SaveChangesAsync();
 
             var settings = new SettingsStore(db, TimeProvider.System);
@@ -42,6 +44,7 @@ public sealed class FrontDoorFixture : IAsyncLifetime
             gate.ProxyEnabled = true;
             await settings.SaveAsync(GateSettings.Section, gate);
             db.GatedApps.Add(new GatedApp { Host = "files.example.com", BackendUrl = "http://127.0.0.1:9/", AllowLocalBackend = true, TabId = files.Id, InjectBar = true });
+            db.GatedApps.Add(new GatedApp { Host = "wiki.example.com", BackendUrl = "http://127.0.0.1:9/", AllowLocalBackend = true });
             await db.SaveChangesAsync();
         });
         await Factory.Services.GetRequiredService<GateConfig>().ReloadAsync();
@@ -90,6 +93,7 @@ public sealed class FrontDoorTests(FrontDoorFixture fixture) : IClassFixture<Fro
         Assert.Contains("class=\"hp-frontdoor\"", page, StringComparison.Ordinal);
         Assert.Contains("class=\"hp-frontdoor-tile\" href=\"/tab/SHIP\"", page, StringComparison.Ordinal);
         Assert.Contains("href=\"https://files.example.com/\"", page, StringComparison.Ordinal);
+        Assert.Contains("href=\"https://wiki.example.com/start\"", page, StringComparison.Ordinal);
         Assert.Contains("class=\"hp-frontdoor-tile\" href=\"/account\"", page, StringComparison.Ordinal);
         // Ordinary tabs, categories and the sidebar are gone from the page, the launcher and Ctrl K alike.
         Assert.DoesNotContain("Sonarr", page, StringComparison.Ordinal);
@@ -157,7 +161,7 @@ public sealed class FrontDoorTests(FrontDoorFixture fixture) : IClassFixture<Fro
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var apps = json.RootElement.GetProperty("groups").EnumerateArray().SelectMany(group => group.GetProperty("apps").EnumerateArray())
             .Select(app => (app.GetProperty("name").GetString(), app.GetProperty("url").GetString())).ToList();
-        Assert.Equal([("SHIP", "https://portal.example.com/tab/SHIP"), ("Files", "https://files.example.com/")], apps);
+        Assert.Equal([("SHIP", "https://portal.example.com/tab/SHIP"), ("Files", "https://files.example.com/"), ("Wiki", "https://wiki.example.com/start")], apps);
     }
 
     [Fact]

@@ -208,8 +208,9 @@ internal sealed class PortalMenu
         if (settings.IsFrontDoor)
         {
             // The front door lists docked apps and the apps behind the gate; every other tab is kept, only not shown.
-            var gated = http.RequestServices.GetService<Gate.Proxy.GateConfig>()?.Routes.Select(route => route.TabId).OfType<int>().ToHashSet() ?? [];
-            visible.RemoveAll(tab => Dock.DockedTab.For(tab, docks) is null && !gated.Contains(tab.Tab.Id));
+            var gate = http.RequestServices.GetService<Gate.Proxy.GateConfig>();
+            var routes = gate?.Routes ?? [];
+            visible.RemoveAll(tab => Dock.DockedTab.For(tab, docks) is null && !IsGated(tab, routes, gate?.PortalHost));
             navigation = PortalNavigation.Launcher;
         }
 
@@ -237,6 +238,28 @@ internal sealed class PortalMenu
             Unsorted = [.. visible.Where(tab => !knownIds.Contains(tab.Tab.CategoryId))],
             Categories = menuCategories,
         };
+    }
+
+    /// <summary>
+    /// Whether the tab opens an app behind the gate: the gate made the app for it, or its address opens an enabled gated
+    /// app (one added on the Gate page has no tab of its own), by host or, in path mode, by HomePort's host and the prefix.
+    /// </summary>
+    internal static bool IsGated(MenuTab tab, IReadOnlyCollection<Gate.Proxy.GateRoute> routes, string? portalHost)
+    {
+        if (routes.Any(route => route.TabId == tab.Tab.Id))
+        {
+            return true;
+        }
+
+        if (!Uri.TryCreate(tab.Url, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
+        {
+            return false;
+        }
+
+        var host = Gate.GateSettings.NormalizeHostName(url.IdnHost);
+        return routes.Any(route => route.PathPrefix is null
+            ? route.Host == host
+            : host == portalHost && new PathString(url.AbsolutePath).StartsWithSegments(route.PathPrefix, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Null when the tab can't be shown (no usable URL).</summary>
