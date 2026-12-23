@@ -94,13 +94,22 @@ internal static class DirectoryPasswordCopy
         return found != false;
     }
 
+    // Only the list after the name says what was removed; the name may hold "ldap" itself.
     private static async Task<bool> WasUnlinkedAsync(HomePortDb db, User user, CancellationToken cancellationToken)
     {
         var named = $"User {user.Id} '";
-        return await db.AuditLog.AnyAsync(
-            e => e.Detail != null && e.Detail.StartsWith(named) &&
-                (e.Action == "user.directory-unlink" || (e.Action == "user.links-removed" && e.Detail.Contains(DirectoryIdentity.Provider))),
-            cancellationToken);
+        var entries = await db.AuditLog.AsNoTracking()
+            .Where(e => (e.Action == "user.directory-unlink" || e.Action == "user.links-removed") && e.Detail != null && e.Detail.StartsWith(named))
+            .Select(e => new { e.Action, e.Detail })
+            .ToListAsync(cancellationToken);
+        return entries.Any(e => e.Action == "user.directory-unlink" || Listed(e.Detail!).Contains(DirectoryIdentity.Provider));
+    }
+
+    // What follows the quoted name: "a, b", or nothing when the entry ends with the name (which may itself hold "': ").
+    private static string[] Listed(string detail)
+    {
+        var list = detail.LastIndexOf("': ", StringComparison.Ordinal);
+        return list >= 0 && !detail.EndsWith('\'') ? detail[(list + 3)..].Split(", ") : [];
     }
 
     private static async Task<bool> HadTwoFactorAsync(HomePortDb db, User user, DateTime since, CancellationToken cancellationToken)
@@ -202,11 +211,6 @@ internal static class DirectoryPasswordCopy
         return entries.Where(e => e.Action != "user.update" || ChangedPassword(e.Detail!)).Max(e => (DateTime?)e.Time);
     }
 
-    // "User 5 'bob': email, password" lists what changed; "local password copy removed" isn't a password set. Without a
-    // list the entry ends with the name, which may itself hold "': ".
-    private static bool ChangedPassword(string detail)
-    {
-        var list = detail.LastIndexOf("': ", StringComparison.Ordinal);
-        return list >= 0 && !detail.EndsWith('\'') && detail[(list + 3)..].Split(", ").Contains("password");
-    }
+    // "User 5 'bob': email, password" lists what changed; "local password copy removed" isn't a password set.
+    private static bool ChangedPassword(string detail) => Listed(detail).Contains("password");
 }
