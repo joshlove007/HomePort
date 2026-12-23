@@ -15,10 +15,14 @@ internal static class DirectoryPasswordCopy
     private static readonly string[] SetActions = ["user.password-reset", "user.password_change", PasswordRecovery.ResetAction, "user.update"];
 
     /// <summary>
-    /// For a hash saved before <see cref="User.PasswordFromDirectory"/> was recorded: a directory account below Co-Admin
-    /// has a copy unless something shows it was set on purpose. When something does, that's recorded.
+    /// For a hash saved before <see cref="User.PasswordFromDirectory"/> was recorded, below Co-Admin: a directory
+    /// account's, one that signed in through the directory, or an imported one the directory may know (Organizr copied
+    /// directory passwords into it) counts as a copy, unless something shows it was set on purpose. When something does,
+    /// that's recorded. <paramref name="directoryMayHaveThem"/> is only asked for an imported account that was never
+    /// linked.
     /// </summary>
-    public static async Task<bool> IsAsync(HomePortDb db, User user, CancellationToken cancellationToken)
+    public static async Task<bool> IsAsync(
+        HomePortDb db, User user, Func<CancellationToken, Task<bool>> directoryMayHaveThem, CancellationToken cancellationToken)
     {
         if (user.PasswordHash is null)
         {
@@ -30,20 +34,36 @@ internal static class DirectoryPasswordCopy
             return known;
         }
 
-        if (user.GroupId <= GroupLevels.CoAdmin ||
-            (user.AuthSource != DirectoryIdentity.Provider &&
-             !await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken)))
+        if (user.GroupId <= GroupLevels.CoAdmin)
         {
             return false;
         }
 
-        if (!await SetOnPurposeAsync(db, user, cancellationToken))
+        var set = await LastSetAsync(db, user, cancellationToken);
+        var viaDirectory = await db.AuditLog
+            .Where(e => e.UserId == user.Id && e.Action == "signin.ok" && e.Detail != null && e.Detail.StartsWith("method=" + PasswordSignIn.LdapMethod + " "))
+            .MaxAsync(e => (DateTime?)e.Time, cancellationToken);
+        if (set is not null && (viaDirectory is null || viaDirectory < set))
         {
+            await RecordSetOnPurposeAsync(db, user, cancellationToken);
+            return false;
+        }
+
+        if (user.AuthSource == DirectoryIdentity.Provider ||
+            await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken))
+        {
+            // Nothing says it was set: only an account HomePort made with a password that never signed in kept its own.
+            if (user.AuthSource is UserRules.LocalSource or Registration.AuthSource && user.LastLogin is null)
+            {
+                await RecordSetOnPurposeAsync(db, user, cancellationToken);
+                return false;
+            }
+
             return true;
         }
 
-        await RecordSetOnPurposeAsync(db, user, cancellationToken);
-        return false;
+        return viaDirectory is not null ||
+               (user.AuthSource == HomePort.Import.OrganizrImport.ImportedAuthSource && await directoryMayHaveThem(cancellationToken));
     }
 
     /// <summary>Records that the account's current hash was set on purpose, so it stays so once the audit entry that shows it is pruned.</summary>
@@ -57,24 +77,16 @@ internal static class DirectoryPasswordCopy
         property.IsModified = false;
     }
 
-    // Set by someone after the last directory sign-in, which would have replaced it with the directory password.
-    private static async Task<bool> SetOnPurposeAsync(HomePortDb db, User user, CancellationToken cancellationToken)
+    // The last time someone set the account's password, since the last import (which rewrites it).
+    private static async Task<DateTime?> LastSetAsync(HomePortDb db, User user, CancellationToken cancellationToken)
     {
+        var imported = await db.AuditLog.Where(e => e.Action == "import.organizr").MaxAsync(e => (DateTime?)e.Time, cancellationToken) ?? DateTime.MinValue;
         var named = $"User {user.Id} '";
         var entries = await db.AuditLog.AsNoTracking()
-            .Where(e => SetActions.Contains(e.Action) && e.Detail != null && e.Detail.StartsWith(named))
+            .Where(e => SetActions.Contains(e.Action) && e.Time > imported && e.Detail != null && e.Detail.StartsWith(named))
             .Select(e => new { e.Time, e.Action, e.Detail })
             .ToListAsync(cancellationToken);
-        var set = entries.Where(e => e.Action != "user.update" || ChangedPassword(e.Detail!)).Max(e => (DateTime?)e.Time);
-        if (set is null)
-        {
-            // Nothing says it was set: only an account HomePort made with a password that never signed in kept its own.
-            return user.AuthSource is UserRules.LocalSource or Registration.AuthSource && user.LastLogin is null;
-        }
-
-        return !await db.AuditLog.AnyAsync(
-            e => e.UserId == user.Id && e.Action == "signin.ok" && e.Time > set && e.Detail != null && e.Detail.StartsWith("method=" + PasswordSignIn.LdapMethod + " "),
-            cancellationToken);
+        return entries.Where(e => e.Action != "user.update" || ChangedPassword(e.Detail!)).Max(e => (DateTime?)e.Time);
     }
 
     // "User 5 'bob': email, password" lists what changed; "local password copy removed" isn't a password set.

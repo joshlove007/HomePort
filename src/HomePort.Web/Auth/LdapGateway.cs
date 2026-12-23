@@ -64,6 +64,8 @@ internal sealed record LdapBindResult(LdapBindStatus Status, string? Error = nul
 /// </summary>
 internal class LdapGateway(LdapCertificateAuthority? authority = null)
 {
+    private const int ConstraintViolationCode = 19;
+    private const int InappropriateAuthenticationCode = 48;
     private const int InvalidCredentialsCode = 49;
     private const int UnwillingToPerformCode = 53;
     private const int ServerDownCode = 81;
@@ -178,10 +180,10 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
                 {
                     connection.Bind(new NetworkCredential(name, password));
                 }
-                catch (LdapException exception) when (exception.ErrorCode == UnwillingToPerformCode)
+                catch (LdapException exception) when (exception.ErrorCode is ConstraintViolationCode or InappropriateAuthenticationCode or UnwillingToPerformCode)
                 {
-                    // How FreeIPA and 389 Directory Server refuse an inactivated account: a refusal of this person, not a
-                    // directory that's down.
+                    // How other directories refuse a person (389 DS's and FreeIPA's lockout and inactivation, an entry with
+                    // no password): a refusal, not a directory that's down, so it counts like a wrong password.
                     return new LdapBindResult(LdapBindStatus.InvalidCredentials, $"{exception.Message} {exception.ServerErrorMessage?.Trim()}".Trim(), Server: host);
                 }
             }

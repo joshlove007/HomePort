@@ -261,7 +261,8 @@ internal sealed partial class PasswordSignIn(
 
         // The directory refused this password, so a saved copy of an earlier one mustn't stand in for it: that copy is only
         // for when the directory can't be reached. A password set on purpose still works.
-        if (directorySignIn is { Status: LdapBindStatus.InvalidCredentials } && await DirectoryPasswordCopy.IsAsync(db, local, cancellationToken))
+        if (directorySignIn is { Status: LdapBindStatus.InvalidCredentials } &&
+            await DirectoryPasswordCopy.IsAsync(db, local, token => DirectoryMayHaveAsync(directory, loginName, token), cancellationToken))
         {
             if (!await DirectoryGroupSync.IsLastActiveAdminAsync(db, local, cancellationToken))
             {
@@ -417,6 +418,21 @@ internal sealed partial class PasswordSignIn(
         entry.CurrentValue = value;
         entry.OriginalValue = value;
         entry.IsModified = false;
+    }
+
+    /// <summary>
+    /// Whether the directory may have someone by <paramref name="loginName"/>: yes unless a lookup with the lookup account
+    /// says there's no such entry. Without one it can't tell, so yes.
+    /// </summary>
+    private async Task<bool> DirectoryMayHaveAsync(LdapSettings directory, string loginName, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(directory.BindUsername))
+        {
+            return true;
+        }
+
+        var found = await ldap.LookUpAsync(directory, loginName, includePhoto: false, cancellationToken);
+        return found.Status != LdapBindStatus.Ok || found.Person is not null;
     }
 
     private Task<User?> FindUserAsync(string name, CancellationToken cancellationToken) =>
@@ -582,9 +598,6 @@ internal sealed partial class PasswordSignIn(
         // Only the account's own user name links it; an email match signs in (as Organizr does) but links nothing.
         // An account has one directory link; one made under other servers moves to this directory (only an ordinary
         // account gets here without the link: admins need it already).
-        // A HomePort account this sign-in links for the first time: no directory sign-in can have written its password.
-        var ownPassword = linkedTo is null && local.PasswordFromDirectory is null &&
-                          local.AuthSource is Users.UserRules.LocalSource or SelfService.Registration.AuthSource;
         if (linkedTo is null && byUsername)
         {
             if (await db.ExternalLogins.FirstOrDefaultAsync(l => l.UserId == local.Id && l.Provider == LdapMethod, cancellationToken) is { } previous)
@@ -604,21 +617,15 @@ internal sealed partial class PasswordSignIn(
         // Likewise only the account's own name refreshes its local password: someone else's directory password must not
         // become a way into this account once the directory is bypassed. Admin and Co-Admin hashes are never written
         // from a directory sign-in (docs/spec/auth-and-sso.md §9 item 11), and a password set on purpose stays (§9 item 20).
-        if (keepLocalCopy && byUsername && local.GroupId > GroupLevels.CoAdmin)
+        if (keepLocalCopy && byUsername && local.GroupId > GroupLevels.CoAdmin &&
+            (local.PasswordHash is null || await DirectoryPasswordCopy.IsAsync(db, local, _ => Task.FromResult(true), cancellationToken)))
         {
-            if (ownPassword && local.PasswordHash is not null)
+            var same = LocalPasswords.Verify(local, password, out var needsRehash);
+            var hash = !same || needsRehash ? LocalPasswords.Hash(local, password) : local.PasswordHash!;
+            if ((!same || needsRehash || local.PasswordFromDirectory != true) &&
+                !await WriteHashAsync(local, hash, rotateStamp: !same, fromDirectory: true, cancellationToken))
             {
-                await DirectoryPasswordCopy.RecordSetOnPurposeAsync(db, local, cancellationToken);
-            }
-            else if (local.PasswordHash is null || await DirectoryPasswordCopy.IsAsync(db, local, cancellationToken))
-            {
-                var same = LocalPasswords.Verify(local, password, out var needsRehash);
-                var hash = !same || needsRehash ? LocalPasswords.Hash(local, password) : local.PasswordHash!;
-                if ((!same || needsRehash || local.PasswordFromDirectory != true) &&
-                    !await WriteHashAsync(local, hash, rotateStamp: !same, fromDirectory: true, cancellationToken))
-                {
-                    return DirectoryOutcome.Blocked;
-                }
+                return DirectoryOutcome.Blocked;
             }
         }
 

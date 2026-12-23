@@ -462,6 +462,32 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         Assert.Equal(expected, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData(false, true, HttpStatusCode.Unauthorized)]
+    [InlineData(true, false, HttpStatusCode.OK)]
+    [InlineData(true, true, HttpStatusCode.Unauthorized)]
+    public async Task An_imported_password_of_a_name_the_directory_knows_is_a_directory_copy(bool lookupAccount, bool inDirectory, HttpStatusCode expected)
+    {
+        await UseLdapAsync(LdapSettings.Both, ldap => ldap.BindUsername = lookupAccount ? "lookup@corp.test" : string.Empty);
+        _fixture.Ldap.Accounts["lookup@corp.test"] = "Lookup-pass-1";
+        await _fixture.WithScopeAsync(async s =>
+        {
+            await s.GetRequiredService<SecretStore>().ApplyAsync(LdapSettings.BindPasswordSecret, "Lookup-pass-1");
+            return true;
+        });
+        var name = $"unlinked{lookupAccount}{inDirectory}".ToLowerInvariant();
+        await _fixture.AddUserAsync(name, "Organizr-pass-1", change: u => u.AuthSource = "import");
+        if (inDirectory)
+        {
+            _fixture.Ldap.Accounts[name + "@corp.test"] = "Directory-pass-2";
+            _fixture.Ldap.People[name] = new LdapPerson(null, null, null);
+        }
+
+        using var response = await LoginAsync(name, "Organizr-pass-1");
+
+        Assert.Equal(expected, response.StatusCode);
+    }
+
     private Task<HttpResponseMessage> LoginAsync(string username, string password) =>
         SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", username), ("password", password));
 
