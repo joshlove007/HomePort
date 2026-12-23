@@ -51,6 +51,7 @@
             }
         </ul>
         <p class="hp-palette-empty hp-muted" hidden>@_text["NothingMatches"]</p>
+        <span class="hp-visually-hidden" role="status" aria-live="polite" aria-atomic="true" data-hp-palette-count></span>
         <p class="hp-palette-hint" aria-hidden="true">
             <span><kbd>↑</kbd><kbd>↓</kbd> @_text["ToMove"]</span>
             <span><kbd>Enter</kbd> @_text["ToOpen"]</span>
@@ -58,7 +59,6 @@
         </p>
     </div>
 </div>
-<span class="hp-visually-hidden" role="status" aria-live="polite" aria-atomic="true" lang="@_text.Language" data-hp-palette-count></span>
 
 @code {
     /// <summary>Tabs in menu order, then admin pages; see <see cref="QuickSwitcherEntries.For"/>.</summary>

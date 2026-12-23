@@ -293,9 +293,9 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         Assert.Contains("role=\"combobox\" aria-autocomplete=\"list\" aria-expanded=\"false\"", html, StringComparison.Ordinal);
         Assert.Contains("role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"hp-palette-label\"", html, StringComparison.Ordinal);
         Assert.Contains("data-hp-no-results=\"No results\" data-hp-one-result=\"1 result\" data-hp-many-results=\"{0} results\"", html, StringComparison.Ordinal);
-        Assert.Contains("role=\"status\" aria-live=\"polite\" aria-atomic=\"true\" lang=\"en\" data-hp-palette-count", html, StringComparison.Ordinal);
-        Assert.True(html.IndexOf("data-hp-palette-count", StringComparison.Ordinal) > html.IndexOf("hp-palette-hint", StringComparison.Ordinal));
-        Assert.Matches("</div>\\s*</div>\\s*<span class=\"hp-visually-hidden\" role=\"status\"[^>]*data-hp-palette-count", html);
+        Assert.Contains("role=\"status\" aria-live=\"polite\" aria-atomic=\"true\" data-hp-palette-count", html, StringComparison.Ordinal);
+        Assert.True(html.IndexOf("data-hp-palette-count", StringComparison.Ordinal) > html.IndexOf("hp-palette-empty", StringComparison.Ordinal));
+        Assert.True(html.IndexOf("data-hp-palette-count", StringComparison.Ordinal) < html.IndexOf("hp-palette-hint", StringComparison.Ordinal));
         Assert.Contains("tabindex=\"-1\" lang=\"und\" href=", html, StringComparison.Ordinal);
     }
 

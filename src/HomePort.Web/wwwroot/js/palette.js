@@ -17,10 +17,12 @@
   const closeButtons = [...palette.querySelectorAll('button[data-hp-palette-close]')];
   const empty = palette.querySelector('.hp-palette-empty');
   const box = palette.querySelector('.hp-palette-box');
-  const count = document.querySelector('[data-hp-palette-count]');
+  const count = palette.querySelector('[data-hp-palette-count]');
   const options = [...palette.querySelectorAll('[role="option"]')];
   let active = null;
   let opener = null;
+  let ready = false;
+  let openingAnnouncement = 0;
 
   const apple = /Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform || '');
   if (apple) {
@@ -73,7 +75,7 @@
   const visible = () => [...palette.querySelectorAll('[role="listbox"] > li:not([hidden]) > [role="option"]')];
 
   const announceCount = () => {
-    if (!count || !isOpen()) {
+    if (!count || !isOpen() || !ready) {
       return;
     }
     const total = visible().length;
@@ -165,10 +167,16 @@
     });
     palette.hidden = false;
     setExpanded(true);
+    ready = false;
     input.value = '';
     filter();
     announce();
     input.focus();
+    // Let the modal and its live region enter the accessibility tree before the first count is written.
+    openingAnnouncement = setTimeout(() => {
+      ready = true;
+      announceCount();
+    }, 150);
   };
 
   const close = refocus => {
@@ -177,6 +185,8 @@
     }
     palette.hidden = true;
     setExpanded(false);
+    clearTimeout(openingAnnouncement);
+    ready = false;
     if (count) {
       count.textContent = '';
     }

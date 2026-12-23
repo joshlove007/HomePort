@@ -49,6 +49,7 @@ const page = () => {
   const main = new Element();
   for (const element of [document, palette, box, list, input, close, empty, count, opener, main]) { element.document = document; }
   palette.hidden = true;
+  count.parentElement = box;
   box.dataset = { hpNoResults: 'No results', hpOneResult: '1 result', hpManyResults: '{0} results' };
   input.value = '';
   opener.isConnected = true;
@@ -67,20 +68,26 @@ const page = () => {
   const options = rows.map(row => row.children[0]);
   list.children = [...rows];
   palette.querySelector = selector => selector === 'input' ? input : selector === '.hp-palette-empty' ? empty
-    : selector === '.hp-palette-box' ? box : selector === '[role="listbox"]' ? list : null;
+    : selector === '.hp-palette-box' ? box : selector === '[data-hp-palette-count]' ? count : selector === '[role="listbox"]' ? list : null;
   palette.querySelectorAll = selector => selector.startsWith('button') ? [close] : selector === '[role="option"]' ? options
     : list.children.filter(row => !row.hidden).map(row => row.children[0]);
   document.getElementById = id => id === 'hp-palette' ? palette : id === 'hp-admin-main' ? main : null;
-  document.querySelector = selector => selector === '[data-hp-palette-open]' ? opener
-    : selector === '[data-hp-palette-count]' ? count : selector === '[data-hp-shell]' ? palette : null;
+  document.querySelector = selector => selector === '[data-hp-palette-open]' ? opener : selector === '[data-hp-shell]' ? palette : null;
   document.querySelectorAll = selector => selector === '[data-hp-palette-open]' ? [opener] : [];
   const window = { HomePortHeader: { closeLauncher() {} }, addEventListener() {} };
+  const timers = new Map();
+  let timer = 0;
   const context = vm.createContext({ document, window, navigator: { platform: 'Linux' }, HTMLElement: Element, Element,
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
-    setTimeout: callback => { callback(); return 1; }, clearTimeout() {} });
+    setTimeout: (callback, delay) => { timers.set(++timer, { callback, delay }); return timer; },
+    clearTimeout: id => timers.delete(id) });
   const run = name => vm.runInContext(source(name), context);
   const key = (target, key, extra = {}) => palette.dispatch('keydown', { target, key, ...extra });
-  return { document, palette, list, input, close, empty, count, opener, main, options, window, run, key };
+  const tick = delay => [...timers].filter(([, entry]) => entry.delay === delay).forEach(([id, entry]) => {
+    timers.delete(id);
+    entry.callback();
+  });
+  return { document, palette, list, input, close, empty, count, opener, main, options, window, run, key, tick };
 };
 
 test('opening, arrows, result counts, Escape and reopening keep combobox and opener in sync', () => {
@@ -95,6 +102,8 @@ test('opening, arrows, result counts, Escape and reopening keep combobox and ope
   assert.equal(p.input.attributes['aria-expanded'], 'true');
   assert.equal(p.opener.attributes['aria-expanded'], 'true');
   assert.equal(p.document.activeElement, p.input);
+  assert.equal(p.count.textContent, '');
+  p.tick(150);
   assert.equal(p.count.textContent, '2 results');
   assert.equal(p.input.attributes['aria-activedescendant'], 'option-0');
   p.key(p.input, 'ArrowDown');
@@ -112,7 +121,13 @@ test('opening, arrows, result counts, Escape and reopening keep combobox and ope
   assert.equal(p.document.activeElement, p.opener);
   assert.equal(p.count.textContent, '');
   p.document.dispatch('click', { target: p.opener });
+  p.tick(150);
   assert.equal(p.count.textContent, '2 results');
+  p.key(p.input, 'Escape');
+  p.document.dispatch('click', { target: p.opener });
+  p.key(p.input, 'Escape');
+  p.tick(150);
+  assert.equal(p.count.textContent, '');
 });
 
 test('input announces zero and one, and Enter opens only the active result', () => {
@@ -120,6 +135,7 @@ test('input announces zero and one, and Enter opens only the active result', () 
   p.run('palette.js');
   p.opener.closest = selector => selector === '[data-hp-palette-open]' ? p.opener : null;
   p.document.dispatch('click', { target: p.opener });
+  p.tick(150);
   p.input.value = 'missing';
   p.input.dispatch('input');
   assert.equal(p.empty.hidden, false);
@@ -161,6 +177,7 @@ test('Dock headings mark only their English words, not the user-supplied tab nam
   p.run('dock-ui.js');
   p.palette.hidden = false;
   p.document.dispatch('hp:palettequery', { detail: { query: 'x' } });
+  p.tick(200);
   p.document.dispatch('hp:dock', { detail: { kind: 'results', pane, query: 'x', items: [{ kind: 'people', label: 'One', path: '/one' }] } });
   const heading = p.list.children.find(item => item.className === 'hp-palette-group');
   assert.deepEqual(heading.children.map(child => typeof child === 'string' ? child : [child.lang, child.textContent]),
