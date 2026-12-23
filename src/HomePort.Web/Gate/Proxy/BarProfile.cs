@@ -41,7 +41,7 @@ internal static class BarProfile
         var origin = $"{http.Request.Scheme}://{http.Request.Host.ToUriComponent()}";
         var basePath = route.PublicBase(http.Request.Scheme, http.Request.Host);
         var sentOrigin = http.Request.Headers.Origin.ToString();
-        if (http.Request.Headers["Sec-Fetch-Site"].ToString() == "cross-site" ||
+        if (http.Request.Headers["Sec-Fetch-Site"].ToString() is "cross-site" or "same-site" ||
             (sentOrigin.Length > 0 && !string.Equals(sentOrigin, origin, StringComparison.OrdinalIgnoreCase)))
         {
             await GatePages.NotFoundAsync(http);
@@ -69,7 +69,7 @@ internal static class BarProfile
             {
                 var hasCookie = route.HostOnlyCookie && GateHandshake.ReadCookie(http, GateHandshake.CookieName(http, GateHandshake.HostCookie)) is not null;
                 bool? signedIn = route.HostOnlyCookie && !hasCookie ? null : false;
-                var signInUrl = signedIn is null ? basePath + SignInPath : SignInLinks.SignInUrl(http, basePath + "/");
+                var signInUrl = route.HostOnlyCookie ? basePath + SignInPath : SignInLinks.SignInUrl(http, basePath + "/");
                 await http.Response.WriteAsJsonAsync(new { signedIn, signInUrl, theme = HeaderTheme.From(http) }, http.RequestAborted);
             }
             return;
@@ -103,8 +103,10 @@ internal static class BarProfile
             return;
         }
 
-        var avatar = local is { } image ? $"{basePath}{AvatarPath}?v={Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(image.File)))[..12]}" : PortalMenu.AvatarUrl(user.Image);
         var portal = SignInLinks.PortalBase(http);
+        var fallback = PortalMenu.AvatarUrl(user.Image);
+        var avatar = local is { } image ? $"{basePath}{AvatarPath}?v={Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(image.File)))[..12]}" :
+            fallback is not null && Uri.TryCreate(new Uri(portal + "/"), fallback, out var address) && address.Scheme is "http" or "https" ? address.AbsoluteUri : null;
         await http.Response.WriteAsJsonAsync(new
         {
             signedIn = true,

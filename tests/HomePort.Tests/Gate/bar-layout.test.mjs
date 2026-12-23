@@ -22,7 +22,10 @@ class Element extends EventTarget {
     this.attributes = new Map();
     this.children = [];
     this.parentElement = null;
-    this.dataset = {};
+    this.dataset = new Proxy({}, {
+      get: (_, key) => this.getAttribute(`data-${key}`),
+      set: (_, key, value) => { this.setAttribute(`data-${key}`, value); return true; },
+    });
     this.className = '';
     this.hidden = false;
     this.isConnected = true;
@@ -47,8 +50,12 @@ class Element extends EventTarget {
   querySelectorAll(selector) {
     const found = [];
     for (const child of this.children) {
-      if (selector.startsWith('.') && child.className.split(' ').includes(selector.slice(1))) found.push(child);
-      if (selector.startsWith('[') && child.getAttribute(selector.slice(1, -1))) found.push(child);
+      if (selector.split(',').some(part => {
+        const name = part.trim();
+        if (name.startsWith('.')) return child.className.split(' ').includes(name.slice(1));
+        if (name.startsWith('[')) return child.getAttribute(name.slice(1, -1)) !== null;
+        return name === child.tagName;
+      })) found.push(child);
       found.push(...child.querySelectorAll(selector));
     }
     return found;
@@ -56,7 +63,13 @@ class Element extends EventTarget {
   getElementsByTagName() { return this.children.flatMap(child => [child, ...child.getElementsByTagName()]); }
   closest() { return null; }
   contains(other) { return other === this || this.children.some(child => child.contains(other)); }
-  focus() {}
+  focus() {
+    const root = this.getRootNode();
+    if (root) root.activeElement = this;
+  }
+  getRootNode() { return this.parentElement ? this.parentElement.getRootNode() : this.shadow || this; }
+  get href() { return this.getAttribute('href'); }
+  set href(value) { this.setAttribute('href', value); }
   getBoundingClientRect() {
     const top = parseFloat(this.style.getPropertyValue('top') || this.spec.top || '0');
     const heightValue = this.style.getPropertyValue('height') || this.spec.height || '0';
@@ -75,9 +88,10 @@ const page = (profile = null, width = 1024, stored = {}, reply = { signedIn: tru
   const header = new HTMLElement('header', { position: 'fixed', top: '0px', left: '0px', width: `${width}px`, height: '65px' });
   const drawer = new HTMLElement('aside', { position: 'fixed', top: '64px', left: '0px', width: '240px', height: '704px' });
   const popup = new HTMLElement('div', { position: 'fixed', top: '64px', left: '400px', width: '200px', height: '50px' });
+  const tallPopup = new HTMLElement('div', { position: 'fixed', top: '64px', right: '0px', width: '320px', height: '300px' });
   const wide = new HTMLElement('div', { position: 'fixed', top: '64px', left: '0px', width: '500px', height: '400px' });
   const overlay = new HTMLElement('div', { position: 'fixed', top: '0px', left: '0px', width: `${width}px`, height: '768px' });
-  html.append(body); body.append(layout); layout.append(header, drawer, popup, wide, overlay);
+  html.append(body); body.append(layout); layout.append(header, drawer, popup, tallPopup, wide, overlay);
   const window = new EventTarget();
   window.top = window; window.innerWidth = width; window.innerHeight = 768;
   window.setTimeout = () => 1; window.clearTimeout = () => {}; window.requestAnimationFrame = callback => { callback(); return 1; };
@@ -113,7 +127,7 @@ const page = (profile = null, width = 1024, stored = {}, reply = { signedIn: tru
   });
   const config = { portal: 'https://portal.example.test/', app: 'bar.example.test', name: 'Bar', style: 'top', pushDown: true, apps: 'https://portal.example.test/api/bar/apps', account: 'https://portal.example.test/account', theme: 'https://portal.example.test/api/bar/theme', signOut: 'https://portal.example.test/signout', profile };
   vm.runInContext(source.replace('__HOMEPORT_BAR_CONFIG__', JSON.stringify(config)), context);
-  return { html, header, drawer, popup, wide, overlay, calls, stored };
+  return { html, header, drawer, popup, tallPopup, wide, overlay, calls, stored };
 };
 
 test('a fixed drawer clipped below a fixed header moves with it, not popups or overlays', () => {
@@ -123,6 +137,7 @@ test('a fixed drawer clipped below a fixed header moves with it, not popups or o
   assert.equal(app.drawer.style.getPropertyValue('top'), '120px');
   assert.equal(app.drawer.style.getPropertyValue('height'), 'calc(100vh - 120px)');
   assert.equal(app.popup.style.getPropertyValue('top'), '');
+  assert.equal(app.tallPopup.style.getPropertyValue('top'), '');
   assert.equal(app.wide.style.getPropertyValue('top'), '');
   assert.equal(app.overlay.style.getPropertyValue('top'), '');
 });
@@ -143,6 +158,22 @@ test('strict CSP pages fetch profile on their own origin and draw avatar and set
   assert.equal(app.calls[0].options.mode, 'same-origin');
   assert.ok(bar.shadow.querySelector('.avatar'));
   assert.ok(bar.shadow.querySelector('.settings'));
+});
+
+test('an open account menu refreshes when strict CSP profile arrives without losing focused controls', async () => {
+  const stored = { 'homeport.bar.admin': 'https://portal.example.test/admin' };
+  const app = page('https://bar.example.test/.homeport/bar-profile', 1024, stored,
+    { signedIn: false, signInUrl: 'https://bar.example.test/.homeport/bar-signin', theme: 'system' });
+  const bar = app.html.children.find(child => child.tagName === 'homeport-bar');
+  const account = bar.shadow.querySelector('.account');
+  account.dispatchEvent(new Event('click'));
+  const menu = bar.shadow.querySelector('.menu');
+  const theme = menu.querySelector('[data-theme]');
+  theme.focus();
+  assert.equal(bar.shadow.activeElement, theme);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(menu.querySelectorAll('a').find(item => item.getAttribute('href') === 'https://bar.example.test/.homeport/bar-signin')?.children.find(child => child.tagName === 'span')?.textContent, 'Sign in to HomePort');
+  assert.equal(bar.shadow.activeElement, menu.querySelector('[data-theme]'));
 });
 
 test('a strict CSP profile never resets a saved theme or cached admin link when identity is unknown', async () => {

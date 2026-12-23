@@ -532,7 +532,7 @@
       const coversWindow = box.width >= window.innerWidth * 0.9 && box.height >= windowHeight * 0.9;
       const belowHeader = style.position === 'fixed' && (parseFloat(style.left) === 0 || parseFloat(style.right) === 0) &&
         box.width <= Math.min(window.innerWidth * .9, 480) && box.height >= windowHeight * .3 &&
-        anchors.some(height => Math.abs(top - height) <= 2);
+        box.bottom >= windowHeight - 2 && anchors.some(height => Math.abs(top - height) <= 2);
       if (style.top === 'auto' || Number.isNaN(top) || top < 0 || (top >= barHeight && !belowHeader) || translated(style) ||
           box.width === 0 || box.height === 0 || coversWindow ||
           (style.position === 'sticky' ? !sticksToWindow(target) : !heldByWindow(target))) {
@@ -771,6 +771,8 @@
     applyTheme();
     if (redraw) {
       render(true);
+    } else if (isMenuOpen()) {
+      fillMenu();
     }
   };
 
@@ -1085,8 +1087,17 @@
     return created;
   };
 
+  const focusMenu = (href, theme) => {
+    const again = menu.querySelectorAll('a, button').find(item =>
+      href ? item.getAttribute('href') === href : theme && item.getAttribute('data-theme') === theme);
+    (again || accountButton)?.focus();
+  };
+
   // Filled when it opens, so it says what HomePort said last (signed in or not, the settings link).
   const fillMenu = () => {
+    const active = menu.contains(root.activeElement) ? root.activeElement : null;
+    const activeHref = active?.getAttribute('href');
+    const activeTheme = active?.getAttribute('data-theme');
     const items = [];
     if (answer?.signedIn === false) {
       items.push(menuLink(safeUrl(answer.signInUrl) || config.portal, paths.account, 'Sign in to HomePort'));
@@ -1102,6 +1113,9 @@
     items.push(element('hr'), themeChoice(), element('hr'), menuLink(config.portal, paths.home, 'Back to HomePort'));
     items.push(...[signOutLink('', true)].filter(Boolean));
     menu.replaceChildren(...items);
+    if (active) {
+      focusMenu(activeHref, activeTheme);
+    }
   };
 
   const setMenuOpen = (open, returnFocus) => {
@@ -1272,6 +1286,9 @@
   // Draws the bar for the current state; the open launcher stays open, and focus goes back to the control just used.
   const render = keepFocus => {
     const active = keepFocus ? root.activeElement?.className : null;
+    const menuFocus = keepFocus && menu.contains(root.activeElement) ? root.activeElement : null;
+    const menuHref = menuFocus?.getAttribute('href');
+    const menuTheme = menuFocus?.getAttribute('data-theme');
     const asTop = topStyle && !state.mini && !fallback;
     if (!asTop) {
       // The pill has no account menu: its launcher's footer holds those links.
@@ -1281,7 +1298,9 @@
     place(asTop);
     container.replaceChildren(asTop ? buildTop() : buildPill());
     setRoom(asTop && config.pushDown === true);
-    if (active) {
+    if (menuFocus && isMenuOpen()) {
+      focusMenu(menuHref, menuTheme);
+    } else if (active) {
       const again = container.querySelector(`.${active.split(' ')[0]}`) || container.querySelector('button, a');
       again?.focus();
     }
