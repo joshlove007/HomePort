@@ -1,0 +1,187 @@
+using System.Buffers.Text;
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.AdminApi;
+using HomePort.Web.ApiTokens;
+using HomePort.Web.Auth;
+using HomePort.Web.Logbook;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Logbook;
+
+/// <summary>Logbook intake (docs/logbook-events.md §3): signed events from an approved source.</summary>
+public sealed class LogbookIntakeTests : IClassFixture<HomePortFactory>
+{
+    private readonly HomePortFactory _factory;
+
+    public LogbookIntakeTests(HomePortFactory factory) => _factory = factory;
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task A_signed_event_is_accepted_once_and_stored_with_its_bytes()
+    {
+        using var sender = await PairAsync();
+        var body = sender.Event("io.rigging.exposure.changed.v1", "alert", new { container = new { untrusted = "web" } }, subject: "host/ab/container/cd", critical: "tier0");
+
+        Assert.Equal((HttpStatusCode.Accepted, "accepted"), await sender.SendAsync(body));
+        Assert.Equal((HttpStatusCode.Accepted, "duplicate"), await sender.SendAsync(body));
+
+        var entry = await _factory.QueryAsync(db => db.LogbookEntries.SingleAsync(e => e.Source == sender.Source, Cancel));
+        Assert.Equal(("alert", "tier0", "host/ab/container/cd", sender.KeyId), (entry.Severity, entry.Critical, entry.Subject, entry.KeyId));
+        Assert.Equal(body, Encoding.UTF8.GetString(entry.Body));
+    }
+
+    [Fact]
+    public async Task Bad_signatures_sources_and_times_are_refused_in_order()
+    {
+        using var sender = await PairAsync();
+        using var other = await PairAsync();
+        var fine = sender.Event("io.rigging.plan.applied.v1", "info", new { });
+
+        Assert.Equal((HttpStatusCode.BadRequest, "bad-signature"), await sender.SendAsync(fine, signWith: other));
+        Assert.Equal((HttpStatusCode.BadRequest, "bad-signature"), await sender.SendAsync(fine, header: "keyid=\"x\", sig=\"y\""));
+        Assert.Equal((HttpStatusCode.BadRequest, "invalid-envelope"), await sender.SendAsync(sender.Event("io.ship.plan.applied.v1", "info", new { })));
+        Assert.Equal((HttpStatusCode.BadRequest, "invalid-envelope"), await sender.SendAsync(sender.Event("io.rigging.plan.applied.v1", "info", new { }, critical: "tier0")));
+        Assert.Equal((HttpStatusCode.BadRequest, "source-mismatch"), await sender.SendAsync(other.Event("io.rigging.plan.applied.v1", "info", new { })));
+        Assert.Equal((HttpStatusCode.BadRequest, "too-old"),
+            await sender.SendAsync(sender.Event("io.rigging.plan.applied.v1", "info", new { }, time: DateTime.UtcNow.AddDays(-8))));
+        Assert.Equal((HttpStatusCode.Conflict, "time-ahead"),
+            await sender.SendAsync(sender.Event("io.rigging.plan.applied.v1", "info", new { }, time: DateTime.UtcNow.AddMinutes(10))));
+        Assert.Equal(0, await _factory.QueryAsync(db => db.LogbookEntries.CountAsync(e => e.Source == sender.Source, Cancel)));
+    }
+
+    [Fact]
+    public async Task A_pending_source_waits()
+    {
+        using var sender = await PairAsync(approve: false);
+
+        Assert.Equal((HttpStatusCode.Forbidden, "source-pending"), await sender.SendAsync(sender.Event("io.rigging.plan.applied.v1", "info", new { })));
+    }
+
+    [Fact]
+    public async Task Heartbeats_move_last_heard_are_not_entries_and_have_their_own_limit()
+    {
+        using var sender = await PairAsync();
+        var beat = sender.Event(LogbookEvent.HeartbeatType, "info", new { queued = 3 });
+
+        Assert.Equal((HttpStatusCode.Accepted, "accepted"), await sender.SendAsync(beat));
+        Assert.Equal((HttpStatusCode.Accepted, "duplicate"), await sender.SendAsync(beat));
+
+        var source = await _factory.QueryAsync(db => db.LogbookSources.SingleAsync(s => s.Source == sender.Source, Cancel));
+        Assert.Equal(3, source.Queued);
+        Assert.NotNull(source.LastHeard);
+        Assert.Equal(0, await _factory.QueryAsync(db => db.LogbookEntries.CountAsync(e => e.Source == sender.Source, Cancel)));
+        Assert.Equal((HttpStatusCode.TooManyRequests, "rate-limited"), await sender.SendAsync(sender.Event(LogbookEvent.HeartbeatType, "info", new { queued = 0 })));
+        Assert.Equal((HttpStatusCode.Accepted, "accepted"), await sender.SendAsync(sender.Event("io.rigging.plan.applied.v1", "info", new { })));
+    }
+
+    [Theory]
+    [InlineData("warning", """{"dropped":{"info":1,"warning":0,"alert":0},"since":"2026-12-22T14:30:05.123Z"}""", true)]
+    [InlineData("warning", """{"dropped":{"info":0,"warning":0,"alert":0},"since":"2026-12-22T14:30:05.123Z"}""", false)]
+    [InlineData("alert", """{"dropped":{"info":1,"warning":0,"alert":0},"since":"2026-12-22T14:30:05.123Z"}""", false)]
+    [InlineData("warning", """{"dropped":{"info":1,"warning":0,"alert":0},"since":"2026-12-22"}""", false)]
+    public void Loss_reports_are_checked_exactly(string severity, string data, bool accepted)
+    {
+        var body = $$"""{"specversion":"1.0","id":"{{new string('a', 32)}}","source":"rigging://{{new string('b', 32)}}","type":"{{LogbookEvent.DroppedType}}","time":"2026-12-22T14:30:05.123Z","datacontenttype":"application/json","severity":"{{severity}}","data":{{data}}}""";
+
+        Assert.Equal(accepted, LogbookEvents.Parse(Encoding.UTF8.GetBytes(body), "rigging") is not null);
+    }
+
+    [Fact]
+    public void A_source_has_60_events_a_minute()
+    {
+        using var limits = new LogbookLimits();
+
+        Assert.All(Enumerable.Range(0, 60), _ => Assert.Null(limits.TakeSource("rigging://a", heartbeat: false)));
+        Assert.True(limits.TakeSource("rigging://a", heartbeat: false) >= 1);
+        Assert.Null(limits.TakeSource("rigging://b", heartbeat: false));
+    }
+
+    private async Task<Sender> PairAsync(bool approve = true)
+    {
+        var owner = await _factory.AddUserAsync("josh-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var page = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null));
+        var (created, error) = await ApiTokensAdmin.CreateAsync(page,
+            new ApiTokensAdmin.TokenRequest(null, 30, [AgentScopes.LogbookWrite]) { Kind = ApiToken.KindService, AgentName = "Rigging on nas", OwnerScope = "rigging" }, Cancel);
+        Assert.Null(error);
+
+        var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var spki = key.ExportSubjectPublicKeyInfo();
+        var source = "rigging://" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", created!.Token);
+        var registration = JsonSerializer.Serialize(new { source, name = "Rigging", publicKey = Convert.ToBase64String(spki), sourceUrl = "https://rigging.example.com" });
+        using var registered = await client.PostAsync(new Uri("/api/admin/v1/logbook/sources", UriKind.Relative),
+            new StringContent(registration, Encoding.UTF8, "application/json"), Cancel);
+        Assert.Equal(HttpStatusCode.Created, registered.StatusCode);
+        if (approve)
+        {
+            await _factory.UpdateAsync(db => db.LogbookSources.Where(s => s.Source == source)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.State, LogbookSourceState.Approved), Cancel));
+        }
+
+        return new Sender(client, key, LogbookKeys.KeyId(spki), source);
+    }
+
+    private sealed class Sender(HttpClient client, ECDsa key, string keyId, string source) : IDisposable
+    {
+        public string Source => source;
+
+        public string KeyId => keyId;
+
+        private ECDsa Key => key;
+
+        public string Event(string type, string severity, object data, string? subject = null, string? critical = null, DateTime? time = null)
+        {
+            var members = new Dictionary<string, object>
+            {
+                ["specversion"] = "1.0",
+                ["id"] = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)),
+                ["source"] = source,
+                ["type"] = type,
+                ["time"] = (time ?? DateTime.UtcNow).ToString(LogbookEvent.TimeFormat, CultureInfo.InvariantCulture),
+                ["datacontenttype"] = "application/json",
+                ["severity"] = severity,
+                ["data"] = data,
+            };
+            if (subject is not null)
+            {
+                members["subject"] = subject;
+            }
+
+            if (critical is not null)
+            {
+                members["critical"] = critical;
+            }
+
+            return JsonSerializer.Serialize(members);
+        }
+
+        public async Task<(HttpStatusCode, string?)> SendAsync(string body, Sender? signWith = null, string? header = null)
+        {
+            var bytes = Encoding.UTF8.GetBytes(body);
+            var signature = (signWith ?? this).Key.SignData([.. "logbook/event/v1\n"u8, .. bytes], HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/admin/v1/logbook/events") { Content = new ByteArrayContent(bytes) };
+            request.Content.Headers.TryAddWithoutValidation("Content-Type", "application/cloudevents+json");
+            request.Headers.TryAddWithoutValidation(LogbookSignature.Header, header ?? $"keyid=\"{keyId}\", sig=\"{Base64Url.EncodeToString(signature)}\"");
+            using var response = await client.SendAsync(request, Cancel);
+            var answer = JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel));
+            return (response.StatusCode, answer.TryGetProperty(response.IsSuccessStatusCode ? "status" : "code", out var code) ? code.GetString() : null);
+        }
+
+        public void Dispose()
+        {
+            client.Dispose();
+            key.Dispose();
+        }
+    }
+}

@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223085725_AddSyncSkips";
+    public override string LastMigrationId => "20261223091602_AddLogbookEntries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1019,6 +1019,102 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.ToTable("KnownDevices");
             });
 
+        modelBuilder.Entity("HomePort.Data.LogbookEntry", b =>
+            {
+                b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<byte[]>("Body")
+                    .IsRequired()
+                    .HasColumnType("BLOB");
+
+                b.Property<string>("Critical")
+                    .HasMaxLength(11)
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("DeliveredBySource")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("EventId")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("KeyId")
+                    .IsRequired()
+                    .HasMaxLength(22)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("Received")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Severity")
+                    .IsRequired()
+                    .HasMaxLength(7)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Signature")
+                    .IsRequired()
+                    .HasMaxLength(86)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Source")
+                    .IsRequired()
+                    .HasMaxLength(60)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Subject")
+                    .HasMaxLength(256)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("Time")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Type")
+                    .IsRequired()
+                    .HasMaxLength(120)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Received");
+
+                b.HasIndex("Source", "EventId")
+                    .IsUnique();
+
+                b.HasIndex("Source", "Time");
+
+                b.ToTable("LogbookEntries");
+            });
+
+        modelBuilder.Entity("HomePort.Data.LogbookHeartbeat", b =>
+            {
+                b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("EventId")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Source")
+                    .IsRequired()
+                    .HasMaxLength(60)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("Until")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Source", "EventId")
+                    .IsUnique();
+
+                b.ToTable("LogbookHeartbeats");
+            });
+
         modelBuilder.Entity("HomePort.Data.LogbookKey", b =>
             {
                 b.Property<string>("KeyId")
@@ -1061,6 +1157,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasMaxLength(256)
                     .HasColumnType("TEXT");
+
+                b.Property<int?>("Queued")
+                    .HasColumnType("INTEGER");
 
                 b.Property<DateTime>("Registered")
                     .HasColumnType("TEXT");
