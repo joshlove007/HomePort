@@ -21,7 +21,6 @@ internal sealed record IdentityValues
     public const int PrincipalNameLimit = 254;
     public const int EmailLimit = 254;
     public const int UsernameLimit = 100;
-    public const int MaxOtherEmails = 20;
 
     public IdentityValue? DisplayName { get; init; }
 
@@ -197,9 +196,9 @@ internal sealed record IdentityValues
         return text.Length is > 0 and <= EmailLimit && UserRules.IsValidEmail(text) && !User.IsReservedEmail(text) ? text : null;
     }
 
-    /// <summary>Valid addresses, lower case, without duplicates, at most <see cref="MaxOtherEmails"/>.</summary>
+    /// <summary>Valid addresses, lower case, without duplicates.</summary>
     public static IReadOnlyList<string> CleanEmails(IEnumerable<string> values) =>
-        [.. values.Select(CleanEmail).OfType<string>().Select(e => e.ToLowerInvariant()).Distinct(StringComparer.Ordinal).Take(MaxOtherEmails)];
+        [.. values.Select(CleanEmail).OfType<string>().Select(e => e.ToLowerInvariant()).Distinct(StringComparer.Ordinal)];
 
     /// <summary>The strings in a claim: a string is one, an array its string items.</summary>
     public static IEnumerable<string> ClaimStrings(JsonElement claims, string name)

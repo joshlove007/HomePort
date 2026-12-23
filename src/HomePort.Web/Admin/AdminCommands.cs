@@ -209,7 +209,7 @@ internal static class AdminCommands
 
         var username = command.User!.Trim();
         var email = string.IsNullOrWhiteSpace(command.Email) ? null : command.Email.Trim();
-        // The same collision rule as saving it (UserRules.CreateAsync): anyone's user name, principal name or address.
+        // The same collision rule as saving it (UserRules.CreateAsync): anyone's user name, principal name or primary address.
         if (await InScopeAsync(services, async (_, db) =>
                 await Users.Identity.UserIdentity.TakenByAsync(db, username, 0, CancellationToken.None) is not null ||
                 (email is not null && await Users.Identity.UserIdentity.TakenByAsync(db, email, 0, CancellationToken.None) is not null)))

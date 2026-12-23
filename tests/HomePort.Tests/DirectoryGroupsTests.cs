@@ -266,7 +266,8 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         {
             var db = s.GetRequiredService<HomePortDb>();
             var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
-            return await HomePort.Web.Admin.AdminWrite.RunAsync(db, () => HomePort.Web.Users.UserFormSave.UpdateAsync(db, caller, cora.Id, form, TimeProvider.System, Cancel), Cancel);
+            return await HomePort.Web.Admin.AdminWrite.RunAsync(db, () => HomePort.Web.Users.UserFormSave.UpdateAsync(
+                db, s.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), caller, cora.Id, form, TimeProvider.System, Cancel), Cancel);
         }));
         var coAdmin = await UserAsync("cora");
         Assert.Equal(GroupLevels.CoAdmin, coAdmin.GroupId);

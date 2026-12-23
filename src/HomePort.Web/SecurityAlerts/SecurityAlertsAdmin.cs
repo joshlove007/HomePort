@@ -251,7 +251,13 @@ internal static partial class SecurityAlertsAdmin
         }
 
         var sent = results.All(r => r.Delivered);
-        var detail = string.Join("; ", results.Select(r => r.Detail));
+        // With many addresses, the count and the failures, not a line for each.
+        var shown = results.Count > 5 ? [.. results.Where(r => !r.Delivered).Take(5)] : results;
+        var detail = string.Join("; ", shown.Select(r => r.Detail));
+        if (shown.Count < results.Count)
+        {
+            detail = $"{results.Count(r => r.Delivered)} of {results.Count} addresses{(detail.Length > 0 ? "; " + detail : "")}";
+        }
         AdminAudit.Add(db, current, time, sent ? "alerts.test" : "alerts.test.failed", $"{SecurityAlertChannels.Words(channel)}: {detail}");
         await db.SaveChangesAsync(cancellationToken);
         return sent ? (true, $"Test alert sent ({detail})") : (false, $"Test alert not sent: {detail}");

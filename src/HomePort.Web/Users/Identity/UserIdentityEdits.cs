@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Users.Identity;
 
@@ -73,6 +74,7 @@ internal static class UserIdentityEdits
     public static async Task<AdminError?> SetOtherEmailsAsync(HomePortDb db, User user, IEnumerable<string> addresses, List<string> changed, CancellationToken cancellationToken)
     {
         var clean = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var address in addresses.Select(a => a.Trim()).Where(a => a.Length > 0))
         {
             if (IdentityValues.CleanEmail(address) is not { } valid)
@@ -81,15 +83,10 @@ internal static class UserIdentityEdits
             }
 
             var lower = valid.ToLowerInvariant();
-            if (!clean.Contains(lower, StringComparer.Ordinal) && !string.Equals(lower, user.Email, StringComparison.OrdinalIgnoreCase))
+            if (seen.Add(lower) && !string.Equals(lower, user.Email, StringComparison.OrdinalIgnoreCase))
             {
                 clean.Add(lower);
             }
-        }
-
-        if (clean.Count > IdentityValues.MaxOtherEmails)
-        {
-            return new AdminError(StatusCodes.Status409Conflict, $"At most {IdentityValues.MaxOtherEmails} other email addresses");
         }
 
         var joined = IdentitySync.Join(clean);
@@ -108,12 +105,10 @@ internal static class UserIdentityEdits
             return readOnly;
         }
 
-        foreach (var address in clean)
+        // Reset links go to these addresses too: one that's removed must not keep a working link.
+        if (user.Id > 0)
         {
-            if (await UserIdentity.TakenByAsync(db, address, user.Id, cancellationToken) is not null)
-            {
-                return new AdminError(StatusCodes.Status409Conflict, $"Email: {address} is already taken");
-            }
+            await db.AccountTokens.Where(t => t.UserId == user.Id && t.Purpose == AccountToken.ResetPurpose).ExecuteDeleteAsync(cancellationToken);
         }
 
         user.OtherEmails = joined;

@@ -60,15 +60,22 @@ public sealed class PeopleApiTests : IClassFixture<HomePortFactory>
         var etag = byName.Headers.ETag!.Tag;
 
         using var stale = await SendAsync(HttpMethod.Patch, $"/users/{id}", token, """{ "displayName": "Ann" }""", ifMatch: "\"stale\"");
-        using var patched = await SendAsync(HttpMethod.Patch, $"/users/{id}", token, """{ "displayName": "Ann", "otherEmails": ["ann.home@example.test"], "locked": true }""", ifMatch: etag);
+        using var patched = await SendAsync(HttpMethod.Patch, $"/users/{id}", token, """{ "displayName": "Ann", "locked": true }""", ifMatch: etag);
         using var badGroup = await SendAsync(HttpMethod.Patch, $"/users/{id}", token, """{ "group": "Nobody" }""");
         Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
         Assert.Equal(HttpStatusCode.OK, patched.StatusCode);
         var after = JsonElement.Parse(await patched.Content.ReadAsStringAsync(Cancel));
         Assert.Equal("Ann", after.GetProperty("displayName").GetString());
         Assert.True(after.GetProperty("locked").GetBoolean());
-        Assert.Equal(["ann.home@example.test"], after.GetProperty("otherEmails").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, badGroup.StatusCode);
+
+        // Password reset links go to other addresses too, so changing them is High risk; sending them back as they are isn't.
+        using var notAdded = await SendAsync(HttpMethod.Patch, $"/users/{id}", token, """{ "otherEmails": ["ann.home@example.test"] }""");
+        using var added = await SendAsync(HttpMethod.Patch, $"/users/{id}", high, """{ "otherEmails": ["ann.home@example.test"] }""");
+        using var sentBack = await SendAsync(HttpMethod.Patch, $"/users/{id}", token, """{ "otherEmails": ["ANN.home@example.test"] }""");
+        Assert.Equal("auth.high-risk", await CodeAsync(notAdded));
+        Assert.Equal(["ann.home@example.test"], JsonElement.Parse(await added.Content.ReadAsStringAsync(Cancel)).GetProperty("otherEmails").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(HttpStatusCode.OK, sentBack.StatusCode);
 
         // Letting the locked account in again is High risk for a token.
         using var unlock = await SendAsync(HttpMethod.Patch, $"/users/{id}", token, """{ "locked": false }""");
@@ -83,7 +90,7 @@ public sealed class PeopleApiTests : IClassFixture<HomePortFactory>
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
 
         var audit = await _factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => (a.Via == $"api:{tokenId}" || a.Via == $"api:{highId}") && a.Action != "api.refused").OrderBy(a => a.Id).Select(a => a.Action).ToListAsync(Cancel));
-        Assert.Equal(["user.create", "user.update", "user.signout-all", "user.delete"], audit);
+        Assert.Equal(["user.create", "user.update", "user.update", "user.update", "user.signout-all", "user.delete"], audit);
     }
 
     [Fact]

@@ -80,15 +80,15 @@ public sealed class OidcAttributeTests : IDisposable
         var takenPrincipal = await CreateAsync("att-3", "victim@corp.example", verified: true);
         var fresh = await CreateAsync("att-4", "fresh@example.test", verified: true);
 
-        Assert.Equal([null, null, null, "fresh@example.test"], new[] { unverified.Email, takenOther.Email, takenPrincipal.Email, fresh.Email });
-        // The victim still signs in by either of their names, and a later sync never takes them either.
-        foreach (var name in new[] { "victim@example.test", "victim@corp.example" })
+        // An other address is only where the victim's mail goes, so it doesn't keep the address from anyone.
+        Assert.Equal([null, "victim@example.test", null, "fresh@example.test"], new[] { unverified.Email, takenOther.Email, takenPrincipal.Email, fresh.Email });
+        // The victim still signs in by their principal name, and a later sync never takes it either.
+        using (var signIn = await SigninFixture.CompatLoginAsync(_test.Client(), SigninFixture.NewIp(), ("username", "victim@corp.example"), ("password", "Victim-pass-1")))
         {
-            using var signIn = await SigninFixture.CompatLoginAsync(_test.Client(), SigninFixture.NewIp(), ("username", name), ("password", "Victim-pass-1"));
             Assert.Equal(HttpStatusCode.OK, signIn.StatusCode);
         }
 
-        await CreateAsync("att-4", "victim@example.test", verified: true);
+        await CreateAsync("att-4", "victim@corp.example", verified: true);
         Assert.Equal("fresh@example.test", (await UserAsync("att-4")).Email);
         Assert.True(await _test.WithDbAsync(db => db.AuditLog.AnyAsync(a => a.UserId == fresh.Id && a.Action == "user.attributes-collision" && a.Detail!.Contains($"account {victim.Id}"), Ct)));
     }

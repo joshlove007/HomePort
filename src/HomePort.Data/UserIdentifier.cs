@@ -4,10 +4,12 @@ using Microsoft.EntityFrameworkCore;
 namespace HomePort.Data;
 
 /// <summary>
-/// One of an account's identifiers (user name, principal name, primary or other email) under <see cref="KeyOf"/>, so a
-/// sign-in name or a collision check finds its accounts with an index instead of reading every account. Kept in step by
-/// <see cref="HomePortDb"/> whenever a tracked <see cref="User"/> is saved; filled for existing accounts at startup
-/// (<see cref="FillAsync"/>). Imports can repeat a value, so a key may belong to several accounts.
+/// One of an account's identifiers (user name, principal name, primary email) or other email addresses under
+/// <see cref="KeyOf"/>, so a sign-in name, a collision check or a password reset request finds its accounts with an index
+/// instead of reading every account. Kept in step by <see cref="HomePortDb"/> whenever a tracked <see cref="User"/> is
+/// saved; filled for existing accounts at startup (<see cref="FillAsync"/>). Imports can repeat a value, so a key may
+/// belong to several accounts, and any number may list the same other address (<see cref="OtherEmailKind"/> rows are only
+/// for finding whom to email).
 /// </summary>
 [PrimaryKey(nameof(UserId), nameof(Kind), nameof(Key))]
 [Index(nameof(Key))]
@@ -100,7 +102,8 @@ public sealed class UserIdentifier
                 db.UserIdentifiers.Remove(row);
             }
 
-            foreach (var (kind, key) in wanted.Where(pair => !stored.Any(row => row.Kind == pair.Kind && row.Key == pair.Key)))
+            var have = stored.Select(row => (row.Kind, row.Key)).ToHashSet();
+            foreach (var (kind, key) in wanted.Where(pair => !have.Contains(pair)))
             {
                 db.UserIdentifiers.Add(new UserIdentifier { User = user, UserId = user.Id, Kind = kind, Key = key });
             }
