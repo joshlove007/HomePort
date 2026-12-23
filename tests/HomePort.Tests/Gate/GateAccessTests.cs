@@ -562,7 +562,7 @@ public sealed class GateImportTests
         Assert.EndsWith($"'wiki.example.com': 1 path {Open}: /admin", made[7].Detail, StringComparison.Ordinal);
         Assert.EndsWith($"'notes.example.com': 1 path {Open}: /API", made[9].Detail, StringComparison.Ordinal);
         Assert.EndsWith($"'mixed.example.com': 1 path {Open}: /Api/data", made[11].Detail, StringComparison.Ordinal);
-        Assert.EndsWith($"'secret.example.com': 1 path {Open}", made[13].Detail, StringComparison.Ordinal);
+        Assert.EndsWith($"'secret.example.com': 2 paths {Open}: /hooks and 1 more", made[13].Detail, StringComparison.Ordinal);
         Assert.DoesNotContain("abc123", made[13].Detail, StringComparison.Ordinal);
     }
 
