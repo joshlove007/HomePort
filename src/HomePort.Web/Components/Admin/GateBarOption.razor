@@ -16,7 +16,7 @@
     </MudText>
     @if (Form.Bar == GateBarChoice.TopBar)
     {
-        <MudSwitch T="bool" @bind-Value="Form.BarPushDown" Color="Color.Primary" Label="Make room for it" Class="mt-2" />
+        <MudSwitch T="bool" Value="Form.BarPushDown" ValueChanged="SetPushDownAsync" Color="Color.Primary" Label="Make room for it" Class="mt-2" />
         <MudText Typo="Typo.body2" Class="mud-text-secondary ms-1">
             @(Form.BarPushDown
                 ? "Moves the app's page down by the bar's height, with what the app pins to the top of the window (Jellyfin's own header, for one), and fits pages sized to the window into what's left."
@@ -37,13 +37,19 @@
     [Parameter, EditorRequired]
     public GateAppForm Form { get; set; } = default!;
 
-    /// <summary>Called after the choice changed, so the editor can update its section summary.</summary>
+    /// <summary>Called after a choice changed, so the editor can update its section summary and unsaved state.</summary>
     [Parameter]
     public EventCallback Changed { get; set; }
 
     private async Task SetBarAsync(GateBarChoice choice)
     {
         Form.Bar = choice;
+        await Changed.InvokeAsync();
+    }
+
+    private async Task SetPushDownAsync(bool pushDown)
+    {
+        Form.BarPushDown = pushDown;
         await Changed.InvokeAsync();
     }
 
