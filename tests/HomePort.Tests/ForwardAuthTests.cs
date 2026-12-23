@@ -28,7 +28,7 @@ public sealed class ForwardAuthFixture : IDisposable
             ConfigureServices = services => services.AddSingleton<TimeProvider>(Clock).AddSingleton<HostNameLookups>(Lookups),
         };
         Client = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
-        Factory.Services.GetRequiredService<HomePort.Web.Gate.Proxy.GateAccessLog>().Output = TextWriter.Synchronized(AccessLog);
+        Factory.Services.GetRequiredService<HomePort.Web.Gate.Proxy.GateAccessLog>().Output = AccessLog.Writer;
         using var scope = Factory.Services.CreateScope();
         scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(GateSettings.Section, new GateSettings { Hosts = [ProtectedHost] }).GetAwaiter().GetResult();
     }
@@ -39,7 +39,7 @@ public sealed class ForwardAuthFixture : IDisposable
 
     public HomePortFactory Factory { get; }
 
-    public StringWriter AccessLog { get; } = new();
+    public CapturedText AccessLog { get; } = new();
 
     /// <summary>Sends cookies only when a test adds them, like a proxy's sub-request.</summary>
     public HttpClient Client { get; }

@@ -21,6 +21,13 @@ internal sealed class LogbookSettings
 
     /// <summary>How long an approved source may go unheard before HomePort warns (§7.6).</summary>
     public int SilenceMinutes { get; set; } = 60;
+
+    /// <summary>How long Logbook entries are kept.</summary>
+    public int RetentionDays { get; set; } = 365;
+
+    public const int MinRetentionDays = 30;
+
+    public const int MaxRetentionDays = 3650;
 }
 
 /// <summary>What a sender asks to register (§5.2), already checked.</summary>
@@ -251,6 +258,34 @@ internal static partial class LogbookSources
         await settings.SaveAsync(LogbookSettings.Section, logbook, cancellationToken);
         var db = services.GetRequiredService<HomePortDb>();
         AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "logbook.settings", $"Silence warning after {minutes} minutes");
+        await db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    /// <summary>An Admin sets how long Logbook entries are kept.</summary>
+    public static async Task<AdminError?> SetRetentionAsync(IServiceProvider services, CurrentUser caller, int days, CancellationToken cancellationToken)
+    {
+        if (caller is not { GroupId: GroupLevels.Admin, IsScopedToken: false })
+        {
+            return new AdminError(StatusCodes.Status403Forbidden, "Only an Admin does that.");
+        }
+
+        if (days is < LogbookSettings.MinRetentionDays or > LogbookSettings.MaxRetentionDays)
+        {
+            return new AdminError(StatusCodes.Status400BadRequest, $"Choose between {LogbookSettings.MinRetentionDays} and {LogbookSettings.MaxRetentionDays} days.");
+        }
+
+        var settings = services.GetRequiredService<SettingsStore>();
+        var logbook = await settings.GetAsync<LogbookSettings>(LogbookSettings.Section, cancellationToken);
+        if (logbook.RetentionDays == days)
+        {
+            return null;
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "logbook.settings", $"Entries kept for {logbook.RetentionDays} to {days} days");
+        logbook.RetentionDays = days;
+        await settings.SaveAsync(LogbookSettings.Section, logbook, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return null;
     }

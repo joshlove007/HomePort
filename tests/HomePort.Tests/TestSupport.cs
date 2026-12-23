@@ -38,6 +38,25 @@ public sealed class TempDirectory : IDisposable
     }
 }
 
+/// <summary>Text the app writes from request threads and a test reads while they may still be writing.</summary>
+public sealed class CapturedText
+{
+    private readonly System.Text.StringBuilder _text = new();
+
+    public CapturedText() => Writer = TextWriter.Synchronized(new StringWriter(_text));
+
+    public TextWriter Writer { get; }
+
+    public override string ToString()
+    {
+        // The synchronized writer locks on itself.
+        lock (Writer)
+        {
+            return _text.ToString();
+        }
+    }
+}
+
 /// <summary>
 /// HomePort in memory with its own data folder. Adds a test-only <c>/test/signin?user=&lt;id&gt;</c> endpoint so tests can
 /// get a real session cookie without the (not yet built) sign-in flows, and <c>/test/signout</c> to end it.

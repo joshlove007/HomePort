@@ -1,0 +1,78 @@
+using HomePort.Data;
+using HomePort.Web.SelfService;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Logbook;
+
+/// <summary>
+/// Deletes Logbook entries older than <see cref="LogbookSettings.RetentionDays"/> (docs/logbook-events.md §9), shortly
+/// after start and then daily.
+/// </summary>
+internal sealed partial class LogbookRetention(IServiceScopeFactory scopes, TimeProvider time, ILogger<LogbookRetention> logger) : BackgroundService
+{
+    private const int BatchSize = 1000;
+
+    private static readonly TimeSpan FirstRun = TimeSpan.FromMinutes(2);
+
+    private static readonly TimeSpan Interval = TimeSpan.FromDays(1);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await Task.Delay(FirstRun, time, stoppingToken);
+            while (true)
+            {
+                try
+                {
+                    await using var scope = scopes.CreateAsyncScope();
+                    await PruneAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), time, stoppingToken);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException && exception is not OutOfMemoryException)
+                {
+                    LogPruneFailed(logger, exception.GetType().Name);
+                }
+
+                await Task.Delay(Interval, time, stoppingToken);
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Deletes what both happened and arrived before the retention period, in batches, each recorded in the audit log.
+    /// Records are kept far past the 8 days a late retry can still come in (§7.2).
+    /// </summary>
+    internal static async Task<int> PruneAsync(HomePortDb db, TimeProvider time, CancellationToken cancellationToken)
+    {
+        var settings = await new SettingsStore(db, time).GetAsync<LogbookSettings>(LogbookSettings.Section, cancellationToken);
+        var days = Math.Clamp(settings.RetentionDays, LogbookSettings.MinRetentionDays, LogbookSettings.MaxRetentionDays);
+        var now = time.GetUtcNow().UtcDateTime;
+        var cutoff = now.AddDays(-days);
+        var total = 0;
+        int deleted;
+        do
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            // By Received, so its index bounds the search.
+            deleted = await db.LogbookEntries.Where(e => e.Received < cutoff && e.Time < cutoff).OrderBy(e => e.Received).ThenBy(e => e.Id)
+                .Take(BatchSize).ExecuteDeleteAsync(cancellationToken);
+            if (deleted > 0)
+            {
+                db.AuditLog.Add(new AuditEntry { Time = now, Action = "logbook.prune", Detail = $"{deleted} entry(ies) older than {days} day(s)" });
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            total += deleted;
+        }
+        while (deleted == BatchSize);
+
+        return total;
+    }
+
+    [LoggerMessage(EventId = 791, Level = LogLevel.Warning, Message = "Old Logbook entries couldn't be deleted ({Error}); it's tried again tomorrow")]
+    private static partial void LogPruneFailed(ILogger logger, string error);
+}

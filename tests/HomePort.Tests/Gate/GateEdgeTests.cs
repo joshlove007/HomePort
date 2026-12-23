@@ -26,7 +26,7 @@ public sealed class GateEdgeFixture : IAsyncLifetime
 
     public HttpClient Client { get; private set; } = null!;
 
-    public StringWriter AccessLog { get; } = new();
+    public CapturedText AccessLog { get; } = new();
 
     public Dictionary<string, int> Apps { get; } = [];
 
@@ -38,7 +38,7 @@ public sealed class GateEdgeFixture : IAsyncLifetime
             Settings = [("HomePort:PublicUrl", PublicUrl), (SharedCookie.Setting, SharedCookie.Domain), ("HomePort:AdditionalHosts:0", Alias.ToUpperInvariant() + "."), ("HomePort:GateAccessLog", "true")],
         };
         Client = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
-        Factory.Services.GetRequiredService<GateAccessLog>().Output = TextWriter.Synchronized(AccessLog);
+        Factory.Services.GetRequiredService<GateAccessLog>().Output = AccessLog.Writer;
 
         await Factory.UpdateAsync(async db =>
         {
