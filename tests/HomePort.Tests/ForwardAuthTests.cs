@@ -1196,6 +1196,16 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.OK, ignored.StatusCode);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, shown.StatusCode);
         Assert.Contains("Back at noon", await shown.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+
+        // Off the LAN, a LAN-only app says nothing about maintenance.
+        var lanOnly = await AddAppAsync("maintlan", app => (app.Mode, app.LanCidrs, app.Maintenance, app.MaintenanceMessage) =
+            (GateMode.LanOnly, ["192.168.0.0/24"], true, "Back at noon"));
+        using var outside = await SendAsync("/auth/check?app=auto&maintenance=1", user, headers: App(lanOnly, "203.0.113.6"));
+        using var inside = await SendAsync("/auth/check?app=auto&maintenance=1", user, headers: App(lanOnly, "192.168.0.10"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, outside.StatusCode);
+        Assert.DoesNotContain("Back at noon", await outside.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, inside.StatusCode);
     }
 
     /// <summary>Adds an enabled gate app on a host of its own (the gate itself stays off) and returns its host.</summary>
