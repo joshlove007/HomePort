@@ -89,7 +89,7 @@ side.
   when you granted Search, what the app finds, under "SHIP · People" and so on. Each person can turn searching
   inside apps off for themselves on **Account › Preferences**.
 - If the app doesn't connect within a few seconds (it no longer allows HomePort, or was undocked on its side), a bar
-  offers **Open in a new window** and **Try again**.
+  under the app offers **Open in a new window** and **Try again**. It never covers the app.
 
 ## Cards in HomePort's pages
 

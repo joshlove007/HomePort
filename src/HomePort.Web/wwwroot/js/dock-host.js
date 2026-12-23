@@ -212,6 +212,12 @@
     s.badgeRate = bucket(1, 1);
     emit(pane, 'reset', {});
     const welcome = { type: 'dock:welcome', version: s.version, host: { name: 'HomePort' }, granted: [...s.granted] };
+    // The tab's own path on HomePort, so the app can send someone who opened it directly back here. A path, never a
+    // URL: the app already knows our origin. A tab named "." or ".." would resolve to another page, so it gets none.
+    const tab = pane.dataset.tab;
+    if (!isSurface(pane) && tab && !/^\.\.?$/.test(tab)) {
+      welcome.host.tab = `/tab/${encodeURIComponent(tab)}`;
+    }
     if (s.granted.includes('theme')) {
       welcome.theme = theme();
     }

@@ -136,7 +136,7 @@ test('a valid hello gets a welcome with the intersection of grants, posted to th
   assert.equal(welcome.message.version, 1);
   same(welcome.message.granted, ['theme', 'sections']);
   same(welcome.message.theme, { mode: 'dark' });
-  same(welcome.message.host, { name: 'HomePort' });
+  same(welcome.message.host, { name: 'HomePort', tab: '/tab/SHIP' });
   assert.equal(host.of('ready').length, 1);
 });
 
@@ -566,6 +566,7 @@ test('a surface frame gets its own welcome, only theme and surfaces, then its co
 
   same(sent(surface).map(s => s.message.type), ['dock:welcome', 'dock:context']);
   same(sent(surface)[0].message.granted, ['theme', 'surfaces']);
+  same(sent(surface)[0].message.host, { name: 'HomePort' });
   same(sent(surface)[1].message, { dock: 1, type: 'dock:context', surface: 'account.security' });
   assert.equal(surface.dataset.state, 'ready');
   assert.equal(sent(pane).length, 0);

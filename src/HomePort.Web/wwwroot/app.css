@@ -1724,6 +1724,17 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   }
 }
 
+/* A docked app's bar sits under its frame, never over it: the app may refuse clicks on anything covered. */
+.hp-scripted .hp-pane[data-dock-origin][data-state="loaded"][data-hint] > .hp-pane-hint {
+  position: relative;
+  inset: auto;
+  flex: none;
+  align-self: center;
+  max-width: calc(100% - 16px);
+  margin: 6px 8px;
+  transform: none;
+}
+
 /* Ctrl+K rows from docked apps (js/dock-ui.js): under a heading naming the tab, after HomePort's own rows. */
 .hp-palette-group {
   padding: 12px 12px 4px;
