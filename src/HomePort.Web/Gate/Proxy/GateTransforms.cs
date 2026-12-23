@@ -63,7 +63,7 @@ internal sealed partial class GateTransforms : ITransformProvider
         DroppedHeaders.Contains(name) ||
         IdentityHeaderPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
-    private static ValueTask TransformRequestAsync(RequestTransformContext context)
+    private static async ValueTask TransformRequestAsync(RequestTransformContext context)
     {
         var http = context.HttpContext;
         var headers = context.ProxyRequest.Headers;
@@ -90,7 +90,12 @@ internal sealed partial class GateTransforms : ITransformProvider
             headers.TryAddWithoutValidation(HeaderNames.Cookie, cookies);
         }
 
-        GateValidators.CleanRequest(headers, route?.ValidatorTag, http.Request.Method);
+        var gated = route is { Framing: Data.GateFraming.AppDecides } && GateValidators.HasGateTag(headers) &&
+            await Dock.DockGate.PairingAsync(http, route) is not null;
+        if (!gated)
+        {
+            GateValidators.CleanRequest(headers, route?.ValidatorTag, http.Request.Method);
+        }
 
         if (GateMiddleware.Identity(http) is { } identity && route is { SendIdentityHeaders: true })
         {
@@ -100,7 +105,6 @@ internal sealed partial class GateTransforms : ITransformProvider
             headers.TryAddWithoutValidation("Remote-Name", ForwardAuthEndpoints.HeaderValue(identity.NameToShow));
         }
 
-        return ValueTask.CompletedTask;
     }
 
     private static ValueTask TransformResponseAsync(ResponseTransformContext context)

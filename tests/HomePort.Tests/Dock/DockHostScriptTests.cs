@@ -15,6 +15,9 @@ public sealed class DockHostScriptTests
     [Fact]
     public Task The_status_script_passes_its_tests() => RunAsync("dock-status.test.mjs", "DOCK_STATUS_JS", "dock-status.js");
 
+    [Fact]
+    public Task Browser_badge_reads_pass_their_tests() => RunAsync("dock-ui.test.mjs", "DOCK_UI_JS", "dock-ui.js");
+
     private static async Task RunAsync(string tests, string variable, string script)
     {
         var node = Node();

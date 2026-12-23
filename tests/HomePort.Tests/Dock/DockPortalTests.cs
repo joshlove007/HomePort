@@ -97,6 +97,19 @@ public sealed partial class DockPortalTests : IClassFixture<HomePortFactory>
         Assert.Contains("Open in a new window", pane, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Badge_reads_are_only_offered_for_same_site_https_and_the_granted_capability()
+    {
+        var manifest = DockManifest.Parse(FakeDockApp.DefaultManifest.Replace("\"pairing\"", "\"badges\":{\"path\":\"/dock/badges\"},\"pairing\"", StringComparison.Ordinal), FakeDockApp.Origin, out _)!;
+        var dock = new DockApp { Origin = FakeDockApp.Origin, Grants = "badge" };
+        var tab = new DockedTab(dock, manifest);
+        Assert.Equal(FakeDockApp.Origin + "/dock/badges", tab.BadgesUrl(new Uri("https://portal.example.test")));
+        Assert.Null(tab.BadgesUrl(new Uri("https://other.test")));
+        Assert.Null(tab.BadgesUrl(new Uri("http://portal.example.test")));
+        dock.Grants = "theme";
+        Assert.Null(tab.BadgesUrl(new Uri("https://portal.example.test")));
+    }
+
     [Theory]
     [InlineData("?at=%2Fpeople%3Fq%3Dann", "https://ship.example.test/people?q=ann")]
     [InlineData("?at=%2F%2Fevil.example%2F", "https://ship.example.test/")]

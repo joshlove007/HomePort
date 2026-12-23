@@ -70,6 +70,15 @@
   const isToken = value => typeof value === 'string' && TOKEN.test(value);
   const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   const tokens = list => (list || '').split(' ').filter(isToken);
+  const validSubject = (kind, id) => {
+    if (typeof id !== 'string') return false;
+    if (kind === 'user') return GUID.test(id);
+    if (kind === 'container') return /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(id);
+    if (kind === 'project') return isToken(id);
+    if (kind !== 'hostname' || id.length > 253 || !id.includes('.') || id !== id.toLowerCase() || id.endsWith('.')) return false;
+    const labels = id.split('.');
+    return !/^\d+$/.test(labels.at(-1)) && labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+  };
 
   // --- Rates (§6): a bucket refills `rate` a second up to `burst`; over the limit, messages are dropped. ----------
   const bucket = (rate, burst) => ({ rate, burst, level: burst, at: performance.now() });
@@ -214,7 +223,7 @@
     emit(pane, 'ready', { granted: [...s.granted] });
   };
 
-  // A surface's context (§8.1): its name, and for admin.user only the account on screen, by objectGUID. Sent after each
+  // A surface's context (§8.1): its name and only a complete subject kind the surface takes. Sent after each
   // welcome and whenever data-dock-subject changes; no answer comes back.
   const sendContext = pane => {
     if (!isSurface(pane) || !grantedTo(pane, 'surfaces')) {
@@ -226,8 +235,10 @@
       return;
     }
     const context = { type: 'dock:context', surface };
-    if (surface === 'admin.user' && GUID.test(subject || '')) {
-      context.subject = { kind: 'user', id: subject };
+    const kind = pane.dataset.dockSubjectKind || (surface === 'admin.user' ? 'user' : '');
+    const kinds = tokens(pane.dataset.dockSubjects);
+    if (subject && (kind === 'user' ? surface === 'admin.user' : kinds.includes(kind)) && validSubject(kind, subject)) {
+      context.subject = { kind, id: subject };
     }
     post(pane, context);
   };
@@ -237,7 +248,7 @@
       if (pane && states.has(pane)) {
         sendContext(pane);
       }
-    })).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['data-dock-subject'] });
+    })).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['data-dock-subject', 'data-dock-subject-kind'] });
   }
 
   // dock:open (§8.2): the app's docked tab, at that page. Two a second for each app.
