@@ -6,10 +6,12 @@ namespace HomePort.Web.Auth.Oidc;
 
 /// <summary>
 /// What a single sign-on session remembers about its sign-in at the provider (the <see cref="Session"/> columns):
-/// <c>amr</c>, <c>acr</c>, <c>auth_time</c>, the provider's <c>sid</c>, who checked the second step and, only when
-/// the provider signs out with HomePort, the encrypted ID token for <c>id_token_hint</c>.
+/// <c>amr</c>, <c>acr</c>, <c>auth_time</c>, the provider's <c>sid</c>, who checked the second step, when the password
+/// expires (SHIP's <c>ship_pwd_expires_at</c>) and, only when the provider signs out with HomePort, the encrypted ID token
+/// for <c>id_token_hint</c>.
 /// </summary>
-internal sealed record OidcSessionInfo(string ProviderId, string? Amr, string? Acr, DateTime? AuthTime, string? Sid, string? SecondFactor, string? IdTokenHint)
+internal sealed record OidcSessionInfo(
+    string ProviderId, string? Amr, string? Acr, DateTime? AuthTime, string? Sid, string? SecondFactor, string? IdTokenHint, DateTime? PasswordExpires = null)
 {
     private const int MaxClaimLength = 200;
 
@@ -21,13 +23,29 @@ internal sealed record OidcSessionInfo(string ProviderId, string? Amr, string? A
             providerId,
             Cut(amr.Count == 0 ? null : string.Join(' ', amr)),
             Cut(OidcHttp.StringOf(idClaims, "acr")),
-            idClaims.TryGetProperty("auth_time", out var authTime) && authTime.ValueKind == JsonValueKind.Number && authTime.TryGetInt64(out var seconds) &&
-            seconds is > 0 and < 253402300800
-                ? DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime
-                : null,
+            Time(idClaims, "auth_time"),
             StoredSid(OidcHttp.StringOf(idClaims, "sid")),
             secondFactor,
-            protectedIdToken);
+            protectedIdToken,
+            Time(idClaims, "ship_pwd_expires_at"));
+    }
+
+    // Seconds since 1970, as JWT times are, or an ISO 8601 text.
+    private static DateTime? Time(JsonElement claims, string name)
+    {
+        if (!claims.TryGetProperty(name, out var claim))
+        {
+            return null;
+        }
+
+        if (claim.ValueKind == JsonValueKind.Number)
+        {
+            return claim.TryGetInt64(out var seconds) && seconds is > 0 and < 253402300800
+                ? DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime
+                : null;
+        }
+
+        return claim.ValueKind == JsonValueKind.String && claim.TryGetDateTimeOffset(out var time) ? time.UtcDateTime : null;
     }
 
     public string Method => MethodFor(ProviderId);
@@ -47,6 +65,7 @@ internal sealed record OidcSessionInfo(string ProviderId, string? Amr, string? A
         session.ProviderSid = Sid;
         session.SecondFactor = SecondFactor;
         session.IdTokenHint = IdTokenHint;
+        session.PasswordExpires = PasswordExpires;
         session.ProviderCheckedAt = now;
     }
 
