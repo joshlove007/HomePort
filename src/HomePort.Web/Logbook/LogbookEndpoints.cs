@@ -30,6 +30,14 @@ internal static partial class LogbookEndpoints
         var logbook = api.MapGroup("/logbook").WithTags("Logbook")
             .WithMetadata(new AdminApiAccess(AgentScopes.LogbookWrite, GroupLevels.Admin, AdminRisk.Normal));
 
+        logbook.MapPost("/events", AcceptAsync)
+            .WithName("logbook.events.send")
+            .WithSummary("Send one signed Logbook event")
+            .Produces<EventStatus>(StatusCodes.Status202Accepted)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
         logbook.MapPost("/sources", RegisterAsync)
             .WithName("logbook.sources.register")
             .WithSummary("Register a Logbook source's key with this token; an Admin approves it after comparing six words")
@@ -48,6 +56,65 @@ internal static partial class LogbookEndpoints
             .WithName("logbook.sources.revoke-token")
             .WithSummary("Revoke the calling token, which ends its registration")
             .Produces(StatusCodes.Status204NoContent);
+    }
+
+    internal sealed record EventStatus(string Status);
+
+    // Steps 5 to 13 of §3, after AdmitAsync's 0 to 4.
+    private static async Task<IResult> AcceptAsync(HttpContext http, CancellationToken cancellationToken)
+    {
+        var (call, body, problem) = await AdmitAsync(http, "application/cloudevents+json", cancellationToken);
+        if (problem is not null)
+        {
+            return problem;
+        }
+
+        var received = call!.Now;
+        var tokenId = call.Via.TokenId;
+        var source = await call.Db.LogbookSources.AsNoTracking().FirstOrDefaultAsync(s => s.TokenId == tokenId, cancellationToken);
+        if (source is not { State: LogbookSourceState.Approved })
+        {
+            return source?.State switch
+            {
+                null => Problem(StatusCodes.Status403Forbidden, "source-unregistered", "This token has no registration."),
+                LogbookSourceState.Pending => Problem(StatusCodes.Status403Forbidden, "source-pending", "An Admin hasn't approved this source yet."),
+                _ => Problem(StatusCodes.Status403Forbidden, "source-revoked", "An Admin revoked this source."),
+            };
+        }
+
+        if (LogbookSignature.Read(http.Request.Headers) is not { } signature || signature.KeyId != LogbookKeys.KeyId(source.CurrentKey) ||
+            !signature.Verifies(source.CurrentKey, "logbook/event/v1\n"u8, body.Span))
+        {
+            return Problem(StatusCodes.Status400BadRequest, "bad-signature", "The signature doesn't verify with the source's current key.");
+        }
+
+        if (LogbookEvents.Parse(body, source.Kind) is not { } parsed)
+        {
+            return Problem(StatusCodes.Status400BadRequest, "invalid-envelope", "The event isn't in the contract's exact form.");
+        }
+
+        if (parsed.Source != source.Source)
+        {
+            return Problem(StatusCodes.Status400BadRequest, "source-mismatch", "The event's source isn't this registration's.");
+        }
+
+        if (http.RequestServices.GetRequiredService<LogbookLimits>().TakeSource(source.Source, parsed.IsHeartbeat) is { } wait)
+        {
+            return RateLimited(http, wait);
+        }
+
+        var (status, refusal) = await LogbookIntake.AcceptAsync(call.Db, source.Id, parsed, body, signature, received, cancellationToken);
+        if (refusal is null)
+        {
+            return TypedResults.Json(new EventStatus(status!), statusCode: StatusCodes.Status202Accepted);
+        }
+
+        if (refusal.Status == StatusCodes.Status503ServiceUnavailable)
+        {
+            http.Response.Headers.RetryAfter = "600";
+        }
+
+        return Problem(refusal.Status, refusal.Code, refusal.Title);
     }
 
     private static async Task<IResult> RegisterAsync(HttpContext http, CancellationToken cancellationToken)
@@ -144,8 +211,7 @@ internal static partial class LogbookEndpoints
         http.User = result.Principal;
         if (http.RequestServices.GetRequiredService<LogbookLimits>().Take(caller.Key) is { } wait)
         {
-            http.Response.Headers.RetryAfter = wait.ToString(CultureInfo.InvariantCulture);
-            return (null, default, Problem(StatusCodes.Status429TooManyRequests, "rate-limited", "Too many requests. Wait for the time in Retry-After."));
+            return (null, default, RateLimited(http, wait));
         }
 
         if (!caller.Scopes!.Contains(AgentScopes.LogbookWrite) || !LogbookSources.IsSenderKind(caller.OwnerScope))
@@ -177,6 +243,12 @@ internal static partial class LogbookEndpoints
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     private static IResult Problem(int status, string code, string title) => AdminProblem.Result(status, code, title);
+
+    private static IResult RateLimited(HttpContext http, int seconds)
+    {
+        http.Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
+        return Problem(StatusCodes.Status429TooManyRequests, "rate-limited", "Too many requests. Wait for the time in Retry-After.");
+    }
 
     private static string StateName(LogbookSourceState state) => state switch
     {

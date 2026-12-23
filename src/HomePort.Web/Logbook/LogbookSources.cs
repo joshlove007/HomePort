@@ -57,6 +57,9 @@ internal static partial class LogbookSources
         return logbook.HomeportId;
     }
 
+    /// <summary>Whether <paramref name="source"/> has the form <c>&lt;kind&gt;://&lt;install id&gt;</c>.</summary>
+    public static bool IsSourceName(string source) => SourceForm().IsMatch(source);
+
     /// <summary>Strict parsing and the exact forms (§5.2), or null.</summary>
     public static SourceRegistration? Parse(ReadOnlyMemory<byte> body)
     {

@@ -56,6 +56,9 @@ public sealed class LogbookSource
 
     /// <summary>When HomePort last took a new heartbeat from it.</summary>
     public DateTime? LastHeard { get; set; }
+
+    /// <summary>How many events its last heartbeat said were still queued.</summary>
+    public int? Queued { get; set; }
 }
 
 /// <summary>Every Logbook signing key ever registered, so none is used twice, by anyone.</summary>
