@@ -69,6 +69,7 @@ internal static class UserFormSave
         }
 
         user!.GroupId = form.GroupId;
+        (user.Locked, user.Disabled) = (form.Locked, form.Disabled);
         var changed = new List<string>();
         if (await ApplyIdentityAsync(db, user, form, changed, cancellationToken) is { } identityError)
         {
@@ -174,6 +175,53 @@ internal static class UserFormSave
         }
 
         AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
+        await db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    /// <summary>Sets a new HomePort password for account <paramref name="id"/> and signs it out everywhere (but the caller's own session).</summary>
+    public static async Task<AdminError?> SetPasswordAsync(HomePortDb db, CurrentUser caller, int id, string password, TimeProvider time, CancellationToken cancellationToken)
+    {
+        var user = await db.Users.FindAsync([id], cancellationToken);
+        if (user is null)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "User was not found");
+        }
+
+        if (!UserRules.HasHomePortPassword(user))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "This account has no HomePort password to reset");
+        }
+
+        if ((UserRules.CheckCanManage(caller, user) ?? UserRules.CheckPassword(password)) is { } error)
+        {
+            return error;
+        }
+
+        user.PasswordHash = UserRules.HashPassword(user, password);
+        user.RotateSecurityStamp();
+        AdminAudit.Add(db, caller, time, "user.password-reset", AdminAudit.Describe("User", user.Id, user.Username));
+        await db.SaveChangesAsync(cancellationToken);
+        await UserRules.RevokeSessionsAfterPasswordChangeAsync(db, caller, user.Id, time.GetUtcNow().UtcDateTime, cancellationToken);
+        return null;
+    }
+
+    /// <summary>Deletes account <paramref name="id"/> with everything that's only theirs; nothing when it's gone already.</summary>
+    public static async Task<AdminError?> DeleteAsync(HomePortDb db, CurrentUser caller, int id, TimeProvider time, CancellationToken cancellationToken)
+    {
+        var target = await db.Users.FindAsync([id], cancellationToken);
+        if (target is null)
+        {
+            return null;
+        }
+
+        if (await UserRules.CheckDeleteAsync(db, caller, target, cancellationToken) is { } error)
+        {
+            return error;
+        }
+
+        await UserRules.DeleteAsync(db, target, cancellationToken);
+        AdminAudit.Add(db, caller, time, "user.delete", AdminAudit.Describe("User", target.Id, target.Username));
         await db.SaveChangesAsync(cancellationToken);
         return null;
     }

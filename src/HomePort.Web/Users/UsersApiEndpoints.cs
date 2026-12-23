@@ -1,0 +1,445 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.AdminApi;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Users;
+
+/// <summary>
+/// <c>/api/admin/v1/users</c> (docs/admin-api.md "People and groups"): the people, with the Users page's own code
+/// (<see cref="UserFormSave"/>, <see cref="SessionActions"/>, <see cref="UserSignIns"/>) and its rules. Everything needs
+/// the <c>users</c> scope; a token's change to an Admin or Co-Admin, making one, letting a locked or disabled account in
+/// again, setting a password or resetting two-factor sign-in is High risk.
+/// </summary>
+internal static class UsersApiEndpoints
+{
+    /// <summary>
+    /// A person as the API shows them. Never their password or two-factor secret: only whether they have one. The ETag
+    /// leaves out <see cref="LastLogin"/>, which every sign-in changes.
+    /// </summary>
+    internal sealed record UserView(
+        int Id, string Username, string? DisplayName, string? Email, string? PrincipalName, IReadOnlyList<string> OtherEmails, int Group,
+        bool Locked, bool Disabled, string AuthSource, bool HasPassword, bool TwoFactor, DateTime Created, DateTime? LastLogin)
+    {
+        [JsonIgnore]
+        public string ETag => ETags.For(this with { LastLogin = null });
+
+        public static UserView From(User user, bool twoFactor) => new(
+            user.Id, user.Username, user.DisplayName, user.Email, user.PrincipalName, user.OtherEmailList(), user.GroupId, user.Locked, user.Disabled,
+            user.AuthSource, !string.IsNullOrEmpty(user.PasswordHash), twoFactor, user.Created, user.LastLogin);
+    }
+
+    internal sealed record UserList(IReadOnlyList<UserView> Items);
+
+    /// <summary>The body of <c>POST /users</c> and <c>PATCH /users/{id}</c>. A field left out stays as it is.</summary>
+    internal sealed class UserBody
+    {
+        public string? Username { get; set; }
+        public string? Password { get; set; }
+        public string? Email { get; set; }
+        public string? DisplayName { get; set; }
+        public string? PrincipalName { get; set; }
+        public string[]? OtherEmails { get; set; }
+        public JsonElement? Group { get; set; }
+        public bool? Locked { get; set; }
+        public bool? Disabled { get; set; }
+    }
+
+    internal sealed class PasswordBody
+    {
+        public string? Password { get; set; }
+    }
+
+    public static void MapUsersAdminApi(this RouteGroupBuilder api)
+    {
+        var users = api.MapGroup("/users").WithTags("Users");
+
+        users.MapGet("/", ListAsync)
+            .RequireAdminApi(AgentScopes.Users)
+            .WithName("users.list")
+            .WithSummary("Every account, by id")
+            .Produces<UserList>();
+
+        users.MapGet("/{id:int}", GetAsync)
+            .RequireAdminApi(AgentScopes.Users)
+            .WithName("users.get")
+            .WithSummary("One account, with its ETag")
+            .Produces<UserView>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        users.MapGet("/by-name/{name}", GetByNameAsync)
+            .RequireAdminApi(AgentScopes.Users)
+            .WithName("users.get-by-name")
+            .WithSummary("One account by user name (ignoring case), with its ETag")
+            .Produces<UserView>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        // High risk: the new name and address are who the apps behind HomePort, and the directory, take the person to be.
+        users.MapPost("/", CreateAsync)
+            .RequireAdminApi(AgentScopes.Users, risk: AdminRisk.High)
+            .WithName("users.create")
+            .Accepts<UserBody>("application/json")
+            .WithSummary("Add an account with a HomePort password")
+            .Produces<UserView>(StatusCodes.Status201Created)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesValidationProblem(StatusCodes.Status422UnprocessableEntity);
+
+        users.MapPatch("/{id:int}", PatchAsync)
+            .RequireAdminApi(AgentScopes.Users)
+            .WithName("users.update")
+            .Accepts<UserBody>("application/json")
+            .WithSummary("Change the fields the body gives; takes If-Match")
+            .Produces<UserView>()
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .ProducesValidationProblem(StatusCodes.Status422UnprocessableEntity);
+
+        users.MapDelete("/{id:int}", DeleteAsync)
+            .RequireAdminApi(AgentScopes.Users, risk: AdminRisk.High)
+            .WithName("users.delete")
+            .WithSummary("Delete an account and what's only theirs; takes If-Match")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed);
+
+        users.MapPut("/{id:int}/password", SetPasswordAsync)
+            .RequireAdminApi(AgentScopes.Users, risk: AdminRisk.High)
+            .WithName("users.set-password")
+            .Accepts<PasswordBody>("application/json")
+            .WithSummary("Set a new HomePort password and sign the account out everywhere")
+            .Produces(StatusCodes.Status204NoContent);
+
+        users.MapDelete("/{id:int}/sessions", SignOutEverywhereAsync)
+            .RequireAdminApi(AgentScopes.Users)
+            .WithName("users.sign-out")
+            .WithSummary("Sign the account out everywhere")
+            .Produces(StatusCodes.Status204NoContent);
+
+        users.MapPost("/{id:int}/reset-2fa", ResetTwoFactorAsync)
+            .RequireAdminApi(AgentScopes.Users, GroupLevels.Admin, AdminRisk.High)
+            .WithIdempotency()
+            .WithName("users.reset-2fa")
+            .WithSummary("Turn off the account's two-factor sign-in, for a lost phone")
+            .Produces(StatusCodes.Status204NoContent);
+    }
+
+    private static async Task<IResult> ListAsync(AdminCall call, CancellationToken cancellationToken)
+    {
+        var users = await call.Db.Users.AsNoTracking().OrderBy(u => u.Id).ToListAsync(cancellationToken);
+        var twoFactor = await UserSignIns.WithTwoFactorAsync(call.Db, cancellationToken);
+        return TypedResults.Ok(new UserList([.. users.Select(u => UserView.From(u, twoFactor.Contains(u.Id)))]));
+    }
+
+    private static Task<IResult> GetAsync(AdminCall call, int id, CancellationToken cancellationToken) =>
+        AnswerAsync(call, id, cancellationToken);
+
+    private static async Task<IResult> GetByNameAsync(AdminCall call, string name, CancellationToken cancellationToken)
+    {
+        // The user name column compares without regard to ASCII case (NOCASE), as sign-in does.
+        var id = await call.Db.Users.AsNoTracking().Where(u => u.Username == name.Trim()).Select(u => (int?)u.Id).FirstOrDefaultAsync(cancellationToken);
+        return id is null ? NotFound.ToProblem() : await AnswerAsync(call, id.Value, cancellationToken);
+    }
+
+    private static async Task<IResult> CreateAsync(AdminCall call, HttpRequest request, CancellationToken cancellationToken)
+    {
+        var (body, sent, problem) = await ApiBody.ReadAsync<UserBody>(request, cancellationToken);
+        if (body is null)
+        {
+            return problem!;
+        }
+
+        var form = new UserForm();
+        if (await ApplyAsync(call.Db, body, sent, form, cancellationToken) is { } invalid)
+        {
+            return invalid;
+        }
+
+        form.Username = body.Username ?? string.Empty;
+        form.Password = body.Password ?? string.Empty;
+        int? created = null;
+        var error = await AdminWrite.RunAsync(call.Db, async () =>
+        {
+            // Read under the write lock, so a default changed meanwhile isn't overwritten with the old one.
+            if (!sent.Contains("group"))
+            {
+                form.GroupId = await DefaultGroupAsync(call.Db, cancellationToken);
+            }
+
+            var lastBefore = await AdminAudit.LastIdAsync(call.Db, cancellationToken);
+            if (await UserFormSave.CreateAsync(call.Db, call.Caller, form, call.Time, Components.Admin.PasswordDialog.MinimumLength, cancellationToken) is { } refused)
+            {
+                return refused;
+            }
+
+            await AdminAudit.StampViaAsync(call, lastBefore, cancellationToken);
+            created = await call.Db.Users.Where(u => u.Username == form.Username.Trim()).Select(u => (int?)u.Id).FirstOrDefaultAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        if (error is not null)
+        {
+            return error.ToProblem();
+        }
+
+        var view = await ViewAsync(call, created!.Value, cancellationToken);
+        return ETags.With(TypedResults.Created($"{AdminApiEndpoints.BasePath}/users/{view!.Id}", view), view.ETag);
+    }
+
+    private static async Task<IResult> PatchAsync(
+        AdminCall call, int id, HttpRequest request, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
+    {
+        var (body, sent, problem) = await ApiBody.ReadAsync<UserBody>(request, cancellationToken);
+        if (body is null)
+        {
+            return problem!;
+        }
+
+        if (sent.Contains("password"))
+        {
+            return ApiBody.Invalid("Set a password with PUT /users/{id}/password.");
+        }
+
+        IResult? unusable = null;
+        var error = await AdminWrite.RunAsync(call.Db, async () =>
+        {
+            if (await call.Db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken) is not { } user)
+            {
+                return NotFound;
+            }
+
+            var before = await ViewAsync(call, id, cancellationToken);
+            if (ETags.Mismatch(before!.ETag, ifMatch) is { } changedSince)
+            {
+                return changedSince;
+            }
+
+            var form = UserForm.From(user);
+            if (await ApplyAsync(call.Db, body, sent, form, cancellationToken) is { } invalid)
+            {
+                unusable = invalid;
+                return Unusable;
+            }
+
+            if (HighRiskChange(call, user, form) is { } high)
+            {
+                return high;
+            }
+
+            var lastBefore = await AdminAudit.LastIdAsync(call.Db, cancellationToken);
+            if (await UserFormSave.UpdateAsync(call.Db, call.Caller, id, form, call.Time, cancellationToken) is { } refused)
+            {
+                return refused;
+            }
+
+            await AdminAudit.StampViaAsync(call, lastBefore, cancellationToken);
+            return null;
+        }, cancellationToken);
+        if (error is not null)
+        {
+            return unusable ?? error.ToProblem();
+        }
+
+        call.Db.ChangeTracker.Clear();
+        return await AnswerAsync(call, id, cancellationToken);
+    }
+
+    private static async Task<IResult> DeleteAsync(AdminCall call, int id, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
+    {
+        var error = await AdminWrite.RunAsync(call.Db, async () =>
+        {
+            if (await ViewAsync(call, id, cancellationToken) is not { } view)
+            {
+                return NotFound;
+            }
+
+            if (ETags.Mismatch(view.ETag, ifMatch) is { } changedSince)
+            {
+                return changedSince;
+            }
+
+            return await StampedAsync(call, () => UserFormSave.DeleteAsync(call.Db, call.Caller, id, call.Time, cancellationToken), cancellationToken);
+        }, cancellationToken);
+        return error?.ToProblem() ?? TypedResults.NoContent();
+    }
+
+    private static async Task<IResult> SetPasswordAsync(AdminCall call, int id, HttpRequest request, CancellationToken cancellationToken)
+    {
+        var (body, _, problem) = await ApiBody.ReadAsync<PasswordBody>(request, cancellationToken);
+        if (body is null)
+        {
+            return problem!;
+        }
+
+        if (body.Password is not { Length: > 0 } password)
+        {
+            return ApiBody.Invalid("Send { \"password\": \"...\" }.");
+        }
+
+        if (password.Length < Components.Admin.PasswordDialog.MinimumLength)
+        {
+            return ApiBody.Invalid($"Use a password of at least {Components.Admin.PasswordDialog.MinimumLength} characters.");
+        }
+
+        var error = await AdminWrite.RunAsync(call.Db, () =>
+            StampedAsync(call, () => UserFormSave.SetPasswordAsync(call.Db, call.Caller, id, password, call.Time, cancellationToken), cancellationToken), cancellationToken);
+        return error?.ToProblem() ?? TypedResults.NoContent();
+    }
+
+    private static async Task<IResult> SignOutEverywhereAsync(AdminCall call, int id, CancellationToken cancellationToken)
+    {
+        var error = await AdminWrite.RunAsync(call.Db, async () =>
+            await call.Db.Users.AsNoTracking().Where(u => u.Id == id).Select(u => (int?)u.GroupId).FirstOrDefaultAsync(cancellationToken) <= GroupLevels.CoAdmin &&
+            call.HighRisk("Signing out an Admin or Co-Admin", HighRefusal) is { } high
+                ? high
+                : await StampedAsync(call, () => SessionActions.SignOutEverywhereAsync(call.Db, call.Caller, id, call.Time, cancellationToken), cancellationToken),
+            cancellationToken);
+        return error?.ToProblem() ?? TypedResults.NoContent();
+    }
+
+    private static async Task<IResult> ResetTwoFactorAsync(AdminCall call, int id, CancellationToken cancellationToken)
+    {
+        if (await call.Db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken) is not { } user)
+        {
+            return NotFound.ToProblem();
+        }
+
+        if (UserRules.CheckCanManage(call.Caller, user) is { } notAllowed)
+        {
+            return notAllowed.ToProblem();
+        }
+
+        var error = await AdminWrite.RunAsync(call.Db, () =>
+            StampedAsync(call, () => UserSignIns.ResetTwoFactorAsync(call.Services, call.Caller, id, cancellationToken), cancellationToken), cancellationToken);
+        return error?.ToProblem() ?? TypedResults.NoContent();
+    }
+
+    /// <summary>
+    /// High-risk parts of a change to <paramref name="user"/> that <paramref name="form"/> makes, for a token: anything about an
+    /// Admin or Co-Admin, making one, letting a locked or disabled account sign in again, and renaming an account or changing
+    /// its primary email. Directory sign-in and the apps behind HomePort go by the user name, and password recovery sends to
+    /// the email, so either is as good as taking the account over.
+    /// </summary>
+    private static AdminError? HighRiskChange(AdminCall call, User user, UserForm form) =>
+        user.GroupId <= GroupLevels.CoAdmin ? call.HighRisk("Changing an Admin's or Co-Admin's account", HighRefusal)
+        : form.GroupId <= GroupLevels.CoAdmin ? call.HighRisk("Making someone an Admin or Co-Admin", HighRefusal)
+        : (user.Locked && !form.Locked) || (user.Disabled && !form.Disabled) ? call.HighRisk("Letting a locked or disabled account sign in again", HighRefusal)
+        : !string.Equals(form.Username.Trim(), user.Username, StringComparison.Ordinal) ? call.HighRisk("Renaming an account", HighRefusal)
+        : !UserRules.SameIdentifier(Trimmed(user.Email), Trimmed(form.Email)) ? call.HighRisk("Changing an account's email address", HighRefusal)
+        : null;
+
+    /// <summary>A group given as its level or its stored name (ignoring ASCII case, as group names are unique); the gate's own aliases don't apply to people.</summary>
+    private static int? GroupLevel(JsonElement value, IEnumerable<(int Id, string Name)> groups) => value.ValueKind switch
+    {
+        JsonValueKind.Number when value.TryGetInt32(out var number) => number,
+        JsonValueKind.String => groups.Where(g => UserRules.SameIdentifier(g.Name, value.GetString()!.Trim())).Select(g => (int?)g.Id).FirstOrDefault(),
+        _ => null,
+    };
+
+    private static string? Trimmed(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    /// <summary>Runs shared code that audits without a Via, then gives its entries this call's Via.</summary>
+    private static async Task<AdminError?> StampedAsync(AdminCall call, Func<Task<AdminError?>> change, CancellationToken cancellationToken)
+    {
+        var lastBefore = await AdminAudit.LastIdAsync(call.Db, cancellationToken);
+        if (await change() is { } refused)
+        {
+            return refused;
+        }
+
+        await AdminAudit.StampViaAsync(call, lastBefore, cancellationToken);
+        return null;
+    }
+
+    /// <summary>Copies the fields that were sent onto <paramref name="form"/>; a <c>422</c> when one can't be read.</summary>
+    private static async Task<IResult?> ApplyAsync(HomePortDb db, UserBody body, HashSet<string> sent, UserForm form, CancellationToken cancellationToken)
+    {
+        var errors = new Dictionary<string, string[]>();
+        if (sent.Contains("username"))
+        {
+            form.Username = body.Username ?? string.Empty;
+        }
+
+        if (sent.Contains("email"))
+        {
+            form.Email = body.Email;
+        }
+
+        if (sent.Contains("displayName"))
+        {
+            form.DisplayName = body.DisplayName;
+        }
+
+        if (sent.Contains("principalName"))
+        {
+            form.PrincipalName = body.PrincipalName;
+        }
+
+        if (sent.Contains("otherEmails"))
+        {
+            form.OtherEmails = string.Join('\n', body.OtherEmails ?? []);
+        }
+
+        if (sent.Contains("locked"))
+        {
+            if (body.Locked is { } locked)
+            {
+                form.Locked = locked;
+            }
+            else
+            {
+                errors["locked"] = ["locked is true or false."];
+            }
+        }
+
+        if (sent.Contains("disabled"))
+        {
+            if (body.Disabled is { } disabled)
+            {
+                form.Disabled = disabled;
+            }
+            else
+            {
+                errors["disabled"] = ["disabled is true or false."];
+            }
+        }
+
+        if (sent.Contains("group"))
+        {
+            var groups = (await db.Groups.AsNoTracking().OrderBy(g => g.Id).Select(g => new { g.Id, g.Name }).ToListAsync(cancellationToken))
+                .Select(g => (g.Id, g.Name)).ToList();
+            if (body.Group is { } element && GroupLevel(element, groups) is >= 0 and <= GroupLevels.Max and var id)
+            {
+                form.GroupId = id;
+            }
+            else
+            {
+                errors["group"] = [$"group is a group's level (0 to {GroupLevels.Max}) or its name."];
+            }
+        }
+
+        return errors.Count > 0 ? ApiBody.Invalid("Some fields can't be used; see errors.", errors) : null;
+    }
+
+    private static async Task<int> DefaultGroupAsync(HomePortDb db, CancellationToken cancellationToken) =>
+        await db.Groups.AsNoTracking().Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
+
+    private static async Task<IResult> AnswerAsync(AdminCall call, int id, CancellationToken cancellationToken) =>
+        await ViewAsync(call, id, cancellationToken) is { } view ? ETags.With(TypedResults.Ok(view), view.ETag) : NotFound.ToProblem();
+
+    private static async Task<UserView?> ViewAsync(AdminCall call, int id, CancellationToken cancellationToken)
+    {
+        if (await call.Db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken) is not { } user)
+        {
+            return null;
+        }
+
+        var twoFactor = (await UserSignIns.WithTwoFactorAsync(call.Db, cancellationToken)).Contains(id);
+        return UserView.From(user, twoFactor);
+    }
+
+    private const string HighRefusal = "This change is High risk: it needs a token with admin:high, or a person on the Users page.";
+
+    private static readonly AdminError Unusable = new(StatusCodes.Status422UnprocessableEntity, "Some fields can't be used; see errors.");
+
+    private static readonly AdminError NotFound = new(StatusCodes.Status404NotFound, "There's no account with that id.", Code: "user.not-found");
+}

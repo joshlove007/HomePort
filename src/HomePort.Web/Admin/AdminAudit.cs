@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Auth;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Admin;
 
@@ -39,6 +40,19 @@ internal static class AdminAudit
             Via = call.Via.Stamp,
         });
     }
+
+    /// <summary>The newest audit entry's id, before a change whose entries come from code that doesn't know the call.</summary>
+    public static async Task<long> LastIdAsync(HomePortDb db, CancellationToken cancellationToken) =>
+        await db.AuditLog.MaxAsync(a => (long?)a.Id, cancellationToken) ?? 0;
+
+    /// <summary>
+    /// Gives the entries written since <paramref name="lastBefore"/> without a Via (by shared code that audits with a
+    /// database and a caller only) this call's Via. Inside <see cref="AdminWrite.RunAsync"/> the transaction holds
+    /// SQLite's write lock, so every one of them is this call's.
+    /// </summary>
+    public static Task StampViaAsync(AdminCall call, long lastBefore, CancellationToken cancellationToken) =>
+        call.Db.AuditLog.Where(a => a.Id > lastBefore && a.Via == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Via, call.Via.Stamp), cancellationToken);
 
     /// <summary>
     /// "; in group 4", after a new account's description: the group it starts in, so the Overview can tell a new Admin

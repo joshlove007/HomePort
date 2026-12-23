@@ -275,7 +275,7 @@ internal static class TabsApiEndpoints
             return new(changed, false, null);
         }
 
-        var lastAudit = await LastAuditIdAsync(db, cancellationToken);
+        var lastAudit = await AdminAudit.LastIdAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         // A tab with an app address on the gate: kept in step, and only an Admin may change how it opens or who sees it.
         var (gateChanged, addressError) = await AppAddresses.SyncFromApiAsync(db, call.Services, call.Caller, call.Time, tab);
@@ -290,7 +290,8 @@ internal static class TabsApiEndpoints
             changed.Add(nameof(Tab.Url));
         }
 
-        await StampViaAsync(call, lastAudit, cancellationToken);
+        // AppAddresses audits the gate changes this makes without a Via; they're part of this call's change.
+        await AdminAudit.StampViaAsync(call, lastAudit, cancellationToken);
         AdminAudit.Add(call, "tab.update", AdminAudit.Describe("Tab", tab.Id, tab.Name, changed));
         await db.SaveChangesAsync(cancellationToken);
         return new(changed, gateChanged, null);
@@ -339,7 +340,7 @@ internal static class TabsApiEndpoints
             return (false, notYours);
         }
 
-        var lastAudit = await LastAuditIdAsync(db, cancellationToken);
+        var lastAudit = await AdminAudit.LastIdAsync(db, cancellationToken);
         // Its app address on the gate goes with it, which only an Admin may do (as in the tab editor).
         var (gateChanged, refused) = await AppAddresses.RemoveForDeletedTabAsync(db, call.Caller, call.Time, tab);
         if (refused is not null)
@@ -350,7 +351,8 @@ internal static class TabsApiEndpoints
         var settings = call.Services.GetRequiredService<SettingsStore>();
         db.Tabs.Remove(tab);
         await db.SaveChangesAsync(cancellationToken);
-        await StampViaAsync(call, lastAudit, cancellationToken);
+        // AppAddresses audits the gate changes this makes without a Via; they're part of this call's change.
+        await AdminAudit.StampViaAsync(call, lastAudit, cancellationToken);
         AdminAudit.Add(call, "tab.delete", AdminAudit.Describe("Tab", tab.Id, tab.Name));
         await db.SaveChangesAsync(cancellationToken);
         await TabFrameHints.ForgetAsync(db, settings, id, cancellationToken);
@@ -470,18 +472,6 @@ internal static class TabsApiEndpoints
     /// <summary>A token without <c>admin:high</c> is refused; people (sessions) may, as in the tab editor. A plan notes it.</summary>
     private static AdminError? HighRisk(AdminCall call, string what) =>
         call.HighRisk(what, $"{what} is High risk: it needs a token with admin:high, or a person in the tab editor.");
-
-    private static async Task<long> LastAuditIdAsync(HomePortDb db, CancellationToken cancellationToken) =>
-        await db.AuditLog.MaxAsync(a => (long?)a.Id, cancellationToken) ?? 0;
-
-    /// <summary>
-    /// <see cref="AppAddresses"/> audits the gate changes a tab change makes without a Via; they're part of this call's
-    /// change, so they get its Via. Inside <see cref="AdminWrite.RunAsync"/> the transaction holds SQLite's write lock, so
-    /// every entry after <paramref name="lastBefore"/> is this change's.
-    /// </summary>
-    private static async Task StampViaAsync(AdminCall call, long lastBefore, CancellationToken cancellationToken) =>
-        await call.Db.AuditLog.Where(a => a.Id > lastBefore && a.Via == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Via, call.Via.Stamp), cancellationToken);
 
     /// <summary>A changed field's name in the API's words, for the answer's message (the audit keeps the column names).</summary>
     private static string ApiName(string property) => property switch
