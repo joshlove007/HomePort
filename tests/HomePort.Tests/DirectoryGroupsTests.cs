@@ -349,7 +349,7 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
     public async Task An_unlinked_account_holding_a_directory_password_copy_cant_be_made_an_admin_until_it_has_its_own(bool madeLocal)
     {
         await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser });
-        var name = madeLocal ? "ulla" : "uma";
+        var name = madeLocal ? "ulla" : "ursa";
         AddPerson(name, "HP Power");
         Assert.Equal(HttpStatusCode.OK, await SignInAsync(name));
         // As "admin unlink <name> ldap" (or make-local) leaves an imported account: no link, the cached directory password.
