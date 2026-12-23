@@ -525,6 +525,15 @@ public sealed class GateImportTests
         var notes = await EditAsync("notes.example.com");
         notes.PathPrefixes = "/login";
         Assert.Null(await Save(notes));
+        // A mixed spelling matches no exact public rule: removing the case-insensitive sign-in path opens it too.
+        Assert.Null(await Save(new GateAppForm
+        {
+            Host = "mixed.example.com", BackendUrl = "http://192.168.1.10:3002", Mode = GateMode.Paths, PathPrefixes = "/api/data, /login",
+            PathRules = [Rule("/api/data", GatePathAccess.Public), Rule("/API", GatePathAccess.Public)],
+        }));
+        var mixed = await EditAsync("mixed.example.com");
+        mixed.PathPrefixes = "/login";
+        Assert.Null(await Save(mixed));
 
         var made = await QueryAsync(factory, db => db.AuditLog.AsNoTracking().Where(a => a.Action.StartsWith(GateAdmin.PublicAction)).OrderBy(a => a.Id)
             .Select(a => new { a.Action, a.Detail }).ToListAsync(Cancel));
@@ -532,7 +541,7 @@ public sealed class GateImportTests
             [
                 GateAdmin.PublicPathsAction, GateAdmin.PublicPathsAction, GateAdmin.PublicPathsAction, GateAdmin.PublicPathsAction, GateAdmin.PublicPathsAction,
                 GateAdmin.PublicAction, GateAdmin.PublicAction, GateAdmin.PublicPathsAction,
-                GateAdmin.PublicAction, GateAdmin.PublicPathsAction,
+                GateAdmin.PublicAction, GateAdmin.PublicPathsAction, GateAdmin.PublicAction, GateAdmin.PublicPathsAction,
             ],
             made.Select(a => a.Action));
         const string Open = "made public, open without signing in to HomePort";
@@ -543,6 +552,7 @@ public sealed class GateImportTests
         Assert.EndsWith($"'vault.example.com': 1 path {Open}", made[4].Detail, StringComparison.Ordinal);
         Assert.EndsWith($"'wiki.example.com': 1 path {Open}: /admin", made[7].Detail, StringComparison.Ordinal);
         Assert.EndsWith($"'notes.example.com': 1 path {Open}: /API", made[9].Detail, StringComparison.Ordinal);
+        Assert.EndsWith($"'mixed.example.com': 1 path {Open}: /Api/data", made[11].Detail, StringComparison.Ordinal);
     }
 
     [Fact]
