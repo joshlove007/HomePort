@@ -50,6 +50,8 @@
     <EmbeddedResource Include="Pwa\service-worker.js" LogicalName="PwaWorker.js" />
     <EmbeddedResource Include="Pwa\service-worker-off.js" LogicalName="PwaWorkerOff.js" />
     <EmbeddedResource Include="..\..\llms.txt" LogicalName="HomePortAgents.txt" />
+    <!-- The six pairing words of Logbook sources (Logbook/LogbookKeys.cs), the same list senders copy. -->
+    <EmbeddedResource Include="..\..\docs\vectors\pairing-words.txt" LogicalName="LogbookPairingWords.txt" />
     <None Include="..\..\THIRD-PARTY-NOTICES.txt" Link="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 

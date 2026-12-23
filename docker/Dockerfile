@@ -15,6 +15,7 @@ COPY src/HomePort.Web/HomePort.Web.csproj src/HomePort.Web/packages.lock.json sr
 RUN dotnet restore src/HomePort.Web/HomePort.Web.csproj -a "$TARGETARCH"
 
 COPY src/ src/
+COPY docs/vectors/pairing-words.txt docs/vectors/
 # Licenses of the bundled icon fonts, copied next to HomePort.Web.dll.
 COPY THIRD-PARTY-NOTICES.txt ./
 RUN dotnet publish src/HomePort.Web/HomePort.Web.csproj -c Release -a "$TARGETARCH" --no-restore \

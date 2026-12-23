@@ -18,6 +18,7 @@ internal static partial class AdminApiSetup
         services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, AgentAuth.Handler>(AgentAuth.Scheme, null);
         services.AddSingleton<IAuthorizationHandler, AdminApiAccessHandler>();
         services.AddAdminApiRateLimits();
+        services.AddSingleton<Logbook.LogbookLimits>();
         services.AddAdminApiOpenApi();
 
         var setup = new SetupOptions();
@@ -155,6 +156,7 @@ internal static class AdminApiEndpoints
         Homepage.HomepageApiEndpoints.MapHomepageAdminApi(api);
         Announcements.AnnouncementsApiEndpoints.MapAnnouncementsAdminApi(api);
         Plans.PlansApiEndpoints.MapPlansAdminApi(api);
+        Logbook.LogbookEndpoints.MapLogbookApi(api);
 
         // Anything else under the group is a problem-details 404, never a page. "{**path}", since the default pattern
         // leaves out paths whose last segment looks like a file name (x.json). Routing also lands here when a route

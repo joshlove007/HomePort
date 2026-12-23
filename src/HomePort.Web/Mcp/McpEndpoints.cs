@@ -47,6 +47,14 @@ internal static class McpEndpoints
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
+        // A Logbook sender's token works on the Logbook routes only (docs/logbook-events.md §5.1).
+        if (call.Allows(AgentScopes.LogbookWrite) && AgentAuth.CallerFrom(http.User) is { } sender)
+        {
+            const string Refused = "A logbook:write token only works on the Logbook routes.";
+            await AdminApiRefusals.RecordAsync(http, sender, Refused);
+            return AdminProblem.Result(StatusCodes.Status403Forbidden, "auth.scope", Refused);
+        }
+
         call = call with { Via = new AdminVia(AdminVia.Mcp, call.Via.TokenId, call.Via.TokenName) };
         if (await GateApiEndpoints.ReadTextAsync(http.Request, GateApiEndpoints.MaxBodyLength, cancellationToken) is not { } text)
         {

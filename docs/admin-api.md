@@ -71,6 +71,7 @@ users of the machine could read it. The examples below write this as `hp_curl`:
 | `gate:read`, `gate:write` | The built-in gate: its apps, health, settings and import ([below](#gate)). Changing who gets in is High risk. |
 | `secrets:write` | Set secret values directly. They can never be read back. |
 | `backups` | Backups and exports. |
+| `logbook:write` | Sending [Logbook events](logbook-events.md): only Rigging's or SHIP's service token, on its own, and only on the Logbook routes (a year at most). |
 | `admin:high` | High-risk changes without a plan approval. See [below](#adminhigh). |
 
 The "For an AI agent" form, `admin create-token --agent` and the setup call all start an agent token with `read` and
@@ -211,7 +212,8 @@ Per token (or per person for a session):
 | Refused tokens | 10 per 15 minutes per address, then every token from it is refused for a while |
 
 Over the limit: `429` with `Retry-After` and code `rate-limited`. Calls refused for a scope or level count too, so a
-token can't probe the API faster than it could use it.
+token can't probe the API faster than it could use it. The [Logbook routes](logbook-events.md) have their own limit
+per token instead: a burst of 300, refilled at 5 a second.
 
 ## Setup token
 

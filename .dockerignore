@@ -9,6 +9,7 @@
 .vs/
 .vscode/
 docs/
+!docs/vectors/pairing-words.txt
 tests/
 *.md
 !README.md

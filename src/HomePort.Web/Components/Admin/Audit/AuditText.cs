@@ -28,6 +28,7 @@ internal static partial class AuditText
         new("api.", "Admin API", MudBlazor.Icons.Material.Outlined.SmartToy),
         new("setup.", "Setup", MudBlazor.Icons.Material.Outlined.RocketLaunch),
         new("plan.", "Agent plans", MudBlazor.Icons.Material.Outlined.FactCheck),
+        new("logbook.", "Logbook", MudBlazor.Icons.Material.Outlined.Sensors),
         new("tab.", "Tabs", MudBlazor.Icons.Material.Outlined.Tab),
         new("category.", "Categories", MudBlazor.Icons.Material.Outlined.Category),
         new("group.", "Groups", MudBlazor.Icons.Material.Outlined.Groups),
@@ -195,6 +196,9 @@ internal static partial class AuditText
         ["plan.apply"] = "Approved and applied an agent plan",
         ["plan.reject"] = "Rejected an agent plan",
         ["plan.cancel"] = "Cancelled an agent plan",
+        ["logbook.source.register"] = "A Logbook source registered",
+        ["logbook.source.approve"] = "Approved a Logbook source",
+        ["logbook.source.revoke"] = "Revoked a Logbook source",
     };
 
     // Media requests from the homepage widgets: homepage.request.<verb>.

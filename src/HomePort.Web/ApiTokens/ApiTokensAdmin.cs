@@ -241,6 +241,18 @@ internal static class ApiTokensAdmin
         }
 
         var high = scopes.Contains(AgentScopes.AdminHigh);
+        if (scopes.Contains(AgentScopes.LogbookWrite))
+        {
+            if (!service || scopes.Count != 1)
+            {
+                return (null, Invalid("scopes", "logbook:write is for a service token and goes alone; a sender that also reads HomePort gets a second token."));
+            }
+
+            if (!Logbook.LogbookSources.IsSenderKind(ItemOwners.Parse(ownerScope)))
+            {
+                return (null, Invalid("ownerScope", "Only Rigging and SHIP send Logbook events so far."));
+            }
+        }
         if (high && service)
         {
             return (null, Invalid("scopes", "A service token never gets admin:high: its High-risk changes wait for a person's approval."));

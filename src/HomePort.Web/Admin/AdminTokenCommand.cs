@@ -98,12 +98,14 @@ internal static class AdminTokenCommand
                 IsUsablePath(target) ? "That file exists already; name a new one for the token." : "--out needs the path of a new file.");
         }
 
+        var days = options.Days ?? (agent && !service ? ApiTokensAdmin.AgentDefaultDays
+            : scopes.Contains(AgentScopes.LogbookWrite) ? ApiTokenRules.MaxDays : ApiTokenRules.DefaultDays);
         ApiTokenRules.NewApiToken? created = null;
         AdminError? error = null;
         await AdminCommands.InScopeAsync(services, (scope, db) => AdminWrite.RunAsync(db, async () =>
         {
             (created, error) = await ApiTokensAdmin.CreateAsync(AdminCall.ForCommandLine(scope),
-                new ApiTokensAdmin.TokenRequest(options.Name, options.Days ?? (agent && !service ? ApiTokensAdmin.AgentDefaultDays : ApiTokenRules.DefaultDays), scopes)
+                new ApiTokensAdmin.TokenRequest(options.Name, days, scopes)
                 {
                     Kind = service ? ApiToken.KindService : agent ? ApiToken.KindAgent : ApiToken.KindScript,
                     AgentName = options.Agent ?? options.Service,

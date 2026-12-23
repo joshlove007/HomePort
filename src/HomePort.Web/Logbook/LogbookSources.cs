@@ -1,0 +1,249 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Components.Admin;
+using HomePort.Web.SecurityAlerts;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Logbook;
+
+/// <summary>The <c>logbook</c> settings section.</summary>
+internal sealed class LogbookSettings
+{
+    public const string Section = "logbook";
+
+    /// <summary>This install's id in pairing: made once, kept in the database (and so in backups).</summary>
+    public string? HomeportId { get; set; }
+}
+
+/// <summary>What a sender asks to register (§5.2), already checked.</summary>
+internal sealed record SourceRegistration(string Source, string Name, byte[] PublicKey, string SourceUrl);
+
+/// <summary>A refusal of a Logbook route: the status and the stable code of docs/logbook-events.md.</summary>
+internal sealed record LogbookRefusal(int Status, string Code, string Title);
+
+/// <summary>Pairing Logbook sources with their tokens and keys (docs/logbook-events.md §5).</summary>
+internal static partial class LogbookSources
+{
+    public const string SourcesPath = "/admin/logbook/sources";
+
+    /// <summary>The token owners that send events; each sends as its own kind.</summary>
+    public static bool IsSenderKind(ItemOwner? owner) => owner is ItemOwner.Rigging or ItemOwner.Ship;
+
+    /// <summary>Pending or approved, with a token that still works.</summary>
+    public static bool IsLive(LogbookSource source, DateTime now) =>
+        source.State != LogbookSourceState.Revoked && source.Token is { Revoked: null } token && token.Expires > now;
+
+    /// <summary>Made on first use under the database write lock, so every answer and page gets the same one.</summary>
+    public static async Task<string> HomeportIdAsync(HomePortDb db, SettingsStore settings, CancellationToken cancellationToken)
+    {
+        await using var transaction = db.Database.CurrentTransaction is null
+            ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
+            : null;
+        var logbook = await settings.GetAsync<LogbookSettings>(LogbookSettings.Section, cancellationToken);
+        if (logbook.HomeportId is null)
+        {
+            logbook.HomeportId = Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+            await settings.SaveAsync(LogbookSettings.Section, logbook, cancellationToken);
+            if (transaction is not null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+        }
+
+        return logbook.HomeportId;
+    }
+
+    /// <summary>Strict parsing and the exact forms (§5.2), or null.</summary>
+    public static SourceRegistration? Parse(ReadOnlyMemory<byte> body)
+    {
+        using var document = LogbookJson.Read(body);
+        if (document is null ||
+            LogbookJson.Members(document.RootElement, ["source", "name", "publicKey", "sourceUrl"]) is not { } members ||
+            LogbookJson.Text(members["source"]) is not { } source || !SourceForm().IsMatch(source) ||
+            LogbookJson.Text(members["name"]) is not { Length: > 0 } name || name.EnumerateRunes().Count() > 64 ||
+            LogbookJson.Text(members["publicKey"]) is not { } keyText || LogbookKeys.ReadPublicKey(keyText) is not { } key ||
+            LogbookJson.Text(members["sourceUrl"]) is not { } url || !IsCanonicalUrl(url))
+        {
+            return null;
+        }
+
+        return new SourceRegistration(source, name, key, url);
+    }
+
+    /// <summary><c>https://</c>, a DNS name or IPv4 address, and a port only when it isn't 443; nothing else.</summary>
+    internal static bool IsCanonicalUrl(string url)
+    {
+        if (url.Length > 256 || !url.StartsWith("https://", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var host = url["https://".Length..];
+        var colon = host.IndexOf(':', StringComparison.Ordinal);
+        if (colon >= 0)
+        {
+            var port = host[(colon + 1)..];
+            host = host[..colon];
+            if (!PortForm().IsMatch(port) || int.Parse(port, CultureInfo.InvariantCulture) is > 65535 or 443)
+            {
+                return false;
+            }
+        }
+
+        if (host.Length is 0 or > 253)
+        {
+            return false;
+        }
+
+        var labels = host.Split('.');
+        if (labels[^1].All(char.IsAsciiDigit))
+        {
+            return labels.Length == 4 && labels.All(label => OctetForm().IsMatch(label) && int.Parse(label, CultureInfo.InvariantCulture) <= 255);
+        }
+
+        return labels.All(label => LabelForm().IsMatch(label));
+    }
+
+    /// <summary>Steps 6 to 11 of §5.2, in one write-locked transaction. A status of 200 or 201 carries the registration.</summary>
+    public static async Task<(int Status, LogbookSource? Source, LogbookRefusal? Refusal)> RegisterAsync(
+        AdminCall call, SourceRegistration registration, CancellationToken cancellationToken)
+    {
+        var kind = ItemOwners.Name(call.OwnerScope!.Value);
+        if (!registration.Source.StartsWith(kind + "://", StringComparison.Ordinal))
+        {
+            return Refused(StatusCodes.Status400BadRequest, "source-mismatch", "The source isn't of the token owner's kind.");
+        }
+
+        var db = call.Db;
+        var now = call.Now;
+        var tokenId = call.Via.TokenId!.Value;
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        if (await db.LogbookSources.FirstOrDefaultAsync(s => s.TokenId == tokenId, cancellationToken) is { } own)
+        {
+            if (own.State == LogbookSourceState.Revoked)
+            {
+                return Refused(StatusCodes.Status403Forbidden, "source-revoked", "An Admin revoked this source. Pair it again with a new token.");
+            }
+
+            return own.Source == registration.Source && own.SourceUrl == registration.SourceUrl && own.RegisteredKey.AsSpan().SequenceEqual(registration.PublicKey)
+                ? (StatusCodes.Status200OK, own, null)
+                : Refused(StatusCodes.Status409Conflict, "already-registered", "This token already has a registration.");
+        }
+
+        var keyId = LogbookKeys.KeyId(registration.PublicKey);
+        if (await db.LogbookKeys.AnyAsync(k => k.KeyId == keyId, cancellationToken))
+        {
+            return Refused(StatusCodes.Status409Conflict, "key-reused", "That key was registered before. Make a new one.");
+        }
+
+        var sameSource = await db.LogbookSources.Include(s => s.Token).Where(s => s.Source == registration.Source).ToListAsync(cancellationToken);
+        if (sameSource.Any(s => IsLive(s, now)))
+        {
+            return Refused(StatusCodes.Status409Conflict, "source-taken", "Another live registration has this source. Revoke it first.");
+        }
+
+        var source = new LogbookSource
+        {
+            Source = registration.Source,
+            Kind = kind,
+            Name = registration.Name,
+            SourceUrl = registration.SourceUrl,
+            TokenId = tokenId,
+            State = LogbookSourceState.Pending,
+            RegisteredKey = registration.PublicKey,
+            CurrentKey = registration.PublicKey,
+            Registered = now,
+        };
+        db.LogbookSources.Add(source);
+        await db.SaveChangesAsync(cancellationToken);
+        db.LogbookKeys.Add(new LogbookKey { KeyId = keyId, SourceId = source.Id });
+        AdminAudit.Add(call, "logbook.source.register", Describe(source));
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return (StatusCodes.Status201Created, source, null);
+    }
+
+    /// <summary>
+    /// An Admin on the source's own page says its words match. Never a token, and only while some security alert channel
+    /// is on, since HomePort then delivers that app's alerts.
+    /// </summary>
+    public static async Task<AdminError?> ApproveAsync(AdminCall call, int id, CancellationToken cancellationToken)
+    {
+        if (PersonOnly(call) is { } refused)
+        {
+            return refused;
+        }
+
+        var source = await call.Db.LogbookSources.Include(s => s.Token).FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
+        if (source is not { State: LogbookSourceState.Pending } || !IsLive(source, call.Now))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "That source isn't waiting for approval any more.");
+        }
+
+        if (!await AlertsCanReachSomeoneAsync(call.Services, cancellationToken))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "Set up a security alert channel first: HomePort delivers the app's alerts through it.");
+        }
+
+        source.State = LogbookSourceState.Approved;
+        source.Approved = call.Now;
+        AdminAudit.Add(call, "logbook.source.approve", Describe(source));
+        await call.Db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    /// <summary>Whether some security alert channel is on and set up (§9): a failing delivery still counts, "Needs setup" doesn't.</summary>
+    public static async Task<bool> AlertsCanReachSomeoneAsync(IServiceProvider services, CancellationToken cancellationToken) =>
+        (await SecurityAlertStatus.LoadAsync(services, cancellationToken)).Channels
+            .Any(channel => channel.Status is AdminStatus.Ok or AdminStatus.Problem);
+
+    /// <summary>Ends the registration; the token keeps working, but every request with it is refused.</summary>
+    public static async Task<AdminError?> RevokeAsync(AdminCall call, int id, CancellationToken cancellationToken)
+    {
+        if (PersonOnly(call) is { } refused)
+        {
+            return refused;
+        }
+
+        var source = await call.Db.LogbookSources.FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
+        if (source is null)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "That source is gone.");
+        }
+
+        if (source.State != LogbookSourceState.Revoked)
+        {
+            source.State = LogbookSourceState.Revoked;
+            AdminAudit.Add(call, "logbook.source.revoke", Describe(source));
+            await call.Db.SaveChangesAsync(cancellationToken);
+        }
+
+        return null;
+    }
+
+    private static AdminError? PersonOnly(AdminCall call) =>
+        call.IsToken || call.Via.Kind != AdminVia.Ui || call.Caller is not { GroupId: GroupLevels.Admin, IsScopedToken: false }
+            ? new AdminError(StatusCodes.Status403Forbidden, "Only an Admin does that, on the Logbook sources pages.")
+            : null;
+
+    private static (int, LogbookSource?, LogbookRefusal?) Refused(int status, string code, string title) =>
+        (status, null, new LogbookRefusal(status, code, title));
+
+    private static string Describe(LogbookSource source) => AdminAudit.Describe("Logbook source", source.Id, source.Source);
+
+    [GeneratedRegex("^[a-z]{1,16}://[0-9a-f]{32}\\z", RegexOptions.CultureInvariant)]
+    private static partial Regex SourceForm();
+
+    [GeneratedRegex("^[1-9][0-9]{0,4}\\z", RegexOptions.CultureInvariant)]
+    private static partial Regex PortForm();
+
+    [GeneratedRegex("^(0|[1-9][0-9]{0,2})\\z", RegexOptions.CultureInvariant)]
+    private static partial Regex OctetForm();
+
+    [GeneratedRegex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\z", RegexOptions.CultureInvariant)]
+    private static partial Regex LabelForm();
+}

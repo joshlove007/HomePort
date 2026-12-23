@@ -63,6 +63,10 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<UserIdentifier> UserIdentifiers => Set<UserIdentifier>();
 
+    public DbSet<LogbookSource> LogbookSources => Set<LogbookSource>();
+
+    public DbSet<LogbookKey> LogbookKeys => Set<LogbookKey>();
+
     // An account's identifier rows are read and written in one write-locked transaction (the caller's, else one of its
     // own), so two saves changing the same account at once can't both keep the key they wrote.
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
@@ -329,6 +333,14 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
             dismissal.HasIndex(d => d.UserId);
             dismissal.HasOne<Announcement>().WithMany().HasForeignKey(d => d.AnnouncementId).OnDelete(DeleteBehavior.Cascade);
             dismissal.HasOne<User>().WithMany().HasForeignKey(d => d.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<LogbookSource>(source =>
+        {
+            source.Property(s => s.State).HasConversion<string>().HasMaxLength(10);
+            source.HasIndex(s => s.TokenId).IsUnique();
+            source.HasIndex(s => s.Source);
+            source.HasOne(s => s.Token).WithMany().HasForeignKey(s => s.TokenId).OnDelete(DeleteBehavior.SetNull);
         });
     }
 
