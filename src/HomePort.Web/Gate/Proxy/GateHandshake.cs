@@ -28,6 +28,7 @@ internal static class GateHandshake
     public const string SecurePrefix = "__Host-";
 
     public const string PortalPath = "/gate/handshake";
+    public const string DockReturnParameter = "dock";
 
     /// <summary>The sign-in page's query parameter naming the app a session loops on.</summary>
     public const string LoopParameter = "loop";
@@ -94,7 +95,9 @@ internal static class GateHandshake
         // can send the code to another service on the same host (cookies aren't port-scoped). rd only supplies the path.
         var origin = $"{portal.Scheme}://{route.Host}";
         var path = CallbackPath(route, query["rd"].ToString());
-        return Results.Redirect($"{origin}{GateMiddleware.HandshakePath}?code={Uri.EscapeDataString(code)}&rd={Uri.EscapeDataString(path)}");
+        var dock = query[DockReturnParameter].ToString();
+        var dockQuery = dock.Length is > 0 and <= 4000 && ReturnUrls.IsLocalPath(dock) ? $"&{DockReturnParameter}={Uri.EscapeDataString(dock)}" : string.Empty;
+        return Results.Redirect($"{origin}{GateMiddleware.HandshakePath}?code={Uri.EscapeDataString(code)}&rd={Uri.EscapeDataString(path)}{dockQuery}");
     }
 
     /// <summary><c>/.homeport/handshake?code=&amp;rd=</c> on the app's host: redeems the code once and sets the host cookie.</summary>
@@ -140,6 +143,12 @@ internal static class GateHandshake
         http.Response.Cookies.Delete(CookieName(http, StateCookie), Options(http));
         http.Response.Headers.CacheControl = "no-store";
         var rd = http.Request.Query["rd"].ToString();
+        var dock = http.Request.Query[DockReturnParameter].ToString();
+        if (dock.Length is > 0 and <= 4000 && ReturnUrls.IsLocalPath(dock))
+        {
+            http.Response.Redirect(SignInLinks.PortalBase(http) + dock);
+            return;
+        }
         http.Response.Redirect(rd.Length <= 4000 && ReturnUrls.IsLocalPath(rd) ? rd : "/");
     }
 

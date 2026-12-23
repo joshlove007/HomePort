@@ -38,7 +38,9 @@ internal static class GateDockCors
     private static bool Matches(HttpRequest request, DockManifest manifest, DockApp app, out string origin)
     {
         origin = string.Empty;
-        return !request.QueryString.HasValue && Granted(request, manifest, app, out origin) && request.Headers["Access-Control-Request-Method"] is ["GET"] &&
+        return Granted(request, manifest, app, out origin) &&
+            (!request.QueryString.HasValue || request.Path.Value == manifest.StatusPath && DockRules.Tokens(app.Grants).Contains("status")) &&
+            request.Headers["Access-Control-Request-Method"] is ["GET"] &&
             request.Headers["Access-Control-Request-Headers"] is [{ } headers] &&
             headers.Split(',').Select(value => value.Trim()).SequenceEqual(["dock-request"], StringComparer.OrdinalIgnoreCase);
     }

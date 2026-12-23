@@ -14,18 +14,23 @@ internal static class GateDockSignin
     public const string SignalParameter = "dockSignedIn";
     public const string Channel = "homeport-dock-signin";
 
-    public static string StartUrl(HttpContext http, GateRoute route, string? returnUrl) =>
-        QueryHelpers.AddQueryString(SignInLinks.PortalBase(http) + Path, new Dictionary<string, string?>
+    public static string StartUrl(HttpContext http, GateRoute route, string? returnUrl)
+    {
+        var handshake = new Uri(GateHandshake.StartUrl(http, route, returnUrl));
+        var state = QueryHelpers.ParseQuery(handshake.Query)["state"].ToString();
+        return QueryHelpers.AddQueryString(SignInLinks.PortalBase(http) + Path, new Dictionary<string, string?>
         {
-            ["app"] = DockRules.Number(route.Id), ["rd"] = returnUrl,
+            ["app"] = DockRules.Number(route.Id), ["rd"] = returnUrl, ["state"] = state,
         });
+    }
 
     public static async Task<IResult> PageAsync(HttpContext http)
     {
         if (!int.TryParse(http.Request.Query["app"], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) ||
             http.RequestServices.GetRequiredService<GateConfig>().Find(id) is not { HostOnlyCookie: true } route ||
             await DockGate.PairingAsync(http, route) is not { } pairing || pairing.App.GatedPaused || pairing.App.GatedChanged ||
-            SafePath(pairing.App.Origin, http.Request.Query["rd"].ToString()) is not { } path)
+            SafePath(pairing.App.Origin, http.Request.Query["rd"].ToString()) is not { } path ||
+            !GateHandshake.IsState(http.Request.Query["state"].ToString()))
         {
             return Results.NotFound();
         }
@@ -34,7 +39,12 @@ internal static class GateDockSignin
         {
             ["at"] = path, [SignalParameter] = "1",
         });
-        var signin = QueryHelpers.AddQueryString(AuthSetup.SignInPath, AuthSetup.ReturnUrlParameter, tab);
+        var handshake = QueryHelpers.AddQueryString(GateHandshake.PortalPath, new Dictionary<string, string?>
+        {
+            ["app"] = DockRules.Number(id), ["state"] = http.Request.Query["state"].ToString(),
+            ["rd"] = http.Request.Query["rd"].ToString(), [GateHandshake.DockReturnParameter] = tab,
+        });
+        var signin = QueryHelpers.AddQueryString(AuthSetup.SignInPath, AuthSetup.ReturnUrlParameter, handshake);
         var reload = pairing.App.Origin + path;
         var html = HtmlEncoder.Default;
         http.Response.Headers.CacheControl = "no-store";
