@@ -37,7 +37,7 @@ internal static class SignInMethods
         {
             var provider = oidc.GetProvider(link.Provider);
             if (await SsoLinkWorksAsync(oidc, cache, certificates, secrets, files, link, cancellationToken) &&
-                await SsoTwoFactorMetAsync(db, secrets, link, provider, StrictestGroup(oidc.Global, provider, user), user, cancellationToken))
+                await SsoTwoFactorMetAsync(db, secrets, link, provider, await StrictestGroupAsync(db, oidc.Global, provider, user, cancellationToken), user, cancellationToken))
             {
                 return true;
             }
@@ -104,10 +104,19 @@ internal static class SignInMethods
     /// The most privileged group a sign-in with <paramref name="provider"/> may put <paramref name="user"/> in: with group
     /// updates on, any group its mapping names, since sign-in applies the two-factor rule after mapping.
     /// </summary>
-    private static int StrictestGroup(OidcSettings global, OidcProviderSettings provider, User user)
+    private static async Task<int> StrictestGroupAsync(HomePortDb db, OidcSettings global, OidcProviderSettings provider, User user, CancellationToken cancellationToken)
     {
         var mappings = provider.GroupMappings is { Count: > 0 } own ? own : global.GroupMappings;
-        return provider.ShouldUpdateGroups(global) && mappings is { Count: > 0 } ? Math.Min(user.GroupId, mappings.Values.Min()) : user.GroupId;
+        var strictest = user.GroupId;
+        if (provider.ShouldUpdateGroups(global) && mappings is { Count: > 0 })
+        {
+            foreach (var group in mappings.Values.Distinct())
+            {
+                strictest = Math.Min(strictest, await OidcAccounts.GroupAfterMappingAsync(db, global, user, group, true, cancellationToken));
+            }
+        }
+
+        return strictest;
     }
 
     /// <summary>
