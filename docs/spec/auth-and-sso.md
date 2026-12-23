@@ -547,8 +547,10 @@ where listed in settings.md.
     registration or account creation). When the directory is reachable and refuses the password, a directory copy
     doesn't sign the person in (audited `signin.stale-password-refused`); it only stands in while the directory can't
     be reached. A password set on purpose keeps working, and a directory sign-in never replaces it. A hash from before
-    HomePort recorded this, or imported from Organizr, counts as a directory copy on a directory account below Co-Admin
-    unless the audit log shows it was set on purpose. The last active Admin is never locked out by this
-    (`ldap.lastAdminKept`).
+    HomePort recorded this, or imported from Organizr, counts as a directory copy below Co-Admin, unless the audit log
+    shows it was set on purpose since the last import, when the account is a directory account, has signed in through
+    the directory, or was imported and the directory has its name (checked with the lookup account; without one, every
+    imported account counts). For an account that should never use the directory, choose **Make local** on Admin >
+    Users. The last active Admin is never locked out by this (`ldap.lastAdminKept`).
 Each divergence must be listed in HomePort's compatibility notes and covered by a parity test that
 expects the *documented* difference.
