@@ -1520,9 +1520,10 @@ A widget is one folder, `src/HomePort.Web/Homepage/Widgets/<Name>/`, and nothing
 The component is only the card's body: the homepage draws the same chrome around every widget (below), so a widget
 doesn't render its own title, loading state or error message.
 
-The shared card keeps an empty polite live region in its header, so a failure can be announced without hiding and
-revealing the region itself. Its collapsed-details button names the problem and body IDs it controls; the "Not answering"
-chip copies those IDs. IDs are unique even when two homepage panes render the same card.
+The homepage keeps an empty polite live region per card outside the card, so a failure can be announced without
+hiding and revealing the region itself, even when the card collapses to a chip. Its collapsed-details button names
+the problem and body IDs it controls; the "Not answering" chip copies those IDs. IDs are unique even when two
+homepage panes render the same card.
 
 A card that shows a few lines from one app with an optional key (Home Assistant, Immich, Nextcloud, RSS,
 Vaultwarden) is an *app card*: its widget inherits `AppCardWidget`, declares an `AppCardApp` (names, the secret, how to

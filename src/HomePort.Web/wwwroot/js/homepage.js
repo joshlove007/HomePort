@@ -550,7 +550,8 @@
         text.textContent = problem.text;
       }
     }
-    const announcement = part(card, 'announcement');
+    const announcement = [...(card.closest('.hp-home')?.querySelectorAll('[data-hp-announcement]') ?? [])]
+      .find(element => element.dataset.hpAnnouncement === card.dataset.hpWidget);
     if (announcement) {
       const message = problem?.text ?? '';
       if (announcement.textContent !== message) {

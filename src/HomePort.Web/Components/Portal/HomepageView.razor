@@ -74,7 +74,6 @@
                                 aria-label="Show details about @card.Title" title="Show details">
                             @HomePortHeader.Svg(Icons.Material.Rounded.ExpandMore)
                         </button>
-                        <span class="hp-visually-hidden" role="status" aria-live="polite" aria-atomic="true" data-hp-announcement></span>
                     </header>
                     <div class="hp-skeleton" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
                     <div id="@problemId" class="hp-widget-problem" data-hp-problem data-severity="warn" hidden>
@@ -96,6 +95,11 @@
                 </article>
             }
         </div>
+        @foreach (var view in _cards)
+        {
+            @* Outside the card: its own live region must stay exposed when a collapsed card leaves the grid for its chip. *@
+            <span class="hp-visually-hidden" role="status" aria-live="polite" aria-atomic="true" data-hp-announcement="@view.Card.Type"></span>
+        }
         @* Cards that collapsed ("not answering since") leave the grid for a chip here, so they leave no holes; homepage.js
            fills it and shows it while it holds any. *@
         <section class="hp-down-strip" data-hp-down hidden>

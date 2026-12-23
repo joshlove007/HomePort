@@ -90,7 +90,7 @@ public sealed class HomepageChromeTests
         var userCard = Card(userPage, "data-hp-widget=\"test-broken\"");
 
         // Cards that stop answering leave the grid for one strip under it, empty and hidden until homepage.js fills it.
-        Assert.Matches("</article>\\s*</div>\\s*<section class=\"hp-down-strip\" data-hp-down hidden>\\s*<h2 class=\"hp-down-title\">", userPage);
+        Assert.Matches("</article>\\s*</div>\\s*<span [^>]*data-hp-announcement=\"test-broken\"></span>\\s*<section class=\"hp-down-strip\" data-hp-down hidden>\\s*<h2 class=\"hp-down-title\">", userPage);
         Assert.Contains("<span>Not answering (<span data-hp-down-count>0</span>)</span>", userPage, StringComparison.Ordinal);
         Assert.Contains("<ul class=\"hp-down-list\" data-hp-down-list></ul>", userPage, StringComparison.Ordinal);
 
@@ -110,8 +110,7 @@ public sealed class HomepageChromeTests
             var controls = Regex.Match(card, "data-hp-expand aria-expanded=\"false\" aria-controls=\"([^\"]+)\"").Groups[1].Value.Split(' ');
             Assert.Equal(2, controls.Length);
             Assert.All(controls, id => Assert.Matches($"id=\"{id}\"", card));
-            Assert.Contains("role=\"status\" aria-live=\"polite\" aria-atomic=\"true\" data-hp-announcement", card, StringComparison.Ordinal);
-            Assert.True(card.IndexOf("data-hp-announcement", StringComparison.Ordinal) < card.IndexOf("</header>", StringComparison.Ordinal));
+            Assert.DoesNotContain("data-hp-announcement", card, StringComparison.Ordinal);
             Assert.Matches("data-hp-expand aria-expanded=\"false\"\\s+aria-controls=\"[^\"]+\"\\s+aria-label=\"Show details about Test broken\"", card);
             Assert.Contains("class=\"hp-skeleton\"", card, StringComparison.Ordinal);
             Assert.Matches("<div [^>]*class=\"hp-widget-problem\"[^>]*hidden", card);
@@ -122,6 +121,8 @@ public sealed class HomepageChromeTests
 
         Assert.Contains($"href=\"{HomepageCards.AdminPage}\">Fix in settings</a>", adminCard, StringComparison.Ordinal);
         Assert.DoesNotContain("Fix in settings", userCard, StringComparison.Ordinal);
+        Assert.Contains("role=\"status\" aria-live=\"polite\" aria-atomic=\"true\" data-hp-announcement=\"test-broken\"", userPage, StringComparison.Ordinal);
+        Assert.True(userPage.IndexOf("data-hp-announcement", StringComparison.Ordinal) > userPage.IndexOf("</article>", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -144,6 +145,7 @@ public sealed class HomepageChromeTests
         Assert.Equal(4, ids.Length);
         Assert.Equal(ids.Length, ids.Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(ids.Order(StringComparer.Ordinal), controls.Order(StringComparer.Ordinal));
+        Assert.Equal(2, Regex.Count(html, "data-hp-announcement=\"test-broken\""));
     }
 
     [Fact]
