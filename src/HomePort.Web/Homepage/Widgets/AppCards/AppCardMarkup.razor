@@ -1,0 +1,30 @@
+@* The card of an app card widget (Home Assistant, Immich, Nextcloud, RSS, Vaultwarden), filled in by homepage.js from
+   AppCardWidget.View's JSON: a title, a short note, the lines (a feed's entries are links with their date) and the
+   "Open" link. The secret never leaves the server. *@
+<link rel="stylesheet" href="@Assets["css/widgets/app-cards.css"]" />
+<h2 class="hp-widget-title" data-hp-text="title" data-hp-show="showTitle">@Title</h2>
+<p class="hp-muted hp-appcard-note" data-hp-text="note" data-hp-show="note" hidden></p>
+<p class="hp-muted" data-hp-show="empty" hidden>@Empty</p>
+<ul class="hp-appcard-lines" data-hp-list="lines">
+    <template>
+        <li class="hp-appcard-line">
+            <a class="hp-appcard-label" target="_blank" rel="noopener noreferrer" data-hp-attr="href:link" data-hp-text="label" data-hp-show="link"></a>
+            <span class="hp-appcard-label" data-hp-text="label" data-hp-hide="link"></span>
+            <time class="hp-appcard-date" data-hp-date="published" data-hp-show="published"></time>
+            <span class="hp-appcard-value" data-hp-text="value" data-hp-show="value"></span>
+        </li>
+    </template>
+</ul>
+<p class="hp-appcard-foot" data-hp-show="open" hidden>
+    <a class="hp-widget-link" target="_blank" rel="noopener noreferrer" data-hp-attr="href:open">Open @Title</a>
+</p>
+
+@code {
+    /// <summary>The app's name: the card's title until its data arrives, and the link's words.</summary>
+    [Parameter, EditorRequired]
+    public string Title { get; set; } = string.Empty;
+
+    /// <summary>What the card says when there's nothing to list.</summary>
+    [Parameter]
+    public string Empty { get; set; } = "Nothing to show yet.";
+}

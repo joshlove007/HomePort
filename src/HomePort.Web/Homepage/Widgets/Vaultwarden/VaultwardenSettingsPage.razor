@@ -1,0 +1,11 @@
+@page "/admin/homepage/vaultwarden"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Vaultwarden", Icon = Icons.Material.Filled.Lock, Group = "Homepage", EditsRefresh = true, Order = 74)]
+@using HomePort.Web.Homepage.Widgets.AppCards
+
+<PageTitle>Vaultwarden · Homepage · Admin · HomePort</PageTitle>
+
+<AppCardSettingsForm Type="@VaultwardenWidget.TypeId"
+                     Description="A way into your password vault on the homepage, and whether Vaultwarden is up. HomePort only asks Vaultwarden whether it's running; it never reads the vault." />

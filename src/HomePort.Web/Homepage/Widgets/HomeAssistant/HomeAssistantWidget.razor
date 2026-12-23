@@ -1,0 +1,6 @@
+@attribute [HomepageWidget(TypeId, "Home Assistant", Order = 60, RefreshSeconds = 60, SettingsPage = "/admin/homepage/homeassistant",
+    Icon = "dashboard-icons::home-assistant", Description = "The states of the Home Assistant entities you pick, like a temperature or the front door.")]
+@using HomePort.Web.Homepage.Widgets.AppCards
+@inherits AppCardWidget
+
+<AppCardMarkup Title="Home Assistant" Empty="Home Assistant is running. Pick entities to show on its settings page." />
