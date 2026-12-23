@@ -37,10 +37,33 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
 
         public HomePortFactory Host { get; }
 
-        public Fixture() => Host = new HomePortFactory
+        public Func<Task>? BeforeFrame { get; set; }
+
+        public Fixture()
         {
-            TestServices = services => services.AddSingleton(new DockFetchSettings(TimeSpan.FromMinutes(5), (_, _) => new KeptHandler(App.Handler))),
-        };
+            Host = new HomePortFactory
+            {
+                Settings = [("HomePort:PublicUrl", HostUrl)],
+                TestServices = services => services.AddSingleton(new DockFetchSettings(TimeSpan.FromMinutes(5), (_, _) => new InterceptFrame(App.Handler, this))),
+            };
+        }
+
+        private const string HostUrl = "https://homepage.example.test";
+
+        private sealed class InterceptFrame(HttpMessageHandler inner, Fixture owner) : HttpMessageHandler
+        {
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                if (request.RequestUri?.AbsolutePath == "/" && owner.BeforeFrame is { } before)
+                {
+                    owner.BeforeFrame = null;
+                    await before();
+                }
+
+                using var invoker = new HttpMessageInvoker(inner, disposeHandler: false);
+                return await invoker.SendAsync(request, cancellationToken);
+            }
+        }
 
         public async ValueTask DisposeAsync()
         {
@@ -461,6 +484,65 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         var (tab, dock) = await SavedAsync("Undock me");
         Assert.NotNull(tab);
         Assert.Null(dock);
+    }
+
+    [Fact]
+    public async Task A_demotion_during_the_framing_probe_refuses_the_write()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        _fixture.BeforeFrame = () => _fixture.Host.UpdateAsync(db => db.Users.Where(u => u.Id == admin.Id)
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.CoAdmin), Ct));
+
+        var outcome = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Demoted during docking"), Ct));
+
+        Assert.False(outcome.Succeeded);
+        Assert.Equal(DockConnect.AdminsOnly.Message, outcome.Message);
+        Assert.Null((await SavedAsync("Demoted during docking")).Tab);
+    }
+
+    [Fact]
+    public async Task Docking_a_managed_tab_removes_its_gate_route_and_handshake_codes()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var tab = Draft("Managed docking");
+        tab.Type = TabType.NewWindow;
+        tab.SameWindow = true;
+        tab.Url = "https://old.example.test/";
+        var gated = new GatedApp { Host = "old.example.test", BackendUrl = "http://192.168.1.20:8080", Enabled = true };
+        await _fixture.Host.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Ct);
+            gated.TabId = tab.Id;
+            db.GatedApps.Add(gated);
+            await db.SaveChangesAsync(Ct);
+            db.GateHandshakeCodes.Add(new GateHandshakeCode { Id = "managed-dock-code", AppId = gated.Id, SessionId = admin.SessionId!, Expires = DateTime.UtcNow.AddMinutes(1) });
+            await db.SaveChangesAsync(Ct);
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(HomePort.Web.Gate.GateSettings.Section, new HomePort.Web.Gate.GateSettings { ProxyEnabled = true }, Ct);
+        });
+        var config = _fixture.Host.Services.GetRequiredService<HomePort.Web.Gate.Proxy.GateConfig>();
+        try
+        {
+            await config.ReloadAsync(Ct);
+            Assert.NotNull(config.Match(new Microsoft.AspNetCore.Http.HostString(gated.Host)));
+
+            var outcome = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), tab, Ct));
+
+            Assert.True(outcome.Succeeded, outcome.Message);
+            Assert.Null(config.Match(new Microsoft.AspNetCore.Http.HostString(gated.Host)));
+            Assert.False(await _fixture.Host.QueryAsync(db => db.GatedApps.AnyAsync(a => a.Id == gated.Id, Ct)));
+            Assert.False(await _fixture.Host.QueryAsync(db => db.GateHandshakeCodes.AnyAsync(c => c.Id == "managed-dock-code", Ct)));
+            Assert.Equal(FakeDockApp.Origin + "/", (await SavedAsync(tab.Name)).Tab!.Url);
+        }
+        finally
+        {
+            await _fixture.Host.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(HomePort.Web.Gate.GateSettings.Section, new HomePort.Web.Gate.GateSettings(), Ct));
+            await config.ReloadAsync(Ct);
+        }
     }
 
     [Fact]

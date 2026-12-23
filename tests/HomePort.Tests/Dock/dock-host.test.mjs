@@ -623,6 +623,22 @@ test('a surface that never says hello gives way to its link', () => {
 
   assert.equal(surface.dataset.state, 'nohello');
 });
+
+test('a surface reload hides again until the new document says hello', () => {
+  const surface = new FakeSurface('account.profile');
+  const host = page(surface);
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+  host.load(surface);
+  assert.equal(surface.dataset.state, 'ready');
+
+  host.load(surface);
+  assert.equal(surface.dataset.state, 'pending');
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+  assert.equal(surface.dataset.state, 'ready');
+  host.runTimers();
+  assert.equal(surface.dataset.state, 'ready');
+});
+
 test('a theme change follows the event, not a page attribute that hasn\'t caught up', () => {
   const surface = new FakeSurface('account.security');
   const host = page(surface);

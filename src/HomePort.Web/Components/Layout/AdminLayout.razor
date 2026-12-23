@@ -146,9 +146,8 @@
         {
             NavFolded = HttpContext.Request.Cookies[NavCookie];
             var menu = await PortalMenu.GetAsync(HttpContext);
-            // A docked app's card in the user editor may sign in through a popup (protocol §13.2), as on the portal page.
-            // The dialog opens on the live connection, too late for headers, so the admin pages' first response sets it.
-            if (menu.Docks.Apps.Values.Any(app => Dock.DockRules.Tokens(app.Surfaces).Contains("admin.user") && !HttpContext.Response.HasStarted))
+            // A card may be paired on this live document, too late to change headers for its popup sign-in.
+            if (!HttpContext.Response.HasStarted)
             {
                 HttpContext.Response.Headers[Hosting.SecurityHeaders.OpenerPolicyHeader] = Hosting.SecurityHeaders.FramingPageOpenerPolicy;
             }

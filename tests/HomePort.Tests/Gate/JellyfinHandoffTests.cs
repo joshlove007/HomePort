@@ -78,7 +78,6 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
     {
         var signIn = await SignInAsync();
 
-        // Jellyfin reached directly reads the parent-domain cookie, gate app or not.
         var shared = Assert.Single(signIn.SetCookies, c => c.StartsWith(Credentials + "=", StringComparison.Ordinal) && c.Contains("domain=.example.test", StringComparison.Ordinal));
         Assert.StartsWith(AliceCredentials, Uri.UnescapeDataString(ValueOf(shared)), StringComparison.Ordinal);
         Assert.DoesNotContain("httponly", shared, StringComparison.Ordinal);
@@ -88,6 +87,44 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
         Assert.Contains("httponly", handoff, StringComparison.Ordinal);
         Assert.DoesNotContain("domain=", handoff, StringComparison.Ordinal);
         Assert.DoesNotContain("token-", Uri.UnescapeDataString(ValueOf(handoff)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_direct_jellyfin_keeps_its_shared_plugin_cookie()
+    {
+        await SaveJellyfinAsync(enabled: true, host: "direct.example.test");
+        try
+        {
+            var signIn = await SignInAsync();
+            var shared = Assert.Single(signIn.SetCookies, c => c.StartsWith(Credentials + "=", StringComparison.Ordinal) && c.Contains("domain=.example.test", StringComparison.Ordinal));
+            Assert.Contains("domain=.example.test", shared, StringComparison.Ordinal);
+            Assert.DoesNotContain("httponly", shared, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await SaveJellyfinAsync(enabled: true);
+        }
+    }
+
+    [Fact]
+    public async Task Dock_distinguishes_the_shared_cookie_from_the_gated_handoff()
+    {
+        await using var scope = fixture.Factory.Services.CreateAsyncScope();
+        var cookies = await HomePort.Web.Dock.DockSites.ReachingCookiesAsync(scope.ServiceProvider, "ship.example.test", Ct);
+        var gated = Assert.Single(cookies, c => c.Name == Credentials);
+        Assert.Contains("shared for direct access", gated.What, StringComparison.Ordinal);
+        Assert.Contains("gate's hand-off itself is host-only", gated.What, StringComparison.Ordinal);
+        await SaveJellyfinAsync(enabled: true, host: "direct.example.test");
+        try
+        {
+            cookies = await HomePort.Web.Dock.DockSites.ReachingCookiesAsync(scope.ServiceProvider, "ship.example.test", Ct);
+            var direct = Assert.Single(cookies, c => c.Name == Credentials);
+            Assert.Equal("people's Jellyfin sign-in", direct.What);
+        }
+        finally
+        {
+            await SaveJellyfinAsync(enabled: true);
+        }
     }
 
     [Fact]
@@ -186,6 +223,76 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Empty(SigninFixture.SetCookies(response));
         }
+    }
+
+    [Fact]
+    public async Task The_web_page_under_a_base_path_hands_off_and_cleans_up_at_that_path()
+    {
+        await SaveJellyfinAsync(enabled: true, path: "/jellyfin");
+        try
+        {
+            using var root = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/web/", headers: Navigation);
+            Assert.Equal(HttpStatusCode.OK, root.StatusCode);
+            using var start = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/jellyfin/web/", headers: Navigation);
+            Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
+            Assert.Equal("/jellyfin/web/", new Uri(QueryHelpers.ParseQuery(start.Headers.Location!.Query)["rd"].ToString()).AbsolutePath);
+            using var issued = await PortalAsync(start.Headers.Location.PathAndQuery);
+            Assert.Equal("/jellyfin/web/", QueryHelpers.ParseQuery(issued.Headers.Location!.Query)["rd"].ToString());
+            using var stale = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/jellyfin/web/", $"{Credentials}=stale", Navigation);
+            AssertHostOnlyCookieDeleted(stale);
+        }
+        finally
+        {
+            await SaveJellyfinAsync(enabled: true);
+        }
+    }
+
+    [Fact]
+    public async Task An_escaped_base_path_matches_the_decoded_browser_request()
+    {
+        await SaveJellyfinAsync(enabled: true, path: "/media%20room");
+        try
+        {
+            using var start = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/media%20room/web/", headers: Navigation);
+            Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
+            Assert.Equal("/media%20room/web/", new Uri(QueryHelpers.ParseQuery(start.Headers.Location!.Query)["rd"].ToString()).AbsolutePath);
+            using var stale = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/media%20room/web/", $"{Credentials}=stale", Navigation);
+            AssertHostOnlyCookieDeleted(stale);
+        }
+        finally
+        {
+            await SaveJellyfinAsync(enabled: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, true, "text/html", "", "", true)]
+    [InlineData(true, false, "text/html", "", "", true)]
+    [InlineData(true, false, "text/html", "no-cors", "", false)]
+    [InlineData(true, false, "text/html", "", "script", false)]
+    [InlineData(true, false, "application/json", "", "", false)]
+    [InlineData(false, false, "text/html", "", "", false)]
+    public void Navigation_on_plain_http_may_omit_fetch_metadata(bool plain, bool headers, string accept, string mode, string destination, bool expected)
+    {
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        http.RequestServices = fixture.Factory.Services;
+        http.Request.Scheme = plain ? "http" : "https";
+        http.Request.Method = "GET";
+        http.Request.Path = "/web/";
+        http.Request.Headers.Accept = accept;
+        if (headers)
+        {
+            http.Request.Headers["Sec-Fetch-Mode"] = "navigate";
+            http.Request.Headers["Sec-Fetch-Dest"] = "document";
+        }
+        else
+        {
+            http.Request.Headers["Sec-Fetch-Mode"] = mode;
+            http.Request.Headers["Sec-Fetch-Dest"] = destination;
+        }
+
+        var route = fixture.Factory.Services.GetRequiredService<GateConfig>().Match(new Microsoft.AspNetCore.Http.HostString(JellyfinHandoffFixture.JellyfinHost))!;
+        Assert.Equal(expected, JellyfinHandshake.ShouldStart(http, route));
     }
 
     [Fact]
@@ -395,11 +502,18 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
         return id;
     }
 
-    private async Task SaveJellyfinAsync(bool enabled, string host = JellyfinHandoffFixture.JellyfinHost)
+    private async Task SaveJellyfinAsync(bool enabled, string host = JellyfinHandoffFixture.JellyfinHost, string path = "")
     {
         await fixture.Factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(JellyfinSsoSettings.Section,
-            new JellyfinSsoSettings { Enabled = enabled, Url = "http://jellyfin.test:8096", PublicUrl = $"https://{host}/" }, Ct));
+            new JellyfinSsoSettings { Enabled = enabled, Url = "http://jellyfin.test:8096", PublicUrl = $"https://{host}/{path.TrimStart('/')}" }, Ct));
         await fixture.Factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+    }
+
+    private static void AssertHostOnlyCookieDeleted(HttpResponseMessage response)
+    {
+        var deleted = Assert.Single(SigninFixture.SetCookies(response), c => c.StartsWith(Credentials + "=", StringComparison.Ordinal));
+        Assert.True(IsDeletion(deleted));
+        Assert.DoesNotContain("domain=", deleted, StringComparison.Ordinal);
     }
 
     private async Task<(string Session, string Handoff, List<string> SetCookies, string SessionId)> SignInAsync()

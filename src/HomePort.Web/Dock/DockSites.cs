@@ -64,6 +64,9 @@ internal static class DockSites
         return Site(a) == Site(b);
     }
 
+    /// <summary>Schemeful same-site: HTTP and HTTPS never share a browser site, even on sibling hosts.</summary>
+    public static bool SameSite(Uri a, Uri b) => a.Scheme == b.Scheme && SameSite(a.IdnHost, b.IdnHost);
+
     /// <summary>The registrable domain the heuristic picks for <paramref name="host"/>.</summary>
     internal static string Site(string host)
     {
@@ -106,9 +109,12 @@ internal static class DockSites
             cookies.Add(new("organizr_token_…", "HomePort's Organizr-compatible sign-in, from sessions made before it was kept on HomePort's host, until they end", SignIn: true));
         }
 
-        if ((await settings.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken)).Enabled)
+        var jellyfin = await settings.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken);
+        if (jellyfin.Enabled)
         {
-            cookies.Add(new(JellyfinSso.CredentialsCookie, "people's Jellyfin sign-in", SignIn: false));
+            cookies.Add(new(JellyfinSso.CredentialsCookie, JellyfinHandoff.IsGated(services, jellyfin)
+                ? "people's Jellyfin sign-in, shared for direct access; the gate's hand-off itself is host-only"
+                : "people's Jellyfin sign-in", SignIn: false));
         }
 
         if ((await settings.GetAsync<PlexSsoSettings>(PlexSsoSettings.Section, cancellationToken)).Enabled)

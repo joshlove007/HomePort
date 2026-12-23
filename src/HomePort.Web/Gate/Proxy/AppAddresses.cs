@@ -390,7 +390,7 @@ internal static class AppAddresses
 
             AdminAudit.Add(db, caller, time, "gate.app.delete", Describe(old, tab, ["removed with the tab's app address"]), via);
             await db.SaveChangesAsync();
-            return (new AppAddressOutcome("Removed", tab.Url, false, [$"{Shown(old)} is gone from the gate; the tab opens {old.BackendUrl} again."]), null);
+            return (new AppAddressOutcome("Removed", tab.Url, false, [$"{Shown(old)} is gone from the gate; the tab opens {tab.Url} instead."]), null);
         }
 
         if (plan.Manual is { } manual)

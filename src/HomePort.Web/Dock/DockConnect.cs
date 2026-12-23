@@ -3,6 +3,7 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
+using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
 using HomePort.Web.Icons;
 using HomePort.Web.Tabs;
@@ -356,7 +357,7 @@ internal static class DockConnect
             foreach (var surface in manifest.Surfaces.Where(s => DockGrants.Known(request.Surfaces, DockGrants.Surfaces).Contains(s.Name)))
             {
                 var allowed = await services.GetRequiredService<DockFetch>().FramingAsync(new Uri(manifest.Origin + surface.Path), host,
-                    DockSites.SameSite(new Uri(manifest.Origin).IdnHost, host.IdnHost), cancellationToken);
+                    DockSites.SameSite(new Uri(manifest.Origin), host), cancellationToken);
                 (allowed.Value is null ? refusedSurfaces : surfaces).Add(surface.Name);
             }
 
@@ -366,8 +367,15 @@ internal static class DockConnect
 
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var tabId = 0;
+        var gateChanged = false;
         var error = await AdminWrite.RunAsync(db, async () =>
         {
+            if (await AdminPage.ResolveCallerAsync(db, admin, now, cancellationToken) is not { GroupId: GroupLevels.Admin } current)
+            {
+                return AdminsOnly;
+            }
+
+            admin = current;
             // Checked again inside the write, so two pairings finishing together can't both dock one origin.
             if (await DockApps.ConflictAsync(db, settings, manifest, draft.Id, cancellationToken) is { } conflict)
             {
@@ -405,6 +413,13 @@ internal static class DockConnect
             }
 
             await db.SaveChangesAsync(cancellationToken);
+            var (address, addressError) = await AppAddresses.SyncAsync(db, services, admin, services.GetRequiredService<TimeProvider>(), tab, new AppAddressRequest());
+            if (addressError is not null)
+            {
+                return addressError;
+            }
+
+            gateChanged = address is not null;
             var dock = new DockApp
             {
                 Origin = manifest.Origin,
@@ -443,6 +458,11 @@ internal static class DockConnect
             return null;
         }, cancellationToken);
 
+        if (error is null && gateChanged)
+        {
+            await services.GetRequiredService<GateConfig>().ReloadAsync(cancellationToken);
+        }
+
         return error is null
             ? DockOutcome.Done(tabId, Allowed(manifest.Name, framing) + (refusedSurfaces.Count > 0
                 ? $" It doesn't allow HomePort to show these cards yet, so they're left out: {SurfaceLabels(refusedSurfaces)}."
@@ -457,8 +477,7 @@ internal static class DockConnect
         }
 
         var embed = new Uri(manifest.EmbedUrl);
-        var sameSite = DockSites.SameSite(embed.IdnHost, host.IdnHost);
-        var check = await services.GetRequiredService<DockFetch>().FramingAsync(embed, host, sameSite, cancellationToken);
+        var check = await services.GetRequiredService<DockFetch>().FramingAsync(embed, host, DockSites.SameSite(embed, host), cancellationToken);
         Audit(services, admin, "tab.dock.check", $"Dock framing check of {Target(embed)}: {(check.Value is null ? "refused" : "allowed")}");
         await services.GetRequiredService<HomePortDb>().SaveChangesAsync(cancellationToken);
         return check;
