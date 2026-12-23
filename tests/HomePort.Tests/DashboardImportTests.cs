@@ -60,6 +60,8 @@ public sealed class DashboardImportTests
         Assert.Equal([new("Sonarr", "https://sonarr.example.com", "Media", "dashboard-icons::sonarr")], homarr.Links);
         Assert.NotNull(DashboardImport.Parse("just words").Error);
         Assert.NotNull(DashboardImport.Parse("sections: [").Error);
+        // Aliases could stand for billions of entries.
+        Assert.Contains("aliases", DashboardImport.Parse("a: &a [x]\nsections: [*a, *a]").Error, StringComparison.Ordinal);
     }
 
     [Fact]

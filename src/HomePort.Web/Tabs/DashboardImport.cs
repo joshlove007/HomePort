@@ -44,6 +44,16 @@ internal static class DashboardImport
             }
             else
             {
+                // Aliases let a few lines stand for billions of nodes, which would tie up a server thread.
+                var parser = new Parser(new StringReader(text));
+                while (parser.MoveNext())
+                {
+                    if (parser.Current is YamlDotNet.Core.Events.AnchorAlias)
+                    {
+                        return ([], "YAML aliases (*name) aren't supported. Write those entries out and try again.");
+                    }
+                }
+
                 var yaml = new YamlStream();
                 yaml.Load(new StringReader(text));
                 switch (yaml.Documents.FirstOrDefault()?.RootNode)
