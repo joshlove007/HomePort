@@ -247,6 +247,24 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
         }
     }
 
+    [Fact]
+    public async Task An_escaped_base_path_matches_the_decoded_browser_request()
+    {
+        await SaveJellyfinAsync(enabled: true, path: "/media%20room");
+        try
+        {
+            using var start = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/media%20room/web/", headers: Navigation);
+            Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
+            Assert.Equal("/media%20room/web/", new Uri(QueryHelpers.ParseQuery(start.Headers.Location!.Query)["rd"].ToString()).AbsolutePath);
+            using var stale = await SendAsync(JellyfinHandoffFixture.JellyfinHost, "/media%20room/web/", $"{Credentials}=stale", Navigation);
+            AssertHostOnlyCookieDeleted(stale);
+        }
+        finally
+        {
+            await SaveJellyfinAsync(enabled: true);
+        }
+    }
+
     [Theory]
     [InlineData(true, true, "text/html", "", "", true)]
     [InlineData(true, false, "text/html", "", "", true)]

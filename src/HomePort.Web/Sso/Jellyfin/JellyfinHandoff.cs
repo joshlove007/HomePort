@@ -48,7 +48,7 @@ internal static class JellyfinHandoff
     }
 
     internal static string BasePath(string? browserUrl) => Uri.TryCreate(browserUrl, UriKind.Absolute, out var url)
-        ? url.AbsolutePath.TrimEnd('/') : string.Empty;
+        ? Uri.UnescapeDataString(url.AbsolutePath).TrimEnd('/') : string.Empty;
 
     internal static bool IsGated(IServiceProvider services, JellyfinSsoSettings settings) =>
         HostOf(settings.BrowserUrl) is { } host && services.GetRequiredService<GateConfig>().Match(new HostString(host)) is not null;
