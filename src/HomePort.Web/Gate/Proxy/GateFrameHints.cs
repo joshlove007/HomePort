@@ -14,29 +14,50 @@ internal sealed class GateFrameHints(GateConfig config, TimeProvider time)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromHours(1);
 
-    private readonly ConcurrentDictionary<string, Hint> _hints = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<int, Hint> _hints = new();
 
     /// <summary>True when the gated app on <paramref name="host"/> (a host name, any port) refused HomePort's frame lately.</summary>
     public bool IsBlocked(string? host) =>
         !string.IsNullOrWhiteSpace(host) &&
-        config.Match(new HostString(host)) is { } route &&
-        _hints.TryGetValue(route.Host, out var hint) &&
+        IsBlockedRoute(config.Match(new HostString(host)));
+
+    private bool IsBlockedRoute(GateRoute? route) =>
+        route is not null &&
+        _hints.TryGetValue(route.Id, out var hint) &&
         hint.RouteId == route.RouteId &&
         hint.Expires > time.GetUtcNow();
 
-    /// <summary><see cref="IsBlocked"/> for the host of a tab's absolute http(s) URL; false for anything else.</summary>
-    public bool IsBlockedUrl(string? url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && IsBlocked(uri.IdnHost);
+    /// <summary>Matches host-mode apps and, on HomePort's own host, path-mode apps. Relative tab URLs use the portal's origin.</summary>
+    public bool IsBlockedUrl(string? url, Uri? portal = null)
+    {
+        if (string.IsNullOrWhiteSpace(url) ||
+            !((Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https") ||
+              (portal is not null && Uri.TryCreate(portal, url, out uri))))
+        {
+            return false;
+        }
+        if (uri.Scheme is not ("http" or "https"))
+        {
+            return false;
+        }
+
+        if (string.Equals(uri.IdnHost, config.PortalHost, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(uri.IdnHost, portal?.IdnHost, StringComparison.OrdinalIgnoreCase))
+        {
+            return IsBlockedRoute(config.MatchPath(uri.AbsolutePath));
+        }
+        return IsBlocked(uri.IdnHost);
+    }
 
     internal void Record(GateRoute route, bool refused)
     {
         if (refused)
         {
-            _hints[route.Host] = new Hint(route.RouteId, time.GetUtcNow() + Lifetime);
+            _hints[route.Id] = new Hint(route.RouteId, time.GetUtcNow() + Lifetime);
         }
         else
         {
-            _hints.TryRemove(route.Host, out _);
+            _hints.TryRemove(route.Id, out _);
         }
     }
 

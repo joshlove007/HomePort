@@ -488,6 +488,36 @@ public sealed class GateFramingTests(GateFramingFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task Path_mode_hints_are_kept_per_route_on_the_portal_host()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", GateFramingFixture.PublicUrl)] };
+        await factory.UpdateAsync(async db =>
+        {
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true }, Cancel);
+            db.GatedApps.AddRange(
+                new GatedApp { Host = "portal.example.com", PathPrefix = "/frame-one", BackendUrl = "http://192.168.1.10/", SameOriginConfirmed = true },
+                new GatedApp { Host = "portal.example.com", PathPrefix = "/frame-two", BackendUrl = "http://192.168.1.11/", SameOriginConfirmed = true });
+            await db.SaveChangesAsync(Cancel);
+        });
+        var config = factory.Services.GetRequiredService<GateConfig>();
+        await config.ReloadAsync(Cancel);
+        var hints = factory.Services.GetRequiredService<GateFrameHints>();
+        var first = config.MatchPath("/frame-one/page")!;
+        var second = config.MatchPath("/frame-two/page")!;
+        var portal = new Uri(GateFramingFixture.PublicUrl);
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        hints.Record(first, true);
+        hints.Record(second, true);
+        Assert.True(hints.IsBlockedUrl("/frame-one/page", portal));
+        Assert.True(hints.IsBlockedUrl("https://portal.example.com/frame-two/page", portal));
+        Assert.False(hints.IsBlockedUrl("https://other.example.com/frame-two/page", portal));
+        hints.Record(first, false);
+        Assert.False(hints.IsBlockedUrl("/frame-one/page", portal));
+        Assert.True(hints.IsBlockedUrl("/frame-two/page", portal));
+    }
+
+    [Fact]
     public async Task A_304_only_has_the_policies_it_carries_rewritten_and_never_gets_a_new_one()
     {
         using var bare = await SendAsync("only.example.com", "/x?status=304");
