@@ -132,14 +132,18 @@ internal static partial class ApiTokenAuth
         {
             limits.Hit(key);
             LogRefused(logger, from, refusal);
-            if (row is not null)
+            // A known token that stopped working: worth an admin's attention (a script to update, or a leak). Its owner
+            // and the token are named, and it shares the per-token cap of api.refused, whatever addresses it comes from.
+            if (row is not null && limits.TryHit("api-refused:" + row.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), AdminApi.AdminApiRefusals.Limit, AdminApi.AdminApiRefusals.Window))
             {
-                // A known token that stopped working: worth an admin's attention (a script to update, or a leak).
                 db.AuditLog.Add(new AuditEntry
                 {
                     Time = now,
+                    UserId = row.UserId,
+                    Username = row.Username,
                     Action = "apitoken.refused",
                     Detail = $"{Admin.AdminAudit.Describe("API token", row.Id, row.Name)}: {refusal}",
+                    Via = Admin.AdminVia.Token(row.Id, row.Name).Stamp,
                 });
                 await db.SaveChangesAsync(cancellationToken);
             }
@@ -147,7 +151,8 @@ internal static partial class ApiTokenAuth
             return null;
         }
 
-        services.GetRequiredService<ApiTokenUsage>().Note(row!.Id, row.LastUsed, now, address?.ToString());
+        // Where it was used from as far as HomePort can vouch: never an untrusted proxy's address.
+        services.GetRequiredService<ApiTokenUsage>().Note(row!.Id, row.LastUsed, now, AdminApi.ClientAddress.Verified(http)?.ToString());
         return new Caller(row.Id, row.Name, ApiTokenScopes.Parse(row.Scopes)) { OwnerId = row.UserId, OwnerName = row.Username, Kind = row.Kind, OwnerScope = row.OwnerScope };
     }
 
@@ -164,9 +169,12 @@ internal static partial class ApiTokenAuth
             return false;
         }
 
-        address = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+        // An IPv4 client may arrive as IPv4 or IPv4-mapped IPv6, and a network may be written either way: try both forms.
+        var other = address.IsIPv4MappedToIPv6 ? address.MapToIPv4()
+            : address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? address.MapToIPv6()
+            : null;
         return networks.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-            .Any(text => IPNetwork.TryParse(text, out var network) && network.Contains(address));
+            .Any(text => IPNetwork.TryParse(text, out var network) && (network.Contains(address) || (other is not null && network.Contains(other))));
     }
 
     private static string Describe(IPAddress? address) => address?.ToString() ?? "an unknown address";

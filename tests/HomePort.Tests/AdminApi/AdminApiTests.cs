@@ -173,6 +173,16 @@ public sealed class AdminApiTests : IClassFixture<HomePortFactory>
 
         using var wrongBearer = await SendAsync(HttpMethod.Get, "/api/admin/v1/overview", "hp_" + new string('x', 43), signedIn);
         Assert.Equal(HttpStatusCode.Unauthorized, wrongBearer.StatusCode);
+
+        // Choosing Bearer without a token is refused too, never answered with the session.
+        foreach (var header in new[] { "Bearer", "bearer   " })
+        {
+            using var empty = Request(HttpMethod.Get, "/api/admin/v1/overview", null);
+            empty.Headers.TryAddWithoutValidation("Authorization", header);
+            using var response = await signedIn.SendAsync(empty, Cancel);
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Equal("auth.token-refused", (await ProblemAsync(response)).GetProperty("code").GetString());
+        }
     }
 
     [Theory]
