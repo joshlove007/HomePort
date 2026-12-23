@@ -15,7 +15,7 @@ internal static class UsersCompatEndpoints
 {
     public static RouteGroupBuilder MapUsersCompat(this RouteGroupBuilder api)
     {
-        api.MapGet("/users", ListAsync).RequireCompatGroup(GroupLevels.CoAdmin);
+        api.MapGet("/users", ListAsync).RequireCompatGroup(GroupLevels.CoAdmin).WithCompatQuery("includeGroups");
         api.MapGet("/users/{id:int}", GetAsync).RequireCompatGroup(GroupLevels.CoAdmin);
         // Organizr has no form key on this route; HomePort checks the origin anyway because it accepts forms.
         api.MapPost("/users", CreateAsync).RequireCompatGroup(GroupLevels.CoAdmin).RequireCompatFormKey();

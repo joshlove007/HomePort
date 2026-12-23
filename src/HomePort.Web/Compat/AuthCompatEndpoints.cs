@@ -27,7 +27,7 @@ internal static class AuthCompatEndpoints
         api.MapGet("/logout", LogoutAsync).RequireCompatFormKey();
         api.MapGet("/token/me", async (HttpContext http, CancellationToken cancellationToken) =>
             OrganizrResponse.Success(await CompatUserObject.ForCallerAsync(http, cancellationToken)));
-        api.MapPost("/token/validate", ValidateAsync);
+        api.MapPost("/token/validate", ValidateAsync).WithCompatQuery("Token");
         api.MapDelete("/token/{id}", RevokeAsync).RequireCompatGroup(GroupLevels.AnySignedIn);
         return api;
     }

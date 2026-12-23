@@ -11,7 +11,7 @@ internal static class CompatAccess
     /// </summary>
     public static TBuilder RequireCompatGroup<TBuilder>(this TBuilder builder, int maxLevel)
         where TBuilder : IEndpointConventionBuilder =>
-        builder.AddEndpointFilter((context, next) => CheckAsync(maxLevel, context, next));
+        builder.AddEndpointFilter((context, next) => CheckAsync(maxLevel, context, next)).WithMetadata(new CompatGroupLevel(maxLevel));
 
     internal static ValueTask<object?> CheckAsync(int maxLevel, EndpointFilterInvocationContext context, EndpointFilterDelegate next) =>
         GroupOf(context.HttpContext) <= maxLevel ? next(context) : ValueTask.FromResult<object?>(OrganizrResponse.NotAuthorized());

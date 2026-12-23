@@ -1,4 +1,5 @@
 using HomePort.Web.ApiTokens;
+using HomePort.Web.Compat;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.Features;
@@ -24,6 +25,7 @@ internal static partial class AdminApiSetup
         services.AddHostedService(provider => provider.GetRequiredService<Logbook.LogbookNotifier>());
         services.AddHostedService<Logbook.LogbookRetention>();
         services.AddAdminApiOpenApi();
+        services.AddCompatOpenApi();
 
         var setup = new SetupOptions();
         builder.Configuration.GetSection(SetupOptions.SectionName).Bind(setup);

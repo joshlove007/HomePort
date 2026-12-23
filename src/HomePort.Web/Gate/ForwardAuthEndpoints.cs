@@ -23,6 +23,14 @@ internal static class ForwardAuthEndpoints
 
     private static readonly string[] CompatPrefixes = ["/api/v2/auth", "/api/v2/organizr-auth"];
 
+    /// <summary>The Organizr-compatible forward-auth routes. They answer any method, so the OpenAPI generator skips them.</summary>
+    public static readonly string[] CompatPatterns =
+    [
+        .. CompatPrefixes.SelectMany(prefix => new[] { prefix, prefix + "/{group}", prefix + "/{group}/{type}", prefix + "/{group}/{type}/{ips}" }),
+        "/api/v2/auth-",
+        "/api/v2/auth-{group}",
+    ];
+
     public static void MapForwardAuthEndpoints(this IEndpointRouteBuilder app)
     {
         foreach (var prefix in CompatPrefixes)
