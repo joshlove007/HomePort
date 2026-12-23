@@ -10,11 +10,12 @@ namespace HomePort.Web.Auth.Oidc;
 /// <paramref name="Issuer"/>/<paramref name="Subject"/> and the provider's <paramref name="Attributes"/> (names and
 /// addresses), held back until any second step is done. <paramref name="Started"/> is when the sign-in began (a logout
 /// naming the person after that ends it). <paramref name="LinkAdminVouched"/> is set when an admin account is to be
-/// linked automatically then, with whether the provider vouches for its names.
+/// linked automatically then, with whether the provider vouches for its names, and <paramref name="PreviewClaims"/> are
+/// that sign-in's claims for the attribute preview.
 /// </summary>
 internal sealed record OidcAccountUpdate(
     string Issuer, string Subject, int? MappedGroup, bool UpdateGroups, DateTimeOffset Started, HomePort.Web.Users.Identity.IdentityValues? Attributes = null,
-    bool? LinkAdminVouched = null);
+    bool? LinkAdminVouched = null, System.Text.Json.JsonElement? PreviewClaims = null);
 
 /// <summary>
 /// Finds, links or creates the HomePort user for an SSO identity. Follows docs/spec/auth-and-sso.md §6.2 step 7 with
@@ -452,6 +453,7 @@ internal static partial class OidcAccounts
         }
 
         db.ExternalLogins.Add(new ExternalLogin { Provider = providerId, Issuer = issuer, Subject = subject, UserId = userId, Linked = now, IdentifiersVouched = vouched });
+        user.LastLogin = now;
         db.AuditLog.Add(new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "oidc.link", Detail = $"Linked {providerId} automatically (admin account)" });
         await db.SaveChangesAsync(cancellationToken);
     }

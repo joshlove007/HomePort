@@ -231,7 +231,7 @@ internal static partial class OidcFlow
             l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
         if (linkingAdmin)
         {
-            account = account with { LinkAdminVouched = identity.IdentifiersVouched };
+            account = account with { LinkAdminVouched = identity.IdentifiersVouched, PreviewClaims = claims };
         }
 
         void RememberClaims(User signingIn)
@@ -381,6 +381,11 @@ internal static partial class OidcFlow
             IdentitySync.Refresh(db, user, snapshot);
         }
         http.Response.Cookies.Delete(OidcSetup.NoRedirectCookie, new CookieOptions { Path = "/" });
+        // A newly linked admin's claims weren't kept at the callback, before the second step (User attributes preview).
+        if (account.PreviewClaims is { } previewClaims && group == GroupLevels.Admin)
+        {
+            services.GetService<IdentityPreviews>()?.RememberClaims(user.Id, info.ProviderId, previewClaims);
+        }
         await services.GetRequiredService<SignInHooks>().RunSignedInAsync(new SignInEvent(http, user, info.Method, null, providerTokens), cancellationToken);
         return true;
     }
