@@ -1010,7 +1010,7 @@ public sealed class BarSettingsTests : IClassFixture<HomePortFactory>
         var html = await user.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
         var compat = await coAdmin.GetStringAsync(new Uri($"/api/v2/tabs/{tab.Id}", UriKind.Relative), Cancel);
 
-        Assert.Contains("href=\"https://same-window.example.test/\" rel=\"noopener noreferrer\"", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"https://same-window.example.test/\" rel=\"noopener\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("href=\"https://same-window.example.test/\" target=\"_blank\"", html, StringComparison.Ordinal);
         Assert.Contains("\"type\":2", compat, StringComparison.Ordinal);
         Assert.DoesNotContain("\"samewindow\":", compat, StringComparison.OrdinalIgnoreCase);

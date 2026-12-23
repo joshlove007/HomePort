@@ -207,7 +207,7 @@ else
 
     private string? LinkTarget => _settings.NewTab ? "_blank" : null;
 
-    private string? LinkRel => _settings.NewTab ? "noopener noreferrer" : null;
+    private string? LinkRel => _settings.NewTab ? "noopener" : null;
 
     // The app's address on HomePort's scheme, as the handshake uses it.
     private string LoopRetryUrl => Uri.TryCreate(HomePort.Web.Gate.SignInLinks.PortalBase(HttpContext), UriKind.Absolute, out var portal)
