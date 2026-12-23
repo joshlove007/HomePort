@@ -49,7 +49,14 @@ internal sealed record LdapPerson(
     Guid? DirectoryObjectId = null);
 
 /// <summary><see cref="Error"/> is the directory's own message (never contains the password); <see cref="Server"/> the configured host that answered (or was tried last).</summary>
-internal sealed record LdapBindResult(LdapBindStatus Status, string? Error = null, LdapPerson? Person = null, string? Server = null);
+internal sealed record LdapBindResult(LdapBindStatus Status, string? Error = null, LdapPerson? Person = null, string? Server = null)
+{
+    /// <summary>The person lookup after the bind failed, so no <see cref="Person"/> doesn't mean there's none.</summary>
+    public bool LookupFailed { get; init; }
+
+    /// <summary>The directory answered the password with an error (not only <see cref="LdapBindStatus.InvalidCredentials"/>).</summary>
+    public bool Refused { get; init; }
+}
 
 /// <summary>
 /// The only code that talks to the directory, through System.DirectoryServices.Protocols: one connection per configured
@@ -68,6 +75,10 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
     private const int ServerDownCode = 81;
     private const int TimeoutCode = 85;
     private const int ConnectErrorCode = 91;
+
+    // How .NET words these two bind result codes (51 and 52): the server can't check passwords just now.
+    private const string BusyMessage = "The server is busy.";
+    private const string UnavailableMessage = "The server is unavailable.";
 
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
@@ -173,10 +184,22 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
             else
             {
                 connection.AuthType = AuthType.Basic;
-                connection.Bind(new NetworkCredential(name, password));
+                try
+                {
+                    connection.Bind(new NetworkCredential(name, password));
+                }
+                catch (DirectoryOperationException exception) when (!refused.Value && exception.Message is not (BusyMessage or UnavailableMessage))
+                {
+                    // The directory answered the password with a result code other than invalidCredentials, which .NET reports
+                    // without the code, only this message. Other directories refuse a person with these (389 DS's and
+                    // FreeIPA's lockout and inactivation, an entry with no password), so they're a refusal too.
+                    return new LdapBindResult(LdapBindStatus.Failed, exception.Message, Server: host) { Refused = true };
+                }
             }
 
-            return new LdapBindResult(LdapBindStatus.Ok, null, lookup is null ? null : Find(connection, lookup, settings.DirectoryType), host);
+            var failed = false;
+            var person = lookup is null ? null : Find(connection, lookup, settings.DirectoryType, out failed);
+            return new LdapBindResult(LdapBindStatus.Ok, null, person, host) { LookupFailed = failed };
         }
         catch (DirectoryException) when (refused.Value)
         {
@@ -252,8 +275,9 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
         : Guid.TryParse(entryUuid?.Trim(), out var uuid) && uuid != Guid.Empty ? uuid
         : null;
 
-    private static LdapPerson? Find(LdapConnection connection, LdapLookup lookup, string directoryType)
+    private static LdapPerson? Find(LdapConnection connection, LdapLookup lookup, string directoryType, out bool failed)
     {
+        failed = false;
         var activeDirectory = directoryType is not ("openLdap" or "freeIpa");
         string[] groupAttributes = lookup.Groups is null ? [] : activeDirectory ? ["memberOf", "primaryGroupID"] : ["memberOf"];
         string[] text = [.. StandardAttributes.Concat(lookup.Attributes ?? []).Concat(groupAttributes).Distinct(StringComparer.OrdinalIgnoreCase)];
@@ -263,12 +287,19 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
         var request = lookup.Dn is { Length: > 0 } dn
             ? new SearchRequest(dn, "(objectClass=*)", SearchScope.Base, attributes)
             : new SearchRequest(lookup.BaseDn, LdapFilter.ForLoginName(lookup.LoginName ?? string.Empty), SearchScope.Subtree, attributes) { SizeLimit = 1 };
+        if (activeDirectory)
+        {
+            // As for group searches: without it a search at the top of the domain is answered with references too.
+            request.Controls.Add(new DomainScopeControl { IsCritical = false });
+        }
 
         try
         {
             var response = (SearchResponse)connection.SendRequest(request);
             if (response.Entries.Count == 0)
             {
+                // Referrals aren't followed, so an answer with references doesn't say there's nobody.
+                failed = response.References.Count > 0;
                 return null;
             }
 
@@ -289,6 +320,7 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
         catch (DirectoryException)
         {
             // The bind already succeeded; a person we can't read is still signed in, just without directory details.
+            failed = true;
             return null;
         }
     }

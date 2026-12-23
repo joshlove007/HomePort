@@ -415,6 +415,7 @@ internal static class AdminCommands
         }
 
         user.PasswordHash = UserRules.HashPassword(user, password!);
+        user.PasswordFromDirectory = false;
         user.RotateSecurityStamp();
         AdminAudit.Add(db, Caller, scope.GetRequiredService<TimeProvider>(), "user.password-reset", AdminAudit.Describe("User", user.Id, user.Username));
         await db.SaveChangesAsync();

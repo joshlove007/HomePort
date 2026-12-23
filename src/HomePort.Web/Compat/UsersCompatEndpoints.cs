@@ -237,6 +237,7 @@ internal static class UsersCompatEndpoints
             }
 
             user.PasswordHash = UserRules.HashPassword(user, password!);
+            user.PasswordFromDirectory = false;
             user.RotateSecurityStamp();
             changed.Add("password");
         }

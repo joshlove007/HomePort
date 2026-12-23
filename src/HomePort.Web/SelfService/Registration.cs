@@ -326,6 +326,7 @@ internal static partial class Registration
         Username = username,
         Email = email,
         PasswordHash = passwordHash,
+        PasswordFromDirectory = false,
         GroupId = groupId,
         Image = UserRules.GravatarUrl(email),
         Created = now,

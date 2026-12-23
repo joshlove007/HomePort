@@ -540,5 +540,23 @@ where listed in settings.md.
     user name with the configured prefix and suffix, so a different directory person whose sign-in name happens to be
     the account's email no longer gets into it (Organizr signed them in, §2.1). `X-Organizr-User` and
     `X-Organizr-Email` keep meaning the user name and the primary email.
+20. **An old directory password doesn't outlive its change.** Organizr's `both` falls back to the local hash whenever
+    the directory doesn't accept a password, so a changed or revoked directory password keeps working in Organizr
+    (§2.1). HomePort records whether the stored hash is the copy a directory sign-in saved or a password someone set on
+    purpose (a reset by an Admin or with `admin set-password`, a password change or reset link, a password chosen at
+    registration or account creation). When the directory is reachable and refuses the password, a directory copy
+    doesn't sign the person in (audited `signin.stale-password-refused`); it only stands in while the directory can't
+    be reached. A password set on purpose keeps working, and a directory sign-in never replaces it. A hash from before
+    HomePort recorded this, or imported from Organizr, counts as a directory copy below Co-Admin, unless the audit log
+    shows it was set on purpose since the last import, when the account is a directory account, has signed in through
+    the directory, or was imported and the directory has its name (checked with the lookup account when the base DN is
+    the domain root; otherwise every imported account counts). An earlier set isn't trusted for a directory or
+    imported account with two-factor sign-in (or one turned off or reset since), where an abandoned directory sign-in
+    could have saved a copy without a trace. What the audit log shows is recorded at startup, so it survives log retention, and a
+    local account's own password is recorded as such before the account is first linked to the directory. For an
+    account that should never use the directory, choose **Make local** on Admin > Users. The last active Admin is never
+    locked out by this (`ldap.lastAdminKept`). A promotion to Co-Admin or Admin doesn't keep a copy either, linked or
+    not: an account the directory signs in loses it, any other has to get a new password (or Link to directory) first,
+    and a single sign-on mapping that promotes someone removes it.
 Each divergence must be listed in HomePort's compatibility notes and covered by a parity test that
 expects the *documented* difference.

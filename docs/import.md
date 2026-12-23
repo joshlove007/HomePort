@@ -136,6 +136,15 @@ sign-in and then replaces it with a HomePort hash. A hash in any other format is
 
 ### Directory accounts
 
+With `both`, an imported hash of someone the directory knows counts as a copy of their directory password: it only
+signs them in while the directory can't be reached ([auth-and-sso.md §9 item 20](spec/auth-and-sso.md#9-deliberate-divergences-recommended-for-homeport-security)).
+Set up the lookup account on *Admin > Sign-in*, with the domain root as the base DN, so HomePort can tell who the
+directory knows; otherwise every imported account below Co-Admin is treated that way while the directory answers. That
+account must be able to see everyone who can sign in (as any Active Directory account can by default), and the base DN
+must be the root of the domain the user prefix or suffix signs into.
+Imported Admins' and Co-Admins'
+passwords are kept as their own: reset them after the import if they may have come from the directory.
+
 Global LDAP settings say which backend password sign-in may try; they don't say which imported people belong to that
 directory. With `both`, new imports therefore keep accounts local (`AuthSource` = `import`, with their password),
 without creating directory links. An Admin can explicitly link a real directory account on **Admin > Users > More
@@ -299,11 +308,12 @@ sign-on group mappings.
 - **Admins keep no directory password.** As for every directory Admin and Co-Admin (auth-and-sso.md §9 item 11), an
   account the mapping moves up to Co-Admin or Admin (at sign-in or in the refresh) loses its local password copy, and its
   security stamp changes and its earlier sessions end; the sign-in that promoted it keeps working. That includes a
-  Co-Admin moving up to Admin who still has a password (one made a Co-Admin by hand before this rule, or a password set
-  with `admin set-password`: set it again afterwards). A directory account promoted to Co-Admin or Admin by hand (the
-  Users page or the users API) loses the copy too, its security stamp changes and its open sessions end, and its entry
-  says `local password copy removed` after the group change. A sign-in whose mapping gives Co-Admin or Admin doesn't save the copy in the first place. So an old directory
-  password never works as an Admin with `both`, also while the directory is down.
+  Co-Admin moving up to Admin who still has a password (one made a Co-Admin by hand before this rule). A password HomePort
+  knows was set on purpose (with `admin set-password`, say) stays; only the sessions end. A directory account promoted
+  to Co-Admin or Admin by hand (the Users page or the users API) is treated the same way, and its entry says
+  `local password copy removed` after the group change when one went. A sign-in whose mapping gives Co-Admin or Admin
+  doesn't save the copy in the first place. So an old directory password never works as an Admin with `both`, also while
+  the directory is down.
 - **Refusing sign-in.** "Refuse sign-in" is final for that attempt: `both` doesn't fall back to the local password. A
   refused directory account also loses its local password copy, its security stamp changes and its sessions end, but only
   when it's the account its directory link reaches (enabled, unlocked, and unchanged since the password was checked);

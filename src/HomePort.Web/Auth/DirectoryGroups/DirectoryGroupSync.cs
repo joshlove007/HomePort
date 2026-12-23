@@ -116,17 +116,23 @@ internal static partial class DirectoryGroupSync
 
         // Admin and Co-Admin passwords are never copied from the directory (auth-and-sso.md §9 item 11), so a copy saved
         // while they were below that must go, or an old directory password would keep working as an Admin with "both".
-        // That includes Co-Admin to Admin: a Co-Admin made one by hand may still have the copy from before.
-        var cleared = target <= GroupLevels.CoAdmin && target < from && (from > GroupLevels.CoAdmin || user.PasswordHash is not null);
+        // That includes Co-Admin to Admin: a Co-Admin made one by hand may still have the copy from before. A password set
+        // on purpose stays; the sessions end either way.
+        var promoted = target <= GroupLevels.CoAdmin && target < from && (from > GroupLevels.CoAdmin || user.PasswordHash is not null);
+        var cleared = promoted && user.PasswordFromDirectory != false;
         if (cleared)
         {
             ForgetLocalPassword(user);
             changed.Add(PasswordCleared);
         }
+        else if (promoted)
+        {
+            user.RotateSecurityStamp();
+        }
 
         db.AuditLog.Add(AdminAudit.MappedGroup(user, from, target, AuditSource, now, changed));
         await db.SaveChangesAsync(cancellationToken);
-        if (cleared)
+        if (promoted)
         {
             await RevokeSessionsAsync(db, user.Id, cancellationToken);
         }
@@ -213,22 +219,47 @@ internal static partial class DirectoryGroupSync
     }
 
     /// <summary>
-    /// For a group change made by hand (the Users page, the users API), inside the caller's write transaction: a directory
-    /// account moving up to Co-Admin or Admin loses the local copy of its directory password that sign-ins saved while it
-    /// was below that, its security stamp changes and its sessions end (sessions don't check the stamp, so an open one
-    /// would otherwise carry on with the new rights), as when the mapping promotes it. True when it did; the caller saves
-    /// the account and names <see cref="PasswordCleared"/> in its audit entry, after the group change.
+    /// For a group change made by hand (the Users page, the users API), inside the caller's write transaction: an account
+    /// the directory signs in that moves up to Co-Admin or Admin loses the local copy of its directory password that
+    /// sign-ins saved while it was below that, its security stamp changes and its sessions end (sessions don't check the
+    /// stamp, so an open one would otherwise carry on with the new rights), as when the mapping promotes it. True when it
+    /// did; the caller saves the account and names <see cref="PasswordCleared"/> in its audit entry, after the group change.
+    /// Other accounts keep theirs: <c>UserRules.CheckGroupChangeAsync</c> refuses a promotion that would keep a copy.
     /// </summary>
     public static async Task<bool> ForgetPasswordCopyOnPromotionAsync(HomePortDb db, User user, int from, int to, CancellationToken cancellationToken)
     {
-        if (user.AuthSource != DirectoryIdentity.Provider || to > GroupLevels.CoAdmin || to >= from || user.PasswordHash is null)
+        if (to > GroupLevels.CoAdmin || to >= from || user.PasswordHash is null ||
+            !await DirectoryPasswordCopy.DirectorySignsInAsync(db, user, cancellationToken))
         {
             return false;
         }
 
-        ForgetLocalPassword(user);
+        // A password set on purpose stays; the sessions end all the same.
+        var copy = user.PasswordFromDirectory != false;
+        if (copy)
+        {
+            ForgetLocalPassword(user);
+        }
+        else
+        {
+            user.RotateSecurityStamp();
+        }
+
         await RevokeSessionsAsync(db, user.Id, cancellationToken);
-        return true;
+        return copy;
+    }
+
+    /// <summary>
+    /// For a single sign-on mapping that promotes an account: its directory password copy goes, its security stamp changes
+    /// (pending password sign-ins end; the single sign-on under way carries the new one) and its other sessions end.
+    /// <paramref name="keepSessionId"/> (the one being re-checked) stays.
+    /// </summary>
+    public static async Task ForgetPasswordCopyAtSingleSignOnAsync(HomePortDb db, User user, string? keepSessionId, CancellationToken cancellationToken)
+    {
+        ForgetLocalPassword(user);
+        await db.Sessions.Where(s => s.UserId == user.Id && !s.Revoked && s.Id != keepSessionId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+        db.AccessChanged();
     }
 
     // The tracked account's local copy of a directory password goes and its security stamp changes (two-factor
@@ -236,6 +267,7 @@ internal static partial class DirectoryGroupSync
     private static void ForgetLocalPassword(User user)
     {
         user.PasswordHash = null;
+        user.PasswordFromDirectory = null;
         user.RotateSecurityStamp();
     }
 

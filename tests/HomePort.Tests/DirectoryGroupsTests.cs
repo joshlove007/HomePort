@@ -343,6 +343,37 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         Assert.NotNull(kept.PasswordHash);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_unlinked_account_holding_a_directory_password_copy_cant_be_made_an_admin_until_it_has_its_own(bool madeLocal)
+    {
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser });
+        var name = madeLocal ? "ulla" : "uma";
+        AddPerson(name, "HP Power");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync(name));
+        // As "admin unlink <name> ldap" (or make-local) leaves an imported account: no link, the cached directory password.
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            var user = await db.Users.SingleAsync(u => u.Username == name, Cancel);
+            user.AuthSource = madeLocal ? "local" : "import";
+            await db.ExternalLogins.Where(l => l.UserId == user.Id).ExecuteDeleteAsync(Cancel);
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "organizr-import", Issuer = "organizr", Subject = name, UserId = user.Id, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+        var uma = await UserAsync(name);
+        using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync(name + "-promoting-admin", null, GroupLevels.Admin));
+
+        (await PutAsync(admin, $"/api/v2/users/{uma.Id}", new { group_id = GroupLevels.CoAdmin })).AssertError(HttpStatusCode.Conflict,
+            $"{name}'s saved password is a copy of their directory password. Set a new password for them first, or Link to directory.");
+
+        (await PutAsync(admin, $"/api/v2/users/{uma.Id}", new { password = "Chosen-pass-9" })).AssertSuccess("User info updated");
+        (await PutAsync(admin, $"/api/v2/users/{uma.Id}", new { group_id = GroupLevels.CoAdmin })).AssertSuccess("User info updated");
+        var promoted = await UserAsync(name);
+        Assert.Equal(GroupLevels.CoAdmin, promoted.GroupId);
+        Assert.NotNull(promoted.PasswordHash);
+    }
+
     [Fact]
     public async Task The_refresh_looks_a_long_name_up_by_the_whole_name_not_the_link_s_cut()
     {

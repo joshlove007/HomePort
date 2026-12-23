@@ -234,8 +234,10 @@ surprise. Group icons from Organizr's bundled set are empty; pick new ones.
 
 **Sign-in** (`/admin/signin`, `/admin/oidc`):
 
-- A directory user signs in with their directory password. (`both` mode tries the directory, then the account's own
-  HomePort password, which starts as the imported Organizr hash.)
+- A directory user signs in with their directory password. (`both` mode tries the directory; the account's own
+  HomePort password, which starts as the imported Organizr hash, then only signs a directory user in while the
+  directory can't be reached, unless someone set it on purpose:
+  [auth-and-sso.md §9 item 20](spec/auth-and-sso.md#9-deliberate-divergences-recommended-for-homeport-security).)
 - Single sign-on: add `https://homeport-test.example.com/api/v2/oidc/<provider>/callback` as an extra redirect URI at
   each provider first ([deploy.md §9](deploy.md#9-single-sign-on-redirect-uris)). Then an Entra (or Synology, ...)
   user signs in and lands in the group the mappings give. A first SSO sign-in links an existing account by email once,

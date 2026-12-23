@@ -76,6 +76,13 @@ public sealed class User
     [MaxLength(500)]
     public string? PasswordHash { get; set; }
 
+    /// <summary>
+    /// Whether <see cref="PasswordHash"/> is the copy a directory sign-in saved (true) or a password someone set on
+    /// purpose (false). Null for one saved before HomePort recorded this, or imported. A copy only stands in while the
+    /// directory can't be reached (docs/spec/auth-and-sso.md §9 item 20).
+    /// </summary>
+    public bool? PasswordFromDirectory { get; set; }
+
     /// <summary>The group level (<see cref="Group.Id"/>). Not a foreign key: imported data can hold orphans.</summary>
     public int GroupId { get; set; } = GroupLevels.User;
 

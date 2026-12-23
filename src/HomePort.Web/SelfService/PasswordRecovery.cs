@@ -402,7 +402,7 @@ internal static class PasswordRecovery
 
         var hash = UserRules.HashPassword(user, next!);
         var written = await db.Users.Where(u => u.Id == user.Id && u.SecurityStamp == row.SecurityStamp)
-            .ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, hash), cancellationToken);
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, hash).SetProperty(x => x.PasswordFromDirectory, false), cancellationToken);
         if (written != 1)
         {
             return ResetResult.InvalidLink;

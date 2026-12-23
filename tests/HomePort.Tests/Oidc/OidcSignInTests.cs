@@ -486,6 +486,41 @@ public sealed class OidcSignInTests : IDisposable
     }
 
     [Fact]
+    public async Task A_mapping_that_makes_an_admin_drops_their_directory_password_copy_and_still_signs_them_in()
+    {
+        await _test.ConfigureAsync(provider: p =>
+        {
+            p.GroupMappings = new() { ["Family"] = 5, ["Keepers"] = GroupLevels.CoAdmin };
+            p.UpdateGroupsOnLogin = OidcProviderSettings.UpdateOn;
+            p.TwoFactor = OidcProviderSettings.TwoFactorNone;
+        });
+        await _test.WithDbAsync(async db =>
+        {
+            db.Groups.Add(new Group { Id = 5, Name = "Family" });
+            return await db.SaveChangesAsync(Ct);
+        });
+        _test.Idp.Claims["groups"] = new[] { "family" };
+        using var client = _test.Client();
+        using (var first = await _test.SignInAsync(client))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+        }
+
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Username == "alice")
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, "copy").SetProperty(x => x.PasswordFromDirectory, true), Ct));
+        var stamp = (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Username == "alice", Ct))).SecurityStamp;
+        _test.Idp.Claims["groups"] = new[] { "keepers" };
+        using var second = await _test.SignInAsync(client);
+
+        var alice = await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Username == "alice", Ct));
+        Assert.Equal((GroupLevels.CoAdmin, null), (alice.GroupId, alice.PasswordHash));
+        // Pending password sign-ins under the old stamp end; this sign-in goes on.
+        Assert.NotEqual(stamp, alice.SecurityStamp);
+        Assert.Equal(HttpStatusCode.Redirect, second.StatusCode);
+        Assert.True(await _test.WithDbAsync(db => db.Sessions.AnyAsync(s => s.UserId == alice.Id && !s.Revoked, Ct)));
+    }
+
+    [Fact]
     public async Task Admins_are_never_linked_automatically()
     {
         await _test.ConfigureAsync();

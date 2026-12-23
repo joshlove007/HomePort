@@ -67,6 +67,7 @@ internal static class DirectoryLinks
 
         if (holder is null)
         {
+            await DirectoryPasswordCopy.ClassifyBeforeLinkAsync(db, user, cancellationToken);
             if (await db.ExternalLogins.FirstOrDefaultAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken) is { } previous)
             {
                 previous.Issuer = issuer;

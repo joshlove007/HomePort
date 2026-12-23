@@ -259,8 +259,23 @@ internal sealed partial class PasswordSignIn(
             return await FailAsync(ip, account, local, settings, cancellationToken);
         }
 
+        // The directory refused this password, so a saved copy of an earlier one mustn't stand in for it: that copy is only
+        // for when the directory can't be reached. A password set on purpose still works.
+        if (directorySignIn is { Refused: true } &&
+            await DirectoryPasswordCopy.IsAsync(db, local, token => DirectoryMayHaveAsync(directory, loginName, token), cancellationToken))
+        {
+            if (!await DirectoryGroupSync.IsLastActiveAdminAsync(db, local, cancellationToken))
+            {
+                Audit(local, "signin.stale-password-refused", "the directory refused this password, so the saved copy of an earlier directory password didn't sign them in");
+                return await FailAsync(ip, account, local, settings, cancellationToken);
+            }
+
+            Audit(local, "ldap.lastAdminKept",
+                "The directory refused this password, but this is the last active Admin, so the saved copy may sign them in. Set a new password for them, or make another account Admin.");
+        }
+
         // The bcrypt -> PBKDF2 upgrade only lands on the hash it was checked against; a reset meanwhile refuses this one.
-        if (needsRehash && !await WriteHashAsync(local, LocalPasswords.Hash(local, password), rotateStamp: false, cancellationToken))
+        if (needsRehash && !await WriteHashAsync(local, LocalPasswords.Hash(local, password), rotateStamp: false, local.PasswordFromDirectory, cancellationToken))
         {
             return await FailAsync(ip, account, local, settings, cancellationToken);
         }
@@ -405,6 +420,36 @@ internal sealed partial class PasswordSignIn(
         entry.IsModified = false;
     }
 
+    /// <summary>
+    /// Whether the directory has someone by <paramref name="loginName"/>, under that name or the name it binds as, going
+    /// by searches with the lookup account. Null when that can't be told (no lookup account, a DN as the bind name, a base
+    /// DN below the domain root, a failed search). The lookup account must be able to see everyone who can sign in.
+    /// </summary>
+    private async Task<bool?> DirectoryMayHaveAsync(LdapSettings directory, string loginName, CancellationToken cancellationToken)
+    {
+        var bindName = directory.UserPrefix + loginName + directory.UserSuffix;
+        // The lookup only searches the base DN, but people outside it can still bind.
+        var domainRoot = directory.BaseDn.Split(',').All(part => part.TrimStart().StartsWith("dc=", StringComparison.OrdinalIgnoreCase));
+        if (string.IsNullOrWhiteSpace(directory.BindUsername) || bindName.Contains('=', StringComparison.Ordinal) || !domainRoot)
+        {
+            return null;
+        }
+
+        var unknown = false;
+        foreach (var name in new[] { loginName, bindName }.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var found = await ldap.LookUpAsync(directory, name, includePhoto: false, cancellationToken);
+            if (found.Person is not null)
+            {
+                return true;
+            }
+
+            unknown |= found.Status != LdapBindStatus.Ok || found.LookupFailed;
+        }
+
+        return unknown ? null : false;
+    }
+
     private Task<User?> FindUserAsync(string name, CancellationToken cancellationToken) =>
         UserIdentity.FindForSignInAsync(db, name, cancellationToken);
 
@@ -440,11 +485,12 @@ internal sealed partial class PasswordSignIn(
             if (await DirectoryGroupSync.ApplyAsync(own, settings, user.Id, link, expectedStamp, decision, time.GetUtcNow().UtcDateTime, logger, cancellationToken) is { } change)
             {
                 SyncTracked(user, nameof(User.GroupId), change.To);
+                // A promotion ends every earlier session; this sign-in's starts under the new stamp.
+                SyncTracked(user, nameof(User.SecurityStamp), change.Stamp);
                 if (change.PasswordCleared)
                 {
-                    // Every earlier session ended; this sign-in's starts under the new stamp.
                     SyncTracked<string?>(user, nameof(User.PasswordHash), null);
-                    SyncTracked(user, nameof(User.SecurityStamp), change.Stamp);
+                    SyncTracked<bool?>(user, nameof(User.PasswordFromDirectory), null);
                 }
             }
         }
@@ -569,6 +615,7 @@ internal sealed partial class PasswordSignIn(
         // account gets here without the link: admins need it already).
         if (linkedTo is null && byUsername)
         {
+            await DirectoryPasswordCopy.ClassifyBeforeLinkAsync(db, local, cancellationToken);
             if (await db.ExternalLogins.FirstOrDefaultAsync(l => l.UserId == local.Id && l.Provider == LdapMethod, cancellationToken) is { } previous)
             {
                 previous.Issuer = issuer;
@@ -585,11 +632,14 @@ internal sealed partial class PasswordSignIn(
 
         // Likewise only the account's own name refreshes its local password: someone else's directory password must not
         // become a way into this account once the directory is bypassed. Admin and Co-Admin hashes are never written
-        // from a directory sign-in (docs/spec/auth-and-sso.md §9 item 11).
-        if (keepLocalCopy && byUsername && local.GroupId > GroupLevels.CoAdmin)
+        // from a directory sign-in (docs/spec/auth-and-sso.md §9 item 11), and a password set on purpose stays (§9 item 20).
+        if (keepLocalCopy && byUsername && local.GroupId > GroupLevels.CoAdmin &&
+            (local.PasswordHash is null || await DirectoryPasswordCopy.IsAsync(db, local, _ => Task.FromResult<bool?>(null), cancellationToken)))
         {
             var same = LocalPasswords.Verify(local, password, out var needsRehash);
-            if ((!same || needsRehash) && !await WriteHashAsync(local, LocalPasswords.Hash(local, password), rotateStamp: !same, cancellationToken))
+            var hash = !same || needsRehash ? LocalPasswords.Hash(local, password) : local.PasswordHash!;
+            if ((!same || needsRehash || local.PasswordFromDirectory != true) &&
+                !await WriteHashAsync(local, hash, rotateStamp: !same, fromDirectory: true, cancellationToken))
             {
                 return DirectoryOutcome.Blocked;
             }
@@ -604,19 +654,22 @@ internal sealed partial class PasswordSignIn(
     /// ones this sign-in read (so a reset that committed meanwhile wins). A different password also rotates the stamp
     /// (see <see cref="User.SecurityStamp"/>). False when the account changed and nothing was written.
     /// </summary>
-    private async Task<bool> WriteHashAsync(User user, string newHash, bool rotateStamp, CancellationToken cancellationToken)
+    private async Task<bool> WriteHashAsync(User user, string newHash, bool rotateStamp, bool? fromDirectory, CancellationToken cancellationToken)
     {
         var (oldHash, oldStamp) = (user.PasswordHash, user.SecurityStamp);
         var newStamp = rotateStamp ? User.NewSecurityStamp() : oldStamp;
         var changed = await db.Users
             .Where(u => u.Id == user.Id && u.PasswordHash == oldHash && u.SecurityStamp == oldStamp)
-            .ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, newHash).SetProperty(x => x.SecurityStamp, newStamp), cancellationToken);
+            .ExecuteUpdateAsync(
+                u => u.SetProperty(x => x.PasswordHash, newHash).SetProperty(x => x.PasswordFromDirectory, fromDirectory).SetProperty(x => x.SecurityStamp, newStamp),
+                cancellationToken);
         if (changed != 1)
         {
             return false;
         }
 
         SyncTracked(user, nameof(User.PasswordHash), newHash);
+        SyncTracked(user, nameof(User.PasswordFromDirectory), fromDirectory);
         SyncTracked(user, nameof(User.SecurityStamp), newStamp);
         return true;
     }
@@ -627,6 +680,7 @@ internal sealed partial class PasswordSignIn(
         if (user.GroupId > GroupLevels.CoAdmin)
         {
             user.PasswordHash = LocalPasswords.Hash(user, password);
+            user.PasswordFromDirectory = true;
         }
     }
 

@@ -18,6 +18,7 @@ internal static partial class ActivityText
         ["signin.blocked"] = "was locked out after failed sign-ins",
         ["signin.background"] = "changed the sign-in background",
         ["signin.directory-refused"] = "was refused by the directory",
+        ["signin.stale-password-refused"] = "tried an old directory password",
         ["session.revoke"] = "ended a session",
         ["session.revoke-others"] = "signed out their other sessions",
         ["user.password-reset"] = "reset a password",
