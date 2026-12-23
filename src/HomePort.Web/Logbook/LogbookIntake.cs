@@ -57,8 +57,9 @@ internal static class LogbookIntake
         {
             var critical = e.Critical is not null;
             var since = received - PastWindow;
+            // HomePort's own notes (no key) don't use the source's records.
             var recent = await db.LogbookEntries.CountAsync(
-                x => x.Source == e.Source && x.Time >= since && (x.Critical != null) == critical, cancellationToken);
+                x => x.Source == e.Source && x.Time >= since && (x.Critical != null) == critical && x.KeyId != string.Empty, cancellationToken);
             if (recent >= (critical ? CriticalCap : Cap))
             {
                 return Refused(StatusCodes.Status503ServiceUnavailable, critical ? "critical-store-full" : "store-full",
