@@ -294,6 +294,7 @@ public sealed class OidcAdminActionsTests : IDisposable
     [InlineData("trusted provider, proved a step only through an identity linked before", false)]
     [InlineData("trusted provider, admins rule", true)]
     [InlineData("trusted provider, admins rule, mapping may make them an admin", false)]
+    [InlineData("trusted provider, admins rule, missing mapping falls back to co-admin", false)]
     public async Task A_single_sign_on_link_counts_only_while_its_two_factor_rule_can_be_met(string state, bool counts)
     {
         await _test.ConfigureAsync("keycloak");
@@ -306,10 +307,14 @@ public sealed class OidcAdminActionsTests : IDisposable
             if (state.Contains("mapping", StringComparison.Ordinal))
             {
                 // Sign-in applies the rule after mapping, so a User this mapping may make an Admin is held to the Admins rule.
-                p.GroupMappings = new() { ["HomePort Admins"] = GroupLevels.Admin };
+                p.GroupMappings = new() { ["HomePort Admins"] = state.Contains("missing", StringComparison.Ordinal) ? 7 : GroupLevels.Admin };
                 p.UpdateGroupsOnLogin = OidcProviderSettings.UpdateOn;
             }
         });
+        if (state.Contains("missing", StringComparison.Ordinal))
+        {
+            await SaveGlobalAsync(await CallerAsync(await _test.AddUserAsync("fallback-admin", GroupLevels.Admin)), s => s.DefaultGroupId = GroupLevels.CoAdmin);
+        }
         var alice = await _test.AddUserAsync("alice", GroupLevels.User);
         if (state.EndsWith("homeport code", StringComparison.Ordinal))
         {
