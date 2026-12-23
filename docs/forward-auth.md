@@ -231,7 +231,9 @@ location @homeport_signin {
 }
 ```
 
-Leave the **Custom locations** tab empty for this host: a location there skips the check.
+Leave the **Custom locations** tab empty and **Cache Assets** off for this host: a custom location, and the
+location for images, scripts and styles that **Cache Assets** adds, skip the check (and the cache would hand one
+person's files to everyone).
 
 ## One app's rules
 
