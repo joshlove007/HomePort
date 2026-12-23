@@ -28,6 +28,8 @@ internal static partial class OidcRecheck
     /// <summary>How long after a re-check that didn't come back (or met an outage) the next one may start.</summary>
     public static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(15);
 
+    private const int MaxHintLength = 6144;
+
     public static IApplicationBuilder UseOidcRecheck(this IApplicationBuilder app) => app.Use(async (http, next) =>
     {
         if (IsPageNavigation(http) && await StartIfDueAsync(http) is { } url)
@@ -87,7 +89,7 @@ internal static partial class OidcRecheck
         var db = services.GetRequiredService<HomePortDb>();
         var row = await db.Sessions.AsNoTracking()
             .Where(s => s.Id == sessionId)
-            .Select(s => new { s.Method, s.Created, s.ProviderCheckedAt })
+            .Select(s => new { s.Method, s.Created, s.ProviderCheckedAt, s.IdTokenHint })
             .FirstOrDefaultAsync(cancellationToken);
         if (OidcSessionInfo.ProviderOf(row?.Method) is not { } providerId || OidcPresets.Find(providerId) is not { } preset)
         {
@@ -106,10 +108,12 @@ internal static partial class OidcRecheck
 
         var request = http.Request;
         var returnUrl = (request.PathBase + request.Path + request.QueryString).ToString();
+        // Who to re-check (OIDC Core §3.1.2.1); SHIP refuses prompt=none without it. A longer one wouldn't fit in an address.
+        var hint = OidcSessionInfo.UnprotectIdToken(services, row.IdTokenHint) is { Length: <= MaxHintLength } token ? token : null;
         try
         {
             return await OidcFlow.StartAsync(http, preset, provider, OidcFlow.IsLocalPath(returnUrl) ? returnUrl : null, linkUserId: null,
-                new OidcStartOptions(Prompt: "none", Recheck: SessionConsole.Handle(sessionId)));
+                new OidcStartOptions(Prompt: "none", Recheck: SessionConsole.Handle(sessionId), IdTokenHint: hint));
         }
         catch (Exception exception) when (exception is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
@@ -188,7 +192,7 @@ internal static partial class OidcRecheck
         }
 
         var info = OidcSessionInfo.From(providerId, redeemed.IdClaims, null,
-            provider.SignOutAtProvider ? OidcSessionInfo.ProtectIdToken(services, redeemed.Tokens.IdToken) : null);
+            provider.KeepsIdTokenHint ? OidcSessionInfo.ProtectIdToken(services, redeemed.Tokens.IdToken) : null);
         var logouts = services.GetRequiredService<OidcRecentLogouts>();
         int landedIn;
         try

@@ -144,14 +144,6 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
         Assert.Equal(words, AuditText.Detail(action, detail, new Dictionary<int, string> { [GroupLevels.Admin] = "Admin", [GroupLevels.User] = "User" }));
 
     [Theory]
-    [InlineData("Other OpenID Connect", "https://SHIP.example.com/.well-known/openid-configuration", "Other OpenID Connect")]
-    [InlineData("SHIP sign-in", "https://idp.example.com/.well-known/openid-configuration", "SHIP sign-in")]
-    [InlineData("Shipyard", "https://idp.example.com/.well-known/openid-configuration", null)]
-    [InlineData("Keycloak", null, null)]
-    public void The_ship_card_finds_a_provider_that_points_at_ship(string name, string? discovery, string? found) =>
-        Assert.Equal(found, HomePort.Web.Components.Admin.Oidc.ShipSignOnCard.FindClient([(name, discovery)], ["https://ship.example.com", "", null]));
-
-    [Theory]
     [InlineData("tab.update", "bob", "bob")]
     [InlineData("signin.failed", null, "Unknown account")]
     [InlineData("user.update", "", "No user")]

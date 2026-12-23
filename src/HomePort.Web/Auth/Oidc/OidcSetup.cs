@@ -44,8 +44,21 @@ internal static class OidcSetup
         var config = await OidcConfig.LoadAsync(http.RequestServices.GetRequiredService<SettingsStore>(), cancellationToken);
         var returnUrl = http.Request.Query[AuthSetup.ReturnUrlParameter].ToString();
         var suffix = OidcFlow.IsLocalPath(returnUrl) ? $"?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(returnUrl)}" : string.Empty;
-        return config.UsableProviders()
-            .Select(p => new SignInButton($"oidc:{p.Preset.Id}", $"Sign in with {p.Preset.NameFor(p.Settings)}", OidcFlow.AuthorizePath(p.Preset.Id) + suffix, p.Preset.Order))
+        var usable = config.UsableProviders().ToList();
+        var ship = usable.Count == 0 ? null : ShipSignIn.Find(config, await ShipSignIn.AddressesAsync(
+            http.RequestServices.GetRequiredService<HomePortDb>(), http.RequestServices.GetRequiredService<SettingsStore>(), cancellationToken));
+        return usable
+            .Select(p =>
+            {
+                var button = new SignInButton($"oidc:{p.Preset.Id}", $"Sign in with {p.Preset.NameFor(p.Settings)}", OidcFlow.AuthorizePath(p.Preset.Id) + suffix, p.Preset.Order);
+                // SHIP set up through another provider (by hand) is still SHIP, first on the page.
+                return p.Preset != ship ? button : button with
+                {
+                    Label = string.IsNullOrWhiteSpace(p.Settings.Name) ? "Sign in with SHIP" : button.Label,
+                    Order = OidcPresets.All[0].Order,
+                    Logo = ShipSignIn.Logo,
+                };
+            })
             .ToList();
     }
 

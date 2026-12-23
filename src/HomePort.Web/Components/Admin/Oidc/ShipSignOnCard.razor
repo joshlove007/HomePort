@@ -1,10 +1,5 @@
-@using HomePort.Integrations.Ship
-@using HomePort.Web.SelfService
-@inject IServiceScopeFactory Scopes
-
-@* Admin > Single sign-on: SHIP, HomePort's sister product, as a sign-in option. SHIP can't sign people in to other apps
-   yet; once it's an OpenID Connect provider this card will set it up from SHIP's address. Until then it says so,
-   links to SHIP's docs, and shows whether a provider above already points at SHIP (docs/design.md, "SHIP"). *@
+@* Admin > Single sign-on: SHIP, HomePort's sister product, first and on its own row. Sets it up from SHIP's address
+   (ShipSetupPage), or shows the provider that already points at SHIP and offers to link your own account. *@
 <li class="hp-access-provider hp-access-provider-ship">
     <span class="hp-access-tile hp-access-tile-large hp-access-tile-logo" aria-hidden="true">
         <img class="hp-access-logo" src="icons/ship.svg" alt="" width="32" height="32" />
@@ -13,27 +8,51 @@
         <div class="hp-access-provider-name">SHIP</div>
         <div class="hp-access-person-email">Your password portal, as a way to sign in</div>
         <div class="hp-access-methods mt-2">
-            @if (_client is { } client)
+            <StatusBadge Status="Status" Label="@Word" Detail="@Detail" />
+            @if (Needs is not null)
             {
-                <StatusBadge Status="AdminStatus.Ok" Label="Set up" Detail="@($"through {client}")" />
-            }
-            else
-            {
-                <StatusBadge Status="AdminStatus.Off" Label="Coming later" />
+                <span class="hp-access-needs">@Needs</span>
             }
         </div>
         <p class="hp-access-ship-text">
-            @if (_client is { } named)
+            @if (Status != AdminStatus.Ok)
             {
-                <text>@named signs people in through SHIP. </text>
+                <text>People sign in to HomePort with their SHIP account. Set it up from SHIP's address in a few steps.</text>
             }
-            SHIP can't sign people in to other apps yet. When it can, it becomes a sign-in provider here, set up from SHIP's
-            address in a few clicks. Until then, people sign in to HomePort with the directory password SHIP looks after.
+            else if (Layout == SigninSettings.LayoutClassic)
+            {
+                <text>The sign-in page shows the password form first. To make SHIP the main button, choose single sign-on first in the <a href="/admin/signin">sign-in page settings</a>.</text>
+            }
+            else if (Layout == SigninSettings.LayoutSsoOnly)
+            {
+                <text>“Sign in with SHIP” is the main button on the sign-in page. The password form is still at /signin#local.</text>
+            }
+            else
+            {
+                <text>“Sign in with SHIP” is the main button on the sign-in page, with the password form behind a link.</text>
+            }
         </p>
         <div class="hp-access-ship-links">
             <MudLink Href="@ShipDocsUrl" Target="_blank" Typo="Typo.body2">SHIP's docs</MudLink>
             <MudLink Href="@WithShipUrl" Target="_blank" Typo="Typo.body2">Using HomePort with SHIP</MudLink>
         </div>
+    </div>
+    <div class="hp-access-provider-actions">
+        @if (ProviderId is null)
+        {
+            @if (IsAdmin)
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Href="/admin/oidc/ship/setup">Set up SHIP sign-in</MudButton>
+            }
+        }
+        else
+        {
+            @if (OnLink.HasDelegate)
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" OnClick="@(() => OnLink.InvokeAsync(ProviderId))">Link my account to SHIP</MudButton>
+            }
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" Href="@($"/admin/oidc/{ProviderId}")" aria-label="Manage SHIP sign-in">Manage</MudButton>
+        }
     </div>
 </li>
 
@@ -41,40 +60,30 @@
     public const string ShipDocsUrl = "https://github.com/joshlove007/SHIP/wiki";
     public const string WithShipUrl = "https://github.com/joshlove007/HomePort/wiki/Using-HomePort-with-SHIP";
 
-    /// <summary>The providers that are set up (where they are and a client ID): their names and discovery URLs.</summary>
-    [Parameter, EditorRequired]
-    public IReadOnlyList<(string Name, string? DiscoveryUrl)> Providers { get; set; } = [];
+    /// <summary>The provider SHIP sign-in goes through, or null when it isn't set up.</summary>
+    [Parameter]
+    public string? ProviderId { get; set; }
 
-    private string?[] _addresses = [];
-    private string? _client;
+    [Parameter]
+    public AdminStatus Status { get; set; } = AdminStatus.Off;
 
-    protected override async Task OnInitializedAsync()
-    {
-        // Where HomePort knows SHIP from: the SHIP widget's address and link, and a password portal named SHIP.
-        await using var scope = Scopes.CreateAsyncScope();
-        var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
-        var ship = await settings.GetAsync<ShipSettings>(ShipSettings.Section);
-        var portal = (await settings.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section)).PasswordPortal;
-        _addresses = [ship.Url, ship.LinkUrl, IsShip(portal.Name) ? portal.Url : null];
-    }
+    [Parameter]
+    public string Word { get; set; } = "Not set up";
 
-    protected override void OnParametersSet() => _client = FindClient(Providers, _addresses);
+    [Parameter]
+    public string? Detail { get; set; }
 
-    /// <summary>
-    /// The name of one of the set-up <paramref name="providers"/> that points at SHIP: its discovery URL is on one of
-    /// SHIP's <paramref name="addresses"/>, or it's called SHIP. Null when there's none.
-    /// </summary>
-    internal static string? FindClient(IEnumerable<(string Name, string? DiscoveryUrl)> providers, IEnumerable<string?> addresses)
-    {
-        var shipHosts = addresses.Select(address => Uri.TryCreate(address?.Trim(), UriKind.Absolute, out var uri) ? uri.IdnHost : null)
-            .OfType<string>()
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return providers.FirstOrDefault(provider => IsShip(provider.Name) ||
-            (Uri.TryCreate(provider.DiscoveryUrl, UriKind.Absolute, out var discovery) && shipHosts.Contains(discovery.IdnHost))).Name;
-    }
+    [Parameter]
+    public string? Needs { get; set; }
 
-    // "SHIP", or a name that starts with it ("SHIP sign-in").
-    private static bool IsShip(string? name) =>
-        name?.Trim() is { } trimmed && (trimmed.Equals("SHIP", StringComparison.OrdinalIgnoreCase) ||
-                                        trimmed.StartsWith("SHIP ", StringComparison.OrdinalIgnoreCase));
+    /// <summary>The sign-in page's layout.</summary>
+    [Parameter]
+    public string Layout { get; set; } = string.Empty;
+
+    [Parameter]
+    public bool IsAdmin { get; set; }
+
+    /// <summary>Set when your own account can be linked to SHIP and isn't yet.</summary>
+    [Parameter]
+    public EventCallback<string> OnLink { get; set; }
 }

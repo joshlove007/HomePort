@@ -1,0 +1,231 @@
+@page "/admin/oidc/ship/setup"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@inject IServiceScopeFactory Scopes
+@inject OidcHttp Oidc
+@inject HomePortOptions Options
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+
+<PageTitle>Sign in with SHIP · HomePort</PageTitle>
+@* In the body: a page's HeadContent would replace the layout's (only one shows). *@
+<link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
+
+<BrowserZone>
+<AdminPageShell Parent="/admin/oidc" Title="Sign in with SHIP" Description="People sign in to HomePort with their SHIP account. Password sign-in keeps working.">
+@if (!_loaded)
+{
+    <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="112px" />
+}
+else if (!_isAdmin)
+{
+    <MudAlert Severity="Severity.Info">Only Admins can set up SHIP sign-in.</MudAlert>
+}
+else if (_other is not null)
+{
+    <MudAlert Severity="Severity.Success" Class="mb-4">
+        SHIP sign-in is already set up through @_other.Value.Name, so there's nothing to set up again.
+        <MudLink Href="@($"/admin/oidc/{_other.Value.Id}")">Manage it there</MudLink>.
+    </MudAlert>
+    @LinkButton(_other.Value.Id)
+}
+else
+{
+    @if (_saved)
+    {
+        <MudAlert Severity="Severity.Success" Class="mb-4">
+            SHIP sign-in is on. @LayoutNote
+            @if (!_linked)
+            {
+                <text>Link your own account now: admin accounts are never linked automatically.</text>
+            }
+        </MudAlert>
+        @LinkButton(OidcPresets.Ship)
+    }
+
+    <MudCard Outlined="true" Class="mb-6">
+        <MudCardContent>
+            <MudText Typo="Typo.h6" HtmlTag="h2">1. Where SHIP is</MudText>
+            <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_address" Label="SHIP's address" Placeholder="https://ship.example.com" Class="mt-2"
+                          HelperText="The address people use in their browser, the same as SHIP's issuer." />
+            @if (_check is { } check)
+            {
+                <MudAlert Severity="@(check.Ok ? Severity.Success : Severity.Warning)" Class="mt-4">@check.Message</MudAlert>
+            }
+        </MudCardContent>
+        <MudCardActions>
+            <MudButton Variant="Variant.Outlined" OnClick="CheckAsync" Disabled="_busy">Check SHIP</MudButton>
+        </MudCardActions>
+    </MudCard>
+
+    <MudCard Outlined="true" Class="mb-6">
+        <MudCardContent>
+            <MudText Typo="Typo.h6" HtmlTag="h2">2. Register HomePort in SHIP</MudText>
+            @if (!OidcHttp.IsSecureUrl(RedirectUri))
+            {
+                <MudAlert Severity="Severity.Warning" Class="mt-2">SHIP only takes https redirect URIs. Open HomePort by its https address, or set HomePort__PublicUrl.</MudAlert>
+            }
+            <MudCheckBox T="bool" @bind-Value="_groupsScope" Label="Get people's groups from SHIP, for group mappings" Dense="true" Class="mt-2" />
+            <ol class="mt-2">
+                <li>In SHIP, open <strong>Settings, Apps (sign in with SHIP)</strong>. If the sign-in provider is off, set <strong>Issuer</strong> to <code>@(ShipSignIn.Origin(_address) ?? "SHIP's address")</code>.</li>
+                <li>Add an app with client ID <code>@ShipSignIn.SuggestedClientId</code>, name <code>HomePort</code> and this redirect URI: <code>@RedirectUri</code></li>
+                <li>Under <strong>Who may sign in</strong>, name your groups (or <code>everyone</code>).</li>
+                <li>Under <strong>Scopes</strong>, allow <code>@(_groupsScope ? "openid, profile, email, groups" : "openid, profile, email")</code>.</li>
+                @if (_groupsScope)
+                {
+                    <li>Under <strong>Groups the app may see</strong> (required with groups), list @(_mappedGroups.Count > 0 ? "the groups your mappings use:" : "the groups you'll map to HomePort groups.") <code>@string.Join(", ", _mappedGroups)</code></li>
+                }
+                <li>Tick <strong>Home portal</strong>, save, then use <strong>New secret for HomePort</strong> and copy the secret. SHIP shows it once.</li>
+            </ol>
+        </MudCardContent>
+    </MudCard>
+
+    <MudCard Outlined="true" Class="mb-6">
+        <MudCardContent>
+            <MudText Typo="Typo.h6" HtmlTag="h2">3. Paste what SHIP gave you</MudText>
+            <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_clientId" Label="Client ID" Class="mt-2" />
+            <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_secret" Label="Client secret" InputType="InputType.Password" Class="mt-4"
+                          HelperText="Write-only. Leave as is to keep the stored one. Type it again if you change SHIP's address." />
+            <MudCheckBox T="bool" @bind-Value="_linkByUsername" Label="Link people to the HomePort account with their user name on their first sign-in (never admins)" Dense="true" Class="mt-2" />
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">SHIP's user names are your directory's. Turn this off if SHIP lets people register themselves.</MudText>
+            <MudCheckBox T="bool" @bind-Value="_adminsSecondStep" Label="Admins and Co-Admins need a second step (SHIP asks for it)" Dense="true" Class="mt-2" />
+            @if (_resumes.Count > 0)
+            {
+                <MudAlert Severity="Severity.Info" Class="mt-2">Single sign-on is off now. Turning it on also turns @string.Join(", ", _resumes) back on.</MudAlert>
+            }
+        </MudCardContent>
+        <MudCardActions>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Turn on SHIP sign-in</MudButton>
+        </MudCardActions>
+    </MudCard>
+}
+</AdminPageShell>
+</BrowserZone>
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private CurrentUser _caller = CurrentUser.Guest;
+    private bool _loaded;
+    private bool _isAdmin;
+    private bool _busy;
+    private bool _saved;
+    private bool _linked;
+    private (string Id, string Name)? _other;
+    private string _layout = SigninSettings.LayoutSsoFirst;
+    private string _address = string.Empty;
+    private string _clientId = string.Empty;
+    private string? _secret;
+    private bool _groupsScope;
+    private bool _linkByUsername;
+    private bool _adminsSecondStep;
+    private List<string> _mappedGroups = [];
+    private List<string> _resumes = [];
+    private (bool Ok, string Message)? _check;
+
+    private string RedirectUri => OidcFlow.RedirectUri(string.IsNullOrWhiteSpace(Options.PublicUrl) ? Navigation.BaseUri : Options.PublicUrl, OidcPresets.Ship);
+
+    private string LayoutNote => _layout == SigninSettings.LayoutClassic
+        ? "The sign-in page shows the password form first; choose single sign-on first in the sign-in page settings to make SHIP the main button."
+        : "“Sign in with SHIP” is now the main button on the sign-in page.";
+
+    private RenderFragment LinkButton(string providerId) => __builder =>
+    {
+        @if (!_linked)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mb-4"
+                       OnClick="@(() => Navigation.NavigateTo($"/oidc/{providerId}/link?rd={Uri.EscapeDataString("/admin/oidc")}", forceLoad: true))">Link my account to SHIP</MudButton>
+        }
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        _caller = CurrentUser.From((await AuthenticationState).User);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _isAdmin = await OidcAdminActions.IsAdminAsync(Scopes, _caller, CancellationToken.None);
+        await using var scope = Scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var config = await OidcConfig.LoadAsync(store, CancellationToken.None);
+        var addresses = await ShipSignIn.AddressesAsync(db, store, CancellationToken.None);
+        var found = ShipSignIn.Find(config, addresses);
+        _other = found is null || found.Id == OidcPresets.Ship ? null : (found.Id, OidcAdmin.AdminName(found, config.GetProvider(found.Id)));
+        var linkedTo = found?.Id ?? OidcPresets.Ship;
+        _linked = await db.ExternalLogins.AnyAsync(l => l.UserId == _caller.Id && l.Provider == linkedTo);
+        _layout = (await store.GetAsync<SigninSettings>(SigninSettings.Section)).Layout;
+
+        var ship = config.GetProvider(OidcPresets.Ship);
+        var configured = ship.ClientId.Length > 0;
+        var saved = ShipSignIn.Origin(ship.DiscoveryUrl);
+        _address = configured && saved is not null ? saved : ShipSignIn.Suggest(addresses);
+        _clientId = configured ? ship.ClientId : ShipSignIn.SuggestedClientId;
+        _secret = await scope.ServiceProvider.GetRequiredService<SecretStore>().ExistsAsync(OidcProviderSettings.SecretName(OidcPresets.Ship)) ? SecretStore.Masked : string.Empty;
+        _mappedGroups = [.. (ship.GroupMappings ?? []).Keys.Concat((config.Global.GroupMappings ?? []).Keys)
+            .Where(name => !Guid.TryParse(name, out _))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase)];
+        _groupsScope = configured ? OidcPresets.Find(OidcPresets.Ship)!.ScopesFor(ship).Contains("groups") : _mappedGroups.Count > 0;
+        _linkByUsername = !configured || ship.TrustUsernames;
+        _adminsSecondStep = !configured || ship.TwoFactor != OidcProviderSettings.TwoFactorNone;
+        _resumes = config.Global.Enabled
+            ? []
+            : [.. OidcPresets.All.Where(p => p.Id != OidcPresets.Ship && config.GetProvider(p.Id).Enabled).Select(p => OidcAdmin.AdminName(p, config.GetProvider(p.Id)))];
+        _loaded = true;
+    }
+
+    private async Task CheckAsync()
+    {
+        _busy = true;
+        try
+        {
+            // Only Admins make HomePort's server fetch an address they type.
+            if (!await OidcAdminActions.IsAdminAsync(Scopes, _caller, CancellationToken.None))
+            {
+                _isAdmin = false;
+                return;
+            }
+
+            if (ShipSignIn.Origin(_address) is not { } origin)
+            {
+                _check = (false, "Enter SHIP's address, for example https://ship.example.com.");
+                return;
+            }
+
+            _address = origin;
+            _check = await ShipSignIn.CheckAsync(Oidc, origin, CancellationToken.None) is { } problem
+                ? (false, problem)
+                : (true, "SHIP's sign-in provider answers. Register HomePort in it below.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            var request = new ShipSetupRequest(_address, _clientId, _secret, _groupsScope, _linkByUsername, _adminsSecondStep);
+            if (await ShipSignIn.SaveAsync(Scopes, _caller, request, CancellationToken.None) is { } refused)
+            {
+                Snackbar.Add(refused, Severity.Error);
+                return;
+            }
+
+            _check = null;
+            await LoadAsync();
+            _saved = true;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

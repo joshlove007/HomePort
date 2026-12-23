@@ -140,7 +140,16 @@ else
         {
             var button = _buttons[i];
             <a class="@(i == 0 && _layout != SigninSettings.LayoutClassic ? "hp-button" : "hp-signin-secondary") hp-signin-sso-button" href="@StartUrl(button)" data-enhance-nav="false">
-                <span class="hp-signin-provider" aria-hidden="true">@ProviderLogo(button.Key)</span>
+                <span class="hp-signin-provider" aria-hidden="true">
+                    @if (button.Logo is { } logo)
+                    {
+                        <img src="@logo" alt="" width="20" height="20" />
+                    }
+                    else
+                    {
+                        @ProviderLogo(button.Key)
+                    }
+                </span>
                 <span>@button.Label</span>
             </a>
         }

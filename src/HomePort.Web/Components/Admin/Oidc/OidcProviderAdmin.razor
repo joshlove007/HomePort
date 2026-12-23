@@ -30,6 +30,11 @@ else if (_provider is not null)
         <MudAlert Severity="Severity.Info" Class="mb-4">Only Admins can change which identity providers HomePort trusts. This is a read-only view.</MudAlert>
     }
 
+    @if (_preset.Id == OidcPresets.Ship && _isAdmin)
+    {
+        <MudText Class="mb-4"><MudLink Href="/admin/oidc/ship/setup">Set up from SHIP's address</MudLink>, with the steps to register HomePort in SHIP.</MudText>
+    }
+
     <MudCard Outlined="true" Class="mb-6">
         <MudCardContent>
             <MudForm Disabled="@(!_isAdmin)">
@@ -241,6 +246,7 @@ else if (_provider is not null)
     {
         OidcPresets.Entra => "Leave empty to use the tenant's.",
         OidcPresets.Synology => "From Synology SSO Server, for example https://nas.example.com/webman/sso/.well-known/openid-configuration.",
+        OidcPresets.Ship => "SHIP's address followed by /.well-known/openid-configuration.",
         "google" => "Leave empty to use Google's.",
         _ => "The provider's /.well-known/openid-configuration address.",
     };
