@@ -74,17 +74,20 @@ public sealed class DockStatusTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
-    public async Task The_user_list_reads_status_from_the_app_and_only_it_may_connect_there()
+    public async Task Admin_pages_may_read_status_from_the_app_but_plan_pages_may_not()
     {
         await DockAsync();
         using var client = await SignedInAsync(GroupLevels.Admin);
 
         using var users = await client.GetAsync(new Uri("/admin/users", UriKind.Relative), Ct);
         using var overview = await client.GetAsync(new Uri("/admin", UriKind.Relative), Ct);
+        using var plans = await client.GetAsync(new Uri("/admin/plans", UriKind.Relative), Ct);
         var html = await users.Content.ReadAsStringAsync(Ct);
 
+        // Admin pages change in place, so whichever was loaded first must reach the app for the user list.
         Assert.Equal("connect-src 'self' https://ship.example.test", ConnectSrc(users));
-        Assert.Equal("connect-src 'self'", ConnectSrc(overview));
+        Assert.Equal("connect-src 'self' https://ship.example.test", ConnectSrc(overview));
+        Assert.Equal("connect-src 'self'", ConnectSrc(plans));
         Assert.Contains("data-url=\"https://ship.example.test/api/dock/v1/status\"", html, StringComparison.Ordinal);
         Assert.Contains("data-signin=\"https://ship.example.test/signin\"", html, StringComparison.Ordinal);
         Assert.Matches("data-hp-dock-status-id=\"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\"", html);

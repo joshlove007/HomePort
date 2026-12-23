@@ -329,18 +329,8 @@
     }, 150);
   }).observe(document.body, { childList: true, subtree: true });
 
-  // Blazor keeps the document, and its Content-Security-Policy, across admin pages, so the policy boundary is crossed by
-  // loading the page: leaving a page that was loaded to read status (its policy reaches the app) for one that doesn't,
-  // and below, arriving at it from a page whose policy doesn't.
-  const startPath = location.pathname;
-  const widened = sources().length > 0;
-
-  new MutationObserver(() => {
-    if (widened && location.pathname !== startPath && sources().length === 0) {
-      location.reload();
-    }
-  }).observe(document.body, { childList: true, subtree: true });
-
+  // Blazor keeps the document, and its Content-Security-Policy, across admin pages. Admin pages are all loaded with a
+  // policy that reaches the app (AdminLayout); a document loaded before the app was paired doesn't, so it loads again.
   document.addEventListener('securitypolicyviolation', event => {
     const source = sources()[0];
     const key = `hp-dock-status-reload:${location.pathname}`;

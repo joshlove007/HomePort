@@ -2,6 +2,8 @@
 @implements IAsyncDisposable
 @using HomePort.Web.Tabs
 @using HomePort.Web.Components.Portal
+@using HomePort.Web.Dock
+@using HomePort.Web.Hosting
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 @inject IServiceScopeFactory Scopes
@@ -11,17 +13,6 @@
 @* Interactive (the admin pages set @rendermode InteractiveServer), so MudBlazor's providers work. The header is the
    portal's own (HomePortHeader, docs/development.md "Header"), so admin and portal are one app; light or dark is its
    shared choice (the homeport_theme cookie), read while prerendering so the first paint is right. *@
-<HeadContent>
-    <link rel="stylesheet" href="@Assets["css/admin.css"]" />
-    <link rel="stylesheet" href="@Assets["css/admin-pages.css"]" />
-    <link rel="stylesheet" href="@Assets["css/admin-lists.css"]" />
-    <script src="@Assets["js/header.js"]" defer></script>
-    <script src="@Assets["js/admin-focus.js"]" defer></script>
-    @* For a docked app's card in the user editor (the Dock spec §8.3). *@
-    <script src="@Assets["js/dock-host.js"]" defer></script>
-    @* For a docked app's account status in the user list (the Dock spec §8.4). *@
-    <script src="@Assets["js/dock-status.js"]" defer></script>
-</HeadContent>
 <MudThemeProvider @ref="_themeProvider" Theme="HomePortTheme.Theme" IsDarkMode="_isDarkMode" ObserveSystemDarkModeChange="false" />
 @((MarkupString)ThemeStyle)
 <MudPopoverProvider />
@@ -167,6 +158,10 @@
         {
             var frontDoor = await PortalMode.IsFrontDoorAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None);
             _visibleItems = AdminNav.ForMode(AdminNav.Items.Where(item => user.Meets(item.MaxLevel)), frontDoor);
+            if (HttpContext is not null)
+            {
+                await AllowStatusReadsAsync(scope.ServiceProvider, user, HttpContext);
+            }
         }
         _folded = ParseFolded(NavFolded, AdminNav.Arrange(_visibleItems).Select(group => group.Group).OfType<string>());
         if (user.Meets(GroupLevels.Admin))
@@ -174,6 +169,26 @@
             await CountPlansAsync();
             // The layout outlives page changes: a plan approved or rejected on its page updates the count.
             Changes.Saved += OnSaved;
+        }
+    }
+
+    // Admin pages change in place and keep the policy of whichever one was loaded, so every one lets the user list read a
+    // docked app's account status (the Dock spec §8.4). Without this, going to or from Users reloads the whole page.
+    // Plan and logbook pages keep their stricter policy.
+    private async Task AllowStatusReadsAsync(IServiceProvider services, CurrentUser user, HttpContext http)
+    {
+        var path = http.Request.Path;
+        if (http.Response.HasStarted || !SecurityHeaders.IsCredentialPath(path) || SecurityHeaders.IsTopLevelOnly(path))
+        {
+            return;
+        }
+
+        var status = await DockStatus.FindAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>(),
+            user.GroupId, new Uri(Navigation.BaseUri), http.RequestAborted, services);
+        if (status is not null)
+        {
+            http.Response.Headers.ContentSecurityPolicy =
+                SecurityHeaders.CredentialCsp(services.GetRequiredService<HomePortOptions>().FrameAncestors, [status.Origin]);
         }
     }
 

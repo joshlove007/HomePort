@@ -479,9 +479,9 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   failure with a 4xx, as the Plex, Emby and Jellyfin compat reads do with 401 "API error" and 422 "connection error":
   they call `UpstreamReads.Failed(http)`, which gate refusals with the same statuses never do). Facts only admins may see (database, backups,
   two-factor sign-in of admins, the importer) are left out for co-admins.
-- Admin pages don't use `<HeadContent>`: only the last one rendered shows, and AdminLayout's carries `admin.css` and
-  `header.js`. A page that needs its own stylesheet links it in its body (as the users, single sign-on and audit pages
-  do with `css/admin-access.css`).
+- Admin pages don't use `<HeadContent>`: the live HeadOutlet rebuilds it when it starts, dropping its styles for a
+  moment, so the admin stylesheets and scripts are in `App.razor`'s static head. A page that needs its own stylesheet
+  links it in its body (as the users, single sign-on and audit pages do with `css/admin-access.css`).
 - Times on admin pages: wrap the page in `<BrowserZone>` and show each time with `<LocalTime Value="..." />` ("3 hours
   ago", the full date and time in the viewer's own time zone on hover and focus; UTC until the browser has answered).
   "Yesterday" and "3 days ago" count calendar days in that zone, and the words move on once a minute while the page is
@@ -1003,7 +1003,8 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   after each welcome and when `data-dock-subject` changes, applies `dock:resize` (height only, clamped from `minHeight`
   to 4,000 px, 10 a second), turns `dock:open` into `/tab/<name>?at=<path>` (2 a second per app), and sets the box's
   `data-state` (`ready`, or `nohello` after 4 s, which shows the link to the tab). Pages with a surface send COOP
-  `same-origin-allow-popups`, as the portal does.
+  `same-origin-allow-popups`, as the portal does. So the card doesn't pop in after the page, an account page stays
+  hidden until it says hello (plus 100 ms to draw), at most 0.8 s (`app.css`); past that the card shows a placeholder.
   `DockSurfaces.Subject` validates the manifest-declared `container`, `project` and `hostname` kinds; `admin.user`
   implicitly takes `user`. The frame carries the kind separately and `dock-host.js` rechecks it before `dock:context`.
   New subject kinds on a known surface need pairing again. The Rigging wiring UI itself is not implemented.
@@ -1017,9 +1018,10 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   `status`, declaring `status.path`), and where its sign-in is (the `signin` link, else `embed.url`). Admin › Users adds
   a column of `[data-hp-dock-status-id]` cells (the `objectGUID`, Active Directory only) and a
   `[data-hp-dock-status-source]`; Account › Security adds a source with `data-self` when the app's card isn't there.
-  Only those pages' responses widen `connect-src` to the app's exact origin (`SecurityHeaders.BuildContentSecurityPolicy`'s
-  `connectSources`); an admin page reached without a full load reloads once on the CSP violation to get its own.
-  `dock-status.js` (loaded by `AdminLayout` and the Security page) fetches `?ids=` (100 a request, `credentials:
+  Admin pages change in place and keep the first page's policy, so every admin page's response widens `connect-src` to
+  the app's exact origin (`AdminLayout`, plan and logbook pages excepted), and so does Account › Security; a document loaded before
+  the app was paired reloads once on the CSP violation to get its own.
+  `dock-status.js` (loaded on admin pages and the Security page) fetches `?ids=` (100 a request, `credentials:
   'include'`, `Dock-Request: 1`) or `?ids=self`, drops any object with a wrong type, draws chips and filters with
   `textContent`, shows `self` only when its id is the person's, and shows the sign-in prompt on 401, reading again on
   focus. Nothing it reads reaches the server (the Users page is server-interactive, but the cells are plain DOM the

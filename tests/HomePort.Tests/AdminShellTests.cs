@@ -97,6 +97,19 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Admin_styles_are_in_the_static_head_not_the_live_one()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-static-head", GroupLevels.Admin));
+
+        var html = await GetHtmlAsync(client, "/admin");
+
+        // What the live HeadOutlet renders sits after its marker, and is rebuilt (unstyled for a moment) when it starts.
+        var style = Regex.Match(html, "href=\"css/admin[^\"]*\\.css\"").Index;
+        var live = html.IndexOf("<!--Blazor:", StringComparison.Ordinal);
+        Assert.True(style > 0 && live > 0 && style < live, $"admin.css at {style}, live head at {live}");
+    }
+
+    [Fact]
     public async Task Folded_groups_are_remembered_and_the_open_pages_group_never_folds()
     {
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-folded", GroupLevels.Admin));
