@@ -432,6 +432,10 @@
     details.type = 'button';
     details.className = 'hp-icon-button hp-widget-icon-button hp-down-details';
     details.setAttribute('data-hp-chip-details', '');
+    const controls = part(card, 'expand')?.getAttribute('aria-controls');
+    if (controls) {
+      details.setAttribute('aria-controls', controls);
+    }
     details.append(...[svgOf(card)].filter(Boolean));
     chip.append(...[logo, text, retry, details].filter(Boolean));
 
@@ -532,6 +536,9 @@
     }
   };
 
+  const announcementFor = card => [...(card.closest('.hp-home')?.querySelectorAll('[data-hp-announcement]') ?? [])]
+    .find(element => element.dataset.hpAnnouncement === card.dataset.hpWidget);
+
   const showProblem = (card, problem) => {
     const panel = part(card, 'problem');
     if (!panel) {
@@ -544,6 +551,13 @@
       const text = part(card, 'problem-text');
       if (text) {
         text.textContent = problem.text;
+      }
+    }
+    const announcement = announcementFor(card);
+    if (announcement) {
+      const message = problem?.text ?? '';
+      if (announcement.textContent !== message) {
+        announcement.textContent = message;
       }
     }
   };
@@ -756,6 +770,10 @@
 
   // Refresh and Retry: the card and every region inside it, now. A chip's Retry and details toggle act on its card.
   const retryCard = card => {
+    const announcement = announcementFor(card);
+    if (announcement) {
+      announcement.textContent = '';
+    }
     load(card);
     regions.filter(region => region !== card && card.contains(region) && visible(region)).forEach(load);
   };
