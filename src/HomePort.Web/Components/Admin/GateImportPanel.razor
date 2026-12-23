@@ -54,6 +54,10 @@
                 {
                     <MudAlert Severity="Severity.Success" Dense="true" Class="mb-2">Imported. The gate uses the new rules now.</MudAlert>
                 }
+                else if (_draft.NothingToApply)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">Nothing to apply: the gate already matches this file.</MudAlert>
+                }
                 else
                 {
                     <MudText Typo="Typo.body2" Class="mb-2">Preview: this is what applying the file does.</MudText>

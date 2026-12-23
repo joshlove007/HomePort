@@ -481,7 +481,10 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
             ["/"] = (200, "text/html", "<html><head><title>Jellyfin</title><script src=\"/web/main.js\"></script><link href=\"/web/a.css\"></head></html>", null),
             ["/broken/"] = (200, "text/html", "<script src=\"/broken/missing.js\"></script>", null),
             ["/away/"] = (302, "text/plain", "", "https://elsewhere.example.net/"),
+            ["/x/"] = (200, "text/html", "<base href=\"/x\"><script src=\"main.js\"></script>", null),
             ["/base/"] = (200, "text/html", "<base href=\"/\"><a href=\"x\">x</a>", null),
+            ["/cdn/"] = (200, "text/html", "<base href=\"https://cdn.example.net/assets/\"><a href=\"x\">x</a>", null),
+            ["/plain/"] = (200, "text/html", "<base href=\"http://portal.example.com/plain/\"><a href=\"x\">x</a>", null),
             ["/hostcookie/"] = (200, "text/html", "COOKIE:__Host-sid=1; Path=/; Secure\n<html><a href=\"x\">x</a></html>", null),
             ["/relative/"] = (302, "text/plain", "", "login"),
             ["/relative/login"] = (200, "text/html", "<html><title>Sign in</title></html>", null),
@@ -491,14 +494,20 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
         var test = new AppAddressTest(client);
         const string portal = "https://portal.example.com";
 
-        var good = await test.RunAsync(backend.Url, portal, "/good", strip: false, "Good", Cancel);
-        var rootLinks = await test.RunAsync(backend.Url, portal, "/jellyfin", strip: true, "Media", Cancel);
-        var missing = await test.RunAsync(backend.Url, portal, "/nothing", strip: false, "Sonarr", Cancel);
-        var broken = await test.RunAsync(backend.Url, portal, "/broken", strip: false, "App", Cancel);
-        var away = await test.RunAsync(backend.Url, portal, "/away", strip: false, "App", Cancel);
-        var baseTag = await test.RunAsync(backend.Url, portal, "/base", strip: false, "App", Cancel);
-        var hostCookie = await test.RunAsync(backend.Url, portal, "/hostcookie", strip: false, "Jellyfin", Cancel);
-        var relative = await test.RunAsync(backend.Url, portal, "/relative", strip: false, "App", Cancel);
+        var good = await test.RunAsync(At(backend, "/good"), portal, "Good", Cancel);
+        var rootLinks = await test.RunAsync(At(backend, "/jellyfin", strip: true), portal, "Media", Cancel);
+        var missing = await test.RunAsync(At(backend, "/nothing"), portal, "Sonarr", Cancel);
+        var broken = await test.RunAsync(At(backend, "/broken"), portal, "App", Cancel);
+        var away = await test.RunAsync(At(backend, "/away"), portal, "App", Cancel);
+        var baseTag = await test.RunAsync(At(backend, "/base"), portal, "App", Cancel);
+        var cdn = await test.RunAsync(At(backend, "/cdn"), portal, "App", Cancel);
+        Assert.True(cdn.Works, cdn.Summary);
+        // "main.js" resolves to /main.js, even when the prefix is the folder's only letter.
+        Assert.False((await test.RunAsync(At(backend, "/x"), portal, "App", Cancel)).Works);
+        var plain = await test.RunAsync(At(backend, "/plain"), portal, "App", Cancel);
+        Assert.Contains(plain.Problems, problem => problem.Contains("go to http://portal.example.com instead of https://portal.example.com", StringComparison.Ordinal));
+        var hostCookie = await test.RunAsync(At(backend, "/hostcookie"), portal, "Jellyfin", Cancel);
+        var relative = await test.RunAsync(At(backend, "/relative"), portal, "App", Cancel);
 
         Assert.True(relative.Works, relative.Summary);
         Assert.True(good.Works, good.Summary);
@@ -514,6 +523,48 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
         Assert.Equal(["This app uses __Host- cookies, which can't work under a path; use a subdomain."], hostCookie.Problems);
         Assert.Contains("subdomain", hostCookie.Hint, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task The_address_test_follows_cookies_and_the_apps_host_setting()
+    {
+        var hosts = new List<string>();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        await using var backend = builder.Build();
+        backend.Run(context =>
+        {
+            hosts.Add(context.Request.Host.Value!);
+            // Signs a first visit in with a cookie and a redirect, as many apps do.
+            if (context.Request.Cookies.ContainsKey("sid"))
+            {
+                context.Response.ContentType = "text/html";
+                return context.Response.WriteAsync("<base href=\"/app\"><a href=\"x\">x</a>");
+            }
+
+            context.Response.Headers.SetCookie = "sid=1; Path=/";
+            context.Response.Redirect("/app/");
+            return Task.CompletedTask;
+        });
+        await backend.StartAsync(Cancel);
+        using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
+        var app = new GatedApp { Host = "portal.example.com", PathPrefix = "/app", BackendUrl = backend.Urls.First() + "/", PreserveHost = false };
+
+        var report = await new AppAddressTest(client).RunAsync(app, "https://portal.example.com", "App", Cancel);
+
+        // Only the base tag is wrong: without its slash, "x" resolves to /x.
+        Assert.Equal(["Its pages set <base href=\"/app\">, so their links point outside /app/."], report.Problems);
+        Assert.All(hosts, host => Assert.StartsWith("127.0.0.1:", host, StringComparison.Ordinal));
+
+        // A cookie the gate wouldn't pass on isn't sent here either.
+        app.ForwardCookies = GateCookieForwarding.OnlyNamed;
+        var withheld = await new AppAddressTest(client).RunAsync(app, "https://portal.example.com", "App", Cancel);
+
+        Assert.Equal(["App answers HTTP 302 at /app/."], withheld.Problems);
+    }
+
+    private static GatedApp At(PageBackend backend, string prefix, bool strip = false) =>
+        new() { Host = "portal.example.com", PathPrefix = prefix, StripPathPrefix = strip, BackendUrl = backend.Url.AbsoluteUri };
 
     [Theory]
     [InlineData("qBittorrent", "Strip the prefix")]
