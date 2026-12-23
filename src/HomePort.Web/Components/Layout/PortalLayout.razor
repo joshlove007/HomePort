@@ -15,7 +15,7 @@
 <div class="hp-portal" data-theme="@(_header.Theme == HeaderTheme.System ? null : _header.Theme)" data-nav="@_menu.Navigation"
      data-icon-tiles="@(_menu.Settings.SubtleIconTiles ? "subtle" : null)" data-hp-app-search="@(_menu.NoAppSearch ? "off" : null)" data-enhance-nav="false">
     @* The first stop for the keyboard: straight past the header and the menu (portal.js focuses the content). *@
-    <a class="hp-skip-link" href="#hp-main" data-hp-skip>Skip to content</a>
+    <a class="hp-skip-link" href="#hp-main" data-hp-skip lang="@_text.LanguageAttribute">@_text["SkipToContent"]</a>
     <HomePortHeader Model="_header" />
     @if (_switcher.Count > 0)
     {
@@ -90,6 +90,7 @@
     private IReadOnlyList<QuickSwitcherEntry> _switcher = [];
     private string _storeKey = "guest";
     private string? _plexSso;
+    private UiText _text = UiText.ForLanguage("en");
 
     private RenderFragment Unsorted => @<ul class="hp-tablist hp-unsorted">
         @foreach (var tab in _menu.Unsorted)
@@ -100,6 +101,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        _text = UiText.For(HttpContext.Request);
         // While showing the error page, don't touch the database again: it may be what failed.
         var failed = HttpContext.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is not null;
         _menu = failed ? PortalMenu.Empty : await PortalMenu.GetAsync(HttpContext);

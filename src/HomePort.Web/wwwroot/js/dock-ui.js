@@ -218,6 +218,7 @@
     li.setAttribute('role', 'presentation');
     li.className = 'hp-palette-group';
     li.dataset.hpDockRow = '';
+    li.lang = 'en';
     li.textContent = text;
     return li;
   };
@@ -231,6 +232,7 @@
     a.id = `hp-dock-option-${++rows}`;
     a.setAttribute('role', 'option');
     a.setAttribute('aria-selected', 'false');
+    a.lang = 'und';
     a.tabIndex = -1;
     a.href = tabHref(pane, path);
     a.dataset.hpDockOpen = pane.dataset.tab;

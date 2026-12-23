@@ -16,6 +16,8 @@
   // The round close button, or Cancel on phones (app.css shows one of them).
   const closeButtons = [...palette.querySelectorAll('button[data-hp-palette-close]')];
   const empty = palette.querySelector('.hp-palette-empty');
+  const box = palette.querySelector('.hp-palette-box');
+  const count = palette.querySelector('[data-hp-palette-count]');
   const options = [...palette.querySelectorAll('[role="option"]')];
   let active = null;
   let opener = null;
@@ -70,6 +72,18 @@
   // In the order shown: filter() moves the best matches to the top.
   const visible = () => [...palette.querySelectorAll('[role="listbox"] > li:not([hidden]) > [role="option"]')];
 
+  const announceCount = () => {
+    if (!count || !isOpen()) {
+      return;
+    }
+    const total = visible().length;
+    const message = total === 0 ? box.dataset.hpNoResults : total === 1 ? box.dataset.hpOneResult : box.dataset.hpManyResults;
+    const text = message.replace('{0}', String(total));
+    if (count.textContent !== text) {
+      count.textContent = text;
+    }
+  };
+
   const setActive = option => {
     active?.setAttribute('aria-selected', 'false');
     active = option;
@@ -99,9 +113,14 @@
     });
     empty.hidden = matches.length > 0;
     setActive(matches[0]?.entry.option ?? null);
+    announceCount();
   };
 
   const isOpen = () => !palette.hidden;
+  const setExpanded = open => {
+    input.setAttribute('aria-expanded', String(open));
+    document.querySelectorAll('[data-hp-palette-open]').forEach(button => button.setAttribute('aria-expanded', String(open)));
+  };
 
   // Where focus goes back to. Opening closes the launcher and the menus, so for something inside one of those it's the
   // button that opens it (the item itself is about to be hidden).
@@ -145,6 +164,7 @@
       popup.open = false;
     });
     palette.hidden = false;
+    setExpanded(true);
     input.value = '';
     filter();
     announce();
@@ -156,6 +176,10 @@
       return;
     }
     palette.hidden = true;
+    setExpanded(false);
+    if (count) {
+      count.textContent = '';
+    }
     document.dispatchEvent(new CustomEvent('hp:paletteclose'));
     if (refocus) {
       restoreFocus();
@@ -185,6 +209,7 @@
       setActive(shown[0] ?? null);
     }
     empty.hidden = shown.length > 0;
+    announceCount();
   });
 
   palette.addEventListener('keydown', event => {

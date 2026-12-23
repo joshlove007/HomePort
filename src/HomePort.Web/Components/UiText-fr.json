@@ -1,0 +1,19 @@
+{
+  "SkipToContent": "Aller au contenu",
+  "GoTo": "Aller à",
+  "Search": "Rechercher",
+  "SearchApps": "Rechercher des applications",
+  "SearchAppsAndAdmin": "Rechercher des applications et des pages d’administration",
+  "CloseSearch": "Fermer la recherche",
+  "CloseEscape": "Fermer (Échap)",
+  "Cancel": "Annuler",
+  "Results": "Résultats",
+  "NothingMatches": "Aucun résultat.",
+  "NoResults": "Aucun résultat",
+  "OneResult": "1 résultat",
+  "ManyResults": "{0} résultats",
+  "ToMove": "pour se déplacer",
+  "ToOpen": "pour ouvrir",
+  "ToClose": "pour fermer",
+  "NewWindow": "(s’ouvre dans une nouvelle fenêtre)"
+}

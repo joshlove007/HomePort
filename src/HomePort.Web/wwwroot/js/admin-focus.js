@@ -8,6 +8,16 @@
     return;
   }
 
+  document.addEventListener('click', event => {
+    if (event.target instanceof Element && event.target.closest('[data-hp-skip]')) {
+      const main = document.getElementById('hp-admin-main');
+      if (main) {
+        event.preventDefault();
+        main.focus();
+      }
+    }
+  });
+
   let lastFocused = null;
   let opener = null;
 

@@ -282,6 +282,79 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Quick_switcher_exposes_its_expanded_state_and_live_result_count()
+    {
+        await SeedAsync(Iframe("Switch Accessible", GroupLevels.User, order: 1));
+        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync("switch-accessible", GroupLevels.User));
+
+        var html = await user.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+
+        Assert.Contains("data-hp-palette-open aria-haspopup=\"dialog\" aria-controls=\"hp-palette\" aria-expanded=\"false\"", html, StringComparison.Ordinal);
+        Assert.Contains("role=\"combobox\" aria-autocomplete=\"list\" aria-expanded=\"false\"", html, StringComparison.Ordinal);
+        Assert.Contains("role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"hp-palette-label\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-hp-no-results=\"No results\" data-hp-one-result=\"1 result\" data-hp-many-results=\"{0} results\"", html, StringComparison.Ordinal);
+        Assert.Contains("role=\"status\" aria-live=\"polite\" aria-atomic=\"true\" data-hp-palette-count", html, StringComparison.Ordinal);
+        Assert.Contains("tabindex=\"-1\" lang=\"und\" href=", html, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("fr-CA,fr;q=0.8,en;q=0.5", "fr", "Aller au contenu", "Rechercher des applications", "Fermer la recherche", "Aucun résultat")]
+    [InlineData("en-US,en;q=0.9,fr;q=0.5", "en", "Skip to content", "Search apps", "Close search", "No results")]
+    [InlineData("de-DE,xx;q=0.5", "en", "Skip to content", "Search apps", "Close search", "No results")]
+    [InlineData("fr;q=0,en;q=0.5", "en", "Skip to content", "Search apps", "Close search", "No results")]
+    [InlineData("fr;q=invalid,xx", "en", "Skip to content", "Search apps", "Close search", "No results")]
+    public async Task Browser_language_translates_chrome_without_mislabeling_the_English_document(string header, string language, string skip, string search, string close, string noResults)
+    {
+        using var factory = new HomePortFactory();
+        await factory.UpdateAsync(db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Language tab", Url = "https://language.example.test", Type = TabType.Iframe, Enabled = true, GroupId = GroupLevels.Guest });
+            return db.SaveChangesAsync(Ct);
+        });
+        using var guest = factory.AnonymousClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/", UriKind.Relative));
+        request.Headers.TryAddWithoutValidation("Accept-Language", header);
+
+        using var response = await guest.SendAsync(request, Ct);
+        var html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync(Ct));
+
+        Assert.Contains("<html lang=\"en\">", html, StringComparison.Ordinal);
+        Assert.Contains($"data-hp-skip{(language == "fr" ? " lang=\"fr\"" : "")}>{skip}</a>", html, StringComparison.Ordinal);
+        Assert.Contains($"placeholder=\"{search}\"", html, StringComparison.Ordinal);
+        Assert.Contains($"aria-label=\"{close}\"", html, StringComparison.Ordinal);
+        Assert.Contains($"data-hp-no-results=\"{noResults}\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-hp-name=\"Language tab\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task French_resources_cover_every_English_key_and_admin_keeps_a_keyboard_skip_link()
+    {
+        using var factory = new HomePortFactory();
+        var english = HomePort.Web.Components.UiText.ForLanguage("en");
+        var french = HomePort.Web.Components.UiText.ForLanguage("fr");
+        foreach (var key in new[] { "SkipToContent", "GoTo", "Search", "SearchApps", "SearchAppsAndAdmin", "CloseSearch", "CloseEscape", "Cancel", "Results", "NothingMatches", "NoResults", "OneResult", "ManyResults", "ToMove", "ToOpen", "ToClose", "NewWindow" })
+        {
+            Assert.NotEqual(english[key], french[key]);
+        }
+        Assert.Equal("en", english.Language);
+        Assert.Equal("fr", french.Language);
+        Assert.Null(english.LanguageAttribute);
+        Assert.Equal("fr", french.LanguageAttribute);
+
+        using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync("language-admin", GroupLevels.Admin));
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/admin", UriKind.Relative));
+        request.Headers.TryAddWithoutValidation("Accept-Language", "fr");
+        using var response = await admin.SendAsync(request, Ct);
+        var html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync(Ct));
+        var body = html[html.IndexOf("<body", StringComparison.Ordinal)..];
+        var skip = body.IndexOf("<a class=\"hp-skip-link hp-admin-skip\" href=\"#hp-admin-main\" data-hp-skip lang=\"fr\">Aller au contenu</a>", StringComparison.Ordinal);
+        Assert.True(skip >= 0);
+        Assert.DoesNotMatch("<(a|button|input|select|textarea|summary|iframe)[\\s>]", body[..skip]);
+        Assert.Contains("id=\"hp-admin-main\" tabindex=\"-1\"", html, StringComparison.Ordinal);
+        Assert.Contains("placeholder=\"Rechercher des applications et des pages d’administration\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Pages_start_with_a_skip_link_and_nothing_takes_focus_on_load()
     {
         await SeedAsync(Iframe("Skip Shell", GroupLevels.User, order: 1));
