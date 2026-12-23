@@ -371,7 +371,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   `PasswordRecovery.DirectoryResetLink` is `loginResetUrl`, else the portal's forgot page.
 - **Password expiry** (`SelfService/PasswordExpiry.cs`): an Active Directory sign-in also asks for
   `msDS-UserPasswordExpiryTimeComputed` in the lookup it does as the person; `PasswordCheck.PasswordExpires` (kept
-  across the two-factor step in `TwoFactorPending.Entry`) lands in `Session.PasswordExpires`, and
+  across the two-factor step in `TwoFactorPending.Entry`) lands in `Session.PasswordExpires`, as does a single
+  sign-on's `ship_pwd_expires_at` claim (`OidcSessionInfo`), and
   `Components/Layout/PasswordExpiryBanner.razor` in the portal layout reads only that column. Dismissing sets a
   browser-session cookie derived from the session id (`js/password-expiry.js`).
 - The pages (`Components/Portal/RecoverPassword.razor`, `ResetPassword.razor`, `Register.razor`,

@@ -78,7 +78,7 @@ internal static class PasswordExpiry
         Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"homeport-password-notice:{sessionId}")))[..16];
 
     /// <summary>
-    /// The reminder for the signed-in session of <paramref name="http"/>, or null: not an Active Directory sign-in, not
+    /// The reminder for the signed-in session of <paramref name="http"/>, or null: no expiry known for this sign-in, not
     /// due yet, or closed for this session (the dismiss cookie). Read for the portal's announcement bar.
     /// </summary>
     public static async Task<PasswordReminder?> ReminderAsync(HttpContext http, DateTime now)
@@ -95,7 +95,7 @@ internal static class PasswordExpiry
         }
 
         var services = http.RequestServices;
-        // Only sessions an Active Directory sign-in started have an expiry; everyone else stops at this one lookup.
+        // Only an Active Directory sign-in, or a single sign-on that says when (SHIP), has one; everyone else stops here.
         var expires = await services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
             .Where(s => s.Id == sessionId)
             .Select(s => s.PasswordExpires)

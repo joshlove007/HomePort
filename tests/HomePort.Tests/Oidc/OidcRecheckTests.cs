@@ -99,6 +99,21 @@ public sealed class OidcRecheckTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
     }
 
+    [Fact]
+    public async Task A_recheck_that_says_the_password_never_expires_drops_the_date()
+    {
+        _test.Idp.Claims["ship_pwd_expires_at"] = DateTimeOffset.UtcNow.AddDays(3).ToString("O");
+        using var client = await SignedInAsync(recheckHours: 4);
+        Assert.NotNull((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).PasswordExpires);
+        _test.Time.Offset = TimeSpan.FromHours(5);
+
+        var authorize = await StartRecheckAsync(client, "/account/security");
+        _test.Idp.Claims["ship_pwd_expires_at"] = "never";
+        using var back = await CallbackAsync(client, authorize, $"code={_test.Idp.Approve(authorize)}");
+
+        Assert.Null((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).PasswordExpires);
+    }
+
     [Theory]
     [InlineData("login_required")]
     [InlineData("interaction_required")]

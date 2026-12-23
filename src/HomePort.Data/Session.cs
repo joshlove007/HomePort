@@ -42,7 +42,8 @@ public sealed class Session
 
     /// <summary>
     /// When the person's password expires, as Active Directory said while they signed in with it (UTC). Null for other
-    /// sign-ins, other directories and passwords that never expire. Only the portal's expiry banner reads it.
+    /// sign-ins, other directories and passwords that never expire. A single sign-on whose ID token says when
+    /// (<c>ship_pwd_expires_at</c>) sets it too. Only the portal's expiry banner reads it.
     /// </summary>
     public DateTime? PasswordExpires { get; set; }
 
