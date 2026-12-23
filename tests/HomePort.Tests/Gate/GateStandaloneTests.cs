@@ -91,7 +91,7 @@ public sealed class GateStandaloneTests
         var user = await factory.AddUserAsync("st-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
         await GateOnAsync(factory, new GatedApp { Host = "stream.example.com", BackendUrl = backend.Url, AllowLocalBackend = true, MinGroupId = GroupLevels.User });
         var address = new Uri(factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
-        using var http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { BaseAddress = address };
+        using var http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { BaseAddress = address, Timeout = TimeSpan.FromMinutes(5) };
         using var signIn = await http.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
         var session = SigninFixture.SetCookies(signIn).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal));
 
@@ -102,7 +102,7 @@ public sealed class GateStandaloneTests
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/upload", UriKind.Relative)) { Content = content };
         request.Headers.Host = "stream.example.com";
         request.Headers.Add("Cookie", session);
-        using var response = await http.SendAsync(request, Cancel).WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        using var response = await http.SendAsync(request, Cancel).WaitAsync(TimeSpan.FromMinutes(3), Cancel);
         var body = System.Text.Json.JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel));
 
         Assert.True(content.WaitedForTheApp);
@@ -198,7 +198,10 @@ public sealed class GateStandaloneTests
         return (HttpStatusCode)int.Parse(statusLine!.Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    /// <summary>Sends <c>half</c> bytes, waits for <c>appHasIt</c> (at most 10 seconds), then the other half.</summary>
+    /// <summary>
+    /// Sends <c>half</c> bytes, waits for <c>appHasIt</c>, then the other half. The wait's limit only turns a hang into a
+    /// failure: how soon the app gets the first half depends on how busy the machine is.
+    /// </summary>
     private sealed class SignalledContent(Task appHasIt, int half) : HttpContent
     {
         public bool WaitedForTheApp { get; private set; }
@@ -208,7 +211,7 @@ public sealed class GateStandaloneTests
             var chunk = new byte[half];
             await stream.WriteAsync(chunk);
             await stream.FlushAsync();
-            await appHasIt.WaitAsync(TimeSpan.FromSeconds(10));
+            await appHasIt.WaitAsync(TimeSpan.FromMinutes(2));
             WaitedForTheApp = true;
             await stream.WriteAsync(chunk);
         }

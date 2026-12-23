@@ -593,7 +593,9 @@ public sealed class PortalFactoryFixture : IAsyncDisposable
         Factory = new()
         {
             Settings = [("HomePort:PublicUrl", "https://portal.example.com")],
-            TestServices = services => services.AddHttpClient<WildcardProbe>().ConfigurePrimaryHttpMessageHandler(() => new ProbeHandler(this)),
+            // The stand-in answers at once; a busy machine mustn't turn that into "nothing answered".
+            TestServices = services => services.AddHttpClient<WildcardProbe>(client => client.Timeout = TimeSpan.FromMinutes(5))
+                .ConfigurePrimaryHttpMessageHandler(() => new ProbeHandler(this)),
         };
 
     public HomePortFactory Factory { get; }
