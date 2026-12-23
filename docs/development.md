@@ -837,11 +837,14 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   kept gutter (`scrollbar-gutter: stable`, no shift when scrolling starts), a rounded thumb in the text colour at low
   opacity, no track or arrows; `scrollbar-width`/`scrollbar-color` for Firefox only.
 - **Same-window tabs.** `Tab.SameWindow` only counts for new-window tabs (`MenuTab.SameWindow`):
-  `TabLink` renders a plain link (no `target`, `rel="noopener noreferrer"`, no new-window arrow) and the quick switcher
+  `TabLink` renders a plain link (no `target`, no new-window arrow) and the quick switcher
   opens it in place. The tab editor's first question, "How should people open it?", is `Components/Admin/TabOpensChoice.razor` (cards
   with native radio buttons; its `MoreChoices` slot is where other features add answers such as Docked), which also says
   whether the address's host is a gated app with the HomePort bar on, and in which style (`GateConfig.Routes`,
   `GateRoute.InjectBar`, `GateRoute.BarStyle`).
+- **Links to apps** (tabs, app cards, the SHIP widget, the password portal's links) use `rel="noopener"` without
+  `noreferrer`, so the app sees HomePort's origin (only that, by `Referrer-Policy`) and can tell the click came from it.
+  Links to outside content (bookmarks, announcement text, RSS entries) keep `noreferrer`.
   Organizr-compatible rows (`CompatRows.Tab`) never show `SameWindow`.
 - **HomePort bar (docs/gate.md).** `Gate/Proxy/BarInjection.cs` holds the gate's request and
   response transforms (registered last in `GateTransforms.Apply`, because writing the body sends the headers; any

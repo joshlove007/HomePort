@@ -31,6 +31,7 @@ internal static class DockGrants
         new("account.profile", "Profile card", "{0}'s card for each person's directory details, on Account › Profile."),
         new("account.security", "Password card", "{0}'s password and sign-in security card, on Account › Security."),
         new("admin.user", "User editor card", "{0}'s directory actions for the person being edited, in Admin › Users. It tells {0} which person that is."),
+        new("rigging.wire", "Wiring card", "{0}'s form for wiring an app up, when adding a tab in Admin › Tabs. It tells {0} the host name of the address being added."),
     ];
 
     /// <summary>The capabilities that apply in a surface frame (protocol §8.3); the rest don't.</summary>

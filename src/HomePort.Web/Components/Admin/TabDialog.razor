@@ -104,6 +104,22 @@
                     </MudGrid>
                 </section>
 
+                @if (_wire is { } wire)
+                {
+                    <section aria-label="@($"Wire it with {wire.TabName}")">
+                        @if (_wiring)
+                        {
+                            <h3 class="hp-dialog-section-title">Wire it with @wire.TabName</h3>
+                            <HomePort.Web.Components.Portal.DockSurfaceFrame View="wire" Title="@($"{wire.TabName}: wire an app")" Subject="@_wireHost" SubjectKind="hostname" />
+                        }
+                        else
+                        {
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Cable" OnClick="StartWiring">Wire it with @wire.TabName</MudButton>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">Not reachable at its own address yet? @wire.TabName can set that up here.</MudText>
+                        }
+                    </section>
+                }
+
                 @if (Tab.Type == TabType.NewWindow)
                 {
                     <section aria-labelledby="tab-address">
@@ -300,6 +316,12 @@
     // The app HomePort made for this tab before, if any: then the address is its, and only "where it really runs" changes.
     private Data.GatedApp? _managed;
 
+    // A docked app's rigging.wire card (Dock §8.3) for the app being added, shown in place once asked for, and the host
+    // name it's told: the address's, once it's been left rather than as it's typed.
+    private HomePort.Web.Dock.DockSurfaceView? _wire;
+    private bool _wiring;
+    private string? _wireHost;
+
     private TabAppAddress? _address;
 
     /// <summary>Reloads the tab list after the Dock part saved something itself (docking by hand, a manifest update).</summary>
@@ -438,6 +460,13 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (IsNew && IsAdmin)
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            _wire = await HomePort.Web.Dock.DockSurfaces.FindAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(),
+                scope.ServiceProvider.GetRequiredService<SettingsStore>(), GroupLevels.Admin, "rigging.wire", CancellationToken.None, scope.ServiceProvider);
+        }
+
         if (!IsNew)
         {
             await using var scope = Scopes.CreateAsyncScope();
@@ -473,6 +502,19 @@
         {
             _touched.Add(field);
         }
+
+        if (field == nameof(Tab.Url))
+        {
+            SettleWireHost();
+        }
+    }
+
+    private void SettleWireHost() => _wireHost = Uri.TryCreate(Tab.Url?.Trim(), UriKind.Absolute, out var url) && url.Scheme is "http" or "https" ? url.IdnHost : null;
+
+    private void StartWiring()
+    {
+        SettleWireHost();
+        _wiring = true;
     }
 
     private void SetUrl(string? url)

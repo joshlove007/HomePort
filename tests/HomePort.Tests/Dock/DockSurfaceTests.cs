@@ -220,6 +220,14 @@ public sealed class DockSurfaceTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public void A_new_wiring_card_needs_approval()
+    {
+        var old = DockManifest.Parse(FakeDockApp.DefaultManifest, FakeDockApp.Origin, out _)!;
+        var fresh = DockManifest.Parse(FakeDockApp.DefaultManifest.Replace("\"pairing\"", "\"surfaces\":{\"rigging.wire\":{\"path\":\"/wire\",\"subjects\":[\"hostname\"]}},\"pairing\"", StringComparison.Ordinal), FakeDockApp.Origin, out _)!;
+        Assert.Equal(["rigging.wire"], new DockUpdate(old, fresh).NewSurfaces);
+    }
+
+    [Fact]
     public void New_subject_kinds_need_approval_again()
     {
         var old = DockManifest.Parse(FakeDockApp.DefaultManifest.Replace("\"pairing\"", "\"surfaces\":{\"rigging.wire\":{\"path\":\"/wire\",\"subjects\":[\"hostname\"]}},\"pairing\"", StringComparison.Ordinal), FakeDockApp.Origin, out _)!;

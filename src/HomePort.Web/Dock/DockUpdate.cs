@@ -24,7 +24,7 @@ internal sealed class DockUpdate(DockManifest old, DockManifest fresh)
     ];
 
     public bool NewSubjects => fresh.Surfaces.Any(surface =>
-        (DockGrants.Surfaces.Any(choice => choice.Token == surface.Name) || surface.Name == "rigging.wire") &&
+        DockGrants.Surfaces.Any(choice => choice.Token == surface.Name) &&
         old.Surfaces.FirstOrDefault(previous => previous.Name == surface.Name) is { } previous && surface.Subjects.Except(previous.Subjects).Any());
 
     public bool NeedsApproval => NewCapabilities.Count > 0 || NewPermissions.Count > 0 || NewSandbox.Count > 0 || NewSurfaces.Count > 0 || NewSubjects;
