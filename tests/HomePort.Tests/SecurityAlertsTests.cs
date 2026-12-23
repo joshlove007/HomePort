@@ -581,8 +581,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal("Delivering to email and ntfy", working.Summary);
         Assert.Equal((AdminStatus.Ok, "Ready", null), (working.Status, working[AlertChannel.Email].Label, working[AlertChannel.Ntfy].Label));
 
-        var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.BackupRestore, s.AgentPlan, s.AppPublic, s.CredentialDue, s.Ntfy.Enabled) =
-            (false, false, false, false, false, false, false, false, false, true));
+        var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.BackupRestore, s.AgentPlan, s.AppPublic, s.CredentialDue, s.AlertsFromRigging, s.AlertsFromShip, s.Ntfy.Enabled) =
+            (false, false, false, false, false, false, false, false, false, false, false, true));
         Assert.Equal((AdminStatus.Off, false, "Off: no alerts are switched on"), (quiet.Status, quiet.Delivering, quiet.Summary));
     }
 
