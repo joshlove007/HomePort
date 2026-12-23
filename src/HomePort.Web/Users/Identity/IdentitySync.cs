@@ -15,8 +15,8 @@ internal sealed record IdentityLink(string Provider, string Issuer, string Subje
 /// Writes what a source says about a person (<see cref="IdentityValues"/>) to their account, after a directory or single
 /// sign-on sign-in and in the scheduled directory refresh. Only the fields that source manages for the account change
 /// (see <see cref="UserIdentity"/>); the short user name never does. A principal name or email another account
-/// already has is never taken: the old value stays, and a warning and a <c>user.attributes-collision</c> audit entry
-/// say which. Other email addresses are delivery addresses, so they're never refused. A sync never changes which account
+/// already has is never taken: the old value stays, and a warning, a <c>user.attributes-collision</c> audit entry and a
+/// <see cref="SyncSkip"/> say which. Other email addresses are delivery addresses, so they're never refused. A sync never changes which account
 /// a sign-in reaches: it runs after the sign-in found the account, needs the very link that sign-in used, and works in
 /// its own database scope and write transaction, so a failure leaves the sign-in alone.
 /// </summary>
@@ -68,7 +68,7 @@ internal static partial class IdentitySync
             {
                 if (principal.Value is { } value && await UserIdentity.TakenByAsync(db, value, user.Id, cancellationToken) is { } other)
                 {
-                    changes.Collision("principal name", other, KeptOld);
+                    changes.Collision(IdentityField.PrincipalName, value, other, KeptOld);
                 }
                 else
                 {
@@ -81,7 +81,7 @@ internal static partial class IdentitySync
             {
                 if (email.Value is { } value && await UserIdentity.TakenByAsync(db, value, user.Id, cancellationToken) is { } other)
                 {
-                    changes.Collision("email", other, KeptOld);
+                    changes.Collision(IdentityField.Email, value, other, KeptOld);
                 }
                 else
                 {
@@ -118,12 +118,21 @@ internal static partial class IdentitySync
                 Audit(db, user, now, "user.attributes", $"{AdminAudit.Describe("User", user.Id, user.Username, changes.Changed)} from {source.Label}");
             }
 
-            foreach (var (field, other, outcome) in changes.Collisions)
+            foreach (var (field, _, other, outcome) in changes.Collisions)
             {
-                LogCollision(logger, user.Id, field, source.Label, other, outcome);
+                var name = Name(field);
+                LogCollision(logger, user.Id, name, source.Label, other, outcome);
                 Audit(db, user, now, "user.attributes-collision",
-                    $"{AdminAudit.Describe("User", user.Id, user.Username)}: the {field} from {source.Label} already belongs to account {other}; {outcome}");
+                    $"{AdminAudit.Describe("User", user.Id, user.Username)}: the {name} from {source.Label} already belongs to account {other}; {outcome}");
             }
+
+            // A field this source didn't answer for this time (null) keeps what it last left out.
+            var answered = new Dictionary<IdentityField, bool>
+            {
+                [IdentityField.PrincipalName] = values.PrincipalName is not null,
+                [IdentityField.Email] = values.Email is not null,
+            };
+            await RecordSkipsAsync(db, user.Id, sourceKey, field => !Mine(field) || answered.GetValueOrDefault(field), changes, now, cancellationToken);
 
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
@@ -178,6 +187,29 @@ internal static partial class IdentitySync
     /// <summary>Whether a joined list fits <see cref="User.OtherEmails"/>.</summary>
     public static bool Fits(string? joined) => (joined?.Length ?? 0) <= User.OtherEmailsLimit;
 
+    // What the user editor shows as left out (SkippedValues): this source's rows, for the fields this sync settled.
+    private static async Task RecordSkipsAsync(
+        HomePortDb db, int userId, string sourceKey, Func<IdentityField, bool> settled, Changes changes, DateTime now, CancellationToken cancellationToken)
+    {
+        var found = changes.Collisions.Select(c => (Field: c.Field.ToString(), c.Value)).ToHashSet();
+        var stored = await db.SyncSkips.Where(s => s.UserId == userId && s.Source == sourceKey).ToListAsync(cancellationToken);
+        foreach (var row in stored)
+        {
+            if (found.Remove((row.Field, row.Value)))
+            {
+                row.Time = now;
+            }
+            else if (!Enum.TryParse<IdentityField>(row.Field, out var field) || settled(field))
+            {
+                db.SyncSkips.Remove(row);
+            }
+        }
+
+        db.SyncSkips.AddRange(found.Select(f => new SyncSkip { UserId = userId, Source = sourceKey, Field = f.Field, Value = f.Value, Time = now }));
+    }
+
+    private static string Name(IdentityField field) => field == IdentityField.PrincipalName ? "principal name" : "email";
+
     private static IdentitySnapshot Snapshot(User user) => new(user.DisplayName, user.PrincipalName, user.Email, user.OtherEmails);
 
     private static void Audit(HomePortDb db, User user, DateTime now, string action, string detail) =>
@@ -187,10 +219,10 @@ internal static partial class IdentitySync
     {
         public List<string> Changed { get; } = [];
 
-        /// <summary>Values another account already has: the field, that account, and what this sync did instead.</summary>
-        public List<(string Field, int Other, string Outcome)> Collisions { get; } = [];
+        /// <summary>Values another account already has: the field, the value, that account, and what this sync did instead.</summary>
+        public List<(IdentityField Field, string Value, int Other, string Outcome)> Collisions { get; } = [];
 
-        public void Collision(string field, int other, string outcome) => Collisions.Add((field, other, outcome));
+        public void Collision(IdentityField field, string value, int other, string outcome) => Collisions.Add((field, value, other, outcome));
     }
 
     [LoggerMessage(EventId = 760, Level = LogLevel.Warning, Message = "User {UserId}: the {Field} from {Source} already belongs to account {OtherUserId}; {Outcome}")]

@@ -135,7 +135,33 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
         Assert.Contains(fixture.Factory.Logs.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains("already belongs to account", StringComparison.Ordinal));
         // Typing the principal name still finds its holder, never Fay.
         Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("held@corp.example"));
+
+        // The user editor shows what was left out and who has it.
+        var skipped = await SkippedAsync(fay.Id);
+        Assert.Equal(
+            [(IdentityField.PrincipalName, "held@corp.example"), (IdentityField.Email, "taken@corp.example")],
+            skipped.OrderBy(s => s.Field).Select(s => (s.Field, s.Value.ToLowerInvariant())));
+        Assert.All(skipped, s => Assert.Equal(("Active Directory", "holder"), (s.SourceLabel, Assert.Single(s.Holders))));
+
+        // Once the holder lets go, it says so until the next sync takes the value and drops the note.
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            var user = await db.Users.SingleAsync(u => u.Id == holder.Id, Cancel);
+            user.PrincipalName = null;
+            await db.SaveChangesAsync(Cancel);
+        });
+        Assert.Empty(Assert.Single(await SkippedAsync(fay.Id), s => s.Field == IdentityField.PrincipalName).Holders);
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("fay"));
+        Assert.Equal("held@corp.example", (await UserAsync("fay")).PrincipalName);
+        Assert.Equal([IdentityField.Email], (await SkippedAsync(fay.Id)).Select(s => s.Field).Order());
+
+        // Without the directory link there's nothing to say any more.
+        await fixture.Factory.UpdateAsync(db => db.ExternalLogins.Where(l => l.UserId == fay.Id).ExecuteDeleteAsync(Cancel));
+        Assert.Empty(await SkippedAsync(fay.Id));
     }
+
+    private Task<IReadOnlyList<SkippedValue>> SkippedAsync(int userId) =>
+        fixture.WithScopeAsync(s => SkippedValues.ForAsync(s.GetRequiredService<HomePortDb>(), userId, Cancel));
 
     [Fact]
     public async Task Managed_fields_follow_the_directory_even_when_it_empties_them_but_unmapped_ones_keep_what_an_admin_set()

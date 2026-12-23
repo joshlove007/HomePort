@@ -227,7 +227,8 @@ attributes section (`Components/Admin/UserAttributesSection.razor`, Admins only)
   in its own scope and write transaction; failures never affect the sign-in. A value the source no longer has clears
   the field; an entry that couldn't be read changes nothing. It never renames an account (`Username`), and never takes
   a principal name or email another account has as user name, principal name or email: the old value stays, and a
-  warning and a `user.attributes-collision` audit entry say which. Other addresses are taken as the source gives them.
+  warning, a `user.attributes-collision` audit entry and a `SyncSkips` row say which. The Users dialog shows the row
+  under its field, with the accounts that have the value now. Other addresses are taken as the source gives them.
   Changes are audited as `user.attributes`. OIDC
   providers only fill the principal name and addresses when they vouch for their names (Entra members of the
   configured tenant, presets with a login claim, generic providers with "trust usernames"), and the standard `email`

@@ -67,6 +67,8 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<LogbookKey> LogbookKeys => Set<LogbookKey>();
 
+    public DbSet<SyncSkip> SyncSkips => Set<SyncSkip>();
+
     // An account's identifier rows are read and written in one write-locked transaction (the caller's, else one of its
     // own), so two saves changing the same account at once can't both keep the key they wrote.
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
@@ -342,6 +344,8 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
             source.HasIndex(s => s.Source);
             source.HasOne(s => s.Token).WithMany().HasForeignKey(s => s.TokenId).OnDelete(DeleteBehavior.SetNull);
         });
+
+        modelBuilder.Entity<SyncSkip>().HasOne<User>().WithMany().HasForeignKey(s => s.UserId).OnDelete(DeleteBehavior.Cascade);
     }
 
     /// <summary>The groups every install starts with, at Organizr's levels.</summary>
