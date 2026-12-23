@@ -442,8 +442,7 @@ else
         if (isNew)
         {
             TabRules.NormalizeFrameSecurity(tab);
-            await TabRules.ClearOtherDefaultsAsync(db, tab, CancellationToken.None);
-            db.Tabs.Add(tab);
+            await TabsAdmin.CreateTabAsync(db, tab, CancellationToken.None);
         }
         else
         {
@@ -454,8 +453,7 @@ else
                 return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
             }
 
-            await TabRules.ClearOtherDefaultsAsync(db, tab, CancellationToken.None);
-            changed = TabRules.ApplyEdit(db, existing, tab);
+            changed = await TabsAdmin.UpdateTabAsync(db, existing, tab, CancellationToken.None);
         }
 
         await db.SaveChangesAsync();
@@ -508,7 +506,7 @@ else
         }
 
         existing.IsDefault = true;
-        await TabRules.ClearOtherDefaultsAsync(db, existing, CancellationToken.None);
+        await TabsAdmin.UpdateTabAsync(db, existing, CancellationToken.None);
         AdminAudit.Add(db, caller, Time, "tab.update", AdminAudit.Describe("Tab", existing.Id, existing.Name, ["IsDefault"]));
         await db.SaveChangesAsync();
         return null;
@@ -533,11 +531,12 @@ else
                     return refused;
                 }
 
-                db.Tabs.Remove(existing);
-                AdminAudit.Add(db, caller, Time, "tab.delete", AdminAudit.Describe("Tab", existing.Id, existing.Name));
+                var tabId = existing.Id;
+                await TabsAdmin.DeleteTabAsync(db, existing, CancellationToken.None);
+                AdminAudit.Add(db, caller, Time, "tab.delete", AdminAudit.Describe("Tab", tabId, existing.Name));
                 await db.SaveChangesAsync();
-                await TabFrameHints.ForgetAsync(db, services.GetRequiredService<SettingsStore>(), existing.Id, CancellationToken.None);
-                await HomePort.Web.Dock.DockApps.ForgetAsync(db, services.GetRequiredService<SettingsStore>(), existing.Id, CancellationToken.None);
+                await TabFrameHints.ForgetAsync(db, services.GetRequiredService<SettingsStore>(), tabId, CancellationToken.None);
+                await HomePort.Web.Dock.DockApps.ForgetAsync(db, services.GetRequiredService<SettingsStore>(), tabId, CancellationToken.None);
             }
 
             return null;
@@ -612,7 +611,7 @@ else
                 AdminAudit.Add(db, caller, Time, "tab.update", AdminAudit.Describe("Tab", existing.Id, existing.Name, ["CategoryId"]));
             }
 
-            await TabRules.ReorderAsync(db, order, CancellationToken.None);
+            await TabsAdmin.ReorderTabAsync(db, order, CancellationToken.None);
             AdminAudit.Add(db, caller, Time, "tab.reorder", $"{order.Count} tab(s)");
             await db.SaveChangesAsync();
             return null;

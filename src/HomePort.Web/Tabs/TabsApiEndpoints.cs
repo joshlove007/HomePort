@@ -202,9 +202,7 @@ internal static class TabsApiEndpoints
             return (null, refused, null);
         }
 
-        await TabRules.ClearOtherDefaultsAsync(db, tab, cancellationToken);
-        db.Tabs.Add(tab);
-        await db.SaveChangesAsync(cancellationToken);
+        await TabsAdmin.CreateTabAsync(db, tab, cancellationToken);
         AdminAudit.Add(call, "tab.create", AdminAudit.Describe("Tab", tab.Id, tab.Name));
         await db.SaveChangesAsync(cancellationToken);
         return (tab, null, null);
@@ -434,8 +432,7 @@ internal static class TabsApiEndpoints
             return new([], false, refused);
         }
 
-        await TabRules.ClearOtherDefaultsAsync(db, edited, cancellationToken);
-        var changed = TabRules.ApplyEdit(db, tab, edited);
+        var changed = await TabsAdmin.UpdateTabAsync(db, tab, edited, cancellationToken);
         if (changed.Count == 0)
         {
             return new(changed, false, null);
@@ -444,7 +441,7 @@ internal static class TabsApiEndpoints
         var lastAudit = await AdminAudit.LastIdAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         // A tab with an app address on the gate: kept in step, and only an Admin may change how it opens or who sees it.
-        var (gateChanged, addressError) = await AppAddresses.SyncFromApiAsync(db, call.Services, call.Caller, call.Time, tab);
+        var (gateChanged, addressError) = await AppAddresses.SyncFromApiAsync(db, call.Services, call.Caller, call.Time, tab, call.Via.Stamp);
         if (addressError is not null)
         {
             return new(changed, false, addressError);
@@ -508,18 +505,18 @@ internal static class TabsApiEndpoints
 
         var lastAudit = await AdminAudit.LastIdAsync(db, cancellationToken);
         // Its app address on the gate goes with it, which only an Admin may do (as in the tab editor).
-        var (gateChanged, refused) = await AppAddresses.RemoveForDeletedTabAsync(db, call.Caller, call.Time, tab);
+        var (gateChanged, refused) = await AppAddresses.RemoveForDeletedTabAsync(db, call.Caller, call.Time, tab, call.Via.Stamp);
         if (refused is not null)
         {
             return (false, refused);
         }
 
         var settings = call.Services.GetRequiredService<SettingsStore>();
-        db.Tabs.Remove(tab);
-        await db.SaveChangesAsync(cancellationToken);
+        var tabId = tab.Id;
+        await TabsAdmin.DeleteTabAsync(db, tab, cancellationToken);
         // AppAddresses audits the gate changes this makes without a Via; they're part of this call's change.
         await AdminAudit.StampViaAsync(call, lastAudit, cancellationToken);
-        AdminAudit.Add(call, "tab.delete", AdminAudit.Describe("Tab", tab.Id, tab.Name));
+        AdminAudit.Add(call, "tab.delete", AdminAudit.Describe("Tab", tabId, tab.Name));
         await db.SaveChangesAsync(cancellationToken);
         await TabFrameHints.ForgetAsync(db, settings, id, cancellationToken);
         await DockApps.ForgetAsync(db, settings, id, cancellationToken);
@@ -579,7 +576,7 @@ internal static class TabsApiEndpoints
             return notYours;
         }
 
-        await TabRules.ReorderAsync(db, ids, cancellationToken);
+        await TabsAdmin.ReorderTabAsync(db, ids, cancellationToken);
         AdminAudit.Add(call, "tab.reorder", $"{ids.Count} tab(s)");
         await db.SaveChangesAsync(cancellationToken);
         return null;

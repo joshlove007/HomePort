@@ -364,7 +364,7 @@ internal static class AppAddresses
     /// with a reverse proxy rule of its own never reaches HomePort. Returns what happened, or why nothing may be saved.
     /// </summary>
     public static async Task<(AppAddressOutcome? Outcome, AdminError? Error)> SyncAsync(
-        HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab, AppAddressRequest request)
+        HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab, AppAddressRequest request, string? via = null)
     {
         var plan = await PlanAsync(db, services, tab, request);
         var admin = IsAdmin(caller);
@@ -388,7 +388,7 @@ internal static class AppAddresses
                 tab.Url = old.BackendUrl;
             }
 
-            AdminAudit.Add(db, caller, time, "gate.app.delete", Describe(old, tab, ["removed with the tab's app address"]));
+            AdminAudit.Add(db, caller, time, "gate.app.delete", Describe(old, tab, ["removed with the tab's app address"]), via);
             await db.SaveChangesAsync();
             return (new AppAddressOutcome("Removed", tab.Url, false, [$"{Shown(old)} is gone from the gate; the tab opens {old.BackendUrl} again."]), null);
         }
@@ -441,7 +441,7 @@ internal static class AppAddresses
             var gate = await settingsStore.GetAsync<GateSettings>(GateSettings.Section);
             gate.ProxyEnabled = true;
             await settingsStore.SaveAsync(GateSettings.Section, gate);
-            AdminAudit.Add(db, caller, time, "gate.proxy", $"Built-in gate on, {gate.LanNetworks.Count} LAN network(s) (from the tab editor)");
+            AdminAudit.Add(db, caller, time, "gate.proxy", $"Built-in gate on, {gate.LanNetworks.Count} LAN network(s) (from the tab editor)", via);
         }
 
         var row = created ? null : await db.GatedApps.FindAsync(plan.Existing!.Id);
@@ -511,17 +511,17 @@ internal static class AppAddresses
         await db.SaveChangesAsync();
         if (created || changed!.Count > 0)
         {
-            AdminAudit.Add(db, caller, time, created ? "gate.app.create" : "gate.app.update", Describe(row, tab, changed));
+            AdminAudit.Add(db, caller, time, created ? "gate.app.create" : "gate.app.update", Describe(row, tab, changed), via);
         }
 
         if (opening is not null)
         {
-            AdminAudit.Add(db, caller, time, opening.Action, opening.Detail(row));
+            AdminAudit.Add(db, caller, time, opening.Action, opening.Detail(row), via);
         }
 
         if (trusted)
         {
-            AdminAudit.Add(db, caller, time, "gate.app.trust", $"{Describe(row, tab, null)}: trusted with HomePort sessions (path mode, shares HomePort's origin)");
+            AdminAudit.Add(db, caller, time, "gate.app.trust", $"{Describe(row, tab, null)}: trusted with HomePort sessions (path mode, shares HomePort's origin)", via);
         }
 
         await db.SaveChangesAsync();
@@ -558,7 +558,7 @@ internal static class AppAddresses
     /// that has one takes an Admin; anyone else gets the error and nothing is removed. Returns whether an app was removed
     /// (reload the gate after the commit).
     /// </summary>
-    public static async Task<(bool Removed, AdminError? Error)> RemoveForDeletedTabAsync(HomePortDb db, CurrentUser caller, TimeProvider time, Tab tab)
+    public static async Task<(bool Removed, AdminError? Error)> RemoveForDeletedTabAsync(HomePortDb db, CurrentUser caller, TimeProvider time, Tab tab, string? via = null)
     {
         var apps = await db.GatedApps.Where(a => a.TabId == tab.Id).ToListAsync();
         if (apps.Count == 0)
@@ -575,7 +575,7 @@ internal static class AppAddresses
         {
             db.GatedApps.Remove(app);
             await db.GateHandshakeCodes.Where(c => c.AppId == app.Id).ExecuteDeleteAsync();
-            AdminAudit.Add(db, caller, time, "gate.app.delete", Describe(app, tab, ["removed with its tab"]));
+            AdminAudit.Add(db, caller, time, "gate.app.delete", Describe(app, tab, ["removed with its tab"]), via);
         }
 
         return (true, null);
@@ -594,7 +594,7 @@ internal static class AppAddresses
     /// an Admin may change how it opens or who sees it. Tabs without one are left as they are (the API never makes one).
     /// Returns whether the gate changed (reload it after the commit), or the error.
     /// </summary>
-    public static async Task<(bool Changed, AdminError? Error)> SyncFromApiAsync(HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab)
+    public static async Task<(bool Changed, AdminError? Error)> SyncFromApiAsync(HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab, string? via = null)
     {
         if (await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.TabId == tab.Id) is not { } app)
         {
@@ -608,7 +608,7 @@ internal static class AppAddresses
                 "This tab's address is its app address on the gate. Change where it really runs in the tab editor."));
         }
 
-        var (outcome, error) = await SyncAsync(db, services, caller, time, tab, new AppAddressRequest { StripPrefix = app.StripPathPrefix, OwnAddress = true });
+        var (outcome, error) = await SyncAsync(db, services, caller, time, tab, new AppAddressRequest { StripPrefix = app.StripPathPrefix, OwnAddress = true }, via);
         return (outcome is not null, error);
     }
 

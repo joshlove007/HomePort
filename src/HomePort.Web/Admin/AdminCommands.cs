@@ -21,7 +21,7 @@ internal static class AdminCommands
 
     internal sealed record Command(
         string Name, string? User = null, string? Provider = null, string? Subject = null, string? Issuer = null, bool Force = false, string? Email = null,
-        string? CertificatePath = null, AdminTokenCommand.Options? Token = null);
+        string? CertificatePath = null, AdminTokenCommand.Options? Token = null, string? Plan = null, string? Code = null);
 
     /// <summary>A command's outcome: what to print, and whether it worked.</summary>
     private sealed record Outcome(string Message, AdminError? Error = null)
@@ -47,6 +47,11 @@ internal static class AdminCommands
         ["set-ldap-ca", var path] when path.Length > 0 => new("set-ldap-ca", CertificatePath: path),
         ["create-token", .. var rest] when AdminTokenCommand.Parse(rest) is { } token => new("create-token", Token: token),
         ["setup-token"] => new("setup-token"),
+        ["approve-plan", var plan] when !plan.StartsWith('-') => new("approve-plan", Plan: plan),
+        ["approve-plan", var plan, "--code", var code] when !plan.StartsWith('-') && code.Length > 0 => new("approve-plan", Plan: plan, Code: code),
+        ["approve-plan", var plan, "--for", var user] when !plan.StartsWith('-') && !user.StartsWith('-') => new("approve-plan", User: user, Plan: plan),
+        ["approve-plan", var plan, "--for", var user, "--code", var code] when !plan.StartsWith('-') && !user.StartsWith('-') && code.Length > 0 => new("approve-plan", User: user, Plan: plan, Code: code),
+        ["approve-plan", var plan, "--code", var code, "--for", var user] when !plan.StartsWith('-') && !user.StartsWith('-') && code.Length > 0 => new("approve-plan", User: user, Plan: plan, Code: code),
         _ => null,
     };
 
@@ -84,6 +89,11 @@ internal static class AdminCommands
         if (command.Name == "setup-token")
         {
             return await SetupTokenAsync(services, command, output);
+        }
+
+        if (command.Name == "approve-plan")
+        {
+            return await PlanCommand.RunAsync(services, command, input, output, !Console.IsInputRedirected);
         }
 
         // Asked before the write transaction starts (typing takes a while, and so may the identity provider), and only
@@ -652,7 +662,8 @@ internal static class AdminCommands
         {
             // What was typed, without control characters (a refused name may hold a line break).
             var who = command.User is null ? string.Empty : " " + Printable(command.User);
-            AdminAudit.Add(db, Caller, scope.GetRequiredService<TimeProvider>(), "admin-cli.refused", $"{command.Name}{who}: {message}");
+            AdminAudit.Add(db, Caller, scope.GetRequiredService<TimeProvider>(), "admin-cli.refused", $"{command.Name}{who}: {message}",
+                command.Name == "approve-plan" ? AdminVia.CommandLine.Stamp : null);
             return await db.SaveChangesAsync();
         });
         await output.WriteLineAsync(message);
