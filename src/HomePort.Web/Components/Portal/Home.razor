@@ -55,20 +55,31 @@ else
             var dock = _menu.DockFor(tab);
             <section class="hp-pane" data-tab="@tab.Name" hidden="@(!isSelected)" aria-label="@tab.Name" data-frame-hint="@(refuses ? "blocked" : null)"
                      data-frame-recheck="@(refuses && canEdit ? "true" : null)"
+                     data-dock-pause="@dock?.Pause"
                      data-dock-origin="@dock?.App.Origin" data-dock-grants="@dock?.App.Grants" data-dock-search="@dock?.SearchJson" data-dock-sections="@dock?.SectionsJson"
                      data-tab-id="@(tab.Kind == TabKind.Iframe ? (int?)tab.Tab.Id : null)"
-                     data-state="@(isSelected && tab.Kind == TabKind.Iframe ? "pending" : null)"
+                     data-state="@(dock?.Pause is not null ? "failed" : isSelected && tab.Kind == TabKind.Iframe ? "pending" : null)"
                      data-preload="@(tab.Tab.Preload && tab.Kind == TabKind.Iframe ? "true" : null)"
                      data-timeout="@timeout" data-timeout-ms="@(timeout is null ? null : tab.Tab.TimeoutMs)">
                 @switch (tab.Kind)
                 {
                     case TabKind.Iframe:
                         var frame = _menu.FrameFor(tab);
-                        var loadNow = isSelected && !refuses;
+                        var loadNow = isSelected && !refuses && dock?.Pause is null;
                         var start = dock is not null && isSelected ? dock.Start(tab.Url!, At) : tab.Url;
                         <iframe class="hp-frame" title="@tab.Name" data-src="@start" src="@(loadNow ? start : null)" name="@(dock is null ? null : "dock-v1")"
                                 data-loaded="@(loadNow ? "true" : null)" sandbox="@frame.Sandbox" allow="@frame.AllowAttribute" referrerpolicy="@frame.ReferrerPolicy"></iframe>
-                        <FramePaneStatus Tab="tab" Url="@start" CanEdit="canEdit" />
+                        @if (dock?.Pause is { } pause)
+                        {
+                            <div class="hp-pane-failed" role="alert"><div class="hp-pane-card hp-stack">
+                                <h2>@tab.Name is paused here</h2><p>@pause</p>
+                                <a class="hp-button" href="@start" target="_blank" rel="noopener" data-hp-pane-newwindow>Open in a new window</a>
+                            </div></div>
+                        }
+                        else
+                        {
+                            <FramePaneStatus Tab="tab" Url="@start" CanEdit="canEdit" />
+                        }
                         break;
                     case TabKind.Homepage:
                         <HomepageView />

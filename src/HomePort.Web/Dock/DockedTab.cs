@@ -9,6 +9,8 @@ namespace HomePort.Web.Dock;
 /// </summary>
 internal sealed record DockedTab(DockApp App, DockManifest Manifest)
 {
+    public string? Pause { get; init; }
+
     /// <summary>
     /// The tab's Dock side, or null when it has none or it no longer applies: only an iframe tab whose stored address
     /// has no URL variables and still opens the entry's origin.

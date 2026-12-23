@@ -364,7 +364,7 @@
   };
 
   const knownFailure = (pane, frame) =>
-    insecure(frame.dataset.src) ? 'insecure' : pane.dataset.frameHint === 'blocked' ? 'blocked' : null;
+    pane.dataset.dockPause ? 'paused' : insecure(frame.dataset.src) ? 'insecure' : pane.dataset.frameHint === 'blocked' ? 'blocked' : null;
 
   // A server hint stays until the tab editor checks the app again, so an app that has since started allowing HomePort
   // would keep its card. For co-admins (data-frame-recheck) the pane runs the same check once per page when it's first

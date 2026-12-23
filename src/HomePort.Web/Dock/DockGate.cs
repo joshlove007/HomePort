@@ -15,6 +15,9 @@ internal sealed record DockGateInfo(GatedApp? App, bool Active, string? Problem,
 
 internal static class DockGate
 {
+    public const string Changed = "Whether HomePort's gate serves this app changed. Pair it again before docking it; you can open it in a new window meanwhile.";
+    public const string Paused = "HomePort couldn't verify that its gate is in the public path. Docking is paused; open the app in a new window until the proof passes again.";
+
     public static async Task<DockGateInfo> ReadAsync(IServiceProvider services, Uri app, Uri host, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
@@ -27,15 +30,11 @@ internal static class DockGate
         var forwardOnly = signin.OrganizrCookieOnlyForForwardAuth(services.GetRequiredService<HomePortOptions>());
         var active = found is { Enabled: true } && gate.ProxyEnabled && services.GetRequiredService<GateConfig>().Enabled;
         var readers = entry.Where(a => a.Enabled && a.Id != found?.Id && !a.HostOnlyCookie).Select(a => a.Host).ToList();
-        var cookies = found is null ? null : found.ForwardCookies == GateCookieForwarding.OnlyNamed
+        var cookies = found is null || !active ? null : found.ForwardCookies == GateCookieForwarding.OnlyNamed
             ? (found.CookieAllowList.Count == 0 ? "No app cookies (the list is empty)." : string.Join(", ", found.CookieAllowList))
             : "All cookies the browser sends, except HomePort's own credentials.";
         string? problem = null;
-        if (found is not null && !active)
-        {
-            problem = "HomePort's gate isn't serving this app: turn the gate on and enable this gate entry.";
-        }
-        else if (active && (app.Scheme != Uri.UriSchemeHttps || !app.IsDefaultPort || host.Scheme != Uri.UriSchemeHttps || !DockSites.SameSite(app.IdnHost, host.IdnHost)))
+        if (active && (app.Scheme != Uri.UriSchemeHttps || !app.IsDefaultPort || host.Scheme != Uri.UriSchemeHttps || !DockSites.SameSite(app.IdnHost, host.IdnHost)))
         {
             problem = "Gated docking needs HomePort and the app on the same site, both over https, at exactly the gate host on the default port.";
         }
@@ -51,7 +50,7 @@ internal static class DockGate
             else if (!signin.RetireLegacySessionCookie) problem = "Turn on Retire the legacy homeport_session cookie on Admin > Sign-in before pairing a gated app.";
         }
 
-        return new(found, active, problem, forwardOnly, cookies, readers);
+        return new(active ? found : null, active, problem, forwardOnly, cookies, readers);
     }
 
     public static string? Refusal(DockGateInfo info, DockManifest manifest, bool acknowledged = false)
@@ -76,8 +75,39 @@ internal static class DockGate
             return $"Acknowledge that HomePort serves {manifest.Name} through its own gate and can see everything it shows; docking adds no separation.";
         }
 
-        // The next step adds the public gate proof and backend fetches. Keep this trust level closed until both exist.
-        return "Gated docking is not available yet: HomePort still needs to verify its gate is in the public path and fetch through it.";
+        return null;
+    }
+
+    /// <summary>Whether this pairing may still dock now: a gate status change requires a new pairing, while a setting or inconclusive proof may recover.</summary>
+    public static string? Current(DockGateInfo info, DockApp dock)
+    {
+        if (dock.Gated != info.Gated || dock.GatedChanged)
+        {
+            return Changed;
+        }
+
+        if (dock.Gated && info.Problem is { } problem)
+        {
+            return problem;
+        }
+
+        return dock.GatedPaused ? Paused : null;
+    }
+
+    public static async Task<string?> CurrentAsync(IServiceProvider services, DockApp dock, CancellationToken cancellationToken)
+    {
+        if (dock.GatedChanged)
+        {
+            return Changed;
+        }
+
+        var options = services.GetRequiredService<HomePortOptions>();
+        if (!Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var host))
+        {
+            return dock.GatedPaused ? Paused : null;
+        }
+
+        return Current(await ReadAsync(services, new Uri(dock.Origin), host, cancellationToken), dock);
     }
 
     public static string Notice(string name) => $"HomePort serves {name} through its own gate, so HomePort can see everything {name} shows. Docking adds no separation between them.";

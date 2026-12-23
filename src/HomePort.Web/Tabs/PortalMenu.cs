@@ -127,12 +127,18 @@ internal sealed class PortalMenu
 
     private readonly Dictionary<int, Dock.DockedTab?> _docked = [];
 
+    private readonly Dictionary<int, string> _dockPauses = [];
+
     /// <summary>The tab's Dock side when it's docked and that still applies, else null.</summary>
     public Dock.DockedTab? DockFor(MenuTab tab)
     {
         if (!_docked.TryGetValue(tab.Tab.Id, out var docked))
         {
             docked = Dock.DockedTab.For(tab, Docks);
+            if (docked is not null && _dockPauses.TryGetValue(tab.Tab.Id, out var pause))
+            {
+                docked = docked with { Pause = pause };
+            }
             _docked[tab.Tab.Id] = docked;
         }
 
@@ -198,6 +204,15 @@ internal sealed class PortalMenu
             .OfType<MenuTab>()
             .ToList();
 
+        var dockPauses = new Dictionary<int, string>();
+        foreach (var tab in visible.Where(tab => tab.Kind == TabKind.Iframe))
+        {
+            if (Dock.DockedTab.For(tab, docks) is { } dock && await Dock.DockGate.CurrentAsync(http.RequestServices, dock.App, cancellationToken) is { } pause)
+            {
+                dockPauses[tab.Tab.Id] = pause;
+            }
+        }
+
         // While the speed test is off its tab only shows to those who can turn it on (its empty state links them there).
         if (visible.Any(tab => tab.Kind == TabKind.Speedtest) && !caller.Meets(GroupLevels.CoAdmin) &&
             !(await SpeedtestSettings.ReadAsync(settingsStore, cancellationToken)).Enabled)
@@ -225,7 +240,7 @@ internal sealed class PortalMenu
             .Where(c => c.Tabs.Count > 0)
             .ToList();
 
-        return new PortalMenu
+        var menu = new PortalMenu
         {
             Caller = caller,
             DisplayName = user?.NameToShow ?? caller.Username ?? string.Empty,
@@ -238,6 +253,12 @@ internal sealed class PortalMenu
             Unsorted = [.. visible.Where(tab => !knownIds.Contains(tab.Tab.CategoryId))],
             Categories = menuCategories,
         };
+        foreach (var (tabId, pause) in dockPauses)
+        {
+            menu._dockPauses[tabId] = pause;
+        }
+
+        return menu;
     }
 
     /// <summary>

@@ -39,7 +39,7 @@ internal static class DockSites
             return "That's HomePort's own address. A docked app must have an address of its own, such as https://ship.example.com.";
         }
 
-        var hosts = await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).Select(a => a.Host).ToListAsync(cancellationToken);
+        var hosts = await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null && a.Enabled).Select(a => a.Host).ToListAsync(cancellationToken);
         return hosts.Any(gated => Gate.GateSettings.NormalizeHostName(gated) == appHost) && (app.Scheme != Uri.UriSchemeHttps || !app.IsDefaultPort)
             ? "HomePort's gate serves this host. Gated docking needs exactly https:// with the default port."
             : null;

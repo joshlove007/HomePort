@@ -228,11 +228,12 @@
             return new Loaded(users, groups, lastSeen, links, names, twoFactor, callerIsAdmin ? ldap : null, ldap.Mode == LdapSettings.External);
         });
 
+        await using var scope = Scopes.CreateAsyncScope();
         (_status, _objectGuids) = await ReadAsync(async db =>
         {
             var store = new SettingsStore(db, Time);
             var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section);
-            return (await DockStatus.FindAsync(db, store, Caller.GroupId, CancellationToken.None), ldap.DirectoryType == "activeDirectory");
+            return (await DockStatus.FindAsync(db, store, Caller.GroupId, CancellationToken.None, scope.ServiceProvider), ldap.DirectoryType == "activeDirectory");
         });
         if (_status is not null && HttpContext is { Response.HasStarted: false } http)
         {

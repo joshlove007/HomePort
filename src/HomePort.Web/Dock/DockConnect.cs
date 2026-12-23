@@ -118,6 +118,11 @@ internal static class DockConnect
         }
         request = request with { Gated = gate.Gated };
 
+        if (gate.Gated && await ProofAsync(services, new Uri(manifest.Origin), cancellationToken) is { } proof)
+        {
+            return (null, proof);
+        }
+
         if (await DockApps.ConflictAsync(db, services.GetRequiredService<SettingsStore>(), manifest, draft.Id, cancellationToken) is { } conflict)
         {
             return (null, conflict);
@@ -216,10 +221,40 @@ internal static class DockConnect
             return DockOutcome.Failed("This tab isn't docked any more.");
         }
 
+        var gate = await DockGate.ReadAsync(services, new Uri(dock.Origin), host, cancellationToken);
+        if (dock.Gated != gate.Gated || dock.GatedChanged)
+        {
+            await PauseAsync(services, tabId, changed: true, cancellationToken);
+            return DockOutcome.Failed(DockGate.Changed);
+        }
+
+        if (dock.Gated)
+        {
+            if (gate.Problem is { } problem)
+            {
+                await PauseAsync(services, tabId, changed: false, cancellationToken);
+                return DockOutcome.Failed(problem);
+            }
+
+            if (await ProofAsync(services, new Uri(dock.Origin), cancellationToken) is { } proof)
+            {
+                await PauseAsync(services, tabId, changed: proof == DockGate.Changed, cancellationToken);
+                return DockOutcome.Failed(proof);
+            }
+        }
+
         var check = await FramingAsync(services, admin, host, manifest, cancellationToken);
+        if (check.Error == FrameCheckGate.LimitMessage)
+        {
+            return DockOutcome.Failed(check.Error);
+        }
         if (check.Value is null && !check.Refused)
         {
             // No usable answer (a timeout, an address HomePort can't reach): that says nothing about what browsers see.
+            if (dock.Gated)
+            {
+                await PauseAsync(services, tabId, changed: false, cancellationToken);
+            }
             return DockOutcome.Failed(check.Error!);
         }
 
@@ -230,6 +265,10 @@ internal static class DockConnect
             {
                 current.LastCheck = now;
                 current.LastCheckAllowed = check.Value is not null;
+                if (current.Gated && check.Value is not null)
+                {
+                    current.GatedPaused = false;
+                }
             }
 
             return Task.FromResult(true);
@@ -362,6 +401,10 @@ internal static class DockConnect
             return DockOutcome.Failed("Whether HomePort's gate serves this app changed during pairing. Start again.");
         }
         request = request with { Gated = gate.Gated };
+        if (gate.Gated && await ProofAsync(services, new Uri(manifest.Origin), cancellationToken) is { } proof)
+        {
+            return DockOutcome.Failed(proof);
+        }
         var cookies = await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).IdnHost, cancellationToken);
         if (!request.Gated && cookies.Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
         {
@@ -446,6 +489,8 @@ internal static class DockConnect
                 PairedBy = admin.Username,
                 Manual = manual,
                 Gated = request.Gated,
+                GatedPaused = false,
+                GatedChanged = false,
                 WeakerIsolationAccepted = !request.Gated && request.WeakerIsolationAccepted && cookies.Any(c => c.SignIn),
                 LastCheck = now,
                 LastCheckAllowed = true,
@@ -476,6 +521,28 @@ internal static class DockConnect
                 : null))
             : DockOutcome.Failed(error.Message);
     }
+
+    private static async Task<string?> ProofAsync(IServiceProvider services, Uri app, CancellationToken cancellationToken) =>
+        await services.GetRequiredService<DockGateProof>().CheckAsync(app, services.GetRequiredService<DockFetchSettings>(), cancellationToken) switch
+        {
+            DockProof.Passed => null,
+            DockProof.Different => DockGate.Changed,
+            _ => DockGate.Paused,
+        };
+
+    private static Task PauseAsync(IServiceProvider services, int tabId, bool changed, CancellationToken cancellationToken) =>
+        DockApps.UpdateAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>(), apps =>
+        {
+            if (apps.Apps.GetValueOrDefault(tabId) is not { } entry)
+            {
+                return Task.FromResult(false);
+            }
+
+            entry.GatedPaused = true;
+            entry.GatedChanged |= changed;
+            return Task.FromResult(true);
+        }, cancellationToken);
+
     private static async Task<DockFetchResult<DockFraming>> FramingAsync(IServiceProvider services, CurrentUser admin, Uri host, DockManifest manifest, CancellationToken cancellationToken)
     {
         if (!services.GetRequiredService<FrameCheckGate>().TryStart(admin.Id!.Value))

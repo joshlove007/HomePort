@@ -93,6 +93,13 @@ internal static partial class GateMiddleware
 
         SetRoute(context, route);
 
+        if (route.PathPrefix is null && context.Request.Path.StartsWithSegments(Dock.DockGateProof.PathPrefix.TrimEnd('/'), out var dockNonce) &&
+            dockNonce.Value is ['/', .. var dockRest] && !dockRest.Contains('/'))
+        {
+            await Dock.DockGateProof.AnswerAsync(context, route, dockRest);
+            return;
+        }
+
         // A LAN-only app or path has nothing for anyone else, the gate's own paths (handshake, bar script) included.
         var appPath = route.AppPath(context.Request.Path);
         var lanOnly = GatePathRules.Access(route, appPath).LanOnly;

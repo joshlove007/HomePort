@@ -26,6 +26,10 @@
             {
                 <div class="mt-1"><span class="hp-chip hp-chip-warning">Gated</span> HomePort serves this app through its own gate and can see everything it shows.</div>
             }
+            @if (_gatePause is { } gatePause)
+            {
+                <div class="mt-1" role="status">@gatePause <a href="@dock.Origin" target="_blank" rel="noopener">Open in a new window</a></div>
+            }
         </MudAlert>
         @if (IsAdmin)
         {
@@ -302,6 +306,7 @@
     private bool _acceptCookies;
     private bool _gatedAcknowledged;
     private DockGateInfo? _gate;
+    private string? _gatePause;
     private string? _hostProblem;
 
     private Uri Host => DockConnect.HostFor(Options, new Uri(Navigation.BaseUri));
@@ -417,6 +422,7 @@
         // An entry that no longer applies to the tab (its address was changed elsewhere) reads as not docked; docking again replaces it.
         _dock = await DockApps.FindAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Tab.Id, CancellationToken.None) is { } found && DockApps.Applies(Tab, found) ? found : null;
         _snapshot = _dock is null ? null : DockManifest.FromSnapshot(_dock.Manifest, _dock.Origin);
+        _gatePause = _dock is null ? null : await DockGate.CurrentAsync(scope.ServiceProvider, _dock, CancellationToken.None);
         _weaker = _dock is not null && (await DockSites.ReachingCookiesAsync(scope.ServiceProvider, new Uri(_dock.Origin).IdnHost, CancellationToken.None)).Any(c => c.SignIn);
         await DockedChanged.InvokeAsync(_dock is not null);
     }
@@ -702,6 +708,7 @@
             await using var scope = Scopes.CreateAsyncScope();
             var outcome = await DockConnect.CheckAgainAsync(scope.ServiceProvider, await CallerAsync(), Tab.Id, Host, CancellationToken.None);
             Say(outcome.Message, !outcome.Succeeded);
+            await LoadAsync();
         }
         finally
         {
