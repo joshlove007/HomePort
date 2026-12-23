@@ -161,6 +161,9 @@ public sealed class HomepageChromeTests
         Assert.Contains("text.textContent = problem.text", chrome, StringComparison.Ordinal);
         Assert.Contains("announcement.textContent = message", chrome, StringComparison.Ordinal);
         Assert.Contains("details.setAttribute('aria-controls', controls)", chrome, StringComparison.Ordinal);
+        var retry = chrome[chrome.IndexOf("const retryCard = card =>", StringComparison.Ordinal)..];
+        Assert.Contains("announcement.textContent = ''", retry, StringComparison.Ordinal);
+        Assert.True(retry.IndexOf("announcement.textContent = ''", StringComparison.Ordinal) < retry.IndexOf("load(card)", StringComparison.Ordinal));
     }
 
     [Fact]
