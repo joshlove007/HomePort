@@ -497,7 +497,7 @@ public sealed class GateFramingTests(GateFramingFixture fixture) : IClassFixture
     [Fact]
     public async Task Path_mode_hints_are_kept_per_route_on_the_portal_host()
     {
-        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", GateFramingFixture.PublicUrl)] };
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", GateFramingFixture.PublicUrl), ("HomePort:AdditionalHosts:0", "alias.example.com")] };
         await factory.UpdateAsync(async db =>
         {
             await new SettingsStore(db, TimeProvider.System).SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true }, Cancel);
@@ -528,7 +528,7 @@ public sealed class GateFramingTests(GateFramingFixture fixture) : IClassFixture
     [Fact]
     public async Task A_path_mode_same_origin_response_never_records_a_refusal()
     {
-        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", GateFramingFixture.PublicUrl)] };
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", GateFramingFixture.PublicUrl), ("HomePort:AdditionalHosts:0", "alias.example.com")] };
         await factory.UpdateAsync(async db =>
         {
             await new SettingsStore(db, TimeProvider.System).SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true }, Cancel);
@@ -552,6 +552,15 @@ public sealed class GateFramingTests(GateFramingFixture fixture) : IClassFixture
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.False(factory.Services.GetRequiredService<GateFrameHints>().IsBlockedUrl("/frame-path/x", new Uri(GateFramingFixture.PublicUrl)));
         }
+        using var alias = new HttpRequestMessage(HttpMethod.Get, new Uri("/frame-path/x?type=text/html&h=X-Frame-Options:SAMEORIGIN", UriKind.Relative));
+        alias.Headers.Host = "alias.example.com";
+        alias.Headers.Add(HomePortFactory.RemoteAddressHeader, "127.0.0.1");
+        alias.Headers.Add("X-Forwarded-Proto", "https");
+        alias.Headers.Add("Sec-Fetch-Dest", "iframe");
+        alias.Headers.Add("Cookie", cookie);
+        using var aliasResponse = await client.SendAsync(alias, Cancel);
+        Assert.Equal(HttpStatusCode.OK, aliasResponse.StatusCode);
+        Assert.False(factory.Services.GetRequiredService<GateFrameHints>().IsBlockedUrl("/frame-path/x", new Uri(GateFramingFixture.PublicUrl)));
     }
 
     [Fact]
