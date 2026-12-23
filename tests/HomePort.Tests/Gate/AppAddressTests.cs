@@ -483,6 +483,7 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
             ["/away/"] = (302, "text/plain", "", "https://elsewhere.example.net/"),
             ["/base/"] = (200, "text/html", "<base href=\"/\"><a href=\"x\">x</a>", null),
             ["/cdn/"] = (200, "text/html", "<base href=\"https://cdn.example.net/assets/\"><a href=\"x\">x</a>", null),
+            ["/plain/"] = (200, "text/html", "<base href=\"http://portal.example.com/plain/\"><a href=\"x\">x</a>", null),
             ["/hostcookie/"] = (200, "text/html", "COOKIE:__Host-sid=1; Path=/; Secure\n<html><a href=\"x\">x</a></html>", null),
             ["/relative/"] = (302, "text/plain", "", "login"),
             ["/relative/login"] = (200, "text/html", "<html><title>Sign in</title></html>", null),
@@ -500,6 +501,8 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
         var baseTag = await test.RunAsync(At(backend, "/base"), portal, "App", Cancel);
         var cdn = await test.RunAsync(At(backend, "/cdn"), portal, "App", Cancel);
         Assert.True(cdn.Works, cdn.Summary);
+        var plain = await test.RunAsync(At(backend, "/plain"), portal, "App", Cancel);
+        Assert.Contains(plain.Problems, problem => problem.Contains("go to http://portal.example.com instead of https://portal.example.com", StringComparison.Ordinal));
         var hostCookie = await test.RunAsync(At(backend, "/hostcookie"), portal, "Jellyfin", Cancel);
         var relative = await test.RunAsync(At(backend, "/relative"), portal, "App", Cancel);
 

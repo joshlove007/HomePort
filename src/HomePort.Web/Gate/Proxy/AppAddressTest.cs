@@ -106,15 +106,21 @@ internal sealed partial class AppAddressTest(HttpClient client, IHttpClientFacto
     private async Task CheckLinksAsync(string html, Run run, string page, List<string> problems, CancellationToken cancellationToken)
     {
         var prefix = run.Prefix;
-        // Relative links resolve against the base's folder: with <base href="/app"> (no slash), "x.js" is /x.js. A base on
-        // another origin (a CDN) sends them there, not to HomePort.
+        // Relative links resolve against the base's folder: with <base href="/app"> (no slash), "x.js" is /x.js. A base on a
+        // third party (a CDN) sends them there, which is fine; one naming the app itself or HomePort over another scheme
+        // or port is the app getting its own address wrong.
         var publicOrigin = Hosting.SecurityHeaders.Origin(run.Public);
         if (BaseTag().Match(html) is { Success: true } baseTag &&
             Uri.TryCreate(new Uri(publicOrigin + page), WebUtility.HtmlDecode(baseTag.Groups[1].Value).Trim(), out var baseUrl) &&
-            Uri.TryCreate(baseUrl, "x", out var probe) && string.Equals(Hosting.SecurityHeaders.Origin(probe), publicOrigin, StringComparison.OrdinalIgnoreCase) &&
-            !GatePathPrefix.IsUnder(probe.AbsolutePath, prefix))
+            Uri.TryCreate(baseUrl, "x", out var probe))
         {
-            problems.Add($"Its pages set <base href=\"{baseTag.Groups[1].Value}\">, so their links point outside {prefix}/.");
+            var onPublic = string.Equals(Hosting.SecurityHeaders.Origin(probe), publicOrigin, StringComparison.OrdinalIgnoreCase);
+            if (onPublic ? !GatePathPrefix.IsUnder(probe.AbsolutePath, prefix)
+                : probe.Host.Equals(run.Public.Host, StringComparison.OrdinalIgnoreCase) || probe.Host.Equals(run.Backend.Host, StringComparison.OrdinalIgnoreCase))
+            {
+                problems.Add($"Its pages set <base href=\"{baseTag.Groups[1].Value}\">, so their links " +
+                    (onPublic ? $"point outside {prefix}/." : $"go to {probe.GetLeftPart(UriPartial.Authority)} instead of {publicOrigin}."));
+            }
         }
 
         var rootLinks = LinkAttribute().Matches(html)
