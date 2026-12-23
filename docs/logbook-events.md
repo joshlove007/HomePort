@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Contract | 1.0 |
-| Status | Contract 1.0 draft. HomePort has pairing, event intake, key rotation, alert notifications, the silence warning and the Logbook page; retention of old entries and the shared vectors aren't built yet. |
+| Status | Contract 1.0 draft. HomePort has pairing, event intake, key rotation, alert notifications, the silence warning, the Logbook page and retention; the shared vectors aren't built yet. |
 | Owner | HomePort, which owns intake, the Logbook and alerts |
 | Senders | Rigging first (its types: [Rigging #39](https://github.com/joshlove007/Rigging/pull/39), `docs/design-events.md`), SHIP's events-out next, later any docked app |
 | Files | This page, [`vectors/pairing-words.txt`](vectors/pairing-words.txt), and `vectors/events-v1.json` ([section 11](#11-test-vectors), added with intake) |
@@ -770,6 +770,10 @@ reported an alert"), and gives the sender kind's app name, the first 8 character
 rest. It carries nothing else from the source: not its `name`, not `subject` (which still counts for deduplication),
 not `data`, and not the link into the source.
 
+**Retention.** HomePort keeps Logbook entries for 365 days by default (30 to 3,650, set on *Admin > Logbook
+sources*) and deletes older ones once a day, far past the 8 days a late retry can still arrive in
+([7.2](#72-acceptance-records)).
+
 **Unknown types** (a new type, or a newer version of a known one) with a valid envelope are stored and shown generically: type, subject, time, severity, and `data` as
 escaped JSON text, cut to 4,000 characters for display (the stored copy is whole). A known type whose `data` breaks
 its schema is refused with `invalid-envelope`.
@@ -1098,8 +1102,7 @@ to a sender's A/B lists or marking or unmarking it as a channel-change type, mea
    a hash of the body), so a forged answer can't make a sender drop events?
 2. Batches (`application/cloudevents-batch+json`), if volume ever needs them.
 3. Should a sender's own parts (Rigging's agents, say) sign their events end to end, with the sender forwarding them?
-4. Severity overrides per `type` in HomePort; how long the Logbook keeps entries; whether exports strip client
-   addresses.
+4. Severity overrides per `type` in HomePort; whether exports strip client addresses.
 
 ## Appendix: changes from Rigging's draft
 

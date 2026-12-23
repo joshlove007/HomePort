@@ -50,6 +50,11 @@ else
                          Margin="Margin.Dense" Style="max-width: 22rem" />
         <MudButton Variant="Variant.Outlined" OnClick="SaveSilenceAsync">Save</MudButton>
     </MudStack>
+    <MudStack Row="true" Spacing="3" Class="mt-2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+        <MudNumericField T="int" @bind-Value="_retention" Label="Keep Logbook entries for (days)" Min="LogbookSettings.MinRetentionDays"
+                         Max="LogbookSettings.MaxRetentionDays" Margin="Margin.Dense" Style="max-width: 22rem" />
+        <MudButton Variant="Variant.Outlined" OnClick="SaveRetentionAsync" aria-label="Save how long entries are kept">Save</MudButton>
+    </MudStack>
 }
 </BrowserZone>
 </ChildContent>
@@ -59,16 +64,21 @@ else
     private List<LogbookSource>? _sources;
     private DateTime _now;
     private int _silence;
+    private int _retention;
 
     private protected override async Task LoadAsync()
     {
         _now = Time.GetUtcNow().UtcDateTime;
         _sources = await ReadAsync(db => db.LogbookSources.AsNoTracking().Include(s => s.Token).OrderByDescending(s => s.Id).ToListAsync());
         await using var scope = Scopes.CreateAsyncScope();
-        _silence = (await scope.ServiceProvider.GetRequiredService<SettingsStore>()
-            .GetAsync<LogbookSettings>(LogbookSettings.Section, CancellationToken.None)).SilenceMinutes;
+        var settings = await scope.ServiceProvider.GetRequiredService<SettingsStore>()
+            .GetAsync<LogbookSettings>(LogbookSettings.Section, CancellationToken.None);
+        (_silence, _retention) = (settings.SilenceMinutes, settings.RetentionDays);
     }
 
     private Task SaveSilenceAsync() => ChangeInScopeAsync(
         (services, caller) => LogbookSources.SetSilenceAsync(services, caller, _silence, CancellationToken.None), "Saved");
+
+    private Task SaveRetentionAsync() => ChangeInScopeAsync(
+        (services, caller) => LogbookSources.SetRetentionAsync(services, caller, _retention, CancellationToken.None), "Saved");
 }

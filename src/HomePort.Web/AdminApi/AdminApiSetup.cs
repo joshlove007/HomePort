@@ -21,6 +21,7 @@ internal static partial class AdminApiSetup
         services.AddSingleton<Logbook.LogbookLimits>();
         services.AddSingleton<Logbook.LogbookNotifier>();
         services.AddHostedService(provider => provider.GetRequiredService<Logbook.LogbookNotifier>());
+        services.AddHostedService<Logbook.LogbookRetention>();
         services.AddAdminApiOpenApi();
 
         var setup = new SetupOptions();
