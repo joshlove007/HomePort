@@ -647,7 +647,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     public void Every_widget_lands_in_a_gallery_category_and_only_the_general_ones_in_other()
     {
         // On purpose in Other: widgets about no app. Anything else in Other is a new widget nobody sorted.
-        string[] general = ["welcome", "bookmarks", "donate", "weather", "youtube", .. Enumerable.Range(1, 8).Select(i => $"customhtml{i:00}")];
+        string[] general = ["welcome", "bookmarks", "donate", "weather", "youtube", "rss", .. Enumerable.Range(1, 8).Select(i => $"customhtml{i:00}")];
         var widgets = _factory.Services.GetRequiredService<HomepageWidgets>().All;
 
         Assert.All(widgets, widget =>

@@ -1,0 +1,10 @@
+@page "/admin/homepage/nextcloud"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Nextcloud", Icon = Icons.Material.Filled.Cloud, Group = "Homepage", EditsRefresh = true, Order = 72)]
+@using HomePort.Web.Homepage.Widgets.AppCards
+
+<PageTitle>Nextcloud · Homepage · Admin · HomePort</PageTitle>
+
+<AppCardSettingsForm Type="@NextcloudWidget.TypeId" Description="Nextcloud's users active today, its files and free space, on the homepage." />
