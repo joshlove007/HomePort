@@ -118,13 +118,25 @@ internal static class McpEndpoints
 
                 if (!call.Allows(scope))
                 {
+                    await AdminApiRefusals.RecordAsync(http, AgentAuth.CallerFrom(http.User)!, $"MCP {tool}: missing {scope}", AdminVia.Mcp);
                     return Rpc(id, error: new(-32001, $"This token doesn't have the {scope} scope."), status: StatusCodes.Status403Forbidden);
                 }
 
                 var (data, error) = await McpTools.CallAsync(tool, arguments, call, cancellationToken);
                 if (error is not null)
                 {
+                    if (error.StartsWith("This path needs", StringComparison.Ordinal))
+                    {
+                        await AdminApiRefusals.RecordAsync(http, AgentAuth.CallerFrom(http.User)!, $"MCP {tool}: {error}", AdminVia.Mcp);
+                    }
+
                     return Rpc(id, new { isError = true, content = new[] { new { type = "text", text = error } }, structuredContent = new { error } });
+                }
+
+                if (McpTools.Read(tool))
+                {
+                    var path = tool == "homeport_get" ? String(arguments, "path")?.Split('/', 2)[0] : tool;
+                    http.RequestServices.GetRequiredService<AdminApiReads>().Note(AgentAuth.CallerFrom(http.User)!, "mcp." + (path ?? tool), AdminVia.Mcp);
                 }
 
                 return Rpc(id, new { content = new[] { new { type = "text", text = JsonSerializer.Serialize(data, JsonSerializerOptions.Web) } }, structuredContent = new { data, untrusted = McpTools.Untrusted(tool) } });

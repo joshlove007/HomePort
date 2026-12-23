@@ -6,6 +6,7 @@ using HomePort.Data;
 using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using static HomePort.Tests.CompatCalls;
 
 namespace HomePort.Tests.AdminApi;
@@ -52,6 +53,8 @@ public sealed class McpTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         using var listed = await SendAsync(read, """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"homeport_get","arguments":{"path":"tabs"}}}""");
         Assert.Contains((await JsonAsync(listed)).GetProperty("result").GetProperty("structuredContent").GetProperty("data").GetProperty("items").EnumerateArray(), i => i.GetProperty("name").GetString() == tab.Name);
+        using var single = await SendAsync(read, JsonSerializer.Serialize(new Dictionary<string, object> { ["jsonrpc"] = "2.0", ["id"] = 3, ["method"] = "tools/call", ["params"] = new { name = "homeport_get", arguments = new { path = "tabs/" + tab.Id } } }));
+        Assert.False(string.IsNullOrEmpty((await JsonAsync(single)).GetProperty("result").GetProperty("structuredContent").GetProperty("data").GetProperty("etag").GetString()));
         using var missing = await SendAsync(planner, """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"homeport_plan"}}""");
         Assert.True((await JsonAsync(missing)).GetProperty("result").GetProperty("isError").GetBoolean());
         using var plan = await SendAsync(planner, JsonSerializer.Serialize(new Dictionary<string, object> { ["jsonrpc"] = "2.0", ["id"] = 4, ["method"] = "tools/call", ["params"] = new { name = "homeport_plan", arguments = new { steps = new[] { new { op = "tab.update", id = tab.Id, body = new { ping = true } } } } } }));
@@ -62,6 +65,36 @@ public sealed class McpTests : IDisposable
         using var status = await SendAsync(planner, JsonSerializer.Serialize(new Dictionary<string, object> { ["jsonrpc"] = "2.0", ["id"] = 5, ["method"] = "tools/call", ["params"] = new { name = "homeport_plan_status", arguments = new { id } } }));
         Assert.Equal(id, (await JsonAsync(status)).GetProperty("result").GetProperty("structuredContent").GetProperty("data").GetProperty("id").GetString());
         Assert.Equal($"mcp:{tokenId}", await factory.QueryAsync(db => db.AgentPlans.Where(p => p.Id == id).Select(p => p.CreatedVia).SingleAsync(Ct)));
+        await factory.Services.GetRequiredService<AdminApiReads>().FlushAsync(Ct);
+        Assert.True(await factory.QueryAsync(db => db.AuditLog.AnyAsync(a => a.Via != null && a.Via.StartsWith("mcp:") && a.Action == "api.reads", Ct)));
+    }
+
+    [Fact]
+    public async Task A_reused_client_ref_only_replays_the_same_steps()
+    {
+        var (token, _) = await TokenAsync(AgentScopes.ConfigPlan);
+        var tab = new Tab { Name = Unique("mcp-retry"), Url = "https://example.test/", Image = "x.png", Enabled = true, GroupId = GroupLevels.User };
+        await factory.UpdateAsync(async db => { db.Tabs.Add(tab); await db.SaveChangesAsync(Ct); });
+        string Request(bool ping) => JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["jsonrpc"] = "2.0", ["id"] = 1, ["method"] = "tools/call",
+            ["params"] = new
+            {
+                name = "homeport_plan",
+                arguments = new
+                {
+                    clientRef = "same",
+                    steps = new[] { new { op = "tab.update", id = tab.Id, body = new { ping } } },
+                },
+            },
+        });
+        using var first = await SendAsync(token, Request(true));
+        var id = (await JsonAsync(first)).GetProperty("result").GetProperty("structuredContent").GetProperty("data").GetProperty("id").GetString();
+        using var replay = await SendAsync(token, Request(true));
+        Assert.Equal(id, (await JsonAsync(replay)).GetProperty("result").GetProperty("structuredContent").GetProperty("data").GetProperty("id").GetString());
+        using var conflict = await SendAsync(token, Request(false));
+        Assert.True((await JsonAsync(conflict)).GetProperty("result").GetProperty("isError").GetBoolean());
+        Assert.Contains(id!, (await JsonAsync(conflict)).GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString(), StringComparison.Ordinal);
     }
 
     private async Task<(string Token, int Id)> TokenAsync(params string[] scopes)

@@ -17,7 +17,7 @@ internal static class AdminApiRefusals
 
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
 
-    public static async Task RecordAsync(HttpContext http, AgentAuth.ApiCaller token, string message)
+    public static async Task RecordAsync(HttpContext http, AgentAuth.ApiCaller token, string message, string kind = AdminVia.Api)
     {
         var services = http.RequestServices;
         var key = "api-refused:" + token.TokenId!.Value.ToString(CultureInfo.InvariantCulture);
@@ -36,7 +36,7 @@ internal static class AdminApiRefusals
             Username = token.Username,
             Action = "api.refused",
             Detail = detail.Length > 2000 ? detail[..2000] : detail,
-            Via = AdminVia.Token(token.TokenId.Value, token.TokenName ?? string.Empty).Stamp,
+            Via = AdminVia.Token(token.TokenId.Value, token.TokenName ?? string.Empty, kind).Stamp,
         });
         await db.SaveChangesAsync(CancellationToken.None);
     }

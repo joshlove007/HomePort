@@ -1,10 +1,12 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Admin.Audit;
 using HomePort.Web.Admin.Overview;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Hosting;
+using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Plans;
 using HomePort.Web.Settings;
 using HomePort.Web.Tabs;
@@ -21,7 +23,16 @@ internal static class McpTools
     private static readonly object ReadOnly = new { readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false };
     private static readonly object PlanAnnotation = new { readOnlyHint = false, destructiveHint = false, idempotentHint = false, openWorldHint = false };
     private static readonly object PathSchema = new { type = "object", properties = new { path = new { type = "string", description = "A resource path, for example tabs or tabs/Plex." } }, required = new[] { "path" } };
-    private static readonly object PlanSchema = new { type = "object", properties = new { steps = new { type = "array", items = new { type = "object" } }, note = new { type = "string" }, clientRef = new { type = "string" } }, required = new[] { "steps" } };
+    private static readonly object PlanSchema = new
+    {
+        type = "object",
+        properties = new
+        {
+            steps = new { type = "array", items = new { type = "object", properties = new { op = new Dictionary<string, object> { ["type"] = "string", ["enum"] = PlanOps.All }, id = new { type = "integer" }, category = new { type = "string" }, body = new { type = "object" }, ifMatch = new { type = "string" } }, required = new[] { "op" } } },
+            note = new { type = "string" }, clientRef = new { type = "string" },
+        },
+        required = new[] { "steps" },
+    };
     private static readonly object IdSchema = new { type = "object", properties = new { id = new { type = "string" } }, required = new[] { "id" } };
 
     public static readonly IReadOnlyList<Tool> Tools =
@@ -43,6 +54,8 @@ internal static class McpTools
 
     public static string[] Untrusted(string tool) => tool == "homeport_get" ? ["data.items[*].name", "data.items[*].title", "data.items[*].text"] : [];
 
+    public static bool Read(string tool) => tool is "homeport_overview" or "homeport_diagnose" or "homeport_get" or "homeport_schema" or "homeport_plan_status";
+
     public static string Guide()
     {
         using var stream = typeof(McpTools).Assembly.GetManifestResourceStream("HomePortAgents.txt")!;
@@ -60,7 +73,11 @@ internal static class McpTools
             case "homeport_diagnose":
                 return (await OverviewEndpoints.BuildAsync(call, cancellationToken), null);
             case "homeport_schema":
-                return (new { operations = PlanOps.All, example = new { steps = new[] { new { op = "tab.create", body = new { name = "Example", url = "https://example.test/", image = "plugins/images/tabs/x.png" } } } } }, null);
+                return (new
+                {
+                    operations = PlanOps.All.Select(op => new { op, id = PlanOps.HasId(op), body = PlanOps.HasBody(op), fields = Fields(op), ifMatch = "Optional ETag from a read; required by convention before changing an existing item." }),
+                    example = new { steps = new[] { new { op = "tab.create", body = new { name = "Example", url = "https://example.test/", image = "plugins/images/tabs/x.png" } } } },
+                }, null);
             case "homeport_get":
                 return await GetAsync(McpEndpoints.String(args, "path"), call, cancellationToken);
             case "homeport_plan":
@@ -88,7 +105,9 @@ internal static class McpTools
                 if (refused?.Data is PlansAdmin.ClientRefTaken taken &&
                     await (await PlansAdmin.VisibleAsync(call, cancellationToken)).FirstOrDefaultAsync(p => p.Id == taken.PlanId, cancellationToken) is { } existing)
                 {
-                    return (Plan(existing, call), null);
+                    return SameRequest(request, existing)
+                        ? (Plan(existing, call), null)
+                        : (null, $"A different plan already uses this clientRef (planId: {taken.PlanId}).");
                 }
 
                 return refused is null ? (Plan(made!, call), null) : (null, step is { } number ? $"Step {number}: {refused.Message}" : refused.Message);
@@ -109,6 +128,29 @@ internal static class McpTools
     {
         plan.Id, status = PlansAdmin.StatusOf(plan, call.Now), plan.Risk, plan.Hash, plan.Created, plan.Expires, plan.Applied, plan.Reason, plan.Text,
         approvalUrl = $"{PlansAdmin.ApprovalPath}/{plan.Id}",
+    };
+
+    private static bool SameRequest(PlanRequest request, AgentPlan plan)
+    {
+        if (PlanDocument.Parse(plan.Operations) is not { } document || request.Steps is null || document.Steps.Count != request.Steps.Count ||
+            (request.Note?.Trim() ?? string.Empty) != (document.Note ?? string.Empty))
+        {
+            return false;
+        }
+
+        return request.Steps.Zip(document.Steps).All(pair => pair.First.Op == pair.Second.Op && pair.First.Id == pair.Second.Id &&
+            (pair.First.Category?.Trim() ?? string.Empty) == (pair.Second.Category ?? string.Empty) &&
+            JsonNode.DeepEquals(pair.First.Body is { } a ? JsonNode.Parse(a.GetRawText()) : null, pair.Second.Body is { } b ? JsonNode.Parse(b.GetRawText()) : null));
+    }
+
+    private static string[] Fields(string op) => op switch
+    {
+        PlanOps.TabCreate or PlanOps.TabUpdate => [.. typeof(TabBody).GetProperties().Select(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name))],
+        PlanOps.CategoryCreate or PlanOps.CategoryUpdate => [.. typeof(CategoriesApiEndpoints.CategoryBody).GetProperties().Select(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name))],
+        PlanOps.TabOrder or PlanOps.CategoryOrder => ["ids"],
+        PlanOps.GateAppUpdate => [.. typeof(GateImportApp).GetProperties().Select(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name))],
+        PlanOps.GateImport => ["format", "apps"],
+        _ => [],
     };
 
     private static async Task<(object? Data, string? Error)> GetAsync(string? path, AdminCall call, CancellationToken cancellationToken)
@@ -133,7 +175,15 @@ internal static class McpTools
                 var tab = int.TryParse(key, out var tabId)
                     ? await db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tabId, cancellationToken)
                     : await db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Name == Uri.UnescapeDataString(key), cancellationToken);
-                return tab is null ? (null, "No such tab.") : (await TabsApiEndpoints.ViewAsync(call, tab.Id, cancellationToken), null);
+                if (tab is null)
+                {
+                    return (null, "No such tab.");
+                }
+
+                var view = (await TabsApiEndpoints.ViewAsync(call, tab.Id, cancellationToken))!;
+                var data = JsonSerializer.SerializeToElement(view, JsonSerializerOptions.Web).EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value.Clone());
+                data["etag"] = view.ETag;
+                return (data, null);
             case ["categories"]:
                 return (new { items = await db.Categories.AsNoTracking().OrderBy(c => c.Order).Select(c => new { c.Id, c.Name, c.CategoryId }).ToListAsync(cancellationToken) }, null);
             case ["groups"]:
