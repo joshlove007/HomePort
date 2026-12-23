@@ -7,8 +7,11 @@ namespace HomePort.Web.Admin;
 /// <summary>Records admin changes in the audit log. Details name what changed, never a value that could be a secret.</summary>
 internal static class AdminAudit
 {
-    /// <summary>Adds the entry to <paramref name="db"/>; it's written with the caller's next SaveChanges.</summary>
-    public static void Add(HomePortDb db, CurrentUser caller, TimeProvider time, string action, string detail) =>
+    /// <summary>
+    /// Adds the entry to <paramref name="db"/>; it's written with the caller's next SaveChanges. <paramref name="via"/> is
+    /// <see cref="AdminVia.Stamp"/> when shared code runs for an API call outside a write transaction.
+    /// </summary>
+    public static void Add(HomePortDb db, CurrentUser caller, TimeProvider time, string action, string detail, string? via = null) =>
         db.AuditLog.Add(new AuditEntry
         {
             Time = time.GetUtcNow().UtcDateTime,
@@ -16,6 +19,7 @@ internal static class AdminAudit
             Username = caller.Username,
             Action = action,
             Detail = detail.Length > 2000 ? detail[..2000] : detail,
+            Via = via,
         });
 
     /// <summary>

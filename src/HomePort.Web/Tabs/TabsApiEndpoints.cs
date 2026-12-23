@@ -3,6 +3,7 @@ using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Dock;
 using HomePort.Web.Gate.Proxy;
+using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -78,6 +79,35 @@ internal static class TabsApiEndpoints
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status412PreconditionFailed);
+
+        tabs.MapPut("/by-name/{name}", PutByNameAsync)
+            .RequireAdminApi(AgentScopes.ConfigApply)
+            .WithName("tabs.put-by-name")
+            .WithSummary("Add the tab with this name, or change the fields the body gives when there is one; takes If-Match")
+            .Accepts<TabBody>("application/json")
+            .Produces<TabChange>()
+            .Produces<TabView>(StatusCodes.Status201Created)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+
+        tabs.MapPost("/{id:int}/frame-check", FrameCheckAsync)
+            .RequireAdminApi(AgentScopes.ConfigApply)
+            .WithName("tabs.frame-check")
+            .WithSummary("Whether the tab's app lets HomePort show it inside the portal; the portal remembers the answer")
+            .Produces<FrameCheckAnswer>()
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests);
+
+        tabs.MapGet("/{id:int}/reachable", ReachableAsync)
+            .RequireAdminApi(AgentScopes.ConfigApply)
+            .WithName("tabs.reachable")
+            .WithSummary("Whether the tab's app answers HomePort: up, down or unknown (kept for 30 seconds; ?fresh=true asks again)")
+            .Produces<ReachableAnswer>()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
         tabs.MapGet("/order", GetOrderAsync)
             .RequireAdminApi(AgentScopes.Read)
@@ -195,23 +225,142 @@ internal static class TabsApiEndpoints
             edit = await UpdateTabAsync(call, id, body, sent, ifMatch, cancellationToken);
             return edit.Error;
         }, cancellationToken);
-        if (error is not null)
-        {
-            return Refusal(error, edit?.Errors);
-        }
+        return error is not null ? Refusal(error, edit?.Errors) : await EditedAsync(call, id, edit!, cancellationToken);
+    }
 
-        if (edit!.GateChanged)
+    /// <summary>The answer to a saved edit of tab <paramref name="id"/>, once the gate follows it.</summary>
+    private static async Task<IResult> EditedAsync(AdminCall call, int id, TabEdit edit, CancellationToken cancellationToken)
+    {
+        if (edit.GateChanged)
         {
             // Saved: the gate must follow even if the caller has gone.
             await call.Services.GetRequiredService<GateConfig>().ReloadAsync(CancellationToken.None);
         }
 
-        db.ChangeTracker.Clear();
-        var saved = await db.Tabs.AsNoTracking().FirstAsync(t => t.Id == id, cancellationToken);
+        call.Db.ChangeTracker.Clear();
+        var saved = await call.Db.Tabs.AsNoTracking().FirstAsync(t => t.Id == id, cancellationToken);
         var view = (await ContextAsync(call, cancellationToken)).View(saved);
         var message = edit.Changed.Count == 0 ? "No change" : "Updated: " + string.Join(", ", edit.Changed.Select(ApiName).Distinct());
         return ETags.With(TypedResults.Ok(new TabChange(message, view)), view.ETag);
     }
+
+    /// <summary>
+    /// <c>PUT /tabs/by-name/{name}</c>: what an agent applying a config file sends for each tab, so sending it twice does
+    /// nothing new. The tab with that name (ignoring case) gets the fields the body gives, as <c>PATCH</c>; without one, a
+    /// new tab is made from the body, as <c>POST</c>. Renaming stays explicit, with <c>PATCH /tabs/{id}</c>.
+    /// </summary>
+    private static async Task<IResult> PutByNameAsync(
+        AdminCall call, string name, HttpRequest request, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
+    {
+        var (body, sent, problem) = await ApiBody.ReadAsync<TabBody>(request, cancellationToken);
+        if (body is null)
+        {
+            return problem!;
+        }
+
+        name = name.Trim();
+        if (sent.Contains("name") && !string.Equals(body.Name?.Trim(), name, StringComparison.OrdinalIgnoreCase))
+        {
+            return ApiBody.Invalid("The body's name isn't the one in the address. Rename a tab with PATCH /tabs/{id}.");
+        }
+
+        Tab? created = null;
+        int? existing = null;
+        TabEdit? edit = null;
+        Dictionary<string, string[]>? errors = null;
+        var error = await AdminWrite.RunAsync(call.Db, async () =>
+        {
+            // The column is NOCASE, so this finds the name without regard to case, as the name rules compare it.
+            existing = await call.Db.Tabs.Where(t => t.Name == name).Select(t => (int?)t.Id).FirstOrDefaultAsync(cancellationToken);
+            if (existing is { } id)
+            {
+                edit = await UpdateTabAsync(call, id, body, sent, ifMatch, cancellationToken);
+                return edit.Error;
+            }
+
+            if (!string.IsNullOrWhiteSpace(ifMatch))
+            {
+                return new AdminError(StatusCodes.Status412PreconditionFailed, "There's no tab with that name any more.", Code: "precondition-failed");
+            }
+
+            body.Name ??= name;
+            (created, var refused, errors) = await CreateTabAsync(call, body, [.. sent, "name"], cancellationToken);
+            return refused;
+        }, cancellationToken);
+        if (error is not null)
+        {
+            return Refusal(error, edit?.Errors ?? errors);
+        }
+
+        if (existing is { } edited)
+        {
+            return await EditedAsync(call, edited, edit!, cancellationToken);
+        }
+
+        var view = (await ContextAsync(call, cancellationToken)).View(created!);
+        return ETags.With(TypedResults.Created($"{AdminApiEndpoints.BasePath}/tabs/{view.Id}", view), view.ETag);
+    }
+
+    internal sealed record FrameCheckAnswer(string Verdict, string Message, bool SuggestNewWindow);
+
+    internal sealed record ReachableAnswer(string State);
+
+    /// <summary>
+    /// Checks tab <paramref name="id"/>'s address as the tab editor's "Can it show inside HomePort?" does, for a portal on
+    /// HomePort's public address (the request's when that isn't set), and keeps the answer for the portal. It counts
+    /// against the token owner's checks per minute and is audited with the token.
+    /// </summary>
+    private static async Task<IResult> FrameCheckAsync(AdminCall call, int id, HttpRequest request, CancellationToken cancellationToken)
+    {
+        if (await call.Db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id, cancellationToken) is not { } tab)
+        {
+            return NotFound.ToProblem();
+        }
+
+        if (call.MayChange(tab.Owner) is { } notYours)
+        {
+            return notYours.ToProblem();
+        }
+
+        var portal = Portal(call, request);
+        if (await FrameCheckGate.RunAsync(call.Services, call.Caller, tab.Url, portal, komga: null, cancellationToken, call.Via.Stamp) is not { } result)
+        {
+            return new AdminError(StatusCodes.Status429TooManyRequests, FrameCheckGate.LimitMessage, Code: "rate-limited").ToProblem();
+        }
+
+        await TabFrameHints.RecordAsync(call.Db, call.Services.GetRequiredService<SettingsStore>(), id, tab.Url, portal, result.Verdict, cancellationToken);
+        return TypedResults.Ok(new FrameCheckAnswer(result.Verdict.ToString().ToLowerInvariant(), result.Message, result.SuggestNewWindow));
+    }
+
+    /// <summary>
+    /// Whether tab <paramref name="id"/>'s app answers, as the portal asks (<see cref="TabReachability"/>, with its kept
+    /// answers and limits). Only the address as stored is contacted: one with variables, or that isn't http(s), is unknown.
+    /// </summary>
+    private static async Task<IResult> ReachableAsync(AdminCall call, int id, bool? fresh, HttpContext http, CancellationToken cancellationToken)
+    {
+        if (await call.Db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id, cancellationToken) is not { } tab)
+        {
+            return NotFound.ToProblem();
+        }
+
+        http.Response.Headers.CacheControl = "no-store";
+        var stored = (string.IsNullOrWhiteSpace(tab.Url) ? tab.LocalUrl : tab.Url)?.Trim();
+        if (stored is null || stored.Contains('{', StringComparison.Ordinal) || !FrameCheck.IsCheckableUrl(stored, out var target))
+        {
+            return TypedResults.Ok(new ReachableAnswer(TabsEndpoints.StateName(Reachability.Unknown)));
+        }
+
+        var caller = TabReachability.CallerKey(call.Caller.Id, http.Connection.RemoteIpAddress);
+        return await call.Services.GetRequiredService<TabReachability>().CheckAsync(id, target, caller, fresh == true, cancellationToken) is { } state
+            ? TypedResults.Ok(new ReachableAnswer(TabsEndpoints.StateName(state)))
+            : new AdminError(StatusCodes.Status429TooManyRequests, FrameCheckGate.LimitMessage, Code: "rate-limited").ToProblem();
+    }
+
+    /// <summary>The portal a frame check asks for: HomePort's public address, or the request's when that isn't set.</summary>
+    private static Uri Portal(AdminCall call, HttpRequest request) =>
+        call.Services.GetRequiredService<HomePortOptions>().PublicUrl is { Length: > 0 } publicUrl && Uri.TryCreate(publicUrl, UriKind.Absolute, out var portal)
+            ? new Uri(portal.GetLeftPart(UriPartial.Authority))
+            : new Uri($"{request.Scheme}://{request.Host}");
 
     /// <summary>What <see cref="UpdateTabAsync"/> did: the columns it changed, whether the gate must reload, or why not.</summary>
     internal sealed record TabEdit(List<string> Changed, bool GateChanged, AdminError? Error, Dictionary<string, string[]>? Errors = null);

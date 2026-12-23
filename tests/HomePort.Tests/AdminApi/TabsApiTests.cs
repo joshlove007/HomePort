@@ -19,7 +19,16 @@ namespace HomePort.Tests.AdminApi;
 /// <summary>HomePort with a category and several kinds of tab: plain, Rigging's, one with an app address on the gate, docked ones.</summary>
 public sealed class TabsApiFixture : IAsyncLifetime
 {
-    public HomePortFactory Factory { get; } = new() { Settings = [("HomePort:PublicUrl", "https://portal.example.com")] };
+    public TabsApiFixture() => Factory = new()
+    {
+        Settings = [("HomePort:PublicUrl", "https://portal.example.com")],
+        TestServices = services => services.AddSingleton(new FrameCheckSettings(TimeSpan.FromMilliseconds(500), _ => App)),
+    };
+
+    public HomePortFactory Factory { get; }
+
+    /// <summary>Stands in for every app a frame check or reachability check contacts.</summary>
+    public FrameCheckFakeAppTests.FakeFrameApp App { get; } = new();
 
     public int MediaKey { get; private set; }
 
@@ -89,6 +98,9 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
     [InlineData("config:apply", "GET", "/groups", HttpStatusCode.Forbidden)]
     [InlineData("gate:write", "PATCH", "/tabs/1", HttpStatusCode.Forbidden)]
     [InlineData("users", "GET", "/categories", HttpStatusCode.Forbidden)]
+    [InlineData("read", "PUT", "/tabs/by-name/Plain", HttpStatusCode.Forbidden)]
+    [InlineData("read", "POST", "/tabs/1/frame-check", HttpStatusCode.Forbidden)]
+    [InlineData("read", "GET", "/tabs/1/reachable", HttpStatusCode.Forbidden)]
     public async Task Reads_need_read_and_changes_need_config_apply(string scope, string method, string path, HttpStatusCode expected)
     {
         var (token, _) = await AgentAsync(scope);
@@ -409,6 +421,77 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
         var audit = await Factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Via == $"api:{tokenId}").OrderBy(a => a.Id).Select(a => a.Action).ToListAsync(Cancel));
         Assert.Equal(["category.create", "category.update", "category.reorder", "category.delete"], audit);
+    }
+
+    [Fact]
+    public async Task Put_by_name_adds_the_tab_once_then_changes_only_what_the_body_gives()
+    {
+        var (token, tokenId) = await AgentAsync(AgentScopes.ConfigApply);
+        var name = Unique("Jellyfin");
+        const string body = """{ "url": "https://jf.example.com/", "image": "plugins/images/tabs/jellyfin.png" }""";
+
+        using var created = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{name}", token, body);
+        using var again = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{name}", token, body);
+        using var changed = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{name.ToUpperInvariant()}", token, """{ "pingUrl": "https://jf.example.com/health" }""");
+        using var renamed = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{name}", token, """{ "name": "Something else" }""");
+        using var stale = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{name}", token, """{ "ping": true }""", ifMatch: "\"stale\"");
+        using var gone = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{Unique("Missing")}", token, body, ifMatch: "\"stale\"");
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetInt32();
+        Assert.Equal($"{Base}/tabs/{id}", created.Headers.Location!.OriginalString);
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.Equal("No change", JsonElement.Parse(await again.Content.ReadAsStringAsync(Cancel)).GetProperty("message").GetString());
+        var after = JsonElement.Parse(await changed.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal(id, after.GetProperty("tab").GetProperty("id").GetInt32());
+        Assert.Equal(name, after.GetProperty("tab").GetProperty("name").GetString());
+        Assert.Equal("https://jf.example.com/health", after.GetProperty("tab").GetProperty("pingUrl").GetString());
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, renamed.StatusCode);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, gone.StatusCode);
+        Assert.Equal(1, await Factory.QueryAsync(db => db.Tabs.CountAsync(t => t.Name == name, Cancel)));
+        var audit = await Factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Via == $"api:{tokenId}" && a.Action != "api.refused").OrderBy(a => a.Id).Select(a => a.Action).ToListAsync(Cancel));
+        Assert.Equal(["tab.create", "tab.update"], audit);
+    }
+
+    [Fact]
+    public async Task Frame_check_and_reachable_ask_the_tabs_own_app_and_the_check_is_kept_for_the_portal()
+    {
+        fixture.App.Requests.Clear();
+        fixture.App.Respond = (_, _) =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Headers.Add("X-Frame-Options", "DENY");
+            return Task.FromResult(response);
+        };
+        var (token, tokenId) = await AgentAsync(AgentScopes.ConfigApply);
+        var plain = fixture.Tabs["Plain"];
+
+        try
+        {
+            using var check = await SendAsync(HttpMethod.Post, $"/tabs/{plain}/frame-check", token);
+            using var reachable = await SendAsync(HttpMethod.Get, $"/tabs/{plain}/reachable?fresh=true", token);
+            using var missing = await SendAsync(HttpMethod.Post, "/tabs/999999/frame-check", token);
+
+            var verdict = JsonElement.Parse(await check.Content.ReadAsStringAsync(Cancel));
+            Assert.Equal("blocked", verdict.GetProperty("verdict").GetString());
+            Assert.True(verdict.GetProperty("suggestNewWindow").GetBoolean());
+            Assert.Equal("up", JsonElement.Parse(await reachable.Content.ReadAsStringAsync(Cancel)).GetProperty("state").GetString());
+            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+            Assert.All(fixture.App.Requests, request => Assert.Equal("plain.example.com", request.RequestUri!.Host));
+
+            // Kept for a portal on HomePort's public address, which then opens the tab in a new window.
+            await using var scope = Factory.Services.CreateAsyncScope();
+            var hints = await TabFrameHints.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Cancel);
+            var tab = await Factory.QueryAsync(db => db.Tabs.AsNoTracking().SingleAsync(t => t.Id == plain, Cancel));
+            Assert.True(hints.IsBlocked(tab, new Uri("https://portal.example.com")));
+            var audit = await Factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Via == $"api:{tokenId}").Select(a => a.Action).ToListAsync(Cancel));
+            Assert.Equal(["tab.framecheck"], audit);
+        }
+        finally
+        {
+            fixture.App.Respond = null;
+        }
     }
 
     private async Task<(string Token, int Id)> AgentAsync(params string[] scopes)
