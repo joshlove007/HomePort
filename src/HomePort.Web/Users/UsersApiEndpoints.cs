@@ -287,8 +287,12 @@ internal static class UsersApiEndpoints
 
     private static async Task<IResult> SignOutEverywhereAsync(AdminCall call, int id, CancellationToken cancellationToken)
     {
-        var error = await AdminWrite.RunAsync(call.Db, () =>
-            StampedAsync(call, () => SessionActions.SignOutEverywhereAsync(call.Db, call.Caller, id, call.Time, cancellationToken), cancellationToken), cancellationToken);
+        var error = await AdminWrite.RunAsync(call.Db, async () =>
+            await call.Db.Users.AsNoTracking().Where(u => u.Id == id).Select(u => (int?)u.GroupId).FirstOrDefaultAsync(cancellationToken) <= GroupLevels.CoAdmin &&
+            call.HighRisk("Signing out an Admin or Co-Admin", HighRefusal) is { } high
+                ? high
+                : await StampedAsync(call, () => SessionActions.SignOutEverywhereAsync(call.Db, call.Caller, id, call.Time, cancellationToken), cancellationToken),
+            cancellationToken);
         return error?.ToProblem() ?? TypedResults.NoContent();
     }
 

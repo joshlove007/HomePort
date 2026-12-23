@@ -425,7 +425,7 @@ Accounts and groups, with the code and rules of *Admin > Users* and *Admin > Gro
 | `PATCH /users/{id}` | `users` | Change the fields the body gives (not the password). Takes `If-Match`. |
 | `DELETE /users/{id}` | `users` | Delete the account, its sessions, sign-in links and two-factor secret. Takes `If-Match`. `204`. |
 | `PUT /users/{id}/password` | `users`, High | `{ "password" }`: a new HomePort password; every session of the account ends. `204`. |
-| `DELETE /users/{id}/sessions` | `users` | Sign the account out everywhere. `204`. |
+| `DELETE /users/{id}/sessions` | `users` (High for an Admin or Co-Admin) | Sign the account out everywhere. `204`. |
 | `POST /users/{id}/reset-2fa` | `users`, High (Admins) | Turn off two-factor sign-in, for a lost phone. `204`. |
 | `POST /groups` | `users` | `{ "name", "image", "default" }`: a group at the next free level. |
 | `PATCH /groups/{id}` | `users` | Rename it, change its image, or `"default": true` to make it the group new accounts start in. Takes `If-Match`. |
@@ -441,7 +441,7 @@ a two-factor secret. `group` may be written as a level or a name (`"Power User"`
 - **High risk** (`admin:high` from a token, `403` `auth.high-risk` without it): anything about an Admin's or Co-Admin's
   account, making someone an Admin or Co-Admin (adding one too), letting a locked or disabled account sign in again,
   setting a password, resetting two-factor sign-in, and making Co-Admin the group new accounts start in. Locking,
-  disabling, narrowing a group and signing someone out are Normal.
+  disabling, narrowing a group and signing out someone who isn't an Admin or Co-Admin are Normal.
 - Every change is audited as on the pages (`user.create`, `user.update`, `user.password-reset`, `user.signout-all`,
   `user.2fa.reset`, `user.delete`, `group.*`) with the token in `Via`, so the security alerts for new Admins follow it.
 
