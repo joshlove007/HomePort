@@ -23,9 +23,11 @@
             <MudTextField @bind-Value="_form.PrincipalName" Label="Principal name" MaxLength="IdentityValues.PrincipalNameLimit" Variant="Variant.Outlined" Margin="Margin.Dense"
                           ReadOnly="@IsManaged(IdentityField.PrincipalName)" HelperText="@Help(IdentityField.PrincipalName, "Optional long sign-in name, for example name@example.com")"
                           Adornment="@LockAdornment(IdentityField.PrincipalName)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.PrincipalName)" />
+            @SkippedNotes(IdentityField.PrincipalName)
             <MudTextField @bind-Value="_form.Email" Label="Email" InputType="InputType.Email" MaxLength="UserRules.EmailLimit" Variant="Variant.Outlined" Margin="Margin.Dense"
                           ReadOnly="@IsManaged(IdentityField.Email)" HelperText="@Help(IdentityField.Email, IsNew ? "New accounts get their Gravatar picture from it" : "The primary address")"
                           Adornment="@LockAdornment(IdentityField.Email)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.Email)" />
+            @SkippedNotes(IdentityField.Email)
             <MudTextField @bind-Value="_form.OtherEmails" Label="Other email addresses" Lines="2" Sizing="InputSizing.Auto" MaxLines="6" Variant="Variant.Outlined" Margin="Margin.Dense"
                           ReadOnly="@IsManaged(IdentityField.OtherEmails)" HelperText="@Help(IdentityField.OtherEmails, "One per line; password reset and security emails go to these too (not sign-in names)")"
                           Adornment="@LockAdornment(IdentityField.OtherEmails)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.OtherEmails)" />
@@ -112,6 +114,7 @@
     // A docked app's admin.user surface, and the account it's about (its objectGUID); both or nothing.
     private DockSurfaceView? _surface;
     private string? _subject;
+    private IReadOnlyList<SkippedValue> _skipped = [];
     private bool _saving;
     private List<string> _managedLabels = [];
 
@@ -133,20 +136,44 @@
 
     protected override async Task OnInitializedAsync()
     {
-        if (IsNew || AuthenticationState is null)
+        if (IsNew)
         {
             return;
         }
 
         await using var scope = Scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        _skipped = await SkippedValues.ForAsync(db, Form.Id, CancellationToken.None);
+        if (AuthenticationState is null)
+        {
+            return;
+        }
+
         var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
         _subject = await DockSurfaces.SubjectAsync(settings, DirectoryObjectId, CancellationToken.None);
         if (_subject is not null)
         {
             var caller = CurrentUser.From((await AuthenticationState).User);
-            _surface = await DockSurfaces.FindAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), settings, caller.GroupId, "admin.user", CancellationToken.None, scope.ServiceProvider);
+            _surface = await DockSurfaces.FindAsync(db, settings, caller.GroupId, "admin.user", CancellationToken.None, scope.ServiceProvider);
         }
     }
+
+    // What a sync left out of this field because another account has it, so it doesn't just look empty or stale.
+    private RenderFragment SkippedNotes(IdentityField field) => @<text>
+        @foreach (var skipped in _skipped.Where(s => s.Field == field))
+        {
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true">
+                @SkippedText(skipped) <BrowserZone><LocalTime Value="skipped.Time" Prefix="Last sync " /></BrowserZone>
+            </MudAlert>
+        }
+    </text>;
+
+    private static string SkippedText(SkippedValue skipped) => skipped.Holders is { Count: > 0 } holders
+        ? $"{skipped.SourceLabel} gives {skipped.Value}, but {Accounts(holders)} it, so the old value was kept."
+        : $"{skipped.SourceLabel} gives {skipped.Value}. Another account had it; none does now, so the next sync takes it.";
+
+    private static string Accounts(IReadOnlyList<string> holders) =>
+        holders.Count == 1 ? $"the account {holders[0]} already has" : $"the accounts {string.Join(", ", holders)} already have";
 
     private bool IsManaged(IdentityField field) => Managed.ContainsKey(field.ToString());
 

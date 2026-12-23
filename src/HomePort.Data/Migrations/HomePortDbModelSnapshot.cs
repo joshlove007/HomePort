@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223081844_AddLogbookSources";
+    public override string LastMigrationId => "20261223085725_AddSyncSkips";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1296,6 +1296,31 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.ToTable("SpeedtestResults");
             });
 
+        modelBuilder.Entity("HomePort.Data.SyncSkip", b =>
+            {
+                b.Property<int>("UserId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Source")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Field")
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Value")
+                    .HasMaxLength(320)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("Time")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("UserId", "Source", "Field", "Value");
+
+                b.ToTable("SyncSkips");
+            });
+
         modelBuilder.Entity("HomePort.Data.Tab", b =>
             {
                 b.Property<int>("Id")
@@ -1596,6 +1621,15 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("User");
+            });
+
+        modelBuilder.Entity("HomePort.Data.SyncSkip", b =>
+            {
+                b.HasOne("HomePort.Data.User", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("HomePort.Data.UserIdentifier", b =>

@@ -9,6 +9,9 @@ namespace HomePort.Web.Users;
 /// <summary>What the Users page's dialog edits. The password is only used when adding.</summary>
 public sealed class UserForm
 {
+    /// <summary>The account being edited; 0 when adding.</summary>
+    public int Id { get; set; }
+
     public string Username { get; set; } = string.Empty;
 
     public string? Email { get; set; }
@@ -30,6 +33,7 @@ public sealed class UserForm
 
     public static UserForm From(User user) => new()
     {
+        Id = user.Id,
         Username = user.Username,
         Email = user.Email,
         DisplayName = user.DisplayName,
