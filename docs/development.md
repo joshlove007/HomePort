@@ -844,7 +844,7 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   `GateRoute.InjectBar`, `GateRoute.BarStyle`).
 - **Links to apps** (tabs, app cards, the SHIP widget, the password portal's links) use `rel="noopener"` without
   `noreferrer`, so the app sees HomePort's origin (only that, by `Referrer-Policy`) and can tell the click came from it.
-  Links to outside content (bookmarks, announcement text) keep `noreferrer`.
+  Links to outside content (bookmarks, announcement text, RSS entries) keep `noreferrer`.
   Organizr-compatible rows (`CompatRows.Tab`) never show `SameWindow`.
 - **HomePort bar (docs/gate.md).** `Gate/Proxy/BarInjection.cs` holds the gate's request and
   response transforms (registered last in `GateTransforms.Apply`, because writing the body sends the headers; any

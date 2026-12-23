@@ -8,7 +8,7 @@
 <ul class="hp-appcard-lines" data-hp-list="lines">
     <template>
         <li class="hp-appcard-line">
-            <a class="hp-appcard-label" target="_blank" rel="noopener" data-hp-attr="href:link" data-hp-text="label" data-hp-show="link"></a>
+            <a class="hp-appcard-label" target="_blank" rel="@Rel" data-hp-attr="href:link" data-hp-text="label" data-hp-show="link"></a>
             <span class="hp-appcard-label" data-hp-text="label" data-hp-hide="link"></span>
             <time class="hp-appcard-date" data-hp-date="published" data-hp-show="published"></time>
             <span class="hp-appcard-value" data-hp-text="value" data-hp-show="value"></span>
@@ -16,7 +16,7 @@
     </template>
 </ul>
 <p class="hp-appcard-foot" data-hp-show="open" hidden>
-    <a class="hp-widget-link" target="_blank" rel="noopener" data-hp-attr="href:open">Open @Title</a>
+    <a class="hp-widget-link" target="_blank" rel="@Rel" data-hp-attr="href:open">Open @Title</a>
 </p>
 
 @code {
@@ -27,4 +27,10 @@
     /// <summary>What the card says when there's nothing to list.</summary>
     [Parameter]
     public string Empty { get; set; } = "Nothing to show yet.";
+
+    /// <summary>The links lead to other people's sites (a feed's entries), which don't get HomePort's address.</summary>
+    [Parameter]
+    public bool OutsideLinks { get; set; }
+
+    private string Rel => OutsideLinks ? "noopener noreferrer" : "noopener";
 }

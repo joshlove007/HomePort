@@ -206,6 +206,15 @@ public sealed class AppCardTests
         Assert.Equal("https://news.example/1", data.GetProperty("lines")[0].GetProperty("link").GetString());
         // The feed itself is XML: "Open" only goes where an admin points it.
         Assert.Equal(JsonValueKind.Null, data.GetProperty("open").ValueKind);
+        // Entries lead to other people's sites, so they don't get HomePort's address.
+        await app.Factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Homepage", Type = TabType.Internal, Url = "api/v2/page/homepage", Enabled = true, IsDefault = true, GroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var client = await app.UserAsync();
+        var page = await client.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+        Assert.Contains("class=\"hp-appcard-label\" target=\"_blank\" rel=\"noopener noreferrer\"", page, StringComparison.Ordinal);
     }
 
     [Fact]
