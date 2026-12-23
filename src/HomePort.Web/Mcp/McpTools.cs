@@ -64,6 +64,11 @@ internal static class McpTools
             case "homeport_get":
                 return await GetAsync(McpEndpoints.String(args, "path"), call, cancellationToken);
             case "homeport_plan":
+                if (args.ValueKind != JsonValueKind.Object)
+                {
+                    return (null, "Send { steps: [...] }.");
+                }
+
                 PlanRequest? request;
                 try
                 {
@@ -80,7 +85,13 @@ internal static class McpTools
                 }
 
                 var (made, refused, step) = await PlansAdmin.CreateAsync(call, request, cancellationToken);
-                return refused is null ? (Plan(made!), null) : (null, step is { } number ? $"Step {number}: {refused.Message}" : refused.Message);
+                if (refused?.Data is PlansAdmin.ClientRefTaken taken &&
+                    await (await PlansAdmin.VisibleAsync(call, cancellationToken)).FirstOrDefaultAsync(p => p.Id == taken.PlanId, cancellationToken) is { } existing)
+                {
+                    return (Plan(existing, call), null);
+                }
+
+                return refused is null ? (Plan(made!, call), null) : (null, step is { } number ? $"Step {number}: {refused.Message}" : refused.Message);
             case "homeport_plan_status":
                 if (McpEndpoints.String(args, "id") is not { } id)
                 {
@@ -88,15 +99,15 @@ internal static class McpTools
                 }
 
                 var plan = await (await PlansAdmin.VisibleAsync(call, cancellationToken)).FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
-                return plan is null ? (null, "There's no such plan, or it isn't yours.") : (Plan(plan), null);
+                return plan is null ? (null, "There's no such plan, or it isn't yours.") : (Plan(plan, call), null);
             default:
                 return (null, "Unknown tool.");
         }
     }
 
-    private static object Plan(AgentPlan plan) => new
+    private static object Plan(AgentPlan plan, AdminCall call) => new
     {
-        plan.Id, plan.Status, plan.Risk, plan.Hash, plan.Created, plan.Expires, plan.Applied, plan.Reason, plan.Text,
+        plan.Id, status = PlansAdmin.StatusOf(plan, call.Now), plan.Risk, plan.Hash, plan.Created, plan.Expires, plan.Applied, plan.Reason, plan.Text,
         approvalUrl = $"{PlansAdmin.ApprovalPath}/{plan.Id}",
     };
 
@@ -122,7 +133,7 @@ internal static class McpTools
                 var tab = int.TryParse(key, out var tabId)
                     ? await db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tabId, cancellationToken)
                     : await db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Name == Uri.UnescapeDataString(key), cancellationToken);
-                return tab is null ? (null, "No such tab.") : (TabView.From(tab, null, false), null);
+                return tab is null ? (null, "No such tab.") : (await TabsApiEndpoints.ViewAsync(call, tab.Id, cancellationToken), null);
             case ["categories"]:
                 return (new { items = await db.Categories.AsNoTracking().OrderBy(c => c.Order).Select(c => new { c.Id, c.Name, c.CategoryId }).ToListAsync(cancellationToken) }, null);
             case ["groups"]:

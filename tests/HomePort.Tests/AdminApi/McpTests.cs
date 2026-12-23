@@ -33,6 +33,8 @@ public sealed class McpTests : IDisposable
         Assert.True(cross.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.BadRequest);
         using var get = await SendAsync(token, """{"jsonrpc":"2.0","id":1,"method":"ping"}""", method: HttpMethod.Get);
         Assert.Equal(HttpStatusCode.MethodNotAllowed, get.StatusCode);
+        using var initialize = await SendAsync(token, """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}""");
+        Assert.Equal("2025-11-25", (await JsonAsync(initialize)).GetProperty("result").GetProperty("protocolVersion").GetString());
     }
 
     [Fact]
@@ -46,10 +48,13 @@ public sealed class McpTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         using var listed = await SendAsync(read, """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"homeport_get","arguments":{"path":"tabs"}}}""");
         Assert.Contains((await JsonAsync(listed)).GetProperty("result").GetProperty("structuredContent").GetProperty("data").GetProperty("items").EnumerateArray(), i => i.GetProperty("name").GetString() == tab.Name);
+        using var missing = await SendAsync(planner, """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"homeport_plan"}}""");
+        Assert.True((await JsonAsync(missing)).GetProperty("result").GetProperty("isError").GetBoolean());
         using var plan = await SendAsync(planner, JsonSerializer.Serialize(new Dictionary<string, object> { ["jsonrpc"] = "2.0", ["id"] = 4, ["method"] = "tools/call", ["params"] = new { name = "homeport_plan", arguments = new { steps = new[] { new { op = "tab.update", id = tab.Id, body = new { ping = true } } } } } }));
         var made = (await JsonAsync(plan)).GetProperty("result").GetProperty("structuredContent").GetProperty("data");
         var id = made.GetProperty("id").GetString()!;
         Assert.Equal("pending", made.GetProperty("status").GetString());
+        Assert.Contains(id, (await JsonAsync(plan)).GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString(), StringComparison.Ordinal);
         using var status = await SendAsync(planner, JsonSerializer.Serialize(new Dictionary<string, object> { ["jsonrpc"] = "2.0", ["id"] = 5, ["method"] = "tools/call", ["params"] = new { name = "homeport_plan_status", arguments = new { id } } }));
         Assert.Equal(id, (await JsonAsync(status)).GetProperty("result").GetProperty("structuredContent").GetProperty("data").GetProperty("id").GetString());
         Assert.Equal($"mcp:{tokenId}", await factory.QueryAsync(db => db.AgentPlans.Where(p => p.Id == id).Select(p => p.CreatedVia).SingleAsync(Ct)));
