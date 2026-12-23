@@ -137,15 +137,19 @@ sign-in and then replaces it with a HomePort hash. A hash in any other format is
 ### Directory accounts
 
 Global LDAP settings say which backend password sign-in may try; they don't say which imported people belong to that
-directory. New imports therefore keep accounts local (`AuthSource` = `import`, with their password), without creating
-directory links. An Admin can explicitly link a real directory account on **Admin > Users > More actions > Link to
-directory**. An Admin or Co-Admin needs that explicit link before directory sign-in can reach them (auth-and-sso.md §9
-item 11). An ordinary account may also gain a link after a successful directory sign-in under its own user name.
+directory. With `both`, new imports therefore keep accounts local (`AuthSource` = `import`, with their password),
+without creating directory links. An Admin can explicitly link a real directory account on **Admin > Users > More
+actions > Link to directory**. An Admin or Co-Admin needs that explicit link before directory sign-in can reach them
+(auth-and-sso.md §9 item 11). An ordinary account may also gain a link after a successful directory sign-in under its
+own user name.
 
-Re-importing preserves explicit directory links already on the same imported person. If the import changes the directory
-servers, those existing links move to the new directory; the import never creates new ones. If HomePort keeps different
-saved LDAP servers ([Secrets](#secrets)), existing links aren't moved to them. An account an Admin made local-only stays
-local and any stale directory link is removed. The `organizr-import` provenance record stays in either case.
+With `external`, Organizr only let people in through the directory, so each imported account is linked by user name and
+becomes a directory account.
+
+Re-importing preserves directory links already on the same imported person. If the import changes the directory
+servers, those existing links move to the new directory. If HomePort keeps different saved LDAP servers
+([Secrets](#secrets)), accounts aren't linked or moved to them. An account an Admin made local-only stays local and
+any stale directory link is removed. The `organizr-import` provenance record stays in either case.
 
 Per-user secrets go to the secret store: a TOTP secret (`auth_service` = `google::<secret>`) as
 `users.<id>.totpSecret`, and `plex_token` as `users.<id>.plexToken`.

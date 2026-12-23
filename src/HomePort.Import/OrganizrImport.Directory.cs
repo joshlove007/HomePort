@@ -48,9 +48,9 @@ public sealed partial class OrganizrImport
     }
 
     /// <summary>
-    /// The global LDAP setting says which backend sign-in may try, not which imported users belong to it. Only existing
-    /// explicit directory links are reconciled; new imports never turn every account into a directory account. An admin
-    /// can link a person on the Users page after checking that it is the same account.
+    /// The global LDAP setting says which backend sign-in may try, not which imported users belong to it, except when it
+    /// was directory only (<c>external</c>): then each imported account is linked by user name and becomes a directory
+    /// account. Otherwise only existing explicit links are reconciled, and an admin links people on the Users page.
     /// </summary>
     private async Task LinkDirectoryAccountsAsync(Run run, CancellationToken cancellationToken)
     {
@@ -70,10 +70,13 @@ public sealed partial class OrganizrImport
         }
 
         var issuer = directory.Issuer;
+        // Organizr's "external" let people in only through the directory, so there everyone imported is a directory
+        // account. With "both" they may well be local, so only links that already exist are kept or moved.
+        var linkAll = directory.Mode == "external";
         var existing = await db.ExternalLogins
             .Where(l => l.Provider == DirectoryIdentity.Provider && run.ImportedUserIds.Contains(l.UserId))
             .ToDictionaryAsync(l => l.UserId, cancellationToken);
-        if (existing.Count == 0)
+        if (!linkAll && existing.Count == 0)
         {
             run.Report.Mappings.Add(new("authBackend = ldap", "LDAP is available for sign-in; imported users stay local unless an admin explicitly links them"));
             return;
@@ -82,17 +85,25 @@ public sealed partial class OrganizrImport
         var holders = await db.ExternalLogins
             .Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer)
             .ToDictionaryAsync(l => l.Subject, l => l.UserId, StringComparer.Ordinal, cancellationToken);
+        var linked = 0;
         foreach (var user in await db.Users.Where(u => run.ImportedUserIds.Contains(u.Id)).OrderBy(u => u.Id).ToListAsync(cancellationToken))
         {
-            if (!existing.TryGetValue(user.Id, out var previous))
-            {
-                continue;
-            }
+            existing.TryGetValue(user.Id, out var previous);
             if (user.DirectorySignInDisabled)
             {
-                db.ExternalLogins.Remove(previous);
+                if (previous is not null)
+                {
+                    db.ExternalLogins.Remove(previous);
+                }
+
                 continue;
             }
+
+            if (previous is null && !linkAll)
+            {
+                continue;
+            }
+
             var subject = DirectoryIdentity.Subject(DirectoryIdentity.NormalizeName(user.Username));
             if (holders.TryGetValue(subject, out var holder) && holder != user.Id)
             {
@@ -100,17 +111,33 @@ public sealed partial class OrganizrImport
                 continue;
             }
 
-            if (previous.Issuer != issuer || previous.Subject != subject)
+            if (previous is null)
+            {
+                db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = issuer, Subject = subject, UserId = user.Id, Linked = run.Now });
+                linked++;
+            }
+            else if (previous.Issuer != issuer || previous.Subject != subject)
             {
                 previous.Issuer = issuer;
                 previous.Subject = subject;
                 previous.Linked = run.Now;
-                holders[subject] = user.Id;
+            }
+
+            holders[subject] = user.Id;
+            if (linkAll)
+            {
+                user.AuthSource = DirectoryIdentity.Provider;
             }
         }
 
         await db.SaveChangesAsync(cancellationToken);
-        run.Report.Mappings.Add(new("authBackend = ldap", "LDAP is available; only existing directory links were kept or moved"));
+        run.Report.Mappings.Add(new("authBackend = ldap", linkAll
+            ? "sign-in was directory only, so imported users are directory accounts, linked by user name"
+            : "LDAP is available; only existing directory links were kept or moved"));
+        if (linked > 0)
+        {
+            run.Report.Info($"{linked.ToString(CultureInfo.InvariantCulture)} user(s) were linked to the imported LDAP directory, so they (admins included) can sign in through it.");
+        }
     }
 
     /// <summary>

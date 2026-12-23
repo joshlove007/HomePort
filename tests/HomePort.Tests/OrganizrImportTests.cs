@@ -554,7 +554,7 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
-    public async Task Existing_explicit_directory_links_are_kept_when_only_tls_options_of_the_same_directory_were_kept()
+    public async Task Imported_accounts_are_linked_when_only_tls_options_of_the_same_directory_were_kept()
     {
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
@@ -572,14 +572,12 @@ public sealed class OrganizrImportTests
             await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync("ldap.bindPassword", "synthetic-homeport-bind", Cancel);
         }
 
-        await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
-        await SeedDirectoryLinksAsync(factory, [1]);
         // Only the directory signs people in, and Organizr's config would drop StartTLS: the import keeps it.
         organizr.EditConfig("'authType' => 'both'", "'authType' => 'external'");
 
         var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
 
-        // Same servers: the explicit admin link stays, and the admin can still sign in.
+        // Same servers, so the same directory: accounts are linked as usual and the admin can still sign in.
         Assert.True((await SectionAsync(factory, "ldap"))["useStartTls"]!.GetValue<bool>());
         Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: kept HomePort's saved", StringComparison.Ordinal) && w.Message.Contains("useStartTls", StringComparison.Ordinal));
         Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("weren't linked to a directory", StringComparison.Ordinal));
@@ -1137,8 +1135,6 @@ public sealed class OrganizrImportTests
         directory.Accounts["admin"] = "Dir-pass-1";
         using var factory = new HomePortFactory { ConfigureServices = s => s.AddSingleton<HomePort.Web.Auth.LdapGateway>(directory) };
         using var organizr = new OrganizrFixture();
-        await RunAsync(factory, organizr, apply: true);
-        await SeedDirectoryLinksAsync(factory, [1]);
         organizr.EditConfig("'authType' => 'both'", "'authType' => 'external'");
 
         await RunAsync(factory, organizr, apply: true);
