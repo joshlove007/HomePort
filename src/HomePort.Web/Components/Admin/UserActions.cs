@@ -10,6 +10,7 @@ internal enum UserAction
     SignOutEverywhere,
     ResetTwoFactor,
     LinkDirectory,
+    MakeLocal,
     RemoveSsoLinks,
     Delete,
 }
@@ -33,7 +34,8 @@ internal sealed record UserMenuFacts(
     bool HasPassword,
     bool HasTwoFactor,
     bool CanLinkDirectory,
-    bool HasSsoLinks);
+    bool HasSsoLinks,
+    bool CanMakeLocal = false);
 
 /// <summary>
 /// The users table's per-person menu: labelled items instead of a row of icons, and a confirmation for everything that
@@ -71,6 +73,12 @@ internal static class UserMenu
         {
             items.Add(new(UserAction.LinkDirectory, "Link to directory…", MudBlazor.Icons.Material.Outlined.AccountTree,
                 new("Link to directory", $"Let the directory account named '{name}' sign in to this account? Only do this when it's the same person: for an Admin or Co-Admin this is what lets their directory password in.", "Link")));
+        }
+
+        if (user.CallerIsAdmin && user.CanMakeLocal)
+        {
+            items.Add(new(UserAction.MakeLocal, "Make local (unlink directory)…", MudBlazor.Icons.Material.Outlined.LinkOff,
+                new("Make this account local", $"Remove {name}'s directory link and stop directory sign-in for this account? They keep their HomePort password and any single sign-on links. Set a HomePort password first if they don't have one.", "Make local")));
         }
 
         if (user.CallerIsAdmin && user.HasSsoLinks)
@@ -115,7 +123,7 @@ internal static class UserSignInMethods
     {
         var methods = new List<UserSignInMethod>();
         var providers = linkedProviders.Distinct(StringComparer.Ordinal).ToList();
-        if (!string.IsNullOrEmpty(user.PasswordHash) && !directoryOnly)
+        if (!string.IsNullOrEmpty(user.PasswordHash) && (!directoryOnly || user.DirectorySignInDisabled))
         {
             methods.Add(new("Password", Icon: MudBlazor.Icons.Material.Outlined.Password));
         }

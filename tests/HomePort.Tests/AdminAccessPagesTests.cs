@@ -14,7 +14,7 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
     private static readonly UserMenuFacts Everything = new("bob", IsSelf: false, CanManage: true, CanSignOut: true, CallerIsAdmin: true,
-        HasPassword: true, HasTwoFactor: true, CanLinkDirectory: true, HasSsoLinks: true);
+        HasPassword: true, HasTwoFactor: true, CanLinkDirectory: true, HasSsoLinks: true, CanMakeLocal: true);
 
     [Fact]
     public void Every_action_that_ends_sessions_weakens_sign_in_or_deletes_asks_first()
@@ -22,7 +22,7 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
         var items = UserMenu.For(Everything).ToDictionary(i => i.Action);
 
         Assert.Equal(Enum.GetValues<UserAction>().Order(), items.Keys.Order());
-        foreach (var action in new[] { UserAction.SignOutEverywhere, UserAction.ResetTwoFactor, UserAction.LinkDirectory, UserAction.RemoveSsoLinks, UserAction.Delete })
+        foreach (var action in new[] { UserAction.SignOutEverywhere, UserAction.ResetTwoFactor, UserAction.LinkDirectory, UserAction.MakeLocal, UserAction.RemoveSsoLinks, UserAction.Delete })
         {
             Assert.NotNull(items[action].Confirm);
             Assert.Contains("bob", items[action].Confirm!.Message, StringComparison.Ordinal);

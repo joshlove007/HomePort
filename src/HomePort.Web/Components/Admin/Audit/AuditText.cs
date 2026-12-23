@@ -76,6 +76,7 @@ internal static partial class AuditText
         ["user.signout-all"] = "Signed someone out everywhere",
         ["user.session.revoke"] = "Ended someone's session",
         ["user.directory-link"] = "Linked account to the directory",
+        ["user.directory-unlink"] = "Made account local (directory unlinked)",
         ["user.links-removed"] = "Removed single sign-on links",
         ["user.sso-link"] = "Linked single sign-on",
         ["user.avatar.upload"] = "Uploaded profile picture",

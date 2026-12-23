@@ -48,13 +48,9 @@ public sealed partial class OrganizrImport
     }
 
     /// <summary>
-    /// When the imported config signs people in through LDAP (<c>both</c> or <c>external</c>), each imported account gets
-    /// its primary directory link (provider <c>ldap</c>, the imported directory as issuer, its own normalised user name as
-    /// subject) and becomes a directory account. Importing that config is the admin's word that these accounts belong to
-    /// that directory; without it, sign-in would never let the directory into an admin account. A name another account
-    /// already holds in that directory is left alone, with a warning. When the import kept HomePort's saved LDAP servers or
-    /// base DN (<see cref="KeepCredentialAddresses"/>), they aren't Organizr's directory, so no imported account is linked
-    /// or moved; kept TLS options alone leave it the same directory.
+    /// The global LDAP setting says which backend sign-in may try, not which imported users belong to it. Only existing
+    /// explicit directory links are reconciled; new imports never turn every account into a directory account. An admin
+    /// can link a person on the Users page after checking that it is the same account.
     /// </summary>
     private async Task LinkDirectoryAccountsAsync(Run run, CancellationToken cancellationToken)
     {
@@ -69,22 +65,34 @@ public sealed partial class OrganizrImport
             // The servers are HomePort's saved ones, not the directory Organizr signed these people in with: a same-named
             // person there isn't them, so nobody (admins least of all) is linked or moved to it.
             run.Report.Warn($"{run.ImportedUserIds.Count.ToString(CultureInfo.InvariantCulture)} imported user(s) weren't linked to a directory: " +
-                            "HomePort kept its saved LDAP servers, which aren't the directory Organizr used. They sign in with their " +
-                            "password; link them once the directory settings are right.");
+                            "HomePort kept its saved LDAP servers, which aren't the directory Organizr used. Link accounts explicitly once the directory settings are right.");
             return;
         }
 
         var issuer = directory.Issuer;
-        var holders = await db.ExternalLogins
-            .Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer)
-            .ToDictionaryAsync(l => l.Subject, l => l.UserId, StringComparer.Ordinal, cancellationToken);
-        // One directory link per account: one made for another directory (other servers) is moved to this one.
         var existing = await db.ExternalLogins
             .Where(l => l.Provider == DirectoryIdentity.Provider && run.ImportedUserIds.Contains(l.UserId))
             .ToDictionaryAsync(l => l.UserId, cancellationToken);
-        var linked = 0;
+        if (existing.Count == 0)
+        {
+            run.Report.Mappings.Add(new("authBackend = ldap", "LDAP is available for sign-in; imported users stay local unless an admin explicitly links them"));
+            return;
+        }
+
+        var holders = await db.ExternalLogins
+            .Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer)
+            .ToDictionaryAsync(l => l.Subject, l => l.UserId, StringComparer.Ordinal, cancellationToken);
         foreach (var user in await db.Users.Where(u => run.ImportedUserIds.Contains(u.Id)).OrderBy(u => u.Id).ToListAsync(cancellationToken))
         {
+            if (!existing.TryGetValue(user.Id, out var previous))
+            {
+                continue;
+            }
+            if (user.DirectorySignInDisabled)
+            {
+                db.ExternalLogins.Remove(previous);
+                continue;
+            }
             var subject = DirectoryIdentity.Subject(DirectoryIdentity.NormalizeName(user.Username));
             if (holders.TryGetValue(subject, out var holder) && holder != user.Id)
             {
@@ -92,32 +100,18 @@ public sealed partial class OrganizrImport
                 continue;
             }
 
-            if (!holders.ContainsKey(subject))
+            if (previous.Issuer != issuer || previous.Subject != subject)
             {
-                if (existing.TryGetValue(user.Id, out var previous))
-                {
-                    previous.Issuer = issuer;
-                    previous.Subject = subject;
-                    previous.Linked = run.Now;
-                }
-                else
-                {
-                    db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = issuer, Subject = subject, UserId = user.Id, Linked = run.Now });
-                }
-
+                previous.Issuer = issuer;
+                previous.Subject = subject;
+                previous.Linked = run.Now;
                 holders[subject] = user.Id;
-                linked++;
             }
-
             user.AuthSource = DirectoryIdentity.Provider;
         }
 
         await db.SaveChangesAsync(cancellationToken);
-        run.Report.Mappings.Add(new("authBackend = ldap", "imported users are directory accounts, linked to the imported LDAP directory by user name"));
-        if (linked > 0)
-        {
-            run.Report.Info($"{linked.ToString(CultureInfo.InvariantCulture)} user(s) were linked to the imported LDAP directory, so they (admins included) can sign in through it.");
-        }
+        run.Report.Mappings.Add(new("authBackend = ldap", "LDAP is available; only existing directory links were kept or moved"));
     }
 
     /// <summary>
@@ -136,6 +130,6 @@ public sealed partial class OrganizrImport
         var viaDirectory = directory.UsedForSignIn && user.AuthSource == DirectoryIdentity.Provider &&
                            directoryLinks.Contains((user.Id, DirectoryIdentity.Subject(DirectoryIdentity.NormalizeName(user.Username))));
         var viaPassword = user.PasswordHash is not null;
-        return directory.Mode == "external" ? viaDirectory : viaDirectory || viaPassword;
+        return directory.Mode == "external" ? viaDirectory || (user.DirectorySignInDisabled && viaPassword) : viaDirectory || viaPassword;
     }
 }

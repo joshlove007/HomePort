@@ -56,7 +56,7 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
         var db = services.GetRequiredService<HomePortDb>();
         var time = services.GetRequiredService<TimeProvider>();
         var links = await db.ExternalLogins.AsNoTracking()
-            .Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && !l.User!.Disabled)
+            .Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && !l.User!.Disabled && !l.User!.DirectorySignInDisabled)
             .OrderBy(l => l.UserId)
             .Select(l => new { l.UserId, l.Subject, l.User!.Username, l.User!.DirectoryObjectId })
             .ToListAsync(cancellationToken);

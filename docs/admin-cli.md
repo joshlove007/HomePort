@@ -21,9 +21,10 @@ sessions for a few seconds, hears about a command's changes on its next check.
 | `create-admin <user> [--email <email>]` | Creates a local account in the Admin group, with a password read from standard input like `set-password`. For a fresh install with nothing to import; it also works when Admins exist (to get back in), and then says so. Refused when the user name or email is already used by another account, as a user name, a principal name or any of its email addresses (checked before the password is asked for, and again when it's saved). Prints what to do next. |
 | `set-password <user>` | Sets the account's HomePort password, read from standard input (never from the command line). At least 8 characters. Ends all of the account's sessions. Works for any account, imported, directory and single sign-on ones included; the account keeps its origin. |
 | `reset-2fa <user>` | Turns off two-factor sign-in (the TOTP secret and recovery codes go). The person signs in with their password alone and can set it up again. |
-| `link-ldap <user>` | Makes the account a directory account linked to the configured LDAP directory under its own user name, exactly as the importer does. Sign-in only lets the directory into an Admin or Co-Admin account that has this link. Refused when another account already holds that name in the directory. |
+| `link-ldap <user>` | Makes the account a directory account linked to the configured LDAP directory under its own user name. The importer no longer does this for everyone. Sign-in only lets the directory into an Admin or Co-Admin account that has this link. Refused when another account already holds that name in the directory. |
+| `make-local <user>` | Removes the directory link and ID, and stops directory password sign-in for this account, even if the global mode is `external`. It requires a HomePort password; set one first if needed. Existing SSO links stay. An explicit `link-ldap` can turn directory sign-in back on. |
 | `link-oidc <user> <provider> <subject> [--issuer <issuer>]` | Links a single sign-on identity to the account, as if its owner had linked it from their profile. `<provider>` is `entra`, `synology`, `authentik`, `keycloak`, `pocketid`, `zitadel`, `google` or `generic`. For an Admin or Co-Admin it warns when the provider updates groups at every sign-in: signing in with it can then move the account out of its group, so don't rely on it for a recovery account. |
-| `unlink <user> <provider> [--force]` | Removes the account's link for that provider, or its directory link with `ldap`. Refused when it's the account's last way to sign in, unless you add `--force`; the refusal suggests what to do instead (a password, the directory link while sign-in uses the directory, resetting two-factor sign-in that can't be completed, or checking the other sign-in method). Removing a single sign-on link also stops automatic linking by the account's name and email (see below). The importer's record of where the account came from (`organizr-import`) is never removed. |
+| `unlink <user> <provider> [--force]` | Removes the account's link for that provider, or its directory link with `ldap`. Unlinking LDAP also stops directory sign-in for that account until an Admin explicitly links it again. Refused when it's the account's last way to sign in, unless you add `--force`; the refusal suggests what to do instead (a password, the directory link while sign-in uses the directory, resetting two-factor sign-in that can't be completed, or checking the other sign-in method). Removing a single sign-on link also stops automatic linking by the account's name and email (see below). The importer's record of where the account came from (`organizr-import`) is never removed. |
 | `set-ldap-ca <file>` | Installs the directory's CA certificate for LDAPS and StartTLS, with the same checks and storage as *Upload CA certificate* on `/admin/signin`: PEM or DER, the root and any intermediates, at most 64 KB, no private key, stored as `<data folder>/certs/ldap-ca.pem` (replacing an earlier one). `-` reads PEM from standard input. Prints the certificates' subjects and end dates, and says when the directory isn't on LDAPS or StartTLS yet. See [Installing the directory's CA](#installing-the-directorys-ca). |
 | `create-token --for <user> (--agent <what runs it> \| --service <what runs it> --owns <owner> \| --name <name>) [--scopes <a,b>] [--days <n>] [--from <networks>] [--out <file>]` | Makes an API token acting for that Admin. `--agent` makes an AI agent's token for the [admin API](admin-api.md) (named "`<agent>` for `<user>`", scopes `read,config:plan` unless given, so every change waits for an Admin's approval, 7 days, at most 30); `--service` a service integration's token that may only change items `--owns` names (`rigging` or `external`; scopes `read,config:plan` unless given, 90 days, see [Owners](admin-api.md#owners)); `--name` a script token (`--scopes` required, any scope, 90 days, at most 365). `--from` limits the networks it may be used from. The token goes to standard output alone (the description, and any refusal or usage error, to standard error), or with `--out` to a file only its owner can read (mode 600); it's never logged or audited. `admin:high` is refused: it needs the Admin's two-factor code on the API tokens page. |
 | `setup-token` | Prints a fresh install's [setup token](admin-api.md#setup-token) from `<data folder>/setup-token`, alone on standard output, while there's no Admin and it hasn't run out (the image has no `cat`; useful with `HomePort__Setup__TokenInLog=false`). Refused once there's an Admin. Audited without the token. |
@@ -33,7 +34,7 @@ sessions for a few seconds, hears about a command's changes on its next check.
 what it says, 1 when it was refused or failed (the reason is printed, nothing is changed), 2 for a usage error.
 
 Every command, refused ones too, leaves an entry in the audit log under the name `command line`: `user.password-reset`,
-`user.create`, `user.2fa.reset`, `user.directory-link`, `user.sso-link`, `user.links-removed`, `ldap.ca`, `apitoken.create`, `admin-cli.list-admins`, `admin-cli.setup-token` or
+`user.create`, `user.2fa.reset`, `user.directory-link`, `user.directory-unlink`, `user.sso-link`, `user.links-removed`, `ldap.ca`, `apitoken.create`, `admin-cli.list-admins`, `admin-cli.setup-token` or
 `admin-cli.refused`. Passwords and tokens never appear in the audit log or any log.
 
 ### Typing the password
@@ -84,6 +85,8 @@ asking for confirmation first:
 
 - **Reset two-factor sign-in**, for accounts that have it on.
 - **Link to directory**, while sign-in uses the directory and the account isn't linked to it under its own name.
+- **Make local (unlink directory)**, for an account with a directory link or directory origin. It removes the link and
+  object ID, stops directory password sign-in for that account, and requires a HomePort password. Existing SSO links stay.
 - **Remove single sign-on links**, for accounts that have any.
 
 Each one checks again on the server that you're still a signed-in Admin. Nobody can remove their own last way to sign
@@ -139,9 +142,8 @@ After [importing from Organizr](import.md), the imported Admin accounts sign in 
 check and fix that before switching people over:
 
 1. **See where you stand:** `admin list-admins`. Each line ends with `can sign in yes` or `no`.
-2. **Directory (LDAP) sign-in.** With Organizr's LDAP backend in `both` or `external` mode the importer already made
-   every imported account a directory account linked to the imported directory, admins included. If an admin shows
-   `links none` (the name was taken by another HomePort account, or you changed the directory settings since), run
+2. **Directory (LDAP) sign-in.** Global LDAP settings don't prove who was a directory account. The importer keeps
+   existing explicit links, but doesn't create them for everyone. If an admin needs directory sign-in, run
    `admin link-ldap <user>`, then sign in with the directory password. Over LDAPS or StartTLS with your own CA, install
    it first: `admin set-ldap-ca` ([above](#installing-the-directorys-ca)).
 3. **Local password.** Imported Organizr password hashes keep working (they're replaced by a HomePort hash at the first

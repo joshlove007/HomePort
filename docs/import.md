@@ -62,8 +62,8 @@ commit, so a failed apply leaves the image folders as they were. The report list
 Only one import runs at a time (an exclusive lock file, `<data folder>/import/.lock`); a second one, from the wizard
 or the command, stops at once with "Another import is running". An import that would leave no Admin who can sign in is refused
 (a dry run lists it as a warning). "Can sign in" follows sign-in's own rules: an enabled, unlocked account in the Admin
-group with an SSO link, or, by the imported LDAP mode, a directory link (below; `both` and `external`) or a password
-HomePort can check (`both` and `internal`; in `external` mode a password never counts). The wizard checks again before every upload and run that
+group with an SSO link, or, by the imported LDAP mode, an explicit directory link (below; `both` and `external`) or a password
+HomePort can check (`both` and `internal`; in `external` mode only an explicitly local-only account's password counts). The wizard checks again before every upload and run that
 the caller's session is still active and they're still in the Admin group.
 
 If the import fails for any reason, the transaction rolls back and nothing is written. Unexpected errors are shown
@@ -115,7 +115,7 @@ The report flags what would surprise an admin moving from Organizr:
 | Organizr | HomePort | Notes |
 | --- | --- | --- |
 | `groups` | `Groups` | `group_id` becomes the id. Exactly one default group is kept (the least privileged if several were flagged). Name clashes get the next free number: `Family (2)`, `Family (3)`, ... (also for categories and tabs). |
-| `users` | `Users` | `id` kept. `AuthSource` = `import`. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. Each imported user gets a provenance record (an `ExternalLogin` with provider `organizr-import`, issuer = the Organizr install's `uuid`, subject = its Organizr id; not a sign-in method). If the id belongs to a different HomePort account (not imported, or imported from another Organizr install, whatever its name), that account's sessions, SSO links and `users.<id>.*` secrets are removed, whatever the session option, its HomePort-only state (disabled flag, last sign-in) is reset, and the report says so. Whether a row is "the same person" depends only on that provenance record: re-importing the same person keeps their sessions, links, disabled and locked flags, whatever they or an admin edited meanwhile. Organizr's `users.locked` is its idle lock screen, not a block, so it's never copied: new and replaced accounts start unlocked (HomePort's `Locked` is an admin's block), and the report counts how many users had the lock screen on. It doesn't affect the admin check either. Usernames and emails of accounts the import creates (or gives to someone new) count as trusted for single sign-on linking (`IdentifiersTrusted`, auth-and-sso.md §9 item 7); re-importing the same person keeps the account's current trust, so an SSO link someone removed isn't made again automatically. Names are compared like the database does (ASCII letters without case, so `Änne` and `änne` are two people). Usernames and avatar references are HTML-decoded (`O&#039;Connor` becomes `O'Connor`). Admins can reset imported accounts' passwords like local ones; the account stays `import`. With LDAP sign-in imported, `AuthSource` becomes `ldap`, see [Directory accounts](#directory-accounts). |
+| `users` | `Users` | `id` kept. `AuthSource` = `import`. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. Each imported user gets a provenance record (an `ExternalLogin` with provider `organizr-import`, issuer = the Organizr install's `uuid`, subject = its Organizr id; not a sign-in method). If the id belongs to a different HomePort account (not imported, or imported from another Organizr install, whatever its name), that account's sessions, SSO links and `users.<id>.*` secrets are removed, whatever the session option, its HomePort-only state (disabled flag, last sign-in) is reset, and the report says so. Whether a row is "the same person" depends only on that provenance record: re-importing the same person keeps their sessions, links, disabled and locked flags, whatever they or an admin edited meanwhile. Organizr's `users.locked` is its idle lock screen, not a block, so it's never copied: new and replaced accounts start unlocked (HomePort's `Locked` is an admin's block), and the report counts how many users had the lock screen on. It doesn't affect the admin check either. Usernames and emails of accounts the import creates (or gives to someone new) count as trusted for single sign-on linking (`IdentifiersTrusted`, auth-and-sso.md §9 item 7); re-importing the same person keeps the account's current trust, so an SSO link someone removed isn't made again automatically. Names are compared like the database does (ASCII letters without case, so `Änne` and `änne` are two people). Usernames and avatar references are HTML-decoded (`O&#039;Connor` becomes `O'Connor`). Admins can reset imported accounts' passwords like local ones. Global LDAP settings do not mark imported users as directory accounts; see [Directory accounts](#directory-accounts). |
 | `categories` | `Categories` | `category_id` kept (tabs refer to it); the row id is HomePort's own. Exactly one default category. Names are HTML-decoded. |
 | `tabs` | `Tabs` | `id`, order, group range, type, ping and timeout kept. A missing category becomes 0 (Unsorted). Type 3 becomes new window. Only one start-up tab is kept. New tabs get the Recommended iframe security ([development.md](development.md#iframe-security)); a re-import keeps a tab's current choice. |
 | `BOOKMARK-categories`, `BOOKMARK-tabs` | `BookmarkCategories`, `Bookmarks` | Only when `BOOKMARK-enabled` is on. |
@@ -136,18 +136,16 @@ sign-in and then replaces it with a HomePort hash. A hash in any other format is
 
 ### Directory accounts
 
-When the imported config signs people in through LDAP (`authBackend` = `ldap` and `authType` = `both` or `external`,
-with at least one server), every imported user becomes a directory account: `AuthSource` = `ldap` and a primary
-directory link (an `ExternalLogin` with provider `ldap`, issuer = the imported directory's servers and base DN, subject =
-the user's own normalised user name; `DirectoryIdentity` in HomePort.Data builds both). Importing that config is the
-admin's word that these accounts belong to that directory; without the link, sign-in never lets a directory into an
-Admin or Co-Admin account (auth-and-sso.md §9 item 11). If another HomePort account already holds that directory name,
-the user isn't linked and the report warns. When the import keeps HomePort's saved LDAP servers instead of Organizr's
-([Secrets](#secrets)), so the endpoints the client binds to (servers and port) differ from Organizr's directory, they
-aren't the directory these people came from: no imported account (admins least of all) is linked or moved to them, and
-the report says how many were left unlinked. Kept TLS options alone (StartTLS, say) leave it the same directory, so
-accounts are linked as usual. Re-importing adds nothing twice; an account linked to another directory before (other servers) has its one directory link moved to the imported directory. The `organizr-import` provenance record
-stays as well.
+Global LDAP settings say which backend password sign-in may try; they don't say which imported people belong to that
+directory. New imports therefore keep accounts local (`AuthSource` = `import`, with their password), without creating
+directory links. An Admin can explicitly link a real directory account on **Admin > Users > More actions > Link to
+directory**. An Admin or Co-Admin needs that explicit link before directory sign-in can reach them (auth-and-sso.md §9
+item 11). An ordinary account may also gain a link after a successful directory sign-in under its own user name.
+
+Re-importing preserves explicit directory links already on the same imported person. If the import changes the directory
+servers, those existing links move to the new directory; the import never creates new ones. If HomePort keeps different
+saved LDAP servers ([Secrets](#secrets)), existing links aren't moved to them. An account an Admin made local-only stays
+local and any stale directory link is removed. The `organizr-import` provenance record stays in either case.
 
 Per-user secrets go to the secret store: a TOTP secret (`auth_service` = `google::<secret>`) as
 `users.<id>.totpSecret`, and `plex_token` as `users.<id>.plexToken`.
