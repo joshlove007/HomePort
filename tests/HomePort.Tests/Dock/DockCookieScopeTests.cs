@@ -18,7 +18,7 @@ public sealed class DockCookieScopeTests : IClassFixture<DockCookieScopeTests.Fi
 
     public sealed class Fixture : IDisposable
     {
-        public HomePortFactory Host { get; } = new() { Settings = [("HomePort:CookieDomain", ".example.test")] };
+        public HomePortFactory Host { get; } = new() { Settings = [("HomePort:CookieDomain", ".example.test"), ("HomePort:AdditionalHosts:0", "alias.example.test")] };
 
         public void Dispose() => Host.Dispose();
     }
@@ -29,12 +29,13 @@ public sealed class DockCookieScopeTests : IClassFixture<DockCookieScopeTests.Fi
         return await DockSites.ReachingCookiesAsync(scope.ServiceProvider, host, Ct);
     }
 
-    private async Task SetHostOnlyAsync(bool hostOnly)
+    private async Task SetHostOnlyAsync(bool hostOnly, DateTime? since = null)
     {
         await using var scope = _fixture.Host.Services.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
         var signin = await store.GetAsync<SigninSettings>(SigninSettings.Section, Ct);
         signin.OrganizrCookieHostOnly = hostOnly;
+        signin.OrganizrCookieHostOnlySince = since;
         await store.SaveAsync(SigninSettings.Section, signin, Ct);
     }
 
@@ -51,17 +52,37 @@ public sealed class DockCookieScopeTests : IClassFixture<DockCookieScopeTests.Fi
     }
 
     [Fact]
-    public async Task Nothing_reaches_the_app_once_the_compat_cookie_is_host_only()
+    public async Task Nothing_reaches_the_app_once_the_compat_cookie_is_host_only_and_older_sessions_ended()
     {
-        await SetHostOnlyAsync(true);
+        var user = await _fixture.Host.AddUserAsync("dock-older-" + Guid.NewGuid().ToString("N")[..6], GroupLevels.User);
+        using var client = await _fixture.Host.SignedInClientAsync(user);
         try
         {
+            // Sessions from before the switch may still hold a copy on the cookie domain, and so may any session when
+            // HomePort doesn't know when it was switched.
+            await SetHostOnlyAsync(true, DateTime.UtcNow.AddMinutes(1));
+            Assert.Contains(await ReachingAsync("ship.example.test"), c => c.SignIn);
+            await SetHostOnlyAsync(true);
+            Assert.Contains(await ReachingAsync("ship.example.test"), c => c.SignIn);
+
+            // Switched before any session still running began: none of them got a shared copy.
+            await SetHostOnlyAsync(true, DateTime.UtcNow.AddHours(-1));
             Assert.DoesNotContain(await ReachingAsync("ship.example.test"), c => c.SignIn);
         }
         finally
         {
             await SetHostOnlyAsync(false);
         }
+    }
+
+    [Fact]
+    public async Task HomePorts_other_names_are_never_docked()
+    {
+        await using var scope = _fixture.Host.Services.CreateAsyncScope();
+        var host = new Uri("https://homepage.example.test/");
+
+        Assert.NotNull(await DockSites.RefusalAsync(scope.ServiceProvider, new Uri("https://ALIAS.example.test:8443/"), host, Ct));
+        Assert.Null(await DockSites.RefusalAsync(scope.ServiceProvider, new Uri("https://ship.example.test/"), host, Ct));
     }
 
     [Fact]

@@ -615,7 +615,7 @@ internal static class AdminCommands
     {
         if (await InScopeAsync(services, (_, db) => db.Users.AnyAsync(u => u.GroupId == GroupLevels.Admin)))
         {
-            return await RefuseAsync(services, command, output,
+            return await RefuseAsync(services, command, Console.Error,
                 "HomePort has an Admin, so setup is closed and there's no setup token. Make an API token with create-token instead.");
         }
 
@@ -623,7 +623,7 @@ internal static class AdminCommands
         var token = File.Exists(path) ? (await File.ReadAllTextAsync(path)).Trim() : string.Empty;
         if (!token.StartsWith(AdminApi.SetupToken.Prefix, StringComparison.Ordinal))
         {
-            return await RefuseAsync(services, command, output,
+            return await RefuseAsync(services, command, Console.Error,
                 "There's no setup-token file. HomePort writes one at startup while no Admin exists, unless HomePort__Setup__Enabled or " +
                 "HomePort__Setup__TokenFile is false. Restart HomePort, or use create-admin.");
         }
@@ -631,7 +631,7 @@ internal static class AdminCommands
         var ends = File.GetLastWriteTimeUtc(path) + AdminApi.SetupToken.Lifetime;
         if (ends <= services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime)
         {
-            return await RefuseAsync(services, command, output,
+            return await RefuseAsync(services, command, Console.Error,
                 "The setup token ran out (it works for an hour after HomePort starts). Restart HomePort for a new one, or use create-admin.");
         }
 

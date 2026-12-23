@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
@@ -10,13 +11,14 @@ using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using static HomePort.Tests.CompatCalls;
 
 namespace HomePort.Tests.AdminApi;
 
 /// <summary>Who may call /api/admin/v1 and /openapi/v1.json, and what a token can never do.</summary>
-public sealed class AdminApiTests : IClassFixture<HomePortFactory>
+public sealed partial class AdminApiTests : IClassFixture<HomePortFactory>
 {
     private readonly HomePortFactory _factory;
 
@@ -173,6 +175,16 @@ public sealed class AdminApiTests : IClassFixture<HomePortFactory>
 
         using var wrongBearer = await SendAsync(HttpMethod.Get, "/api/admin/v1/overview", "hp_" + new string('x', 43), signedIn);
         Assert.Equal(HttpStatusCode.Unauthorized, wrongBearer.StatusCode);
+
+        // Choosing Bearer without a token is refused too, never answered with the session.
+        foreach (var header in new[] { "Bearer", "bearer   " })
+        {
+            using var empty = Request(HttpMethod.Get, "/api/admin/v1/overview", null);
+            empty.Headers.TryAddWithoutValidation("Authorization", header);
+            using var response = await signedIn.SendAsync(empty, Cancel);
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Equal("auth.token-refused", (await ProblemAsync(response)).GetProperty("code").GetString());
+        }
     }
 
     [Theory]
@@ -436,6 +448,105 @@ public sealed class AdminApiTests : IClassFixture<HomePortFactory>
 
         Assert.Equal(AdminApiRefusals.Limit, (await _factory.AuditAsync("api.refused")).Count(a => a.Via == $"api:{id}"));
     }
+
+    [Fact]
+    public async Task Scope_and_expired_token_refusals_share_one_audit_budget_across_addresses()
+    {
+        var (token, id, owner) = await AgentAsync(AgentScopes.ConfigPlan);
+        using var client = _factory.AnonymousClient();
+        var address = "198.18.0." + (id % 200 + 1).ToString(CultureInfo.InvariantCulture);
+
+        for (var i = 0; i < 3; i++)
+        {
+            using var response = await client.SendAsync(Request(HttpMethod.Get, "/api/admin/v1/overview", token, address), Cancel);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        }
+
+        await _factory.UpdateAsync(db => db.ApiTokens.Where(t => t.Id == id)
+            .ExecuteUpdateAsync(t => t.SetProperty(x => x.Revoked, DateTime.UtcNow), Cancel));
+        for (var i = 0; i < AdminApiRefusals.Limit + 5; i++)
+        {
+            var from = $"198.18.{i + 1}.{id % 200 + 1}";
+            using var response = await client.SendAsync(Request(HttpMethod.Get, "/api/admin/v1/overview", token, from), Cancel);
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Equal("auth.token-refused", (await ProblemAsync(response)).GetProperty("code").GetString());
+        }
+
+        var entries = (await _factory.AuditAsync("api.refused")).Concat(await _factory.AuditAsync("apitoken.refused"))
+            .Where(a => a.Via == $"api:{id}").ToList();
+        Assert.Equal(AdminApiRefusals.Limit, entries.Count);
+        Assert.Equal(3, entries.Count(a => a.Action == "api.refused"));
+        Assert.Equal(AdminApiRefusals.Limit - 3, entries.Count(a => a.Action == "apitoken.refused"));
+        Assert.All(entries, a => Assert.Equal((owner.Id, owner.Username), (a.UserId, a.Username)));
+    }
+
+    [Theory]
+    [InlineData(false, false, -1, HttpStatusCode.Unauthorized, "auth.required")]
+    [InlineData(true, false, -1, HttpStatusCode.Unauthorized, "auth.required")]
+    [InlineData(false, true, GroupLevels.CoAdmin, HttpStatusCode.Forbidden, "token.revoke-forbidden")]
+    [InlineData(true, true, GroupLevels.CoAdmin, HttpStatusCode.Forbidden, "token.clear-forbidden")]
+    [InlineData(false, true, GroupLevels.User, HttpStatusCode.Unauthorized, "auth.required")]
+    [InlineData(true, true, GroupLevels.User, HttpStatusCode.Unauthorized, "auth.required")]
+    public async Task A_session_recheck_refuses_changes_after_authentication_and_before_the_write_lock(
+        bool clear, bool demote, int group, HttpStatusCode status, string code)
+    {
+        var hook = new BeforeTokenWrite();
+        using var factory = new HomePortFactory
+        {
+            TestServices = services => services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(hook)),
+        };
+        var admin = await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin);
+        var other = await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin);
+        var (target, targetId) = await TokenAsync(factory, other, ApiToken.KindAgent, AgentScopes.Read);
+        var (ended, endedId) = await TokenAsync(factory, other, ApiToken.KindAgent, AgentScopes.Read);
+        await factory.UpdateAsync(db => db.ApiTokens.Where(t => t.Id == endedId)
+            .ExecuteUpdateAsync(t => t.SetProperty(x => x.Revoked, DateTime.UtcNow), Cancel));
+        using var client = await factory.SignedInClientAsync(admin);
+        var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+        var antiforgery = WebUtility.HtmlDecode(AntiforgeryToken().Match(html).Groups["value"].Value);
+        Assert.NotEmpty(antiforgery);
+
+        var path = clear ? "/api/admin/v1/tokens?ended=true" : $"/api/admin/v1/tokens/{targetId}";
+        using var request = Request(HttpMethod.Delete, path, null);
+        request.Headers.Add(AdminApiAccessExtensions.AntiforgeryHeader, antiforgery);
+        hook.Before = () => factory.UpdateAsync(db => demote
+            ? db.Users.Where(u => u.Id == admin.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, group), Cancel)
+            : db.Sessions.Where(s => s.UserId == admin.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Cancel));
+
+        using var response = await client.SendAsync(request, Cancel);
+
+        Assert.True(hook.Ran);
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal(code, (await ProblemAsync(response)).GetProperty("code").GetString());
+        Assert.True(await factory.QueryAsync(db => db.ApiTokens.AnyAsync(t => t.Id == targetId && t.Revoked == null && t.TokenHash == ApiToken.HashOf(target), Cancel)));
+        Assert.True(await factory.QueryAsync(db => db.ApiTokens.AnyAsync(t => t.Id == endedId && t.Revoked != null && t.TokenHash == ApiToken.HashOf(ended), Cancel)));
+        Assert.DoesNotContain(await factory.AuditAsync("apitoken.revoke"), a => a.Detail!.StartsWith($"API token {targetId} ", StringComparison.Ordinal));
+        Assert.DoesNotContain(await factory.AuditAsync("apitoken.clear"), a => a.UserId == admin.Id);
+    }
+
+    private sealed class BeforeTokenWrite : DbTransactionInterceptor
+    {
+        public Func<Task>? Before { get; set; }
+
+        public bool Ran { get; private set; }
+
+        public override async ValueTask<InterceptionResult<System.Data.Common.DbTransaction>> TransactionStartingAsync(
+            System.Data.Common.DbConnection connection, TransactionStartingEventData eventData,
+            InterceptionResult<System.Data.Common.DbTransaction> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.IsolationLevel == System.Data.IsolationLevel.Serializable && Before is { } before)
+            {
+                Before = null;
+                await before();
+                Ran = true;
+            }
+
+            return result;
+        }
+    }
+
+    [GeneratedRegex("""<input(?=[^>]*name="__RequestVerificationToken")[^>]*value="(?<value>[^"]+)"[^>]*>""")]
+    private static partial Regex AntiforgeryToken();
 
     [Fact]
     public async Task A_stale_if_match_is_refused_with_the_current_etag()

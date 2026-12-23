@@ -219,6 +219,40 @@ public sealed class AppCardTests
         Assert.All(app.Upstream.Requests, request => Assert.Null(request.Headers.Authorization));
         // Down for now is the homepage's temporary "can't reach", not a settings problem.
         Assert.Equal(HttpStatusCode.BadGateway, behindProxy.Status);
+
+        // So is a rate limit: the homepage keeps retrying, and the card comes back once the app does.
+        app.Upstream.Respond = _ => FakeUpstream.Status(HttpStatusCode.TooManyRequests);
+        await app.SaveAsync(VaultwardenWidget.App.Section, new AppCardSettings { Url = "http://busy-vault.lan" });
+        Assert.Equal(HttpStatusCode.BadGateway, (await CardAsync(app, VaultwardenWidget.TypeId)).Status);
+    }
+
+    [Fact]
+    public async Task Open_never_hands_the_browser_a_url_with_a_user_name_or_password()
+    {
+        using var app = new MonitorTestApp(VaultwardenWidget.TypeId);
+        app.Upstream.Respond = _ => FakeUpstream.Json("\"2026-12-22T10:00:00Z\"");
+        await SetUpAsync(app, VaultwardenWidget.App, settings => settings.Url = "http://someone:synthetic-password@vault.lan");
+
+        var (status, data, body) = await CardAsync(app, VaultwardenWidget.TypeId);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(JsonValueKind.Null, data.GetProperty("open").ValueKind);
+        Assert.DoesNotContain("synthetic-password", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_rss_card_keeps_repeated_slashes_in_the_feed_path()
+    {
+        using var app = new MonitorTestApp(RssWidget.TypeId);
+        app.Upstream.Respond = request => request.RequestUri!.AbsolutePath == "//feeds/news.xml"
+            ? FakeUpstream.Text("<rss version=\"2.0\"><channel><title>Doubled</title><item><title>One</title></item></channel></rss>", "application/rss+xml")
+            : FakeUpstream.Status(HttpStatusCode.NotFound);
+        await SetUpAsync(app, RssWidget.App, settings => settings.Url = "https://news.example//feeds/news.xml");
+
+        var (status, data, _) = await CardAsync(app, RssWidget.TypeId);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("Doubled", data.GetProperty("note").GetString());
     }
 
     [Fact]

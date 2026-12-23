@@ -491,6 +491,10 @@
                 // The attribute and group mappings have their own pages (User attributes, Directory groups); keep what they saved.
                 form.Ldap.Attributes = storedLdap.Attributes;
                 form.Ldap.Groups = storedLdap.Groups;
+                // When the Organizr cookie stopped going to other hosts: older copies stay in browsers until their sessions end (DockSites).
+                form.Signin.OrganizrCookieHostOnlySince = _signin!.OrganizrCookieHostOnlySince = !form.Signin.OrganizrCookieHostOnly ? null
+                    : await Settings.GetAsync<SigninSettings>(SigninSettings.Section) is { OrganizrCookieHostOnly: true, OrganizrCookieHostOnlySince: { } since } ? since
+                    : Time.GetUtcNow().UtcDateTime;
                 await Settings.SaveAsync(SigninSettings.Section, form.Signin);
                 // Weaker TLS is audited on its own (no values), for the security alerts.
                 HomePort.Web.SecurityAlerts.TlsChanges.AuditIfWeakened(Db, _caller, Time, LdapSettings.Section, storedLdap, form.Ldap);

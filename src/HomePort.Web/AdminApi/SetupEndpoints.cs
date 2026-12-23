@@ -32,6 +32,9 @@ internal static partial class SetupEndpoints
 
     internal sealed record SetupResult(SetupAdminView Admin, string SignIn, SetupTokenView? AgentToken, IReadOnlyList<string> Next);
 
+    /// <summary>The largest setup body: a name, an email, a password and a token request fit many times over.</summary>
+    internal const int BodyLimit = 16 * 1024;
+
     /// <summary>Marks the setup route, the one admin API route without <c>RequireAdminApi</c> (its own token is the check).</summary>
     internal sealed class SetupOnly
     {
@@ -41,6 +44,8 @@ internal static partial class SetupEndpoints
     public static void MapSetupEndpoint(this RouteGroupBuilder api) =>
         api.MapPost("/setup", SetupAsync)
             .WithMetadata(SetupOnly.Instance)
+            // Read before the address and token checks (minimal APIs bind first), so it's kept small.
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(BodyLimit))
             .RequireRateLimiting(AdminApiRateLimits.SetupPolicy)
             .WithName("setup")
             .WithTags("Setup")
@@ -192,8 +197,8 @@ internal static partial class SetupEndpoints
                         "The setup call makes an agent or a service token (kind agent or service).", Code: "token.invalid-kind");
                 }
 
-                var scopes = wanted.Scopes is { Count: > 0 } chosen ? chosen
-                    : kind == ApiToken.KindService ? AdminTokenCommand.ServiceDefaults : AgentScopes.AgentDefaults;
+                // Only a missing list gets the defaults: an explicit empty one is refused like anywhere else.
+                var scopes = wanted.Scopes ?? (kind == ApiToken.KindService ? AdminTokenCommand.ServiceDefaults : AgentScopes.AgentDefaults);
                 if (scopes.Contains(AgentScopes.AdminHigh))
                 {
                     return new AdminError(StatusCodes.Status403Forbidden,
@@ -286,9 +291,22 @@ internal static partial class SetupEndpoints
 
     /// <summary>
     /// The first line of a regular file inside <paramref name="folder"/>, or null. No link anywhere below the folder
-    /// is followed (a link could point outside it), and at most 1 KB is read.
+    /// is followed (a link could point outside it), and at most 1 KB is read. A path that doesn't make sense, or a file
+    /// HomePort can't open, is null too.
     /// </summary>
     internal static async Task<string?> ReadPasswordFileAsync(string folder, string file, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await ReadFirstLineAsync(folder, file, cancellationToken);
+        }
+        catch (Exception exception) when (exception is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<string?> ReadFirstLineAsync(string folder, string file, CancellationToken cancellationToken)
     {
         var root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         var path = Path.GetFullPath(file);
@@ -314,6 +332,13 @@ internal static partial class SetupEndpoints
             return null;
         }
 
+        // Pipes, sockets and devices have no length, and an empty file holds no password: neither is opened (opening a
+        // pipe would wait for a writer, holding the setup token).
+        if (new FileInfo(path).Length is 0 or > 1024)
+        {
+            return null;
+        }
+
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         var buffer = new byte[1025];
         var read = 0;
@@ -322,7 +347,15 @@ internal static partial class SetupEndpoints
             read += count;
         }
 
-        return read > 1024 ? null : System.Text.Encoding.UTF8.GetString(buffer, 0, read).TrimEnd('\r', '\n');
+        if (read > 1024)
+        {
+            return null;
+        }
+
+        // Only the first line, spaces and all: a second line couldn't be typed into the sign-in form.
+        var text = System.Text.Encoding.UTF8.GetString(buffer, 0, read);
+        var end = text.AsSpan().IndexOfAny('\r', '\n');
+        return end < 0 ? text : text[..end];
     }
 
     private static AdminError Invalid(string field, string message) =>
