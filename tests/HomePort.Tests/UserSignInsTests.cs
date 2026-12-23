@@ -145,6 +145,74 @@ public sealed class UserSignInsTests : IDisposable
         Assert.Empty(await ProvidersAsync(carol.Id));
     }
 
+    [Fact]
+    public async Task An_admin_can_make_a_directory_account_local_and_explicitly_relink_it()
+    {
+        await SetUpDirectoryAndSsoAsync();
+        var admin = await CallerAsync(await AddUserAsync("root", GroupLevels.Admin));
+        var user = await AddUserAsync("local-convert", GroupLevels.User);
+        await GiveTwoFactorAndSsoAsync(user);
+        await _factory.UpdateAsync(async db =>
+        {
+            var row = await db.Users.SingleAsync(u => u.Id == user.Id, Ct);
+            row.PasswordHash = LocalPasswords.Hash(row, "Local-pass-1");
+            row.DirectoryObjectId = Guid.NewGuid();
+            await db.SaveChangesAsync(Ct);
+        });
+        Assert.Null(await RunAsync(admin, (services, caller) => UserSignIns.LinkDirectoryAsync(services, caller, user.Id, Ct)));
+
+        Assert.Null(await RunAsync(admin, (services, caller) => UserSignIns.MakeLocalAsync(services, caller, user.Id, Ct)));
+        var row = await _factory.QueryAsync(db => db.Users.SingleAsync(u => u.Id == user.Id, Ct));
+        Assert.True(row.DirectorySignInDisabled);
+        Assert.Null(row.DirectoryObjectId);
+        Assert.Equal(UserRules.LocalSource, row.AuthSource);
+        Assert.Equal(["keycloak"], await ProvidersAsync(user.Id));
+        Assert.True(LocalPasswords.Verify(row, "Local-pass-1", out _));
+
+        Assert.Null(await RunAsync(admin, (services, caller) => UserSignIns.LinkDirectoryAsync(services, caller, user.Id, Ct)));
+        row = await _factory.QueryAsync(db => db.Users.SingleAsync(u => u.Id == user.Id, Ct));
+        Assert.False(row.DirectorySignInDisabled);
+        Assert.Equal(DirectoryIdentity.Provider, row.AuthSource);
+        Assert.Contains(DirectoryIdentity.Provider, await ProvidersAsync(user.Id));
+    }
+
+    [Fact]
+    public async Task Unlinking_the_directory_never_turns_on_password_sign_in()
+    {
+        await SetUpDirectoryAndSsoAsync();
+        var admin = await CallerAsync(await AddUserAsync("root", GroupLevels.Admin));
+        var user = await AddUserAsync("unlinked", GroupLevels.User);
+        Assert.Null(await RunAsync(admin, (services, caller) => UserSignIns.LinkDirectoryAsync(services, caller, user.Id, Ct)));
+        await _factory.UpdateAsync(async db =>
+        {
+            var row = await db.Users.SingleAsync(u => u.Id == user.Id, Ct);
+            row.DirectoryObjectId = Guid.NewGuid();
+            await db.SaveChangesAsync(Ct);
+        });
+
+        Assert.Null(await RunAsync(admin, async (services, caller) =>
+            (await UserSignIns.RemoveLinksAsync(services, caller, user.Id, DirectoryIdentity.Provider, SecretFiles.None, Ct)).Error));
+
+        var after = await _factory.QueryAsync(db => db.Users.SingleAsync(u => u.Id == user.Id, Ct));
+        Assert.False(after.DirectorySignInDisabled);
+        Assert.Equal(DirectoryIdentity.Provider, after.AuthSource);
+        Assert.Null(after.DirectoryObjectId);
+        Assert.DoesNotContain(DirectoryIdentity.Provider, await ProvidersAsync(user.Id));
+    }
+
+    [Fact]
+    public async Task Making_an_account_local_requires_an_admin_and_a_homeport_password()
+    {
+        await SetUpDirectoryAndSsoAsync();
+        var user = await AddUserAsync("local-no-password", GroupLevels.User);
+        var co = await CallerAsync(await AddUserAsync("co", GroupLevels.CoAdmin));
+        var admin = await CallerAsync(await AddUserAsync("root", GroupLevels.Admin));
+
+        Assert.Equal(UserSignIns.AdminOnly, (await RunAsync(co, (services, caller) => UserSignIns.MakeLocalAsync(services, caller, user.Id, Ct)))?.Message);
+        Assert.Contains("Set a HomePort password", (await RunAsync(admin, (services, caller) => UserSignIns.MakeLocalAsync(services, caller, user.Id, Ct)))!.Message, StringComparison.Ordinal);
+        Assert.False((await _factory.QueryAsync(db => db.Users.SingleAsync(u => u.Id == user.Id, Ct))).DirectorySignInDisabled);
+    }
+
     private static IEnumerable<Func<IServiceProvider, CurrentUser, Task<AdminError?>>> Actions(int userId) =>
     [
         (services, caller) => UserSignIns.ResetTwoFactorAsync(services, caller, userId, Ct),

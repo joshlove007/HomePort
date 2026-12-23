@@ -214,6 +214,7 @@ internal static partial class OidcRecheck
             .SetProperty(x => x.AuthTime, x => info.AuthTime ?? x.AuthTime)
             .SetProperty(x => x.ProviderSid, x => info.Sid ?? x.ProviderSid)
             .SetProperty(x => x.SecondFactor, x => x.SecondFactor ?? provedBy)
+            .SetProperty(x => x.PasswordExpires, x => info.PasswordNeverExpires ? null : info.PasswordExpires ?? x.PasswordExpires)
             .SetProperty(x => x.IdTokenHint, x => info.IdTokenHint ?? x.IdTokenHint), cancellationToken);
         // A logout for a new sid that arrived before the line above found no session to end; it's remembered, so end it here.
         if (logouts.Has(providerId, info.Sid))

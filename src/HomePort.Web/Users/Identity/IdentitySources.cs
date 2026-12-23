@@ -61,7 +61,7 @@ internal sealed record IdentitySources(IReadOnlyList<IdentitySource> All)
         new(DirectoryIdentity.Provider, ldap.Label, ldap.Attributes, ldap.AttributeDefaults, PasswordSignIn.DirectoryIssuer(ldap));
 
     public static IdentitySource ForProvider(OidcPreset preset, OidcProviderSettings settings) =>
-        new(preset.Id, Label(preset, settings), settings.Attributes, Defaults(preset), null, Vouching(preset, settings));
+        new(preset.Id, Label(preset, settings), settings.Attributes, Defaults(preset, settings), null, Vouching(preset, settings));
 
     /// <summary>The same rule as <see cref="OidcIdentity.IdentifiersVouched"/>, which a sign-in records on its link.</summary>
     public static IdentityVouching Vouching(OidcPreset preset, OidcProviderSettings settings) =>
@@ -69,7 +69,12 @@ internal sealed record IdentitySources(IReadOnlyList<IdentitySource> All)
         : preset.LoginClaim is not null || settings.TrustUsernames ? IdentityVouching.Always
         : IdentityVouching.Never;
 
-    public static IdentityDefaults Defaults(OidcPreset preset) => IdentityDefaults.ForProvider(preset.LoginClaim, preset.IsEntra);
+    /// <summary>With "Use only the signed ID token" HomePort never asks Graph, whatever the preset allows.</summary>
+    public static IdentityDefaults Defaults(OidcPreset preset, OidcProviderSettings settings)
+    {
+        var defaults = IdentityDefaults.ForProvider(preset.LoginClaim, preset.IsEntra);
+        return settings.IdTokenOnly ? defaults with { CanUseGraph = false } : defaults;
+    }
 
     /// <summary>How pages name a provider: "Microsoft Entra", "Synology", else its sign-in button name.</summary>
     public static string Label(OidcPreset preset, OidcProviderSettings settings) => preset.Id switch

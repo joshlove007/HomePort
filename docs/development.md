@@ -384,7 +384,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   `PasswordRecovery.DirectoryResetLink` is `loginResetUrl`, else the portal's forgot page.
 - **Password expiry** (`SelfService/PasswordExpiry.cs`): an Active Directory sign-in also asks for
   `msDS-UserPasswordExpiryTimeComputed` in the lookup it does as the person; `PasswordCheck.PasswordExpires` (kept
-  across the two-factor step in `TwoFactorPending.Entry`) lands in `Session.PasswordExpires`, and
+  across the two-factor step in `TwoFactorPending.Entry`) lands in `Session.PasswordExpires`, as does a single
+  sign-on's `ship_pwd_expires_at` claim (`OidcSessionInfo`), and
   `Components/Layout/PasswordExpiryBanner.razor` in the portal layout reads only that column. Dismissing sets a
   browser-session cookie derived from the session id (`js/password-expiry.js`).
 - The pages (`Components/Portal/RecoverPassword.razor`, `ResetPassword.razor`, `Register.razor`,
@@ -850,11 +851,14 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   kept gutter (`scrollbar-gutter: stable`, no shift when scrolling starts), a rounded thumb in the text colour at low
   opacity, no track or arrows; `scrollbar-width`/`scrollbar-color` for Firefox only.
 - **Same-window tabs.** `Tab.SameWindow` only counts for new-window tabs (`MenuTab.SameWindow`):
-  `TabLink` renders a plain link (no `target`, `rel="noopener noreferrer"`, no new-window arrow) and the quick switcher
+  `TabLink` renders a plain link (no `target`, no new-window arrow) and the quick switcher
   opens it in place. The tab editor's first question, "How should people open it?", is `Components/Admin/TabOpensChoice.razor` (cards
   with native radio buttons; its `MoreChoices` slot is where other features add answers such as Docked), which also says
   whether the address's host is a gated app with the HomePort bar on, and in which style (`GateConfig.Routes`,
   `GateRoute.InjectBar`, `GateRoute.BarStyle`).
+- **Links to apps** (tabs, app cards, the SHIP widget, the password portal's links) use `rel="noopener"` without
+  `noreferrer`, so the app sees HomePort's origin (only that, by `Referrer-Policy`) and can tell the click came from it.
+  Links to outside content (bookmarks, announcement text, RSS entries) keep `noreferrer`.
   Organizr-compatible rows (`CompatRows.Tab`) never show `SameWindow`.
 - **HomePort bar (docs/gate.md).** `Gate/Proxy/BarInjection.cs` holds the gate's request and
   response transforms (registered last in `GateTransforms.Apply`, because writing the body sends the headers; any
@@ -965,7 +969,9 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   only from that pane's `iframe.contentWindow` and exactly its origin, as a plain object under 16 KiB with an integer
   `dock` and a `dock:` type, granted after the handshake, with every field checked (text rules, §9 paths, limits;
   a wrong type drops the message) and the §6 rates (token buckets per pane). It answers each hello (5 a document) with
-  the intersection of the hello's capabilities and the pane's grants, sends `dock:theme` on `hp:themechange` (the
+  the intersection of the hello's capabilities and the pane's grants, and for a docked tab `host.tab`, its own path
+  (`/tab/<encoded name>`, never a full URL), with `host.tabPath` (`…?at={path}`) for one of the app's pages, so the app
+  can send a direct visit back to it (left out when over 256 characters or not allowed by §9.1). It sends `dock:theme` on `hp:themechange` (the
   mode, and `--hp-blue` as `accent` when it's a plain colour), and
   posts only to the pane's origin. It raises `hp:dock` events (`ready`, `location`, `sections`, `badge`, `results`,
   `shortcut`, `reset` on a new document, `nohello` 4 s after a load without one) and offers `window.HomePortDock`
@@ -975,7 +981,8 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
 - **`portal.js`**: the hash is `#<encoded tab>/<path>` (a whole hash that is a tab's name wins); a docked pane skips
   the reachability question, stays covered until its first `location` (1.5 s at most), keeps the address in step with
   `replaceState` only, pushes the tab's last page when switching to it, and sets the title and the header's Open in a
-  new window from the page. `nohello` shows the hint bar (`data-hint="dock"`, "<app> didn't connect"). After a hello,
+  new window from the page. `nohello` shows the hint bar (`data-hint="dock"`, "<app> didn't connect"), which for a
+  docked pane sits under the frame, never over it, since an app may refuse clicks on anything covered. After a hello,
   the "Not loading?" bar never comes back for that load, and a late "down" from the server is ignored.
 - **Surfaces** (§8.3; `DockSurfaces`, `Components/Portal/DockSurfaceFrame.razor`). `DockGrants.Surfaces` lists the
   three HomePort has a place for; pairing asks for the ticked ones (`surfaces=`), grants what comes back, and runs the
@@ -1044,7 +1051,7 @@ microphone and screen capture are off by default; a tab that needs them (a video
   and a choice of referrer policy (`no-referrer`, `origin`, `strict-origin`, `strict-origin-when-cross-origin`,
   `same-origin`, or the page's default). Unticking `allow-same-origin` warns that an app behind the gate won't load;
   ticking `allow-top-navigation` warns that the app can replace HomePort without a click. Choosing Custom the first
-  time starts from what the tab had. Saved values go through `PortalSettings.Tokens` (lowercase words and dashes
+  time starts from what the tab had, including no sandbox at all (the editor says so until a box is ticked). Saved values go through `PortalSettings.Tokens` (lowercase words and dashes
   only); a null sandbox leaves the attribute out, while an explicitly empty list renders `sandbox=""` (nothing allowed).
   An unknown preset number reads as Recommended. Existing Custom rows with null are converted to explicitly empty
   once at startup, so an upgrade doesn't silently remove their sandbox.
@@ -1429,8 +1436,9 @@ running build with `latest` once a day and keeps the answer in memory for the Ov
 metrics; builds without a published tag skip it. `CredentialReminders` lists API tokens ending within 14 days (script and service tokens made to last longer) and
 stored secrets that are credentials for something else and a year old (`Describe` decides which: never people's own
 secrets, single sign-on secrets, the install secret or addresses kept as secrets). `CredentialReminderWorker` writes
-each one once to the audit log as `credential.due` (the text is the memory: a new expiry date or a changed secret
-makes new text), and `AuditAlerts` turns that into a *Credential due* alert through `CredentialReminders.AlertText`: a
+each one once to the audit log as `credential.due`, keyed by token or secret and date in the
+`health.credentialReminders` setting (so audit retention can't bring a reminder back, and two tokens that read the same
+each get one), and `AuditAlerts` turns that into a *Credential due* alert through `CredentialReminders.AlertText`: a
 token's name was typed by someone, so the alert gives only its date; a stored credential is named in `Describe`'s words.
 
 MudBlazor's stylesheet is linked by its fingerprinted name, which the SDK doesn't precompress for package assets, so

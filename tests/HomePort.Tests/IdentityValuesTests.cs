@@ -130,6 +130,12 @@ public sealed class IdentityValuesTests
         Assert.Equal("keycloak", guestAndKeycloak[IdentityField.Email].SourceKey);
         Assert.Equal("keycloak", guestAndKeycloak[IdentityField.PrincipalName].SourceKey);
         Assert.Equal("entra", member[IdentityField.Email].SourceKey);
+
+        // With only the signed ID token, Graph's addresses aren't read, so they don't make the field Entra's.
+        var graph = new OidcProviderSettings { Attributes = new() { GraphOtherMails = true } };
+        var tokenOnly = new OidcProviderSettings { Attributes = new() { GraphOtherMails = true }, IdTokenOnly = true };
+        Assert.Contains(IdentityField.OtherEmails, UserIdentity.ManagedFields([Link("entra", vouched: true)], new IdentitySources([Source("entra", graph)])).Keys);
+        Assert.DoesNotContain(IdentityField.OtherEmails, UserIdentity.ManagedFields([Link("entra", vouched: true)], new IdentitySources([Source("entra", tokenOnly)])).Keys);
     }
 
     [Fact]

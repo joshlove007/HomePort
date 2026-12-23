@@ -161,6 +161,15 @@ public sealed class AppCardTests
         // A relative link is read against the feed's own address.
         var relative = RssClient.Parse(Encoding.UTF8.GetBytes("""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Rel</title><link href="/posts/1"/></entry></feed>"""), new Uri("https://blog.example/feed.xml"))!.Value;
         Assert.Equal("https://blog.example/posts/1", Assert.Single(relative.Items).Link);
+
+        // xml:base, on the feed or nearer, moves where relative links point.
+        var based = RssClient.Parse(Encoding.UTF8.GetBytes("""
+            <feed xmlns="http://www.w3.org/2005/Atom" xml:base="/blog/">
+            <entry><title>One</title><link href="1"/></entry>
+            <entry xml:base="https://mirror.example/posts/"><title>Two</title><link href="2"/></entry>
+            </feed>
+            """), new Uri("https://blog.example/feed.xml"))!.Value;
+        Assert.Equal(["https://blog.example/blog/1", "https://mirror.example/posts/2"], based.Items.Select(item => item.Link));
     }
 
     [Fact]
@@ -197,6 +206,15 @@ public sealed class AppCardTests
         Assert.Equal("https://news.example/1", data.GetProperty("lines")[0].GetProperty("link").GetString());
         // The feed itself is XML: "Open" only goes where an admin points it.
         Assert.Equal(JsonValueKind.Null, data.GetProperty("open").ValueKind);
+        // Entries lead to other people's sites, so they don't get HomePort's address.
+        await app.Factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Homepage", Type = TabType.Internal, Url = "api/v2/page/homepage", Enabled = true, IsDefault = true, GroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var client = await app.UserAsync();
+        var page = await client.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+        Assert.Contains("class=\"hp-appcard-label\" target=\"_blank\" rel=\"noopener noreferrer\"", page, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -32,8 +32,8 @@ internal sealed partial class CredentialReminderWorker(IServiceScopeFactory scop
         {
             await using var scope = scopes.CreateAsyncScope();
             var services = scope.ServiceProvider;
-            await CredentialReminders.RemindAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<HomepageWidgets>(),
-                time.GetUtcNow().UtcDateTime, cancellationToken);
+            await CredentialReminders.RemindAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>(),
+                services.GetRequiredService<HomepageWidgets>(), time.GetUtcNow().UtcDateTime, cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

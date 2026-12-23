@@ -40,6 +40,7 @@ internal static class AdminCommands
         ["set-password", var user] => new("set-password", user),
         ["reset-2fa", var user] => new("reset-2fa", user),
         ["link-ldap", var user] => new("link-ldap", user),
+        ["make-local", var user] => new("make-local", user),
         ["link-oidc", var user, var provider, var subject] => new("link-oidc", user, provider.ToLowerInvariant(), subject),
         ["link-oidc", var user, var provider, var subject, "--issuer", var issuer] => new("link-oidc", user, provider.ToLowerInvariant(), subject, issuer),
         ["unlink", var user, var provider] => new("unlink", user, provider.ToLowerInvariant()),
@@ -132,6 +133,8 @@ internal static class AdminCommands
                     "reset-2fa" => Done(await UserSignIns.ResetTwoFactorAsync(scope, Caller, user.Id, CancellationToken.None),
                         $"Two-factor sign-in is off for {user.Username}. They sign in with their password alone until they set it up again."),
                     "link-ldap" => await LinkDirectoryAsync(scope, user),
+                    "make-local" => Done(await UserSignIns.MakeLocalAsync(scope, Caller, user.Id, CancellationToken.None),
+                        $"{user.Username} is local now; directory sign-in is off."),
                     "link-oidc" => await LinkOidcAsync(scope, db, user, command, issuer!),
                     _ => await UnlinkAsync(scope, user, command, files),
                 };

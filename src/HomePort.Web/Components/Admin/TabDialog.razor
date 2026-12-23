@@ -104,6 +104,22 @@
                     </MudGrid>
                 </section>
 
+                @if (_wire is { } wire)
+                {
+                    <section aria-label="@($"Wire it with {wire.TabName}")">
+                        @if (_wiring)
+                        {
+                            <h3 class="hp-dialog-section-title">Wire it with @wire.TabName</h3>
+                            <HomePort.Web.Components.Portal.DockSurfaceFrame View="wire" Title="@($"{wire.TabName}: wire an app")" Subject="@_wireHost" SubjectKind="hostname" />
+                        }
+                        else
+                        {
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Cable" OnClick="StartWiring">Wire it with @wire.TabName</MudButton>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">Not reachable at its own address yet? @wire.TabName can set that up here.</MudText>
+                        }
+                    </section>
+                }
+
                 @if (Tab.Type == TabType.NewWindow)
                 {
                     <section aria-labelledby="tab-address">
@@ -203,6 +219,12 @@
                                     <MudItem xs="12" md="6">
                                         <fieldset class="hp-frame-choices">
                                             <legend>What the app may do</legend>
+                                            @if (Tab.IframeSandbox is null)
+                                            {
+                                                <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true">
+                                                    This app isn't sandboxed now. Ticking a box sandboxes it, with only what's ticked.
+                                                </MudAlert>
+                                            }
                                             @foreach (var choice in FramePolicy.SandboxChoices)
                                             {
                                                 <MudCheckBox T="bool" Value="FramePolicy.HasToken(Tab.IframeSandbox, choice.Value)" Dense="true" Color="Color.Primary"
@@ -293,6 +315,12 @@
 
     // The app HomePort made for this tab before, if any: then the address is its, and only "where it really runs" changes.
     private Data.GatedApp? _managed;
+
+    // A docked app's rigging.wire card (Dock §8.3) for the app being added, shown in place once asked for, and the host
+    // name it's told: the address's, once it's been left rather than as it's typed.
+    private HomePort.Web.Dock.DockSurfaceView? _wire;
+    private bool _wiring;
+    private string? _wireHost;
 
     private TabAppAddress? _address;
 
@@ -399,7 +427,7 @@
 
     private string? SandboxWarning(string token) => token switch
     {
-        "allow-same-origin" when !FramePolicy.HasToken(Tab.IframeSandbox, token) =>
+        "allow-same-origin" when Tab.IframeSandbox is not null && !FramePolicy.HasToken(Tab.IframeSandbox, token) =>
             "This app won't load if it's behind the gate: its files are requested without your HomePort sign-in.",
         "allow-top-navigation" when FramePolicy.HasToken(Tab.IframeSandbox, token) =>
             "The app can replace HomePort with any page, without a click. Only for apps you fully trust.",
@@ -412,20 +440,13 @@
 
     private void SetReferrer(string? value) => Tab.IframeReferrerPolicy = value == DefaultReferrer ? null : FramePolicy.CleanReferrerPolicy(value);
 
-    /// <summary>
-    /// Choosing Custom for the first time starts from what the tab had, so ticking one more box (the camera, say) doesn't
-    /// mean rebuilding the rest by hand.
-    /// </summary>
     private async Task SetSecurityAsync(IframeSecurity security)
     {
-        if (security == IframeSecurity.Custom && Tab.IframeSandbox is null && Tab.IframeAllow is null && Tab.IframeReferrerPolicy is null)
+        if (security == IframeSecurity.Custom)
         {
             await using var scope = Scopes.CreateAsyncScope();
             var portal = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<PortalSettings>(PortalSettings.Section);
-            var current = FramePolicy.For(Tab, portal);
-            Tab.IframeSandbox = current.Sandbox ?? string.Empty;
-            Tab.IframeAllow = string.Join(' ', current.Features);
-            Tab.IframeReferrerPolicy = current.ReferrerPolicy;
+            FramePolicy.StartCustom(Tab, portal);
         }
 
         Tab.IframeSecurity = security;
@@ -439,6 +460,13 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (IsNew && IsAdmin)
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            _wire = await HomePort.Web.Dock.DockSurfaces.FindAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(),
+                scope.ServiceProvider.GetRequiredService<SettingsStore>(), GroupLevels.Admin, "rigging.wire", CancellationToken.None, scope.ServiceProvider);
+        }
+
         if (!IsNew)
         {
             await using var scope = Scopes.CreateAsyncScope();
@@ -474,6 +502,19 @@
         {
             _touched.Add(field);
         }
+
+        if (field == nameof(Tab.Url))
+        {
+            SettleWireHost();
+        }
+    }
+
+    private void SettleWireHost() => _wireHost = Uri.TryCreate(Tab.Url?.Trim(), UriKind.Absolute, out var url) && url.Scheme is "http" or "https" ? url.IdnHost : null;
+
+    private void StartWiring()
+    {
+        SettleWireHost();
+        _wiring = true;
     }
 
     private void SetUrl(string? url)

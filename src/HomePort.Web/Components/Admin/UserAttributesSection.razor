@@ -197,7 +197,7 @@ else
                 var provider = oidc.GetProvider(preset.Id);
                 if (provider.Enabled || !string.IsNullOrWhiteSpace(provider.ClientId))
                 {
-                    cards.Add(Card.From(preset.Id, IdentitySources.Label(preset, provider), oidc.IsUsable(preset.Id), provider.Attributes, IdentitySources.Defaults(preset)));
+                    cards.Add(Card.From(preset.Id, IdentitySources.Label(preset, provider), oidc.IsUsable(preset.Id), provider.Attributes, IdentitySources.Defaults(preset, provider)));
                 }
             }
 
@@ -241,7 +241,8 @@ else
                 var section = OidcProviderSettings.SectionFor(source.Key);
                 var provider = await store.GetAsync<OidcProviderSettings>(section);
                 before = provider.Attributes;
-                mapping.GraphOtherMails &= source.CanUseGraph;
+                // Without Graph (IdTokenOnly, say) the switch is hidden; keep what was saved for when it's back.
+                mapping.GraphOtherMails = source.CanUseGraph ? mapping.GraphOtherMails : provider.Attributes.GraphOtherMails;
                 provider.Attributes = mapping;
                 await store.SaveAsync(section, provider);
             }

@@ -242,8 +242,17 @@ internal static class UserRules
             return new AdminError(StatusCodes.Status404NotFound, "group_id does not exist");
         }
 
-        return await IsLastAdminAsync(db, target, cancellationToken)
-            ? new AdminError(StatusCodes.Status409Conflict, "Cannot remove the last admin")
+        if (await IsLastAdminAsync(db, target, cancellationToken))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "Cannot remove the last admin");
+        }
+
+        // Admin directory sign-in needs a directory account, so a linked account that isn't one would be left with no way
+        // in, or with a copy of its directory password as an Admin's. The admin decides which it is first.
+        return groupId <= GroupLevels.CoAdmin && groupId < target.GroupId && target.AuthSource != DirectoryIdentity.Provider &&
+               await db.ExternalLogins.AnyAsync(l => l.UserId == target.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken)
+            ? new AdminError(StatusCodes.Status409Conflict,
+                $"{target.Username} has a directory link but isn't a directory account. Choose Make local first, then Link to directory if they should sign in with the directory.")
             : null;
     }
 

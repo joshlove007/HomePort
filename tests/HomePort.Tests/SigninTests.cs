@@ -402,6 +402,22 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task An_explicit_local_only_account_never_binds_to_the_directory_even_in_external_mode()
+    {
+        await UseLdapAsync(LdapSettings.External);
+        var user = await _fixture.AddUserAsync("local-only", "Local-pass-1");
+        await _fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.DirectorySignInDisabled, true), Cancel));
+        _fixture.Ldap.Accounts["local-only@corp.test"] = "Directory-pass-2";
+
+        using var local = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "local-only"), ("password", "Local-pass-1"));
+        using var directory = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "local-only"), ("password", "Directory-pass-2"));
+
+        Assert.Equal(HttpStatusCode.OK, local.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, directory.StatusCode);
+        Assert.DoesNotContain(_fixture.Ldap.Binds, b => b.Name == "local-only@corp.test");
+    }
+
+    [Fact]
     public async Task A_name_linked_to_one_directory_account_never_signs_in_to_another()
     {
         await UseLdapAsync(LdapSettings.Both);

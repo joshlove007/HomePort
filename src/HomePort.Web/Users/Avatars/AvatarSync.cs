@@ -110,7 +110,7 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
         var db = services.GetRequiredService<HomePortDb>();
         var directory = services.GetRequiredService<LdapDirectory>();
         var users = await db.Users.AsNoTracking()
-            .Where(u => !u.Disabled)
+            .Where(u => !u.Disabled && !u.DirectorySignInDisabled)
             .OrderBy(u => u.Id)
             .Select(u => new { u.Id, u.Username, u.Email, u.IdentifiersTrusted })
             .ToListAsync(cancellationToken);
@@ -288,8 +288,8 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
         var db = services.GetRequiredService<HomePortDb>();
         var ldap = await services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         var issuer = PasswordSignIn.DirectoryIssuer(ldap);
-        var user = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => new { u.Username, u.Email, u.IdentifiersTrusted }).FirstOrDefaultAsync(cancellationToken);
-        if (user is null)
+        var user = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => new { u.Username, u.Email, u.IdentifiersTrusted, u.DirectorySignInDisabled }).FirstOrDefaultAsync(cancellationToken);
+        if (user is null || user.DirectorySignInDisabled)
         {
             return null;
         }

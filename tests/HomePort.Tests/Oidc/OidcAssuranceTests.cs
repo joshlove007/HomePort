@@ -185,6 +185,20 @@ public sealed partial class OidcAssuranceTests : IDisposable
     }
 
     [Fact]
+    public async Task The_session_keeps_the_password_expiry_the_provider_names()
+    {
+        await _test.ConfigureAsync();
+        var expires = DateTimeOffset.UtcNow.AddDays(3).ToUnixTimeSeconds();
+        _test.Idp.Claims["ship_pwd_expires_at"] = expires;
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client);
+
+        var session = await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct));
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(expires).UtcDateTime, session.PasswordExpires);
+    }
+
+    [Fact]
     public async Task An_admin_without_a_second_step_is_refused_and_gets_no_session()
     {
         await ConfigureAdminsRequiredAsync();

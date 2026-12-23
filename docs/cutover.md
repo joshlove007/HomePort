@@ -133,7 +133,7 @@ Save the output somewhere owner-only: it names users and groups (never secret va
 | Applying would fail: After this import no account in the Admin group could sign in | The apply refuses. Give an Admin in Organizr a password or directory account, copy and run the dry run again; after the import, [First admin sign-in](#6-first-admin-sign-in). |
 
 **Notes** tell you how many users keep their Organizr password hash (replaced at their next sign-in), how many have
-two-factor sign-in (their authenticator apps keep working), how many were linked to the imported directory, how many
+two-factor sign-in (their authenticator apps keep working), which directory links were kept or made, how many
 images will be copied, and that admins are never linked to single sign-on automatically.
 
 **Secrets stored** lists names only. Anything named `unmapped.<key>` belongs to a feature HomePort doesn't use (an

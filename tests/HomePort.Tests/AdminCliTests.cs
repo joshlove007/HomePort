@@ -140,6 +140,22 @@ public sealed class AdminCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Make_local_clears_a_directory_origin_even_without_a_link()
+    {
+        var root = await AddUserAsync("root", GroupLevels.Admin, authSource: DirectoryIdentity.Provider);
+        Assert.Equal(0, (await RunAsync("Local-pass-1\n", "set-password", "root")).Code);
+
+        var (code, output) = await RunAsync(string.Empty, "make-local", "root");
+
+        Assert.Equal(0, code);
+        Assert.Contains("directory sign-in is off", output, StringComparison.Ordinal);
+        var stored = await UserAsync(root.Id);
+        Assert.True(stored.DirectorySignInDisabled);
+        Assert.Equal(UserRules.LocalSource, stored.AuthSource);
+        Assert.Contains("user.directory-unlink", await AuditActionsAsync());
+    }
+
+    [Fact]
     public async Task Unlink_keeps_the_last_way_in_unless_forced_and_never_touches_the_import_record()
     {
         var root = await AddUserAsync("root", GroupLevels.Admin);

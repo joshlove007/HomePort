@@ -116,11 +116,11 @@
             }
             @if (_offer == PasswordChangeOffer.Directory && _portalChange is not null)
             {
-                <p><a class="hp-account-link" href="@_portalChange" target="_blank" rel="noopener noreferrer">Change it in @_portalName</a></p>
+                <p><a class="hp-account-link" href="@_portalChange" target="_blank" rel="noopener">Change it in @_portalName</a></p>
             }
             @if (_resetUrl is not null)
             {
-                <p><a class="hp-account-link" href="@_resetUrl" rel="noopener noreferrer" target="@(_resetNewTab ? "_blank" : null)">@_resetText</a></p>
+                <p><a class="hp-account-link" href="@_resetUrl" rel="noopener" target="@(_resetNewTab ? "_blank" : null)">@_resetText</a></p>
             }
         }
     </section>

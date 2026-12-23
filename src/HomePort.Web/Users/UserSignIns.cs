@@ -60,6 +60,42 @@ internal static class UserSignIns
         return null;
     }
 
+    /// <summary>Makes an account local-only: no directory link or ID remains, and later directory sign-ins cannot link it again.</summary>
+    public static async Task<AdminError?> MakeLocalAsync(IServiceProvider services, CurrentUser caller, int userId, CancellationToken cancellationToken)
+    {
+        if (caller.GroupId != GroupLevels.Admin)
+        {
+            return NotAdmin;
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        if (await db.Users.FindAsync([userId], cancellationToken) is not { } user)
+        {
+            return NotFound;
+        }
+        if (user.DirectorySignInDisabled && user.AuthSource == UserRules.LocalSource &&
+            !await db.ExternalLogins.AnyAsync(l => l.UserId == userId && l.Provider == DirectoryIdentity.Provider, cancellationToken))
+        {
+            return null;
+        }
+        if (string.IsNullOrEmpty(user.PasswordHash))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "Set a HomePort password for this account before making it local.");
+        }
+
+        var links = await db.ExternalLogins.Where(l => l.UserId == userId && l.Provider == DirectoryIdentity.Provider).ToListAsync(cancellationToken);
+        db.ExternalLogins.RemoveRange(links);
+        user.AuthSource = UserRules.LocalSource;
+        user.DirectorySignInDisabled = true;
+        user.DirectoryObjectId = null;
+        user.IdentifiersTrusted = false;
+        user.RotateSecurityStamp();
+        AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "user.directory-unlink",
+            $"{AdminAudit.Describe("User", user.Id, user.Username)}: made local; directory sign-in is off");
+        await db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
     /// <summary>
     /// Removes the user's single sign-on links, or with <paramref name="provider"/> only that provider's link (the
     /// directory's is <c>ldap</c>). The importer's provenance record is never removed. Nobody removes their own last way
@@ -100,6 +136,12 @@ internal static class UserSignIns
         {
             db.ExternalLogins.RemoveRange(links);
             user.RotateSecurityStamp();
+            // Unlinking never makes the stored password work where it didn't (a directory account's is a copy of its
+            // directory password); only MakeLocalAsync does that.
+            if (provider == DirectoryIdentity.Provider)
+            {
+                user.DirectoryObjectId = null;
+            }
             // Otherwise the next sign-in with the provider would link the account again by its name or email.
             if (links.Any(l => ExternalLoginKinds.IsSso(l.Provider)))
             {

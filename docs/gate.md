@@ -751,12 +751,14 @@ Page bodies, HTML and JavaScript are never rewritten: that breaks in subtle ways
 ### The test after saving
 
 Right after a path-mode app is saved, HomePort fetches its start page the way the gate forwards it (prefix kept or
-stripped, HomePort's host and prefix named), follows its redirects through the same rewrite, and looks at the page:
+stripped, HomePort's host and prefix named, or the backend's host name when **Send the public host name** is off; a
+self-signed certificate is accepted when the app says so), follows its redirects through the same rewrite with the
+cookies set on the way, and looks at the page:
 
 - the start page must answer `200` ("Sonarr answers HTTP 404 at /sonarr/");
 - redirects must stay under the prefix ("redirects to /login, outside /jellyfin/");
 - links that start with `/` but not with the prefix would land on HomePort's own pages ("It links to /web/ at the site
-  root, outside /jellyfin/"), and so would a `<base href="/">`;
+  root, outside /jellyfin/"), and so would a `<base href="/">` (or `/jellyfin` without its trailing slash);
 - up to 8 scripts and style sheets under the prefix must answer ("/jellyfin/web/main.js answers HTTP 404").
 
 It reports **Works**, or the problems in plain words with a hint for the app (below) and a link to this page. It talks

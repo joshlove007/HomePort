@@ -261,6 +261,7 @@
                 HasPassword: UserRules.HasHomePortPassword(user),
                 HasTwoFactor: _twoFactor.Contains(user.Id),
                 CanLinkDirectory: _directoryReady && !directoryLinked,
+                CanMakeLocal: user.AuthSource == DirectoryIdentity.Provider || links.Any(l => l.Provider == DirectoryIdentity.Provider),
                 HasSsoLinks: links.Any(l => ExternalLoginKinds.IsSso(l.Provider)));
             var lastActive = loaded.LastSeen.TryGetValue(user.Id, out var seen) ? seen : user.LastLogin;
             if (user.LastLogin is { } login && (lastActive is null || login > lastActive))
@@ -327,6 +328,7 @@
         UserAction.SignOutEverywhere => SignOutEverywhereAsync(row.User),
         UserAction.ResetTwoFactor => ResetTwoFactorAsync(row.User),
         UserAction.LinkDirectory => LinkDirectoryAsync(row.User),
+        UserAction.MakeLocal => MakeLocalAsync(row.User),
         UserAction.RemoveSsoLinks => RemoveSsoLinksAsync(row.User),
         UserAction.Delete => DeleteAsync(row.User),
         _ => Task.CompletedTask,
@@ -396,6 +398,10 @@
     private Task LinkDirectoryAsync(User user) =>
         ChangeInScopeAsync((services, caller) => UserSignIns.LinkDirectoryAsync(services, caller, user.Id, CancellationToken.None),
             $"{user.Username} now signs in through the directory");
+
+    private Task MakeLocalAsync(User user) =>
+        ChangeInScopeAsync((services, caller) => UserSignIns.MakeLocalAsync(services, caller, user.Id, CancellationToken.None),
+            $"{user.Username} is local now; directory sign-in is off");
 
     private async Task RemoveSsoLinksAsync(User user)
     {

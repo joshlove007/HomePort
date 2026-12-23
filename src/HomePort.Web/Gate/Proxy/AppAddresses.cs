@@ -197,6 +197,11 @@ internal static class AppAddresses
             return plan with { Manual = manual };
         }
 
+        if (existing is null && await db.GatedApps.CountAsync(cancellationToken) >= GateRules.MaxApps)
+        {
+            return plan with { Problem = $"The gate holds at most {GateRules.MaxApps} apps." };
+        }
+
         // The tab's address is where people start, perhaps a page in the app (http://nas:8096/web/index.html), and the gate
         // puts every request's path after the backend's: only an address without a page can be taken as the backend.
         var fromTab = string.IsNullOrWhiteSpace(request.Backend) && existing is null;

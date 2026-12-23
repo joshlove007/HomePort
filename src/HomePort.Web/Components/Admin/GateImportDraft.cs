@@ -28,8 +28,9 @@ internal sealed class GateImportDraft
 
     public bool CanPreview => !Busy && !string.IsNullOrWhiteSpace(Source);
 
-    public bool CanApply => !Busy && !Applied && Plan is { Errors.Count: 0 } plan && _previewed == Source &&
-                            (plan.Changes.Any(c => c.Action != "No change") || plan.LanChange is not null);
+    public bool CanApply => !Busy && !Applied && Plan is { Errors.Count: 0 } && _previewed == Source && !NothingToApply;
+
+    public bool NothingToApply => Plan is { Errors.Count: 0, LanChange: null } plan && plan.Changes.All(c => c.Action == "No change");
 
     public void SetText(string? text)
     {
