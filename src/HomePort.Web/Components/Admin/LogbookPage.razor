@@ -220,9 +220,15 @@ else
             AuditRedaction.LooksSecret(member.Key) ? AuditRedaction.Mask + index : member.Key,
             AuditRedaction.LooksSecret(member.Key + "=x") ? AuditRedaction.Mask : Masked(member.Value)))),
         System.Text.Json.Nodes.JsonArray items => new System.Text.Json.Nodes.JsonArray([.. items.Select(Masked)]),
-        System.Text.Json.Nodes.JsonValue value when value.GetValueKind() == JsonValueKind.String => AuditRedaction.Redact(value.GetValue<string>()),
+        System.Text.Json.Nodes.JsonValue value when value.GetValueKind() == JsonValueKind.String => Shown(value.GetValue<string>()),
         _ => node?.DeepClone(),
     };
+
+    // Masked whole when only its percent-decoded form shows the secret.
+    private static string Shown(string value) =>
+        Uri.UnescapeDataString(value) is var decoded && decoded != value && AuditRedaction.LooksSecret(decoded)
+            ? AuditRedaction.Mask
+            : AuditRedaction.Redact(value);
 
     // Shown as text (Razor encodes it), so only what JSON itself needs is escaped.
     private static readonly JsonSerializerOptions ShownJson = new()
