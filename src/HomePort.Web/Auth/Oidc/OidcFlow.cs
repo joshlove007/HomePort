@@ -191,7 +191,7 @@ internal static partial class OidcFlow
 
         // What the provider says about the person's display name, principal name and addresses (the identity mapping).
         // With IdTokenOnly the provider can't use Graph, so other addresses come from the token's claims as for any provider.
-        var identityDefaults = provider.IdTokenOnly ? IdentitySources.Defaults(preset) with { CanUseGraph = false } : IdentitySources.Defaults(preset);
+        var identityDefaults = IdentitySources.Defaults(preset, provider);
         IReadOnlyList<string>? graphOtherMails = null;
         if (provider.Attributes.ReadsGraphOtherMails(identityDefaults) && identity.IdentifiersVouched && !string.IsNullOrEmpty(tokens.AccessToken))
         {

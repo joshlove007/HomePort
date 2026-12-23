@@ -65,7 +65,8 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
         // Case-sensitive: the gate matches rules exactly, so /Admin and /admin can get different answers.
         var paths = prefixes
             .Concat(app.PathRules.Select(rule => rule.Prefix).Where(prefix => GatePathRules.PrefixError(prefix) is null))
-            .Distinct(StringComparer.Ordinal);
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
         var parts = new List<GateSummaryPart> { rest };
         foreach (var part in paths.Select(path => Part([path], path)))
         {
@@ -110,8 +111,10 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
         {
             foreach (var path in named.Paths)
             {
-                if (OtherCase(path) is { } other && !paths.Contains(other, StringComparer.Ordinal) && Part([other], other) is var variant && !SameAnswer(variant, named))
+                var other = OtherCases(path, paths).FirstOrDefault(other => !paths.Contains(other, StringComparer.Ordinal) && !SameAnswer(Part([other], other), named));
+                if (other is not null && !parts.Any(part => part.Paths.Contains(other, StringComparer.Ordinal)))
                 {
+                    var variant = Part([other], other);
                     parts.Add(variant);
                     lines.Add(new($"{path} in another letter case ({other})", Text(variant)));
                 }
@@ -141,6 +144,33 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
     internal const string OddPath = "/odd;path";
 
     private static bool SameAnswer(GateSummaryPart a, GateSummaryPart b) => a.Lan == b.Lan && a.Elsewhere == b.Elsewhere;
+
+    // Spellings to try, likeliest first: all in the other case, only the part below another rule's path (/api/HEALTH), and
+    // one letter changed (/Admin), which is what's left when /admin and /ADMIN both have rules.
+    private static IEnumerable<string> OtherCases(string path, IReadOnlyList<string> rules)
+    {
+        if (OtherCase(path) is { } all)
+        {
+            yield return all;
+        }
+
+        foreach (var above in rules.Where(rule => path.Length > rule.Length && path[rule.Length] == '/' && path.StartsWith(rule, StringComparison.Ordinal)))
+        {
+            if (OtherCase(path[above.Length..]) is { } below)
+            {
+                yield return above + below;
+            }
+        }
+
+        for (var i = 0; i < path.Length; i++)
+        {
+            if (OtherCase(path[i..(i + 1)]) is { } letter)
+            {
+                yield return path[..i] + letter + path[(i + 1)..];
+                yield break;
+            }
+        }
+    }
 
     /// <summary>The path in capitals, or in small letters when it already is in capitals; null when it has no letters.</summary>
     private static string? OtherCase(string path)
