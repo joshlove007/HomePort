@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Admin;
@@ -13,6 +14,7 @@ internal static class McpEndpoints
     public const string Path = "/mcp";
     private const string Version = "2026-07-28";
     private static readonly string[] Versions = [Version, "2025-11-25", "2025-06-18"];
+    private static readonly UTF8Encoding HeaderUtf8 = new(false, true);
     private sealed record RpcError(int Code, string Message, object? Data = null);
 
     public static void MapHomePortMcp(this IEndpointRouteBuilder app)
@@ -87,6 +89,13 @@ internal static class McpEndpoints
         if (version is null && name != "initialize" && id is not null)
         {
             return Rpc(id, error: new(-32022, "An MCP-Protocol-Version header is required.", new { supported = Versions, requested = "2025-03-26" }), status: StatusCodes.Status400BadRequest);
+        }
+
+        var legacyInitialize = name == "initialize" && String(parameters, "protocolVersion") is { } requestedVersion && requestedVersion != Version &&
+            Versions.Contains(requestedVersion, StringComparer.Ordinal);
+        if (version == Version && !legacyInitialize && !HeadersMatch(http, name, parameters))
+        {
+            return Rpc(id, error: new(-32020, "Required MCP headers are missing, malformed or do not match the request body."), status: StatusCodes.Status400BadRequest);
         }
 
         if (id is null && name.StartsWith("notifications/", StringComparison.Ordinal))
@@ -166,6 +175,52 @@ internal static class McpEndpoints
 
     internal static string? String(JsonElement parameters, string name) =>
         parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static bool HeadersMatch(HttpContext http, string method, JsonElement parameters)
+    {
+        if (http.Request.Headers["Mcp-Method"].Count != 1 || http.Request.Headers["Mcp-Method"].ToString() != method)
+        {
+            return false;
+        }
+
+        var field = method switch { "tools/call" or "prompts/get" => "name", "resources/read" => "uri", _ => null };
+        if (field is null)
+        {
+            return true;
+        }
+
+        var body = String(parameters, field);
+        return body is not null && http.Request.Headers["Mcp-Name"].Count == 1 && DecodeName(http.Request.Headers["Mcp-Name"].ToString()) == body;
+    }
+
+    private static string? DecodeName(string value)
+    {
+        const string prefix = "=?base64?";
+        const string suffix = "?=";
+        if (value.StartsWith(prefix, StringComparison.Ordinal) && value.EndsWith(suffix, StringComparison.Ordinal))
+        {
+            if (value.Length < prefix.Length + suffix.Length)
+            {
+                return null;
+            }
+
+            var encoded = value[prefix.Length..^suffix.Length];
+            try
+            {
+                return HeaderUtf8.GetString(Convert.FromBase64String(encoded));
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
+            catch (DecoderFallbackException)
+            {
+                return null;
+            }
+        }
+
+        return value.Length > 0 && value.All(c => c is >= ' ' and <= '~' or '\t') && !char.IsWhiteSpace(value[0]) && !char.IsWhiteSpace(value[^1]) ? value : null;
+    }
 
     private static IResult Rpc(JsonElement? id, object? result = null, RpcError? error = null, int status = StatusCodes.Status200OK)
     {

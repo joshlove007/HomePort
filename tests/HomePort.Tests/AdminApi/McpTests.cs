@@ -103,13 +103,35 @@ public sealed class McpTests : IDisposable
         Assert.Contains(id!, (await JsonAsync(conflict)).GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Modern_requests_validate_mirrored_headers_before_dispatch_and_legacy_requests_still_work()
+    {
+        var (token, _) = await TokenAsync(AgentScopes.Read);
+        const string tool = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"homeport_get","arguments":{"path":"tabs"}}}""";
+        using var missing = await SendAsync(token, tool, mirror: false);
+        using var wrong = await SendAsync(token, tool, mirroredMethod: "ping");
+        using var wrongName = await SendAsync(token, tool, mirroredName: "homeport_plan");
+        using var encoded = await SendAsync(token, tool, mirroredName: "=?base64?aG9tZXBvcnRfZ2V0?=");
+        using var legacy = await SendAsync(token, tool, version: "2025-11-25", mirror: false);
+        using var badEncoding = await SendAsync(token, tool, mirroredName: "=?base64?%%%?=");
+
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        Assert.Equal(-32020, (await JsonAsync(missing)).GetProperty("error").GetProperty("code").GetInt32());
+        Assert.Equal(HttpStatusCode.BadRequest, wrong.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, wrongName.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, badEncoding.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, encoded.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, legacy.StatusCode);
+    }
+
     private async Task<(string Token, int Id)> TokenAsync(params string[] scopes)
     {
         var owner = await factory.AddUserAsync(Unique("mcp-admin"), GroupLevels.Admin);
         return await AdminApiTests.TokenAsync(factory, owner, ApiToken.KindAgent, scopes);
     }
 
-    private async Task<HttpResponseMessage> SendAsync(string? token, string body, string? origin = null, HttpMethod? method = null, string? version = "2026-07-28")
+    private async Task<HttpResponseMessage> SendAsync(string? token, string body, string? origin = null, HttpMethod? method = null, string? version = "2026-07-28",
+        bool mirror = true, string? mirroredMethod = null, string? mirroredName = null)
     {
         using var client = factory.AnonymousClient();
         using var request = new HttpRequestMessage(method ?? HttpMethod.Post, new Uri("/mcp", UriKind.Relative))
@@ -129,6 +151,21 @@ public sealed class McpTests : IDisposable
         if (version is not null)
         {
             request.Headers.Add("MCP-Protocol-Version", version);
+        }
+
+        if (mirror)
+        {
+            using var json = JsonDocument.Parse(body);
+            var rpcMethod = json.RootElement.GetProperty("method").GetString()!;
+            request.Headers.Add("Mcp-Method", mirroredMethod ?? rpcMethod);
+            if (json.RootElement.TryGetProperty("params", out var parameters) && parameters.ValueKind == JsonValueKind.Object)
+            {
+                var field = rpcMethod switch { "tools/call" or "prompts/get" => "name", "resources/read" => "uri", _ => null };
+                if (field is not null && parameters.TryGetProperty(field, out var name) && name.ValueKind == JsonValueKind.String)
+                {
+                    request.Headers.Add("Mcp-Name", mirroredName ?? name.GetString()!);
+                }
+            }
         }
 
         return await client.SendAsync(request, Ct);
