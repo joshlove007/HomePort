@@ -878,7 +878,17 @@
   border: 1px solid var(--hp-signin-field-border);
   border-radius: 8px;
   font-size: .95rem;
+  font-weight: 400;
   cursor: pointer;
+}
+
+.hp-signin-page .hp-firstrun-choice > span {
+  display: grid;
+  gap: .15rem;
+}
+
+.hp-signin-page .hp-firstrun-choice > span > span {
+  color: var(--hp-muted);
 }
 
 .hp-signin-page .hp-firstrun-choice:has(input:checked) {
