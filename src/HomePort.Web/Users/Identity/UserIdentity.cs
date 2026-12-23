@@ -76,8 +76,9 @@ internal static class UserIdentity
 
     /// <summary>
     /// The account a password sign-in means by <paramref name="name"/> (already normalised): the one with that user
-    /// name, else the only one with it as user name, principal name, primary or other email under <see cref="Key"/>.
-    /// Several such accounts mean none, so the sign-in fails like an unknown name.
+    /// name, else the only one with it as user name, principal name or primary email under <see cref="Key"/>.
+    /// Several such accounts mean none, so the sign-in fails like an unknown name. Other email addresses are only where
+    /// mail is delivered, never a sign-in name.
     /// </summary>
     public static async Task<User?> FindForSignInAsync(HomePortDb db, string name, CancellationToken cancellationToken)
     {
@@ -98,13 +99,14 @@ internal static class UserIdentity
 
     /// <summary>
     /// The id of another account (not <paramref name="exceptUserId"/>) that already has <paramref name="value"/> as its
-    /// user name, principal name, primary or other email, compared under <see cref="Key"/>, or null.
+    /// user name, principal name or primary email, compared under <see cref="Key"/>, or null. Other email addresses
+    /// don't count: any number of accounts may list one, and they never keep it from anyone.
     /// </summary>
     public static async Task<int?> TakenByAsync(HomePortDb db, string value, int exceptUserId, CancellationToken cancellationToken)
     {
         var key = Key(value);
         return await db.UserIdentifiers.AsNoTracking()
-            .Where(row => row.Key == key && row.UserId != exceptUserId)
+            .Where(row => row.Key == key && row.Kind != UserIdentifier.OtherEmailKind && row.UserId != exceptUserId)
             .OrderBy(row => row.UserId)
             .Select(row => (int?)row.UserId)
             .FirstOrDefaultAsync(cancellationToken);
@@ -112,14 +114,30 @@ internal static class UserIdentity
 
     /// <summary>
     /// The ids (lowest first, at most <paramref name="max"/>) of every account with <paramref name="value"/> as its user
-    /// name, principal name, primary or other email, compared under <see cref="Key"/>. Imports can repeat a value, so
-    /// there may be several.
+    /// name, principal name or primary email, compared under <see cref="Key"/>. Imports can repeat a value, so there may
+    /// be several.
     /// </summary>
     public static async Task<List<int>> HoldersAsync(HomePortDb db, string value, int max, CancellationToken cancellationToken)
     {
         var key = Key(value);
         return await db.UserIdentifiers.AsNoTracking()
-            .Where(row => row.Key == key)
+            .Where(row => row.Key == key && row.Kind != UserIdentifier.OtherEmailKind)
+            .Select(row => row.UserId)
+            .Distinct()
+            .OrderBy(id => id)
+            .Take(max)
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// The ids (lowest first, at most <paramref name="max"/>, none of <paramref name="except"/>) of accounts that list
+    /// <paramref name="value"/> as an other email address. Only for finding whom to email, never for signing in or linking.
+    /// </summary>
+    public static async Task<List<int>> ListingAsync(HomePortDb db, string value, IReadOnlyCollection<int> except, int max, CancellationToken cancellationToken)
+    {
+        var key = Key(value);
+        return await db.UserIdentifiers.AsNoTracking()
+            .Where(row => row.Key == key && row.Kind == UserIdentifier.OtherEmailKind && !except.Contains(row.UserId))
             .Select(row => row.UserId)
             .Distinct()
             .OrderBy(id => id)

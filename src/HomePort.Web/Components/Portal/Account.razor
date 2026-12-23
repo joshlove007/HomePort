@@ -5,6 +5,8 @@
 @using HomePort.Web.Components.Layout
 @using HomePort.Web.Dock
 @using HomePort.Web.Hosting
+@using HomePort.Web.Mail
+@using HomePort.Web.SelfService
 @using HomePort.Web.Users
 @using HomePort.Web.Users.Avatars
 @using HomePort.Web.Users.Identity
@@ -104,8 +106,18 @@
 
                 <label for="profile-other-emails">Other email addresses</label>
                 <textarea id="profile-other-emails" name="@PostedName(IdentityField.OtherEmails, nameof(OtherEmails))" rows="3"
-                          readonly="@Locked(IdentityField.OtherEmails)" spellcheck="false" aria-describedby="profile-other-emails-hint">@_otherEmails</textarea>
-                <p class="hp-account-hint" id="profile-other-emails-hint">@Hint(IdentityField.OtherEmails, "One per line. You can sign in with any of them.")</p>
+                          readonly="@(Locked(IdentityField.OtherEmails) || !_hasPassword)" spellcheck="false" aria-describedby="profile-other-emails-hint">@_otherEmails</textarea>
+                <p class="hp-account-hint" id="profile-other-emails-hint">@Hint(IdentityField.OtherEmails, _hasPassword
+                    ? "One per line. Password reset and security emails go to these too. You can't sign in with them."
+                    : "Password reset and security emails go to these too. Your account has no password to confirm a change with, so ask an admin to change them.")</p>
+
+                @if (_hasPassword && !Locked(IdentityField.OtherEmails))
+                {
+                    <label for="profile-current-password">Current password</label>
+                    <input id="profile-current-password" name="CurrentPassword" type="password" autocomplete="current-password"
+                           maxlength="@PasswordSignIn.MaxPasswordLength" aria-describedby="profile-current-password-hint" />
+                    <p class="hp-account-hint" id="profile-current-password-hint"><span>Only needed to change your other email addresses.</span></p>
+                }
 
                 @if (CanEditAny)
                 {
@@ -147,6 +159,7 @@
 
 @code {
     internal const string Path = "/account";
+    internal const int OtherEmailChangesPerHour = 10;
 
     private static readonly IdentityField[] Editable = [IdentityField.DisplayName, IdentityField.PrincipalName, IdentityField.OtherEmails];
 
@@ -162,10 +175,14 @@
     [SupplyParameterFromForm(FormName = "profile-details")]
     private string? OtherEmails { get; set; }
 
+    [SupplyParameterFromForm(FormName = "profile-details")]
+    private string? CurrentPassword { get; set; }
+
     [SupplyParameterFromQuery]
     private string? Saved { get; set; }
 
     private User? _user;
+    private bool _hasPassword;
     private string? _picture;
     private string _groupName = string.Empty;
     private IReadOnlyList<AccountSignIn> _methods = [];
@@ -199,10 +216,12 @@
             ?? $"Group {_user.GroupId.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
         var ldap = await Settings.GetAsync<LdapSettings>(LdapSettings.Section, aborted);
         _methods = await AccountSignIns.ListAsync(HttpContext.RequestServices, _user, ldap, aborted);
+        var passwordOffer = await PasswordChange.OfferAsync(Db, _user, ldap, aborted);
+        _hasPassword = passwordOffer != PasswordChangeOffer.NoPassword;
 
         // Only for directory accounts (however HomePort knows: a directory sign-in, a link, or the directory as the only
         // source); the card shows the directory's side of them, for whoever is signed in to the app.
-        if (_user.DirectoryObjectId is not null || await PasswordChange.OfferAsync(Db, _user, ldap, aborted) == PasswordChangeOffer.Directory)
+        if (_user.DirectoryObjectId is not null || passwordOffer == PasswordChangeOffer.Directory)
         {
             _surface = await DockSurfaces.FindAsync(Db, Settings, CurrentUser.From(HttpContext).GroupId, "account.profile", aborted, HttpContext.RequestServices);
             if (_surface is not null)
@@ -225,7 +244,12 @@
         }
 
         var aborted = HttpContext.RequestAborted;
-        var error = await AdminWrite.RunAsync(Db, async () =>
+        var typed = (OtherEmails ?? string.Empty).Split([',', ';', ' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries);
+
+        // Reset links go to the other addresses, so changing them takes the password again. Checked before the write
+        // transaction: a directory can be slow to answer.
+        var (confirmed, error) = await ConfirmOtherEmailsAsync(id, typed);
+        error ??= await AdminWrite.RunAsync(Db, async () =>
         {
             var user = await Db.Users.FirstOrDefaultAsync(u => u.Id == id, aborted);
             if (user is null)
@@ -234,15 +258,26 @@
             }
 
             var managed = await UserIdentity.ManagedFieldsAsync(Db, id, aborted);
+            var othersChange = !managed.ContainsKey(IdentityField.OtherEmails) && OtherEmailChanges.Differ(user, typed);
+            if (othersChange && user.SecurityStamp != confirmed)
+            {
+                return new AdminError(StatusCodes.Status409Conflict, "Your account changed meanwhile. Please try again.");
+            }
+
+            var known = MailAddresses.Of(user);
             var changed = new List<string>();
             var problem =
                 (managed.ContainsKey(IdentityField.DisplayName) ? null : await UserIdentityEdits.SetDisplayNameAsync(Db, user, DisplayName, changed, aborted))
                 ?? (managed.ContainsKey(IdentityField.PrincipalName) ? null : await UserIdentityEdits.SetPrincipalNameAsync(Db, user, PrincipalName, changed, aborted))
-                ?? (managed.ContainsKey(IdentityField.OtherEmails) ? null : await UserIdentityEdits.SetOtherEmailsAsync(
-                    Db, user, (OtherEmails ?? string.Empty).Split([',', ';', ' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries), changed, aborted));
+                ?? (managed.ContainsKey(IdentityField.OtherEmails) ? null : await UserIdentityEdits.SetOtherEmailsAsync(Db, user, typed, changed, aborted));
             if (problem is not null)
             {
                 return problem;
+            }
+
+            if (othersChange)
+            {
+                OtherEmailChanges.Announce(Db, HttpContext.RequestServices.GetRequiredService<MailOutbox>(), known, user.Username);
             }
 
             if (changed.Count > 0)
@@ -265,6 +300,30 @@
         _displayName = Locked(IdentityField.DisplayName) ? _displayName : DisplayName;
         _principalName = Locked(IdentityField.PrincipalName) ? _principalName : PrincipalName;
         _otherEmails = Locked(IdentityField.OtherEmails) ? _otherEmails : OtherEmails;
+    }
+
+    // The security stamp the password was checked under when the other addresses are about to change, else null.
+    private async Task<(string? Stamp, AdminError? Error)> ConfirmOtherEmailsAsync(int id, string[] typed)
+    {
+        var aborted = HttpContext.RequestAborted;
+        var user = await Db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, aborted);
+        if (user is null || Locked(IdentityField.OtherEmails) || !OtherEmailChanges.Differ(user, typed))
+        {
+            return (null, null);
+        }
+
+        var (stamp, error) = await OwnerConfirmation.CheckAsync(
+            HttpContext, user, CurrentPassword, "Enter your current password to change your other email addresses.");
+        // The check may have left the account tracked, as it was before the write transaction.
+        Db.ChangeTracker.Clear();
+        // Each change emails the previous addresses, so not endlessly.
+        if (error is null && !HttpContext.RequestServices.GetRequiredService<RequestLimits>().TryHit(
+                $"other-emails:{id.ToString(System.Globalization.CultureInfo.InvariantCulture)}", OtherEmailChangesPerHour, TimeSpan.FromHours(1)))
+        {
+            error = new AdminError(StatusCodes.Status429TooManyRequests, "You've changed these often. Please try again later.");
+        }
+
+        return (stamp, error);
     }
 
     private bool Locked(IdentityField field) => _managed.ContainsKey(field);

@@ -128,6 +128,27 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         }
     }
 
+    private readonly List<(Guid Transaction, Action Run)> _onCommit = [];
+
+    /// <summary>
+    /// Runs <paramref name="action"/> once the current transaction commits, never when it's rolled back or abandoned: for
+    /// what mustn't happen over a change that didn't, such as an email about it.
+    /// </summary>
+    public void OnCommit(Action action) =>
+        _onCommit.Add(((Database.CurrentTransaction ?? throw new InvalidOperationException("OnCommit needs a transaction.")).TransactionId, action));
+
+    /// <summary>Called by <see cref="AccessGeneration.Interceptor"/> when a transaction commits or rolls back.</summary>
+    internal void TransactionEnded(Guid transaction, bool committed)
+    {
+        var due = committed ? _onCommit.Where(pending => pending.Transaction == transaction).ToList() : [];
+        // Anything else was left by a transaction that was abandoned.
+        _onCommit.Clear();
+        foreach (var (_, run) in due)
+        {
+            run();
+        }
+    }
+
     /// <summary>
     /// Call after changing users or sessions with <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> in a way that can end or
     /// narrow access (revoking sessions, for example), so caches of access decisions drop what they read. Tracked changes

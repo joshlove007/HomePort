@@ -74,7 +74,7 @@ internal static class UserRules
             return (null, ReservedEmail(email!));
         }
 
-        // Either value may clash with either column, as in Organizr, and with anyone's principal name or other addresses.
+        // Either value may clash with either column, as in Organizr, and with anyone's principal name.
         if (await UserIdentity.TakenByAsync(db, username, 0, cancellationToken) is not null ||
             (email is not null && await UserIdentity.TakenByAsync(db, email, 0, cancellationToken) is not null))
         {

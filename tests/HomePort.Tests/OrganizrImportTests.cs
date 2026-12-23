@@ -701,6 +701,26 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
+    public async Task Imported_addresses_another_account_lists_as_other_addresses_are_kept_by_both()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Users.Add(new User { Id = 500, Username = "lists-them", Created = DateTime.UtcNow, OtherEmails = "admin@example.test\nalice@example.test" });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        await RunAsync(factory, organizr, apply: true);
+
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.Equal("alice@example.test", (await db.Users.SingleAsync(u => u.Id == 2, Cancel)).Email);
+            Assert.Equal("admin@example.test\nalice@example.test", (await db.Users.SingleAsync(u => u.Id == 500, Cancel)).OtherEmails);
+        });
+    }
+
+    [Fact]
     public async Task An_imported_account_doesnt_inherit_speed_test_results_of_a_deleted_one()
     {
         using var factory = new HomePortFactory();
@@ -1445,10 +1465,15 @@ public sealed class OrganizrImportTests
             var store = new SettingsStore(db, TimeProvider.System);
             var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, Cancel);
             ldap.Attributes.NotSynced = ["Username"];
+            // Renaming yourself takes your password; with the directory off for sign-in it's HomePort's.
+            ldap.Enabled = false;
             await store.SaveAsync(LdapSettings.Section, ldap, Cancel);
+            var row = await db.Users.SingleAsync(u => u.Id == 3, Cancel);
+            row.PasswordHash = LocalPasswords.Hash(row, "Carol-pass-1");
+            await db.SaveChangesAsync(Cancel);
         });
         // Carol renames herself the way HomePort does it, which stops trusting her name for single sign-on.
-        (await CompatCalls.PutAsync(client, "/api/v2/users/3", new { username = "caroline" })).AssertSuccess("User info updated");
+        (await CompatCalls.PutAsync(client, "/api/v2/users/3", new { username = "caroline", current_password = "Carol-pass-1" })).AssertSuccess("User info updated");
         var links = await factory.QueryAsync(db => db.ExternalLogins.Where(l => l.UserId == 3).Select(l => l.Provider).OrderBy(p => p).ToListAsync(Cancel));
 
         var report = await RunAsync(factory, organizr, apply: true);

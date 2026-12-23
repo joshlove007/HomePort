@@ -49,6 +49,14 @@ internal static class SelfServiceEmails
         If that wasn't you, contact your HomePort administrator right away.
         """);
 
+    public static OutgoingMail OtherEmailsChanged(string to, string username) => new(to, "Your HomePort email addresses were changed",
+        $"""
+        The other email addresses of the HomePort account "{username}" were just changed. Password reset and security
+        emails go to them as well as the primary address.
+
+        If you didn't expect this, contact your HomePort administrator right away.
+        """);
+
     public static OutgoingMail ConfirmRegistration(string to, string username, string link) => new(to, "Confirm your HomePort account",
         $"""
         Someone asked to create the HomePort account "{username}" with this email address.

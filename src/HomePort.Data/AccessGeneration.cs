@@ -87,19 +87,19 @@ public static class AccessGeneration
             return ValueTask.FromResult(result);
         }
 
-        public void TransactionCommitted(DbTransaction transaction, TransactionEndEventData eventData) => Committed(eventData.Context);
+        public void TransactionCommitted(DbTransaction transaction, TransactionEndEventData eventData) => Committed(eventData);
 
         public Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
         {
-            Committed(eventData.Context);
+            Committed(eventData);
             return Task.CompletedTask;
         }
 
-        public void TransactionRolledBack(DbTransaction transaction, TransactionEndEventData eventData) => Forget(eventData.Context);
+        public void TransactionRolledBack(DbTransaction transaction, TransactionEndEventData eventData) => Forget(eventData);
 
         public Task TransactionRolledBackAsync(DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
         {
-            Forget(eventData.Context);
+            Forget(eventData);
             return Task.CompletedTask;
         }
 
@@ -122,20 +122,28 @@ public static class AccessGeneration
             }
         }
 
-        private static void Committed(DbContext? context)
+        private static void Committed(TransactionEndEventData eventData)
         {
-            if (context is HomePortDb { AccessChangePending: true } db)
+            if (eventData.Context is not HomePortDb db)
+            {
+                return;
+            }
+
+            if (db.AccessChangePending)
             {
                 Bump();
                 db.AccessChangePending = false;
             }
+
+            db.TransactionEnded(eventData.TransactionId, committed: true);
         }
 
-        private static void Forget(DbContext? context)
+        private static void Forget(TransactionEndEventData eventData)
         {
-            if (context is HomePortDb db)
+            if (eventData.Context is HomePortDb db)
             {
                 db.AccessChangePending = false;
+                db.TransactionEnded(eventData.TransactionId, committed: false);
             }
         }
     }

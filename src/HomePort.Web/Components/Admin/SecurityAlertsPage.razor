@@ -70,7 +70,7 @@
                                 </MudAlert>
                             }
                             <MudSelect T="int" Label="Admins" MultiSelection="true" @bind-SelectedValues="_settings.Email.UserIds" Class="mt-2"
-                                       HelperText="Only Admins with an email address are listed.">
+                                       HelperText="Only Admins with an email address are listed. Alerts go to all their addresses.">
                                 @foreach (var admin in _admins)
                                 {
                                     <MudSelectItem T="int" Value="admin.Id">@admin.Label</MudSelectItem>
@@ -278,9 +278,9 @@
         var admins = await db.Users.AsNoTracking()
             .Where(u => u.GroupId == GroupLevels.Admin && !u.Disabled)
             .OrderBy(u => u.Username)
-            .Select(u => new { u.Id, u.Username, u.Email })
             .ToListAsync();
-        _admins = [.. admins.Where(a => MailAddresses.IsUsable(a.Email) && !User.IsReservedEmail(a.Email)).Select(a => (a.Id, $"{a.Username} ({a.Email})"))];
+        _admins = [.. admins.Select(a => (a.Id, a.Username, Addresses: MailAddresses.Of(a))).Where(a => a.Addresses.Count > 0)
+            .Select(a => (a.Id, $"{a.Username} ({a.Addresses[0]}{(a.Addresses.Count > 1 ? $" +{a.Addresses.Count - 1}" : "")})"))];
         _deliveries = await db.SecurityAlertDeliveries.AsNoTracking().OrderByDescending(d => d.Time).ThenByDescending(d => d.Id).Take(20).ToListAsync();
         _status = await SecurityAlertStatus.LoadAsync(services, CancellationToken.None);
         _saved.Take(Snapshot);

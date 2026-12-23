@@ -27,7 +27,7 @@
                           ReadOnly="@IsManaged(IdentityField.Email)" HelperText="@Help(IdentityField.Email, IsNew ? "New accounts get their Gravatar picture from it" : "The primary address")"
                           Adornment="@LockAdornment(IdentityField.Email)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.Email)" />
             <MudTextField @bind-Value="_form.OtherEmails" Label="Other email addresses" Lines="2" Sizing="InputSizing.Auto" MaxLines="6" Variant="Variant.Outlined" Margin="Margin.Dense"
-                          ReadOnly="@IsManaged(IdentityField.OtherEmails)" HelperText="@Help(IdentityField.OtherEmails, "One per line; people can sign in with any of them")"
+                          ReadOnly="@IsManaged(IdentityField.OtherEmails)" HelperText="@Help(IdentityField.OtherEmails, "One per line; password reset and security emails go to these too (not sign-in names)")"
                           Adornment="@LockAdornment(IdentityField.OtherEmails)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.OtherEmails)" />
             @if (!IsNew && DirectoryObjectId is { } directoryId)
             {

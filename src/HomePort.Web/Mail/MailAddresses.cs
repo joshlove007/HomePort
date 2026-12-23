@@ -25,6 +25,10 @@ internal static class MailAddresses
                !address.EndsWith(PlaceholderDomain, StringComparison.OrdinalIgnoreCase) && !User.IsReservedEmail(address);
     }
 
+    /// <summary>Where an account's email goes: its primary address, then its other ones; the usable ones, each once.</summary>
+    public static List<string> Of(User user) =>
+        [.. user.OtherEmailList().Prepend(user.Email ?? string.Empty).Where(address => IsUsable(address)).Distinct(StringComparer.OrdinalIgnoreCase)];
+
     /// <summary>For audit entries: <c>j***@example.com</c>.</summary>
     public static string Mask(string address)
     {

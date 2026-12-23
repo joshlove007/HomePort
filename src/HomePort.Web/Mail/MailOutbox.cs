@@ -5,20 +5,32 @@ namespace HomePort.Web.Mail;
 /// <summary>
 /// Work that sends email, done in the background one item at a time, each in its own scope. Pages that must answer
 /// the same way whether or not an email goes out (password reset requests) queue the whole job here, lookup included,
-/// so neither their answer nor its timing tells anyone whether an account exists. The queue is bounded: when it's full
-/// the work is dropped (and logged), never the request held up.
+/// so neither their answer nor its timing tells anyone whether an account exists. Copies to a person's further addresses
+/// (<see cref="AccountMail"/>) wait in a queue of their own, so a long list never holds up anyone's first email. The
+/// queues are bounded: when one is full the work is dropped (and logged), never the request held up.
 /// </summary>
 internal sealed partial class MailOutbox(IServiceScopeFactory scopes, ILogger<MailOutbox> logger) : BackgroundService
 {
     public const int Capacity = 200;
 
-    private readonly Channel<Func<IServiceProvider, CancellationToken, Task>> _queue =
-        Channel.CreateBounded<Func<IServiceProvider, CancellationToken, Task>>(new BoundedChannelOptions(Capacity) { SingleReader = true });
+    private readonly Channel<Func<IServiceProvider, CancellationToken, Task>> _queue = Bounded();
+    private readonly Channel<Func<IServiceProvider, CancellationToken, Task>> _copies = Bounded();
 
     /// <summary>Queues <paramref name="work"/>; false (and logged) when the queue is full.</summary>
-    public bool TryQueue(Func<IServiceProvider, CancellationToken, Task> work)
+    public bool TryQueue(Func<IServiceProvider, CancellationToken, Task> work) => TryWrite(_queue, work);
+
+    /// <summary><see cref="TryQueue"/> for the copies to further addresses.</summary>
+    public bool TryQueueCopies(Func<IServiceProvider, CancellationToken, Task> work) => TryWrite(_copies, work);
+
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        Task.WhenAll(RunAsync(_queue.Reader, stoppingToken), RunAsync(_copies.Reader, stoppingToken));
+
+    private static Channel<Func<IServiceProvider, CancellationToken, Task>> Bounded() =>
+        Channel.CreateBounded<Func<IServiceProvider, CancellationToken, Task>>(new BoundedChannelOptions(Capacity) { SingleReader = true });
+
+    private bool TryWrite(Channel<Func<IServiceProvider, CancellationToken, Task>> queue, Func<IServiceProvider, CancellationToken, Task> work)
     {
-        if (_queue.Writer.TryWrite(work))
+        if (queue.Writer.TryWrite(work))
         {
             return true;
         }
@@ -27,9 +39,9 @@ internal sealed partial class MailOutbox(IServiceScopeFactory scopes, ILogger<Ma
         return false;
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    private async Task RunAsync(ChannelReader<Func<IServiceProvider, CancellationToken, Task>> queue, CancellationToken stoppingToken)
     {
-        await foreach (var work in _queue.Reader.ReadAllAsync(stoppingToken))
+        await foreach (var work in queue.ReadAllAsync(stoppingToken))
         {
             try
             {

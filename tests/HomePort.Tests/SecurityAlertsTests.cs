@@ -1084,11 +1084,75 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Single(smtp.Messages, m => m.To == "good-admin@example.test" && m.Subject == SecurityAlertPayload.EmailSubject(alert));
         var rows = await ReadDbAsync(db => db.SecurityAlertDeliveries.Where(d => d.AlertId == alert.Id).ToListAsync(Ct));
         Assert.Equal(2, rows.Count);
-        Assert.Contains(rows, d => d.Target == $"email:{good.Id}" && d.Delivered && d.Attempts == 1 && d.Detail == "Sent to g***@example.test");
-        Assert.Contains(rows, d => d.Target == $"email:{refused.Id}" && !d.Delivered && d.Attempts == 3 && d.Detail.StartsWith("r***@example.test", StringComparison.Ordinal));
+        Assert.Contains(rows, d => d.Target!.StartsWith($"email:{good.Id}:", StringComparison.Ordinal) && d.Delivered && d.Attempts == 1 && d.Detail == "Sent to g***@example.test");
+        Assert.Contains(rows, d => d.Target!.StartsWith($"email:{refused.Id}:", StringComparison.Ordinal) && !d.Delivered && d.Attempts == 3 && d.Detail.StartsWith("r***@example.test", StringComparison.Ordinal));
         var failures = await EntriesAsync(SecurityAlertSender.FailedAction);
         Assert.Contains(failures, e => e.Detail!.StartsWith("Email, import alert: r***@example.test", StringComparison.Ordinal));
         Assert.DoesNotContain(failures, e => e.Detail!.Contains("g***@example.test", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Alert_email_goes_to_admins_other_addresses_too_each_address_once()
+    {
+        await using var smtp = new SelfService.FakeSmtpServer();
+        await StoreAsync(HomePort.Web.Mail.MailSettings.Section, new HomePort.Web.Mail.MailSettings
+        {
+            Host = "127.0.0.1",
+            Port = smtp.Port,
+            Security = HomePort.Web.Mail.MailSettings.SecurityNone,
+            FromAddress = "homeport@example.test",
+        });
+        var first = await Factory.AddUserAsync("alerts-other-one", GroupLevels.Admin);
+        var second = await Factory.AddUserAsync("alerts-other-two", GroupLevels.Admin);
+        await Factory.UpdateAsync(async db =>
+        {
+            var one = await db.Users.SingleAsync(u => u.Id == first.Id, Ct);
+            (one.Email, one.OtherEmails) = ("one-admin@example.test", "team-alerts@example.test\none-phone@example.test");
+            var two = await db.Users.SingleAsync(u => u.Id == second.Id, Ct);
+            (two.Email, two.OtherEmails) = (null, "team-alerts@example.test\ntwo-phone@example.test");
+            await db.SaveChangesAsync(Ct);
+        });
+        await UseSettingsAsync(s => s.Email = new() { Enabled = true, UserIds = [first.Id, second.Id] });
+
+        var alert = new SecurityAlert(SecurityEvent.ImportRun, $"Other addresses check {Guid.NewGuid():N}", "Synthetic", Now, "other-addresses-check");
+        await DeliverWithOwnSenderAsync(alert);
+
+        Assert.Equal(
+            ["one-admin@example.test", "one-phone@example.test", "team-alerts@example.test", "two-phone@example.test"],
+            smtp.Messages.Where(m => m.Subject == SecurityAlertPayload.EmailSubject(alert)).Select(m => m.To).Order(StringComparer.Ordinal));
+        var rows = await ReadDbAsync(db => db.SecurityAlertDeliveries.Where(d => d.AlertId == alert.Id).ToListAsync(Ct));
+        Assert.Equal(4, rows.Select(d => d.Target).Distinct().Count());
+        Assert.All(rows, d => Assert.True(d.Delivered));
+
+        // Every admin's first address keeps the urgent-first order, so one with no primary address isn't left to the copies.
+        var recipients = await ReadDbAsync(db => SecurityAlertChannels.RecipientsAsync(db, [first.Id, second.Id], Ct));
+        Assert.Equal(["one-admin@example.test", "team-alerts@example.test"], recipients.Where(r => r.First).Select(r => r.Address));
+
+        // An alert taken up again after an upgrade: "email:<user id>" says that admin's first address already had it.
+        var resumed = new SecurityAlert(SecurityEvent.ImportRun, $"Resumed check {Guid.NewGuid():N}", "Synthetic", Now, "resumed-check");
+        await Factory.UpdateAsync(async db =>
+        {
+            db.SecurityAlertDeliveries.Add(new() { Time = Now, Event = "import", Title = resumed.Title, Channel = "email", Delivered = true, AlertId = resumed.Id, Target = $"email:{first.Id}" });
+            await db.SaveChangesAsync(Ct);
+        });
+        await DeliverWithOwnSenderAsync(resumed);
+        Assert.Equal(
+            ["one-phone@example.test", "team-alerts@example.test", "two-phone@example.test"],
+            smtp.Messages.Where(m => m.Subject == SecurityAlertPayload.EmailSubject(resumed)).Select(m => m.To).Order(StringComparer.Ordinal));
+        // What each try checks first: the address is still theirs (whatever its case) and they're still an Admin to email.
+        Task<bool> StillAsync(int userId, string address) => ReadDbAsync(db =>
+            SecurityAlertChannels.IsStillRecipientAsync(db, new EmailRecipient(userId, address, false), Ct));
+        Assert.True(await StillAsync(first.Id, "ONE-Phone@example.test"));
+        Assert.False(await StillAsync(first.Id, "two-phone@example.test"));
+        await Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == first.Id, Ct)).OtherEmails = "team-alerts@example.test";
+            (await db.Users.SingleAsync(u => u.Id == second.Id, Ct)).Locked = true;
+            await db.SaveChangesAsync(Ct);
+        });
+        Assert.False(await StillAsync(first.Id, "one-phone@example.test"));
+        Assert.True(await StillAsync(first.Id, "one-admin@example.test"));
+        Assert.False(await StillAsync(second.Id, "two-phone@example.test"));
     }
 
     [Fact]

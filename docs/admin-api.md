@@ -459,16 +459,16 @@ An account as read: `{ "id", "username", "displayName", "email", "principalName"
 HomePort password is stored. Never a password, a hash or a two-factor secret. `group` may be written as a level or a
 name (`"Power User"`). The `ETag` leaves out `lastLogin`.
 
-- **The Users page's rules**: unique user names and addresses (also against everyone's principal names and other
-  addresses), the reserved guest address, fields a directory or single sign-on provider manages stay read-only, nobody
-  changes their own group, locks or deletes themselves, and the last Admin stays.
+- **The Users page's rules**: unique user names and primary addresses (also against everyone's principal names; other
+  addresses may be shared), the reserved guest address, fields a directory or single sign-on provider manages stay
+  read-only, nobody changes their own group, locks or deletes themselves, and the last Admin stays.
 - **High risk** (`admin:high` from a token, `403` `auth.high-risk` without it): anything about an Admin's or Co-Admin's
   account, making someone an Admin or Co-Admin, letting a locked or disabled account sign in again, adding, renaming or
-  deleting an account or changing its email address (directory sign-in and the apps behind HomePort go by the name and
-  address, password recovery sends to the address, and deleting frees both for someone else to claim), setting a
-  password, resetting two-factor sign-in, adding or renaming a group (forward auth sends the group's name), and making
-  Co-Admin the group new accounts start in. Locking, disabling, changing someone's group below Co-Admin, other
-  addresses, display names, group images and signing out someone who isn't an Admin or Co-Admin are Normal.
+  deleting an account or changing its email address or other addresses (directory sign-in and the apps behind HomePort
+  go by the name and address, password recovery sends to all the addresses, and deleting frees the name and address for
+  someone else to claim), setting a password, resetting two-factor sign-in, adding or renaming a group (forward auth
+  sends the group's name), and making Co-Admin the group new accounts start in. Locking, disabling, changing someone's
+  group below Co-Admin, display names, group images and signing out someone who isn't an Admin or Co-Admin are Normal.
 - Every change is audited as on the pages (`user.create`, `user.update`, `user.password-reset`, `user.signout-all`,
   `user.2fa.reset`, `user.delete`, `group.*`) with the token in `Via`, so the security alerts for new Admins follow it.
 

@@ -14,9 +14,9 @@ internal sealed record IdentityLink(string Provider, string Issuer, string Subje
 /// <summary>
 /// Writes what a source says about a person (<see cref="IdentityValues"/>) to their account, after a directory or single
 /// sign-on sign-in and in the scheduled directory refresh. Only the fields that source manages for the account change
-/// (see <see cref="UserIdentity"/>); the short user name never does. A principal name or address another account
-/// already has is never taken: the old principal name or email stays, a conflicting other address is left out of the
-/// list, and a warning and a <c>user.attributes-collision</c> audit entry say which. A sync never changes which account
+/// (see <see cref="UserIdentity"/>); the short user name never does. A principal name or email another account
+/// already has is never taken: the old value stays, and a warning and a <c>user.attributes-collision</c> audit entry
+/// say which. Other email addresses are delivery addresses, so they're never refused. A sync never changes which account
 /// a sign-in reaches: it runs after the sign-in found the account, needs the very link that sign-in used, and works in
 /// its own database scope and write transaction, so a failure leaves the sign-in alone.
 /// </summary>
@@ -90,30 +90,16 @@ internal static partial class IdentitySync
                 }
             }
 
-            var others = user.OtherEmailList();
-            if (Mine(IdentityField.OtherEmails) && values.OtherEmails is { } addresses)
-            {
-                var kept = new List<string>();
-                foreach (var address in addresses)
-                {
-                    if (await UserIdentity.TakenByAsync(db, address, user.Id, cancellationToken) is { } other)
-                    {
-                        changes.Collision("other email address", other, "left that address out");
-                    }
-                    else
-                    {
-                        kept.Add(address);
-                    }
-                }
-
-                others = kept;
-            }
+            // Other addresses are only delivery addresses, so whoever else has them, they're taken as the source gives them.
+            var others = Mine(IdentityField.OtherEmails) && values.OtherEmails is { } addresses ? addresses : user.OtherEmailList();
 
             // Never the primary address, whichever source set which.
             var joined = Join(others.Where(address => !string.Equals(address, user.Email, StringComparison.OrdinalIgnoreCase)));
             var tooLong = !Fits(joined);
             if (joined != user.OtherEmails && !tooLong)
             {
+                // Reset links go to these addresses too: one the source took away must not keep a working link.
+                await db.AccountTokens.Where(t => t.UserId == user.Id && t.Purpose == AccountToken.ResetPurpose).ExecuteDeleteAsync(cancellationToken);
                 user.OtherEmails = joined;
                 changes.Changed.Add("other emails");
             }

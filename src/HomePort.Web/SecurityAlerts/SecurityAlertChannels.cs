@@ -16,11 +16,14 @@ internal enum AlertChannel
 /// <summary>How one try went. <see cref="Detail"/> is safe to show and audit: never a server's reply, a URL path or a secret.</summary>
 internal sealed record ChannelResult(bool Delivered, string Detail, bool Retry);
 
-/// <summary>One admin an alert is emailed to, and the address it was read with.</summary>
-internal sealed record EmailRecipient(int UserId, string Address);
+/// <summary>
+/// One address an admin's alert is emailed to; <see cref="First"/> when it's the first one HomePort can send to for them
+/// (their primary one, when that's usable).
+/// </summary>
+internal sealed record EmailRecipient(int UserId, string Address, bool First);
 
 /// <summary>
-/// Sends one alert through one channel (for email, to one admin), once (<see cref="SecurityAlertSender"/> retries),
+/// Sends one alert through one channel (for email, to one address), once (<see cref="SecurityAlertSender"/> retries),
 /// with the settings and secrets of one <see cref="SecurityAlertConfig"/>. Scoped.
 /// </summary>
 internal sealed class SecurityAlertChannels(Mailer mailer, IHttpClientFactory clients)
@@ -58,7 +61,7 @@ internal sealed class SecurityAlertChannels(Mailer mailer, IHttpClientFactory cl
     }
 
     /// <summary>
-    /// Sends <paramref name="alert"/>; for email, <paramref name="recipient"/> is the admin's address and
+    /// Sends <paramref name="alert"/>; for email, <paramref name="recipient"/> is one of an admin's addresses and
     /// <paramref name="mail"/> the email settings read for this try (<see cref="ReadMailAsync"/>), both null otherwise.
     /// </summary>
     public Task<ChannelResult> SendAsync(
@@ -76,26 +79,35 @@ internal sealed class SecurityAlertChannels(Mailer mailer, IHttpClientFactory cl
     public Task<MailServer> ReadMailAsync(CancellationToken cancellationToken) => mailer.ReadServerAsync(cancellationToken);
 
     /// <summary>
-    /// The chosen admins' addresses: accounts still in the Admin group, neither disabled nor locked, with a usable email.
+    /// Every address of the chosen admins (<see cref="MailAddresses.Of"/>), each once, each admin's first one ahead of the
+    /// rest: accounts still in the Admin group, neither disabled nor locked.
     /// </summary>
     public static async Task<List<EmailRecipient>> RecipientsAsync(HomePortDb db, IReadOnlyCollection<int> userIds, CancellationToken cancellationToken)
     {
         var users = await db.Users.AsNoTracking()
             .Where(u => userIds.Contains(u.Id) && u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked)
-            .Select(u => new { u.Id, u.Email })
+            .OrderBy(u => u.Id)
             .ToListAsync(cancellationToken);
-        return [.. users.Where(u => MailAddresses.IsUsable(u.Email) && !User.IsReservedEmail(u.Email))
-            .DistinctBy(u => u.Email!, StringComparer.OrdinalIgnoreCase)
-            .Select(u => new EmailRecipient(u.Id, u.Email!))];
+        return [.. users
+            .SelectMany(u => MailAddresses.Of(u).Select((address, index) => new EmailRecipient(u.Id, address, index == 0)))
+            .OrderByDescending(recipient => recipient.First)
+            .DistinctBy(recipient => recipient.Address, StringComparer.OrdinalIgnoreCase)];
     }
 
     /// <summary>
     /// Whether <paramref name="recipient"/> may still get alerts: still an Admin, neither disabled nor locked, and the
-    /// address unchanged. Checked before every try, retries included, since a demoted admin mustn't get the next one.
+    /// address still theirs. Checked before every try, retries included, since a demoted admin mustn't get the next one.
     /// </summary>
-    public static Task<bool> IsStillRecipientAsync(HomePortDb db, EmailRecipient recipient, CancellationToken cancellationToken) =>
-        db.Users.AsNoTracking().AnyAsync(u => u.Id == recipient.UserId && u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked &&
-                                              u.Email == recipient.Address, cancellationToken);
+    public static async Task<bool> IsStillRecipientAsync(HomePortDb db, EmailRecipient recipient, CancellationToken cancellationToken)
+    {
+        // By the indexed identifier rows: an account may list thousands of addresses, and this runs for every message.
+        var key = UserIdentifier.KeyOf(recipient.Address);
+        return await db.UserIdentifiers.AsNoTracking().AnyAsync(
+            row => row.UserId == recipient.UserId && row.Key == key &&
+                (row.Kind == UserIdentifier.EmailKind || row.Kind == UserIdentifier.OtherEmailKind) &&
+                row.User!.GroupId == GroupLevels.Admin && !row.User.Disabled && !row.User.Locked,
+            cancellationToken);
+    }
 
     private async Task<ChannelResult> EmailAsync(SecurityAlert alert, MailServer? mail, string? to, CancellationToken cancellationToken)
     {
