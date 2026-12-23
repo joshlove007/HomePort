@@ -164,6 +164,17 @@ internal static class PasswordRecovery
     {
         var db = services.GetRequiredService<HomePortDb>();
         var time = services.GetRequiredService<TimeProvider>();
+
+        // One write transaction, reading the account again: an edit that takes an address away either commits first (so it
+        // isn't mailed) or afterwards (so it deletes the link saved here). Mail goes out once this has committed.
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        var id = user.Id;
+        if (await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken) is not { } current)
+        {
+            return;
+        }
+
+        user = current;
         var kind = await KindAsync(db, ldap, settings, user, cancellationToken);
         var addresses = MailAddresses.Of(user);
         var username = user.Username;
@@ -178,6 +189,7 @@ internal static class PasswordRecovery
         {
             Audit(db, time, user, RequestAction + ".refused", $"{(kind == RecoveryKind.Blocked ? "account disabled or locked" : "no email address HomePort can send to")}: nothing sent; ip={ip}");
             await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
             return;
         }
 
@@ -187,6 +199,7 @@ internal static class PasswordRecovery
         {
             Audit(db, time, user, RequestAction + ".refused", $"{Describe(kind)}: told so by email to {sentTo}; ip={ip}");
             await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
             await SendAsync(services, user, addresses, notice, cancellationToken);
             return;
         }
@@ -199,6 +212,7 @@ internal static class PasswordRecovery
         var token = AccountTokens.Issue(db, row, now, AccountTokens.ResetLifetime);
         Audit(db, time, user, RequestAction, $"reset link emailed to {sentTo}; ip={ip}");
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         var link = Mailer.Link(linkBase, $"{ResetPath.TrimStart('/')}?token={token}");
         // A link nobody received is withdrawn.

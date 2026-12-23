@@ -1123,6 +1123,21 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         var rows = await ReadDbAsync(db => db.SecurityAlertDeliveries.Where(d => d.AlertId == alert.Id).ToListAsync(Ct));
         Assert.Equal(4, rows.Select(d => d.Target).Distinct().Count());
         Assert.All(rows, d => Assert.True(d.Delivered));
+
+        // What each try checks first: the address is still theirs (whatever its case) and they're still an Admin to email.
+        Task<bool> StillAsync(int userId, string address) => ReadDbAsync(db =>
+            SecurityAlertChannels.IsStillRecipientAsync(db, new EmailRecipient(userId, address, false), Ct));
+        Assert.True(await StillAsync(first.Id, "ONE-Phone@example.test"));
+        Assert.False(await StillAsync(first.Id, "two-phone@example.test"));
+        await Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == first.Id, Ct)).OtherEmails = "team-alerts@example.test";
+            (await db.Users.SingleAsync(u => u.Id == second.Id, Ct)).Locked = true;
+            await db.SaveChangesAsync(Ct);
+        });
+        Assert.False(await StillAsync(first.Id, "one-phone@example.test"));
+        Assert.True(await StillAsync(first.Id, "one-admin@example.test"));
+        Assert.False(await StillAsync(second.Id, "two-phone@example.test"));
     }
 
     [Fact]

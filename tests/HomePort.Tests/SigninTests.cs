@@ -1017,7 +1017,7 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         using (var self = await _fixture.Factory.SignedInClientAsync(user))
         using (var edit = new HttpRequestMessage(HttpMethod.Put, new Uri($"/api/v2/users/{user.Id}", UriKind.Relative))
         {
-            Content = new StringContent("""{"email":"my.new.address@example.test"}""", System.Text.Encoding.UTF8, "application/json"),
+            Content = new StringContent("""{"email":"my.new.address@example.test","current_password":"Dir-pass-1"}""", System.Text.Encoding.UTF8, "application/json"),
         })
         using (var edited = await self.SendAsync(edit, Cancel))
         {

@@ -153,8 +153,8 @@ public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task Update_field_rules()
     {
-        var (user, client) = await SignInAsync(GroupLevels.User);
-        using var disposeFirst = client;
+        var user = await AddUserWithPasswordAsync("old-password-1");
+        using var client = await _factory.SignedInClientAsync(user);
         var other = await _factory.AddUserAsync(Unique("other"), GroupLevels.User);
 
         (await PutAsync(client, "/api/v2/users/999999", new { email = "x@example.test" })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
@@ -163,7 +163,7 @@ public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
         (await PutAsync(client, $"/api/v2/users/{user.Id}", new { email = "bad" })).AssertError(HttpStatusCode.Conflict, "Email is not a valid email");
         (await PutAsync(client, $"/api/v2/users/{user.Id}", new { password = "" })).AssertError(HttpStatusCode.Conflict, "Password was set but empty");
         (await PutAsync(client, $"/api/v2/users/{user.Id}", new { register_date = "2020-01-01" })).AssertError(HttpStatusCode.Conflict, "Cannot update register date");
-        (await PutAsync(client, $"/api/v2/users/{user.Id}", new { email = $"{user.Username}@example.test", password = "new-password" })).AssertSuccess("User info updated");
+        (await PutAsync(client, $"/api/v2/users/{user.Id}", new { email = $"{user.Username}@example.test", password = "new-password", current_password = "old-password-1" })).AssertSuccess("User info updated");
 
         var audit = Assert.Single(await _factory.AuditAsync("user.update"), a => a.UserId == user.Id);
         Assert.Equal($"User {user.Id} '{user.Username}': email, password", audit.Detail);
@@ -250,13 +250,32 @@ public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Changing_your_own_password_or_email_takes_your_current_password()
+    {
+        var user = await AddUserWithPasswordAsync("own-password-1");
+        using var client = await _factory.SignedInClientAsync(user);
+        var path = $"/api/v2/users/{user.Id}";
+        var before = await _factory.QueryAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id));
+
+        (await PutAsync(client, path, new { password = "attacker-password" }))
+            .AssertError(HttpStatusCode.Forbidden, "Send current_password to change your own password or email address.");
+        (await PutAsync(client, path, new { email = "attacker@example.test", current_password = "a-guess" }))
+            .AssertError(HttpStatusCode.Forbidden, "Your current password isn't right. Nothing was changed.");
+        var after = await _factory.QueryAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id));
+        Assert.Equal((before.Email, before.PasswordHash), (after.Email, after.PasswordHash));
+
+        (await PutAsync(client, path, new { email = "mine@example.test", current_password = "own-password-1" })).AssertSuccess("User info updated");
+        Assert.Equal("mine@example.test", await _factory.QueryAsync(db => db.Users.Where(u => u.Id == user.Id).Select(u => u.Email).SingleAsync()));
+    }
+
+    [Fact]
     public async Task Changing_your_own_password_ends_your_other_sessions_only()
     {
-        var user = await _factory.AddUserAsync(Unique("pw"), GroupLevels.User);
+        var user = await AddUserWithPasswordAsync("old-password-1");
         using var current = await _factory.SignedInClientAsync(user);
         using var other = await _factory.SignedInClientAsync(user);
 
-        (await PutAsync(current, $"/api/v2/users/{user.Id}", new { password = "a-new-password" })).AssertSuccess("User info updated");
+        (await PutAsync(current, $"/api/v2/users/{user.Id}", new { password = "a-new-password", current_password = "old-password-1" })).AssertSuccess("User info updated");
 
         (await PutAsync(current, $"/api/v2/users/{user.Id}", new { image = "x" })).AssertSuccess("User info updated");
         (await PutAsync(other, $"/api/v2/users/{user.Id}", new { image = "y" })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
@@ -309,4 +328,12 @@ public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
     }
 
     private Task<int> GroupOfAsync(int userId) => _factory.QueryAsync(db => db.Users.Where(u => u.Id == userId).Select(u => u.GroupId).SingleAsync());
+
+    private async Task<User> AddUserWithPasswordAsync(string password)
+    {
+        var user = await _factory.AddUserAsync(Unique("own"), GroupLevels.User);
+        await _factory.UpdateAsync(db => db.Users.Where(u => u.Id == user.Id)
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, new PasswordHasher<User>().HashPassword(user, password))));
+        return user;
+    }
 }

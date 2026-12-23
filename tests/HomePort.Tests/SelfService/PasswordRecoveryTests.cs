@@ -211,6 +211,45 @@ public sealed partial class PasswordRecoveryTests : IClassFixture<SelfServiceFix
     }
 
     [Fact]
+    public async Task An_address_taken_off_while_a_request_is_handled_gets_no_link()
+    {
+        await UseDefaultsAsync();
+        const string Shared = "reset-removed@example.test";
+        await _fixture.AddUserAsync("removed-first", Password, email: "removed-first@example.test", change: u => u.OtherEmails = Shared);
+        var second = await _fixture.AddUserAsync("removed-second", Password, email: "removed-second@example.test", change: u => u.OtherEmails = Shared);
+        // Both accounts are found before either is emailed; the second loses the address while the first is being sent.
+        _fixture.Smtp.RefuseRecipient = to =>
+        {
+            if (to == "removed-first@example.test")
+            {
+                _fixture.Factory.UpdateAsync(async db =>
+                {
+                    (await db.Users.SingleAsync(u => u.Id == second.Id)).OtherEmails = null;
+                    await db.SaveChangesAsync();
+                }).GetAwaiter().GetResult();
+            }
+
+            return false;
+        };
+        try
+        {
+            await RequestAsync(Shared, SigninFixture.NewIp());
+
+            await _fixture.Smtp.WaitForAsync(m => m.To == "removed-second@example.test");
+            await _fixture.Smtp.WaitForAsync(m => m.To == Shared && m.Body.Contains("\"removed-first\"", StringComparison.Ordinal));
+            // The second account's copies, if any, go out before this one queued after them.
+            await _fixture.AddUserAsync("removed-marker", Password, change: u => u.OtherEmails = "removed-a@example.test\nremoved-b@example.test");
+            await RequestAsync("removed-marker", SigninFixture.NewIp());
+            await _fixture.Smtp.WaitForAsync(m => m.To == "removed-b@example.test");
+            Assert.DoesNotContain(_fixture.Smtp.Messages, m => m.To == Shared && m.Body.Contains("\"removed-second\"", StringComparison.Ordinal));
+        }
+        finally
+        {
+            _fixture.Smtp.RefuseRecipient = null;
+        }
+    }
+
+    [Fact]
     public async Task Changing_your_own_other_addresses_tells_the_addresses_known_before()
     {
         await UseDefaultsAsync();

@@ -105,6 +105,17 @@ internal static class UsersCompatEndpoints
             return OrganizrResponse.Error("no data was sent", StatusCodes.Status422UnprocessableEntity);
         }
 
+        // Your own password or email address takes your current password (current_password), or a stolen session could
+        // replace either and take the account over. Checked before the write transaction: a directory can be slow.
+        (string? Stamp, AdminError? Error) confirmation = default;
+        if (caller.Id == id && ChangesCredential(target, body))
+        {
+            confirmation = await OwnerConfirmation.CheckAsync(
+                http, target, body.Text("current_password"), "Send current_password to change your own password or email address.");
+            // The check may have left the account tracked, as it was before the transaction.
+            db.ChangeTracker.Clear();
+        }
+
         string? previousImage = null, newImage = null;
         var error = await AdminWrite.RunAsync(db, async () =>
         {
@@ -117,9 +128,16 @@ internal static class UsersCompatEndpoints
 
             previousImage = user.Image;
             var changed = new List<string>();
+            var unconfirmed = caller.Id == id && ChangesCredential(user, body) && user.SecurityStamp != confirmation.Stamp;
             if ((UserRules.CheckCanManage(caller, user) ?? await ApplyAsync(db, caller, body, user, changed, cancellationToken)) is { } invalid)
             {
                 return invalid;
+            }
+
+            // Only after the field rules, so a request that can't be saved anyway says why.
+            if (unconfirmed)
+            {
+                return confirmation.Error ?? new AdminError(StatusCodes.Status409Conflict, "Your account changed meanwhile. Please try again.");
             }
 
             if (changed.Contains("password"))
@@ -140,6 +158,11 @@ internal static class UsersCompatEndpoints
 
         return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "User info updated");
     }
+
+    /// <summary>Whether the body gives a new password or another primary email address, where reset links go.</summary>
+    private static bool ChangesCredential(User user, CompatBody body) =>
+        !string.IsNullOrEmpty(body.Text("password")) ||
+        (body.Text("email")?.Trim() is { Length: > 0 } email && !UserRules.SameIdentifier(email, user.Email));
 
     /// <summary>The PUT rules, in the spec's order. Nothing is saved when one fails.</summary>
     private static async Task<AdminError?> ApplyAsync(HomePortDb db, CurrentUser caller, CompatBody body, User user, List<string> changed, CancellationToken cancellationToken)

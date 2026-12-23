@@ -312,7 +312,8 @@
             return (null, null);
         }
 
-        var (stamp, error) = await OwnerConfirmation.CheckAsync(HttpContext, user, CurrentPassword);
+        var (stamp, error) = await OwnerConfirmation.CheckAsync(
+            HttpContext, user, CurrentPassword, "Enter your current password to change your other email addresses.");
         // The check may have left the account tracked, as it was before the write transaction.
         Db.ChangeTracker.Clear();
         // Each change emails the previous addresses, so not endlessly.

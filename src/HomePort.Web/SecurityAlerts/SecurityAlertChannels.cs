@@ -95,9 +95,16 @@ internal sealed class SecurityAlertChannels(Mailer mailer, IHttpClientFactory cl
     /// Whether <paramref name="recipient"/> may still get alerts: still an Admin, neither disabled nor locked, and the
     /// address still theirs. Checked before every try, retries included, since a demoted admin mustn't get the next one.
     /// </summary>
-    public static async Task<bool> IsStillRecipientAsync(HomePortDb db, EmailRecipient recipient, CancellationToken cancellationToken) =>
-        await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == recipient.UserId && u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked,
-            cancellationToken) is { } user && MailAddresses.Of(user).Contains(recipient.Address, StringComparer.OrdinalIgnoreCase);
+    public static async Task<bool> IsStillRecipientAsync(HomePortDb db, EmailRecipient recipient, CancellationToken cancellationToken)
+    {
+        // By the indexed identifier rows: an account may list thousands of addresses, and this runs for every message.
+        var key = UserIdentifier.KeyOf(recipient.Address);
+        return await db.UserIdentifiers.AsNoTracking().AnyAsync(
+            row => row.UserId == recipient.UserId && row.Key == key &&
+                (row.Kind == UserIdentifier.EmailKind || row.Kind == UserIdentifier.OtherEmailKind) &&
+                row.User!.GroupId == GroupLevels.Admin && !row.User.Disabled && !row.User.Locked,
+            cancellationToken);
+    }
 
     private async Task<ChannelResult> EmailAsync(SecurityAlert alert, MailServer? mail, string? to, CancellationToken cancellationToken)
     {

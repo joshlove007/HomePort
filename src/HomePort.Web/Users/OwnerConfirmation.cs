@@ -11,8 +11,11 @@ namespace HomePort.Web.Users;
 /// </summary>
 internal static class OwnerConfirmation
 {
-    /// <summary>The security stamp the password was checked under, which must still hold when saving; else why not.</summary>
-    public static async Task<(string? Stamp, AdminError? Error)> CheckAsync(HttpContext http, User user, string? password)
+    /// <summary>
+    /// The security stamp the password was checked under, which must still hold when saving; else why not.
+    /// <paramref name="missing"/> is what to say when no password was given.
+    /// </summary>
+    public static async Task<(string? Stamp, AdminError? Error)> CheckAsync(HttpContext http, User user, string? password, string missing)
     {
         var services = http.RequestServices;
         var cancellationToken = http.RequestAborted;
@@ -24,7 +27,7 @@ internal static class OwnerConfirmation
 
         if (string.IsNullOrEmpty(password))
         {
-            return Refused("Enter your current password to change your other email addresses.");
+            return Refused(missing);
         }
 
         var signIn = services.GetRequiredService<PasswordSignIn>();
