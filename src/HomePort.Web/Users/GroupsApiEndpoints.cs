@@ -49,8 +49,9 @@ internal static class GroupsApiEndpoints
             .Produces<GroupView>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        // High risk, like a rename: forward auth tells the apps behind HomePort a person's group by its name.
         groups.MapPost("/", CreateAsync)
-            .RequireAdminApi(AgentScopes.Users)
+            .RequireAdminApi(AgentScopes.Users, risk: AdminRisk.High)
             .WithIdempotency()
             .WithName("groups.create")
             .Accepts<GroupBody>("application/json")

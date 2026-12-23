@@ -78,11 +78,12 @@ internal static class UsersApiEndpoints
             .Produces<UserView>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        // High risk: the new name and address are who the apps behind HomePort, and the directory, take the person to be.
         users.MapPost("/", CreateAsync)
-            .RequireAdminApi(AgentScopes.Users)
+            .RequireAdminApi(AgentScopes.Users, risk: AdminRisk.High)
             .WithName("users.create")
             .Accepts<UserBody>("application/json")
-            .WithSummary("Add an account with a HomePort password; making an Admin or Co-Admin is High risk")
+            .WithSummary("Add an account with a HomePort password")
             .Produces<UserView>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesValidationProblem(StatusCodes.Status422UnprocessableEntity);
@@ -160,11 +161,6 @@ internal static class UsersApiEndpoints
         int? created = null;
         var error = await AdminWrite.RunAsync(call.Db, async () =>
         {
-            if (form.GroupId <= GroupLevels.CoAdmin && call.HighRisk("Making someone an Admin or Co-Admin", HighRefusal) is { } high)
-            {
-                return high;
-            }
-
             var lastBefore = await AdminAudit.LastIdAsync(call.Db, cancellationToken);
             if (await UserFormSave.CreateAsync(call.Db, call.Caller, form, call.Time, Components.Admin.PasswordDialog.MinimumLength, cancellationToken) is { } refused)
             {

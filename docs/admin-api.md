@@ -421,14 +421,14 @@ Accounts and groups, with the code and rules of *Admin > Users* and *Admin > Gro
 | --- | --- | --- |
 | `GET /users` | `users` | Every account, by id: `{ "items": [...] }`. |
 | `GET /users/{id}`, `GET /users/by-name/{name}` | `users` | One account (the name ignores case), with its `ETag`. |
-| `POST /users` | `users` | Add an account with a HomePort password: `{ "username", "password", "email", "displayName", "principalName", "otherEmails", "group", "locked", "disabled" }`. Starts in the default group unless `group` says otherwise. `201` with `Location` and `ETag`. No `Idempotency-Key`, since the body holds a password; on a lost answer, read `GET /users/by-name/{name}`. |
+| `POST /users` | `users`, High | Add an account with a HomePort password: `{ "username", "password", "email", "displayName", "principalName", "otherEmails", "group", "locked", "disabled" }`. Starts in the default group unless `group` says otherwise. `201` with `Location` and `ETag`. No `Idempotency-Key`, since the body holds a password; on a lost answer, read `GET /users/by-name/{name}`. |
 | `PATCH /users/{id}` | `users` | Change the fields the body gives (not the password). Takes `If-Match`. |
 | `DELETE /users/{id}` | `users`, High | Delete the account, its sessions, sign-in links and two-factor secret. Takes `If-Match`. `204`. |
 | `PUT /users/{id}/password` | `users`, High | `{ "password" }`: a new HomePort password; every session of the account ends. `204`. |
 | `DELETE /users/{id}/sessions` | `users` (High for an Admin or Co-Admin) | Sign the account out everywhere. `204`. |
 | `POST /users/{id}/reset-2fa` | `users`, High (Admins) | Turn off two-factor sign-in, for a lost phone. `204`. Takes `Idempotency-Key`. |
-| `POST /groups` | `users` | `{ "name", "image", "default" }`: a group at the next free level. Takes `Idempotency-Key`. |
-| `PATCH /groups/{id}` | `users` | Rename it, change its image, or `"default": true` to make it the group new accounts start in. Takes `If-Match`. |
+| `POST /groups` | `users`, High | `{ "name", "image", "default" }`: a group at the next free level. Takes `Idempotency-Key`. |
+| `PATCH /groups/{id}` | `users` (High to rename) | Rename it, change its image, or `"default": true` to make it the group new accounts start in. Takes `If-Match`. |
 | `DELETE /groups/{id}` | `users` | Delete a custom group nobody is in. Takes `If-Match`. `204`. |
 
 An account as read: `{ "id", "username", "displayName", "email", "principalName", "otherEmails": [...], "group",
@@ -440,11 +440,12 @@ name (`"Power User"`). The `ETag` leaves out `lastLogin`.
   addresses), the reserved guest address, fields a directory or single sign-on provider manages stay read-only, nobody
   changes their own group, locks or deletes themselves, and the last Admin stays.
 - **High risk** (`admin:high` from a token, `403` `auth.high-risk` without it): anything about an Admin's or Co-Admin's
-  account, making someone an Admin or Co-Admin (adding one too), letting a locked or disabled account sign in again,
-  renaming an account, changing its email address or deleting it (directory sign-in and the apps behind HomePort go by
-  the name and address, password recovery sends to the address, and deleting frees both for someone else to claim),
-  setting a password, resetting two-factor sign-in, and making Co-Admin the group new accounts start in. Locking,
-  disabling, narrowing a group and signing out someone who isn't an Admin or Co-Admin are Normal.
+  account, making someone an Admin or Co-Admin, letting a locked or disabled account sign in again, adding, renaming or
+  deleting an account or changing its email address (directory sign-in and the apps behind HomePort go by the name and
+  address, password recovery sends to the address, and deleting frees both for someone else to claim), setting a
+  password, resetting two-factor sign-in, adding or renaming a group (forward auth sends the group's name), and making
+  Co-Admin the group new accounts start in. Locking, disabling, changing someone's group below Co-Admin, other
+  addresses, display names, group images and signing out someone who isn't an Admin or Co-Admin are Normal.
 - Every change is audited as on the pages (`user.create`, `user.update`, `user.password-reset`, `user.signout-all`,
   `user.2fa.reset`, `user.delete`, `group.*`) with the token in `Via`, so the security alerts for new Admins follow it.
 

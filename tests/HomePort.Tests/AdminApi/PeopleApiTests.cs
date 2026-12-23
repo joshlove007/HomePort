@@ -40,9 +40,13 @@ public sealed class PeopleApiTests : IClassFixture<HomePortFactory>
     public async Task A_users_token_adds_changes_and_signs_out_people_through_the_users_pages_code()
     {
         var (token, tokenId) = await TokenAsync(AgentScopes.Users);
+        var (high, highId) = await RawTokenAsync(AgentScopes.Users, AgentScopes.AdminHigh);
         var name = Unique("api-person");
 
-        using var created = await SendAsync(HttpMethod.Post, "/users", token,
+        // A new name and address are who the apps and the directory take the person to be, so adding one is High risk.
+        using var notCreated = await SendAsync(HttpMethod.Post, "/users", token, $$"""{ "username": "{{name}}", "password": "Synthetic-pass-1" }""");
+        Assert.Equal("auth.high-risk", await CodeAsync(notCreated));
+        using var created = await SendAsync(HttpMethod.Post, "/users", high,
             $$"""{ "username": "{{name}}", "password": "Synthetic-pass-1", "email": "{{name}}@example.test", "group": "Power User" }""");
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var view = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel));
@@ -73,7 +77,6 @@ public sealed class PeopleApiTests : IClassFixture<HomePortFactory>
         // Deleting frees the name and address for someone else to claim, so it's High risk too.
         using var signedOut = await SendAsync(HttpMethod.Delete, $"/users/{id}/sessions", token);
         using var notDeleted = await SendAsync(HttpMethod.Delete, $"/users/{id}", token);
-        var (high, highId) = await RawTokenAsync(AgentScopes.Users, AgentScopes.AdminHigh);
         using var deleted = await SendAsync(HttpMethod.Delete, $"/users/{id}", high);
         Assert.Equal(HttpStatusCode.NoContent, signedOut.StatusCode);
         Assert.Equal("auth.high-risk", await CodeAsync(notDeleted));
@@ -136,26 +139,34 @@ public sealed class PeopleApiTests : IClassFixture<HomePortFactory>
     public async Task Groups_are_added_changed_and_deleted_with_the_groups_pages_rules()
     {
         var (token, tokenId) = await TokenAsync(AgentScopes.Users);
+        var (high, highId) = await RawTokenAsync(AgentScopes.Users, AgentScopes.AdminHigh);
         var name = Unique("Family");
 
-        using var noImage = await SendAsync(HttpMethod.Post, "/groups", token, $$"""{ "name": "{{name}}" }""");
-        using var created = await SendAsync(HttpMethod.Post, "/groups", token, $$"""{ "name": "{{name}}", "image": "plugins/images/groups/family.png" }""");
+        // Forward auth tells the apps a person's group by its name, so adding or renaming a group is High risk.
+        using var notCreated = await SendAsync(HttpMethod.Post, "/groups", token, $$"""{ "name": "{{name}}", "image": "plugins/images/groups/family.png" }""");
+        using var noImage = await SendAsync(HttpMethod.Post, "/groups", high, $$"""{ "name": "{{name}}" }""");
+        using var created = await SendAsync(HttpMethod.Post, "/groups", high, $$"""{ "name": "{{name}}", "image": "plugins/images/groups/family.png" }""");
+        Assert.Equal("auth.high-risk", await CodeAsync(notCreated));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, noImage.StatusCode);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetInt32();
         Assert.True(id > GroupLevels.User);
 
-        using var renamed = await SendAsync(HttpMethod.Patch, $"/groups/{id}", token, $$"""{ "name": "{{name}} 2" }""", ifMatch: created.Headers.ETag!.Tag);
+        using var notRenamed = await SendAsync(HttpMethod.Patch, $"/groups/{GroupLevels.User}", token, """{ "name": "Admins" }""");
+        using var reimaged = await SendAsync(HttpMethod.Patch, $"/groups/{id}", token, """{ "image": "plugins/images/groups/user.png" }""", ifMatch: created.Headers.ETag!.Tag);
+        using var renamed = await SendAsync(HttpMethod.Patch, $"/groups/{id}", high, $$"""{ "name": "{{name}} 2" }""");
         using var coAdminDefault = await SendAsync(HttpMethod.Patch, $"/groups/{GroupLevels.CoAdmin}", token, """{ "default": true }""");
         using var builtIn = await SendAsync(HttpMethod.Delete, $"/groups/{GroupLevels.User}", token);
         using var deleted = await SendAsync(HttpMethod.Delete, $"/groups/{id}", token);
+        Assert.Equal("auth.high-risk", await CodeAsync(notRenamed));
+        Assert.Equal(HttpStatusCode.OK, reimaged.StatusCode);
         Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
         Assert.Equal("auth.high-risk", await CodeAsync(coAdminDefault));
         Assert.Equal(HttpStatusCode.Conflict, builtIn.StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
 
-        var audit = await _factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Via == $"api:{tokenId}" && a.Action != "api.refused").OrderBy(a => a.Id).Select(a => a.Action).ToListAsync(Cancel));
-        Assert.Equal(["group.create", "group.update", "group.delete"], audit);
+        var audit = await _factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => (a.Via == $"api:{tokenId}" || a.Via == $"api:{highId}") && a.Action != "api.refused").OrderBy(a => a.Id).Select(a => a.Action).ToListAsync(Cancel));
+        Assert.Equal(["group.create", "group.update", "group.update", "group.delete"], audit);
     }
 
     private async Task<(string Token, int Id)> TokenAsync(params string[] scopes)

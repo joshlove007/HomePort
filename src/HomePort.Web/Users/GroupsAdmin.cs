@@ -6,8 +6,9 @@ namespace HomePort.Web.Users;
 
 /// <summary>
 /// Adding, changing and deleting groups: the one place the Groups page and <c>/api/admin/v1/groups</c> make those
-/// changes, with <see cref="GroupRules"/>. Each runs inside the caller's write transaction. Making a group the default
-/// for new accounts is High risk for a token when it's Co-Admin or Admin (new sign-ups would start there).
+/// changes, with <see cref="GroupRules"/>. Each runs inside the caller's write transaction. For a token, renaming a group
+/// is High risk (forward auth tells the apps behind HomePort a person's group by its name), and so is making Co-Admin or
+/// Admin the default for new accounts (new sign-ups would start there).
 /// </summary>
 internal static class GroupsAdmin
 {
@@ -57,6 +58,11 @@ internal static class GroupsAdmin
             if (await GroupRules.CheckNameAsync(db, name, group.Id, cancellationToken) is { } invalid)
             {
                 return (null, invalid);
+            }
+
+            if (call.HighRisk("Renaming a group", HighRefusal) is { } high)
+            {
+                return (null, high);
             }
 
             group.Name = name;
@@ -125,7 +131,7 @@ internal static class GroupsAdmin
         }
 
         if (group.Id <= GroupLevels.CoAdmin &&
-            call.HighRisk("Making new accounts start as Co-Admins", "That's High risk: it needs a token with admin:high, or a person on the Groups page.") is { } high)
+            call.HighRisk("Making new accounts start as Co-Admins", HighRefusal) is { } high)
         {
             return high;
         }
@@ -133,6 +139,8 @@ internal static class GroupsAdmin
         await GroupRules.MakeDefaultAsync(call.Db, group, cancellationToken);
         return null;
     }
+
+    private const string HighRefusal = "That's High risk: it needs a token with admin:high, or a person on the Groups page.";
 
     private static readonly AdminError NotFound = new(StatusCodes.Status404NotFound, "There's no group with that level.", Code: "group.not-found");
 }
