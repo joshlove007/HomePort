@@ -83,7 +83,7 @@ internal static class TabsEndpoints
             });
     }
 
-    private static string StateName(Reachability state) => state switch
+    internal static string StateName(Reachability state) => state switch
     {
         Reachability.Up => "up",
         Reachability.Down => "down",

@@ -363,6 +363,9 @@ need Co-Admin, like those.
 | `DELETE /tabs/{id}` | `config:apply` | Delete a tab. Takes `If-Match`. `204`. |
 | `GET /tabs/order` | `read` | `{ "ids": [...] }`: every tab's id in menu order, with an `ETag`. |
 | `PUT /tabs/order` | `config:apply` | The same shape: every tab's id once, in the new order. Takes `If-Match`. |
+| `PUT /tabs/by-name/{name}` | `config:apply` | For applying a config file: the tab with that name (ignoring case) gets the fields the body gives, as `PATCH`; without one, a new tab is made from the body, as `POST` (`201`). Sending it again changes nothing. The body's `name`, if any, must be the one in the address: rename with `PATCH /tabs/{id}`. Takes `If-Match` (`412` when the tab is gone). |
+| `POST /tabs/{id}/frame-check` | `config:apply` | The tab editor's "Can it show inside HomePort?" for the tab's address, as a portal on `PublicUrl` would frame it: `{ "verdict": "allowed"/"blocked"/"unknown", "message", "suggestNewWindow" }`. The portal remembers a clear answer. Counts against the token owner's 6 checks a minute (`429` past them) and is audited. |
+| `GET /tabs/{id}/reachable` | `config:apply` | Whether the tab's app answers HomePort: `{ "state": "up"/"down"/"unknown" }`, as the portal asks; kept for 30 seconds unless `?fresh=true`. An address with variables, or that isn't http(s), is `unknown` without contacting anything. |
 | `GET /categories`, `GET /categories/{id}` | `read` | Categories in menu order; one with its `ETag`. `{id}` is the row id. |
 | `POST /categories` | `config:apply` | `{ "name", "image", "default", "ownerRef" }`. Takes `Idempotency-Key`. |
 | `PATCH`, `DELETE /categories/{id}` | `config:apply` | Take `If-Match`. A deleted category's tabs stay and show as Unsorted. |
