@@ -48,17 +48,18 @@ internal static class DirectoryPasswordCopy
         var imported = user.AuthSource == HomePort.Import.OrganizrImport.ImportedAuthSource ||
             await db.ExternalLogins.AnyAsync(
                 l => l.UserId == user.Id && l.Provider == HomePort.Import.OrganizrImport.ImportProvenanceProvider, cancellationToken);
+        var formerlyLinked = !linked && await WasUnlinkedAsync(db, user, cancellationToken);
         // Before this was recorded, a directory sign-in saved its copy before the two-factor step, so one abandoned there
         // overwrote the password without an entry: with two-factor sign-in in play, what was set before can't be trusted.
-        // An imported account may have been linked then and unlinked since.
-        var unseen = (linked || imported) && await HadTwoFactorAsync(db, user, set ?? DateTime.MinValue, cancellationToken);
+        // An imported or since unlinked account may have been linked then.
+        var unseen = (linked || imported || formerlyLinked) && await HadTwoFactorAsync(db, user, set ?? DateTime.MinValue, cancellationToken);
         if (!unseen && set is not null && (viaDirectory is null || viaDirectory < set))
         {
             await RecordAsync(db, user, fromDirectory: false, cancellationToken);
             return false;
         }
 
-        if (linked)
+        if (linked || (formerlyLinked && unseen))
         {
             // Nothing says it was set: only an account HomePort made with a password that never signed in kept its own.
             if (!unseen && user.AuthSource is UserRules.LocalSource or Registration.AuthSource && user.LastLogin is null)
@@ -91,6 +92,15 @@ internal static class DirectoryPasswordCopy
         }
 
         return found != false;
+    }
+
+    private static async Task<bool> WasUnlinkedAsync(HomePortDb db, User user, CancellationToken cancellationToken)
+    {
+        var named = $"User {user.Id} '";
+        return await db.AuditLog.AnyAsync(
+            e => e.Detail != null && e.Detail.StartsWith(named) &&
+                (e.Action == "user.directory-unlink" || (e.Action == "user.links-removed" && e.Detail.Contains(DirectoryIdentity.Provider))),
+            cancellationToken);
     }
 
     private static async Task<bool> HadTwoFactorAsync(HomePortDb db, User user, DateTime since, CancellationToken cancellationToken)
