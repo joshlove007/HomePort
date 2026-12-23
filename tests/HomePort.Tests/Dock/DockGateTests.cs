@@ -146,6 +146,9 @@ public sealed class DockGateTests
         Assert.Equal(DockGate.Changed, await DockGate.CurrentAsync(services, ordinary, Ct));
         var gated = new DockApp { Origin = ordinary.Origin, Gated = true };
         Assert.Null(await DockGate.CurrentAsync(services, gated, Ct));
+        var many = await DockGate.CurrentManyAsync(services, [new(1, ordinary), new(2, gated)], Ct);
+        Assert.Equal(DockGate.Changed, many[1]);
+        Assert.False(many.ContainsKey(2));
         await factory.UpdateAsync(async db =>
         {
             db.GatedApps.Single().InjectBar = true;

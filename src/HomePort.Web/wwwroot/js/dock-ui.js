@@ -12,6 +12,10 @@
 
   const live = new WeakMap();
   const badges = new WeakMap();
+  const fetched = new WeakMap();
+  const attempts = new Map();
+  const pending = new Set();
+  const badgeTimeout = 5000;
   const panes = () => [...document.querySelectorAll('.hp-pane[data-dock-origin]')];
   const shownPane = () => panes().find(pane => !pane.hidden) || null;
   // What the app has now: after its hello, the capabilities both sides agreed on; before it, what the admin approved.
@@ -142,7 +146,7 @@
   const hidden = badge => badge.reason === 'password-expiry' && document.querySelector('[data-hp-password-notice]');
 
   const renderBadge = pane => {
-    const badge = badges.get(pane);
+    const badge = badges.has(pane) ? badges.get(pane) : fetched.get(pane);
     document.querySelectorAll('a[data-hp-tab]').forEach(a => {
       if (a.dataset.hpTab !== pane.dataset.tab) {
         return;
@@ -164,26 +168,95 @@
       label.textContent = ` (${badge.label})`;
       a.append(mark, label);
     });
-    const any = panes().some(other => badges.get(other) && !hidden(badges.get(other)));
+    const any = panes().some(other => {
+      const value = badges.has(other) ? badges.get(other) : fetched.get(other);
+      return value && !hidden(value);
+    });
     document.querySelectorAll('[data-hp-launcher-toggle]').forEach(button => button.toggleAttribute('data-hp-badged', any));
   };
+
+  const visible = pane => {
+    if (document.visibilityState === 'hidden') return false;
+    return [...document.querySelectorAll('a[data-hp-tab]')].some(a => {
+      if (a.dataset.hpTab !== pane.dataset.tab || a.closest('[hidden], [inert]')) return false;
+      const rect = a.getClientRects()[0];
+      return rect && rect.bottom > 0 && rect.top < window.innerHeight && rect.right > 0 && rect.left < window.innerWidth &&
+        getComputedStyle(a).visibility !== 'hidden';
+    });
+  };
+
+  const badgeAnswer = data => {
+    if (!Array.isArray(data?.badges)) return null;
+    const ids = new Set();
+    for (const item of data.badges.slice(0, 8)) {
+      if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(item.id) || ids.has(item.id)) continue;
+      ids.add(item.id);
+      if ((item.count !== undefined && (!Number.isInteger(item.count) || item.count < 0 || item.count > 999)) ||
+          !['info', 'warning', 'danger'].includes(item.tone)) continue;
+      const label = dock.cleanText(item.label, 60);
+      const reason = ['password-expiry', 'recovery-missing', 'mfa-setup', 'approvals', 'updates', 'other'].includes(item.reason) ? item.reason : undefined;
+      if (label) return { count: item.count, tone: item.tone, label, reason };
+    }
+    return null;
+  };
+
+  const readBadges = () => {
+    const now = Date.now();
+    panes().forEach(pane => {
+      const url = pane.dataset.dockBadges;
+      if (!url || !has(pane, 'badge') || dock.state(pane).welcomed || !visible(pane) || pending.has(url) || now - (attempts.get(url) ?? -60000) < 60000) return;
+      attempts.set(url, now);
+      pending.add(url);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), badgeTimeout);
+      fetch(url, { credentials: 'include', headers: { 'Dock-Request': '1' }, signal: controller.signal })
+        .then(response => response.ok && response.status === 200 ? response.json() : null)
+        .then(data => {
+          const badge = badgeAnswer(data);
+          if (!dock.state(pane).welcomed) {
+            if (badge) fetched.set(pane, badge); else fetched.delete(pane);
+            renderBadge(pane);
+          }
+        })
+        .catch(() => {
+          if (!dock.state(pane).welcomed) {
+            fetched.delete(pane);
+            renderBadge(pane);
+          }
+        })
+        .finally(() => { clearTimeout(timer); pending.delete(url); });
+    });
+  };
+
+  document.addEventListener('visibilitychange', readBadges);
+  document.addEventListener('scroll', readBadges, true);
+  document.addEventListener('toggle', readBadges, true);
+  document.addEventListener('hp:launcheropen', readBadges);
+  document.addEventListener('hp:tabshown', readBadges);
+  window.addEventListener('resize', readBadges);
+  setInterval(readBadges, 60000);
+  readBadges();
 
   document.addEventListener('hp:dock', event => {
     const { pane, kind } = event.detail;
     if (kind === 'sections') {
       live.set(pane, { items: event.detail.items, current: event.detail.current });
     } else if (kind === 'badge') {
-      if (event.detail.badge) {
-        badges.set(pane, event.detail.badge);
-      } else {
-        badges.delete(pane);
-      }
+      badges.set(pane, event.detail.badge);
+      fetched.delete(pane);
       renderBadge(pane);
     } else if (kind === 'reset') {
       live.delete(pane);
-      if (badges.delete(pane)) {
-        renderBadge(pane);
+      badges.delete(pane);
+      if (dock.state(pane).welcomed) {
+        fetched.delete(pane);
+      } else {
+        readBadges();
       }
+      renderBadge(pane);
+    } else if (kind === 'ready') {
+      fetched.delete(pane);
+      renderBadge(pane);
     } else if (kind === 'shortcut') {
       document.dispatchEvent(new CustomEvent('hp:paletteopen'));
     }
@@ -213,12 +286,18 @@
   const announce = () => document.dispatchEvent(new CustomEvent('hp:paletterows'));
   const clearRows = () => list?.querySelectorAll('li[data-hp-dock-row]').forEach(li => li.remove());
 
-  const heading = text => {
+  const heading = (name, message, separator = ' \u00b7 ') => {
     const li = document.createElement('li');
     li.setAttribute('role', 'presentation');
     li.className = 'hp-palette-group';
     li.dataset.hpDockRow = '';
-    li.textContent = text;
+    const tab = document.createElement('span');
+    tab.lang = 'und';
+    tab.textContent = name;
+    const label = document.createElement('span');
+    label.lang = 'en';
+    label.textContent = message;
+    li.append(tab, separator, label);
     return li;
   };
 
@@ -231,6 +310,7 @@
     a.id = `hp-dock-option-${++rows}`;
     a.setAttribute('role', 'option');
     a.setAttribute('aria-selected', 'false');
+    a.lang = 'und';
     a.tabIndex = -1;
     a.href = tabHref(pane, path);
     a.dataset.hpDockOpen = pane.dataset.tab;
@@ -262,7 +342,7 @@
     panes().filter(pane => has(pane, 'sections')).forEach(pane => {
       const matches = sectionsOf(pane).items.filter(item => fold(item.label).includes(wanted));
       if (matches.length > 0) {
-        list.append(heading(`${pane.dataset.tab} \u00b7 Sections`));
+        list.append(heading(pane.dataset.tab, 'Sections'));
         matches.forEach(item => list.append(row(pane, item.label, null, item.path)));
       }
     });
@@ -275,7 +355,7 @@
       return;
     }
     if (detail.late) {
-      const li = heading(`${pane.dataset.tab} didn't answer`);
+      const li = heading(pane.dataset.tab, "didn't answer", ' ');
       li.classList.add('hp-palette-late');
       list.append(li);
       announce();
@@ -283,7 +363,7 @@
     }
     const kinds = [...new Set(detail.items.map(item => item.kind))];
     kinds.forEach(kind => {
-      list.append(heading(`${pane.dataset.tab} \u00b7 ${kindLabel(kind)}`));
+      list.append(heading(pane.dataset.tab, kindLabel(kind)));
       detail.items.filter(item => item.kind === kind).forEach(item => list.append(row(pane, item.label, item.detail, item.path)));
     });
     announce();

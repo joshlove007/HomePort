@@ -60,6 +60,7 @@ else
                      data-dock-pause="@dock?.Pause"
                      data-dock-origin="@(dock?.Pause is null ? dock?.App.Origin : null)" data-dock-grants="@(dock?.Pause is null ? dock?.App.Grants : null)"
                      data-dock-search="@(dock?.Pause is null ? dock?.SearchJson : null)" data-dock-sections="@(dock?.Pause is null ? dock?.SectionsJson : null)"
+                     data-dock-badges="@(dock?.Pause is null ? BadgeUrl(dock) : null)"
                      data-tab-id="@(tab.Kind == TabKind.Iframe ? (int?)tab.Tab.Id : null)"
                      data-state="@(dock?.Pause is not null ? "failed" : isSelected && tab.Kind == TabKind.Iframe ? "pending" : null)"
                      data-preload="@(tab.Tab.Preload && tab.Kind == TabKind.Iframe ? "true" : null)"
@@ -125,6 +126,17 @@ else
 
     private bool FromHash => Hash == "1";
 
+    private string? BadgeUrl(Dock.DockedTab? dock)
+    {
+        if (dock is null || _portal is null)
+        {
+            return null;
+        }
+
+        var host = Dock.DockConnect.HostFor(Options, _portal);
+        return Dock.DockRules.Origin(host) == Dock.DockRules.Origin(_portal) ? dock.BadgesUrl(host) : null;
+    }
+
     private PortalMenu _menu = default!;
     private MenuTab? _selected;
     private bool _guestRedirect;
@@ -164,10 +176,13 @@ else
             HttpContext.Response.Headers[SecurityHeaders.PermissionsPolicyHeader] = SecurityHeaders.BuildPermissionsPolicy(
                 frames.Select(frame => (frame.Origin, (IReadOnlyCollection<string>)_menu.FrameFor(frame.Tab).Features)));
 
-            if (_menu.Settings.LimitsFrameSources)
+            var badgeOrigins = _menu.PortalTabs.Select(_menu.DockFor).OfType<Dock.DockedTab>().Select(BadgeUrl).OfType<string>()
+                .Select(url => Dock.DockRules.Origin(new Uri(url))).Distinct(StringComparer.Ordinal).ToList();
+            if (_menu.Settings.LimitsFrameSources || badgeOrigins.Count > 0)
             {
                 HttpContext.Response.Headers.ContentSecurityPolicy = SecurityHeaders.BuildContentSecurityPolicy(
-                    Options.FrameAncestors, [.. frames.Select(frame => frame.Origin), .. _menu.Settings.ExtraFrameSources()]);
+                    Options.FrameAncestors, _menu.Settings.LimitsFrameSources ? [.. frames.Select(frame => frame.Origin), .. _menu.Settings.ExtraFrameSources()] : null,
+                    connectSources: badgeOrigins);
             }
 
             _hints = await TabFrameHints.LoadAsync(SettingsStore, HttpContext.RequestAborted);

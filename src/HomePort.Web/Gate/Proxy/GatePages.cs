@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Encodings.Web;
 using HomePort.Web.Hosting;
+using Microsoft.AspNetCore.Diagnostics;
 
 namespace HomePort.Web.Gate.Proxy;
 
@@ -96,6 +97,10 @@ internal static class GatePages
 
     private static async Task<string> FrameAncestorsAsync(HttpContext http)
     {
+        if (http.Features.Get<IExceptionHandlerFeature>() is not null && GateMiddleware.Route(http) is not null)
+        {
+            return http.RequestServices.GetRequiredService<GateConfig>().PortalOrigin ?? "'none'";
+        }
         if (GateMiddleware.Route(http) is { } route && await Dock.DockGate.PairingAsync(http, route) is not null)
         {
             return http.RequestServices.GetRequiredService<GateConfig>().PortalOrigin ?? "'none'";
