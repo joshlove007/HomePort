@@ -6,24 +6,25 @@
    show once something is typed, so the empty list stays short. *@
 <div id="hp-palette" class="hp-palette" hidden>
     <div class="hp-palette-scrim" data-hp-palette-close></div>
-    <div class="hp-palette-box" role="dialog" aria-modal="true" aria-labelledby="hp-palette-label">
+    <div class="hp-palette-box" role="dialog" aria-modal="true" aria-labelledby="hp-palette-label" lang="@_text.LanguageAttribute"
+         data-hp-no-results="@_text["NoResults"]" data-hp-one-result="@_text["OneResult"]" data-hp-many-results="@_text["ManyResults"]">
         <div class="hp-palette-field">
-            <label id="hp-palette-label" for="hp-palette-input" class="hp-visually-hidden">Go to</label>
+            <label id="hp-palette-label" for="hp-palette-input" class="hp-visually-hidden">@_text["GoTo"]</label>
             @HomePortHeader.Svg(Icons.Material.Filled.Search)
-            <input id="hp-palette-input" type="text" role="combobox" aria-autocomplete="list" aria-expanded="true"
+            <input id="hp-palette-input" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false"
                    aria-controls="hp-palette-list" autocomplete="off" spellcheck="false" placeholder="@Placeholder" />
-            <button type="button" class="hp-icon-button hp-palette-close" data-hp-palette-close aria-label="Close search" title="Close (Esc)">
+            <button type="button" class="hp-icon-button hp-palette-close" data-hp-palette-close aria-label="@_text["CloseSearch"]" title="@_text["CloseEscape"]">
                 @HomePortHeader.Svg(Icons.Material.Filled.Close)
             </button>
             @* Phones: the switcher fills the screen, and Cancel takes the close button's place. *@
-            <button type="button" class="hp-palette-cancel" data-hp-palette-close>Cancel</button>
+            <button type="button" class="hp-palette-cancel" data-hp-palette-close>@_text["Cancel"]</button>
         </div>
-        <ul id="hp-palette-list" class="hp-palette-list" role="listbox" aria-label="Results">
+        <ul id="hp-palette-list" class="hp-palette-list" role="listbox" aria-label="@_text["Results"]">
             @for (var i = 0; i < Entries.Count; i++)
             {
                 var entry = Entries[i];
                 <li role="presentation">
-                    <a id="@($"hp-palette-option-{i}")" class="hp-palette-option" role="option" aria-selected="false" tabindex="-1"
+                    <a id="@($"hp-palette-option-{i}")" class="hp-palette-option" role="option" aria-selected="false" tabindex="-1" lang="und"
                        href="@entry.Href" data-hp-tab="@entry.TabName" data-hp-name="@entry.Name" data-hp-detail="@entry.Detail"
                        target="@(entry.NewWindow ? "_blank" : null)" rel="@(entry.NewWindow ? "noopener" : null)"
                        data-enhance-nav="@(entry.AdminPage ? null : "false")" data-hp-deeper="@(entry.Deeper ? "" : null)">
@@ -43,17 +44,18 @@
                         @if (entry.NewWindow)
                         {
                             <svg class="hp-newwindow" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true" focusable="false">@((MarkupString)Icons.Material.Filled.NorthEast)</svg>
-                            <span class="hp-visually-hidden">(opens in a new window)</span>
+                            <span class="hp-visually-hidden" lang="@_text.Language">@_text["NewWindow"]</span>
                         }
                     </a>
                 </li>
             }
         </ul>
-        <p class="hp-palette-empty hp-muted" role="status" hidden>Nothing matches.</p>
+        <p class="hp-palette-empty hp-muted" hidden>@_text["NothingMatches"]</p>
+        <span class="hp-visually-hidden" role="status" aria-live="polite" aria-atomic="true" data-hp-palette-count></span>
         <p class="hp-palette-hint" aria-hidden="true">
-            <span><kbd>↑</kbd><kbd>↓</kbd> to move</span>
-            <span><kbd>Enter</kbd> to open</span>
-            <span><kbd>Esc</kbd> to close</span>
+            <span><kbd>↑</kbd><kbd>↓</kbd> @_text["ToMove"]</span>
+            <span><kbd>Enter</kbd> @_text["ToOpen"]</span>
+            <span><kbd>Esc</kbd> @_text["ToClose"]</span>
         </p>
     </div>
 </div>
@@ -63,5 +65,11 @@
     [Parameter, EditorRequired]
     public IReadOnlyList<QuickSwitcherEntry> Entries { get; set; } = [];
 
-    private string Placeholder => Entries.Any(entry => entry.AdminPage) ? "Search apps and admin pages" : "Search apps";
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private UiText _text = UiText.ForLanguage("en");
+    private string Placeholder => _text[Entries.Any(entry => entry.AdminPage) ? "SearchAppsAndAdmin" : "SearchApps"];
+
+    protected override void OnInitialized() => _text = UiText.For(HttpContext.Request);
 }

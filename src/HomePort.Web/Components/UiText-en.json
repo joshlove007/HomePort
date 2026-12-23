@@ -1,0 +1,19 @@
+{
+  "SkipToContent": "Skip to content",
+  "GoTo": "Go to",
+  "Search": "Search",
+  "SearchApps": "Search apps",
+  "SearchAppsAndAdmin": "Search apps and admin pages",
+  "CloseSearch": "Close search",
+  "CloseEscape": "Close (Esc)",
+  "Cancel": "Cancel",
+  "Results": "Results",
+  "NothingMatches": "Nothing matches.",
+  "NoResults": "No results",
+  "OneResult": "1 result",
+  "ManyResults": "{0} results",
+  "ToMove": "to move",
+  "ToOpen": "to open",
+  "ToClose": "to close",
+  "NewWindow": "(opens in a new window)"
+}

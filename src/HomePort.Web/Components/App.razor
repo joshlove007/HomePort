@@ -24,6 +24,10 @@
 </head>
 
 <body>
+    @if (PageRenderMode is not null)
+    {
+        <a class="hp-skip-link hp-admin-skip" href="#hp-admin-main" data-hp-skip lang="@_text.LanguageAttribute">@_text["SkipToContent"]</a>
+    }
     <Routes @rendermode="PageRenderMode" />
     @if (_adminSwitcher.Count > 0)
     {
@@ -74,9 +78,11 @@
     private bool _failed;
     private bool _pwa = true;
     private string? _pwaOrigin;
+    private UiText _text = UiText.ForLanguage("en");
 
     protected override async Task OnInitializedAsync()
     {
+        _text = UiText.For(HttpContext.Request);
         // While showing an error page, don't touch the database again: it may be what failed.
         _failed = HttpContext.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is not null;
         if (!_failed)
