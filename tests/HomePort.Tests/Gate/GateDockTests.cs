@@ -6,6 +6,7 @@ using HomePort.Web.Dock;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Gate;
@@ -36,7 +37,9 @@ public sealed class GateDockTests
         using var extra = await SendAsync(client, HttpMethod.Options, "/dock/status", origin: Portal, headers: "dock-request, x-other");
         Assert.Equal(HttpStatusCode.Unauthorized, extra.StatusCode);
         using var query = await SendAsync(client, HttpMethod.Options, "/dock/status?ids=self", origin: Portal, headers: "dock-request");
-        Assert.Equal(HttpStatusCode.Unauthorized, query.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, query.StatusCode);
+        using var badgeQuery = await SendAsync(client, HttpMethod.Options, "/dock/badges?x=1", origin: Portal, headers: "dock-request");
+        Assert.Equal(HttpStatusCode.Unauthorized, badgeQuery.StatusCode);
         using var missing = await SendAsync(client, HttpMethod.Options, "/else", origin: Portal, headers: "dock-request");
         Assert.Equal(HttpStatusCode.Unauthorized, missing.StatusCode);
     }
@@ -74,13 +77,16 @@ public sealed class GateDockTests
         Assert.Equal(HttpStatusCode.Found, frame.StatusCode);
         var prompt = frame.Headers.Location!;
         Assert.Equal(Portal + GateDockSignin.Path, prompt.GetLeftPart(UriPartial.Path));
+        Assert.Contains("homeport_gate_state", frame.Headers.GetValues("Set-Cookie").Single(), StringComparison.Ordinal);
+        Assert.True(QueryHelpers.ParseQuery(prompt.Query).ContainsKey("state"));
         using var page = await SendAsync(client, HttpMethod.Get, prompt.PathAndQuery, host: "portal.example.test", dest: "iframe");
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
         var html = await page.Content.ReadAsStringAsync(Ct);
         Assert.Contains("Sign in to HomePort", html, StringComparison.Ordinal);
         Assert.Contains("target=\"_blank\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("<form", html, StringComparison.Ordinal);
-        Assert.Contains("dockSignedIn=1", Uri.UnescapeDataString(WebUtility.HtmlDecode(html)), StringComparison.Ordinal);
+        Assert.Contains("dockSignedIn=1", Uri.UnescapeDataString(Uri.UnescapeDataString(WebUtility.HtmlDecode(html))), StringComparison.Ordinal);
+        Assert.Contains(GateHandshake.PortalPath, Uri.UnescapeDataString(WebUtility.HtmlDecode(html)), StringComparison.Ordinal);
         Assert.Contains("frame-ancestors 'self'", page.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
         await factory.UpdateAsync(async db =>
         {
@@ -93,6 +99,30 @@ public sealed class GateDockTests
         var policy = maintenance.Headers.GetValues("Content-Security-Policy").Single();
         Assert.Contains($"frame-ancestors {Portal};", policy, StringComparison.Ordinal);
         Assert.DoesNotContain("'self'", policy, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_top_level_sign_in_completes_the_app_host_handshake_before_returning_to_the_tab()
+    {
+        await using var factory = await FactoryAsync();
+        using var client = factory.AnonymousClient();
+        using var frame = await SendAsync(client, HttpMethod.Get, "/plans?x=1", dest: "iframe");
+        var state = frame.Headers.GetValues("Set-Cookie").Single(value => value.Contains("gate_state", StringComparison.Ordinal)).Split(';')[0];
+        using var prompt = await SendAsync(client, HttpMethod.Get, frame.Headers.Location!.PathAndQuery, host: "portal.example.test");
+        var html = WebUtility.HtmlDecode(await prompt.Content.ReadAsStringAsync(Ct));
+        var href = System.Text.RegularExpressions.Regex.Match(html, "href=\"([^\"]+)\" target=\"_blank\"").Groups[1].Value;
+        var handshake = QueryHelpers.ParseQuery(new Uri(Portal + href).Query)["rd"].ToString();
+        var admin = await factory.AddUserAsync("dock-handshake", GroupLevels.Admin);
+        using var signin = await SendAsync(client, HttpMethod.Get, $"/test/signin?user={admin.Id}", host: "portal.example.test");
+        var session = signin.Headers.GetValues("Set-Cookie").Single(value => value.Contains(SessionCookie.SecureName, StringComparison.Ordinal)).Split(';')[0];
+        using var issued = await SendAsync(client, HttpMethod.Get, handshake, host: "portal.example.test", cookie: session);
+        Assert.Equal(HttpStatusCode.Found, issued.StatusCode);
+        Assert.Equal("ship.example.test", issued.Headers.Location!.Host);
+        using var redeemed = await SendAsync(client, HttpMethod.Get, issued.Headers.Location.PathAndQuery, cookie: state);
+        Assert.Equal(HttpStatusCode.Found, redeemed.StatusCode);
+        Assert.Equal("portal.example.test", redeemed.Headers.Location!.Host);
+        Assert.Contains("dockSignedIn=1", redeemed.Headers.Location.Query, StringComparison.Ordinal);
+        Assert.Contains(redeemed.Headers.GetValues("Set-Cookie"), value => value.Contains("__Host-homeport_gate=", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -134,12 +164,13 @@ public sealed class GateDockTests
     }
 
     private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string path, string host = "ship.example.test",
-        string? origin = null, string? headers = null, string? dest = null)
+        string? origin = null, string? headers = null, string? dest = null, string? cookie = null)
     {
         using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
         request.Headers.Host = host;
         request.Headers.Add("X-Forwarded-Proto", "https");
         if (origin is not null) request.Headers.Add("Origin", origin);
+        if (cookie is not null) request.Headers.Add("Cookie", cookie);
         if (headers is not null)
         {
             request.Headers.Add("Access-Control-Request-Method", "GET");
