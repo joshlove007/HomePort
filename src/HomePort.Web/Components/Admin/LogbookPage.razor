@@ -52,8 +52,11 @@ else if (Id is not null)
                 }
             </dl>
         </section>
-        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-4 mb-1">What the source reported</MudText>
-        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Its own words: HomePort checks the signature, not what they say.</MudText>
+        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-4 mb-1">@(entry.KeyId.Length == 0 ? "What HomePort noted" : "What the source reported")</MudText>
+        @if (entry.KeyId.Length > 0)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Its own words: HomePort checks the signature, not what they say.</MudText>
+        }
         <pre class="hp-plan-untrusted" style="white-space: pre-wrap; word-break: break-word">@_data</pre>
     }
 }

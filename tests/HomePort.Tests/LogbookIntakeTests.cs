@@ -133,6 +133,59 @@ public sealed class LogbookIntakeTests : IClassFixture<HomePortFactory>
         Assert.InRange(admitted, 61, 61 + (int)elapsed.Elapsed.TotalSeconds);
     }
 
+    [Fact]
+    public async Task A_rotation_swaps_the_key_and_the_old_one_drains_only_earlier_events()
+    {
+        using var sender = await PairAsync();
+        var (status, homeport) = await sender.GetStatusAsync();
+        Assert.Equal(HttpStatusCode.OK, status);
+        var oldKey = sender.Key;
+        var oldId = sender.KeyId;
+        using var next = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var nextId = LogbookKeys.KeyId(next.ExportSubjectPublicKeyInfo());
+        var rotation = sender.Rotation(homeport.GetProperty("homeportId").GetString()!, next, generation: 1);
+
+        var accepted = await sender.RotateAsync(rotation, oldKey, oldId);
+        Assert.Equal((HttpStatusCode.OK, nextId, 1), (accepted.Status, accepted.Body.GetProperty("keyId").GetString(), accepted.Body.GetProperty("generation").GetInt32()));
+        var retry = await sender.RotateAsync(rotation, oldKey, oldId);
+        Assert.Equal(accepted.Body.GetProperty("oldKeyRetiresAt").GetString(), retry.Body.GetProperty("oldKeyRetiresAt").GetString());
+        Assert.Equal(oldId, (await sender.GetStatusAsync()).Body.GetProperty("drainingKeyId").GetString());
+        Assert.Equal(1, await _factory.QueryAsync(db => db.LogbookEntries.CountAsync(e => e.Source == sender.Source && e.Type == LogbookRotation.RotatedType, Cancel)));
+
+        sender.Use(next);
+        var anyType = "io.rigging.plan.applied.v1";
+        Assert.Equal((HttpStatusCode.Accepted, "accepted"), await sender.SendAsync(sender.Event(anyType, "info", new { })));
+        var body = sender.Event(anyType, "info", new { });
+        Assert.Equal((HttpStatusCode.Accepted, "accepted"), await sender.SendAsync(body, header: Sender.Header(oldKey, oldId, "logbook/event/v1\n", body)));
+
+        using var third = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var tooSoon = await sender.RotateAsync(sender.Rotation(homeport.GetProperty("homeportId").GetString()!, third, generation: 2), next, nextId);
+        Assert.Equal((HttpStatusCode.Conflict, "rotation-in-progress"), (tooSoon.Status, tooSoon.Body.GetProperty("code").GetString()));
+        Assert.True(tooSoon.Body.TryGetProperty("oldKeyRetiresAt", out _));
+
+        // As if the rotation was ten minutes ago: an event from now is past the old key's cutoff.
+        await RetiresAsync(sender.Source, DateTime.UtcNow.AddMinutes(5));
+        body = sender.Event(anyType, "info", new { });
+        Assert.Equal((HttpStatusCode.BadRequest, "bad-signature"), await sender.SendAsync(body, header: Sender.Header(oldKey, oldId, "logbook/event/v1\n", body)));
+
+        await RetiresAsync(sender.Source, DateTime.UtcNow.AddMinutes(-1));
+        body = sender.Event(anyType, "info", new { }, time: DateTime.UtcNow.AddHours(-1));
+        Assert.Equal((HttpStatusCode.BadRequest, "bad-signature"), await sender.SendAsync(body, header: Sender.Header(oldKey, oldId, "logbook/event/v1\n", body)));
+        var reused = await sender.RotateAsync(sender.Rotation(homeport.GetProperty("homeportId").GetString()!, oldKey, generation: 2), next, nextId);
+        Assert.Equal("key-reused", reused.Body.GetProperty("code").GetString());
+        var malformed = sender.Rotation(homeport.GetProperty("homeportId").GetString()!, third, generation: 2).Replace(nextId, string.Empty, StringComparison.Ordinal);
+        Assert.Equal("invalid-envelope", (await sender.RotateAsync(malformed, next, nextId)).Body.GetProperty("code").GetString());
+
+        // Revoking ends the drain at once.
+        await RetiresAsync(sender.Source, DateTime.UtcNow.AddMinutes(10));
+        await _factory.UpdateAsync(db => db.LogbookSources.Where(s => s.Source == sender.Source)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.State, LogbookSourceState.Revoked), Cancel));
+        Assert.False((await sender.GetStatusAsync()).Body.TryGetProperty("drainingKeyId", out _));
+    }
+
+    private Task RetiresAsync(string source, DateTime when) => _factory.UpdateAsync(db => db.LogbookSources.Where(s => s.Source == source)
+        .ExecuteUpdateAsync(s => s.SetProperty(x => x.PreviousKeyRetires, when), Cancel));
+
     private async Task<Sender> PairAsync(bool approve = true)
     {
         var owner = await _factory.AddUserAsync("josh-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
@@ -166,7 +219,44 @@ public sealed class LogbookIntakeTests : IClassFixture<HomePortFactory>
 
         public string KeyId => keyId;
 
-        private ECDsa Key => key;
+        public ECDsa Key => key;
+
+        public void Use(ECDsa next) => (key, keyId) = (next, LogbookKeys.KeyId(next.ExportSubjectPublicKeyInfo()));
+
+        public static string Header(ECDsa signer, string signerId, string tag, string body)
+        {
+            var signature = signer.SignData(Encoding.UTF8.GetBytes(tag + body), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            return $"keyid=\"{signerId}\", sig=\"{Base64Url.EncodeToString(signature)}\"";
+        }
+
+        private string InstallId => source[(source.IndexOf("://", StringComparison.Ordinal) + 3)..];
+
+        public string Rotation(string homeportId, ECDsa next, int generation) => JsonSerializer.Serialize(new
+        {
+            homeportId,
+            source,
+            oldKeyId = keyId,
+            newPublicKey = Convert.ToBase64String(next.ExportSubjectPublicKeyInfo()),
+            generation,
+            expires = DateTime.UtcNow.AddMinutes(5).ToString(LogbookEvent.TimeFormat, CultureInfo.InvariantCulture),
+        });
+
+        public async Task<(HttpStatusCode Status, JsonElement Body)> RotateAsync(string body, ECDsa signer, string signerId)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/admin/v1/logbook/sources/{InstallId}/rotations")
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            request.Headers.TryAddWithoutValidation(LogbookSignature.Header, Header(signer, signerId, "logbook/key-rotation/v1\n", body));
+            using var response = await client.SendAsync(request, Cancel);
+            return (response.StatusCode, JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel)));
+        }
+
+        public async Task<(HttpStatusCode Status, JsonElement Body)> GetStatusAsync()
+        {
+            using var response = await client.GetAsync(new Uri($"/api/admin/v1/logbook/sources/{InstallId}", UriKind.Relative), Cancel);
+            return (response.StatusCode, JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel)));
+        }
 
         public string Event(string type, string severity, object data, string? subject = null, string? critical = null, DateTime? time = null)
         {

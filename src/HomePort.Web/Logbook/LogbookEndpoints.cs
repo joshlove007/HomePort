@@ -23,7 +23,11 @@ internal static partial class LogbookEndpoints
 
     internal sealed record SourceStatus(
         string Source, string State, string HomeportId, string KeyId, int Generation,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DrainingKeyId,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OldKeyRetiresAt,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LastHeard);
+
+    internal sealed record KeyRotated(string KeyId, int Generation, string OldKeyRetiresAt);
 
     public static void MapLogbookApi(this RouteGroupBuilder api)
     {
@@ -52,6 +56,13 @@ internal static partial class LogbookEndpoints
             .Produces<SourceStatus>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        logbook.MapPost("/sources/{installId}/rotations", RotateAsync)
+            .WithName("logbook.sources.rotate")
+            .WithSummary("Replace this source's signing key, signed with the current one")
+            .Produces<KeyRotated>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
         logbook.MapDelete("/sources/me", RevokeOwnAsync)
             .WithName("logbook.sources.revoke-token")
             .WithSummary("Revoke the calling token, which ends its registration")
@@ -70,20 +81,16 @@ internal static partial class LogbookEndpoints
         }
 
         var received = call!.Now;
-        var tokenId = call.Via.TokenId;
-        var source = await call.Db.LogbookSources.AsNoTracking().FirstOrDefaultAsync(s => s.TokenId == tokenId, cancellationToken);
-        if (source is not { State: LogbookSourceState.Approved })
+        var (source, refused) = await ApprovedSourceAsync(call, cancellationToken);
+        if (source is null)
         {
-            return source?.State switch
-            {
-                null => Problem(StatusCodes.Status403Forbidden, "source-unregistered", "This token has no registration."),
-                LogbookSourceState.Pending => Problem(StatusCodes.Status403Forbidden, "source-pending", "An Admin hasn't approved this source yet."),
-                _ => Problem(StatusCodes.Status403Forbidden, "source-revoked", "An Admin revoked this source."),
-            };
+            return refused!;
         }
 
-        if (LogbookSignature.Read(http.Request.Headers) is not { } signature || signature.KeyId != LogbookKeys.KeyId(source.CurrentKey) ||
-            !signature.Verifies(source.CurrentKey, "logbook/event/v1\n"u8, body.Span))
+        var signature = LogbookSignature.Read(http.Request.Headers);
+        var draining = signature is not null && LogbookRotation.IsDraining(source, received) && signature.KeyId == LogbookKeys.KeyId(source.PreviousKey);
+        var key = draining ? source.PreviousKey! : source.CurrentKey;
+        if (signature is null || signature.KeyId != LogbookKeys.KeyId(key) || !signature.Verifies(key, "logbook/event/v1\n"u8, body.Span))
         {
             return Problem(StatusCodes.Status400BadRequest, "bad-signature", "The signature doesn't verify with the source's current key.");
         }
@@ -101,6 +108,11 @@ internal static partial class LogbookEndpoints
         if (http.RequestServices.GetRequiredService<LogbookLimits>().TakeSource(source.Source, parsed.IsHeartbeat) is { } wait)
         {
             return RateLimited(http, wait);
+        }
+
+        if (draining && parsed.Time > LogbookRotation.Cutoff(source))
+        {
+            return Problem(StatusCodes.Status400BadRequest, "bad-signature", "That key was replaced before the event happened.");
         }
 
         var (status, refusal) = await LogbookIntake.AcceptAsync(call.Db, source.Id, parsed, body, signature, received, cancellationToken);
@@ -126,6 +138,52 @@ internal static partial class LogbookEndpoints
         }
 
         return Problem(refusal.Status, refusal.Code, refusal.Title);
+    }
+
+    // Step 5: this token's registration, approved.
+    private static async Task<(LogbookSource? Source, IResult? Problem)> ApprovedSourceAsync(AdminCall call, CancellationToken cancellationToken)
+    {
+        var tokenId = call.Via.TokenId;
+        var source = await call.Db.LogbookSources.AsNoTracking().FirstOrDefaultAsync(s => s.TokenId == tokenId, cancellationToken);
+        return source?.State switch
+        {
+            LogbookSourceState.Approved => (source, null),
+            null => (null, Problem(StatusCodes.Status403Forbidden, "source-unregistered", "This token has no registration.")),
+            LogbookSourceState.Pending => (null, Problem(StatusCodes.Status403Forbidden, "source-pending", "An Admin hasn't approved this source yet.")),
+            _ => (null, Problem(StatusCodes.Status403Forbidden, "source-revoked", "An Admin revoked this source.")),
+        };
+    }
+
+    private static async Task<IResult> RotateAsync(HttpContext http, string installId, CancellationToken cancellationToken)
+    {
+        var (call, body, problem) = await AdmitAsync(http, "application/json", cancellationToken);
+        if (problem is not null)
+        {
+            return problem;
+        }
+
+        var (source, refused) = await ApprovedSourceAsync(call!, cancellationToken);
+        if (source is null)
+        {
+            return refused!;
+        }
+
+        var homeportId = await LogbookSources.HomeportIdAsync(call!.Db, http.RequestServices.GetRequiredService<SettingsStore>(), cancellationToken);
+        var (accepted, refusal) = await LogbookRotation.RotateAsync(
+            call, source.Id, installId, homeportId, body, LogbookSignature.Read(http.Request.Headers), cancellationToken);
+        if (accepted is not null)
+        {
+            return TypedResults.Ok(new KeyRotated(accepted.KeyId, accepted.Generation, Time(accepted.OldKeyRetires)));
+        }
+
+        if (refusal!.RetryAt is not { } at)
+        {
+            return Problem(refusal.Status, refusal.Code, refusal.Title);
+        }
+
+        http.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling((at - call.Now).TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+        return AdminProblem.Result(refusal.Status, refusal.Code, refusal.Title,
+            extra: new Dictionary<string, object?> { ["oldKeyRetiresAt"] = Time(at) });
     }
 
     private static async Task<IResult> RegisterAsync(HttpContext http, CancellationToken cancellationToken)
@@ -172,9 +230,12 @@ internal static partial class LogbookEndpoints
             return Problem(StatusCodes.Status404NotFound, "not-found", "That isn't this token's source.");
         }
 
+        var draining = LogbookRotation.IsDraining(source, call.Now);
         return TypedResults.Ok(new SourceStatus(source.Source, StateName(source.State),
             await LogbookSources.HomeportIdAsync(call.Db, http.RequestServices.GetRequiredService<SettingsStore>(), cancellationToken),
-            LogbookKeys.KeyId(source.CurrentKey), source.Generation, source.LastHeard is { } heard ? Time(heard) : null));
+            LogbookKeys.KeyId(source.CurrentKey), source.Generation,
+            draining ? LogbookKeys.KeyId(source.PreviousKey) : null, draining ? Time(source.PreviousKeyRetires!.Value) : null,
+            source.LastHeard is { } heard ? Time(heard) : null));
     }
 
     private static async Task<IResult> RevokeOwnAsync(HttpContext http, CancellationToken cancellationToken)
