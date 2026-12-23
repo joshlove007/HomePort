@@ -13,7 +13,8 @@
     "url": "/",
     "sameSiteRequired": true,
     "permissions": ["clipboard-write"],
-    "sandbox": ["allow-downloads", "allow-modals"]
+    "sandbox": ["allow-downloads", "allow-modals"],
+    "hostGate": "refused"
   },
   "capabilities": ["theme", "navigate", "sections", "badge", "search", "shortcuts", "surfaces", "status"],
   "sections": [
@@ -33,9 +34,10 @@
   "surfaces": {
     "account.profile": { "path": "/dock/surface/account-profile", "minHeight": 160 },
     "account.security": { "path": "/dock/surface/account-security", "minHeight": 160 },
-    "admin.user": { "path": "/dock/surface/admin-user", "minHeight": 200 }
+    "admin.user": { "path": "/dock/surface/admin-user", "minHeight": 200, "subjects": ["user"] }
   },
   "status": { "path": "/api/dock/v1/status" },
+  "badges": { "path": "/api/dock/v1/badges" },
   "pairing": { "url": "/connect/dock" },
   "homepage": "https://github.com/joshlove007/SHIP",
   "agent": { "mcp": "/mcp", "openapi": "/openapi.json" }
