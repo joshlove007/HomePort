@@ -49,7 +49,8 @@ users of the machine could read it. The examples below write this as `hp_curl`:
 
 - Only `Authorization: Bearer hp_...` works here. Organizr's `Token` header, `?apikey=` and the install-wide Organizr
   API key don't: they can't be scoped or named.
-- A request with a bearer token is judged by the token alone, even if it also carries a session cookie.
+- A request that says `Authorization: Bearer` is judged by the token alone, even if it also carries a session cookie;
+  without a token after it, it's refused.
 - A token works while it hasn't ended or been revoked, its Admin can still sign in (an Admin, not locked or disabled),
   and the request comes from one of its networks, if it has any. It acts with its Admin's rights, never more, and only
   within its scopes.
@@ -274,9 +275,9 @@ printf 'header = "Authorization: Bearer %s"\n' "$SETUP_TOKEN" |
 ```
 
 - The password comes from `passwordFile` (a file in `/run/secrets`, a [Docker secret](deploy.md#6-secrets)), or from
-  `password` in the body over HTTPS or from a loopback or private address. It's checked like any password (at least 8
-  characters) and never repeated, logged or audited.
-- `agentToken` is optional; `scopes` defaults to `read` and `config:plan` (add `config:apply` for changes without approval), `days` to 7 (at most 30). `admin:high` is refused.
+  `password` in the body over HTTPS or from a loopback or private address. From a file only the first line counts. It's
+  checked like any password (at least 8 characters) and never repeated, logged or audited. The body is at most 16 KB.
+- `agentToken` is optional; `scopes`, when left out, defaults to `read` and `config:plan` (an empty list is refused) (add `config:apply` for changes without approval), `days` to 7 (at most 30). `admin:high` is refused.
 - `portalMode` is optional: `full` (the default, the whole portal) or `front-door` ([front door only](deploy.md#front-door-only):
   sign-in, the gate and docked apps, without a homepage). Rigging's install wizard sends it. Anything else is refused
   with `setup.invalid-portalmode` (422). A change is audited as `config.update`; Admins switch it later on
@@ -300,11 +301,12 @@ standard output while there's no Admin and the token hasn't run out.
 With a shell on the server, an agent token can be made without the API:
 
 ```bash
-docker exec homeport dotnet HomePort.Web.dll admin create-token --for josh --agent "Claude Code on nas" \
-  --scopes read,config:plan --days 1 > ~/.homeport/token
+(umask 077; set -o noclobber; docker exec homeport dotnet HomePort.Web.dll admin create-token --for josh \
+  --agent "Claude Code on nas" --scopes read,config:plan --days 1 > ~/.homeport/token)
 ```
 
-Standard output gets only the token (the description goes to standard error), or `--out <file>` writes it to a file
+The subshell makes the file readable by you alone (`umask 077`) and refuses to overwrite one already there
+(`noclobber`). Standard output gets only the token (the description and any refusal go to standard error), or `--out <file>` writes it to a file
 only its owner can read (mode 600). `--name <name>` makes a script token instead; `--from 192.168.1.0/24` limits where
 it may be used. `admin:high` is refused. Audited as `apitoken.create` through `cli`. See [admin-cli.md](admin-cli.md).
 
@@ -680,9 +682,10 @@ internal sealed record AdminVia(string Kind, int? TokenId = null, string? TokenN
 - **Audit:** `AdminAudit.Add(call, "tab.update", detail)` stamps who and `Via`.
 - **Refusals:** return an `AdminError` with a `Code`; the API answers `error.ToProblem()`, compat routes
   `error.ToCompatResult()`.
-- **With a token**, `call.Caller` is the token's Admin marked `IsScopedToken`: rules that decide by level never take it
-  for a full Admin. Check `call.Allows(...)` for anything beyond the endpoint's scope (a literal secret needs
-  `secrets:write`).
+- **With a token**, `call.Caller` is the token's Admin, with the Admin group and marked `IsScopedToken`. Level
+  checks such as `CurrentUser.Meets` look only at the group, so they pass for it: refuse `call.IsToken` explicitly for
+  anything only a person may do, and check `call.Allows(...)` for anything beyond the endpoint's scope (a literal
+  secret needs `secrets:write`).
 - **Owned items** (tabs, gated apps): before changing, deleting or planning a change to one, return
   `call.MayChange(item.Owner)` when it isn't null; give new ones `Owner = call.OwnerForNew`.
 - **High risk:** return `call.HighRisk("Showing a tab to more people", refusal)` when it isn't null: it refuses a token

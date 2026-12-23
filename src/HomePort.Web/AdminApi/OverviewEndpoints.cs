@@ -95,13 +95,13 @@ internal static class OverviewEndpoints
         var ldap = await services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
 
         var since = now.AddDays(-1);
+        // Filtered and counted in SQLite: a busy day's sign-ins never come into memory, only the counts.
         var refusals = (await db.AuditLog.AsNoTracking()
                 .Where(e => e.Time >= since && (e.Action.StartsWith("signin.") || e.Action.StartsWith("apitoken.") || e.Action.StartsWith("api.") || e.Action.StartsWith("setup.")))
-                .Select(e => e.Action)
+                .Where(Admin.Audit.AuditOutcomes.IsFailure)
+                .GroupBy(e => e.Action)
+                .Select(group => new Refusal(group.Key, group.Count()))
                 .ToListAsync(cancellationToken))
-            .Where(Admin.Audit.AuditOutcomes.Failed)
-            .GroupBy(action => action, StringComparer.Ordinal)
-            .Select(group => new Refusal(group.Key, group.Count()))
             .OrderByDescending(r => r.Count)
             .ToList();
 

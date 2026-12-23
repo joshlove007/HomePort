@@ -61,7 +61,8 @@ internal static class AdminCli
         output ??= Console.Out;
         if (AdminCommands.Parse(args[1..]) is not { } command)
         {
-            await output.WriteLineAsync(args is ["admin", "link-oidc", ..] ? Usage + Environment.NewLine + SubjectHelp : Usage);
+            // Usage after a mistake goes to standard error, so a script capturing a token never mistakes it for one.
+            await (ReferenceEquals(output, Console.Out) ? Console.Error : output).WriteLineAsync(args is ["admin", "link-oidc", ..] ? Usage + Environment.NewLine + SubjectHelp : Usage);
             return 2;
         }
 
@@ -143,8 +144,8 @@ internal static class AdminCli
         }
         catch (Exception exception)
         {
-            // Only the kind of failure: an exception message could quote data from the database.
-            await output.WriteLineAsync($"The admin command failed ({exception.GetType().Name}).");
+            // Only the kind of failure: an exception message could quote data from the database. Never on standard output.
+            await (ReferenceEquals(output, Console.Out) ? Console.Error : output).WriteLineAsync($"The admin command failed ({exception.GetType().Name}).");
             return 1;
         }
     }
