@@ -193,7 +193,7 @@ internal static partial class OidcRecheck
         int landedIn;
         try
         {
-            landedIn = await OidcAccounts.RefreshAsync(
+            (landedIn, _) = await OidcAccounts.RefreshAsync(
                 db, config.Global, providerId, preset.NameFor(provider), redeemed.Identity.Issuer, redeemed.Identity.Subject, redeemed.MappedGroup, updateGroups, userId, now,
                 services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp: stamp, liveSessionId: sessionId,
                 loggedOut: () => logouts.Has(providerId, info.Sid));

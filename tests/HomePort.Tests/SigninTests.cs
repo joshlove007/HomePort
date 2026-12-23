@@ -488,6 +488,21 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         Assert.Equal(expected, response.StatusCode);
     }
 
+    [Fact]
+    public async Task A_first_directory_link_keeps_a_HomePort_accounts_own_password()
+    {
+        await UseLdapAsync(LdapSettings.Both);
+        var user = await _fixture.AddUserAsync("ownfirst", "Home-pass-1", change: u => u.LastLogin = DateTime.UtcNow);
+        _fixture.Ldap.Accounts["ownfirst@corp.test"] = "Directory-pass-2";
+
+        using var viaDirectory = await LoginAsync("ownfirst", "Directory-pass-2");
+        using var viaHomePort = await LoginAsync("ownfirst", "Home-pass-1");
+
+        Assert.Equal(HttpStatusCode.OK, viaDirectory.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, viaHomePort.StatusCode);
+        Assert.False((await _fixture.ReloadAsync(user.Id)).PasswordFromDirectory);
+    }
+
     private Task<HttpResponseMessage> LoginAsync(string username, string password) =>
         SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", username), ("password", password));
 

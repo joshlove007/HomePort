@@ -45,7 +45,7 @@ internal static class DirectoryPasswordCopy
             .MaxAsync(e => (DateTime?)e.Time, cancellationToken);
         if (set is not null && (viaDirectory is null || viaDirectory < set))
         {
-            await RecordSetOnPurposeAsync(db, user, cancellationToken);
+            await RecordAsync(db, user, fromDirectory: false, cancellationToken);
             return false;
         }
 
@@ -55,15 +55,53 @@ internal static class DirectoryPasswordCopy
             // Nothing says it was set: only an account HomePort made with a password that never signed in kept its own.
             if (user.AuthSource is UserRules.LocalSource or Registration.AuthSource && user.LastLogin is null)
             {
-                await RecordSetOnPurposeAsync(db, user, cancellationToken);
+                await RecordAsync(db, user, fromDirectory: false, cancellationToken);
                 return false;
             }
 
+            await RecordAsync(db, user, fromDirectory: true, cancellationToken);
             return true;
         }
 
-        return viaDirectory is not null ||
-               (user.AuthSource == HomePort.Import.OrganizrImport.ImportedAuthSource && await directoryMayHaveThem(cancellationToken));
+        if (viaDirectory is not null)
+        {
+            // Recorded, so it's still known once the sign-in entry is pruned.
+            await RecordAsync(db, user, fromDirectory: true, cancellationToken);
+            return true;
+        }
+
+        return user.AuthSource == HomePort.Import.OrganizrImport.ImportedAuthSource && await directoryMayHaveThem(cancellationToken);
+    }
+
+    /// <summary>
+    /// Before an account is linked to the directory for the first time: a password it already has that isn't a copy is
+    /// recorded as set on purpose, since a link made now says nothing about where it came from.
+    /// </summary>
+    public static async Task ClassifyBeforeLinkAsync(HomePortDb db, User user, CancellationToken cancellationToken)
+    {
+        if (user.PasswordHash is not null && user.PasswordFromDirectory is null && user.GroupId > GroupLevels.CoAdmin &&
+            !await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken) &&
+            !await IsAsync(db, user, _ => Task.FromResult(true), cancellationToken))
+        {
+            await RecordAsync(db, user, fromDirectory: false, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Records, once at startup, what can be told now about every hash from before this was recorded, while the audit
+    /// entries that show it are still there.
+    /// </summary>
+    public static async Task RecordAllAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var unknown = await db.Users.Where(u => u.PasswordHash != null && u.PasswordFromDirectory == null && u.GroupId > GroupLevels.CoAdmin)
+            .ToListAsync(cancellationToken);
+        foreach (var user in unknown)
+        {
+            // An imported account the directory was never asked about stays unknown.
+            await IsAsync(db, user, _ => Task.FromResult(false), cancellationToken);
+        }
     }
 
     /// <summary>
@@ -84,14 +122,14 @@ internal static class DirectoryPasswordCopy
     private static Task<LdapSettings> DirectoryAsync(HomePortDb db, CancellationToken cancellationToken) =>
         new SettingsStore(db, TimeProvider.System).GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
 
-    /// <summary>Records that the account's current hash was set on purpose, so it stays so once the audit entry that shows it is pruned.</summary>
-    public static async Task RecordSetOnPurposeAsync(HomePortDb db, User user, CancellationToken cancellationToken)
+    /// <summary>Records where the account's current hash came from, so it's kept once the audit entries that show it are pruned.</summary>
+    public static async Task RecordAsync(HomePortDb db, User user, bool fromDirectory, CancellationToken cancellationToken)
     {
         var hash = user.PasswordHash;
         await db.Users.Where(u => u.Id == user.Id && u.PasswordHash == hash)
-            .ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordFromDirectory, false), cancellationToken);
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordFromDirectory, fromDirectory), cancellationToken);
         var property = db.Entry(user).Property(u => u.PasswordFromDirectory);
-        property.CurrentValue = property.OriginalValue = false;
+        property.CurrentValue = property.OriginalValue = fromDirectory;
         property.IsModified = false;
     }
 

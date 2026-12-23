@@ -508,11 +508,15 @@ public sealed class OidcSignInTests : IDisposable
 
         await _test.WithDbAsync(db => db.Users.Where(u => u.Username == "alice")
             .ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, "copy").SetProperty(x => x.PasswordFromDirectory, true), Ct));
+        var stamp = (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Username == "alice", Ct))).SecurityStamp;
         _test.Idp.Claims["groups"] = new[] { "keepers" };
         using var second = await _test.SignInAsync(client);
 
         var alice = await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Username == "alice", Ct));
         Assert.Equal((GroupLevels.CoAdmin, null), (alice.GroupId, alice.PasswordHash));
+        // Pending password sign-ins under the old stamp end; this sign-in goes on.
+        Assert.NotEqual(stamp, alice.SecurityStamp);
+        Assert.Equal(HttpStatusCode.Redirect, second.StatusCode);
         Assert.True(await _test.WithDbAsync(db => db.Sessions.AnyAsync(s => s.UserId == alice.Id && !s.Revoked, Ct)));
     }
 

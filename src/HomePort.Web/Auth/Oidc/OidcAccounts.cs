@@ -141,9 +141,10 @@ internal static partial class OidcAccounts
     /// <paramref name="userId"/>, the account may still sign in (with <paramref name="expectedStamp"/>, its security stamp
     /// must still be that one; with <paramref name="liveSessionId"/>, that session must not have been revoked; with
     /// <paramref name="loggedOut"/>, the provider mustn't have logged this sign-in out), and the group mapping applies.
-    /// Returns the account's group afterwards. Throws <see cref="OidcSignInException"/> otherwise, having changed nothing.
+    /// Returns the account's group and security stamp afterwards (a promotion may change the stamp). Throws
+    /// <see cref="OidcSignInException"/> otherwise, having changed nothing.
     /// </summary>
-    public static Task<int> RefreshAsync(
+    public static Task<(int Group, string Stamp)> RefreshAsync(
         HomePortDb db, OidcSettings settings, string providerId, string providerName, string issuer, string subject, int? mappedGroup, bool updateGroups, int userId, DateTime now, ILogger logger, CancellationToken cancellationToken,
         string? expectedStamp = null, string? liveSessionId = null, Func<bool>? loggedOut = null) =>
         InWriteLockAsync(db, async () =>
@@ -177,7 +178,7 @@ internal static partial class OidcAccounts
                 await db.SaveChangesAsync(cancellationToken);
             }
 
-            return user.GroupId;
+            return (user.GroupId, user.SecurityStamp);
         }, cancellationToken);
 
     /// <summary>

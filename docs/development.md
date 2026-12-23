@@ -271,10 +271,11 @@ their editor (`GroupMappingEditor`, with its own labels and "everyone else" text
   (`Manages`) that still have exactly the directory link (`IdentityLink`) the lookup was for and, at sign-in, the security
   stamp the password was checked under; never the last active Admin; audited through `AdminAudit.MappedGroup` (`group 4 to 0, from directory group mapping`)
   and no acting user, which `AuditAlerts` reads like any other group change. A move up to Co-Admin or Admin also clears
-  the local password copy, rotates the security stamp and ends earlier sessions (`DirectoryGroupChange.PasswordCleared`;
-  sign-in syncs the new stamp so its own session starts), Co-Admin to Admin too when a password is there; a promotion
-  by hand of a directory account does the same, sessions included, through
-  `DirectoryGroupSync.ForgetPasswordCopyOnPromotionAsync` (`UserForm`, the users API; inside their write transaction).
+  the local password copy, rotates the security stamp and ends earlier sessions (a password recorded as set on purpose
+  stays; `DirectoryGroupChange.PasswordCleared` says whether one went; sign-in syncs the new stamp so its own session
+  starts), Co-Admin to Admin too when a password is there; a promotion by hand of a directory account does the same,
+  sessions included, through `DirectoryGroupSync.ForgetPasswordCopyOnPromotionAsync` (`UserForm`, the users API;
+  inside their write transaction).
   `DirectoryAttributeRefresh.LookupName` looks own-name links up by the whole user name, never the truncated subject. Accounts are compared with their link in its truncated form (`PasswordSignIn.IsOwnDirectoryName`).
   Password sign-in applies it after the account checks, without
   saving a local copy when the mapping gives Co-Admin or higher, and refuses before them when the mapping says so
@@ -284,7 +285,9 @@ their editor (`GroupMappingEditor`, with its own labels and "everyone else" text
   status). `DirectoryAttributeRefresh` applies the mapping too.
 - With `both`, `User.PasswordFromDirectory` says whether the saved hash is a directory copy (`DirectoryPasswordCopy`,
   auth-and-sso.md §9 item 20): every write of `PasswordHash` sets it (false for a password set on purpose, null for an
-  import or a cleared hash), and a copy is refused when the bind answered `InvalidCredentials`.
+  import or a cleared hash), and a copy is refused when the server itself turned the bind down
+  (`LdapSignIn.Refused`, not a TLS, certificate, busy or unavailable failure). `DirectoryPasswordCopy.RecordAllAsync`
+  runs after migrations so what only the audit log shows is kept past retention.
 - "Test as user" is `DirectoryGroupPreview.RunAsync`, shared by the page and `POST /api/directory-groups/preview`; it
   finds the account like sign-in does (`UserIdentity.FindForSignInAsync`, then the account's own user name for the
   lookup) and applies the same exemptions as sign-in before it says anything. With the mapping off it still says what

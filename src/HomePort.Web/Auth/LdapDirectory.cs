@@ -42,10 +42,10 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore sec
                 return new LdapSignIn(
                     result.Person ?? new LdapPerson(null, null, null), result.Status, activeDirectory ? PasswordExpiry.FromDirectory(result.Person?.Values) : null);
             case LdapBindStatus.InvalidCredentials:
-                return new LdapSignIn(null, result.Status);
+                return new LdapSignIn(null, result.Status) { Refused = true };
             default:
                 LogDirectoryError(logger, result.Status, result.Error);
-                return new LdapSignIn(null, result.Status);
+                return new LdapSignIn(null, result.Status) { Refused = result.Refused };
         }
     }
 
@@ -109,4 +109,8 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore sec
 /// A directory sign-in: the person when the directory accepted the password, and how it answered.
 /// <see cref="PasswordExpires"/>: when Active Directory said the password expires (UTC), null for never or unknown.
 /// </summary>
-internal sealed record LdapSignIn(LdapPerson? Person, LdapBindStatus Status, DateTime? PasswordExpires = null);
+internal sealed record LdapSignIn(LdapPerson? Person, LdapBindStatus Status, DateTime? PasswordExpires = null)
+{
+    /// <summary>The directory answered and refused the password, for whatever reason.</summary>
+    public bool Refused { get; init; }
+}

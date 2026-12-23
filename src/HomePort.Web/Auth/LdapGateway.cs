@@ -53,6 +53,9 @@ internal sealed record LdapBindResult(LdapBindStatus Status, string? Error = nul
 {
     /// <summary>The person lookup after the bind failed, so no <see cref="Person"/> doesn't mean there's none.</summary>
     public bool LookupFailed { get; init; }
+
+    /// <summary>The directory answered the password with an error (not only <see cref="LdapBindStatus.InvalidCredentials"/>).</summary>
+    public bool Refused { get; init; }
 }
 
 /// <summary>
@@ -68,13 +71,14 @@ internal sealed record LdapBindResult(LdapBindStatus Status, string? Error = nul
 /// </summary>
 internal class LdapGateway(LdapCertificateAuthority? authority = null)
 {
-    private const int ConstraintViolationCode = 19;
-    private const int InappropriateAuthenticationCode = 48;
     private const int InvalidCredentialsCode = 49;
-    private const int UnwillingToPerformCode = 53;
     private const int ServerDownCode = 81;
     private const int TimeoutCode = 85;
     private const int ConnectErrorCode = 91;
+
+    // How .NET words these two bind result codes (51 and 52): the server can't check passwords just now.
+    private const string BusyMessage = "The server is busy.";
+    private const string UnavailableMessage = "The server is unavailable.";
 
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
@@ -184,11 +188,12 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
                 {
                     connection.Bind(new NetworkCredential(name, password));
                 }
-                catch (LdapException exception) when (exception.ErrorCode is ConstraintViolationCode or InappropriateAuthenticationCode or UnwillingToPerformCode)
+                catch (DirectoryOperationException exception) when (!refused.Value && exception.Message is not (BusyMessage or UnavailableMessage))
                 {
-                    // How other directories refuse a person (389 DS's and FreeIPA's lockout and inactivation, an entry with
-                    // no password): a refusal, not a directory that's down, so it counts like a wrong password.
-                    return new LdapBindResult(LdapBindStatus.InvalidCredentials, $"{exception.Message} {exception.ServerErrorMessage?.Trim()}".Trim(), Server: host);
+                    // The directory answered the password with a result code other than invalidCredentials, which .NET reports
+                    // without the code, only this message. Other directories refuse a person with these (389 DS's and
+                    // FreeIPA's lockout and inactivation, an entry with no password), so they're a refusal too.
+                    return new LdapBindResult(LdapBindStatus.Failed, exception.Message, Server: host) { Refused = true };
                 }
             }
 
@@ -282,12 +287,19 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
         var request = lookup.Dn is { Length: > 0 } dn
             ? new SearchRequest(dn, "(objectClass=*)", SearchScope.Base, attributes)
             : new SearchRequest(lookup.BaseDn, LdapFilter.ForLoginName(lookup.LoginName ?? string.Empty), SearchScope.Subtree, attributes) { SizeLimit = 1 };
+        if (activeDirectory)
+        {
+            // As for group searches: without it a search at the top of the domain is answered with references too.
+            request.Controls.Add(new DomainScopeControl { IsCritical = false });
+        }
 
         try
         {
             var response = (SearchResponse)connection.SendRequest(request);
             if (response.Entries.Count == 0)
             {
+                // Referrals aren't followed, so an answer with references doesn't say there's nobody.
+                failed = response.References.Count > 0;
                 return null;
             }
 

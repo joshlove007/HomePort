@@ -116,17 +116,23 @@ internal static partial class DirectoryGroupSync
 
         // Admin and Co-Admin passwords are never copied from the directory (auth-and-sso.md §9 item 11), so a copy saved
         // while they were below that must go, or an old directory password would keep working as an Admin with "both".
-        // That includes Co-Admin to Admin: a Co-Admin made one by hand may still have the copy from before.
-        var cleared = target <= GroupLevels.CoAdmin && target < from && (from > GroupLevels.CoAdmin || user.PasswordHash is not null);
+        // That includes Co-Admin to Admin: a Co-Admin made one by hand may still have the copy from before. A password set
+        // on purpose stays; the sessions end either way.
+        var promoted = target <= GroupLevels.CoAdmin && target < from && (from > GroupLevels.CoAdmin || user.PasswordHash is not null);
+        var cleared = promoted && user.PasswordFromDirectory != false;
         if (cleared)
         {
             ForgetLocalPassword(user);
             changed.Add(PasswordCleared);
         }
+        else if (promoted)
+        {
+            user.RotateSecurityStamp();
+        }
 
         db.AuditLog.Add(AdminAudit.MappedGroup(user, from, target, AuditSource, now, changed));
         await db.SaveChangesAsync(cancellationToken);
-        if (cleared)
+        if (promoted)
         {
             await RevokeSessionsAsync(db, user.Id, cancellationToken);
         }
@@ -228,25 +234,29 @@ internal static partial class DirectoryGroupSync
             return false;
         }
 
-        await ForgetPasswordAsync(db, user, cancellationToken);
-        return true;
-    }
+        // A password set on purpose stays; the sessions end all the same.
+        var copy = user.PasswordFromDirectory != false;
+        if (copy)
+        {
+            ForgetLocalPassword(user);
+        }
+        else
+        {
+            user.RotateSecurityStamp();
+        }
 
-    private static async Task ForgetPasswordAsync(HomePortDb db, User user, CancellationToken cancellationToken)
-    {
-        ForgetLocalPassword(user);
         await RevokeSessionsAsync(db, user.Id, cancellationToken);
+        return copy;
     }
 
     /// <summary>
-    /// For a single sign-on mapping that promotes an account: its directory password copy goes and its other sessions end.
-    /// <paramref name="keepSessionId"/> (the one being re-checked) stays, and so does the security stamp, which the
-    /// sign-in under way was checked against.
+    /// For a single sign-on mapping that promotes an account: its directory password copy goes, its security stamp changes
+    /// (pending password sign-ins end; the single sign-on under way carries the new one) and its other sessions end.
+    /// <paramref name="keepSessionId"/> (the one being re-checked) stays.
     /// </summary>
     public static async Task ForgetPasswordCopyAtSingleSignOnAsync(HomePortDb db, User user, string? keepSessionId, CancellationToken cancellationToken)
     {
-        user.PasswordHash = null;
-        user.PasswordFromDirectory = null;
+        ForgetLocalPassword(user);
         await db.Sessions.Where(s => s.UserId == user.Id && !s.Revoked && s.Id != keepSessionId)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
         db.AccessChanged();

@@ -261,7 +261,7 @@ internal sealed partial class PasswordSignIn(
 
         // The directory refused this password, so a saved copy of an earlier one mustn't stand in for it: that copy is only
         // for when the directory can't be reached. A password set on purpose still works.
-        if (directorySignIn is { Status: LdapBindStatus.InvalidCredentials } &&
+        if (directorySignIn is { Refused: true } &&
             await DirectoryPasswordCopy.IsAsync(db, local, token => DirectoryMayHaveAsync(directory, loginName, token), cancellationToken))
         {
             if (!await DirectoryGroupSync.IsLastActiveAdminAsync(db, local, cancellationToken))
@@ -480,12 +480,12 @@ internal sealed partial class PasswordSignIn(
             if (await DirectoryGroupSync.ApplyAsync(own, settings, user.Id, link, expectedStamp, decision, time.GetUtcNow().UtcDateTime, logger, cancellationToken) is { } change)
             {
                 SyncTracked(user, nameof(User.GroupId), change.To);
+                // A promotion ends every earlier session; this sign-in's starts under the new stamp.
+                SyncTracked(user, nameof(User.SecurityStamp), change.Stamp);
                 if (change.PasswordCleared)
                 {
-                    // Every earlier session ended; this sign-in's starts under the new stamp.
                     SyncTracked<string?>(user, nameof(User.PasswordHash), null);
                     SyncTracked<bool?>(user, nameof(User.PasswordFromDirectory), null);
-                    SyncTracked(user, nameof(User.SecurityStamp), change.Stamp);
                 }
             }
         }
@@ -610,6 +610,7 @@ internal sealed partial class PasswordSignIn(
         // account gets here without the link: admins need it already).
         if (linkedTo is null && byUsername)
         {
+            await DirectoryPasswordCopy.ClassifyBeforeLinkAsync(db, local, cancellationToken);
             if (await db.ExternalLogins.FirstOrDefaultAsync(l => l.UserId == local.Id && l.Provider == LdapMethod, cancellationToken) is { } previous)
             {
                 previous.Issuer = issuer;
