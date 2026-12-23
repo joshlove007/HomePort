@@ -86,6 +86,7 @@
                         <MudSelect T="string" @bind-Value="_ownerScope" Label="May only change items owned by" Dense="true"
                                    HelperText="Its tabs and gated apps belong to this owner; it can't touch anyone else's, HomePort's own included.">
                             <MudSelectItem T="string" Value="@("rigging")">Rigging</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("ship")">SHIP</MudSelectItem>
                             <MudSelectItem T="string" Value="@("external")">Another service (external)</MudSelectItem>
                         </MudSelect>
                     }

@@ -149,7 +149,7 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
     }
 
     /// <summary>
-    /// <c>Owner</c> (stored as <c>homeport</c>, <c>rigging</c> or <c>external</c>, <c>homeport</c> by default) and
+    /// <c>Owner</c> (stored as <c>homeport</c>, <c>rigging</c>, <c>ship</c> or <c>external</c>, <c>homeport</c> by default) and
     /// <c>OwnerRef</c> of a tab, category or gated app, indexed together so an owner's items are found by its own ids.
     /// </summary>
     private static void OwnedBy<T>(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T> entity)
@@ -157,8 +157,8 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
     {
         entity.Property<ItemOwner>(nameof(Tab.Owner))
             .HasConversion(new ValueConverter<ItemOwner, string>(
-                v => v == ItemOwner.Rigging ? "rigging" : v == ItemOwner.External ? "external" : "homeport",
-                v => v == "rigging" ? ItemOwner.Rigging : v == "external" ? ItemOwner.External : ItemOwner.HomePort))
+                v => v == ItemOwner.Rigging ? "rigging" : v == ItemOwner.External ? "external" : v == ItemOwner.Ship ? "ship" : "homeport",
+                v => v == "rigging" ? ItemOwner.Rigging : v == "external" ? ItemOwner.External : v == "ship" ? ItemOwner.Ship : ItemOwner.HomePort))
             .HasMaxLength(10)
             .HasDefaultValue(ItemOwner.HomePort);
         entity.HasIndex(nameof(Tab.Owner), nameof(Tab.OwnerRef));

@@ -100,6 +100,27 @@ public sealed class ServiceTokenTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task SHIP_can_own_items_of_its_own()
+    {
+        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var page = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null));
+        Assert.Null((await ApiTokensAdmin.CreateAsync(page, Service("ship", AgentScopes.Read), Cancel)).Error);
+        var ship = CallFor(scope, "ship", AgentScopes.Read)!;
+        Assert.Null(ship.MayChange(ItemOwner.Ship));
+        Assert.Equal("owner.not-yours", ship.MayChange(ItemOwner.Rigging)?.Code);
+
+        var reference = Unique("ship");
+        await _factory.UpdateAsync(async db =>
+        {
+            db.GatedApps.Add(new GatedApp { Host = reference + ".example.test", BackendUrl = "http://10.0.0.7:8080", Owner = ItemOwner.Ship, OwnerRef = reference });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        Assert.Equal(ItemOwner.Ship, await _factory.QueryAsync(db => db.GatedApps.Where(a => a.OwnerRef == reference).Select(a => a.Owner).SingleAsync(Cancel)));
+    }
+
+    [Fact]
     public async Task Tabs_and_gated_apps_belong_to_homeport_unless_said()
     {
         await _factory.UpdateAsync(async db =>

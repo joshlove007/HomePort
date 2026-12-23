@@ -97,7 +97,7 @@ Admin approves every plan, whatever its risk; [Plans](#plans) has the routes.
 
 ### Owners
 
-Tabs and gated apps have an **owner**: `homeport` (people in HomePort, the default), `rigging` or `external`, and an
+Tabs and gated apps have an **owner**: `homeport` (people in HomePort, the default), `rigging`, `ship` or `external`, and an
 `ownerRef`, the owner's own id for it (a Rigging app id). A token can be limited to one owner (`ownerScope`); a
 **service token** always is:
 
@@ -283,7 +283,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$SETUP_TOKEN" |
   with `setup.invalid-portalmode` (422). A change is audited as `config.update`; Admins switch it later on
   *Admin > Portal > Portal settings* or with [`PUT /portal/mode`](#portal-mode).
 - `agentToken.kind` `service` makes a service integration's token instead (Rigging, say): it must name whose items it
-  may change in `ownerScope` (`rigging` or `external`, see [Owners](#owners)); `scopes` defaults to `read` and
+  may change in `ownerScope` (`rigging`, `ship` or `external`, see [Owners](#owners)); `scopes` defaults to `read` and
   `config:plan`, `days` to 90.
 - The answer is `201`, `Cache-Control: no-store`. The agent token is in it once and nowhere else.
 - Audited as `user.create` and `setup.complete`, through `setup`.

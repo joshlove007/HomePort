@@ -1202,7 +1202,7 @@ session). Answers are JSON; errors are problem details with a stable `code`; eac
 
 | Route | Scope | Does |
 | --- | --- | --- |
-| `GET /api/admin/v1/gate/apps` | `gate:read` | Every app (`items`): its settings in the [import file's](#importing-gate-rules) words (`host`, `upstream`, `mode`, `group`, `enabled`, the timeouts, ...), plus `id`, `pathPrefix`, `tabId`, `owner` and `ownerRef` (who manages it: `homeport`, `rigging` or `external`, and their id for it), `sameOriginConfirmed`, `maintenance`, `whoGetsIn` (the summary sentence) and `health`. No secrets: the gate holds none. |
+| `GET /api/admin/v1/gate/apps` | `gate:read` | Every app (`items`): its settings in the [import file's](#importing-gate-rules) words (`host`, `upstream`, `mode`, `group`, `enabled`, the timeouts, ...), plus `id`, `pathPrefix`, `tabId`, `owner` and `ownerRef` (who manages it: `homeport`, `rigging`, `ship` or `external`, and their id for it), `sameOriginConfirmed`, `maintenance`, `whoGetsIn` (the summary sentence) and `health`. No secrets: the gate holds none. |
 | `GET /api/admin/v1/gate/apps/{id}` | `gate:read` | One app, the same way, with its `ETag`. |
 | `PATCH /api/admin/v1/gate/apps/{id}` | `gate:write` | Changes the fields the body gives, in the import file's words; the others stay. Answers `message` (the change in words, or `No change`) and the `app` as saved. |
 | `DELETE /api/admin/v1/gate/apps/{id}` | `gate:write` | Deletes the app as the editor does (an app made for a tab gives the tab its own address back, opening in a new window). Takes `If-Match`; answers `204`. |
