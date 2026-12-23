@@ -22,7 +22,10 @@ internal sealed record OidcPreset(string Id, string DefaultName, string DefaultS
 
         if (IsEntra && !string.IsNullOrWhiteSpace(settings.TenantId))
         {
-            return $"https://login.microsoftonline.com/{Uri.EscapeDataString(settings.TenantId.Trim())}/v2.0/.well-known/openid-configuration";
+            // With appid, Microsoft lists the keys that sign this app's tokens. An app with its own signing key (claims
+            // mapping or a custom certificate) is signed with a key the tenant-wide list doesn't have.
+            var url = $"https://login.microsoftonline.com/{Uri.EscapeDataString(settings.TenantId.Trim())}/v2.0/.well-known/openid-configuration";
+            return string.IsNullOrWhiteSpace(settings.ClientId) ? url : $"{url}?appid={Uri.EscapeDataString(settings.ClientId.Trim())}";
         }
 
         return FixedDiscoveryUrl;

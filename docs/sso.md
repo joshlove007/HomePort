@@ -215,7 +215,9 @@ Keycloak and any other provider that follows the standards. All of them are stor
 
 ### Signing-key pins
 
-HomePort checks every ID token's signature against the keys the provider publishes (its `jwks_uri`). If the provider's
+HomePort checks every ID token's signature against the keys the provider publishes (its `jwks_uri`). For Entra ID set
+up by tenant id, HomePort adds `?appid=<client id>` to Microsoft's discovery address, so an app with its own signing key
+(claims mapping or a custom certificate) checks too. A **Discovery URL** you type yourself is used as it is. If the provider's
 website were taken over, it could publish a key of its own and sign tokens for anyone. Pinning closes that gap:
 
 - The **Signing keys** card lists each key the provider publishes now: its key id, algorithm and RFC 7638 thumbprint
