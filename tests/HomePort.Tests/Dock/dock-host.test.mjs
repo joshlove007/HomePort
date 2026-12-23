@@ -136,8 +136,22 @@ test('a valid hello gets a welcome with the intersection of grants, posted to th
   assert.equal(welcome.message.version, 1);
   same(welcome.message.granted, ['theme', 'sections']);
   same(welcome.message.theme, { mode: 'dark' });
-  same(welcome.message.host, { name: 'HomePort', tab: '/tab/SHIP' });
+  same(welcome.message.host, { name: 'HomePort', tab: '/tab/SHIP', tabPath: '/tab/SHIP?at={path}' });
   assert.equal(host.of('ready').length, 1);
+});
+
+test('a tab link the rules refuse is left out, never cut short', () => {
+  const links = name => {
+    const pane = new FakePane(name, APP, ALL);
+    page(pane).receive(hello());
+    return sent(pane)[0].message.host;
+  };
+
+  same(links('a/b {path}'), { name: 'HomePort', tab: '/tab/a%2Fb%20%7Bpath%7D', tabPath: '/tab/a%2Fb%20%7Bpath%7D?at={path}' });
+  same(links('..'), { name: 'HomePort' });
+  same(links('back\\slash'), { name: 'HomePort' });
+  same(links('é'.repeat(50)), { name: 'HomePort' });
+  same(links('é'.repeat(41)), { name: 'HomePort', tab: '/tab/' + '%C3%A9'.repeat(41) });
 });
 
 test('no theme in the welcome when the app opted out of it', () => {
