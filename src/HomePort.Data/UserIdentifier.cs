@@ -107,6 +107,17 @@ public sealed class UserIdentifier
         }
     }
 
+    /// <summary>Whether the next save adds an account or changes an identifier of one (so its rows need syncing).</summary>
+    internal static bool HasChanges(HomePortDb db)
+    {
+        if (db.ChangeTracker.AutoDetectChangesEnabled)
+        {
+            db.ChangeTracker.DetectChanges();
+        }
+
+        return db.ChangeTracker.Entries<User>().Any(entry => entry.State == EntityState.Added || (entry.State == EntityState.Modified && ModifiedKinds(entry).Count > 0));
+    }
+
     /// <summary>
     /// Stops tracking the rows after every save, whether it worked or not. They're read afresh for every change: a
     /// long-lived context (a Blazor circuit) holding old ones would otherwise delete rows another context already

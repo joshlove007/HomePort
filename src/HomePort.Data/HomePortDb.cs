@@ -63,12 +63,19 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<UserIdentifier> UserIdentifiers => Set<UserIdentifier>();
 
+    // An account's identifier rows are read and written in one write-locked transaction (the caller's, else one of its
+    // own), so two saves changing the same account at once can't both keep the key they wrote.
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        using var transaction = Database.CurrentTransaction is null && UserIdentifier.HasChanges(this)
+            ? Database.BeginTransaction(System.Data.IsolationLevel.Serializable)
+            : null;
         try
         {
             UserIdentifier.SyncAsync(this, async: false, CancellationToken.None).GetAwaiter().GetResult();
-            return base.SaveChanges(acceptAllChangesOnSuccess);
+            var saved = base.SaveChanges(acceptAllChangesOnSuccess);
+            transaction?.Commit();
+            return saved;
         }
         finally
         {
@@ -78,10 +85,19 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
+        await using var transaction = Database.CurrentTransaction is null && UserIdentifier.HasChanges(this)
+            ? await Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
+            : null;
         try
         {
             await UserIdentifier.SyncAsync(this, async: true, cancellationToken);
-            return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+            var saved = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+            if (transaction is not null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+
+            return saved;
         }
         finally
         {
