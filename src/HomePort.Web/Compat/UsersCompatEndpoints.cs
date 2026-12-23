@@ -105,13 +105,14 @@ internal static class UsersCompatEndpoints
             return OrganizrResponse.Error("no data was sent", StatusCodes.Status422UnprocessableEntity);
         }
 
-        // Your own password or email address takes your current password (current_password), or a stolen session could
-        // replace either and take the account over. Checked before the write transaction: a directory can be slow.
+        // Your own user name, password or email address takes your current password (current_password), or a stolen session
+        // could replace one and take the account over (a new name can be another person's directory login). Checked before
+        // the write transaction: a directory can be slow.
         (string? Stamp, AdminError? Error) confirmation = default;
         if (caller.Id == id && ChangesCredential(target, body))
         {
             confirmation = await OwnerConfirmation.CheckAsync(
-                http, target, body.Text("current_password"), "Send current_password to change your own password or email address.");
+                http, target, body.Text("current_password"), "Send current_password to change your own user name, password or email address.");
             // The check may have left the account tracked, as it was before the transaction.
             db.ChangeTracker.Clear();
         }
@@ -159,9 +160,10 @@ internal static class UsersCompatEndpoints
         return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "User info updated");
     }
 
-    /// <summary>Whether the body gives a new password or another primary email address, where reset links go.</summary>
+    /// <summary>Whether the body gives another user name to sign in with, a new password or another address for reset links.</summary>
     private static bool ChangesCredential(User user, CompatBody body) =>
         !string.IsNullOrEmpty(body.Text("password")) ||
+        (body.Text("username")?.Trim() is { Length: > 0 } username && !UserRules.SameIdentifier(username, user.Username)) ||
         (body.Text("email")?.Trim() is { Length: > 0 } email && !UserRules.SameIdentifier(email, user.Email));
 
     /// <summary>The PUT rules, in the spec's order. Nothing is saved when one fails.</summary>

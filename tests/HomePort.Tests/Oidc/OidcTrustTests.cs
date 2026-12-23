@@ -309,11 +309,14 @@ public sealed class OidcTrustTests : IDisposable
         var asciiCase = await _test.AddUserAsync("Imp", GroupLevels.User);
         var umlautCase = await _test.AddUserAsync("Änne", GroupLevels.User);
 
-        // ASCII case is the same name to the database; a non-ASCII letter's case makes another name.
+        // ASCII case is the same name to the database; a non-ASCII letter's case makes another name (so, renaming yourself,
+        // it takes the password).
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == umlautCase.Id).ExecuteUpdateAsync(
+            u => u.SetProperty(x => x.PasswordHash, new PasswordHasher<User>().HashPassword(umlautCase, "Aenne-pass-1")), Ct));
         foreach (var (user, newName) in new[] { (asciiCase, "IMP"), (umlautCase, "änne") })
         {
             using var client = await _test.SignedInClientAsync(user);
-            (await CompatCalls.PutAsync(client, $"/api/v2/users/{user.Id}", new { username = newName })).AssertSuccess("User info updated");
+            (await CompatCalls.PutAsync(client, $"/api/v2/users/{user.Id}", new { username = newName, current_password = "Aenne-pass-1" })).AssertSuccess("User info updated");
         }
 
         Assert.True((await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == asciiCase.Id, Ct))).IdentifiersTrusted);

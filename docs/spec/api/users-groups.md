@@ -71,7 +71,7 @@ Conventions: [index.md](index.md). Tables: [../data-model.md](../data-model.md).
   8. `locked`, `image`, `plex_token`, `auth_service` accepted as given (image HTML-escaped).
      HomePort SHOULD restrict `auth_service`/`plex_token` to self-service flows.
 * HomePort MUST ask for the caller's current password, sent as `current_password`, when they change their own
-  `password` or `email`; missing or wrong -> **403**, nothing saved (deliberate divergence, security).
+  `username`, `password` or `email`; missing or wrong -> **403**, nothing saved (deliberate divergence, security).
 * **200** `"User info updated"`.
 
 ## DELETE /api/v2/users/{id}

@@ -92,9 +92,10 @@ Because reset links go there, changing them is sensitive:
 
 - On their own profile, people give their current password (HomePort's or the directory's) to change them. An account
   with no password (single sign-on only) can't change them itself; an admin can.
-- On the Organizr-compatible `PUT /api/v2/users/{id}`, changing your own password or primary email address also takes
-  your current password, as `current_password`. Otherwise a stolen session could replace either and get past the check
-  above. Accounts with no password ask an admin.
+- On the Organizr-compatible `PUT /api/v2/users/{id}`, changing your own user name, password or primary email address
+  also takes your current password, as `current_password`. Otherwise a stolen session could replace one and get past
+  the check above. Accounts with no password ask an admin.
+- Admins change their own other addresses on their profile too; *Admin > Users* refuses it, since it asks for no password.
 - For an API token, changing them is High risk.
 - Every change made in HomePort is audited, and the addresses known before it get a notice.
 - Addresses a directory or single sign-on provider manages stay read-only and come from there. A provider that doesn't

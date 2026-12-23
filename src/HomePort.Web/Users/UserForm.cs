@@ -99,6 +99,10 @@ internal static class UserFormSave
 
         var known = MailAddresses.Of(user);
         var othersChange = OtherEmailChanges.Differ(user, form.OtherEmailList());
+        if (othersChange && caller.Id == id)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "Change your own other email addresses on your profile page, where you confirm with your password.");
+        }
         var changed = new List<string>();
         var identifierChanged = false;
         var username = form.Username.Trim();

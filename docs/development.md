@@ -241,8 +241,8 @@ attributes section (`Components/Admin/UserAttributesSection.razor`, Admins only)
   current password again (`OwnerConfirmation`, checked like a sign-in; accounts without a password can't), a token
   needs `admin:high`, sent reset links stop working, the change is audited and the addresses known before it are
   emailed once it's committed (`HomePortDb.OnCommit`). So that the check can't be walked around, the compat
-  `PUT /api/v2/users/{id}` asks the same of anyone changing their own password or primary address
-  (`current_password`).
+  `PUT /api/v2/users/{id}` asks the same of anyone changing their own user name, password or primary address
+  (`current_password`), and `UserFormSave` (the Users page) refuses changes to your own other addresses.
 - **Sign-in names.** The password sign-in finds the account by user name, else by principal name or primary
   address when exactly one account has it (`UserIdentity.FindForSignInAsync`); several accounts mean none, with the
   same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the

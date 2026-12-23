@@ -427,6 +427,10 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
         Assert.Null(await SaveAsync(local, f => (f.Email, f.DisplayName, f.OtherEmails) = (null, "Pia", "pia.alt@example.test\nPIA.ALT@example.test")));
         var pia = await fixture.ReloadAsync(local.Id);
         Assert.Equal(((string?)null, "Pia", "pia.alt@example.test"), (pia.Email, pia.DisplayName, pia.OtherEmails));
+        // Their own other addresses get reset links, and this page never asks for the password.
+        Assert.Equal("Change your own other email addresses on your profile page, where you confirm with your password.",
+            await SaveAsync(admin, f => f.OtherEmails = "session.thief@example.test"));
+        Assert.Null((await fixture.ReloadAsync(admin.Id)).OtherEmails);
 
         using var client = await fixture.Factory.SignedInClientAsync(admin);
         (await PutAsync(client, $"/api/v2/users/{ola.Id}", new { email = "" })).AssertError(HttpStatusCode.Conflict, "Email was set but empty");

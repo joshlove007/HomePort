@@ -258,11 +258,13 @@ public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
         var before = await _factory.QueryAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id));
 
         (await PutAsync(client, path, new { password = "attacker-password" }))
-            .AssertError(HttpStatusCode.Forbidden, "Send current_password to change your own password or email address.");
+            .AssertError(HttpStatusCode.Forbidden, "Send current_password to change your own user name, password or email address.");
+        (await PutAsync(client, path, new { username = Unique("someone-else") }))
+            .AssertError(HttpStatusCode.Forbidden, "Send current_password to change your own user name, password or email address.");
         (await PutAsync(client, path, new { email = "attacker@example.test", current_password = "a-guess" }))
             .AssertError(HttpStatusCode.Forbidden, "Your current password isn't right. Nothing was changed.");
         var after = await _factory.QueryAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id));
-        Assert.Equal((before.Email, before.PasswordHash), (after.Email, after.PasswordHash));
+        Assert.Equal((before.Username, before.Email, before.PasswordHash), (after.Username, after.Email, after.PasswordHash));
 
         (await PutAsync(client, path, new { email = "mine@example.test", current_password = "own-password-1" })).AssertSuccess("User info updated");
         Assert.Equal("mine@example.test", await _factory.QueryAsync(db => db.Users.Where(u => u.Id == user.Id).Select(u => u.Email).SingleAsync()));

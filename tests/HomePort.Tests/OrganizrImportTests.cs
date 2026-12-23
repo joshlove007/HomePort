@@ -1398,10 +1398,15 @@ public sealed class OrganizrImportTests
             var store = new SettingsStore(db, TimeProvider.System);
             var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, Cancel);
             ldap.Attributes.NotSynced = ["Username"];
+            // Renaming yourself takes your password; with the directory off for sign-in it's HomePort's.
+            ldap.Enabled = false;
             await store.SaveAsync(LdapSettings.Section, ldap, Cancel);
+            var row = await db.Users.SingleAsync(u => u.Id == 3, Cancel);
+            row.PasswordHash = LocalPasswords.Hash(row, "Carol-pass-1");
+            await db.SaveChangesAsync(Cancel);
         });
         // Carol renames herself the way HomePort does it, which stops trusting her name for single sign-on.
-        (await CompatCalls.PutAsync(client, "/api/v2/users/3", new { username = "caroline" })).AssertSuccess("User info updated");
+        (await CompatCalls.PutAsync(client, "/api/v2/users/3", new { username = "caroline", current_password = "Carol-pass-1" })).AssertSuccess("User info updated");
         var links = await factory.QueryAsync(db => db.ExternalLogins.Where(l => l.UserId == 3).Select(l => l.Provider).OrderBy(p => p).ToListAsync(Cancel));
 
         var report = await RunAsync(factory, organizr, apply: true);
