@@ -202,7 +202,9 @@ Admin → Single sign-on (or on the setup page right after turning it on).
 
 **Linking admins automatically** (`linkAdmins`, any provider, off by default, Admins only). With it on, an Admin or
 Co-Admin's first sign-in with that provider links the account matched like anyone's (a trusted user name, or a verified
-email on exactly one account whose names HomePort trusts), even when the account already uses another provider. Turning
+email on exactly one account whose names HomePort trusts), even when the account already uses another provider. The link
+is saved only once any second step passes, and an admin with a HomePort two-factor code is asked for it on that sign-in
+unless the provider proved a second step. Turning
 it on raises a security alert, and each such link is in the audit log. Whoever controls a matching account at the
 provider then gets that admin account, so leave it off where people can register themselves.
 

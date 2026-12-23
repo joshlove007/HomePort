@@ -226,6 +226,13 @@ internal static partial class OidcFlow
             : await OidcAccounts.GroupAfterMappingAsync(db, settings, user, redeemed.MappedGroup, updateGroups, cancellationToken);
         var account = new OidcAccountUpdate(
             identity.Issuer, identity.Subject, redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), attributes);
+        // An account found but not linked yet is an admin the provider may link, once the second step passes.
+        var linkingAdmin = user is not null && !await db.ExternalLogins.AnyAsync(
+            l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
+        if (linkingAdmin)
+        {
+            account = account with { LinkAdminVouched = identity.IdentifiersVouched };
+        }
 
         void RememberClaims(User signingIn)
         {
@@ -235,7 +242,7 @@ internal static partial class OidcFlow
             }
         }
 
-        if (user is not null)
+        if (user is not null && !linkingAdmin)
         {
             RememberClaims(user);
         }
@@ -266,9 +273,11 @@ internal static partial class OidcFlow
         // The second step, judged on the group the person landed in after group mapping.
         var proved = OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr);
         var retryAcr = OidcAssurance.RetryAcr(provider, redeemed.Discovery);
-        var needsCodeAnswer = !(provider.TrustProviderTwoFactor && proved) && (!provider.TrustProviderTwoFactor || OidcAssurance.Requires(provider.TwoFactor, group));
+        // Linking an admin always asks for their HomePort code when they have one, unless the provider proved a second step.
+        var needsCodeAnswer = !(provider.TrustProviderTwoFactor && proved) &&
+                              (!provider.TrustProviderTwoFactor || linkingAdmin || OidcAssurance.Requires(provider.TwoFactor, group));
         var hasCode = needsCodeAnswer && user is not null && await services.GetRequiredService<PasswordSignIn>().HasTwoFactorAsync(user, cancellationToken);
-        var step = OidcAssurance.Decide(provider, group, proved, pending.Retried, retryAcr is not null, hasCode);
+        var step = OidcAssurance.Decide(provider, group, proved, pending.Retried, retryAcr is not null, hasCode, linkingAdmin);
         var info = OidcSessionInfo.From(
             providerId, redeemed.IdClaims, step == TwoFactorStep.Continue && provider.TrustProviderTwoFactor && proved ? OidcAssurance.ByProvider : null,
             provider.KeepsIdTokenHint ? OidcSessionInfo.ProtectIdToken(services, tokens.IdToken) : null);
@@ -336,7 +345,9 @@ internal static partial class OidcFlow
         var loggedOut = LoggedOut(services, info, account);
         var (group, stamp) = await OidcAccounts.RefreshAsync(
             db, config.Global, info.ProviderId, name, account.Issuer, account.Subject, account.MappedGroup, account.UpdateGroups, user.Id, now,
-            services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp, loggedOut: loggedOut);
+            services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp, loggedOut: loggedOut,
+            // Only while the provider may still link admins.
+            linkAdminVouched: provider.LinkAdmins ? account.LinkAdminVouched : null);
         // A promotion by the mapping may have replaced the stamp; the rest of this sign-in runs under the new one.
         expectedStamp = stamp;
         // The last-Admin rule may have decided differently by the time the mapping was saved.

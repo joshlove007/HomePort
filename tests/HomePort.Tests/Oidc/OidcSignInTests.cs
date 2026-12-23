@@ -551,6 +551,21 @@ public sealed class OidcSignInTests : IDisposable
     }
 
     [Fact]
+    public async Task A_refused_second_step_leaves_no_admin_link()
+    {
+        await _test.ConfigureAsync(provider: p =>
+        {
+            p.LinkAdmins = true;
+            p.TwoFactor = OidcProviderSettings.TwoFactorAdmins;
+        });
+        await _test.AddUserAsync("alice", GroupLevels.Admin, "alice@example.test");
+
+        await FailedSignInAsync();
+
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
+    }
+
+    [Fact]
     public async Task After_the_first_link_only_the_subject_counts()
     {
         await _test.ConfigureAsync();
