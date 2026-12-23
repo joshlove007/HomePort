@@ -113,7 +113,6 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 
     private readonly SemaphoreSlim _reloading = new(1, 1);
     private long _revision;
-    private bool _loaded;
     private Snapshot _current = Snapshot.Off;
     private string? _sharedCookieDomain;
     private EndpointDataSource? _endpoints;
@@ -271,16 +270,14 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             }
 
             var routes = byHost.Values.Concat(byPrefix).OrderBy(route => route.Id).ToList();
-            var previous = Volatile.Read(ref _current);
             await Dock.DockGate.RecordRoutesAsync(db, scope.ServiceProvider.GetRequiredService<SettingsStore>(),
-                previous.ByHost.Keys, byHost.Keys, _loaded, cancellationToken);
+                byHost.Keys, cancellationToken);
             proxy.Update([.. routes.Select(ToRouteConfig)], [.. routes.Select(ToClusterConfig)]);
             // Longest prefix first, so /apps/x wins over a (never reserved, but possible) /apps.
             Volatile.Write(ref _current, new Snapshot(enabled, byHost.ToFrozenDictionary(StringComparer.Ordinal), [.. byPrefix.OrderByDescending(route => route.PathPrefix!.Length)])
             {
                 ForwardAuthByHost = forwardAuth.ToFrozenDictionary(StringComparer.Ordinal),
             });
-            _loaded = true;
             // Whatever changed (an app, the gate, where the shared cookie goes) may have fixed a loop: count afresh.
             loops.ForgetAll();
             LogReloaded(logger, enabled ? "on" : "off", routes.Count);

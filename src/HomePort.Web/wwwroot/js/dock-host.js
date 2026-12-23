@@ -90,7 +90,7 @@
   const queued = new WeakMap();
   // A docked tab's pane, or a surface's box on another HomePort page (§8.3, DockSurfaceFrame.razor): each with its own
   // frame, handshake and state. "pane" below means either.
-  const panes = () => [...document.querySelectorAll('.hp-pane[data-dock-origin]:not([data-dock-pause])')];
+  const panes = () => [...document.querySelectorAll('.hp-pane[data-dock-origin]')].filter(pane => !pane.dataset.dockPause);
   const surfaces = () => [...document.querySelectorAll('.hp-dock-surface[data-dock-origin]')];
   const hosts = () => [...panes(), ...surfaces()];
   const isSurface = pane => pane.classList.contains('hp-dock-surface');

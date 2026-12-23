@@ -111,10 +111,8 @@ internal static class DockGate
     }
 
     /// <summary>Gate reloads record a serving transition, so turning it off and on cannot revive an old pairing.</summary>
-    internal static Task RecordRoutesAsync(HomePortDb db, SettingsStore settings, IEnumerable<string> previous, IEnumerable<string> current,
-        bool hadSnapshot, CancellationToken cancellationToken)
+    internal static Task RecordRoutesAsync(HomePortDb db, SettingsStore settings, IEnumerable<string> current, CancellationToken cancellationToken)
     {
-        var before = previous.ToHashSet(StringComparer.Ordinal);
         var after = current.ToHashSet(StringComparer.Ordinal);
         return DockApps.UpdateAsync(db, settings, apps =>
         {
@@ -128,7 +126,7 @@ internal static class DockGate
 
                 var host = GateSettings.NormalizeHostName(app.IdnHost);
                 var serving = after.Contains(host);
-                if (!dock.GatedChanged && (dock.Gated != serving || (hadSnapshot && before.Contains(host) != serving)))
+                if (!dock.GatedChanged && dock.Gated != serving)
                 {
                     dock.GatedChanged = true;
                     dock.GatedPaused = true;
