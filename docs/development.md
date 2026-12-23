@@ -1052,7 +1052,8 @@ microphone and screen capture are off by default; a tab that needs them (a video
   and a choice of referrer policy (`no-referrer`, `origin`, `strict-origin`, `strict-origin-when-cross-origin`,
   `same-origin`, or the page's default). Unticking `allow-same-origin` warns that an app behind the gate won't load;
   ticking `allow-top-navigation` warns that the app can replace HomePort without a click. Choosing Custom the first
-  time starts from what the tab had, including no sandbox at all (the editor says so until a box is ticked). Saved values go through `PortalSettings.Tokens` (lowercase words and dashes
+  time starts from what the tab had, including no sandbox at all (the editor says so until a box is ticked, and offers
+  to start from Recommended's sandbox). Saved values go through `PortalSettings.Tokens` (lowercase words and dashes
   only); a null sandbox leaves the attribute out, while an explicitly empty list renders `sandbox=""` (nothing allowed).
   An unknown preset number reads as Recommended. Existing Custom rows with null are converted to explicitly empty
   once at startup, so an upgrade doesn't silently remove their sandbox.
