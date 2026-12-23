@@ -1188,6 +1188,16 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task Health_checks_cover_apps_forward_auth_decides_for_while_the_gate_is_off()
+    {
+        var host = await AddAppAsync("health", app => app.MinGroupId = GroupLevels.User);
+        var config = Factory.Services.GetRequiredService<HomePort.Web.Gate.Proxy.GateConfig>();
+
+        Assert.DoesNotContain(config.Routes, route => route.Host == host);
+        Assert.Contains(config.HealthRoutes, route => route.Host == host);
+    }
+
+    [Fact]
     public async Task App_checks_are_written_to_the_access_log()
     {
         var host = await AddAppAsync("logged", app => app.MinGroupId = GroupLevels.User);

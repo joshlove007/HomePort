@@ -143,11 +143,11 @@
                                 <MudTooltip Inline="true" Text="@GroupTip(context.MinGroupId)">@GateSummary.GroupLabel(context.MinGroupId, Names)</MudTooltip>
                             </MudTd>
                             <MudTd DataLabel="Status">
-                                @if (!Config.Enabled)
+                                @if (!Config.Enabled && context.PathPrefix is not null)
                                 {
-                                    @* The note above the table says why. *@
+                                    @* Only the gate serves a path-mode app, and the note above the table says it's off. *@
                                 }
-                                else if (Loops.LastLoop(context.Id) is { } loopedAt)
+                                else if (Config.Enabled && Loops.LastLoop(context.Id) is { } loopedAt)
                                 {
                                     <StatusBadge Status="AdminStatus.Problem" Label="Sign-in loops" Title="@LoopTitle(context, loopedAt)" />
                                 }

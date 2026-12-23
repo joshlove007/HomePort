@@ -874,9 +874,9 @@ HomePort, so don't give an app a name that's already in use there.
 ## Health, maintenance and logs
 
 - Every enabled backend is checked once a minute (an HTTP GET with a 5 second limit, four at a time). Any HTTP answer is
-  "up"; a refused connection or a timeout is "down". The status shows on Admin > Gate while the gate is on; while
-  **Proxy the hosts below** is off, one note above the table says the hosts aren't proxied yet (with **Turn on**) and the
-  Status column stays empty.
+  "up"; a refused connection or a timeout is "down". The status shows on Admin > Gate; while **Proxy the hosts below** is
+  off, one note above the table says the hosts aren't proxied yet (with **Turn on**), and apps with a host of their own
+  are still checked, for forward auth ([below](#gate-or-any-proxy)).
 - The backend check can't see sign-in, so the gate watches for it too: a signed-in browser that an app sends back to
   sign in 4 times within 30 seconds is in a **sign-in loop**. Instead of another round (and the browser's "too many
   redirects"), HomePort's sign-in page shows a card saying the app didn't get the sign-in and what to change, and the
@@ -1006,7 +1006,7 @@ HomePort as the proxy. Those options say **Needs HomePort as the proxy** in the 
 | Seerr sign-on | Yes | `connect.sid` sits on the shared cookie domain. |
 | Path mode (an app under HomePort's address) | No | HomePort owns that address. |
 | Maintenance page | Traefik, Caddy | With `maintenance=1` on a check that names the app (`app=auto` or `app=<host>`, [forward-auth.md](forward-auth.md#authcheck)); otherwise the app stays reachable. |
-| Health checks | Partly | They only run while the gate is on (**Proxy the hosts below**). |
+| Health checks | Yes | HomePort checks each app's backend address itself, gate on or off (apps with a host of their own). |
 | Idle and connect timeouts, upload limit | No | Set them in your proxy. |
 | Send the public host name | No | Your proxy decides the `Host` the app gets. |
 | Removing identity headers the browser sent | No | Your proxy must (see the snippets in [forward-auth.md](forward-auth.md)). |

@@ -216,6 +216,11 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         return name != PortalHost && snapshot.ByHost.TryGetValue(name, out var route) ? route : null;
     }
 
+    /// <summary>
+    /// The apps health checks cover: those the gate serves, and, whether or not it's on, those forward auth decides for.
+    /// </summary>
+    public IReadOnlyList<GateRoute> HealthRoutes => [.. Routes.UnionBy(Volatile.Read(ref _current).ForwardAuthByHost.Values, route => route.Id)];
+
     public GateRoute? Find(int id) => Routes.FirstOrDefault(route => route.Id == id);
 
     /// <summary>
