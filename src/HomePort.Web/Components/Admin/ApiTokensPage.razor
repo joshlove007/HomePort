@@ -558,7 +558,7 @@
             <MudTd>
                 @if (revocable && context.IsActive(_now))
                 {
-                    @if (string.Equals(context.Owner, Caller.Username, StringComparison.OrdinalIgnoreCase))
+                    @if (context.OwnerId == Caller.Id)
                     {
                         <MudIconButton Icon="@Icons.Material.Outlined.MoreTime" Size="Size.Small"
                                        aria-label="@($"Extend {context.Name}{(context.Shown is { } start ? $" ({start})" : null)}")" title="Extend token" OnClick="@(() => OpenExtend(context))" />
