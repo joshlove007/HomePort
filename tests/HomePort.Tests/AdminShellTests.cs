@@ -460,7 +460,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         var coAdminPalette = Regex.Match(await GetHtmlAsync(coAdmin, "/admin/portal"), "<div id=\"hp-palette\".*?</ul>", RegexOptions.Singleline).Value;
 
         var sections = AdminNav.Items.Where(item => item.IsSection && item.Parent == "/admin/portal").ToList();
-        Assert.Equal(["Installable app", "Navigation", "Showing apps inside HomePort"], sections.Select(s => s.Title).Order());
+        Assert.Equal(["Full portal or front door only", "Installable app", "Navigation", "Showing apps inside HomePort"], sections.Select(s => s.Title).Order());
         Assert.All(sections, section =>
         {
             Assert.StartsWith("/admin/portal#", section.Href, StringComparison.Ordinal);
