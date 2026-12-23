@@ -10,6 +10,8 @@ using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
 using HomePort.Web.Dock;
 using HomePort.Web.Tabs;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using static HomePort.Tests.CompatCalls;
@@ -455,6 +457,54 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
         var audit = await Factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Via == $"api:{tokenId}" && a.Action != "api.refused").OrderBy(a => a.Id).Select(a => a.Action).ToListAsync(Cancel));
         Assert.Equal(["tab.create", "tab.update"], audit);
     }
+
+    [Fact]
+    public async Task Put_by_name_decodes_once_and_keeps_the_route_name_authoritative()
+    {
+        var (token, _) = await AgentAsync(AgentScopes.ConfigApply);
+        var suffix = Unique("name");
+        var slash = $"Movies/{suffix}";
+        var literal = $"Literal%2F{suffix}";
+        var unicode = $"Café-{suffix}";
+        const string body = """{"url":"https://example.test/","image":"x.png"}""";
+        var withName = $$"""{"name":"{{slash}}","url":"https://example.test/","image":"x.png"}""";
+
+        using var created = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{Uri.EscapeDataString(slash)}", token, withName);
+        using var retry = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{Uri.EscapeDataString(slash)}", token, body);
+        // TestServer's URI handling collapses %252F before it fills Request.Path; Kestrel keeps the raw target.
+        var literalCreated = await RawPutAsync(literal, token, $$"""{"name":"{{literal}}","url":"https://example.test/","image":"x.png"}""");
+        var literalRetry = await RawPutAsync(literal, token, body);
+        using var unicodeCreated = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{Uri.EscapeDataString(unicode)}", token, body);
+        using var unicodeRetry = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{Uri.EscapeDataString(unicode)}", token, body);
+        using var mismatch = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{Uri.EscapeDataString(unicode)}", token,
+            $$"""{"name":"{{unicode.Replace("é", "É", StringComparison.Ordinal)}}","url":"https://example.test/","image":"x.png"}""");
+        using var authoritative = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{Uri.EscapeDataString("Case-" + suffix)}", token,
+            $$"""{"name":"case-{{suffix}}","url":"https://example.test/","image":"x.png"}""");
+
+        Assert.True(created.StatusCode == HttpStatusCode.Created, await created.Content.ReadAsStringAsync(Cancel));
+        Assert.True(retry.StatusCode == HttpStatusCode.OK, await retry.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal(slash, JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("name").GetString());
+        Assert.Equal(StatusCodes.Status201Created, literalCreated.Response.StatusCode);
+        Assert.Equal(StatusCodes.Status200OK, literalRetry.Response.StatusCode);
+        Assert.Equal(literal, await Factory.QueryAsync(db => db.Tabs.Where(t => t.Name == literal).Select(t => t.Name).SingleAsync(Cancel)));
+        Assert.Equal(HttpStatusCode.Created, unicodeCreated.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, unicodeRetry.StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, mismatch.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, authoritative.StatusCode);
+        Assert.Equal("Case-" + suffix, JsonElement.Parse(await authoritative.Content.ReadAsStringAsync(Cancel)).GetProperty("name").GetString());
+    }
+
+    private Task<Microsoft.AspNetCore.Http.HttpContext> RawPutAsync(string name, string token, string body) =>
+        Factory.Server.SendAsync(http =>
+        {
+            http.Request.Method = "PUT";
+            http.Request.Path = $"{Base}/tabs/by-name/{name}";
+            http.Request.Headers.Authorization = "Bearer " + token;
+            http.Request.Headers[HomePortFactory.RemoteAddressHeader] = "203.0.113.1";
+            http.Request.ContentType = "application/json";
+            http.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
+            http.Features.Get<IHttpRequestFeature>()!.RawTarget = $"{Base}/tabs/by-name/{Uri.EscapeDataString(name)}";
+        }, Cancel);
 
     [Fact]
     public async Task Frame_check_and_reachable_ask_the_tabs_own_app_and_the_check_is_kept_for_the_portal()

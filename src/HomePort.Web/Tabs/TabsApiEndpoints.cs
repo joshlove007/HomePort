@@ -4,6 +4,7 @@ using HomePort.Web.AdminApi;
 using HomePort.Web.Dock;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
+using HomePort.Web.Users;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -258,12 +259,13 @@ internal static class TabsApiEndpoints
             return problem!;
         }
 
-        name = name.Trim();
-        if (sent.Contains("name") && !string.Equals(body.Name?.Trim(), name, StringComparison.OrdinalIgnoreCase))
+        name = NameAsTyped(request.HttpContext, name).Trim();
+        if (sent.Contains("name") && !UserRules.SameIdentifier(body.Name?.Trim(), name))
         {
             return ApiBody.Invalid("The body's name isn't the one in the address. Rename a tab with PATCH /tabs/{id}.");
         }
 
+        sent.Remove("name");
         Tab? created = null;
         int? existing = null;
         TabEdit? edit = null;
@@ -283,7 +285,7 @@ internal static class TabsApiEndpoints
                 return new AdminError(StatusCodes.Status412PreconditionFailed, "There's no tab with that name any more.", Code: "precondition-failed");
             }
 
-            body.Name ??= name;
+            body.Name = name;
             (created, var refused, errors) = await CreateTabAsync(call, body, new HashSet<string>(sent, sent.Comparer) { "name" }, cancellationToken);
             return refused;
         }, cancellationToken);
@@ -299,6 +301,21 @@ internal static class TabsApiEndpoints
 
         var view = (await ContextAsync(call, cancellationToken)).View(created!);
         return ETags.With(TypedResults.Created($"{AdminApiEndpoints.BasePath}/tabs/{view.Id}", view), view.ETag);
+    }
+
+    /// <summary>ASP.NET keeps encoded slashes in route values; decode the raw segment once, without decoding a literal %2F twice.</summary>
+    private static string NameAsTyped(HttpContext http, string routeValue)
+    {
+        var target = http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestFeature>()?.RawTarget;
+        if (string.IsNullOrEmpty(target))
+        {
+            target = http.Request.Path.ToUriComponent();
+        }
+
+        var path = target.Split('?', 2)[0].TrimEnd('/');
+        var segment = path[(path.LastIndexOf('/') + 1)..];
+        var asRouted = Uri.UnescapeDataString(segment.Replace("%2F", "%252F", StringComparison.OrdinalIgnoreCase));
+        return asRouted == routeValue ? Uri.UnescapeDataString(segment) : routeValue;
     }
 
     internal sealed record FrameCheckAnswer(string Verdict, string Message, bool SuggestNewWindow);
