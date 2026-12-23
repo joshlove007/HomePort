@@ -62,6 +62,8 @@ public sealed class DashboardImportTests
         Assert.NotNull(DashboardImport.Parse("sections: [").Error);
         // Aliases could stand for billions of entries.
         Assert.Contains("aliases", DashboardImport.Parse("a: &a [x]\nsections: [*a, *a]").Error, StringComparison.Ordinal);
+        var flow = DashboardImport.Parse("{sections: [{name: Network, items: [{title: Router, url: 'https://router.example'}]}]}");
+        Assert.Equal("Router", Assert.Single(flow.Links).Name);
     }
 
     [Fact]
@@ -73,11 +75,11 @@ public sealed class DashboardImportTests
         var admin = new CurrentUser(null, "admin", GroupLevels.Admin, null);
         DashboardLink[] links = [new("Plex", "https://plex.example.com", "Media", "dashboard-icons::plex"), new("Sonarr", "https://sonarr.example.com", "media", "fontawesome::link")];
 
-        Assert.Null(await AdminWrite.RunAsync(db, () => DashboardImport.AddAsync(db, admin, TimeProvider.System, links, GroupLevels.Admin, Cancel), Cancel));
+        Assert.Null(await AdminWrite.RunAsync(db, () => DashboardImport.AddAsync(db, admin, TimeProvider.System, links, GroupLevels.AnySignedIn, Cancel), Cancel));
 
         var category = await db.Categories.AsNoTracking().SingleAsync(c => c.Name == "Media", Cancel);
         var tabs = await db.Tabs.AsNoTracking().Where(t => t.CategoryId == category.CategoryId).OrderBy(t => t.Order).ToListAsync(Cancel);
         Assert.Equal(["Plex", "Sonarr"], tabs.Select(t => t.Name));
-        Assert.All(tabs, t => Assert.Equal((TabType.NewWindow, GroupLevels.Admin, true), (t.Type, t.GroupId, t.Enabled)));
+        Assert.All(tabs, t => Assert.Equal((TabType.NewWindow, GroupLevels.AnySignedIn, true), (t.Type, t.GroupId, t.Enabled)));
     }
 }

@@ -14,9 +14,9 @@
 <ChildContent>
 <BrowserZone>
 <MudStack Spacing="3" Class="hp-form-column">
-    <MudTextField T="string" @bind-Value="_text" Label="services.yaml, conf.yml or a Homarr config" Lines="10" Variant="Variant.Outlined"
-                  HelperText="Paste it here, or choose the file below." />
-    <DropZone Id="dashboard-file" What="the file" Accept=".yaml,.yml,.json" MaxBytes="DashboardImport.MaxLength" OnChange="ReadFileAsync" />
+    <MudTextField T="string" Value="_text" ValueChanged="Typed" Label="services.yaml, conf.yml or a Homarr config" Lines="10" Variant="Variant.Outlined"
+                  MaxLength="DashboardImport.MaxPasteLength" HelperText="Paste it here, or choose the file below (needed over 100,000 characters)." />
+    <DropZone Id="dashboard-file" What="the file" Accept=".yaml,.yml,.json" MaxBytes="DashboardImport.MaxLength" OnChange="ReadFileAsync" Selected="@_file?.Name" />
     <div>
         <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="PreviewAsync">Preview</MudButton>
     </div>
@@ -66,6 +66,9 @@
     }
 
     private string _text = string.Empty;
+
+    // A chosen file stays on the server rather than going into the text box.
+    private (string Name, string Content)? _file;
     private string? _problem;
     private List<Row> _rows = [];
     private List<Group> _groups = [];
@@ -76,16 +79,18 @@
     private protected override async Task LoadAsync() =>
         _groups = await ReadAsync(db => db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync());
 
+    private void Typed(string text) => (_text, _file) = (text, null);
+
     private async Task ReadFileAsync(InputFileChangeEventArgs e)
     {
         using var reader = new StreamReader(e.File.OpenReadStream(DashboardImport.MaxLength));
-        _text = await reader.ReadToEndAsync();
+        _file = (e.File.Name, await reader.ReadToEndAsync());
         await PreviewAsync();
     }
 
     private async Task PreviewAsync()
     {
-        var (links, problem) = DashboardImport.Parse(_text);
+        var (links, problem) = DashboardImport.Parse(_file?.Content ?? _text);
         var taken = (await ReadAsync(db => db.Tabs.AsNoTracking().Select(t => t.Name).ToListAsync())).ToHashSet(StringComparer.OrdinalIgnoreCase);
         _problem = problem;
         _rows = [.. links.Select(link => new Row(link, taken.Add(link.Name) ? null : "a tab has this name already"))];

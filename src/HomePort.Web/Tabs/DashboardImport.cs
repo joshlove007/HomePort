@@ -19,6 +19,9 @@ internal sealed record DashboardLink(string Name, string Url, string Category, s
 internal static class DashboardImport
 {
     public const int MaxLength = 512 * 1024;
+
+    /// <summary>What fits in the page's text box: a paste crosses the circuit in one message.</summary>
+    public const int MaxPasteLength = 100_000;
     public const int MaxLinks = 500;
     private const int MaxDepth = 5;
 
@@ -37,12 +40,7 @@ internal static class DashboardImport
         var links = new List<DashboardLink>();
         try
         {
-            if (text.TrimStart().StartsWith('{'))
-            {
-                using var json = JsonDocument.Parse(text);
-                Homarr(json.RootElement, links);
-            }
-            else
+            if (!TryHomarr(text, links))
             {
                 // Aliases let a few lines stand for billions of nodes, which would tie up a server thread.
                 var parser = new Parser(new StringReader(text));
@@ -87,7 +85,7 @@ internal static class DashboardImport
     public static async Task<AdminError?> AddAsync(
         HomePortDb db, CurrentUser caller, TimeProvider time, IReadOnlyList<DashboardLink> links, int groupId, CancellationToken cancellationToken)
     {
-        if (!await db.Groups.AnyAsync(g => g.Id == groupId, cancellationToken))
+        if (groupId != GroupLevels.AnySignedIn && !await db.Groups.AnyAsync(g => g.Id == groupId, cancellationToken))
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "Choose who sees the new tabs.");
         }
@@ -125,6 +123,31 @@ internal static class DashboardImport
 
         await db.SaveChangesAsync(cancellationToken);
         return null;
+    }
+
+    // A Homarr config is JSON with an apps list; other JSON and flow-style YAML go on to the YAML reader.
+    private static bool TryHomarr(string text, List<DashboardLink> links)
+    {
+        if (!text.TrimStart().StartsWith('{'))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var json = JsonDocument.Parse(text);
+            if (!json.RootElement.TryGetProperty("apps", out var apps) || apps.ValueKind != JsonValueKind.Array)
+            {
+                return false;
+            }
+
+            Homarr(json.RootElement, links);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     // - Group:
