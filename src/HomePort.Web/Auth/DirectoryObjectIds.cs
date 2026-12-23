@@ -11,6 +11,40 @@ namespace HomePort.Web.Auth;
 internal static partial class DirectoryObjectIds
 {
     /// <summary>
+    /// Fills a missing id for a linked account from a lookup. Unlike a sign-in, a lookup must never replace an existing
+    /// id or take one another account already owns. A concurrent sign-in or refresh wins if it fills it first.
+    /// </summary>
+    public static async Task<bool> BackfillAsync(IServiceScopeFactory scopes, int userId, Guid? objectId, ILogger logger, CancellationToken cancellationToken)
+    {
+        if (objectId is not { } id || id == Guid.Empty)
+        {
+            return false;
+        }
+
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+            if (await db.Users.AnyAsync(u => u.Id != userId && u.DirectoryObjectId == id, cancellationToken))
+            {
+                LogBackfillTaken(logger, userId);
+                return false;
+            }
+
+            var changed = await db.Users.Where(u => u.Id == userId && !u.Disabled && u.DirectoryObjectId == null)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.DirectoryObjectId, id), cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return changed > 0;
+        }
+        catch (Exception exception) when (exception is DbUpdateException or System.Data.Common.DbException)
+        {
+            LogFailed(logger, exception, userId);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Stores <paramref name="objectId"/> on the account that just signed in with it, in a scope of its own, only while its
     /// security stamp is still <paramref name="expectedStamp"/> (the one the sign-in checked the password under): a password
     /// reset or "sign out everywhere" committed meanwhile wins, and nothing is changed. Never takes an id another account
@@ -77,4 +111,7 @@ internal static partial class DirectoryObjectIds
 
     [LoggerMessage(EventId = 432, Level = LogLevel.Warning, Message = "Directory: couldn't store the directory entry's id for user {UserId}")]
     private static partial void LogFailed(ILogger logger, Exception exception, int userId);
+
+    [LoggerMessage(EventId = 434, Level = LogLevel.Warning, Message = "Directory: an entry's id already belongs to another HomePort account; it isn't stored for user {UserId}")]
+    private static partial void LogBackfillTaken(ILogger logger, int userId);
 }

@@ -22,8 +22,8 @@ internal sealed record DirectoryAttributeRefreshResult(int Updated, LdapBindStat
 }
 
 /// <summary>
-/// Re-reads the mapped attributes of every enabled account linked to the configured directory, with the lookup account,
-/// as part of the scheduled directory refresh (the one that refreshes directory photos, <c>/admin/profiles</c>) or when
+/// Re-reads the mapped attributes and fills missing directory ids for enabled accounts linked to the configured directory,
+/// with the lookup account, as part of the scheduled directory refresh (the one that refreshes directory photos, <c>/admin/profiles</c>) or when
 /// an admin asks, and applies the directory group mapping (<see cref="DirectoryGroupSync"/>) when it's on. Like the
 /// photo refresh it uses the settings read at its start and stops when they then name another
 /// directory, and it stops at the first lookup the directory doesn't answer with success, so a stale lookup password
@@ -31,8 +31,13 @@ internal sealed record DirectoryAttributeRefreshResult(int Updated, LdapBindStat
 /// </summary>
 internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory scopes, ILogger<DirectoryAttributeRefresh> logger)
 {
-    /// <summary>How many accounts changed (0 when there's no directory or it maps nothing), and whether the run stopped early.</summary>
-    public async Task<DirectoryAttributeRefreshResult> RefreshAsync(CancellationToken cancellationToken)
+    /// <summary>How many accounts changed, and whether the run stopped early. Missing ids are filled even without field mappings.</summary>
+    public Task<DirectoryAttributeRefreshResult> RefreshAsync(CancellationToken cancellationToken) => RefreshAsync(false, cancellationToken);
+
+    /// <summary>Only fills missing directory ids. Safe to call at startup, without changing mapped fields or groups.</summary>
+    public Task<DirectoryAttributeRefreshResult> BackfillMissingAsync(CancellationToken cancellationToken) => RefreshAsync(true, cancellationToken);
+
+    private async Task<DirectoryAttributeRefreshResult> RefreshAsync(bool idsOnly, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -44,12 +49,8 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
         }
 
         var source = IdentitySources.ForDirectory(ldap);
-        var mapsAttributes = Enum.GetValues<IdentityField>().Any(source.Maps);
-        var groupQuery = ldap.Groups.Query(ldap);
-        if (!mapsAttributes && groupQuery is null)
-        {
-            return new DirectoryAttributeRefreshResult(0);
-        }
+        var mapsAttributes = !idsOnly && Enum.GetValues<IdentityField>().Any(source.Maps);
+        var groupQuery = idsOnly ? null : ldap.Groups.Query(ldap);
 
         var issuer = PasswordSignIn.DirectoryIssuer(ldap);
         var db = services.GetRequiredService<HomePortDb>();
@@ -57,8 +58,17 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
         var links = await db.ExternalLogins.AsNoTracking()
             .Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && !l.User!.Disabled)
             .OrderBy(l => l.UserId)
-            .Select(l => new { l.UserId, l.Subject, l.User!.Username })
+            .Select(l => new { l.UserId, l.Subject, l.User!.Username, l.User!.DirectoryObjectId })
             .ToListAsync(cancellationToken);
+        if (idsOnly || (!mapsAttributes && groupQuery is null))
+        {
+            links = links.Where(l => l.DirectoryObjectId is null).ToList();
+        }
+        if (links.Count == 0)
+        {
+            return new DirectoryAttributeRefreshResult(0);
+        }
+
         var directory = services.GetRequiredService<LdapDirectory>();
 
         var updated = 0;
@@ -84,6 +94,11 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
             }
 
             var changed = false;
+            if (link.DirectoryObjectId is null)
+            {
+                changed = await DirectoryObjectIds.BackfillAsync(scopes, link.UserId, person.DirectoryObjectId, logger, cancellationToken);
+            }
+
             if (mapsAttributes && IdentityValues.FromDirectory(person, ldap.Attributes, ldap.AttributeDefaults) is { } values)
             {
                 var applied = await IdentitySync.ApplyAsync(

@@ -32,7 +32,7 @@
             @if (!IsNew && DirectoryObjectId is { } directoryId)
             {
                 <MudTextField T="string" Value="@directoryId.ToString("D")" Label="Directory object ID" ReadOnly="true" Variant="Variant.Outlined" Margin="Margin.Dense"
-                              HelperText="The directory entry this account signs in as (objectGUID or entryUUID), read at its last directory sign-in" />
+                              HelperText="The directory entry linked to this account (objectGUID or entryUUID), read from the directory" />
             }
             @if (IsNew)
             {

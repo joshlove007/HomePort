@@ -116,7 +116,9 @@ HomePort shows what the app knows about directory accounts, read-only:
 - **Admin › Users** gets a column named after the tab, with what needs a look (locked, disabled, password expired or
   expiring within two weeks, must change password, recovery not set, no second factor, protected), and filters for
   Locked, Password expiring, Recovery not set and No MFA. It covers Active Directory accounts HomePort knows the object
-  ID of, and the app answers only for the accounts you manage there.
+  ID of, and the app answers only for the accounts you manage there. HomePort fills missing object IDs for linked
+  accounts at startup and during the scheduled directory refresh; **Admin › Profiles › Refresh linked accounts now**
+  retries it immediately. It never guesses a directory account from an unlinked name.
 - **Account › Security** shows each person their own status, when the app's password card isn't there to show it.
 
 Your browser reads it from the app with your own sign-in there; HomePort's server never sees it, and the page may

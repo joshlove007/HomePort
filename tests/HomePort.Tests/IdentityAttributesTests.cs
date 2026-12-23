@@ -219,6 +219,67 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
     }
 
     [Fact]
+    public async Task A_linked_account_missing_its_directory_id_is_backfilled_even_when_no_attributes_are_mapped()
+    {
+        await UseLdapAsync(ldap =>
+        {
+            ldap.BindUsername = "svc-ids@corp.test";
+            ldap.Attributes.NotSynced = [.. Enum.GetNames<IdentityField>()];
+        });
+        fixture.Ldap.Accounts["svc-ids@corp.test"] = "Lookup-pass-1";
+        await fixture.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(LdapSettings.BindPasswordSecret, "Lookup-pass-1", Cancel);
+            return true;
+        });
+        var id = Guid.NewGuid();
+        AddPerson("id-linked", "Linked", "linked@corp.example", "linked@corp.example");
+        fixture.Ldap.People["id-linked"] = fixture.Ldap.People["id-linked"] with { DirectoryObjectId = id };
+        var unlinked = await fixture.AddUserAsync("id-unlinked", null);
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("id-linked"));
+        var linked = await UserAsync("id-linked");
+        await fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Id == linked.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.DirectoryObjectId, (Guid?)null), Cancel));
+
+        var service = fixture.Factory.Services.GetRequiredService<DirectoryAttributeRefresh>();
+        Assert.Equal(new DirectoryAttributeRefreshResult(1), await service.BackfillMissingAsync(Cancel));
+        Assert.Equal(id, (await fixture.ReloadAsync(linked.Id)).DirectoryObjectId);
+        Assert.Null((await fixture.ReloadAsync(unlinked.Id)).DirectoryObjectId);
+        Assert.Equal(new DirectoryAttributeRefreshResult(0), await service.BackfillMissingAsync(Cancel));
+        Assert.Contains(fixture.Ldap.Binds, b => b.Name == "svc-ids@corp.test" && b.Lookup?.LoginName == "id-linked" && !b.Lookup.IncludePhoto);
+        Assert.DoesNotContain(fixture.Ldap.Binds, b => b.Lookup?.LoginName == "id-unlinked");
+    }
+
+    [Fact]
+    public async Task A_directory_id_backfill_never_replaces_an_existing_id_or_takes_another_accounts_id()
+    {
+        await UseLdapAsync(ldap => ldap.BindUsername = "svc-ids-collision@corp.test");
+        fixture.Ldap.Accounts["svc-ids-collision@corp.test"] = "Lookup-pass-1";
+        await fixture.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(LdapSettings.BindPasswordSecret, "Lookup-pass-1", Cancel);
+            return true;
+        });
+        var firstId = Guid.NewGuid();
+        var secondId = Guid.NewGuid();
+        AddPerson("id-first", "First", "first@corp.example", "first@corp.example");
+        AddPerson("id-second", "Second", "second@corp.example", "second@corp.example");
+        fixture.Ldap.People["id-first"] = fixture.Ldap.People["id-first"] with { DirectoryObjectId = firstId };
+        fixture.Ldap.People["id-second"] = fixture.Ldap.People["id-second"] with { DirectoryObjectId = secondId };
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("id-first"));
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("id-second"));
+        var first = await UserAsync("id-first");
+        var second = await UserAsync("id-second");
+        await fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Id == first.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.DirectoryObjectId, (Guid?)null), Cancel));
+        fixture.Ldap.People["id-first"] = fixture.Ldap.People["id-first"] with { DirectoryObjectId = secondId };
+        fixture.Ldap.People["id-second"] = fixture.Ldap.People["id-second"] with { DirectoryObjectId = Guid.NewGuid() };
+
+        var service = fixture.Factory.Services.GetRequiredService<DirectoryAttributeRefresh>();
+        Assert.Equal(new DirectoryAttributeRefreshResult(0), await service.BackfillMissingAsync(Cancel));
+        Assert.Null((await fixture.ReloadAsync(first.Id)).DirectoryObjectId);
+        Assert.Equal(secondId, (await fixture.ReloadAsync(second.Id)).DirectoryObjectId);
+    }
+
+    [Fact]
     public async Task The_portal_shows_the_display_name_and_falls_back_to_the_user_name()
     {
         var named = await fixture.AddUserAsync("mia", null, change: u => u.DisplayName = "Mia Example");
