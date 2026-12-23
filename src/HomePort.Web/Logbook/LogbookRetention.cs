@@ -56,8 +56,9 @@ internal sealed partial class LogbookRetention(IServiceScopeFactory scopes, Time
         do
         {
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-            deleted = await db.LogbookEntries.Where(e => e.Time < cutoff && e.Received < cutoff).OrderBy(e => e.Id).Take(BatchSize)
-                .ExecuteDeleteAsync(cancellationToken);
+            // By Received, so its index bounds the search.
+            deleted = await db.LogbookEntries.Where(e => e.Received < cutoff && e.Time < cutoff).OrderBy(e => e.Received).ThenBy(e => e.Id)
+                .Take(BatchSize).ExecuteDeleteAsync(cancellationToken);
             if (deleted > 0)
             {
                 db.AuditLog.Add(new AuditEntry { Time = now, Action = "logbook.prune", Detail = $"{deleted} entry(ies) older than {days} day(s)" });
