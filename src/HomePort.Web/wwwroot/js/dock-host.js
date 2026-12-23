@@ -1,4 +1,4 @@
-// HomePort as a Dock host (docs/dock/protocol.md, wire version 1): the message channel with docked apps. Loaded before
+// HomePort as a Dock host (the Dock spec, wire version 1): the message channel with docked apps. Loaded before
 // the portal markup (PortalLayout) so an app that says hello early is still heard; panes are looked up when a message
 // arrives. Plain JavaScript, no build step, and no string-to-code sinks or HTML: everything an app sends is checked
 // (§6, §9) and handed on as plain data in "hp:dock" events, which dock-ui.js and portal.js draw with textContent only.

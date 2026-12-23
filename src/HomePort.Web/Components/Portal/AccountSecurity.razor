@@ -34,7 +34,7 @@
 
     @if (_offer == PasswordChangeOffer.Directory && _surface is { } surface)
     {
-        @* A docked app's password card (docs/dock/protocol.md §8.3) takes the place of "Managed by your directory":
+        @* A docked app's password card (the Dock spec §8.3) takes the place of "Managed by your directory":
            the change happens right here, typed into the app's own page, which HomePort can't read. *@
         <section class="hp-account-card" id="password" aria-labelledby="security-password">
             <div class="hp-account-card-head">
@@ -109,7 +109,7 @@
             </p>
             @if (_status is { } status && _self is not null)
             {
-                @* The person's own status from a docked app (docs/dock/protocol.md §8.4), read by js/dock-status.js in the
+                @* The person's own status from a docked app (the Dock spec §8.4), read by js/dock-status.js in the
                    browser with their own sign-in there, and shown only if it's really theirs. *@
                 <div class="hp-dock-status-source" data-hp-dock-status-source data-url="@status.Url" data-tab="@status.TabName" data-signin="@status.SignInUrl" data-self="@_self"></div>
                 <script src="@Assets["js/dock-status.js"]" defer></script>
