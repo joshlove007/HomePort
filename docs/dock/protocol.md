@@ -607,7 +607,7 @@ tells its admin which tab already docks that origin.
 | `name` | 1-40 characters | Suggested tab name |
 | `version` | ≤ 32 characters, optional | The app's release version only |
 | `description` | ≤ 200 characters | Shown on the host's connect page |
-| `icons` | 1-4 of `{ src: path, sizes: "any" \| "NxN", type: "image/svg+xml" \| "image/png" }` | Each ≤ 256 KiB. The host copies them at connect time through its own image checks |
+| `icons` | 1-4 of `{ src: path, sizes: "any" \| "NxN", type: "image/svg+xml" \| "image/png" }` | Each ≤ 256 KiB. The host copies them at connect time through its own image checks (for a gated app, through its proxy path, §13.7) |
 | `embed.url` | path, default `/` | What the tab loads |
 | `embed.sameSiteRequired` | boolean | `true` when the app's sign-in needs the host and the app to share a registrable domain (§13.1) |
 | `embed.permissions` | tokens | Browser features requested. The host grants only those on its allowlist (§17) that the admin approved |
@@ -648,10 +648,11 @@ tells its admin which tab already docks that origin.
   - Never from a visitor's browser.
   - Rate-limited per admin and audited, recording the host and port only.
 - **Gated apps** (since 1.2). For an app the host's own gate serves, the host doesn't fetch the public address, which
-  would only reach its own sign-in or handshake. It fetches through its own proxy path to the app's backend, as §13.7
-  says. "How" and "where to" below are then the gate's own for that backend (its scheme, certificate setting and
+  would only reach its own sign-in or handshake. It fetches the manifest, and copies the icons, through its own proxy
+  path to the app's backend, as §13.7 says. "How" and "where to" below are then the gate's own for that backend (its scheme, certificate setting and
   address, which may be plain http on the LAN), except that it's still one GET, with no cookies or credentials, no
-  redirects followed, and 5 s in all. The other rules apply as written.
+  redirects followed, and 5 s in all. The other rules apply as written to the manifest fetch; icon copies keep
+  §11.2's image checks and 256 KiB limit instead of the size and format rules.
 - **How.**
   - https only. http is allowed only when the host itself is on http and the app's address is private.
   - One GET, with no cookies, credentials or proxy.
@@ -866,7 +867,8 @@ Surface frames (§8.3) use the same attributes as the docked tab of their app.
 
 ### 13.5 Cookies
 - **Session cookies SHOULD be host-only** (no `Domain` attribute), and MUST be `HttpOnly`, `Secure` and
-  `SameSite=Lax` or, since 1.2, `SameSite=Strict`. A host session cookie with a `Domain` attribute MUST NOT reach a
+  `SameSite=Lax` or, since 1.2, `SameSite=Strict` (a host only where "A host that pairs apps on another site" below
+  allows). A host session cookie with a `Domain` attribute MUST NOT reach a
   docked app's host (for example `Domain=.homepage.example.com` while the app is `ship.example.com`), unless the
   host's weaker-isolation exception below applies, which an admin must accept explicitly, or the docking is gated and
   the host's gate strips that cookie both ways (the "Gated docking" bullet below, §13.7).
@@ -875,6 +877,11 @@ Surface frames (§8.3) use the same attributes as the docked tab of their app.
   - `SameSite=Lax` works in same-site frames. So does `Strict`, as long as every frame ancestor and every redirect
     hop on the way is on the same site (§13.7), but `Strict` signs people out when they arrive from a link on another
     site, which only some apps (an admin tool, say) want.
+  - **A host that pairs apps on another site MUST keep its session cookie `SameSite=Lax`.** The return from the app's
+    approval page (§10.3) is a top-level navigation from that other site, and the browser leaves a `Strict` cookie
+    off it, so §10.4 couldn't match `state` to the admin's session. A host MAY use `Strict` only if it pairs apps on
+    its own site alone, and then refuses to start pairing an app on another site. (An app's `Strict` session only
+    means its admin may have to sign in again on the approval page.)
 - **No cross-delivery.**
   - A host MUST NOT let a cookie that authenticates to the host reach a docked app's host.
   - An app MUST NOT let a cookie that authenticates to the app reach the host's host.
@@ -1018,9 +1025,10 @@ The host SHOULD treat changing one of the required settings, or the gate app's b
 as a high-risk change, with the confirmation or fresh sign-in it asks for its other high-risk gate changes, and audit
 it.
 
-**Fetching the manifest and checking framing.** An anonymous GET to a gated app's public address would only reach the
-host's own sign-in or handshake. So for a gated app, the host's server sends the manifest fetch (§11.4), the framing
-check and each surface check (§10.4) through its own proxy path, straight to the gate app's backend:
+**Fetching the manifest, its icons and checking framing.** An anonymous GET to a gated app's public address would
+only reach the host's own sign-in or handshake. So for a gated app, the host's server sends the manifest fetch
+(§11.4), the connect-time icon copies (§11.2), the framing check and each surface check (§10.4) through its own proxy
+path, straight to the gate app's backend:
 - with `Host` set to the app's public name, as the gate sends on live requests (a gated docking needs the gate app to
   send the public host name), and the forwarded headers the gate sets on live requests;
 - with no cookies, no credentials and no identity headers;
@@ -1028,9 +1036,10 @@ check and each surface check (§10.4) through its own proxy path, straight to th
 
 §11.4's who-and-when, size, format and caching rules apply. Its "how" and "where to" are the gate's own for that
 backend (the scheme, certificate setting and address the gate uses for live requests), with one GET, no cookies or
-credentials and 5 s in all. The manifest fetch follows no redirects. The checks follow only those to the exact app
+credentials and 5 s in all. For icon copies, the host's image checks and §11.2's 256 KiB limit take the place of
+§11.4's size and format rules. The manifest fetch and the icon copies follow no redirects. The checks follow only those to the exact app
 origin, at most 3, each sent through the proxy path again, never to the address a `Location` names. The gate gets no
-anonymous exception: the public can't reach any page of the app without passing the gate's access rule.
+anonymous exception: the public can't reach any page or file of the app without passing the gate's access rule.
 
 **The gate's pages inside the frame.** A gated app's docked frame can show the host's gate pages: the handshake page
 on the host's own origin, and the refusal (`403`), maintenance and error pages the gate serves on the app's host. For
@@ -1200,7 +1209,7 @@ dock.badge({ tone: 'info', label: 'Recovery not set up', reason: 'recovery-missi
 - H7. Iframe attributes as in §13.4. Never the host's own origin.
 - H8. Sends no user identity or other tabs' data to apps, apart from the `subject`s and `status` reads §12.1 allows.
   Search queries go only to granted apps (§12.4).
-- H9. Its session cookie is `HttpOnly`, `Secure` and `SameSite=Lax` or `Strict`, and never reaches the app's host (§13.5), or the
+- H9. Its session cookie is `HttpOnly`, `Secure` and `SameSite=Lax`, or `Strict` only if it pairs apps on its own site alone (§13.5), and never reaches the app's host (§13.5), or the
   admin accepted the weaker-isolation exception explicitly at connect and the pairing is shown as "weaker isolation",
   or the docking is gated and its gate strips the cookie both ways (§13.5, §13.7).
 - H10. Sends the §13.3 headers. Never asks for its own password inside a pane.
@@ -1220,7 +1229,8 @@ dock.badge({ tone: 'info', label: 'Recovery not set up', reason: 'recovery-missi
 - H17. Gated docking (§13.7): docks an app its gate serves only at exactly `https://<gate host>` on the default port,
   with the gate on and proven in the path at pairing and on every re-check, when the manifest allows it, on the same
   site, after its admin acknowledged the plain words; sends `gated=1` and
-  requires it back; fetches the manifest and runs the checks through its own proxy path; its gate injects nothing,
+  requires it back; fetches the manifest, copies its icons and runs the checks through its own proxy path; its gate
+  injects nothing,
   passes the app's framing headers as sent, adds no identity headers unless that gate app's setting is on, strips its
   own cookies both ways, forwards no credential of its own or its gate's, and keeps its access rule; it refuses to
   pair, and stops docking, while a gate setting §13.7 needs differs; its gate pages in the frame are framable only by its own origin and
@@ -1328,7 +1338,8 @@ These are open sets. New values arrive with a document revision.
     pairing that the host can see everything the app shows; pairing carries `gated=1` both ways and both sides record
     it (§10.1 to §10.4, §10.8, §10.9). The gate injects nothing, passes the app's framing headers as sent, adds
     identity headers only where its own setting says so, strips the host's cookies both ways and keeps its access
-    rule. The manifest fetch and the checks go through the host's own proxy path (§11.4). The gate's pages in the
+    rule. The manifest fetch, the connect-time icon copies and the checks go through the host's own proxy path
+    (§11.4, §13.7). The gate's pages in the
     frame are framable by the host only and never take a credential there, and the handshake stays same-site. The
     app's sensitive pages and approve-and-apply actions stay at the top level. §2.3, §2.7, §12.1, §12.2, §13, §13.3,
     §13.5, §13.6, §14, A21 and H17 follow it.
@@ -1337,7 +1348,8 @@ These are open sets. New values arrive with a document revision.
   - Typed surface subjects (§8.3): `dock:context` may carry `container`, `project` and `hostname` subjects to surfaces
     that list them in the manifest's new `subjects`; names outside the standard set are app-namespaced, such as
     `rigging.wire` (§6, §8.1, §12.1, §17). A20, H16.
-  - §13.5: session cookies may be `SameSite=Strict` as well as `Lax` (A14, H9).
+  - §13.5: session cookies may be `SameSite=Strict` as well as `Lax`, a host's only if it pairs apps on its own site
+    alone, because a cross-site pairing's return needs the `Lax` cookie (A14, H9).
   - §13.6, §14: a look-alike approval page in the pane: a top-level approval on the app's own origin is the tell
     against the host's page scripts, and against a host that proxies the app only an approval on another device or
     channel holds, so apps should make approvals unforgeable by the host.
