@@ -224,6 +224,10 @@
                                                 <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true">
                                                     This app isn't sandboxed now. Ticking a box sandboxes it, with only what's ticked.
                                                 </MudAlert>
+                                                <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small"
+                                                           OnClick="() => Tab.IframeSandbox = FramePolicy.Recommended.Sandbox">
+                                                    Sandbox it like Recommended
+                                                </MudButton>
                                             }
                                             @foreach (var choice in FramePolicy.SandboxChoices)
                                             {
