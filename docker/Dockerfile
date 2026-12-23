@@ -6,12 +6,12 @@ ARG TARGETARCH
 ARG VCS_REF=unknown
 WORKDIR /src
 
-# Project files first, so the restore layer is cached until a dependency changes.
+# Project and lock files first, so the restore layer is cached until a dependency changes.
 COPY global.json Directory.Build.props Directory.Packages.props .editorconfig ./
-COPY src/HomePort.Data/HomePort.Data.csproj src/HomePort.Data/
-COPY src/HomePort.Import/HomePort.Import.csproj src/HomePort.Import/
-COPY src/HomePort.Integrations/HomePort.Integrations.csproj src/HomePort.Integrations/
-COPY src/HomePort.Web/HomePort.Web.csproj src/HomePort.Web/
+COPY src/HomePort.Data/HomePort.Data.csproj src/HomePort.Data/packages.lock.json src/HomePort.Data/
+COPY src/HomePort.Import/HomePort.Import.csproj src/HomePort.Import/packages.lock.json src/HomePort.Import/
+COPY src/HomePort.Integrations/HomePort.Integrations.csproj src/HomePort.Integrations/packages.lock.json src/HomePort.Integrations/
+COPY src/HomePort.Web/HomePort.Web.csproj src/HomePort.Web/packages.lock.json src/HomePort.Web/
 RUN dotnet restore src/HomePort.Web/HomePort.Web.csproj -a "$TARGETARCH"
 
 COPY src/ src/

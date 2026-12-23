@@ -69,13 +69,32 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+          # NuGet packages, cached by the lock files and the central versions (Dependabot may bump the second alone).
+          cache: true
+          cache-dependency-path: |
+            **/packages.lock.json
+            Directory.Packages.props
       - name: Build
         run: dotnet build HomePort.slnx -c Release
+      # A restore that had to change a packages.lock.json means it's out of date. Dependabot doesn't always update the
+      # lock files of projects that only get a package through a project reference, so its pull requests and main only
+      # get a warning.
+      - name: Check the NuGet lock files
+        env:
+          STRICT: ${{ github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' }}
+        run: |
+          stale=$(git status --porcelain -- '*packages.lock.json')
+          [ -z "$stale" ] && exit 0
+          echo "$stale"
+          msg="Out-of-date packages.lock.json: run dotnet restore HomePort.slnx and commit the lock files it changes."
+          if [ "$STRICT" = "true" ]; then echo "::error::$msg"; exit 1; fi
+          echo "::warning::$msg"
       - name: Parity tests
         run: dotnet test --project tests/HomePort.Parity -c Release --no-build --timeout 10m
 
-  # HomePort.Tests in four parts on four runners, each building it without the analyzers (Compile runs those). Every
-  # test class goes to one part by a hash of its name; the script checks that the parts cover every test exactly once.
+  # HomePort.Tests in four parts on four runners, each building it without the analyzers (Compile runs those). Test
+  # classes are dealt out by their measured times (.github/scripts/test-timings.txt), new ones by a hash of their name;
+  # the script checks that the parts cover every test exactly once.
   test:
     name: Test (${{ matrix.shard }})
     needs: changes
@@ -93,12 +112,26 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+          # NuGet packages, cached by the lock files and the central versions (Dependabot may bump the second alone).
+          cache: true
+          cache-dependency-path: |
+            **/packages.lock.json
+            Directory.Packages.props
       - name: Build
         run: dotnet build tests/HomePort.Tests -c Release -p:RunAnalyzers=false
       # A hung test fails the job after 20 minutes instead of holding the runner until the job limit.
       - name: Test
         timeout-minutes: 20
         run: .github/scripts/test-shard.sh ${{ matrix.shard }} 4
+      # Seconds per test class, to refresh .github/scripts/test-timings.txt (see docs/development.md).
+      - name: Upload class times
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-timings-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-shards/timings-${{ matrix.shard }}.txt
+          if-no-files-found: ignore
+          retention-days: 30
 
   # The required check: passes only when Compile and every test part passed. It runs even when one of them failed, was
   # skipped or was cancelled, because a skipped required check would count as passed. Docs-only pull requests skip it,
