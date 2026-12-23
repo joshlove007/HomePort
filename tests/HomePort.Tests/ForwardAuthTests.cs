@@ -1192,9 +1192,15 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
 
         using var ignored = await SendAsync("/auth/check?app=auto", user, headers: App(host, "203.0.113.6"));
         using var shown = await SendAsync("/auth/check?app=auto&maintenance=1", user, headers: App(host, "203.0.113.6"));
+        // Signed out too, before any sign-in redirect, as the gate does.
+        using var visitor = await SendAsync("/auth/check?app=auto&maintenance=1&redirect=1", headers: App(host, "203.0.113.6"));
+        var up = await AddAppAsync("maintoff", app => app.MinGroupId = GroupLevels.User);
+        using var working = await SendAsync("/auth/check?app=auto&maintenance=1", user, headers: App(up, "203.0.113.6"));
 
         Assert.Equal(HttpStatusCode.OK, ignored.StatusCode);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, shown.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, visitor.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, working.StatusCode);
         Assert.Contains("Back at noon", await shown.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
 
         // Off the LAN, a LAN-only app says nothing about maintenance.
