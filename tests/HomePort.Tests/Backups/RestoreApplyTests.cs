@@ -562,15 +562,17 @@ public sealed class RestoreApplyTests
         Assert.Equal(working, File.ReadAllBytes(Path.Combine(previous, "keys", EntraCertificate.FileName)));
     }
 
-    [Fact]
-    public async Task An_archive_whose_sessions_lack_a_column_fails_the_rehearsal()
+    [Theory]
+    [InlineData("Sessions", "ALTER TABLE Sessions DROP COLUMN Method;")]
+    [InlineData("UserIdentifiers", "DROP TABLE UserIdentifiers; CREATE TABLE UserIdentifiers (UserId INTEGER NOT NULL);")]
+    public async Task An_archive_whose_table_lacks_a_column_fails_the_rehearsal(string table, string change)
     {
         using var data = new TempDirectory();
         using var before = Factory(data);
         var admin = await AdminAsync(before, "columns-admin");
 
-        // Only in the archive's copy: the live install still needs its sessions.
-        var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow, changeCopy: "ALTER TABLE Sessions DROP COLUMN Method;");
+        // Only in the archive's copy: the live install still needs its tables.
+        var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow, changeCopy: change);
         await using var scope = before.Services.CreateAsyncScope();
         using var upload = new RestoreUpload(data.Path);
         await upload.SaveAsync(new MemoryStream(archive), Ct);
@@ -579,7 +581,7 @@ public sealed class RestoreApplyTests
         var (report, _) = await BackupsAdmin.RehearseAsync(scope.ServiceProvider, admin, upload, Ct);
 
         Assert.False(report!.Passed);
-        Assert.Contains(report.Problems, problem => problem.Contains("own model (Sessions)", StringComparison.Ordinal));
+        Assert.Contains(report.Problems, problem => problem.Contains($"own model ({table})", StringComparison.Ordinal));
     }
 
     [Fact]

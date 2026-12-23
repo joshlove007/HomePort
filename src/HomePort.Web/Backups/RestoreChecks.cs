@@ -233,6 +233,7 @@ internal static class RestoreChecks
     {
         var unreadable = new List<string>();
         await ReadAsync("Users", db.Users);
+        await ReadAsync("UserIdentifiers", db.UserIdentifiers);
         await ReadAsync("Groups", db.Groups);
         await ReadAsync("Categories", db.Categories);
         await ReadAsync("Tabs", db.Tabs);
