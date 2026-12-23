@@ -173,6 +173,14 @@ public sealed class LogbookIntakeTests : IClassFixture<HomePortFactory>
         Assert.Equal((HttpStatusCode.BadRequest, "bad-signature"), await sender.SendAsync(body, header: Sender.Header(oldKey, oldId, "logbook/event/v1\n", body)));
         var reused = await sender.RotateAsync(sender.Rotation(homeport.GetProperty("homeportId").GetString()!, oldKey, generation: 2), next, nextId);
         Assert.Equal("key-reused", reused.Body.GetProperty("code").GetString());
+        var malformed = sender.Rotation(homeport.GetProperty("homeportId").GetString()!, third, generation: 2).Replace(nextId, string.Empty, StringComparison.Ordinal);
+        Assert.Equal("invalid-envelope", (await sender.RotateAsync(malformed, next, nextId)).Body.GetProperty("code").GetString());
+
+        // Revoking ends the drain at once.
+        await RetiresAsync(sender.Source, DateTime.UtcNow.AddMinutes(10));
+        await _factory.UpdateAsync(db => db.LogbookSources.Where(s => s.Source == sender.Source)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.State, LogbookSourceState.Revoked), Cancel));
+        Assert.False((await sender.GetStatusAsync()).Body.TryGetProperty("drainingKeyId", out _));
     }
 
     private Task RetiresAsync(string source, DateTime when) => _factory.UpdateAsync(db => db.LogbookSources.Where(s => s.Source == source)

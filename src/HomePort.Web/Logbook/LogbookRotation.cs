@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -23,7 +24,9 @@ internal static class LogbookRotation
     /// <summary>HomePort's own note of a rotation in the Logbook.</summary>
     public const string RotatedType = "io.homeport.logbook.source.rotated.v1";
 
-    public static bool IsDraining(LogbookSource source, DateTime now) => source.PreviousKey is not null && source.PreviousKeyRetires > now;
+    // Revoking ends every key at once, a draining one included (§6.3).
+    public static bool IsDraining(LogbookSource source, DateTime now) =>
+        source.State == LogbookSourceState.Approved && source.PreviousKey is not null && source.PreviousKeyRetires > now;
 
     /// <summary>The latest event time the draining key still signs for: the rotation's time plus the skew intake allows.</summary>
     public static DateTime Cutoff(LogbookSource source) => source.PreviousKeyRetires!.Value - Drain + LogbookIntake.FutureSkew;
@@ -120,8 +123,10 @@ internal static class LogbookRotation
         using var document = LogbookJson.Read(body);
         if (document is null ||
             LogbookJson.Members(document.RootElement, ["homeportId", "source", "oldKeyId", "newPublicKey", "generation", "expires"]) is not { } members ||
-            LogbookJson.Text(members["homeportId"]) is not { } homeportId || LogbookJson.Text(members["source"]) is not { } source ||
-            LogbookJson.Text(members["oldKeyId"]) is not { } oldKeyId || LogbookJson.Text(members["newPublicKey"]) is not { } keyText ||
+            LogbookJson.Text(members["homeportId"]) is not { } homeportId ||
+            LogbookJson.Text(members["source"]) is not { } source || !LogbookSources.IsSourceName(source) ||
+            LogbookJson.Text(members["oldKeyId"]) is not { Length: 22 } oldKeyId || !Base64Url.IsValid(oldKeyId) ||
+            LogbookJson.Text(members["newPublicKey"]) is not { } keyText ||
             LogbookKeys.ReadPublicKey(keyText) is not { } key || members["generation"].ValueKind != JsonValueKind.Number ||
             LogbookJson.Text(members["expires"]) is not { } expires ||
             !DateTime.TryParseExact(expires, LogbookEvent.TimeFormat, CultureInfo.InvariantCulture,
