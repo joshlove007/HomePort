@@ -1184,6 +1184,36 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.OK, offIn.StatusCode);
     }
 
+    [Fact]
+    public async Task App_checks_show_the_maintenance_page_only_when_asked()
+    {
+        var user = await SessionCookieAsync(await AddUserAsync("maintenance-user", GroupLevels.User));
+        var host = await AddAppAsync("maint", app => (app.MinGroupId, app.Maintenance, app.MaintenanceMessage) = (GroupLevels.User, true, "Back at noon"));
+
+        using var ignored = await SendAsync("/auth/check?app=auto", user, headers: App(host, "203.0.113.6"));
+        using var shown = await SendAsync("/auth/check?app=auto&maintenance=1", user, headers: App(host, "203.0.113.6"));
+        // Signed out too, before any sign-in redirect, as the gate does.
+        using var visitor = await SendAsync("/auth/check?app=auto&maintenance=1&redirect=1", headers: App(host, "203.0.113.6"));
+        var up = await AddAppAsync("maintoff", app => app.MinGroupId = GroupLevels.User);
+        using var working = await SendAsync("/auth/check?app=auto&maintenance=1", user, headers: App(up, "203.0.113.6"));
+
+        Assert.Equal(HttpStatusCode.OK, ignored.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, shown.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, visitor.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, working.StatusCode);
+        Assert.Contains("Back at noon", await shown.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+
+        // Off the LAN, a LAN-only app says nothing about maintenance.
+        var lanOnly = await AddAppAsync("maintlan", app => (app.Mode, app.LanCidrs, app.Maintenance, app.MaintenanceMessage) =
+            (GateMode.LanOnly, ["192.168.0.0/24"], true, "Back at noon"));
+        using var outside = await SendAsync("/auth/check?app=auto&maintenance=1", user, headers: App(lanOnly, "203.0.113.6"));
+        using var inside = await SendAsync("/auth/check?app=auto&maintenance=1", user, headers: App(lanOnly, "192.168.0.10"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, outside.StatusCode);
+        Assert.DoesNotContain("Back at noon", await outside.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, inside.StatusCode);
+    }
+
     /// <summary>Adds an enabled gate app on a host of its own (the gate itself stays off) and returns its host.</summary>
     private async Task<string> AddAppAsync(string prefix, Action<GatedApp> configure)
     {

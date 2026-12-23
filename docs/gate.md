@@ -1002,7 +1002,7 @@ HomePort as the proxy. Those options say **Needs HomePort as the proxy** in the 
 | Plex sign-on | No | Plex Web has to run under HomePort's own address (path mode). |
 | Seerr sign-on | Yes | `connect.sid` sits on the shared cookie domain. |
 | Path mode (an app under HomePort's address) | No | HomePort owns that address. |
-| Maintenance page | No | Forward auth ignores it; the app stays reachable. |
+| Maintenance page | Traefik, Caddy | With `maintenance=1` on a check that names the app (`app=auto` or `app=<host>`, [forward-auth.md](forward-auth.md#authcheck)); otherwise the app stays reachable. |
 | Health checks | Partly | They only run while the gate is on (**Proxy the hosts below**). |
 | Idle and connect timeouts, upload limit | No | Set them in your proxy. |
 | Send the public host name | No | Your proxy decides the `Host` the app gets. |

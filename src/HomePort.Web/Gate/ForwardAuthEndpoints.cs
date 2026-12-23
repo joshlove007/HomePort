@@ -200,6 +200,14 @@ internal static class ForwardAuthEndpoints
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
+        // Opt-in, for proxies that pass the check's answer to the browser (Traefik, Caddy): nginx would take a 503 as its
+        // own error. After the LAN refusal, as in the gate.
+        if (route.Maintenance && http.Request.Query["maintenance"].ToString() == "1")
+        {
+            await GatePages.MaintenanceAsync(http, route);
+            return Results.Empty;
+        }
+
         // As in the gate: the Organizr cookie is SameSite=None, so on a request another site's page made only HomePort's own counts.
         var crossSite = http.Request.Headers["Sec-Fetch-Site"].ToString() == "cross-site";
         var caller = await ForwardAuthCaller.ResolveAsync(http, allowApiKey: false, allowCompatCookie: !crossSite, cancellationToken);

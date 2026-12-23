@@ -60,6 +60,7 @@ does. Blocked and disabled accounts have no valid session, so they only pass `99
 | `app` | `auto`, or an app's host: decide by that app's rules on Admin > Gate instead, see [One app's rules](#one-apps-rules). |
 | `rd` | Optional page to return to after signing in. Otherwise HomePort builds it from `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Uri` (or `X-Original-URI`), only when the request comes from a trusted proxy. Either way it must be on a protected host (or HomePort's public host); an `X-Forwarded-Host` that isn't one gives a link without `rd`. These endpoints are the only place HomePort reads `X-Forwarded-Host`. |
 | `redirect=1` | Answer a `302` to the sign-in page instead of the `401`, for proxies that pass the check's answer to the browser (Traefik, Caddy). |
+| `maintenance=1` | With `app=`: while the app is in **Maintenance** on Admin > Gate, answer `503` with HomePort's maintenance page. Traefik and Caddy only: nginx would turn it into a `500`. Without it, maintenance is ignored here. |
 
 How each proxy uses the answers:
 
@@ -282,7 +283,8 @@ The snippets above change in one place:
 | Caddy | `uri /auth/check?app=auto&group=4&redirect=1` |
 | nginx, Nginx Proxy Manager | `proxy_pass http://homeport:8080/auth/check?app=sonarr.example.com;` (keep setting `X-Forwarded-For`, `X-Original-URI` and `X-Forwarded-Uri`) |
 
-Maintenance, framing, the HomePort bar, timeouts, upload limits and cookie rules stay with the built-in gate; see
+Framing, the HomePort bar, timeouts, upload limits and cookie rules stay with the built-in gate (maintenance too,
+unless the check has `maintenance=1`); see
 [Gate or any proxy?](gate.md#gate-or-any-proxy).
 
 ## `/api/v2/auth/N` (Organizr compatible)
