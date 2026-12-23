@@ -254,10 +254,11 @@ doesn't proxy anything here.
   them and Users and up everywhere else.
 - **The client** is the proxy's `X-Forwarded-For` entry (the last one), as in the gate. A proxy that names no client
   is never on the LAN.
-- **The page** is the proxy's `X-Forwarded-Uri` or `X-Original-URI`, decoded as HomePort decodes the paths it serves
-  (an encoded slash stays ambiguous, so it gets every rule at once, as in the gate). When neither is there, both are
-  there with different values (one may be the browser's own), or the value isn't a path, every rule applies at once:
-  sign-in by the most privileged group a rule names, and LAN only if any rule or the mode is.
+- **The page** is the proxy's `X-Forwarded-Uri` or `X-Original-URI`, decoded as HomePort decodes the paths it serves.
+  The proxy hands the app the path as the browser sent it, so a path with `.` or `..` segments or an encoded slash
+  gets every rule at once (the app might read `/admin/../api` as part of `/admin`). So does a check where neither header
+  is there, both are there with different values (one may be the browser's own), or the value isn't a path: sign-in by
+  the most privileged group a rule names, and LAN only if any rule or the mode is.
 - **Answers:** `200`; `401` with `X-HomePort-Signin` (or `302` with `redirect=1`) for someone who has to sign in; `403`
   for someone signed in but not allowed, and for anyone off the LAN on a LAN-only app or path, signed in or not, with
   no sign-in link.

@@ -1129,8 +1129,13 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Lan, ("X-Forwarded-Uri", "/admin/users")));
         Assert.Equal(HttpStatusCode.Forbidden, await CheckAsync(user, Lan, ("X-Forwarded-Uri", "/admin")));
         Assert.Equal(HttpStatusCode.OK, await CheckAsync(admin, Outside, ("X-Forwarded-Uri", "/admin")));
-        // The same tricks the gate sees through: dot segments, another letter case, an encoded slash.
+        // The same tricks the gate sees through: another letter case, an encoded slash. Dot segments go to the app
+        // unresolved through a proxy, so they get every rule at once, whichever way they point.
         Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Lan, ("X-Forwarded-Uri", "/api/../admin")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Outside, ("X-Forwarded-Uri", "/admin/../api")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Outside, ("X-Forwarded-Uri", "/admin/%2e%2e/api")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Outside, ("X-Forwarded-Uri", "/./api")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Lan, ("X-Forwarded-Uri", "/admin%0A")));
         Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Lan, ("X-Forwarded-Uri", "/ADMIN")));
         Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Outside, ("X-Forwarded-Uri", "/API")));
         Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Lan, ("X-Forwarded-Uri", "/api%2F..%2Fadmin")));

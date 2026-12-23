@@ -972,7 +972,7 @@ HomePort as the proxy. Those options say **Needs HomePort as the proxy** in the 
 | Group (highest group allowed) | Yes | `?group=N` or `?app=auto`. |
 | Also allow users / groups | Yes | `?app=auto` only. |
 | LAN networks (the app's or the gate's) | Yes | `?app=auto` only. |
-| Path rules (sign-in, public, LAN only, same as the app) | Yes | `?app=auto` only. Without a usable page from the proxy (none, two that disagree, not a path), every rule applies at once. |
+| Path rules (sign-in, public, LAN only, same as the app) | Yes | `?app=auto` only. Without a usable page from the proxy (none, two that disagree, not a path, `.` or `..` segments), every rule applies at once. |
 | Who's signed in (`Remote-*`), **Send who's signed in** | Yes | On every `200` for someone signed in; with `?app=` only as the gate would send them (not in `open` mode, not with the switch off). The proxy copies them and must drop the browser's own. |
 | Sign-in redirect | Yes | `401` with `X-HomePort-Signin` (nginx, NPM), or a `302` with `redirect=1` (Traefik, Caddy). |
 | Security alerts for public apps | Yes | They come from saving the rules, whoever enforces them. |

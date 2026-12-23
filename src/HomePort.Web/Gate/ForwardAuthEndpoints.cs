@@ -217,9 +217,9 @@ internal static class ForwardAuthEndpoints
     /// <summary>
     /// The decoded path of the page the browser asked for, from a trusted proxy's <c>X-Forwarded-Uri</c> or
     /// <c>X-Original-URI</c>, or null when it isn't known: no such header, more than one value, the two disagreeing (a
-    /// proxy that sets one may pass on whatever the browser sent as the other), or not a path. Percent-escapes are decoded
-    /// as Kestrel decodes them for the gate, except that an encoded slash stays encoded, so the rules see the path as
-    /// ambiguous, as the gate does.
+    /// proxy that sets one may pass on whatever the browser sent as the other), not a path, or one with <c>.</c> or
+    /// <c>..</c> segments. Percent-escapes are decoded as Kestrel decodes them for the gate, except that an encoded slash
+    /// stays encoded, so the rules see the path as ambiguous, as the gate does.
     /// </summary>
     internal static PathString? ForwardedPath(HttpContext http)
     {
@@ -246,8 +246,15 @@ internal static class ForwardAuthEndpoints
         var end = uri.IndexOfAny(['?', '#']);
         var raw = end < 0 ? uri : uri[..end];
         var path = Uri.UnescapeDataString(raw.Replace("%2F", "%252F", StringComparison.OrdinalIgnoreCase));
-        // Kestrel refuses a path with a control character, so the gate never sees one; here it means "not known".
-        return path.Any(char.IsControl) ? null : new PathString(path);
+        // Kestrel refuses a path with a control character, so the gate never sees one; here it means "not known". The
+        // proxy hands the app the path as the browser sent it, so dot segments aren't resolved for it either: /admin/../api
+        // may well be under /admin for the app.
+        if (path.Any(char.IsControl) || path.Split('/').Any(segment => segment is "." or ".."))
+        {
+            return null;
+        }
+
+        return new PathString(path);
     }
 
     /// <summary>
