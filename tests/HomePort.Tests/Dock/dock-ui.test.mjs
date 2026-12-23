@@ -35,20 +35,25 @@ const setup = () => {
   const calls = [];
   let answer = { badges: [{ id: 'updates', count: 2, tone: 'warning', label: '2 updates' }] };
   let status = 200;
+  let stalled = false;
+  const timers = new Map();
+  let nextTimer = 0;
   const state = { welcomed: false, granted: [], location: null, badge: null };
   window.HomePortDock = { state: () => state, cleanText: text => typeof text === 'string' ? text.trim() : null, cleanPath: text => text };
   const fetch = (url, options) => {
     calls.push({ url, options });
+    if (stalled) return new Promise((resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('aborted'))));
     return Promise.resolve({ ok: status === 200, status, json: () => Promise.resolve(answer) });
   };
-  const context = vm.createContext({ window, document, CustomEvent, Event, Element, Date: Clock, fetch, getComputedStyle: () => ({ visibility: 'visible' }),
-    setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {} });
+  const context = vm.createContext({ window, document, CustomEvent, Event, Element, Date: Clock, AbortController, fetch, getComputedStyle: () => ({ visibility: 'visible' }),
+    setInterval: () => 1, clearInterval() {}, setTimeout: callback => { timers.set(++nextTimer, callback); return nextTimer; }, clearTimeout: id => timers.delete(id) });
   vm.runInContext(source, context);
   const settle = () => new Promise(resolve => setImmediate(resolve));
   const advance = value => { now += value; };
   const visibility = () => document.dispatchEvent(new Event('visibilitychange'));
   const event = (kind, detail = {}) => document.dispatchEvent(new CustomEvent('hp:dock', { detail: { pane, kind, ...detail } }));
-  return { pane, link, calls, state, event, visibility, advance, settle, setAnswer: value => answer = value, setStatus: value => status = value };
+  return { pane, link, calls, state, event, visibility, advance, settle, setAnswer: value => answer = value, setStatus: value => status = value,
+    stall: () => stalled = true, resume: () => stalled = false, fireTimers: () => [...timers.values()].forEach(callback => callback()) };
 };
 
 test('badge reads are credentialed, bounded, and only use the first valid badge', async () => {
@@ -92,4 +97,20 @@ test('network and non-200 answers clear fetched badges', async () => {
   h.visibility();
   await h.settle();
   assert.equal(h.link.children.length, 0);
+});
+
+test('a stalled body aborts and releases the next poll', async () => {
+  const h = setup();
+  await h.settle();
+  h.advance(60000);
+  h.stall();
+  h.visibility();
+  h.fireTimers();
+  await h.settle();
+  assert.equal(h.link.children.length, 0);
+  h.resume();
+  h.advance(60000);
+  h.visibility();
+  await h.settle();
+  assert.equal(h.calls.length, 3);
 });

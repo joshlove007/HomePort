@@ -15,6 +15,7 @@
   const fetched = new WeakMap();
   const attempts = new Map();
   const pending = new Set();
+  const badgeTimeout = 5000;
   const panes = () => [...document.querySelectorAll('.hp-pane[data-dock-origin]')];
   const shownPane = () => panes().find(pane => !pane.hidden) || null;
   // What the app has now: after its hello, the capabilities both sides agreed on; before it, what the admin approved.
@@ -206,7 +207,9 @@
       if (!url || !has(pane, 'badge') || dock.state(pane).welcomed || !visible(pane) || pending.has(url) || now - (attempts.get(url) ?? -60000) < 60000) return;
       attempts.set(url, now);
       pending.add(url);
-      fetch(url, { credentials: 'include', headers: { 'Dock-Request': '1' } })
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), badgeTimeout);
+      fetch(url, { credentials: 'include', headers: { 'Dock-Request': '1' }, signal: controller.signal })
         .then(response => response.ok && response.status === 200 ? response.json() : null)
         .then(data => {
           const badge = badgeAnswer(data);
@@ -221,7 +224,7 @@
             renderBadge(pane);
           }
         })
-        .finally(() => pending.delete(url));
+        .finally(() => { clearTimeout(timer); pending.delete(url); });
     });
   };
 
