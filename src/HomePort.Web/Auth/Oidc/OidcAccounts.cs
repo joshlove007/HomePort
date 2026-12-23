@@ -372,8 +372,17 @@ internal static partial class OidcAccounts
 
         if (user.GroupId != group)
         {
+            // A promotion keeps no directory password copy; this sign-in is its way back in.
+            var promoted = group <= GroupLevels.CoAdmin && group < user.GroupId &&
+                           await DirectoryPasswordCopy.IsKeptOnPromotionAsync(db, user, cancellationToken);
+            if (promoted)
+            {
+                await DirectoryGroups.DirectoryGroupSync.ForgetPasswordAsync(db, user, cancellationToken);
+            }
+
             // Written like an admin's group change, so the security alerts follow it in order (a new Admin, a role).
-            db.AuditLog.Add(AdminAudit.MappedGroup(user, user.GroupId, group, $"{providerId} group mapping", now));
+            db.AuditLog.Add(AdminAudit.MappedGroup(
+                user, user.GroupId, group, $"{providerId} group mapping", now, promoted ? [DirectoryGroups.DirectoryGroupSync.PasswordCleared] : null));
             user.GroupId = group;
         }
     }

@@ -66,6 +66,24 @@ internal static class DirectoryPasswordCopy
                (user.AuthSource == HomePort.Import.OrganizrImport.ImportedAuthSource && await directoryMayHaveThem(cancellationToken));
     }
 
+    /// <summary>
+    /// Whether the directory signs this account in, so a promotion may drop its local password without locking it out.
+    /// </summary>
+    public static async Task<bool> DirectorySignsInAsync(HomePortDb db, User user, CancellationToken cancellationToken) =>
+        user.AuthSource == DirectoryIdentity.Provider && !user.DirectorySignInDisabled &&
+        (await DirectoryAsync(db, cancellationToken)).UsedForSignIn &&
+        await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken);
+
+    /// <summary>
+    /// Whether the account holds a directory password copy that a promotion would keep, asked without the directory: an
+    /// imported account never seen signing in through it counts when a directory is set up.
+    /// </summary>
+    public static Task<bool> IsKeptOnPromotionAsync(HomePortDb db, User user, CancellationToken cancellationToken) =>
+        IsAsync(db, user, async token => (await DirectoryAsync(db, token)).IsConfigured, cancellationToken);
+
+    private static Task<LdapSettings> DirectoryAsync(HomePortDb db, CancellationToken cancellationToken) =>
+        new SettingsStore(db, TimeProvider.System).GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+
     /// <summary>Records that the account's current hash was set on purpose, so it stays so once the audit entry that shows it is pruned.</summary>
     public static async Task RecordSetOnPurposeAsync(HomePortDb db, User user, CancellationToken cancellationToken)
     {

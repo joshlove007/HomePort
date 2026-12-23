@@ -551,6 +551,8 @@ where listed in settings.md.
     shows it was set on purpose since the last import, when the account is a directory account, has signed in through
     the directory, or was imported and the directory has its name (checked with the lookup account; without one, every
     imported account counts). For an account that should never use the directory, choose **Make local** on Admin >
-    Users. The last active Admin is never locked out by this (`ldap.lastAdminKept`).
+    Users. The last active Admin is never locked out by this (`ldap.lastAdminKept`). A promotion to Co-Admin or Admin
+    doesn't keep a copy either, linked or not: an account the directory signs in loses it, any other has to get a new
+    password (or Link to directory) first, and a single sign-on mapping that promotes someone removes it.
 Each divergence must be listed in HomePort's compatibility notes and covered by a parity test that
 expects the *documented* difference.
