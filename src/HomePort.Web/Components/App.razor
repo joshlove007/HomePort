@@ -20,6 +20,20 @@
     <link rel="stylesheet" href="@Assets["_content/MudBlazor/MudBlazor.min.css"]" />
     <link rel="stylesheet" href="@Assets["app.css"]" />
     <link rel="stylesheet" href="@Assets["css/icon-fonts.css"]" />
+    @* The admin pages' styles and scripts, here rather than in AdminLayout's HeadContent: the live page rebuilds
+       HeadContent when it starts, which drops the styles for a moment and the whole page jumps. *@
+    @if (PageRenderMode is not null)
+    {
+        <link rel="stylesheet" href="@Assets["css/admin.css"]" />
+        <link rel="stylesheet" href="@Assets["css/admin-pages.css"]" />
+        <link rel="stylesheet" href="@Assets["css/admin-lists.css"]" />
+        <script src="@Assets["js/header.js"]" defer></script>
+        <script src="@Assets["js/admin-focus.js"]" defer></script>
+        @* For a docked app's card in the user editor (the Dock spec §8.3). *@
+        <script src="@Assets["js/dock-host.js"]" defer></script>
+        @* For a docked app's account status in the user list (the Dock spec §8.4). *@
+        <script src="@Assets["js/dock-status.js"]" defer></script>
+    }
     <HeadOutlet @rendermode="PageRenderMode" />
 </head>
 

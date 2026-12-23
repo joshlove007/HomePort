@@ -305,6 +305,12 @@
   window.addEventListener('focus', again);
   document.addEventListener('visibilitychange', again);
 
+  // Plan and Logbook pages have a stricter policy (SecurityHeaders.TopLevelOnlyPaths) that arriving in place wouldn't
+  // give them, so they load afresh. Escapes are decoded first, as routing does: /admin/%70lans is a plan page too.
+  const topLevelOnly = () => /\/admin\/(plans|logbook)(\/|$)/i.test(
+    location.pathname.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))));
+  const loadedTopLevelOnly = topLevelOnly();
+
   // The user list redraws its rows (search, edits): new ones are read, and every row keeps its facts and the filter.
   let pending = 0;
   const ours = node => node instanceof Element && node.closest('[data-hp-dock-status-id], [data-hp-dock-status-source]') !== null;
@@ -312,6 +318,17 @@
     // What this script draws itself doesn't count.
     if (records.every(record => ours(record.target))) {
       return;
+    }
+    if (!loadedTopLevelOnly && topLevelOnly()) {
+      location.reload();
+      return;
+    }
+    // Left the user list: the next visit asks again, as the app's answers may have changed by then. Answers still on
+    // their way are dropped.
+    if (sources().length === 0) {
+      forget();
+      signedOut = false;
+      filter = 'all';
     }
     clearTimeout(pending);
     pending = setTimeout(() => {
@@ -329,18 +346,8 @@
     }, 150);
   }).observe(document.body, { childList: true, subtree: true });
 
-  // Blazor keeps the document, and its Content-Security-Policy, across admin pages, so the policy boundary is crossed by
-  // loading the page: leaving a page that was loaded to read status (its policy reaches the app) for one that doesn't,
-  // and below, arriving at it from a page whose policy doesn't.
-  const startPath = location.pathname;
-  const widened = sources().length > 0;
-
-  new MutationObserver(() => {
-    if (widened && location.pathname !== startPath && sources().length === 0) {
-      location.reload();
-    }
-  }).observe(document.body, { childList: true, subtree: true });
-
+  // Blazor keeps the document, and its Content-Security-Policy, across admin pages. Admin pages are all loaded with a
+  // policy that reaches the app (AdminLayout); a document loaded before the app was paired doesn't, so it loads again.
   document.addEventListener('securitypolicyviolation', event => {
     const source = sources()[0];
     const key = `hp-dock-status-reload:${location.pathname}`;

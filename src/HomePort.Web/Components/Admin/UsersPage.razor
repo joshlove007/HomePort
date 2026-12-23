@@ -12,7 +12,6 @@
 @using HomePort.Web.Hosting
 @using Microsoft.EntityFrameworkCore
 @inject NavigationManager Navigation
-@inject HomePortOptions Options
 
 <PageTitle>Users · Admin · HomePort</PageTitle>
 @* In the body: a page's HeadContent would replace the layout's (only one shows). *@
@@ -189,9 +188,6 @@
     private HashSet<int> _twoFactor = [];
     private bool _directoryReady;
 
-    [CascadingParameter]
-    private HttpContext? HttpContext { get; set; }
-
     // A docked app granted status, and whether HomePort's directory ids are objectGUIDs (Active Directory) it can ask about.
     private DockStatusSource? _status;
     private bool _objectGuids;
@@ -235,11 +231,6 @@
             var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section);
             return (await DockStatus.FindAsync(db, store, Caller.GroupId, new Uri(Navigation.BaseUri), CancellationToken.None, scope.ServiceProvider), ldap.DirectoryType == "activeDirectory");
         });
-        if (_status is not null && HttpContext is { Response.HasStarted: false } http)
-        {
-            // This page alone may connect to the app's exact origin, for its status reads (protocol §8.4).
-            http.Response.Headers.ContentSecurityPolicy = SecurityHeaders.CredentialCsp(Options.FrameAncestors, [_status.Origin]);
-        }
 
         _groups = loaded.Groups;
         _twoFactor = loaded.TwoFactor;

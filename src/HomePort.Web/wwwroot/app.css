@@ -391,6 +391,31 @@ h1:focus {
   visibility: hidden;
 }
 
+/* An account page waits for the app's card, at most 0.8s, so both show at once rather than the card popping in. The
+   extra 100ms after its hello lets it draw and size itself first. A slower app shows a placeholder in the card. */
+.hp-account-main {
+  transition: visibility 0s linear 0.1s;
+}
+
+.hp-scripted .hp-account-main:has(.hp-dock-surface[data-state="pending"]) {
+  visibility: hidden;
+  transition: none;
+  animation: hp-surface-wait 0s linear 0.8s forwards;
+}
+
+@keyframes hp-surface-wait {
+  to {
+    visibility: visible;
+  }
+}
+
+.hp-dock-surface[data-state="pending"] {
+  border-radius: 8px;
+  background: linear-gradient(var(--hp-border) 0 0) 0 8px / 60% 14px no-repeat,
+    linear-gradient(var(--hp-border) 0 0) 0 40px / 85% 14px no-repeat,
+    linear-gradient(var(--hp-border) 0 0) 0 72px / 45% 14px no-repeat;
+}
+
 .hp-dock-surface[data-state="nohello"] .hp-dock-surface-frame,
 .hp-dock-surface-fallback {
   display: none;
@@ -405,11 +430,13 @@ h1:focus {
   margin-top: 8px;
 }
 
-/* A docked app's account status (js/dock-status.js): small chips in the status colours, filters as toggle buttons. */
+/* A docked app's account status (js/dock-status.js): small chips in the status colours, filters as toggle buttons. The
+   cell keeps room for a chip, so the columns don't move when the answer arrives. */
 .hp-dock-status {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 4px;
+  min-width: 9rem;
 }
 
 .hp-dock-status-chip {
