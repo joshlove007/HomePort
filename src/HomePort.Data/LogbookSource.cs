@@ -50,6 +50,14 @@ public sealed class LogbookSource
     /// <summary>0 at registration; each key rotation adds 1.</summary>
     public int Generation { get; set; }
 
+    /// <summary>The key before the last rotation; it verifies earlier events until <see cref="PreviousKeyRetires"/>.</summary>
+    public byte[]? PreviousKey { get; set; }
+
+    public DateTime? PreviousKeyRetires { get; set; }
+
+    /// <summary>SHA-256 of the last accepted rotation's body, so a retry of it gets the same answer.</summary>
+    public byte[]? RotationHash { get; set; }
+
     public DateTime Registered { get; set; }
 
     public DateTime? Approved { get; set; }
