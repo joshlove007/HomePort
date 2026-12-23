@@ -100,10 +100,10 @@ internal static class SecurityHeaders
         values.Select(value => TryNormalizeOrigin(value, out var origin) ? origin : null).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Pages that are never shown inside another page, not even HomePort's own: approving an agent's plan, where a frame
-    /// could dress up what the Admin sees or clicks.
+    /// Pages that are never shown inside another page, not even HomePort's own: approving an agent's plan or a Logbook
+    /// source, where a frame could dress up what the Admin sees or clicks.
     /// </summary>
-    internal static readonly string[] TopLevelOnlyPaths = ["/admin/plans"];
+    internal static readonly string[] TopLevelOnlyPaths = ["/admin/plans", "/admin/logbook"];
 
     private static readonly string[] CredentialPaths =
     [

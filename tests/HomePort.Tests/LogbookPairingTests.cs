@@ -8,6 +8,7 @@ using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Logbook;
 using HomePort.Web.SecurityAlerts;
 using Microsoft.EntityFrameworkCore;
@@ -125,6 +126,34 @@ public sealed class LogbookPairingTests : IClassFixture<HomePortFactory>
         Assert.True(limits.Take("token:1") >= 1);
         Assert.Null(limits.Take("token:2"));
     }
+
+    [Fact]
+    public async Task The_source_pages_show_the_words_only_at_the_top_level()
+    {
+        var (owner, token, tokenId) = await TokenAsync("rigging");
+        var (source, key) = NewSource("rigging");
+        using var client = _factory.CreateClient();
+        using var created = await SendAsync(client, HttpMethod.Post, Sources, token, Registration(source, key));
+        var id = await _factory.QueryAsync(db => db.LogbookSources.Where(s => s.TokenId == tokenId).Select(s => s.Id).SingleAsync(Cancel));
+        using var admin = await _factory.SignedInClientAsync(owner);
+
+        using var page = await admin.GetAsync(new Uri($"/admin/logbook/sources/{id}", UriKind.Relative), Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains("frame-ancestors 'none'", string.Join(';', page.Headers.GetValues("Content-Security-Policy")), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Rigging on nas", "Rigging on nas")]
+    [InlineData("nas\u00a0\u00a0admin", "(hidden: unusual characters)")]
+    [InlineData(" nas", "(hidden: unusual characters)")]
+    [InlineData("hp_abcdefghij0123456789ABCDEFGHIJKLMNOPQ4567", "(hidden: looks like a credential)")]
+    public void Names_that_break_the_rules_are_hidden(string name, string shown) =>
+        Assert.Equal(shown, LogbookSourcePage.Shown(new LogbookSource
+        {
+            Source = "rigging://" + new string('a', 32), Kind = "rigging", Name = name, SourceUrl = "https://nas",
+            RegisteredKey = [], CurrentKey = [],
+        }));
 
     [Theory]
     [InlineData("""{"a":1,"data":{"b":[0,"x",true]}}""", true)]

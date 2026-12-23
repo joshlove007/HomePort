@@ -1,0 +1,181 @@
+@page "/admin/logbook/sources/{Id:int}"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@inherits AdminPage
+@using HomePort.Web.Admin
+@using HomePort.Web.Logbook
+@using Microsoft.EntityFrameworkCore
+@inject IJSRuntime JS
+
+<PageTitle>Logbook source · Admin · HomePort</PageTitle>
+
+@* What the source says about itself is shown as its words (Razor escapes it); the words are worked out from the key
+   HomePort holds. Only a top-level page (SecurityHeaders), and only an Admin here approves. *@
+<AdminPageShell Title="Logbook source" Parent="/admin/logbook/sources" Docs="logbook-events.md#54-approving"
+                Description="Approve only when the six words match the ones the app shows in its own settings.">
+<ChildContent>
+<BrowserZone>
+@if (_loading)
+{
+    <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="200px" aria-label="Loading the source" />
+}
+else if (_source is not { } source)
+{
+    <MudAlert Severity="Severity.Info">There's no such source. <MudLink Href="@LogbookSources.SourcesPath">See all sources</MudLink>.</MudAlert>
+}
+else
+{
+    <MudStack Spacing="3" Class="hp-form-column">
+        <section class="hp-plan-card">
+            <dl class="hp-plan-facts">
+                <div><dt>Says it is</dt><dd><span class="hp-plan-untrusted">@Shown(source)</span></dd></div>
+                <div><dt>Kind</dt><dd>@source.Kind</dd></div>
+                <div><dt>Source</dt><dd><code>@source.Source</code></dd></div>
+                <div><dt>Address</dt><dd>@source.SourceUrl</dd></div>
+                <div><dt>Token</dt><dd>@(source.Token?.Name ?? "Cleared")</dd></div>
+                <div><dt>Registered</dt><dd><LocalTime Value="source.Registered" /></dd></div>
+                @if (source.LastHeard is { } heard)
+                {
+                    <div><dt>Last heard</dt><dd><LocalTime Value="heard" /></dd></div>
+                }
+                <div><dt>Status</dt><dd><LogbookSourceStatus Source="source" Now="_now" /></dd></div>
+            </dl>
+        </section>
+
+        <section aria-labelledby="pairing-words">
+            <MudText Typo="Typo.h6" HtmlTag="h2" id="pairing-words">Six words</MudText>
+            <p><code class="hp-token-value" data-hp-pairing-words>@_words</code></p>
+        </section>
+
+        @* The admin's own navigation can reach this page inside a frame that loaded another admin page first, so it offers
+           no decision until it knows it's in a window of its own (§5.4). *@
+        @if (_topLevel is null)
+        {
+            <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="48px" aria-label="Loading your choices" />
+        }
+        else if (_topLevel == false)
+        {
+            <MudAlert Severity="Severity.Warning">
+                This page is inside another page. Open <MudLink Href="@($"{LogbookSources.SourcesPath}/{Id}")" Target="_blank" rel="noopener">it in a window of its own</MudLink> to approve or revoke the source.
+            </MudAlert>
+        }
+        else
+        {
+            if (source.State == LogbookSourceState.Pending && LogbookSources.IsLive(source, _now))
+            {
+                if (!_alertsOn)
+                {
+                    <MudAlert Severity="Severity.Warning">
+                        Approving makes HomePort deliver this app's alerts, and no security alert channel is set up.
+                        <MudLink Href="/admin/security-alerts">Set one up</MudLink> first.
+                    </MudAlert>
+                }
+                <div>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ApproveAsync" Disabled="@(_busy || !_alertsOn)">The words match: approve</MudButton>
+                </div>
+            }
+            if (source.State != LogbookSourceState.Revoked)
+            {
+                <div>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Error" OnClick="RevokeAsync" Disabled="_busy">Revoke</MudButton>
+                </div>
+            }
+        }
+    </MudStack>
+}
+</BrowserZone>
+</ChildContent>
+</AdminPageShell>
+
+@code {
+    [Parameter]
+    public int Id { get; set; }
+
+    private LogbookSource? _source;
+    private string? _words;
+    private bool _alertsOn;
+    private bool _loading = true;
+    private bool _busy;
+    private bool? _topLevel;
+    private DateTime _now;
+
+    /// <summary>
+    /// The source's name as HomePort shows it (docs/logbook-events.md §2.5): hidden when it holds characters or spaces the
+    /// rules don't allow, or looks like a credential.
+    /// </summary>
+    internal static string Shown(LogbookSource source)
+    {
+        var name = source.Name;
+        if (name.StartsWith(' ') || name.EndsWith(' ') || name.EnumerateRunes().Any(rune => rune.Value != ' ' && System.Text.Rune.GetUnicodeCategory(rune) is
+                System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.PrivateUse
+                or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator
+                or System.Globalization.UnicodeCategory.SpaceSeparator))
+        {
+            return "(hidden: unusual characters)";
+        }
+
+        return HomePort.Web.Admin.Audit.AuditRedaction.LooksSecret(name) ? "(hidden: looks like a credential)" : name;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await base.OnAfterRenderAsync(firstRender);
+        if (!firstRender)
+        {
+            return;
+        }
+
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", $"./{Assets["js/admin-plans.js"]}");
+            _topLevel = await module.InvokeAsync<bool>("isTopLevel");
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            _topLevel = false;
+        }
+
+        StateHasChanged();
+    }
+
+    private protected override async Task LoadAsync()
+    {
+        _now = Time.GetUtcNow().UtcDateTime;
+        _source = await ReadAsync(db => db.LogbookSources.AsNoTracking().Include(s => s.Token).FirstOrDefaultAsync(s => s.Id == Id));
+        await using var scope = Scopes.CreateAsyncScope();
+        _alertsOn = await LogbookSources.AlertsCanReachSomeoneAsync(scope.ServiceProvider, CancellationToken.None);
+        _words = _source is null ? null : LogbookKeys.PairingWords(
+            await LogbookSources.HomeportIdAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(),
+                scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None),
+            _source.Source, _source.SourceUrl, _source.RegisteredKey);
+        _loading = false;
+    }
+
+    private Task ApproveAsync() => ActAsync((call, id) => LogbookSources.ApproveAsync(call, id, CancellationToken.None), "Source approved");
+
+    private async Task RevokeAsync()
+    {
+        if (await ConfirmAsync("Revoke source", "HomePort refuses everything it sends from now on. Pairing again takes a new token.", "Revoke"))
+        {
+            await ActAsync((call, id) => LogbookSources.RevokeAsync(call, id, CancellationToken.None), "Source revoked");
+        }
+    }
+
+    private async Task ActAsync(Func<AdminCall, int, Task<AdminError?>> act, string done)
+    {
+        if (_busy || _topLevel != true)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync((services, caller) => act(AdminCall.ForPage(services, caller), Id), done);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
