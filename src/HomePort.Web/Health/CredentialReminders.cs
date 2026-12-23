@@ -48,7 +48,7 @@ internal static partial class CredentialReminders
             .ToListAsync(cancellationToken);
         // A token made to last only a few days (a test, a one-off) is meant to end; agent tokens are short by design.
         due.AddRange(tokens.Where(t => t.Expires - t.Created > TimeSpan.FromDays(TokenWarnDays)).Select(t =>
-            new CredentialDue($"API token \"{t.Name}\" expires on {Day(t.Expires)}", "/admin/api-tokens", string.Create(CultureInfo.InvariantCulture, $"token:{t.Id}:{Day(t.Expires)}"))));
+            new CredentialDue($"API token \"{t.Name}\" expires on {Day(t.Expires)}", "/admin/api-tokens", TokenKey(t.Id, t.Expires))));
 
         var rotateBefore = now.AddDays(-RotateAfterDays);
         var secrets = await db.Secrets.AsNoTracking()
@@ -61,11 +61,23 @@ internal static partial class CredentialReminders
         {
             if (Describe(secret.Name, widgets) is { } stored)
             {
-                due.Add(new CredentialDue($"{stored.What} unchanged since {Day(secret.Updated)}", stored.Href, $"secret:{secret.Name}:{Day(secret.Updated)}"));
+                due.Add(new CredentialDue($"{stored.What} unchanged since {Day(secret.Updated)}", stored.Href, SecretKey(secret.Name, secret.Updated)));
             }
         }
 
         return due;
+    }
+
+    private static string TokenKey(int id, DateTime expires) => string.Create(CultureInfo.InvariantCulture, $"token:{id}:{Day(expires)}");
+
+    private static string SecretKey(string name, DateTime updated) => $"secret:{name}:{Day(updated)}";
+
+    // The keys of every token still in use and every stored secret, as they are now.
+    private static async Task<List<string>> ExistingKeysAsync(HomePortDb db, DateTime now, CancellationToken cancellationToken)
+    {
+        var tokens = await db.ApiTokens.AsNoTracking().Where(t => t.Revoked == null && t.Expires > now).Select(t => new { t.Id, t.Expires }).ToListAsync(cancellationToken);
+        var secrets = await db.Secrets.AsNoTracking().Select(s => new { s.Name, s.Updated }).ToListAsync(cancellationToken);
+        return [.. tokens.Select(t => TokenKey(t.Id, t.Expires)), .. secrets.Select(s => SecretKey(s.Name, s.Updated))];
     }
 
     // Settings that can read their credential from a file (file:/run/secrets/...) instead: the file wins, so a row
@@ -108,14 +120,34 @@ internal static partial class CredentialReminders
         var memory = await settings.GetAsync<CredentialReminderMemory>(CredentialReminderMemory.Section, cancellationToken);
         var reminded = memory.Reminded?.ToHashSet(StringComparer.Ordinal);
         var texts = due.Select(d => d.Text).ToList();
-        // Before there was a memory, the audit log was it.
-        var logged = reminded is not null ? [] : await db.AuditLog.AsNoTracking()
+        // Before there was a memory, the audit log was it: each entry there stands for one credential.
+        var logged = reminded is not null ? [] : (await db.AuditLog.AsNoTracking()
             .Where(entry => entry.Action == Action && entry.Detail != null && texts.Contains(entry.Detail))
             .Select(entry => entry.Detail!)
-            .ToListAsync(cancellationToken);
-        var fresh = due.Where(d => reminded is null ? !logged.Contains(d.Text) : !reminded.Contains(d.Key)).ToList();
+            .ToListAsync(cancellationToken))
+            .CountBy(text => text, StringComparer.Ordinal)
+            .ToDictionary(StringComparer.Ordinal);
+        var fresh = due.Where(d =>
+        {
+            if (reminded is not null)
+            {
+                return !reminded.Contains(d.Key);
+            }
+
+            if (!logged.TryGetValue(d.Text, out var count) || count == 0)
+            {
+                return true;
+            }
+
+            logged[d.Text] = count - 1;
+            return false;
+        }).ToList();
         db.AuditLog.AddRange(fresh.Select(d => new AuditEntry { Time = now, Action = Action, Detail = d.Text }));
-        await settings.SaveAsync(CredentialReminderMemory.Section, new CredentialReminderMemory { Reminded = [.. due.Select(d => d.Key)] }, cancellationToken);
+
+        // A reminded credential that drops off the list for a while (its secret read from a file, say) stays remembered
+        // while it's still the same one.
+        var kept = reminded is null ? [] : reminded.Intersect(await ExistingKeysAsync(db, now, cancellationToken));
+        await settings.SaveAsync(CredentialReminderMemory.Section, new CredentialReminderMemory { Reminded = [.. kept.Union(due.Select(d => d.Key))] }, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return fresh.Count;

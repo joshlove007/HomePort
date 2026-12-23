@@ -113,12 +113,29 @@ public sealed partial class OperationsTests(HomePortFactory factory) : IClassFix
         Assert.Equal(3, due.Count);
 
         // Each is written to the audit log once; the next look finds them reminded already, even after the entries are pruned.
+        // Before the first memory, one older audit entry stands for one credential, however many read the same.
+        await factory.UpdateAsync(async other =>
+        {
+            other.ApiTokens.Add(Token(owner, "ops soon", now.AddDays(10)));
+            other.AuditLog.Add(new AuditEntry { Time = now.AddDays(-1), Action = CredentialReminders.Action, Detail = $"API token \"ops soon\" expires on {now.AddDays(10):yyyy-MM-dd}" });
+            await other.SaveChangesAsync(Ct);
+        });
         var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
         Assert.Equal(3, await CredentialReminders.RemindAsync(db, settings, widgets, now, Ct));
         await db.AuditLog.Where(e => e.Action == CredentialReminders.Action).ExecuteDeleteAsync(Ct);
         Assert.Equal(0, await CredentialReminders.RemindAsync(db, settings, widgets, now.AddHours(12), Ct));
 
-        // A second token that reads the same gets its own reminder.
+        // A secret read from a file for a while, then stored again as it was, isn't reminded of again.
+        await factory.UpdateAsync(async other =>
+        {
+            other.Settings.Add(new SettingsSection { Name = MailSettings.Section, Json = """{"passwordFile":"file:/run/secrets/smtp"}""", Updated = now });
+            await other.SaveChangesAsync(Ct);
+        });
+        Assert.Equal(0, await CredentialReminders.RemindAsync(db, settings, widgets, now.AddHours(18), Ct));
+        await db.Settings.Where(s => s.Name == MailSettings.Section).ExecuteDeleteAsync(Ct);
+        Assert.Equal(0, await CredentialReminders.RemindAsync(db, settings, widgets, now.AddHours(20), Ct));
+
+        // A token that reads the same as others gets its own reminder.
         await factory.UpdateAsync(async other =>
         {
             other.ApiTokens.Add(Token(owner, "ops soon", now.AddDays(10)));
