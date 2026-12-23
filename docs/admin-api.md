@@ -659,6 +659,10 @@ setup call names its own security scheme, `setupToken` (a bearer `hps_...` token
 hp_curl -s https://homeport.example.com/openapi/v1.json | jq '.paths | keys'
 ```
 
+`GET /openapi/compat.json` (same callers) lists the Organizr-compatible `/api/v2` routes with their parameters and, in
+`x-homeport-group`, the group level they need. Their handlers read forms or JSON themselves, so it has no body or answer
+schemas.
+
 ## Audit
 
 The audit CSV includes a `Via` column: `ui`, `api` (a session), `api:<token id>`, `plan:<id>`, `cli` or `setup`.

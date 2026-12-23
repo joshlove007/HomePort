@@ -667,6 +667,13 @@ public sealed partial class AdminApiTests : IClassFixture<HomePortFactory>
         Assert.True(setupSecurity.EnumerateArray().Single().TryGetProperty("setupToken", out _));
         Assert.Equal("bearer", document.GetProperty("components").GetProperty("securitySchemes").GetProperty("setupToken").GetProperty("scheme").GetString());
         Assert.DoesNotContain(token, text, StringComparison.Ordinal);
+
+        using var compat = await SendAsync(HttpMethod.Get, "/openapi/compat.json", token);
+        Assert.Equal(HttpStatusCode.OK, compat.StatusCode);
+        var routes = JsonElement.Parse(await compat.Content.ReadAsStringAsync(Cancel)).GetProperty("paths");
+        // Organizr's status route is /api/v2/ itself.
+        Assert.All(routes.EnumerateObject(), path => Assert.StartsWith("/api/v2", path.Name, StringComparison.Ordinal));
+        Assert.Equal(GroupLevels.CoAdmin, routes.GetProperty("/api/v2/categories").GetProperty("get").GetProperty("x-homeport-group").GetInt32());
     }
 
     [Fact]
