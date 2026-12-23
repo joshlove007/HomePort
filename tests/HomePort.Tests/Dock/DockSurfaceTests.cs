@@ -90,6 +90,44 @@ public sealed class DockSurfaceTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task A_docked_profile_has_one_avatar_and_name_and_the_local_profile_keeps_its_own()
+    {
+        await DockAsync(GroupLevels.User, "account.profile");
+        using var client = await SignedInAsync(GroupLevels.User);
+
+        var docked = await client.GetStringAsync(new Uri("/account", UriKind.Relative), Ct);
+
+        Assert.Contains("data-dock-surface=\"account.profile\"", docked, StringComparison.Ordinal);
+        Assert.Contains("<h1>Profile</h1>", docked, StringComparison.Ordinal);
+        Assert.DoesNotContain("class=\"hp-profile-avatar\"", docked, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"profile-name\"", docked, StringComparison.Ordinal);
+
+        await DockAsync(GroupLevels.User, "");
+        var local = await client.GetStringAsync(new Uri("/account", UriKind.Relative), Ct);
+        Assert.Contains("class=\"hp-profile-avatar\"", local, StringComparison.Ordinal);
+        Assert.Contains("id=\"profile-name\"", local, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_docked_security_card_owns_two_factor_and_the_separate_HomePort_factor_is_explicit()
+    {
+        await DockAsync(GroupLevels.User, "account.security");
+        using var client = await SignedInAsync(GroupLevels.User);
+
+        var docked = await client.GetStringAsync(new Uri("/account/security", UriKind.Relative), Ct);
+        Assert.Contains("data-dock-surface=\"account.security\"", docked, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"security-2fa\"", docked, StringComparison.Ordinal);
+        Assert.DoesNotContain("Set up two-factor sign-in", docked, StringComparison.Ordinal);
+        Assert.Contains("Manage HomePort's separate password sign-in factor", docked, StringComparison.Ordinal);
+
+        var manage = await client.GetStringAsync(new Uri("/account/security?homeport-2fa=1", UriKind.Relative), Ct);
+        Assert.Contains("id=\"security-2fa\"", manage, StringComparison.Ordinal);
+        Assert.Contains("Set up two-factor sign-in", manage, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-dock-surface", manage, StringComparison.Ordinal);
+        Assert.Contains("Back to Surface SHIP security", manage, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task People_who_cant_open_the_tab_get_HomePorts_own_card()
     {
         await DockAsync(GroupLevels.CoAdmin, "account.security");
