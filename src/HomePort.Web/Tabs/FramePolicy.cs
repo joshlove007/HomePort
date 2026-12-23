@@ -112,6 +112,23 @@ internal sealed record FramePolicy(string? Sandbox, string? Allow, string? Refer
         _ => Recommended,
     };
 
+    /// <summary>
+    /// Choosing Custom for the first time starts from what the tab had, so ticking one more box (the camera, say) doesn't
+    /// mean rebuilding the rest by hand. A tab that wasn't sandboxed stays unsandboxed (null, not an empty sandbox).
+    /// </summary>
+    public static void StartCustom(Tab tab, PortalSettings portal)
+    {
+        if (tab.IframeSandbox is not null || tab.IframeAllow is not null || tab.IframeReferrerPolicy is not null)
+        {
+            return;
+        }
+
+        var current = For(tab, portal);
+        tab.IframeSandbox = current.Sandbox;
+        tab.IframeAllow = string.Join(' ', current.Features);
+        tab.IframeReferrerPolicy = current.ReferrerPolicy;
+    }
+
     /// <summary>One of <see cref="ReferrerChoices"/>, or null (the page's default) for anything else.</summary>
     internal static string? CleanReferrerPolicy(string? value)
     {

@@ -203,6 +203,12 @@
                                     <MudItem xs="12" md="6">
                                         <fieldset class="hp-frame-choices">
                                             <legend>What the app may do</legend>
+                                            @if (Tab.IframeSandbox is null)
+                                            {
+                                                <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true">
+                                                    This app isn't sandboxed now. Ticking a box sandboxes it, with only what's ticked.
+                                                </MudAlert>
+                                            }
                                             @foreach (var choice in FramePolicy.SandboxChoices)
                                             {
                                                 <MudCheckBox T="bool" Value="FramePolicy.HasToken(Tab.IframeSandbox, choice.Value)" Dense="true" Color="Color.Primary"
@@ -399,7 +405,7 @@
 
     private string? SandboxWarning(string token) => token switch
     {
-        "allow-same-origin" when !FramePolicy.HasToken(Tab.IframeSandbox, token) =>
+        "allow-same-origin" when Tab.IframeSandbox is not null && !FramePolicy.HasToken(Tab.IframeSandbox, token) =>
             "This app won't load if it's behind the gate: its files are requested without your HomePort sign-in.",
         "allow-top-navigation" when FramePolicy.HasToken(Tab.IframeSandbox, token) =>
             "The app can replace HomePort with any page, without a click. Only for apps you fully trust.",
@@ -412,20 +418,13 @@
 
     private void SetReferrer(string? value) => Tab.IframeReferrerPolicy = value == DefaultReferrer ? null : FramePolicy.CleanReferrerPolicy(value);
 
-    /// <summary>
-    /// Choosing Custom for the first time starts from what the tab had, so ticking one more box (the camera, say) doesn't
-    /// mean rebuilding the rest by hand.
-    /// </summary>
     private async Task SetSecurityAsync(IframeSecurity security)
     {
-        if (security == IframeSecurity.Custom && Tab.IframeSandbox is null && Tab.IframeAllow is null && Tab.IframeReferrerPolicy is null)
+        if (security == IframeSecurity.Custom)
         {
             await using var scope = Scopes.CreateAsyncScope();
             var portal = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<PortalSettings>(PortalSettings.Section);
-            var current = FramePolicy.For(Tab, portal);
-            Tab.IframeSandbox = current.Sandbox ?? string.Empty;
-            Tab.IframeAllow = string.Join(' ', current.Features);
-            Tab.IframeReferrerPolicy = current.ReferrerPolicy;
+            FramePolicy.StartCustom(Tab, portal);
         }
 
         Tab.IframeSecurity = security;
