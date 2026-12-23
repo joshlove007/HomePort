@@ -135,17 +135,21 @@ internal sealed partial class LogbookNotifier(
         }
 
         // What was held or capped since is counted in this one, once.
-        var held = await db.LogbookEntries
-            .Where(e => e.Source == source && e.Type == type && e.Subject == subject && e.Critical == null && e.Notify == LogbookNotify.Held)
+        var counted = await db.LogbookEntries
+            .Where(e => e.Source == source && e.Critical == null &&
+                        (e.Notify == LogbookNotify.Capped || (e.Notify == LogbookNotify.Held && e.Type == type && e.Subject == subject)))
             .ToListAsync(cancellationToken);
-        var capped = await db.LogbookEntries.Where(e => e.Source == source && e.Critical == null && e.Notify == LogbookNotify.Capped)
-            .ToListAsync(cancellationToken);
-        var more = (held.Count > 0 ? $" {Count(held.Count)} more like it were held back since the last one." : string.Empty) +
-                   (capped.Count > 0 ? $" {Count(capped.Count)} other alert(s) from it weren't sent, over the hourly limit." : string.Empty);
-        if (Queue(Alert(entry, now, more), entry, now, queued))
+        if (Queue(Alert(entry, now, More(entry, counted)), entry, now, queued))
         {
-            held.Concat(capped).ToList().ForEach(e => e.Notify = LogbookNotify.Reported);
+            counted.ForEach(e => (e.Notify, e.CountedIn) = (LogbookNotify.Reported, entry.Id));
         }
+    }
+
+    private static string More(LogbookEntry entry, List<LogbookEntry> counted)
+    {
+        var alike = counted.Count(e => e.Type == entry.Type && e.Subject == entry.Subject);
+        return (alike > 0 ? $" {Count(alike)} more like it were held back since the last one." : string.Empty) +
+               (counted.Count > alike ? $" {Count(counted.Count - alike)} other alert(s) from it weren't sent, over the hourly limit." : string.Empty);
     }
 
     // Settles what was handed over in an earlier look. Anything this run didn't hand over is from before a restart, which
@@ -171,7 +175,8 @@ internal sealed partial class LogbookNotifier(
 
         foreach (var entry in await db.LogbookEntries.Where(e => e.Notify == LogbookNotify.Queued).ToListAsync(cancellationToken))
         {
-            if (Finished(Alert(entry, now, string.Empty)))
+            var counted = await db.LogbookEntries.Where(e => e.CountedIn == entry.Id).ToListAsync(cancellationToken);
+            if (Finished(Alert(entry, now, More(entry, counted))))
             {
                 entry.Notify = LogbookNotify.Sent;
             }

@@ -207,11 +207,27 @@ else
     /// <summary>The data as JSON text, secrets masked and cut for display.</summary>
     internal static string Data(byte[] body)
     {
-        using var document = JsonDocument.Parse(body);
-        var text = JsonSerializer.Serialize(document.RootElement.GetProperty("data"), new JsonSerializerOptions { WriteIndented = true });
-        text = AuditRedaction.Redact(text);
+        var data = System.Text.Json.Nodes.JsonNode.Parse(body)!["data"];
+        var text = Masked(data)?.ToJsonString(ShownJson) ?? "null";
         return text.Length > ShownData ? text[..ShownData] + "\n…" : text;
     }
+
+    // Each value on its own, before escaping can hide a secret from the patterns; a secret's name masks all of its value.
+    private static System.Text.Json.Nodes.JsonNode? Masked(System.Text.Json.Nodes.JsonNode? node) => node switch
+    {
+        System.Text.Json.Nodes.JsonObject members => new System.Text.Json.Nodes.JsonObject(members.Select(member => KeyValuePair.Create(
+            member.Key, AuditRedaction.LooksSecret(member.Key + "=x") ? AuditRedaction.Mask : Masked(member.Value)))),
+        System.Text.Json.Nodes.JsonArray items => new System.Text.Json.Nodes.JsonArray([.. items.Select(Masked)]),
+        System.Text.Json.Nodes.JsonValue value when value.GetValueKind() == JsonValueKind.String => AuditRedaction.Redact(value.GetValue<string>()),
+        _ => node?.DeepClone(),
+    };
+
+    // Shown as text (Razor encodes it), so only what JSON itself needs is escaped.
+    private static readonly JsonSerializerOptions ShownJson = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 
     /// <summary>The link into the source (§2.6): its approved address followed by a plain path, or null.</summary>
     internal static string? Link(byte[] body, string? sourceUrl)
@@ -219,7 +235,8 @@ else
         using var document = JsonDocument.Parse(body);
         return sourceUrl is not null && document.RootElement.GetProperty("data").TryGetProperty("link", out var value) &&
                value.ValueKind == JsonValueKind.String && value.GetString() is { Length: >= 1 and <= 256 } path && path.StartsWith('/') &&
-               !path.Contains("//", StringComparison.Ordinal) && !path.Contains('\\') && !path.Contains(':') && path.All(c => c is >= '!' and <= '~')
+               !path.Contains("//", StringComparison.Ordinal) && !path.Contains('\\') && !path.Contains(':') && path.All(c => c is >= '!' and <= '~') &&
+               !AuditRedaction.LooksSecret(path)
             ? sourceUrl + path
             : null;
     }

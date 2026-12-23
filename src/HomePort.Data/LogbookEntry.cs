@@ -51,6 +51,9 @@ public sealed class LogbookEntry
 
     /// <summary>When its notification (or the summary that counted it) was queued.</summary>
     public DateTime? Notified { get; set; }
+
+    /// <summary>The entry whose notification counted this held or capped one.</summary>
+    public long? CountedIn { get; set; }
 }
 
 public enum LogbookNotify

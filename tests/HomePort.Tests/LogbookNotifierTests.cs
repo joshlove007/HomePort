@@ -79,6 +79,10 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
         var source = Source();
         // As a run that stopped before delivering it left it.
         var lost = await AddAsync(source, "lost", critical: "tier0", state: LogbookNotify.Queued);
+        var counting = await AddAsync(source, "same", state: LogbookNotify.Queued);
+        var counted = await AddAsync(source, "same", state: LogbookNotify.Reported);
+        await _factory.UpdateAsync(db => db.LogbookEntries.Where(e => e.Id == counted)
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.CountedIn, counting), Cancel));
         var over = 0L;
         for (var i = 0; i < LogbookNotifier.CriticalHourlyLimit; i++)
         {
@@ -88,6 +92,7 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
         var sent = await DeliverAsync();
 
         Assert.Contains(sent, a => a.ThrottleKey == "logbook:" + lost);
+        Assert.Contains("1 more like it", Assert.Single(sent, a => a.ThrottleKey == "logbook:" + counting).Text, StringComparison.Ordinal);
         Assert.Equal(LogbookNotify.Sent, await StateAsync(lost));
         Assert.Equal(1, Assert.Single(sent, a => a.ThrottleKey == "logbook:critical-summary:" + source).Count);
         Assert.Equal(LogbookNotify.Reported, await StateAsync(over));
@@ -102,6 +107,17 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
         Assert.Null(LogbookPage.Link(Body("//evil.example.com"), "https://rigging.example.com"));
         Assert.Null(LogbookPage.Link(Body("apps"), "https://rigging.example.com"));
         Assert.Null(LogbookPage.Link(Body("/a?u=javascript:1"), "https://rigging.example.com"));
+        Assert.Null(LogbookPage.Link(Body("/reset?token=x1"), "https://rigging.example.com"));
+    }
+
+    [Fact]
+    public void Shown_data_masks_secrets_value_by_value()
+    {
+        var shown = LogbookPage.Data("""{"data":{"password":{"was":"household-password"},"note":"token=abc123","app":"a+b"}}"""u8.ToArray());
+
+        Assert.DoesNotContain("household-password", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("abc123", shown, StringComparison.Ordinal);
+        Assert.Contains("a+b", shown, StringComparison.Ordinal);
     }
 
     // One look that queues, and one after delivery that settles. Returns what the first queued.

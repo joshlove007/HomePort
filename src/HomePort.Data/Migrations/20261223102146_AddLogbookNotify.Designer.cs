@@ -12,8 +12,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261223094620_AddLogbookNotify")]
-partial class _20261223094620_AddLogbookNotify
+[Migration("20261223102146_AddLogbookNotify")]
+partial class _20261223102146_AddLogbookNotify
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1027,6 +1027,9 @@ partial class _20261223094620_AddLogbookNotify
                     .IsRequired()
                     .HasColumnType("BLOB");
 
+                b.Property<long?>("CountedIn")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("Critical")
                     .HasMaxLength(11)
                     .HasColumnType("TEXT");
@@ -1083,6 +1086,8 @@ partial class _20261223094620_AddLogbookNotify
                     .HasColumnType("TEXT");
 
                 b.HasKey("Id");
+
+                b.HasIndex("CountedIn");
 
                 b.HasIndex("Notify");
 

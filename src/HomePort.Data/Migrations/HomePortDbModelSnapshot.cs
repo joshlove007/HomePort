@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223094620_AddLogbookNotify";
+    public override string LastMigrationId => "20261223102146_AddLogbookNotify";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1029,6 +1029,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("BLOB");
 
+                b.Property<long?>("CountedIn")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("Critical")
                     .HasMaxLength(11)
                     .HasColumnType("TEXT");
@@ -1085,6 +1088,8 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.HasKey("Id");
+
+                b.HasIndex("CountedIn");
 
                 b.HasIndex("Notify");
 
