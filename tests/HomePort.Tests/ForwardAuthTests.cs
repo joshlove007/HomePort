@@ -1040,6 +1040,160 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
             return await AdminWrite.RunAsync(db, () => ForwardAuthPage.SaveSettingsAsync(db, caller, TimeProvider.System, hosts, redirect, url, resolvable), Cancel);
         });
 
+    // docs/forward-auth.md "One app's rules": ?app= decides by a built-in gate app's rules, for a trusted proxy only.
+    [Fact]
+    public async Task An_app_check_lets_lan_guests_in_by_the_trusted_proxys_client_address_and_signs_in_everyone_else()
+    {
+        var host = await AddAppAsync("lan", app => (app.Mode, app.MinGroupId, app.LanCidrs) = (GateMode.Lan, GroupLevels.User, ["192.168.0.0/24"]));
+        var cookie = await SessionCookieAsync(await AddUserAsync("lanapp", GroupLevels.User));
+
+        using var lanGuest = await SendAsync("/auth/check?app=auto", headers: App(host, "192.168.0.10"));
+        using var outsideGuest = await SendAsync("/auth/check?app=auto", headers: App(host, "203.0.113.6"));
+        using var outsideRedirect = await SendAsync("/auth/check?app=auto&redirect=1", headers: App(host, "203.0.113.6"));
+        using var outsideUser = await SendAsync("/auth/check?app=auto", cookie, headers: App(host, "203.0.113.6"));
+        using var proxyNamesNobody = await SendAsync("/auth/check?app=auto", headers: App(host, clientIp: null));
+        using var hostWithPort = await SendAsync("/auth/check?app=auto", headers: App(host.ToUpperInvariant() + ":443", "192.168.0.10"));
+
+        Assert.Equal(HttpStatusCode.OK, lanGuest.StatusCode);
+        Assert.Null(Header(lanGuest, "Remote-User"));
+        Assert.Equal(HttpStatusCode.Unauthorized, outsideGuest.StatusCode);
+        Assert.StartsWith(ForwardAuthFixture.PublicUrl + "/signin", Header(outsideGuest, ForwardAuthEndpoints.SignInHeader), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Redirect, outsideRedirect.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, outsideUser.StatusCode);
+        Assert.NotNull(Header(outsideUser, "Remote-User"));
+        // A trusted proxy that names no client says nothing about where it is: not the LAN.
+        Assert.Equal(HttpStatusCode.Unauthorized, proxyNamesNobody.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, hostWithPort.StatusCode);
+    }
+
+    [Fact]
+    public async Task App_checks_never_believe_forwarded_headers_from_anyone_but_a_trusted_proxy_and_fall_back_to_the_group_check()
+    {
+        var host = await AddAppAsync("spoof", app => (app.Mode, app.LanCidrs, app.PathRules) =
+            (GateMode.Lan, ["192.168.0.0/24"], [new GatePathRule { Prefix = "/api", Access = GatePathAccess.Public }]));
+
+        // A client calling HomePort directly, claiming a LAN address, the app's host and a public page.
+        using var untrusted = await SendAsync("/auth/check?app=auto", from: "203.0.113.5", headers: [.. App(host, "192.168.0.10"), ("X-Forwarded-Uri", "/api")]);
+        using var untrustedPinned = await SendAsync($"/auth/check?app={host}", from: "203.0.113.5", headers: [.. App(host, "192.168.0.10"), ("X-Forwarded-Uri", "/api")]);
+        using var untrustedEveryone = await SendAsync("/auth/check?app=auto&group=999", from: "203.0.113.5", headers: App(host, "203.0.113.6"));
+        // A trusted proxy naming a host that is no app's: the group check, as without ?app=.
+        using var unknown = await SendAsync("/auth/check?app=auto", headers: App("nothing.example.com", "192.168.0.10"));
+        using var unknownPinned = await SendAsync("/auth/check?app=nothing.example.com&group=999", headers: App(host, "203.0.113.6"));
+        using var twice = await SendAsync($"/auth/check?app=auto&app={host}", headers: App(host, "192.168.0.10"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, untrusted.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, untrustedPinned.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, untrustedEveryone.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, unknown.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, unknownPinned.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, twice.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_lan_only_app_check_refuses_everyone_off_the_lan_with_a_403_signed_in_or_not()
+    {
+        var host = await AddAppAsync("lanonly", app => (app.Mode, app.LanCidrs) = (GateMode.LanOnly, ["192.168.0.0/24"]));
+        var admin = await SessionCookieAsync(await AddUserAsync("lanonlyadmin", GroupLevels.Admin));
+
+        using var lan = await SendAsync($"/auth/check?app={host}", headers: App(host, "192.168.0.10"));
+        using var outside = await SendAsync($"/auth/check?app={host}&redirect=1", headers: App(host, "203.0.113.6"));
+        using var outsideAdmin = await SendAsync($"/auth/check?app={host}", admin, headers: App(host, "203.0.113.6"));
+
+        Assert.Equal(HttpStatusCode.OK, lan.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, outside.StatusCode);
+        Assert.Null(outside.Headers.Location);
+        Assert.Null(Header(outside, ForwardAuthEndpoints.SignInHeader));
+        Assert.Equal(HttpStatusCode.Forbidden, outsideAdmin.StatusCode);
+    }
+
+    [Fact]
+    public async Task App_checks_follow_path_rules_by_the_forwarded_page_and_apply_every_rule_when_it_is_unclear()
+    {
+        var host = await AddAppAsync("paths", app => (app.Mode, app.MinGroupId, app.LanCidrs, app.PathRules) =
+            (GateMode.Lan, GroupLevels.User, ["192.168.0.0/24"],
+             [new GatePathRule { Prefix = "/admin", Access = GatePathAccess.SignIn, MinGroupId = GroupLevels.Admin }, new GatePathRule { Prefix = "/api", Access = GatePathAccess.Public }]));
+        var user = await SessionCookieAsync(await AddUserAsync("pathsuser", GroupLevels.User));
+        var admin = await SessionCookieAsync(await AddUserAsync("pathsadmin", GroupLevels.Admin));
+        const string Outside = "203.0.113.6";
+        const string Lan = "192.168.0.10";
+
+        async Task<HttpStatusCode> CheckAsync(string? cookie, string client, params (string Name, string Value)[] page)
+        {
+            using var response = await SendAsync("/auth/check?app=auto", cookie, headers: [.. App(host, client), .. page]);
+            return response.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.OK, await CheckAsync(null, Outside, ("X-Forwarded-Uri", "/api/v1/status?x=1")));
+        Assert.Equal(HttpStatusCode.OK, await CheckAsync(null, Outside, ("X-Original-URI", "/api/v1")));
+        Assert.Equal(HttpStatusCode.OK, await CheckAsync(null, Lan, ("X-Forwarded-Uri", "/movies")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Lan, ("X-Forwarded-Uri", "/admin/users")));
+        Assert.Equal(HttpStatusCode.Forbidden, await CheckAsync(user, Lan, ("X-Forwarded-Uri", "/admin")));
+        Assert.Equal(HttpStatusCode.OK, await CheckAsync(admin, Outside, ("X-Forwarded-Uri", "/admin")));
+        // The same tricks the gate sees through: dot segments, another letter case, an encoded slash.
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Lan, ("X-Forwarded-Uri", "/api/../admin")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Lan, ("X-Forwarded-Uri", "/ADMIN")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Outside, ("X-Forwarded-Uri", "/API")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Lan, ("X-Forwarded-Uri", "/api%2F..%2Fadmin")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Lan, ("X-Forwarded-Uri", "/api%252F..%252Fadmin")));
+        // No page, two that disagree (one passed on from the browser), or not a path: every rule at once.
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Lan));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Outside, ("X-Forwarded-Uri", "/api"), ("X-Original-URI", "/admin")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null, Outside, ("X-Forwarded-Uri", "https://evil.example/api")));
+        Assert.Equal(HttpStatusCode.Forbidden, await CheckAsync(user, Outside));
+    }
+
+    [Fact]
+    public async Task App_checks_honour_the_paths_mode_the_allow_lists_and_the_apps_identity_header_choice()
+    {
+        var listed = await AddUserAsync("listed", GroupLevels.User);
+        var listedCookie = await SessionCookieAsync(listed);
+        var other = await SessionCookieAsync(await AddUserAsync("unlisted", GroupLevels.User));
+        var allowList = await AddAppAsync("allow", app => (app.MinGroupId, app.AllowedUserIds) = (GroupLevels.Admin, [listed.Id]));
+        var paths = await AddAppAsync("pathsmode", app => (app.Mode, app.PathPrefixes) = (GateMode.Paths, ["/settings"]));
+        var quiet = await AddAppAsync("quiet", app => (app.MinGroupId, app.SendIdentityHeaders) = (GroupLevels.User, false));
+        var open = await AddAppAsync("open", app => app.Mode = GateMode.Open);
+        var off = await AddAppAsync("off", app => (app.MinGroupId, app.Enabled) = (GroupLevels.Admin, false));
+
+        using var listedIn = await SendAsync("/auth/check?app=auto", listedCookie, headers: App(allowList, "203.0.113.6"));
+        using var otherOut = await SendAsync("/auth/check?app=auto", other, headers: App(allowList, "203.0.113.6"));
+        using var pathsOpen = await SendAsync("/auth/check?app=auto", headers: [.. App(paths, "203.0.113.6"), ("X-Forwarded-Uri", "/")]);
+        using var pathsProtected = await SendAsync("/auth/check?app=auto", headers: [.. App(paths, "203.0.113.6"), ("X-Forwarded-Uri", "/Settings/x")]);
+        using var quietIn = await SendAsync("/auth/check?app=auto", other, headers: App(quiet, "203.0.113.6"));
+        using var openIn = await SendAsync("/auth/check?app=auto", other, headers: App(open, "203.0.113.6"));
+        // A turned-off app is no app: the group check (anyone signed in by default) decides.
+        using var offIn = await SendAsync("/auth/check?app=auto", other, headers: App(off, "203.0.113.6"));
+
+        Assert.Equal(HttpStatusCode.OK, listedIn.StatusCode);
+        Assert.Equal(listed.Username, Header(listedIn, "Remote-User"));
+        Assert.Equal(HttpStatusCode.Forbidden, otherOut.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, pathsOpen.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, pathsProtected.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, quietIn.StatusCode);
+        Assert.Null(Header(quietIn, "Remote-User"));
+        Assert.Equal(HttpStatusCode.OK, openIn.StatusCode);
+        Assert.Null(Header(openIn, "Remote-User"));
+        Assert.Equal(HttpStatusCode.OK, offIn.StatusCode);
+    }
+
+    /// <summary>Adds an enabled gate app on a host of its own (the gate itself stays off) and returns its host.</summary>
+    private async Task<string> AddAppAsync(string prefix, Action<GatedApp> configure)
+    {
+        var host = $"{prefix}-{Guid.NewGuid():N}"[..(prefix.Length + 9)] + ".example.com";
+        await Factory.UpdateAsync(async db =>
+        {
+            var app = new GatedApp { Host = host, BackendUrl = "http://192.168.0.20:8080" };
+            configure(app);
+            db.GatedApps.Add(app);
+            await db.SaveChangesAsync(Cancel);
+        });
+        await Factory.Services.GetRequiredService<HomePort.Web.Gate.Proxy.GateConfig>().ReloadAsync(Cancel);
+        return host;
+    }
+
+    /// <summary>What a trusted proxy's sub-request says about the browser's request: the app's host and the client.</summary>
+    private static (string, string)[] App(string host, string? clientIp) =>
+        clientIp is null ? [("X-Forwarded-Host", host)] : [("X-Forwarded-Host", host), ("X-Forwarded-For", clientIp)];
+
     private static CurrentUser Caller(User user) => new(user.Id, user.Username, user.GroupId, null);
 
     private static (string, string)[] GateHeaders() =>

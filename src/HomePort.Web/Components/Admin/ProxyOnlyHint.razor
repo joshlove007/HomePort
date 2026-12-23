@@ -1,0 +1,14 @@
+@* A small note next to an option only HomePort's own proxy can carry out: with another reverse proxy asking HomePort
+   through forward auth, it does nothing (docs/gate.md "Gate or any proxy?"). *@
+<span class="hp-proxy-only @Class">
+    <MudIcon Icon="@Icons.Material.Outlined.Info" Size="Size.Small" aria-hidden="true" />
+    <span>Needs HomePort as the proxy</span>
+    <MudLink Href="@HelpUrl" Target="_blank" Typo="Typo.caption" aria-label="Which options need HomePort as the proxy">Why?</MudLink>
+</span>
+
+@code {
+    internal static readonly string HelpUrl = AdminPageShell.DocsUrl("gate.md#gate-or-any-proxy");
+
+    [Parameter]
+    public string? Class { get; set; }
+}

@@ -33,6 +33,7 @@
                         {
                             <MudTextField T="string" Value="@($"{Form.Host}{prefix}/")" Immediate="true" Label="Address" ReadOnly="true"
                                           HelperText="On HomePort's own host, under this path (path mode). It shares HomePort's origin; see docs/gate.md." />
+                            <ProxyOnlyHint />
                         }
                         else
                         {
@@ -41,6 +42,7 @@
                         <MudTextField T="string" Immediate="true" Label="Backend URL" @bind-Value="Form.BackendUrl" HelperText="Where the app really runs, for example http://192.168.1.10:8989." />
                         <MudSwitch T="bool" @bind-Value="Form.AcceptAnyCertificate" Label="Accept any certificate from an https backend" />
                         <MudSwitch T="bool" @bind-Value="Form.AllowLocalBackend" Label="Allow a local backend (loopback or link-local)" />
+                        <ProxyOnlyHint />
                     </ChildContent>
                 </MudExpansionPanel>
 
@@ -115,6 +117,10 @@
                         {
                             <MudTextField T="string" Immediate="true" Label="LAN networks for this app" @bind-Value="Form.LanCidrs" HelperText="Empty uses the gate's LAN networks." />
                         }
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">
+                            Another reverse proxy can apply these rules too, path rules included, by asking HomePort through
+                            <MudLink Href="@ForwardAuthHelp" Target="_blank" Typo="Typo.body2">forward auth</MudLink> (<code>/auth/check?app=auto</code>).
+                        </MudText>
                     </ChildContent>
                 </MudExpansionPanel>
 
@@ -128,6 +134,7 @@
                 <MudExpansionPanel>
                     <TitleContent>@SectionTitle("Inside HomePort", InsideHint)</TitleContent>
                     <ChildContent>
+                        <ProxyOnlyHint />
                         <MudText Typo="Typo.body2" Class="mb-1" id="gate-framing-label">Showing the app in a HomePort tab</MudText>
                         <MudRadioGroup T="GateFraming" Value="Form.Framing" ValueChanged="SetFraming" aria-labelledby="gate-framing-label">
                             <div class="d-flex flex-column">
@@ -185,9 +192,11 @@
                     <TitleContent>@SectionTitle("Advanced", AdvancedHint)</TitleContent>
                     <ChildContent>
                         <MudSwitch T="bool" @bind-Value="Form.PreserveHost" Label="Send the public host name to the app" />
+                        <ProxyOnlyHint Class="ml-10" />
                         <MudSwitch T="bool" @bind-Value="Form.SendIdentityHeaders" Label="Send who's signed in to the app (Remote-User headers)" />
                         <MudText Typo="Typo.body2" Class="mud-text-secondary ml-10 mb-1">
                             An app that trusts these headers must not be reachable except through HomePort, or anyone could claim to be anyone.
+                            Forward auth with <code>?app=</code> follows this choice too.
                         </MudText>
                         @if (Form.PathPrefix is null)
                         {
@@ -200,6 +209,7 @@
                             {
                                 <MudSwitch T="bool" @bind-Value="Form.HostOnlyCookie" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
                             }
+                            <ProxyOnlyHint Class="ml-10" />
                         }
                         @foreach (var formWarning in new[] { GateAdmin.PortWarning(Form.Host, UsesHandshake), GateAdmin.CrossSiteWarning(Form.Host, UsesHandshake, Config.PortalHost, FramedTabs) }.OfType<string>())
                         {
@@ -224,6 +234,7 @@
                             does, other apps' sessions (Seerr's connect.sid) included; naming the cookies keeps those out. Safest is no shared
                             cookie domain, with a host-only cookie for each app (see docs/gate.md).
                         </MudText>
+                        <ProxyOnlyHint />
                         <MudNumericField T="int" Immediate="true" Label="Idle timeout (seconds)" @bind-Value="Form.ActivityTimeoutSeconds" Class="mt-2"
                                          Min="GateRules.MinActivityTimeoutSeconds" Max="GateRules.MaxActivityTimeoutSeconds"
                                          HelperText="How long the app may send nothing before the gate gives up: 100 by default; more for long polling, quiet WebSockets or slow exports (up to 86400)." />
@@ -233,8 +244,10 @@
                         <MudNumericField T="int?" Immediate="true" Label="Upload limit (MB)" @bind-Value="Form.MaxRequestBodyMegabytes" Clearable="true"
                                          Min="1" Max="GateRules.MaxRequestBodyMegabytes"
                                          HelperText="The largest upload the gate passes on; bigger ones get a 413. Empty: no limit (Immich, Nextcloud and other upload apps)." />
+                        <ProxyOnlyHint />
                         <MudSwitch T="bool" @bind-Value="Form.Enabled" Color="Color.Primary" Label="Enabled" />
                         <MudSwitch T="bool" @bind-Value="Form.Maintenance" Color="Color.Warning" Label="Maintenance (show a maintenance page)" />
+                        <ProxyOnlyHint Class="ml-10" />
                         @if (Form.Maintenance)
                         {
                             <MudTextField T="string" Immediate="true" Label="Maintenance message" @bind-Value="Form.MaintenanceMessage" MaxLength="500" />
@@ -254,6 +267,8 @@
 
 @code {
     private static readonly GateMode[] Modes = [GateMode.Gate, GateMode.Lan, GateMode.LanOnly, GateMode.Paths, GateMode.Open];
+
+    private static readonly string ForwardAuthHelp = AdminPageShell.DocsUrl("forward-auth.md#one-apps-rules");
 
     /// <summary>The app as edited; the page saves it.</summary>
     [Parameter, EditorRequired]

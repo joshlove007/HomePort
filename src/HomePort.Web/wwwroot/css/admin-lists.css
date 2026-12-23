@@ -480,6 +480,21 @@
   white-space: normal;
 }
 
+/* Gate app editor and the tab editor's address: options only HomePort's own proxy carries out (ProxyOnlyHint). */
+.hp-proxy-only {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0 6px;
+  color: var(--mud-palette-text-secondary);
+  font-size: .75rem;
+  line-height: 1.3;
+}
+
+.hp-proxy-only .mud-icon-root {
+  font-size: 1rem;
+}
+
 .hp-frame-choices {
   margin: 0;
   padding: 8px 12px 12px;

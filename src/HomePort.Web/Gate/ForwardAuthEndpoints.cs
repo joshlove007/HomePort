@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using HomePort.Data;
 using HomePort.Web.Compat;
+using HomePort.Web.Gate.Proxy;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,7 +12,8 @@ namespace HomePort.Web.Gate;
 /// <summary>
 /// Forward auth for reverse proxies. The Organizr-compatible <c>/api/v2/auth/{group}</c> family (docs/spec/api/auth.md,
 /// compatibility.md §A) answers 200 or 401 for the nginx gate; the native <c>/auth/check</c> answers 200, 401 (not signed
-/// in, with an <c>X-HomePort-Signin</c> link) or 403 (signed in, not allowed). Both accept any HTTP method, need no body
+/// in, with an <c>X-HomePort-Signin</c> link) or 403 (signed in, not allowed), by a group or, with <c>?app=</c>, by one
+/// built-in gate app's rules. Both accept any HTTP method, need no body
 /// and run before authentication (see <see cref="ForwardAuthSetup.UseForwardAuth"/>), so they never set a cookie.
 /// See docs/forward-auth.md.
 /// </summary>
@@ -137,6 +139,11 @@ internal static class ForwardAuthEndpoints
     private static async Task<IResult> NativeCheckAsync(HttpContext http, CancellationToken cancellationToken)
     {
         var query = http.Request.Query;
+        if (RequestedApp(http) is { } app)
+        {
+            return await AppCheckAsync(http, app, cancellationToken);
+        }
+
         var threshold = await ThresholdAsync(http, query["group"].FirstOrDefault(), GroupLevels.AnySignedIn, cancellationToken);
         var caller = await ForwardAuthCaller.ResolveAsync(http, allowApiKey: false, cancellationToken);
         if (GroupLevels.Allows(caller.GroupId, threshold))
@@ -150,10 +157,109 @@ internal static class ForwardAuthEndpoints
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
+        return await SignInAnswerAsync(http, cancellationToken);
+    }
+
+    /// <summary>
+    /// The gate app whose rules <c>?app=</c> asks for, or null for the group check: <c>app=auto</c> is the app named by
+    /// <c>X-Forwarded-Host</c>, any other value names the app's host itself. Only a trusted proxy can ask (its forwarded
+    /// client address and page are what the rules go by), and a name that is no enabled app's leaves the group check.
+    /// </summary>
+    private static GateRoute? RequestedApp(HttpContext http)
+    {
+        var app = http.Request.Query["app"];
+        if (app.Count != 1 || string.IsNullOrEmpty(app[0]) || !Hosting.TrustedProxy.IsDirectPeer(http))
+        {
+            return null;
+        }
+
+        var host = app[0] == "auto" ? Hosting.TrustedProxy.ForwardedHost(http) : app[0];
+        return http.RequestServices.GetRequiredService<GateConfig>().MatchForwardAuth(host);
+    }
+
+    /// <summary>
+    /// The check by one gate app's rules (docs/forward-auth.md "One app's rules"), as the built-in gate decides them: its
+    /// mode, group, allow lists, LAN networks and path rules. The client address is the trusted proxy's
+    /// <c>X-Forwarded-For</c> entry, the page its <c>X-Forwarded-Uri</c> or <c>X-Original-URI</c>; without a usable page
+    /// every path rule applies at once. Off the LAN for a LAN-only app or path is a 403, never a sign-in.
+    /// </summary>
+    private static async Task<IResult> AppCheckAsync(HttpContext http, GateRoute route, CancellationToken cancellationToken)
+    {
+        var trusted = http.RequestServices.GetRequiredService<Hosting.HomePortOptions>().GetTrustedProxyNetworks();
+        var access = ForwardedPath(http) is { } path ? GatePathRules.Access(route, path) : GatePathRules.UnknownPathAccess(route);
+        var lan = (access.LanOnly || access.Need == GateNeed.SignInUnlessLan) && GateRules.IsLan(route, http, trusted);
+        if (access.Refuses(lan))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        // As in the gate: the Organizr cookie is SameSite=None, so on a request another site's page made only HomePort's own counts.
+        var crossSite = http.Request.Headers["Sec-Fetch-Site"].ToString() == "cross-site";
+        var caller = await ForwardAuthCaller.ResolveAsync(http, allowApiKey: false, allowCompatCookie: !crossSite, cancellationToken);
+        var allowed = GateRules.IsAllowed(route, caller, access);
+        var needsSignIn = access.NeedsSignIn(lan);
+        if (needsSignIn && !allowed)
+        {
+            return caller.UserId is not null
+                ? Results.StatusCode(StatusCodes.Status403Forbidden)
+                : await SignInAnswerAsync(http, cancellationToken);
+        }
+
+        // Open mode only routes: the app is told who someone is only on a path a rule put behind sign-in.
+        if (allowed && route.SendIdentityHeaders && (route.Mode != GateMode.Open || needsSignIn))
+        {
+            AddRemoteHeaders(http, caller);
+        }
+
+        return Results.StatusCode(StatusCodes.Status200OK);
+    }
+
+    /// <summary>
+    /// The decoded path of the page the browser asked for, from a trusted proxy's <c>X-Forwarded-Uri</c> or
+    /// <c>X-Original-URI</c>, or null when it isn't known: no such header, more than one value, the two disagreeing (a
+    /// proxy that sets one may pass on whatever the browser sent as the other), or not a path. Percent-escapes are decoded
+    /// as Kestrel decodes them for the gate, except that an encoded slash stays encoded, so the rules see the path as
+    /// ambiguous, as the gate does.
+    /// </summary>
+    internal static PathString? ForwardedPath(HttpContext http)
+    {
+        if (!Hosting.TrustedProxy.IsDirectPeer(http))
+        {
+            return null;
+        }
+
+        var headers = http.Request.Headers;
+        var forwarded = headers["X-Forwarded-Uri"];
+        var original = headers["X-Original-URI"];
+        if (forwarded.Count > 1 || original.Count > 1 ||
+            (forwarded.Count == 1 && original.Count == 1 && forwarded[0] != original[0]))
+        {
+            return null;
+        }
+
+        var uri = forwarded.Count == 1 ? forwarded[0] : original.Count == 1 ? original[0] : null;
+        if (uri is null || !uri.StartsWith('/') || uri.Length > 8000)
+        {
+            return null;
+        }
+
+        var end = uri.IndexOfAny(['?', '#']);
+        var raw = end < 0 ? uri : uri[..end];
+        var path = Uri.UnescapeDataString(raw.Replace("%2F", "%252F", StringComparison.OrdinalIgnoreCase));
+        // Kestrel refuses a path with a control character, so the gate never sees one; here it means "not known".
+        return path.Any(char.IsControl) ? null : new PathString(path);
+    }
+
+    /// <summary>
+    /// The answer for someone not signed in: a 401 with the sign-in link in <see cref="SignInHeader"/> (nginx), or with
+    /// <c>redirect=1</c> a 302 to it, for proxies that pass the check's answer to the browser (Traefik, Caddy).
+    /// </summary>
+    private static async Task<IResult> SignInAnswerAsync(HttpContext http, CancellationToken cancellationToken)
+    {
+        var query = http.Request.Query;
         var signIn = SignInLinks.SignInUrl(http, await SignInLinks.ReturnUrlAsync(http, query["rd"].FirstOrDefault(), cancellationToken));
         if (query["redirect"].ToString() is "1" or "true")
         {
-            // For proxies that pass the check's answer to the browser (Traefik forwardAuth, Caddy forward_auth).
             return Results.Redirect(signIn);
         }
 
