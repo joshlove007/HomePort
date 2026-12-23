@@ -107,7 +107,7 @@ internal static class SecurityHeaders
 
     private static readonly string[] CredentialPaths =
     [
-        "/signin", "/account/security", "/oidc", "/signout", "/sso/plex/continue", "/admin/api-tokens", "/admin/users",
+        "/signin", "/account/security", "/oidc", "/signout", "/sso/plex/continue", "/admin",
         "/api/v2/login", "/api/v2/oidc", "/api/v2/2fa", "/api/v2/users/recover",
     ];
 
