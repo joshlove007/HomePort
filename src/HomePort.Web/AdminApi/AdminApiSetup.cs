@@ -151,6 +151,8 @@ internal static class AdminApiEndpoints
         Tabs.CategoriesApiEndpoints.MapCategoriesAdminApi(api);
         Users.GroupsApiEndpoints.MapGroupsAdminApi(api);
         Users.UsersApiEndpoints.MapUsersAdminApi(api);
+        Homepage.HomepageApiEndpoints.MapHomepageAdminApi(api);
+        Announcements.AnnouncementsApiEndpoints.MapAnnouncementsAdminApi(api);
         Plans.PlansApiEndpoints.MapPlansAdminApi(api);
 
         // Anything else under the group is a problem-details 404, never a page. "{**path}", since the default pattern
