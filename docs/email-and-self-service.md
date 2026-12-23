@@ -142,6 +142,6 @@ again until the next sign-in). If the password expires within *Warn before a dir
 (default 14, 0 turns it off), the portal shows a banner: "Your password expires in 5 days", with **Change it in
 {name}** when a password portal is set, plain text otherwise. Closing it hides it until the browser is closed or the
 person signs in again. A single sign-on gets the same banner when its ID token carries `ship_pwd_expires_at` (SHIP's
-claim: seconds since 1970 or an ISO 8601 time), refreshed at each silent re-check. Local, other single sign-on,
+claim: an ISO 8601 time or seconds since 1970, or `never`), refreshed at each silent re-check. Local, other single sign-on,
 OpenLDAP and FreeIPA sign-ins never get it, and a password that never expires, or an attribute the directory doesn't
 return, simply shows nothing.

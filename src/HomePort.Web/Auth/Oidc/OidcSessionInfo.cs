@@ -11,7 +11,8 @@ namespace HomePort.Web.Auth.Oidc;
 /// for <c>id_token_hint</c>.
 /// </summary>
 internal sealed record OidcSessionInfo(
-    string ProviderId, string? Amr, string? Acr, DateTime? AuthTime, string? Sid, string? SecondFactor, string? IdTokenHint, DateTime? PasswordExpires = null)
+    string ProviderId, string? Amr, string? Acr, DateTime? AuthTime, string? Sid, string? SecondFactor, string? IdTokenHint,
+    DateTime? PasswordExpires = null, bool PasswordNeverExpires = false)
 {
     private const int MaxClaimLength = 200;
 
@@ -27,7 +28,8 @@ internal sealed record OidcSessionInfo(
             StoredSid(OidcHttp.StringOf(idClaims, "sid")),
             secondFactor,
             protectedIdToken,
-            Time(idClaims, "ship_pwd_expires_at"));
+            Time(idClaims, "ship_pwd_expires_at"),
+            OidcHttp.StringOf(idClaims, "ship_pwd_expires_at") == "never");
     }
 
     // Seconds since 1970, as JWT times are, or an ISO 8601 text.
