@@ -1,5 +1,7 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using HomePort.Web.AdminApi;
+using HomePort.Web.Gate;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
 
@@ -13,7 +15,7 @@ internal sealed record CompatGroupLevel(int MaxLevel);
 /// (<see cref="AdminApiOpenApi"/>). The handlers read their own bodies, so it lists routes, parameters and levels, not
 /// request or response schemas.
 /// </summary>
-internal static class CompatOpenApi
+internal static partial class CompatOpenApi
 {
     public const string DocumentName = "compat";
 
@@ -34,6 +36,7 @@ internal static class CompatOpenApi
                               "needs or better (0 is Admin). New scripts should use the admin API (/openapi/v1.json). " +
                               "See https://github.com/joshlove007/HomePort/blob/main/docs/spec/api/index.md",
             };
+            AddForwardAuth(document);
             return Task.CompletedTask;
         });
 
@@ -45,10 +48,49 @@ internal static class CompatOpenApi
                 operation.Extensions["x-homeport-group"] = new JsonNodeExtension(JsonValue.Create(level.MaxLevel));
             }
 
+            // Handlers that read a route value from the request rather than take it still need it declared.
+            AddPathParameters(operation, context.Description.RelativePath!);
+
             // Grouped by the first part of the path: tabs, users, homepage...
             var area = context.Description.RelativePath![prefix.Length..].Split('/')[0];
             operation.Tags = new HashSet<OpenApiTagReference> { new(area.Length > 0 ? area : "status", context.Document) };
             return Task.CompletedTask;
         });
     });
+
+    private static void AddForwardAuth(OpenApiDocument document)
+    {
+        foreach (var pattern in ForwardAuthEndpoints.CompatPatterns)
+        {
+            var operation = new OpenApiOperation
+            {
+                Summary = "Forward auth for a reverse proxy, with any method: 200 lets the request through.",
+                Tags = new HashSet<OpenApiTagReference> { new("auth", document) },
+                Responses = new OpenApiResponses
+                {
+                    ["200"] = new OpenApiResponse { Description = "Allowed" },
+                    ["401"] = new OpenApiResponse { Description = "Refused" },
+                },
+            };
+            AddPathParameters(operation, pattern);
+            document.Paths[pattern] = new OpenApiPathItem { Operations = new Dictionary<HttpMethod, OpenApiOperation> { [HttpMethod.Get] = operation } };
+        }
+    }
+
+    private static void AddPathParameters(OpenApiOperation operation, string path)
+    {
+        foreach (var name in Placeholder().Matches(path).Select(m => m.Groups[1].Value))
+        {
+            if (operation.Parameters?.Any(p => p.In == ParameterLocation.Path && p.Name == name) != true)
+            {
+                (operation.Parameters ??= []).Add(new OpenApiParameter
+                {
+                    Name = name, In = ParameterLocation.Path, Required = true, Schema = new OpenApiSchema { Type = JsonSchemaType.String },
+                });
+            }
+        }
+    }
+
+    [GeneratedRegex(@"\{\*{0,2}([^{}:?=]+)")]
+    private static partial Regex Placeholder();
 }
