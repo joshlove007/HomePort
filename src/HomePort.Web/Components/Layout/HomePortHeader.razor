@@ -33,7 +33,7 @@
        Reload and Open buttons say which app they act on. header.js keeps both current. *@
     <span class="hp-header-app-icon" data-hp-header-icon aria-hidden="true">@if (Model.TitleIcon is { } titleIcon){<span class="hp-icon-tile"><TabIconView Icon="titleIcon" /></span>}</span>
     <span class="hp-header-title" data-hp-header-title>@Model.Title</span>
-    @* A docked app's sections, after its name (js/dock-ui.js; docs/dock/protocol.md §8.2). Empty and hidden otherwise. *@
+    @* A docked app's sections, after its name (js/dock-ui.js; the Dock spec §8.2). Empty and hidden otherwise. *@
     <nav class="hp-dock-nav" data-hp-dock-nav hidden></nav>
     <span class="hp-spacer"></span>
     @if (Model.ShowTabActions)

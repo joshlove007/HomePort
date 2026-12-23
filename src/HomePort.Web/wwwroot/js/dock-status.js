@@ -1,4 +1,4 @@
-// A docked app's account status in HomePort (docs/dock/protocol.md §8.4): read here, in the browser, with the person's
+// A docked app's account status in HomePort (the Dock spec §8.4): read here, in the browser, with the person's
 // own sign-in to the app, and drawn read-only with textContent. Nothing read here goes to HomePort's server.
 //
 // A source element ([data-hp-dock-status-source]: data-url, data-tab, data-signin) says where to read. With data-self

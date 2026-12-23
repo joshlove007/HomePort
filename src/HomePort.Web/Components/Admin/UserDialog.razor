@@ -53,7 +53,7 @@
             }
             @if (_surface is { } surface && _subject is not null)
             {
-                @* A docked app's directory actions for this person (docs/dock/protocol.md §8.3). The app decides what the
+                @* A docked app's directory actions for this person (the Dock spec §8.3). The app decides what the
                    admin may do there; HomePort only says which person this is. *@
                 <section class="hp-dialog-surface" aria-labelledby="user-dock-surface">
                     <MudText Typo="Typo.subtitle2" HtmlTag="h3" id="user-dock-surface">Directory, from @surface.TabName</MudText>

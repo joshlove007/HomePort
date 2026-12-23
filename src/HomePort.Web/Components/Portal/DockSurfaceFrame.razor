@@ -1,6 +1,6 @@
 @using HomePort.Web.Dock
 
-@* A docked app's surface (docs/dock/protocol.md §8.3) inside a HomePort card: the card and its heading are the page's,
+@* A docked app's surface (the Dock spec §8.3) inside a HomePort card: the card and its heading are the page's,
    this is only the body. js/dock-host.js runs its handshake, follows dock:resize within the clamp, sends dock:context
    and sets data-state: the frame stays hidden until the app says hello, and gives way to a link to the app's tab if it
    never does. *@

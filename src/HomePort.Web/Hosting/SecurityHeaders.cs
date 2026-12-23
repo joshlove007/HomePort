@@ -132,7 +132,7 @@ internal static class SecurityHeaders
                 headers.XFrameOptions = "SAMEORIGIN";
             }
 
-            // Isolation from sibling sites (docs/dock/protocol.md §13.3): no document.domain scripting with a same-site
+            // Isolation from sibling sites (the Dock spec §13.3): no document.domain scripting with a same-site
             // page, no other window holding on to HomePort's, and HomePort's files only for itself (ResourcePolicy).
             headers[OriginAgentClusterHeader] = "?1";
             headers[OpenerPolicyHeader] = OpenerPolicy;
