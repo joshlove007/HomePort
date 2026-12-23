@@ -112,7 +112,7 @@ internal sealed partial class AppAddressTest(HttpClient client, IHttpClientFacto
         var publicOrigin = Hosting.SecurityHeaders.Origin(run.Public);
         if (BaseTag().Match(html) is { Success: true } baseTag &&
             Uri.TryCreate(new Uri(publicOrigin + page), WebUtility.HtmlDecode(baseTag.Groups[1].Value).Trim(), out var baseUrl) &&
-            Uri.TryCreate(baseUrl, "x", out var probe))
+            Uri.TryCreate(baseUrl, "./", out var probe))
         {
             var onPublic = string.Equals(Hosting.SecurityHeaders.Origin(probe), publicOrigin, StringComparison.OrdinalIgnoreCase);
             if (onPublic ? !GatePathPrefix.IsUnder(probe.AbsolutePath, prefix)

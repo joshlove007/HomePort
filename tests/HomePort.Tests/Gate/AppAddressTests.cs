@@ -481,6 +481,7 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
             ["/"] = (200, "text/html", "<html><head><title>Jellyfin</title><script src=\"/web/main.js\"></script><link href=\"/web/a.css\"></head></html>", null),
             ["/broken/"] = (200, "text/html", "<script src=\"/broken/missing.js\"></script>", null),
             ["/away/"] = (302, "text/plain", "", "https://elsewhere.example.net/"),
+            ["/x/"] = (200, "text/html", "<base href=\"/x\"><script src=\"main.js\"></script>", null),
             ["/base/"] = (200, "text/html", "<base href=\"/\"><a href=\"x\">x</a>", null),
             ["/cdn/"] = (200, "text/html", "<base href=\"https://cdn.example.net/assets/\"><a href=\"x\">x</a>", null),
             ["/plain/"] = (200, "text/html", "<base href=\"http://portal.example.com/plain/\"><a href=\"x\">x</a>", null),
@@ -501,6 +502,8 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
         var baseTag = await test.RunAsync(At(backend, "/base"), portal, "App", Cancel);
         var cdn = await test.RunAsync(At(backend, "/cdn"), portal, "App", Cancel);
         Assert.True(cdn.Works, cdn.Summary);
+        // "main.js" resolves to /main.js, even when the prefix is the folder's only letter.
+        Assert.False((await test.RunAsync(At(backend, "/x"), portal, "App", Cancel)).Works);
         var plain = await test.RunAsync(At(backend, "/plain"), portal, "App", Cancel);
         Assert.Contains(plain.Problems, problem => problem.Contains("go to http://portal.example.com instead of https://portal.example.com", StringComparison.Ordinal));
         var hostCookie = await test.RunAsync(At(backend, "/hostcookie"), portal, "Jellyfin", Cancel);
