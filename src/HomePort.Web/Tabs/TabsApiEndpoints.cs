@@ -314,7 +314,8 @@ internal static class TabsApiEndpoints
 
         var path = target.Split('?', 2)[0].TrimEnd('/');
         var segment = path[(path.LastIndexOf('/') + 1)..];
-        var asRouted = Uri.UnescapeDataString(segment.Replace("%2F", "%252F", StringComparison.OrdinalIgnoreCase));
+        var asRouted = Uri.UnescapeDataString(segment.Replace("%2F", "%252F", StringComparison.Ordinal)
+            .Replace("%2f", "%252f", StringComparison.Ordinal));
         return asRouted == routeValue ? Uri.UnescapeDataString(segment) : routeValue;
     }
 

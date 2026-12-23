@@ -471,6 +471,7 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
 
         using var created = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{Uri.EscapeDataString(slash)}", token, withName);
         using var retry = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{Uri.EscapeDataString(slash)}", token, body);
+        using var lower = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{Uri.EscapeDataString(slash).Replace("%2F", "%2f", StringComparison.Ordinal)}", token, body);
         // TestServer's URI handling collapses %252F before it fills Request.Path; Kestrel keeps the raw target.
         var literalCreated = await RawPutAsync(literal, token, $$"""{"name":"{{literal}}","url":"https://example.test/","image":"x.png"}""");
         var literalRetry = await RawPutAsync(literal, token, body);
@@ -483,6 +484,7 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
 
         Assert.True(created.StatusCode == HttpStatusCode.Created, await created.Content.ReadAsStringAsync(Cancel));
         Assert.True(retry.StatusCode == HttpStatusCode.OK, await retry.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal(HttpStatusCode.OK, lower.StatusCode);
         Assert.Equal(slash, JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("name").GetString());
         Assert.Equal(StatusCodes.Status201Created, literalCreated.Response.StatusCode);
         Assert.Equal(StatusCodes.Status200OK, literalRetry.Response.StatusCode);
