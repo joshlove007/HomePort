@@ -320,7 +320,7 @@ internal sealed partial class SecurityAlertSender(
         }
     }
 
-    // Emails to admins' other addresses, after everything else and without a worker: however long the list is, it never
+    // Emails to admins' further addresses, after everything else and without a worker: however long the list is, it never
     // holds up another alert.
     private async Task SendCopiesAsync(List<Job> jobs)
     {
@@ -369,7 +369,9 @@ internal sealed partial class SecurityAlertSender(
             jobs.AddRange(recipients.Count == 0 ? [new Job(open, channel, null, config)] : recipients.Select(to => new Job(open, channel, to, config)));
         }
 
-        return [.. jobs.Where(job => !done.Contains(job.Target, StringComparer.Ordinal))];
+        // An earlier version recorded its one email per admin as "email:<user id>": that was their first address.
+        return [.. jobs.Where(job => !done.Contains(job.Target, StringComparer.Ordinal) &&
+            !(job.Recipient is { First: true } to && done.Contains(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"email:{to.UserId}"), StringComparer.Ordinal)))];
     }
 
     // One try of one job, then its outcome recorded; the job is done once that's recorded. A send that failed and may be
@@ -558,15 +560,15 @@ internal sealed partial class SecurityAlertSender(
 
         public SecurityAlertConfig Config { get; } = config;
 
-        /// <summary>An email to an address that isn't the admin's primary one.</summary>
-        public bool IsCopy => Recipient is { Primary: false };
+        /// <summary>An email to one of an admin's further addresses.</summary>
+        public bool IsCopy => Recipient is { First: false };
 
         /// <summary>
-        /// Which job of the alert this is, as recorded: <c>webhook</c>, <c>ntfy</c>, <c>email</c>,
-        /// <c>email:&lt;user id&gt;</c>, or for another address <c>email:&lt;user id&gt;:&lt;its hash&gt;</c>.
+        /// Which job of the alert this is, as recorded: <c>webhook</c>, <c>ntfy</c>, <c>email</c>, or for an address
+        /// <c>email:&lt;user id&gt;:&lt;its hash&gt;</c>, the same whether or not it's the primary one by then.
         /// </summary>
         public string Target => Recipient is { } to
-            ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"email:{to.UserId}{(to.Primary ? "" : ":" + Hash(to.Address))}")
+            ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"email:{to.UserId}:{Hash(to.Address)}")
             : SecurityAlertChannels.Name(Channel);
 
         private static string Hash(string address) =>

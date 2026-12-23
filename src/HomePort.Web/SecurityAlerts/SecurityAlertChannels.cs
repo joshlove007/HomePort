@@ -16,8 +16,11 @@ internal enum AlertChannel
 /// <summary>How one try went. <see cref="Detail"/> is safe to show and audit: never a server's reply, a URL path or a secret.</summary>
 internal sealed record ChannelResult(bool Delivered, string Detail, bool Retry);
 
-/// <summary>One address an admin's alert is emailed to; <see cref="Primary"/> when it's their primary one.</summary>
-internal sealed record EmailRecipient(int UserId, string Address, bool Primary);
+/// <summary>
+/// One address an admin's alert is emailed to; <see cref="First"/> when it's the first one HomePort can send to for them
+/// (their primary one, when that's usable).
+/// </summary>
+internal sealed record EmailRecipient(int UserId, string Address, bool First);
 
 /// <summary>
 /// Sends one alert through one channel (for email, to one address), once (<see cref="SecurityAlertSender"/> retries),
@@ -76,8 +79,8 @@ internal sealed class SecurityAlertChannels(Mailer mailer, IHttpClientFactory cl
     public Task<MailServer> ReadMailAsync(CancellationToken cancellationToken) => mailer.ReadServerAsync(cancellationToken);
 
     /// <summary>
-    /// Every address of the chosen admins (<see cref="MailAddresses.Of"/>), each once, primary addresses first: accounts
-    /// still in the Admin group, neither disabled nor locked.
+    /// Every address of the chosen admins (<see cref="MailAddresses.Of"/>), each once, each admin's first one ahead of the
+    /// rest: accounts still in the Admin group, neither disabled nor locked.
     /// </summary>
     public static async Task<List<EmailRecipient>> RecipientsAsync(HomePortDb db, IReadOnlyCollection<int> userIds, CancellationToken cancellationToken)
     {
@@ -86,8 +89,8 @@ internal sealed class SecurityAlertChannels(Mailer mailer, IHttpClientFactory cl
             .OrderBy(u => u.Id)
             .ToListAsync(cancellationToken);
         return [.. users
-            .SelectMany(u => MailAddresses.Of(u).Select(address => new EmailRecipient(u.Id, address, string.Equals(address, u.Email, StringComparison.OrdinalIgnoreCase))))
-            .OrderByDescending(recipient => recipient.Primary)
+            .SelectMany(u => MailAddresses.Of(u).Select((address, index) => new EmailRecipient(u.Id, address, index == 0)))
+            .OrderByDescending(recipient => recipient.First)
             .DistinctBy(recipient => recipient.Address, StringComparer.OrdinalIgnoreCase)];
     }
 

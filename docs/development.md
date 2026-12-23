@@ -1393,14 +1393,14 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   with one snapshot of the settings and secrets (`SecurityAlertConfig`) that every retry reuses, so a retry never
   sends one server's token to another. Two retries with backoff, waited out without holding a worker, through email
   (`Mailer`, to each address of each chosen account still in the Admin group separately, so only a refused address is
-  retried and audited; other addresses go after everything else without holding a worker; each try first checks the
+  retried and audited; each account's further addresses go after everything else without holding a worker; each try first checks the
   account is still an Admin, enabled, unlocked and has that address), a webhook (JSON `POST`, header
   `X-HomePort-Signature-256: sha256=<hex HMAC-SHA256 of the body>`) and ntfy (JSON publish, optional bearer token).
   Webhook and ntfy are https only and go through `SecurityAlertNetwork`: the frame check's connection rules, plus
   private LAN addresses only with the channel's "Allow LAN addresses". Each delivery is listed on the page
   (`SecurityAlertDeliveries`, 30 days); a failure is audited as `alerts.delivery-failed` with the channel and reason,
   never the payload. Each channel's (each recipient's, for email) outcome is recorded with the alert's id and the job
-  (`SecurityAlertDelivery.AlertId`, `.Target`: `webhook`, `ntfy`, `email:<user id>`, or for another address
+  (`SecurityAlertDelivery.AlertId`, `.Target`: `webhook`, `ntfy`, or for email
   `email:<user id>:<address hash>`), once, and the alert is only
   finished when every job's outcome is recorded; an alert taken up again after a restart, clean or not, only runs the
   jobs not recorded yet, so a recorded delivery is never sent again. A failure to prepare a delivery (reading the
