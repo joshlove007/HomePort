@@ -116,6 +116,7 @@ server {
         proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Original-URI $request_uri;
         proxy_set_header X-Forwarded-Uri $request_uri;
+        proxy_set_header X-Forwarded-Method $request_method;
     }
 
     location @homeport_signin {
@@ -225,6 +226,7 @@ location = /homeport-auth {
     proxy_set_header X-Forwarded-Host $host;
     proxy_set_header X-Original-URI $request_uri;
     proxy_set_header X-Forwarded-Uri $request_uri;
+    proxy_set_header X-Forwarded-Method $request_method;
 }
 
 location @homeport_signin {
@@ -281,7 +283,7 @@ The snippets above change in one place:
 | --- | --- |
 | Traefik | `address: "http://homeport:8080/auth/check?app=auto&group=4&redirect=1"` |
 | Caddy | `uri /auth/check?app=auto&group=4&redirect=1` |
-| nginx, Nginx Proxy Manager | `proxy_pass http://homeport:8080/auth/check?app=sonarr.example.com;` (keep setting `X-Forwarded-For`, `X-Original-URI` and `X-Forwarded-Uri`) |
+| nginx, Nginx Proxy Manager | `proxy_pass http://homeport:8080/auth/check?app=sonarr.example.com;` (keep setting `X-Forwarded-For`, `X-Original-URI`, `X-Forwarded-Uri` and `X-Forwarded-Method`; without the last the access log shows the check's own `GET`, or whatever the browser sent) |
 
 Framing, the HomePort bar, timeouts, upload limits and cookie rules stay with the built-in gate (maintenance too,
 unless the check has `maintenance=1`); see

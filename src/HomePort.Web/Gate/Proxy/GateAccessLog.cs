@@ -119,7 +119,7 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
     public void Check(HttpContext http, GateRoute route, string? path, string? user, IReadOnlyList<System.Net.IPNetwork> trustedProxies, long started)
     {
         var headers = http.Request.Headers;
-        var method = headers["X-Forwarded-Method"].FirstOrDefault() ?? headers["X-Original-Method"].FirstOrDefault() ?? http.Request.Method;
+        var method = headers["X-Forwarded-Method"].FirstOrDefault() ?? http.Request.Method;
         var client = GateRules.ClientAddress(http);
         Queue(new GateAccessEntry(
             time.GetUtcNow(), Cut(route.Host, MaxHost), Cut(method, MaxMethod), Cut(path ?? string.Empty, MaxPath), http.Response.StatusCode, 0,
