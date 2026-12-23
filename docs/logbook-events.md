@@ -316,7 +316,7 @@ In HomePort, an Admin makes a **service token** whose owner is the sender's kind
 `logbook:write` (on *Admin > API tokens*, as *A service integration*). HomePort derives the sender kind from that
 owner scope: a `rigging`-owned token can only ever speak for `rigging://` sources.
 
-- HomePort's owner scopes today are `rigging` and `external`. Each new sender kind (`ship`, for example) needs a
+- HomePort's owner scopes today are `rigging`, `ship` and `external`. Each new sender kind needs a
   matching owner scope added in HomePort first. An `external`-owned token can't be a Logbook sender unless a kind is
   defined for it: HomePort doesn't put `logbook:write` on a token whose owner isn't a sender kind, and if such a token
   reaches intake anyway, it is answered `403 auth.scope`.

@@ -11,15 +11,17 @@ public enum ItemOwner
     HomePort,
     Rigging,
     External,
+    Ship,
 }
 
-/// <summary>The stored and API names of <see cref="ItemOwner"/>: <c>homeport</c>, <c>rigging</c>, <c>external</c>.</summary>
+/// <summary>The stored and API names of <see cref="ItemOwner"/>: <c>homeport</c>, <c>rigging</c>, <c>ship</c>, <c>external</c>.</summary>
 public static class ItemOwners
 {
     public static string Name(ItemOwner owner) => owner switch
     {
         ItemOwner.Rigging => "rigging",
         ItemOwner.External => "external",
+        ItemOwner.Ship => "ship",
         _ => "homeport",
     };
 
@@ -28,6 +30,7 @@ public static class ItemOwners
         "homeport" => ItemOwner.HomePort,
         "rigging" => ItemOwner.Rigging,
         "external" => ItemOwner.External,
+        "ship" => ItemOwner.Ship,
         _ => null,
     };
 }

@@ -138,7 +138,7 @@ internal static class ApiTokensAdmin
         {
             if (ItemOwners.Parse(request.OwnerScope) is not { } limit || limit == ItemOwner.HomePort)
             {
-                return (null, Invalid("ownerScope", "Say whose items it may change: rigging or external. A service token always says."));
+                return (null, Invalid("ownerScope", "Say whose items it may change: rigging, ship or external. A service token always says."));
             }
 
             ownerScope = ItemOwners.Name(limit);
