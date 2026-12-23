@@ -491,7 +491,15 @@ internal static class PlansAdmin
 
         if (call.Via.Kind == AdminVia.Cli)
         {
-            return (call.Caller, null);
+            if (call.Caller.Id is not { } id)
+            {
+                return (call.Caller, null);
+            }
+
+            var user = await call.Db.Users.FirstOrDefaultAsync(u => u.Id == id && u.GroupId == GroupLevels.Admin && !u.Locked && !u.Disabled, cancellationToken);
+            return user is null
+                ? (null, new AdminError(StatusCodes.Status403Forbidden, "That account is no longer an Admin who can sign in.", Code: "plan.approver"))
+                : (new CurrentUser(user.Id, user.Username, user.GroupId, null), null);
         }
 
         return await AdminPage.ResolveCallerAsync(call.Db, call.Caller, call.Now, cancellationToken) is { GroupId: GroupLevels.Admin } current

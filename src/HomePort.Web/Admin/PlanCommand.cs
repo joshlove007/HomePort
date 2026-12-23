@@ -1,6 +1,8 @@
 using HomePort.Data;
 using HomePort.Web.AdminApi;
+using HomePort.Web.Admin.Audit;
 using HomePort.Web.Auth;
+using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Plans;
 using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
@@ -24,6 +26,25 @@ internal static class PlanCommand
         }
 
         await output.WriteLineAsync(plan.Text ?? "This plan has no description.");
+        var preview = await AdminCommands.InScopeAsync(services, async (scope, _) =>
+            await PlansAdmin.PreviewAsync(AdminCall.ForCommandLine(scope), plan, CancellationToken.None));
+        if (preview.Count == 0 || preview.Any(step => step.Error is not null || step.Changed))
+        {
+            return await AdminCommands.RefuseAsync(services, command, output, "The plan can't be previewed as made; ask the agent to make it again.");
+        }
+
+        foreach (var step in preview)
+        {
+            foreach (var change in step.Changes)
+            {
+                await output.WriteLineAsync($"{change.Kind} {AuditRedaction.Redact(change.Name)}: {change.Action}");
+                foreach (var field in change.Fields)
+                {
+                    await output.WriteLineAsync($"  {field.Label}: {AuditRedaction.Redact(field.Before) ?? "(none)"} -> {AuditRedaction.Redact(field.After) ?? "(none)"}");
+                }
+            }
+        }
+
         await output.WriteLineAsync($"Plan {plan.Id}, {plan.Risk} risk. Approve? [y/N]");
         if (!string.Equals((await input.ReadLineAsync())?.Trim(), "y", StringComparison.OrdinalIgnoreCase))
         {
@@ -57,6 +78,15 @@ internal static class PlanCommand
         if (outcome.Error is not null)
         {
             return await AdminCommands.RefuseAsync(services, command, output, outcome.Message);
+        }
+
+        if (outcome.Applied && outcome.ReloadsGate)
+        {
+            await AdminCommands.InScopeAsync(services, async (scope, _) =>
+            {
+                await GateConfig.PublishAsync(scope, CancellationToken.None);
+                return true;
+            });
         }
 
         await output.WriteLineAsync(outcome.Message);

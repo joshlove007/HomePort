@@ -104,6 +104,57 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 {
     public const string RoutePrefix = "homeport-gate-";
     public const string AppIdMetadata = "homeport.gateAppId";
+    private const string ExternalSection = "gate.reload";
+
+    private readonly SemaphoreSlim _checking = new(1, 1);
+    private long _version;
+    private string? _externalStamp;
+
+    internal sealed class ReloadStamp
+    {
+        public string? Value { get; set; }
+    }
+
+    /// <summary>Lets a running web app see a gate change committed by the separate CLI process.</summary>
+    public static Task PublishAsync(IServiceProvider services, CancellationToken cancellationToken) =>
+        services.GetRequiredService<SettingsStore>().SaveAsync(ExternalSection, new ReloadStamp { Value = Guid.NewGuid().ToString("N") }, cancellationToken);
+
+    /// <summary>Reads the shared stamp only when another connection committed; reloads the routes if the CLI changed the gate.</summary>
+    public async Task CheckExternalAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        if (services.GetService<DatabaseVersion>() is not { } versions)
+        {
+            return;
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        var version = versions.Read(db);
+        if (version == Volatile.Read(ref _version))
+        {
+            return;
+        }
+
+        await _checking.WaitAsync(cancellationToken);
+        try
+        {
+            if (version == _version)
+            {
+                return;
+            }
+
+            var stamp = await db.Settings.AsNoTracking().Where(s => s.Name == ExternalSection).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
+            _version = version;
+            if (stamp != _externalStamp)
+            {
+                _externalStamp = stamp;
+                await ReloadAsync(cancellationToken);
+            }
+        }
+        finally
+        {
+            _checking.Release();
+        }
+    }
 
     /// <summary>Cluster metadata: the connect timeout in seconds, read by the gate's HTTP client factory.</summary>
     public const string ConnectTimeoutMetadata = "homeport.connectTimeout";
@@ -206,6 +257,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         {
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            _externalStamp = await db.Settings.AsNoTracking().Where(s => s.Name == ExternalSection).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
             var gate = await ReadAsync<GateSettings>(scope.ServiceProvider, GateSettings.Section, cancellationToken);
             if (gate.LanNetworks is null || gate.LanNetworks.Any(network => network is null))
             {
@@ -315,7 +367,11 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         }
     }
 
-    public void Dispose() => _reloading.Dispose();
+    public void Dispose()
+    {
+        _checking.Dispose();
+        _reloading.Dispose();
+    }
 
     /// <summary>Where YARP's route endpoints live (the data source <c>MapReverseProxy</c> added).</summary>
     internal void UseEndpoints(EndpointDataSource source) => _endpoints = source;

@@ -65,7 +65,42 @@ internal static class AdminCli
             return 2;
         }
 
-        return await RunHostAsync(command, input ?? new ConsolePasswordReader(output), output);
+        return await RunHostAsync(command, input ?? (command.Name == "approve-plan" ? new PlanConsoleReader() : new ConsolePasswordReader(output)), output);
+    }
+
+    /// <summary>Confirmation is visible; a two-factor code typed after it is not.</summary>
+    private sealed class PlanConsoleReader : TextReader
+    {
+        private bool _confirmed;
+
+        public override string? ReadLine()
+        {
+            if (!_confirmed)
+            {
+                _confirmed = true;
+                return Console.In.ReadLine();
+            }
+
+            var text = new System.Text.StringBuilder();
+            while (Console.ReadKey(intercept: true) is var key && key.Key != ConsoleKey.Enter)
+            {
+                if (key.Key == ConsoleKey.Backspace)
+                {
+                    text.Length = Math.Max(0, text.Length - 1);
+                }
+                else if (!char.IsControl(key.KeyChar))
+                {
+                    text.Append(key.KeyChar);
+                }
+            }
+
+            Console.WriteLine();
+            return text.ToString();
+        }
+
+        public override Task<string?> ReadLineAsync() => Task.FromResult(ReadLine());
+
+        public override ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken) => ValueTask.FromResult(ReadLine());
     }
 
     /// <summary>
