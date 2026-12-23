@@ -1078,7 +1078,7 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
             Assert.Equal("DENY", response.Headers.GetValues("X-Frame-Options").Single());
         }
 
-        Assert.Equal("SAMEORIGIN", tokens.Headers.GetValues("X-Frame-Options").Single());
+        Assert.Equal("DENY", tokens.Headers.GetValues("X-Frame-Options").Single());
         Assert.DoesNotContain("<img src=x", html, StringComparison.Ordinal);
         Assert.DoesNotContain("<script>alert", html, StringComparison.Ordinal);
         Assert.Contains("&lt;img src", html, StringComparison.Ordinal);
