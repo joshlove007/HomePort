@@ -24,9 +24,9 @@ public sealed class PortalModeApiTests
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         Assert.Equal("full", JsonElement.Parse(await first.Content.ReadAsStringAsync(Cancel)).GetProperty("mode").GetString());
         var etag = first.Headers.ETag!.ToString();
-        using var stale = await SendAsync(client, HttpMethod.Put, token, """{"mode":"front-door"}""", "\"stale\"");
+        using var stale = await SendAsync(client, HttpMethod.Put, token, """{"mode":"front-door"}""", "\"stale\"", "portal-mode-retry");
         Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
-        using var changed = await SendAsync(client, HttpMethod.Put, token, """{"mode":"front-door"}""", etag);
+        using var changed = await SendAsync(client, HttpMethod.Put, token, """{"mode":"front-door"}""", etag, "portal-mode-retry");
         Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
         Assert.Equal("front-door", JsonElement.Parse(await changed.Content.ReadAsStringAsync(Cancel)).GetProperty("mode").GetString());
         Assert.NotEqual(etag, changed.Headers.ETag!.ToString());
@@ -80,7 +80,7 @@ public sealed class PortalModeApiTests
         return token;
     }
 
-    private static Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string token, string? body = null, string? etag = null)
+    private static Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string token, string? body = null, string? etag = null, string? key = null)
     {
         var request = AdminApiTests.Request(method, Path, token);
         if (body is not null)
@@ -90,6 +90,10 @@ public sealed class PortalModeApiTests
         if (etag is not null)
         {
             request.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(etag));
+        }
+        if (key is not null)
+        {
+            request.Headers.Add(Idempotency.Header, key);
         }
         return client.SendAsync(request, Cancel);
     }

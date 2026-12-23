@@ -24,7 +24,6 @@ internal static class PortalModeApiEndpoints
             .Produces<ModeView>();
         portal.MapPut("/mode", PutAsync)
             .RequireAdminApi(AgentScopes.ConfigApply, GroupLevels.Admin, AdminRisk.High)
-            .WithIdempotency()
             .WithName("portal.mode.update")
             .WithSummary("Change how HomePort is used; takes If-Match and an Admin token with admin:high")
             .Accepts<ModeBody>("application/json")
