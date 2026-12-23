@@ -24,6 +24,9 @@ internal sealed partial class LogbookNotifier(
 
     private readonly SemaphoreSlim _gate = new(1, 1);
 
+    // What this run handed to alert delivery and hasn't seen finish (under _gate).
+    private readonly HashSet<Guid> _handed = [];
+
     // Sources whose critical reserve is full, and whether that was told. In memory: a restart may tell once more.
     private readonly ConcurrentDictionary<string, bool> _full = new(StringComparer.Ordinal);
 
@@ -64,6 +67,8 @@ internal sealed partial class LogbookNotifier(
             var settings = await SecurityAlertSettings.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), cancellationToken);
             var now = time.GetUtcNow().UtcDateTime;
             var queued = new List<SecurityAlert>();
+            await FinishAsync(db, now, queued, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
             var pending = await db.LogbookEntries.Where(e => e.Notify == LogbookNotify.Pending).OrderBy(e => e.Id).Take(Batch)
                 .ToListAsync(cancellationToken);
             foreach (var entry in pending)
@@ -99,20 +104,22 @@ internal sealed partial class LogbookNotifier(
         if (critical)
         {
             if (await db.LogbookEntries.CountAsync(
-                    e => e.Source == source && e.Critical != null && e.Notify == LogbookNotify.Sent && e.Notified > since, cancellationToken) >= CriticalHourlyLimit)
+                    e => e.Source == source && e.Critical != null && (e.Notify == LogbookNotify.Sent || e.Notify == LogbookNotify.Queued) && e.Notified > since,
+                    cancellationToken) >= CriticalHourlyLimit)
             {
                 entry.Notify = LogbookNotify.Capped;
                 return;
             }
 
-            Queue(Alert(entry, kind, now, $"{AppName(kind)} reported a critical alert", string.Empty, critical: true), entry, now, queued);
+            Queue(Alert(entry, now, string.Empty), entry, now, queued);
             return;
         }
 
         var type = entry.Type;
         var subject = entry.Subject;
         if (await db.LogbookEntries.AnyAsync(
-                e => e.Source == source && e.Type == type && e.Subject == subject && e.Critical == null && e.Notify == LogbookNotify.Sent && e.Notified > since,
+                e => e.Source == source && e.Type == type && e.Subject == subject && e.Critical == null &&
+                     (e.Notify == LogbookNotify.Sent || e.Notify == LogbookNotify.Queued) && e.Notified > since,
                 cancellationToken))
         {
             entry.Notify = LogbookNotify.Held;
@@ -120,7 +127,8 @@ internal sealed partial class LogbookNotifier(
         }
 
         if (await db.LogbookEntries.CountAsync(
-                e => e.Source == source && e.Critical == null && e.Notify == LogbookNotify.Sent && e.Notified > since, cancellationToken) >= HourlyLimit)
+                e => e.Source == source && e.Critical == null && (e.Notify == LogbookNotify.Sent || e.Notify == LogbookNotify.Queued) && e.Notified > since,
+                cancellationToken) >= HourlyLimit)
         {
             entry.Notify = LogbookNotify.Capped;
             return;
@@ -134,9 +142,51 @@ internal sealed partial class LogbookNotifier(
             .ToListAsync(cancellationToken);
         var more = (held.Count > 0 ? $" {Count(held.Count)} more like it were held back since the last one." : string.Empty) +
                    (capped.Count > 0 ? $" {Count(capped.Count)} other alert(s) from it weren't sent, over the hourly limit." : string.Empty);
-        if (Queue(Alert(entry, kind, now, $"{AppName(kind)} reported an alert", more, critical: false), entry, now, queued))
+        if (Queue(Alert(entry, now, more), entry, now, queued))
         {
             held.Concat(capped).ToList().ForEach(e => e.Notify = LogbookNotify.Reported);
+        }
+    }
+
+    // Settles what was handed over in an earlier look. Anything this run didn't hand over is from before a restart, which
+    // may have lost it: it's queued again, under the same id, so one the watcher's checkpoint restored isn't sent twice.
+    private async Task FinishAsync(HomePortDb db, DateTime now, List<SecurityAlert> queued, CancellationToken cancellationToken)
+    {
+        var sending = sender.Sending();
+        bool Finished(SecurityAlert alert)
+        {
+            if (_handed.Contains(alert.Id))
+            {
+                return !sending.Contains(alert.Id) && _handed.Remove(alert.Id);
+            }
+
+            if (sender.TryQueueWhenRoom(alert))
+            {
+                _handed.Add(alert.Id);
+                queued.Add(alert);
+            }
+
+            return false;
+        }
+
+        foreach (var entry in await db.LogbookEntries.Where(e => e.Notify == LogbookNotify.Queued).ToListAsync(cancellationToken))
+        {
+            if (Finished(Alert(entry, now, string.Empty)))
+            {
+                entry.Notify = LogbookNotify.Sent;
+            }
+        }
+
+        var summed = await db.LogbookEntries.Where(e => e.Notify == LogbookNotify.Reporting).ToListAsync(cancellationToken);
+        foreach (var group in summed.GroupBy(e => e.Source))
+        {
+            if (Finished(Summary(group.Key, [.. group], now)))
+            {
+                foreach (var entry in group)
+                {
+                    entry.Notify = LogbookNotify.Reported;
+                }
+            }
         }
     }
 
@@ -154,23 +204,32 @@ internal sealed partial class LogbookNotifier(
             .Select(e => e.Source).Distinct().ToListAsync(cancellationToken);
         foreach (var source in sources)
         {
-            if (await db.LogbookEntries.AnyAsync(e => e.Source == source && e.Critical != null && e.Notify == LogbookNotify.Reported && e.Notified > since, cancellationToken))
+            if (await db.LogbookEntries.AnyAsync(
+                    e => e.Source == source && e.Critical != null &&
+                         (e.Notify == LogbookNotify.Reporting || (e.Notify == LogbookNotify.Reported && e.Notified > since)),
+                    cancellationToken))
             {
                 continue;
             }
 
             var capped = await db.LogbookEntries.Where(e => e.Source == source && e.Critical != null && e.Notify == LogbookNotify.Capped)
                 .ToListAsync(cancellationToken);
-            var kind = KindOf(source);
-            var summary = new SecurityAlert(EventOf(kind), $"{AppName(kind)}: {Count(capped.Count)} critical alert(s) not sent",
-                $"{AppName(kind)} ({Install(source)}) reported more than {Count(CriticalHourlyLimit)} critical alerts in an hour; {Count(capped.Count)} weren't sent " +
-                $"one by one. {Where()}", now, "logbook:critical-summary:" + source) { Privileged = true, Count = capped.Count };
+            var summary = Summary(source, capped, now);
             if (sender.TryQueueWhenRoom(summary))
             {
+                _handed.Add(summary.Id);
                 queued.Add(summary);
-                capped.ForEach(e => (e.Notify, e.Notified) = (LogbookNotify.Reported, now));
+                capped.ForEach(e => (e.Notify, e.Notified) = (LogbookNotify.Reporting, now));
             }
         }
+    }
+
+    private SecurityAlert Summary(string source, List<LogbookEntry> entries, DateTime now)
+    {
+        var kind = KindOf(source);
+        return new SecurityAlert(EventOf(kind), $"{AppName(kind)}: {Count(entries.Count)} critical alert(s) not sent",
+            $"{AppName(kind)} ({Install(source)}) reported more than {Count(CriticalHourlyLimit)} critical alerts in an hour; {Count(entries.Count)} weren't sent " +
+            $"one by one. {Where()}", now, "logbook:critical-summary:" + source) { Id = IdOf(entries.Min(e => e.Id), summary: true), Privileged = true, Count = entries.Count };
     }
 
     // "Critical backlog full", once each time a source's reserve fills (§7.2).
@@ -198,27 +257,35 @@ internal sealed partial class LogbookNotifier(
     // A critical alert with no room stays pending for the next look; an ordinary one is counted by the sender.
     private bool Queue(SecurityAlert alert, LogbookEntry entry, DateTime now, List<SecurityAlert> queued)
     {
-        var sent = entry.Critical is null ? sender.TryQueue(alert) : sender.TryQueueWhenRoom(alert);
-        if (!sent && entry.Critical is not null)
+        if (entry.Critical is null ? !sender.TryQueue(alert) : !sender.TryQueueWhenRoom(alert))
         {
+            if (entry.Critical is null)
+            {
+                (entry.Notify, entry.Notified) = (LogbookNotify.Sent, now);
+            }
+
             return false;
         }
 
-        (entry.Notify, entry.Notified) = (LogbookNotify.Sent, now);
-        if (sent)
-        {
-            queued.Add(alert);
-        }
-
-        return sent;
+        (entry.Notify, entry.Notified) = (LogbookNotify.Queued, now);
+        _handed.Add(alert.Id);
+        queued.Add(alert);
+        return true;
     }
 
-    private SecurityAlert Alert(LogbookEntry entry, string kind, DateTime now, string title, string more, bool critical) =>
+    private SecurityAlert Alert(LogbookEntry entry, DateTime now, string more)
+    {
+        var kind = KindOf(entry.Source);
+        var critical = entry.Critical is not null;
         // HomePort's words and checked fields only (§9): never the source's name, subject, data or link.
-        new(EventOf(kind), title,
+        return new(EventOf(kind), $"{AppName(kind)} reported {(critical ? "a critical " : "an ")}alert",
             $"{AppName(kind)} ({Install(entry.Source)}) reported {(critical ? "a critical " : "an ")}alert of type {entry.Type} at " +
             $"{entry.Time.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC.{more} {Where(entry.Id)}",
-            now, "logbook:" + entry.Id.ToString(CultureInfo.InvariantCulture)) { Privileged = critical };
+            now, "logbook:" + entry.Id.ToString(CultureInfo.InvariantCulture)) { Id = IdOf(entry.Id, summary: false), Privileged = critical };
+    }
+
+    // The same id every time for the same alert, so delivery knows one it already has.
+    private static Guid IdOf(long entry, bool summary) => new(0x4C6F6762, (short)(summary ? 1 : 0), 0, BitConverter.GetBytes(entry));
 
     private string Where(long? id = null)
     {

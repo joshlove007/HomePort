@@ -94,7 +94,8 @@ internal static partial class AuditAlerts
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An app's alerts were switched off",
                     $"{By(entry)} stopped HomePort sending the alerts an app reports to the Logbook ({(entry.Detail ?? string.Empty).Replace("Switched off ", string.Empty, StringComparison.Ordinal)}). " +
                     "Its critical events are still sent. Turn it back on under Security alerts if this wasn't planned.",
-                    entry.Time, "protection-off:source-off:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
+                    entry.Time, "protection-off:source-off:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
                 break;
             case ApiTokens.ApiTokensAdmin.HighExtendAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "High-risk API token extended",

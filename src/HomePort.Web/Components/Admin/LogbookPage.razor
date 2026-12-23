@@ -18,7 +18,11 @@
                 Description="What your apps reported. Alerts are also sent through your security alert channels.">
 <ChildContent>
 <BrowserZone>
-@if (_loading)
+@if (_ended)
+{
+    <MudAlert Severity="Severity.Error">Your session ended or you can no longer view the Logbook. Reload the page to sign in again.</MudAlert>
+}
+else if (_loading)
 {
     <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="200px" aria-label="Loading the Logbook" />
 }
@@ -61,6 +65,13 @@ else
             <MudSelectItem T="string" Value="@("alert")">Alerts</MudSelectItem>
             <MudSelectItem T="string" Value="@("warning")">Warnings</MudSelectItem>
             <MudSelectItem T="string" Value="@("info")">Info</MudSelectItem>
+        </MudSelect>
+        <MudSelect T="string" Value="_source" ValueChanged="SetSourceAsync" Label="From" Dense="true" Style="max-width: 16rem">
+            <MudSelectItem T="string" Value="@string.Empty">All sources</MudSelectItem>
+            @foreach (var source in _sources)
+            {
+                <MudSelectItem T="string" Value="@source">@LogbookNotifier.AppName(LogbookNotifier.KindOf(source)) · @LogbookNotifier.Install(source)</MudSelectItem>
+            }
         </MudSelect>
         <MudSpacer />
         <MudLink Href="@LogbookSources.SourcesPath">Sources</MudLink>
@@ -109,17 +120,27 @@ else
     private string? _data;
     private string? _link;
     private string _severity = string.Empty;
+    private string _source = string.Empty;
+    private List<string> _sources = [];
+    private bool _ended;
     private int _limit = PageSize;
     private bool _more;
     private bool _loading = true;
     private int _loads;
-    private (long?, string, int)? _loaded;
+    private (long?, string, string, int)? _loaded;
 
     private protected override async Task LoadAsync()
     {
         var load = ++_loads;
-        var (id, severity, limit) = (Id, _severity, _limit);
-        _loaded = (id, severity, limit);
+        var (id, severity, source, limit) = (Id, _severity, _source, _limit);
+        _loaded = (id, severity, source, limit);
+        // A page stays open as long as its connection: an Admin demoted or signed out since gets nothing more.
+        if (await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is not { GroupId: GroupLevels.Admin })
+        {
+            (_ended, _loading, _entries, _entry, _data, _link, _sources, _more) = (true, false, [], null, null, null, [], false);
+            return;
+        }
+
         if (id is { } wanted)
         {
             var entry = await ReadAsync(db => db.LogbookEntries.AsNoTracking().FirstOrDefaultAsync(e => e.Id == wanted));
@@ -135,20 +156,27 @@ else
             return;
         }
 
+        var sources = await ReadAsync(db => db.LogbookSources.AsNoTracking().Where(s => s.Approved != null).Select(s => s.Source).Distinct().ToListAsync());
         var entries = await ReadAsync(db => db.LogbookEntries.AsNoTracking()
-            .Where(e => severity == string.Empty || e.Severity == severity)
+            .Where(e => (severity == string.Empty || e.Severity == severity) && (source == string.Empty || e.Source == source))
             .OrderByDescending(e => e.Time).ThenByDescending(e => e.Id).Take(limit + 1).ToListAsync());
         if (load == _loads)
         {
-            (_entries, _more, _loading) = ([.. entries.Take(limit)], entries.Count > limit, false);
+            (_sources, _entries, _more, _loading) = ([.. sources.Order(StringComparer.Ordinal)], [.. entries.Take(limit)], entries.Count > limit, false);
         }
     }
 
-    protected override Task OnParametersSetAsync() => _loaded == (Id, _severity, _limit) ? Task.CompletedTask : LoadAsync();
+    protected override Task OnParametersSetAsync() => _loaded == (Id, _severity, _source, _limit) ? Task.CompletedTask : LoadAsync();
 
     private Task SetSeverityAsync(string severity)
     {
         (_severity, _limit) = (severity, PageSize);
+        return LoadAsync();
+    }
+
+    private Task SetSourceAsync(string source)
+    {
+        (_source, _limit) = (source, PageSize);
         return LoadAsync();
     }
 
@@ -167,10 +195,10 @@ else
 
     private static string NotifyWords(LogbookEntry entry) => entry.Notify switch
     {
-        LogbookNotify.Pending => "Waiting to be sent",
+        LogbookNotify.Pending or LogbookNotify.Queued => "Waiting to be sent",
         LogbookNotify.Sent => "Sent",
         LogbookNotify.Held or LogbookNotify.Capped => "Held back (too many like it)",
-        LogbookNotify.Reported => "Counted in a later notification",
+        LogbookNotify.Reporting or LogbookNotify.Reported => "Counted in a later notification",
         LogbookNotify.Off => "Not sent: alerts or channels were off",
         LogbookNotify.BySource => $"Also delivered by {LogbookNotifier.AppName(LogbookNotifier.KindOf(entry.Source))}",
         _ => "None for this severity",

@@ -304,6 +304,22 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task Switching_an_apps_alerts_off_is_told_even_with_protection_alerts_off()
+    {
+        await UseSettingsAsync(s => (s.NewAdmin, s.ProtectionOff) = (false, false));
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+
+        await Factory.UpdateAsync(async db =>
+        {
+            db.AuditLog.Add(new AuditEntry { Time = Now, Username = "source-off-owner", Action = SecurityAlertsAdmin.SourceOffAction, Detail = "Switched off rigging alerts" });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        Assert.Equal("An app's alerts were switched off", Assert.Single(await ScanAsync()).Title);
+    }
+
+    [Fact]
     public async Task An_app_made_public_alerts_with_its_host_each_time_and_has_its_own_switch()
     {
         await UseSettingsAsync(s => s.NewAdmin = false);

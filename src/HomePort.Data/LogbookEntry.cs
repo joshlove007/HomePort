@@ -76,6 +76,12 @@ public enum LogbookNotify
 
     /// <summary>The source already delivered it.</summary>
     BySource,
+
+    /// <summary>Handed to alert delivery and not finished: a restart hands it over again.</summary>
+    Queued,
+
+    /// <summary>Capped, and in a summary that's still being delivered.</summary>
+    Reporting,
 }
 
 /// <summary>A heartbeat id already taken, kept until its window has passed. Heartbeats aren't Logbook entries.</summary>
