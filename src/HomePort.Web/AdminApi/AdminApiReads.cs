@@ -15,21 +15,21 @@ internal sealed partial class AdminApiReads(IServiceScopeFactory scopes, TimePro
 
     private const int MaxTokens = 1_000;
 
-    private sealed record Who(int TokenId, string TokenName, int OwnerId, string OwnerName);
+    private sealed record Who(int TokenId, string TokenName, int OwnerId, string OwnerName, string Kind);
 
     // Counting and taking a batch hold the same lock, so every read lands in exactly one batch.
     private readonly Dictionary<Who, Dictionary<string, int>> _reads = [];
     private readonly Lock _lock = new();
 
     /// <summary>Counts a successful read of <paramref name="area"/> (the first path segment after <c>/api/admin/v1</c>).</summary>
-    public void Note(AgentAuth.ApiCaller caller, string area)
+    public void Note(AgentAuth.ApiCaller caller, string area, string kind = AdminVia.Api)
     {
         if (caller.TokenId is not { } id)
         {
             return;
         }
 
-        Add(new Who(id, caller.TokenName ?? string.Empty, caller.UserId, caller.Username), area, 1);
+        Add(new Who(id, caller.TokenName ?? string.Empty, caller.UserId, caller.Username, kind), area, 1);
     }
 
     private void Add(Who who, string area, int count)
@@ -100,7 +100,7 @@ internal sealed partial class AdminApiReads(IServiceScopeFactory scopes, TimePro
                 Action = "api.reads",
                 Detail = string.Create(CultureInfo.InvariantCulture,
                     $"{AdminAudit.Describe("API token", who.TokenId, who.TokenName)}: {total} read(s) of {string.Join(", ", areas.OrderByDescending(a => a.Value).Select(a => a.Key))}"),
-                Via = AdminVia.Token(who.TokenId, who.TokenName).Stamp,
+                Via = AdminVia.Token(who.TokenId, who.TokenName, who.Kind).Stamp,
             });
         }
 

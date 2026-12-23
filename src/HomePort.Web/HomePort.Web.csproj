@@ -49,6 +49,7 @@
     <!-- The service worker /sw.js serves, and the one that removes it when the installable app is off (Pwa/PwaEndpoints.cs). -->
     <EmbeddedResource Include="Pwa\service-worker.js" LogicalName="PwaWorker.js" />
     <EmbeddedResource Include="Pwa\service-worker-off.js" LogicalName="PwaWorkerOff.js" />
+    <EmbeddedResource Include="..\..\llms.txt" LogicalName="HomePortAgents.txt" />
     <None Include="..\..\THIRD-PARTY-NOTICES.txt" Link="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
