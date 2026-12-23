@@ -301,7 +301,7 @@
                 {
                     // Without the app's card, its status for this person, when HomePort knows their objectGUID to check it against.
                     (_status, _self) = (status, self);
-                    HttpContext.Response.Headers.ContentSecurityPolicy = SecurityHeaders.BuildContentSecurityPolicy(Options.FrameAncestors, connectSources: [status.Origin]);
+                    HttpContext.Response.Headers.ContentSecurityPolicy = SecurityHeaders.CredentialCsp(Options.FrameAncestors, [status.Origin]);
                 }
             }
         }
