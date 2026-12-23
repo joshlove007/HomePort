@@ -78,7 +78,7 @@ internal static class UserMenu
         if (user.CallerIsAdmin && user.CanMakeLocal)
         {
             items.Add(new(UserAction.MakeLocal, "Make local (unlink directory)…", MudBlazor.Icons.Material.Outlined.LinkOff,
-                new("Make this account local", $"Remove {name}'s directory link and stop directory sign-in for this account? They keep their HomePort password and any single sign-on links. Below Co-Admin, a directory account's HomePort password is usually the copy of its directory password from the last sign-in; Admins' and Co-Admins' directory passwords are never stored, so reset theirs first if they don't know it.", "Make local")));
+                new("Make this account local", $"Remove {name}'s directory link and stop directory sign-in for this account? They keep their HomePort password and any single sign-on links. That password may be a copy of their directory password (from a directory sign-in, or imported from Organizr), so set a new one if the directory password shouldn't work here.", "Make local")));
         }
 
         if (user.CallerIsAdmin && user.HasSsoLinks)
