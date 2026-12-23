@@ -193,7 +193,20 @@ internal static class ForwardAuthEndpoints
     private static async Task<IResult> AppCheckAsync(HttpContext http, GateRoute route, CancellationToken cancellationToken)
     {
         var trusted = http.RequestServices.GetRequiredService<Hosting.HomePortOptions>().GetTrustedProxyNetworks();
-        var access = ForwardedPath(http) is { } path ? GatePathRules.Access(route, path) : GatePathRules.UnknownPathAccess(route);
+        var forwarded = ForwardedPath(http);
+        var log = http.RequestServices.GetRequiredService<GateAccessLog>();
+        string? signedIn = null;
+        if (log.Enabled)
+        {
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            http.Response.OnCompleted(() =>
+            {
+                log.Check(http, route, forwarded?.Value, signedIn, trusted, started);
+                return Task.CompletedTask;
+            });
+        }
+
+        var access = forwarded is { } path ? GatePathRules.Access(route, path) : GatePathRules.UnknownPathAccess(route);
         var lan = (access.LanOnly || access.Need == GateNeed.SignInUnlessLan) && GateRules.IsLan(route, http, trusted);
         if (access.Refuses(lan))
         {
@@ -211,6 +224,7 @@ internal static class ForwardAuthEndpoints
         // As in the gate: the Organizr cookie is SameSite=None, so on a request another site's page made only HomePort's own counts.
         var crossSite = http.Request.Headers["Sec-Fetch-Site"].ToString() == "cross-site";
         var caller = await ForwardAuthCaller.ResolveAsync(http, allowApiKey: false, allowCompatCookie: !crossSite, cancellationToken);
+        signedIn = caller.UserId is null ? null : caller.Username;
         var allowed = GateRules.IsAllowed(route, caller, access);
         var needsSignIn = access.NeedsSignIn(lan);
         if (needsSignIn && !allowed)
