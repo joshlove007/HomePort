@@ -306,8 +306,9 @@
   document.addEventListener('visibilitychange', again);
 
   // Plan and Logbook pages have a stricter policy (SecurityHeaders.TopLevelOnlyPaths) that arriving in place wouldn't
-  // give them, so they load afresh.
-  const topLevelOnly = () => /\/admin\/(plans|logbook)(\/|$)/i.test(location.pathname);
+  // give them, so they load afresh. Escapes are decoded first, as routing does: /admin/%70lans is a plan page too.
+  const topLevelOnly = () => /\/admin\/(plans|logbook)(\/|$)/i.test(
+    location.pathname.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))));
   const loadedTopLevelOnly = topLevelOnly();
 
   // The user list redraws its rows (search, edits): new ones are read, and every row keeps its facts and the filter.

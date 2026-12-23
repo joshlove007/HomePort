@@ -212,7 +212,7 @@ test('a 401 that arrives after leaving the list is dropped', async () => {
 });
 
 test('arriving in place at a plan or logbook page loads it, for its stricter policy', async () => {
-  for (const path of ['/admin/plans', '/admin/logbook/7']) {
+  for (const path of ['/admin/plans', '/admin/logbook/7', '/admin/%70lans/1', '/%61dmin/logbook']) {
     const page = pageWith({ ids: [ME], answers: [] });
     await settle();
 
