@@ -90,6 +90,12 @@ internal static partial class AuditAlerts
                     "the gate) without anyone approving them. Revoke it on the API tokens page if this wasn't planned.",
                     entry.Time, "protection-off:admin-high:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
                 break;
+            case ApiTokens.ApiTokensAdmin.HighExtendAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "High-risk API token extended",
+                    $"{By(entry)} gave an API token with admin:high another 24 hours: it can make High-risk changes (sign-in, Admins, " +
+                    "the gate) without anyone approving them. Revoke it on the API tokens page if this wasn't planned.",
+                    entry.Time, "protection-off:admin-high:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
+                break;
             case "config.update" when ConfigKeys(entry.Detail).Contains(ConfigUpdate.ApiKeyKey, StringComparer.OrdinalIgnoreCase):
                 ApiKey(scan, entry);
                 break;

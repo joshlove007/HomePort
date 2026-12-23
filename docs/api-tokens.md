@@ -33,8 +33,11 @@ HomePort shows the token **once**, right after it's made (`hp_` and 43 more char
 only a SHA-256 fingerprint of it and its first 6 characters (`hp_` and three of the random ones, far too few to
 matter), and can't show it again. **In use** lists every token that still works (never cut off), with its name, those
 first characters (`hp_WfR…`, to tell tokens apart), scopes, who made it, when it was made and last used, and when it
-ends; **Revoke** stops it at once. The form warns when a token in use already has the name you type. **Ended and revoked** lists the rest, newest first, 50 at a time; **Clear these** deletes them all. Making,
-revoking and clearing are in the audit log (`apitoken.create`, `apitoken.revoke`, `apitoken.clear`), without the token.
+ends; **Revoke** stops it at once. **Extend** (on your own tokens) pushes a token's end date out to up to its kind's
+longest life from today (30 days for an agent's, a year otherwise), so whatever uses it needs no new token; an
+`admin:high` one gets another 24 hours after your two-factor code. An ended or revoked token stays ended. The form warns when a token in use already has the name you type. **Ended and revoked** lists the rest, newest first, 50 at a time; **Clear these** deletes them all. Making,
+extending, revoking and clearing are in the audit log (`apitoken.create`, `apitoken.extend`, `apitoken.revoke`,
+`apitoken.clear`), without the token.
 
 ## Scopes
 

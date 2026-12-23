@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace HomePort.Web.ApiTokens;
 
 /// <summary>
-/// The one place API tokens are made, revoked and cleared, whoever asks (the API tokens page, the setup call, the
+/// The one place API tokens are made, extended, revoked and cleared, whoever asks (the API tokens page, the setup call, the
 /// <c>admin create-token</c> command, <c>/api/admin/v1/tokens</c>). Rules that never bend:
 /// <list type="bullet">
 /// <item>a token never makes a token (there is no API route for it, and this refuses any call that came with one);</item>
@@ -115,13 +115,65 @@ internal static class ApiTokensAdmin
         }
 
         // The code is checked (and used up) only once everything else is fine, so a typo elsewhere doesn't burn it.
-        if (request.Scopes.Contains(AgentScopes.AdminHigh) && await CheckHighAsync(call, owner, request, cancellationToken) is { } refused)
+        if (request.Scopes.Contains(AgentScopes.AdminHigh) && await CheckHighAsync(call, owner, request.TwoFactorCode, cancellationToken) is { } refused)
         {
             return (null, refused);
         }
 
         return (await WriteAsync(call, owner, row!, cancellationToken), null);
     }
+
+    /// <summary>
+    /// Pushes a token's end date out to <paramref name="days"/> from now, up to its kind's maximum, so whatever uses it
+    /// keeps working without a new token. Only its owner, on the API tokens page; an <c>admin:high</c> one again for 24
+    /// hours with a fresh two-factor code. An ended or revoked token stays ended.
+    /// </summary>
+    public static async Task<AdminError?> ExtendAsync(AdminCall call, int id, int days, string? twoFactorCode, CancellationToken cancellationToken)
+    {
+        if (call.IsToken || call.Via.Kind != AdminVia.Ui || call.Caller is not { Id: { } callerId, GroupId: GroupLevels.Admin, IsScopedToken: false })
+        {
+            return new AdminError(StatusCodes.Status403Forbidden, "Only an Admin extends a token, on the API tokens page.", Code: "token.extend-forbidden");
+        }
+
+        var row = await call.Db.ApiTokens.Include(t => t.User).FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        var now = call.Now;
+        if (row is null || row.Revoked is not null || row.Expires <= now)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "That token has ended. Make a new one.", Code: "token.ended");
+        }
+
+        if (row.UserId != callerId)
+        {
+            return new AdminError(StatusCodes.Status403Forbidden, $"Only {row.User!.Username}, who it acts for, can extend it.", Code: "token.extend-owner");
+        }
+
+        var high = ApiTokenScopes.Parse(row.Scopes).Contains(AgentScopes.AdminHigh);
+        var maxDays = high ? 1 : MaxDaysFor(row.Kind);
+        if (days < 1 || days > maxDays)
+        {
+            return Invalid("days", high ? "A token with admin:high works for 1 day (24 hours) at most." : $"Extend it to end within 1 to {maxDays} days.");
+        }
+
+        var expires = high ? now + AgentScopes.HighMaxLifetime : now.AddDays(days);
+        if (expires <= row.Expires)
+        {
+            return Invalid("days", "It already ends later than that.");
+        }
+
+        if (high && await CheckHighAsync(call, row.User!, twoFactorCode, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        row.Expires = expires;
+        var detail = string.Create(CultureInfo.InvariantCulture, $"{AdminAudit.Describe("API token", row.Id, row.Name)}; now expires {expires:yyyy-MM-dd HH:mm} UTC");
+        AdminAudit.Add(call, high ? HighExtendAction : "apitoken.extend", high ? "HIGH RISK, admin:high for 24 more hours: " + detail : detail);
+        await call.Db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    /// <summary>The longest a token of <paramref name="kind"/> may run from when it's made or extended.</summary>
+    public static int MaxDaysFor(string kind) => kind == ApiToken.KindAgent ? AgentMaxDays : ApiTokenRules.MaxDays;
 
     /// <summary>The token row <paramref name="request"/> describes (without its hash yet), or why it can't be made.</summary>
     private static (ApiToken? Row, AdminError? Error) Check(User owner, TokenRequest request, DateTime now)
@@ -171,7 +223,7 @@ internal static class ApiTokensAdmin
             }
         }
 
-        var maxDays = agent && !service ? AgentMaxDays : ApiTokenRules.MaxDays;
+        var maxDays = MaxDaysFor(request.Kind);
         if (request.Days < 1 || request.Days > maxDays)
         {
             return (null, Invalid("days", $"A{(service ? " service" : agent ? "n agent" : string.Empty)} token must end within 1 to {maxDays} days."));
@@ -248,11 +300,14 @@ internal static class ApiTokensAdmin
     /// <summary>The audit action for a token made with <see cref="AgentScopes.AdminHigh"/>.</summary>
     public const string HighAction = "apitoken.create-high";
 
+    /// <summary>The audit action for an <see cref="AgentScopes.AdminHigh"/> token given another 24 hours.</summary>
+    public const string HighExtendAction = "apitoken.extend-high";
+
     /// <summary>
     /// <see cref="AgentScopes.AdminHigh"/> only from an Admin on the API tokens page, with a current two-factor code that
     /// hasn't been used yet (it's used up here, like at sign-in). Wrong codes are limited per Admin.
     /// </summary>
-    private static async Task<AdminError?> CheckHighAsync(AdminCall call, User owner, TokenRequest request, CancellationToken cancellationToken)
+    private static async Task<AdminError?> CheckHighAsync(AdminCall call, User owner, string? code, CancellationToken cancellationToken)
     {
         if (call.Via.Kind != AdminVia.Ui || call.Caller.Id != owner.Id ||
             call.Services.GetService<RequestLimits>() is null || call.Services.GetService<SecretStore>() is null)
@@ -261,7 +316,7 @@ internal static class ApiTokensAdmin
                 "admin:high is only made on the API tokens page, by the Admin it's for, with their two-factor code.", Code: "token.high-needs-page");
         }
 
-        return await FreshCode.CheckAsync(call, owner, request.TwoFactorCode, "admin-high-code", cancellationToken) switch
+        return await FreshCode.CheckAsync(call, owner, code, "admin-high-code", cancellationToken) switch
         {
             FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "token.high-code-limit"),
             FreshCodeResult.NoTwoFactor => new AdminError(StatusCodes.Status409Conflict,

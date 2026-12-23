@@ -54,6 +54,7 @@ internal static partial class ActivityText
         ["setup.complete"] = "finished setting up HomePort",
         ["signin.selfservice.update"] = "changed Recovery & sign-up",
         ["apitoken.create"] = "made an API token",
+        ["apitoken.extend"] = "extended an API token",
         ["apitoken.revoke"] = "revoked an API token",
         ["apitoken.clear"] = "cleared ended API tokens",
         ["database.backup"] = "made a backup",

@@ -186,6 +186,8 @@ internal static partial class AuditText
         ["apitoken.clear"] = "Cleared ended API tokens",
         ["apitoken.refused"] = "API token refused",
         ["apitoken.create-high"] = "Made a HIGH-RISK API token (admin:high)",
+        ["apitoken.extend"] = "Extended an API token",
+        ["apitoken.extend-high"] = "Extended a HIGH-RISK API token (admin:high)",
         ["api.refused"] = "Admin API call refused",
         ["api.reads"] = "Read through the admin API",
         ["setup.complete"] = "Set up HomePort with the setup token",

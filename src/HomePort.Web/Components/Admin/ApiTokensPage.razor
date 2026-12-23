@@ -170,6 +170,32 @@
         </MudPaper>
     }
 
+    @if (_extending is { } extending)
+    {
+        var high = extending.Scopes.Contains(AgentScopes.AdminHigh);
+        <MudPaper Outlined="true" Class="pa-4 hp-form-column" id="hp-token-extend">
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Extend @extending.Name</MudText>
+            <MudText Class="mud-text-secondary mb-3">The same token keeps working, so nothing that uses it needs a new one.</MudText>
+            <MudStack Spacing="3">
+                <MudNumericField T="int" Immediate="true" @bind-Value="_extendDays" Label="Ends in" Min="1" Max="@(high ? 1 : ApiTokensAdmin.MaxDaysFor(extending.Kind))"
+                                 Adornment="Adornment.End" AdornmentText="days from now" Disabled="high"
+                                 HelperText="@ExtendHint(extending, high)" />
+                @if (high)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true">
+                        admin:high makes High-risk changes without asking you, for another 24 hours. Confirm with the current code from your authenticator app.
+                    </MudAlert>
+                    <MudTextField T="string" Immediate="true" @bind-Value="_extendCode" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric"
+                                  UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
+                }
+            </MudStack>
+            <MudStack Row="true" Spacing="2" Class="mt-3">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ExtendAsync" Disabled="_busy">Extend</MudButton>
+                <MudButton Variant="Variant.Text" OnClick="CloseExtend" Disabled="_busy">Cancel</MudButton>
+            </MudStack>
+        </MudPaper>
+    }
+
     @if (_list is null)
     {
         <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="160px" aria-label="Loading tokens" />
@@ -324,6 +350,7 @@
         _networks = null;
         _code = null;
         _form = agent ? new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentDefaults) : new ApiTokenForm(ApiTokenRules.DefaultDays, []);
+        _extending = null;
         _showForm = true;
         Focus.Open("#hp-token-form");
     }
@@ -383,6 +410,58 @@
         }
 
         await ChangeInScopeAsync((services, caller) => ApiTokensAdmin.RevokeAsync(AdminCall.ForPage(services, caller), token.Id, null, CancellationToken.None), $"{token.Name} revoked");
+    }
+
+    private ApiTokenRules.Row? _extending;
+    private int _extendDays;
+    private string? _extendCode;
+
+    private string ExtendHint(ApiTokenRules.Row token, bool high) =>
+        high ? "admin:high tokens end after 24 hours."
+        : _extendDays >= 1 && _extendDays <= ApiTokensAdmin.MaxDaysFor(token.Kind)
+            ? $"Then ends {_now.AddDays(_extendDays):d MMM yyyy}; now {token.Expires:d MMM yyyy}."
+            : $"Between 1 and {ApiTokensAdmin.MaxDaysFor(token.Kind)} days.";
+
+    private void OpenExtend(ApiTokenRules.Row token)
+    {
+        _showForm = false;
+        _extending = token;
+        _extendCode = null;
+        _extendDays = token.Scopes.Contains(AgentScopes.AdminHigh) ? 1
+            : token.Kind == ApiToken.KindAgent ? ApiTokensAdmin.AgentDefaultDays : ApiTokenRules.DefaultDays;
+        Focus.Open("#hp-token-extend");
+    }
+
+    private void CloseExtend()
+    {
+        _extending = null;
+        Focus.Return();
+    }
+
+    private async Task ExtendAsync()
+    {
+        if (_extending is not { } token)
+        {
+            return;
+        }
+
+        var (days, code) = (_extendDays, _extendCode);
+        // A code works once; the next try needs the next one.
+        _extendCode = null;
+        _busy = true;
+        try
+        {
+            var error = await ChangeInScopeAsync((services, caller) =>
+                ApiTokensAdmin.ExtendAsync(AdminCall.ForPage(services, caller), token.Id, days, code, CancellationToken.None), $"{token.Name} extended");
+            if (error is null)
+            {
+                CloseExtend();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
     }
 
     private async Task CopyAsync()
@@ -480,6 +559,11 @@
             <MudTd>
                 @if (revocable && context.IsActive(_now))
                 {
+                    @if (context.OwnerId == Caller.Id)
+                    {
+                        <MudIconButton Icon="@Icons.Material.Outlined.MoreTime" Size="Size.Small"
+                                       aria-label="@($"Extend {context.Name}{(context.Shown is { } start ? $" ({start})" : null)}")" title="Extend token" OnClick="@(() => OpenExtend(context))" />
+                    }
                     <MudIconButton Icon="@Icons.Material.Outlined.Block" Size="Size.Small" Class="hp-danger-icon"
                                    aria-label="@($"Revoke {context.Name}{(context.Shown is { } prefix ? $" ({prefix})" : null)}")" title="Revoke token" OnClick="@(() => RevokeAsync(context))" />
                 }
