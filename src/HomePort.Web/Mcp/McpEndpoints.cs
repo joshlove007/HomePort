@@ -154,8 +154,8 @@ internal static class McpEndpoints
 
                 if (McpTools.Read(tool))
                 {
-                    var path = tool == "homeport_get" ? String(arguments, "path")?.Split('/', 2)[0] : tool;
-                    http.RequestServices.GetRequiredService<AdminApiReads>().Note(AgentAuth.CallerFrom(http.User)!, "mcp." + (path ?? tool), AdminVia.Mcp);
+                    var area = tool == "homeport_get" ? McpTools.Area(String(arguments, "path")) : tool;
+                    http.RequestServices.GetRequiredService<AdminApiReads>().Note(AgentAuth.CallerFrom(http.User)!, "mcp." + area, AdminVia.Mcp);
                 }
 
                 return Rpc(id, new { content = new[] { new { type = "text", text = JsonSerializer.Serialize(data, JsonSerializerOptions.Web) } }, structuredContent = new { data, untrusted = McpTools.Untrusted(tool) } });

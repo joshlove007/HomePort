@@ -56,6 +56,17 @@ internal static class McpTools
 
     public static bool Read(string tool) => tool is "homeport_overview" or "homeport_diagnose" or "homeport_get" or "homeport_schema" or "homeport_plan_status";
 
+    public static string Area(string? path)
+    {
+        var parts = path?.Trim().TrimStart('/').Split('?', 2)[0].Split('/', StringSplitOptions.RemoveEmptyEntries) ?? [];
+        if (parts.Length >= 3 && parts[0] == "api" && parts[1] == "admin" && parts[2] == "v1")
+        {
+            parts = parts[3..];
+        }
+
+        return parts.FirstOrDefault() is { } area && area is "tabs" or "categories" or "groups" or "homepage" or "announcements" or "users" or "gate" or "audit" ? area : "unknown";
+    }
+
     public static string Guide()
     {
         using var stream = typeof(McpTools).Assembly.GetManifestResourceStream("HomePortAgents.txt")!;

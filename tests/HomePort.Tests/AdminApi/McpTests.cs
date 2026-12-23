@@ -5,6 +5,7 @@ using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
+using HomePort.Web.Mcp;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using static HomePort.Tests.CompatCalls;
@@ -43,6 +44,8 @@ public sealed class McpTests : IDisposable
         using var unsupported = await SendAsync(token, """{"jsonrpc":"2.0","id":1,"method":"ping"}""", version: "2099-01-01");
         Assert.Equal(HttpStatusCode.BadRequest, unsupported.StatusCode);
         Assert.Equal(-32022, (await JsonAsync(unsupported)).GetProperty("error").GetProperty("code").GetInt32());
+        Assert.Equal("tabs", McpTools.Area("tabs?unique-query"));
+        Assert.Equal("unknown", McpTools.Area("arbitrary?unique-query"));
     }
 
     [Fact]
