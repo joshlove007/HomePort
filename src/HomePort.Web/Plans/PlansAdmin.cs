@@ -406,6 +406,11 @@ internal static class PlansAdmin
                 return new AdminError(StatusCodes.Status409Conflict, "This plan was already applied, so nothing was done again.", Code: "plan.applied");
             }
 
+            if (call.Via.Kind == AdminVia.Cli && results.Any(r => r.ReloadsGate))
+            {
+                await GateConfig.PublishAsync(call.Services, cancellationToken);
+            }
+
             AdminAudit.Add(ApplyCall(call, plan, maker), "plan.apply", string.Create(CultureInfo.InvariantCulture,
                 $"Plan {plan.Id}: {results.Count} step(s) applied, {plan.Risk} risk; approved by {call.Caller.Username}"));
             await db.SaveChangesAsync(cancellationToken);

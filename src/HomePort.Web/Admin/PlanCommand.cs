@@ -2,7 +2,6 @@ using HomePort.Data;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Admin.Audit;
 using HomePort.Web.Auth;
-using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Plans;
 using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
@@ -81,15 +80,6 @@ internal static class PlanCommand
         if (outcome.Error is not null)
         {
             return await AdminCommands.RefuseAsync(services, command, output, outcome.Message);
-        }
-
-        if (outcome.Applied && outcome.ReloadsGate)
-        {
-            await AdminCommands.InScopeAsync(services, async (scope, _) =>
-            {
-                await GateConfig.PublishAsync(scope, CancellationToken.None);
-                return true;
-            });
         }
 
         await output.WriteLineAsync(outcome.Message);

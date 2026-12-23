@@ -79,6 +79,25 @@ public sealed class PlanCommandTests : IDisposable
         Assert.NotNull(config.Match(new Microsoft.AspNetCore.Http.HostString("external.example.test")));
     }
 
+    [Fact]
+    public async Task A_gate_plan_publishes_its_reload_in_the_same_commit()
+    {
+        var admin = await factory.AddUserAsync("plan-cli-gate", GroupLevels.Admin);
+        var app = new GatedApp { Host = "remove.example.test", BackendUrl = "https://backend.example.test/" };
+        await factory.UpdateAsync(async db => { db.GatedApps.Add(app); await db.SaveChangesAsync(Ct); });
+        await using var scope = factory.Services.CreateAsyncScope();
+        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(admin.Id, admin.Username, admin.GroupId, null));
+        var (plan, error, _) = await PlansAdmin.CreateAsync(call, new PlanRequest
+        {
+            Steps = [new PlanStepRequest { Op = PlanOps.GateAppDelete, Id = app.Id }],
+        }, Ct);
+        Assert.Null(error);
+        using var output = new StringWriter();
+        Assert.Equal(0, await RunAsync(plan!.Id, "y\n", output, interactive: true));
+        Assert.True(await factory.QueryAsync(db => db.Settings.AnyAsync(s => s.Name == "gate.reload", Ct)));
+        Assert.False(await factory.QueryAsync(db => db.GatedApps.AnyAsync(a => a.Id == app.Id, Ct)));
+    }
+
     private async Task<string> PlanAsync(User admin, bool high)
     {
         var tab = new Tab { Name = "plan-cli-tab", Url = "https://example.test/", Image = "x.png", Enabled = false, GroupId = GroupLevels.User };
