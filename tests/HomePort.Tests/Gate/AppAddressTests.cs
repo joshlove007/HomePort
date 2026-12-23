@@ -482,6 +482,7 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
             ["/broken/"] = (200, "text/html", "<script src=\"/broken/missing.js\"></script>", null),
             ["/away/"] = (302, "text/plain", "", "https://elsewhere.example.net/"),
             ["/base/"] = (200, "text/html", "<base href=\"/\"><a href=\"x\">x</a>", null),
+            ["/cdn/"] = (200, "text/html", "<base href=\"https://cdn.example.net/assets/\"><a href=\"x\">x</a>", null),
             ["/hostcookie/"] = (200, "text/html", "COOKIE:__Host-sid=1; Path=/; Secure\n<html><a href=\"x\">x</a></html>", null),
             ["/relative/"] = (302, "text/plain", "", "login"),
             ["/relative/login"] = (200, "text/html", "<html><title>Sign in</title></html>", null),
@@ -497,6 +498,8 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
         var broken = await test.RunAsync(At(backend, "/broken"), portal, "App", Cancel);
         var away = await test.RunAsync(At(backend, "/away"), portal, "App", Cancel);
         var baseTag = await test.RunAsync(At(backend, "/base"), portal, "App", Cancel);
+        var cdn = await test.RunAsync(At(backend, "/cdn"), portal, "App", Cancel);
+        Assert.True(cdn.Works, cdn.Summary);
         var hostCookie = await test.RunAsync(At(backend, "/hostcookie"), portal, "Jellyfin", Cancel);
         var relative = await test.RunAsync(At(backend, "/relative"), portal, "App", Cancel);
 
@@ -546,6 +549,12 @@ public sealed class AppAddressUnitTests : IClassFixture<HomePortFactory>
         // Only the base tag is wrong: without its slash, "x" resolves to /x.
         Assert.Equal(["Its pages set <base href=\"/app\">, so their links point outside /app/."], report.Problems);
         Assert.All(hosts, host => Assert.StartsWith("127.0.0.1:", host, StringComparison.Ordinal));
+
+        // A cookie the gate wouldn't pass on isn't sent here either.
+        app.ForwardCookies = GateCookieForwarding.OnlyNamed;
+        var withheld = await new AppAddressTest(client).RunAsync(app, "https://portal.example.com", "App", Cancel);
+
+        Assert.Equal(["App answers HTTP 302 at /app/."], withheld.Problems);
     }
 
     private static GatedApp At(PageBackend backend, string prefix, bool strip = false) =>

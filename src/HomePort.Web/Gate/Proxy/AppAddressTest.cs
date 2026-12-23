@@ -106,10 +106,13 @@ internal sealed partial class AppAddressTest(HttpClient client, IHttpClientFacto
     private async Task CheckLinksAsync(string html, Run run, string page, List<string> problems, CancellationToken cancellationToken)
     {
         var prefix = run.Prefix;
-        // Relative links resolve against the base's folder: with <base href="/app"> (no slash), "x.js" is /x.js.
+        // Relative links resolve against the base's folder: with <base href="/app"> (no slash), "x.js" is /x.js. A base on
+        // another origin (a CDN) sends them there, not to HomePort.
+        var publicOrigin = Hosting.SecurityHeaders.Origin(run.Public);
         if (BaseTag().Match(html) is { Success: true } baseTag &&
-            Uri.TryCreate(new Uri(Hosting.SecurityHeaders.Origin(run.Public) + page), WebUtility.HtmlDecode(baseTag.Groups[1].Value).Trim(), out var baseUrl) &&
-            Uri.TryCreate(baseUrl, "x", out var probe) && !GatePathPrefix.IsUnder(probe.AbsolutePath, prefix))
+            Uri.TryCreate(new Uri(publicOrigin + page), WebUtility.HtmlDecode(baseTag.Groups[1].Value).Trim(), out var baseUrl) &&
+            Uri.TryCreate(baseUrl, "x", out var probe) && string.Equals(Hosting.SecurityHeaders.Origin(probe), publicOrigin, StringComparison.OrdinalIgnoreCase) &&
+            !GatePathPrefix.IsUnder(probe.AbsolutePath, prefix))
         {
             problems.Add($"Its pages set <base href=\"{baseTag.Groups[1].Value}\">, so their links point outside {prefix}/.");
         }
@@ -167,7 +170,9 @@ internal sealed partial class AppAddressTest(HttpClient client, IHttpClientFacto
         request.Headers.TryAddWithoutValidation("X-Forwarded-Prefix", prefix);
         request.Headers.Accept.ParseAdd("text/html,*/*");
         var address = new Uri(Hosting.SecurityHeaders.Origin(publicUri) + publicPath);
-        if (run.Cookies.GetCookieHeader(address) is { Length: > 0 } cookies)
+        // Only the cookies the gate would pass on to this app.
+        var onlyNamed = app.ForwardCookies == GateCookieForwarding.All ? null : app.CookieAllowList;
+        if (GateTransforms.KeptCookies([run.Cookies.GetCookieHeader(address)], app.PassPortalCookies, antiforgeryCookie: null, onlyNamed) is { Length: > 0 } cookies)
         {
             request.Headers.TryAddWithoutValidation("Cookie", cookies);
         }
