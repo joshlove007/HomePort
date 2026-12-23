@@ -82,12 +82,29 @@ internal static class TokensEndpoints
         IResult? result = null;
         var error = await AdminWrite.RunAsync(call.Db, async () =>
         {
-            var refused = await ApiTokensAdmin.RevokeAsync(call, id, ifMatch, cancellationToken);
+            if (await AsTheyAreNowAsync(call, cancellationToken) is not { } current)
+            {
+                return SessionEnded;
+            }
+
+            var refused = await ApiTokensAdmin.RevokeAsync(current, id, ifMatch, cancellationToken);
             result = refused?.ToProblem() ?? TypedResults.NoContent();
             return refused;
         }, cancellationToken);
         return error?.ToProblem() ?? result!;
     }
+
+    private static readonly AdminError SessionEnded = new(StatusCodes.Status401Unauthorized, "Your session ended. Sign in again.", Code: "auth.required");
+
+    /// <summary>
+    /// The call with a session's person re-read inside the write transaction (null once the session ended or they're no
+    /// longer a co-admin), so a demotion that came while the request waited for the lock counts. A token was checked
+    /// when the request came in, and its own revocation is what it may do.
+    /// </summary>
+    private static async Task<AdminCall?> AsTheyAreNowAsync(AdminCall call, CancellationToken cancellationToken) =>
+        call.IsToken ? call
+        : await Components.Admin.AdminPage.ResolveCallerAsync(call.Db, call.Caller, call.Now, cancellationToken) is { } current ? call with { Caller = current }
+        : null;
 
     private static async Task<IResult> ClearEndedAsync(AdminCall call, bool? ended, CancellationToken cancellationToken)
     {
@@ -99,7 +116,12 @@ internal static class TokensEndpoints
         var cleared = 0;
         var error = await AdminWrite.RunAsync(call.Db, async () =>
         {
-            (cleared, var refused) = await ApiTokensAdmin.ClearEndedAsync(call, cancellationToken);
+            if (await AsTheyAreNowAsync(call, cancellationToken) is not { } current)
+            {
+                return SessionEnded;
+            }
+
+            (cleared, var refused) = await ApiTokensAdmin.ClearEndedAsync(current, cancellationToken);
             return refused;
         }, cancellationToken);
         return error?.ToProblem() ?? TypedResults.Ok(new ClearResult(cleared));

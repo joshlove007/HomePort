@@ -101,11 +101,17 @@ internal static class AgentAuth
             : new AdminCall(http.RequestServices, new CurrentUser(caller.UserId, caller.Username, caller.GroupId, caller.SessionId), new AdminVia(AdminVia.Api));
     }
 
-    /// <summary>The token in <c>Authorization: Bearer ...</c>, whatever it looks like; null without one.</summary>
+    /// <summary>
+    /// The token in <c>Authorization: Bearer ...</c>, whatever it looks like: empty when the scheme came without one, null
+    /// only when the request didn't choose Bearer at all.
+    /// </summary>
     internal static string? Bearer(HttpRequest request)
     {
-        var authorization = request.Headers.Authorization.ToString();
-        return authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? authorization[7..].Trim() : null;
+        var authorization = request.Headers.Authorization.ToString().Trim();
+        return authorization.StartsWith("Bearer", StringComparison.OrdinalIgnoreCase) &&
+               (authorization.Length == 6 || char.IsWhiteSpace(authorization[6]))
+            ? authorization[6..].Trim()
+            : null;
     }
 
     internal static ClaimsPrincipal PrincipalFor(ApiTokenAuth.Caller token)
