@@ -11,9 +11,12 @@ internal sealed record AppCardReading(UpstreamOutcome Outcome, IReadOnlyList<App
 {
     public static AppCardReading Failed(UpstreamOutcome outcome) => new(outcome, []);
 
-    /// <summary>An answer that wasn't the app's data: refused (401, 403), down for now (5xx, a proxy saying so) or not the app.</summary>
+    /// <summary>
+    /// An answer that wasn't the app's data: refused (401, 403), down or busy for now (5xx, a proxy saying so, 429) or
+    /// not the app. Down or busy is Unreachable, which the homepage retries.
+    /// </summary>
     public static AppCardReading Failed(System.Net.HttpStatusCode status) =>
-        Failed((int)status >= 500 ? UpstreamOutcome.Unreachable : Upstream.Failure(status));
+        Failed((int)status >= 500 || status == System.Net.HttpStatusCode.TooManyRequests ? UpstreamOutcome.Unreachable : Upstream.Failure(status));
 }
 
 /// <summary>What a card's <see cref="AppCardApp.Fetch"/> gets: the client factory, where the app is, the settings and the secret.</summary>
