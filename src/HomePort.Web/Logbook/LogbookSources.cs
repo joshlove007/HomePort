@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.SecurityAlerts;
 using Microsoft.EntityFrameworkCore;
 
@@ -183,10 +184,9 @@ internal static partial class LogbookSources
             return new AdminError(StatusCodes.Status409Conflict, "That source isn't waiting for approval any more.");
         }
 
-        var alerts = await call.Services.GetRequiredService<SettingsStore>().GetAsync<SecurityAlertSettings>(SecurityAlertSettings.Section, cancellationToken);
-        if (!alerts.AnyChannel)
+        if (!await AlertsCanReachSomeoneAsync(call.Services, cancellationToken))
         {
-            return new AdminError(StatusCodes.Status409Conflict, "Turn on a security alert channel first: HomePort delivers the app's alerts through it.");
+            return new AdminError(StatusCodes.Status409Conflict, "Set up a security alert channel first: HomePort delivers the app's alerts through it.");
         }
 
         source.State = LogbookSourceState.Approved;
@@ -195,6 +195,11 @@ internal static partial class LogbookSources
         await call.Db.SaveChangesAsync(cancellationToken);
         return null;
     }
+
+    /// <summary>Whether some security alert channel is on and set up (§9): a failing delivery still counts, "Needs setup" doesn't.</summary>
+    public static async Task<bool> AlertsCanReachSomeoneAsync(IServiceProvider services, CancellationToken cancellationToken) =>
+        (await SecurityAlertStatus.LoadAsync(services, cancellationToken)).Channels
+            .Any(channel => channel.Status is AdminStatus.Ok or AdminStatus.Problem);
 
     /// <summary>Ends the registration; the token keeps working, but every request with it is refused.</summary>
     public static async Task<AdminError?> RevokeAsync(AdminCall call, int id, CancellationToken cancellationToken)

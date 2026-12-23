@@ -73,6 +73,11 @@ public sealed class LogbookPairingTests : IClassFixture<HomePortFactory>
             var alerts = new SecurityAlertSettings();
             alerts.Email.Enabled = true;
             await settings.SaveAsync(SecurityAlertSettings.Section, alerts, Cancel);
+            // On but with no mail server it reaches nobody, so it doesn't count.
+            Assert.Equal(409, (await LogbookSources.ApproveAsync(page, id, Cancel))?.Status);
+            alerts.Ntfy.Enabled = true;
+            await settings.SaveAsync(SecurityAlertSettings.Section, alerts, Cancel);
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(SecurityAlertSettings.NtfyTopicName, "homeport-test", Cancel);
             var asToken = AdminCall.ForCommandLine(scope.ServiceProvider);
             Assert.Equal(403, (await LogbookSources.ApproveAsync(asToken, id, Cancel))?.Status);
             Assert.Null(await LogbookSources.ApproveAsync(page, id, Cancel));
