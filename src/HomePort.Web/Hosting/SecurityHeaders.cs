@@ -117,10 +117,10 @@ internal static class SecurityHeaders
     internal static bool IsCredentialPath(PathString path) =>
         CredentialPaths.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
 
-    internal static string CredentialCsp(IEnumerable<string> ancestors)
+    internal static string CredentialCsp(IEnumerable<string> ancestors, IEnumerable<string>? connectSources = null)
     {
         var configured = ancestors.Select(NormalizeOrigin).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        return BuildContentSecurityPolicy([], topLevelOnly: true).Replace("frame-ancestors 'none'",
+        return BuildContentSecurityPolicy([], topLevelOnly: true, connectSources: connectSources).Replace("frame-ancestors 'none'",
             "frame-ancestors " + (configured.Count == 0 ? "'none'" : string.Join(' ', configured)), StringComparison.Ordinal);
     }
 
