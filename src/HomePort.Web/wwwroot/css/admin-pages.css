@@ -476,6 +476,15 @@
   text-decoration: underline;
 }
 
+.hp-health-items {
+  font-size: .875rem;
+}
+
+.hp-health-items ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
 /* Quick links: two columns of icon + name. */
 .hp-quicklinks {
   display: grid;

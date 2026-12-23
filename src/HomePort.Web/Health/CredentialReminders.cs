@@ -11,7 +11,17 @@ namespace HomePort.Web.Health;
 /// <summary>A credential of HomePort's own that's due: an API token about to expire, or a stored key or password a year old.</summary>
 /// <param name="Text">The audit line and the alert's subject, for example <c>API token "backup script" expires on 2027-01-05</c>. Never a secret.</param>
 /// <param name="Href">The admin page where it's replaced.</param>
-internal sealed record CredentialDue(string Text, string Href);
+/// <param name="Key">Which credential and date it is, so each is reminded of once even when two read the same.</param>
+internal sealed record CredentialDue(string Text, string Href, string Key);
+
+/// <summary>Which due credentials have had their reminder; kept as a setting, so audit retention can't bring one back.</summary>
+internal sealed class CredentialReminderMemory
+{
+    public const string Section = "health.credentialReminders";
+
+    /// <summary>Null until first saved.</summary>
+    public List<string>? Reminded { get; set; }
+}
 
 /// <summary>
 /// Reminders for the credentials HomePort itself keeps (docs/deploy.md "Rotating credentials"): API tokens
@@ -27,17 +37,22 @@ internal static partial class CredentialReminders
     /// <summary>The audit action of a reminder (<see cref="AuditAlerts"/> raises its alert); written once per credential and date.</summary>
     public const string Action = "credential.due";
 
-    public static async Task<IReadOnlyList<CredentialDue>> FindAsync(HomePortDb db, HomepageWidgets widgets, DateTime now, CancellationToken cancellationToken)
+    public static Task<IReadOnlyList<CredentialDue>> FindAsync(HomePortDb db, HomepageWidgets widgets, DateTime now, CancellationToken cancellationToken) =>
+        FindAsync(db, widgets, now, withUnused: false, cancellationToken);
+
+    // withUnused: also stored secrets a setting reads from a file instead at the moment.
+    private static async Task<IReadOnlyList<CredentialDue>> FindAsync(HomePortDb db, HomepageWidgets widgets, DateTime now, bool withUnused, CancellationToken cancellationToken)
     {
         var due = new List<CredentialDue>();
         var tokenLimit = now.AddDays(TokenWarnDays);
         var tokens = await db.ApiTokens.AsNoTracking()
             .Where(t => t.Revoked == null && t.Expires > now && t.Expires <= tokenLimit && t.Kind != ApiToken.KindAgent)
             .OrderBy(t => t.Expires)
-            .Select(t => new { t.Name, t.Created, t.Expires })
+            .Select(t => new { t.Id, t.Name, t.Created, t.Expires })
             .ToListAsync(cancellationToken);
         // A token made to last only a few days (a test, a one-off) is meant to end; agent tokens are short by design.
-        due.AddRange(tokens.Where(t => t.Expires - t.Created > TimeSpan.FromDays(TokenWarnDays)).Select(t => new CredentialDue($"API token \"{t.Name}\" expires on {Day(t.Expires)}", "/admin/api-tokens")));
+        due.AddRange(tokens.Where(t => t.Expires - t.Created > TimeSpan.FromDays(TokenWarnDays)).Select(t =>
+            new CredentialDue($"API token \"{t.Name}\" expires on {Day(t.Expires)}", "/admin/api-tokens", TokenKey(t.Id, t.Expires))));
 
         var rotateBefore = now.AddDays(-RotateAfterDays);
         var secrets = await db.Secrets.AsNoTracking()
@@ -45,16 +60,28 @@ internal static partial class CredentialReminders
             .OrderBy(s => s.Updated)
             .Select(s => new { s.Name, s.Updated })
             .ToListAsync(cancellationToken);
-        var fromFiles = await ReadFromFilesAsync(db, cancellationToken);
+        var fromFiles = withUnused ? [] : await ReadFromFilesAsync(db, cancellationToken);
         foreach (var secret in secrets.Where(s => !fromFiles.Contains(s.Name)))
         {
             if (Describe(secret.Name, widgets) is { } stored)
             {
-                due.Add(new CredentialDue($"{stored.What} unchanged since {Day(secret.Updated)}", stored.Href));
+                due.Add(new CredentialDue($"{stored.What} unchanged since {Day(secret.Updated)}", stored.Href, SecretKey(secret.Name, secret.Updated)));
             }
         }
 
         return due;
+    }
+
+    private static string TokenKey(int id, DateTime expires) => string.Create(CultureInfo.InvariantCulture, $"token:{id}:{Day(expires)}");
+
+    private static string SecretKey(string name, DateTime updated) => $"secret:{name}:{Day(updated)}";
+
+    // The keys of every token still in use and every stored secret, as they are now.
+    private static async Task<List<string>> ExistingKeysAsync(HomePortDb db, DateTime now, CancellationToken cancellationToken)
+    {
+        var tokens = await db.ApiTokens.AsNoTracking().Where(t => t.Revoked == null && t.Expires > now).Select(t => new { t.Id, t.Expires }).ToListAsync(cancellationToken);
+        var secrets = await db.Secrets.AsNoTracking().Select(s => new { s.Name, s.Updated }).ToListAsync(cancellationToken);
+        return [.. tokens.Select(t => TokenKey(t.Id, t.Expires)), .. secrets.Select(s => SecretKey(s.Name, s.Updated))];
     }
 
     // Settings that can read their credential from a file (file:/run/secrets/...) instead: the file wins, so a row
@@ -86,30 +113,50 @@ internal static partial class CredentialReminders
     }
 
     /// <summary>
-    /// Writes one audit entry for each due credential that hasn't had one, so each is reminded of once (the entry is the
-    /// memory: a new expiry date or a changed secret makes new text). Returns how many were new.
+    /// Writes one audit entry for each due credential that hasn't had one, so each is reminded of once
+    /// (<see cref="CredentialReminderMemory"/>: a new expiry date or a changed secret is reminded of again). Returns how
+    /// many were new.
     /// </summary>
-    public static async Task<int> RemindAsync(HomePortDb db, HomepageWidgets widgets, DateTime now, CancellationToken cancellationToken)
+    public static async Task<int> RemindAsync(HomePortDb db, SettingsStore settings, HomepageWidgets widgets, DateTime now, CancellationToken cancellationToken)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         var due = await FindAsync(db, widgets, now, cancellationToken);
-        if (due.Count == 0)
-        {
-            return 0;
-        }
+        var memory = await settings.GetAsync<CredentialReminderMemory>(CredentialReminderMemory.Section, cancellationToken);
+        var reminded = memory.Reminded?.ToHashSet(StringComparer.Ordinal) ??
+            await FromAuditAsync(db, await FindAsync(db, widgets, now, withUnused: true, cancellationToken), cancellationToken);
+        var fresh = due.Where(d => !reminded.Contains(d.Key)).ToList();
+        db.AuditLog.AddRange(fresh.Select(d => new AuditEntry { Time = now, Action = Action, Detail = d.Text }));
 
-        var texts = due.Select(d => d.Text).ToList();
-        var reminded = await db.AuditLog.AsNoTracking()
+        // A reminded credential that drops off the list for a while (its secret read from a file, say) stays remembered
+        // while it's still the same one.
+        var kept = reminded.Intersect(await ExistingKeysAsync(db, now, cancellationToken));
+        await settings.SaveAsync(CredentialReminderMemory.Section, new CredentialReminderMemory { Reminded = [.. kept.Union(due.Select(d => d.Key))] }, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return fresh.Count;
+    }
+
+    // Before there was a memory, the audit log was it: each entry there stands for one credential.
+    private static async Task<HashSet<string>> FromAuditAsync(HomePortDb db, IReadOnlyList<CredentialDue> candidates, CancellationToken cancellationToken)
+    {
+        var texts = candidates.Select(d => d.Text).ToList();
+        var logged = (await db.AuditLog.AsNoTracking()
             .Where(entry => entry.Action == Action && entry.Detail != null && texts.Contains(entry.Detail))
             .Select(entry => entry.Detail!)
-            .ToListAsync(cancellationToken);
-        var fresh = texts.Except(reminded, StringComparer.Ordinal).ToList();
-        foreach (var text in fresh)
+            .ToListAsync(cancellationToken))
+            .CountBy(text => text, StringComparer.Ordinal)
+            .ToDictionary(StringComparer.Ordinal);
+        var reminded = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var candidate in candidates)
         {
-            db.AuditLog.Add(new AuditEntry { Time = now, Action = Action, Detail = text });
+            if (logged.TryGetValue(candidate.Text, out var count) && count > 0)
+            {
+                logged[candidate.Text] = count - 1;
+                reminded.Add(candidate.Key);
+            }
         }
 
-        await db.SaveChangesAsync(cancellationToken);
-        return fresh.Count;
+        return reminded;
     }
 
     /// <summary>

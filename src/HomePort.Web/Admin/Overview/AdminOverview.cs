@@ -28,7 +28,11 @@ public enum HealthLevel
 }
 
 /// <summary>A line of the Overview's health card: "Version 1.2.0", "Homepage widgets: 2 aren't loading".</summary>
-public sealed record HealthRow(string Label, string Value, HealthLevel Level = HealthLevel.Ok, string? Detail = null, string? Href = null, string? LinkText = null);
+public sealed record HealthRow(string Label, string Value, HealthLevel Level = HealthLevel.Ok, string? Detail = null, string? Href = null, string? LinkText = null)
+{
+    /// <summary>Several things behind one row, each with the page that fixes it.</summary>
+    public IReadOnlyList<(string Text, string Href)>? Items { get; init; }
+}
 
 /// <summary>An audit entry in words (<see cref="ActivityText"/>), secrets masked; <paramref name="Count"/> sign-ins folded into one.</summary>
 public sealed record ActivityLine(DateTime Time, string Text, string? Detail, bool Failed, int Count = 1);
@@ -410,7 +414,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
             $"API tokens show here {CredentialReminders.TokenWarnDays} days before they expire, stored keys and passwords after a year."),
         1 => new("Stored credentials", due[0].Text, HealthLevel.Warn, "Make a new one, enter it in HomePort, then revoke the old one.", due[0].Href, "Renew it"),
         _ => new("Stored credentials", $"{due.Count} due for renewal", HealthLevel.Warn,
-            Shorten(string.Join("; ", due.Select(d => d.Text))), due[0].Href, "Start with the first"),
+            "For each, make a new one, enter it in HomePort, then revoke the old one.") { Items = [.. due.Select(d => (d.Text, d.Href))] },
     };
 
     // The same line as the Security alerts page's status strip.

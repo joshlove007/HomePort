@@ -112,10 +112,34 @@ public sealed partial class OperationsTests(HomePortFactory factory) : IClassFix
             text.Contains("public", StringComparison.OrdinalIgnoreCase) || text.Contains("Jellyfin", StringComparison.Ordinal));
         Assert.Equal(3, due.Count);
 
-        // Each is written to the audit log once; the next look finds them reminded already.
-        Assert.Equal(3, await CredentialReminders.RemindAsync(db, widgets, now, Ct));
-        Assert.Equal(0, await CredentialReminders.RemindAsync(db, widgets, now.AddHours(12), Ct));
-        Assert.Equal(3, await db.AuditLog.CountAsync(e => e.Action == CredentialReminders.Action, Ct));
+        // Each is written to the audit log once; the next look finds them reminded already, even after the entries are pruned.
+        // Before the first memory, one older audit entry stands for one credential, however many read the same.
+        await factory.UpdateAsync(async other =>
+        {
+            other.ApiTokens.Add(Token(owner, "ops soon", now.AddDays(10)));
+            other.AuditLog.Add(new AuditEntry { Time = now.AddDays(-1), Action = CredentialReminders.Action, Detail = $"API token \"ops soon\" expires on {now.AddDays(10):yyyy-MM-dd}" });
+            // Already reminded of, and read from a file at the first look.
+            other.AuditLog.Add(new AuditEntry { Time = now.AddDays(-1), Action = CredentialReminders.Action, Detail = $"The email (SMTP) password unchanged since {now.AddDays(-400):yyyy-MM-dd}" });
+            other.Settings.Add(new SettingsSection { Name = MailSettings.Section, Json = """{"passwordFile":"file:/run/secrets/smtp"}""", Updated = now });
+            await other.SaveChangesAsync(Ct);
+        });
+        var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        Assert.Equal(2, await CredentialReminders.RemindAsync(db, settings, widgets, now, Ct));
+        await db.AuditLog.Where(e => e.Action == CredentialReminders.Action).ExecuteDeleteAsync(Ct);
+        Assert.Equal(0, await CredentialReminders.RemindAsync(db, settings, widgets, now.AddHours(12), Ct));
+
+        // Stored again as it was, the password isn't reminded of again.
+        await db.Settings.Where(s => s.Name == MailSettings.Section).ExecuteDeleteAsync(Ct);
+        Assert.Equal(0, await CredentialReminders.RemindAsync(db, settings, widgets, now.AddHours(20), Ct));
+
+        // A token that reads the same as others gets its own reminder.
+        await factory.UpdateAsync(async other =>
+        {
+            other.ApiTokens.Add(Token(owner, "ops soon", now.AddDays(10)));
+            await other.SaveChangesAsync(Ct);
+        });
+        Assert.Equal(1, await CredentialReminders.RemindAsync(db, settings, widgets, now.AddHours(24), Ct));
+        Assert.Equal(1, await db.AuditLog.CountAsync(e => e.Action == CredentialReminders.Action, Ct));
     }
 
     [Fact]

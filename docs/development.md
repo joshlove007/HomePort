@@ -1414,8 +1414,9 @@ running build with `latest` once a day and keeps the answer in memory for the Ov
 metrics; builds without a published tag skip it. `CredentialReminders` lists API tokens ending within 14 days (script and service tokens made to last longer) and
 stored secrets that are credentials for something else and a year old (`Describe` decides which: never people's own
 secrets, single sign-on secrets, the install secret or addresses kept as secrets). `CredentialReminderWorker` writes
-each one once to the audit log as `credential.due` (the text is the memory: a new expiry date or a changed secret
-makes new text), and `AuditAlerts` turns that into a *Credential due* alert through `CredentialReminders.AlertText`: a
+each one once to the audit log as `credential.due`, keyed by token or secret and date in the
+`health.credentialReminders` setting (so audit retention can't bring a reminder back, and two tokens that read the same
+each get one), and `AuditAlerts` turns that into a *Credential due* alert through `CredentialReminders.AlertText`: a
 token's name was typed by someone, so the alert gives only its date; a stored credential is named in `Describe`'s words.
 
 MudBlazor's stylesheet is linked by its fingerprinted name, which the SDK doesn't precompress for package assets, so
