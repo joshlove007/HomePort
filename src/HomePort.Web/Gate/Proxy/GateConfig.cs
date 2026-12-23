@@ -143,12 +143,12 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             }
 
             var stamp = await db.Settings.AsNoTracking().Where(s => s.Name == ExternalSection).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
-            _version = version;
             if (stamp != _externalStamp)
             {
-                _externalStamp = stamp;
-                await ReloadAsync(cancellationToken);
+                await ReloadAsync(CancellationToken.None);
             }
+
+            _version = version;
         }
         finally
         {
@@ -257,7 +257,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         {
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-            _externalStamp = await db.Settings.AsNoTracking().Where(s => s.Name == ExternalSection).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
+            var externalStamp = await db.Settings.AsNoTracking().Where(s => s.Name == ExternalSection).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
             var gate = await ReadAsync<GateSettings>(scope.ServiceProvider, GateSettings.Section, cancellationToken);
             if (gate.LanNetworks is null || gate.LanNetworks.Any(network => network is null))
             {
@@ -328,6 +328,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             {
                 ForwardAuthByHost = forwardAuth.ToFrozenDictionary(StringComparer.Ordinal),
             });
+            _externalStamp = externalStamp;
             // Whatever changed (an app, the gate, where the shared cookie goes) may have fixed a loop: count afresh.
             loops.ForgetAll();
             LogReloaded(logger, enabled ? "on" : "off", routes.Count);

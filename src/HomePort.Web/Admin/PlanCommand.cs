@@ -25,7 +25,10 @@ internal static class PlanCommand
             return await AdminCommands.RefuseAsync(services, command, output, "There's no such plan.");
         }
 
-        await output.WriteLineAsync(plan.Text ?? "This plan has no description.");
+        foreach (var line in (plan.Text ?? "This plan has no description.").Split('\n'))
+        {
+            await output.WriteLineAsync(Safe(line));
+        }
         var preview = await AdminCommands.InScopeAsync(services, async (scope, _) =>
             await PlansAdmin.PreviewAsync(AdminCall.ForCommandLine(scope), plan, CancellationToken.None));
         if (preview.Count == 0 || preview.Any(step => step.Error is not null || step.Changed))
@@ -37,10 +40,10 @@ internal static class PlanCommand
         {
             foreach (var change in step.Changes)
             {
-                await output.WriteLineAsync($"{change.Kind} {AuditRedaction.Redact(change.Name)}: {change.Action}");
+                await output.WriteLineAsync($"{Safe(change.Kind)} {Safe(AuditRedaction.Redact(change.Name))}: {Safe(change.Action)}");
                 foreach (var field in change.Fields)
                 {
-                    await output.WriteLineAsync($"  {field.Label}: {AuditRedaction.Redact(field.Before) ?? "(none)"} -> {AuditRedaction.Redact(field.After) ?? "(none)"}");
+                    await output.WriteLineAsync($"  {Safe(field.Label)}: {Safe(AuditRedaction.Redact(field.Before)) ?? "(none)"} -> {Safe(AuditRedaction.Redact(field.After)) ?? "(none)"}");
                 }
             }
         }
@@ -92,6 +95,10 @@ internal static class PlanCommand
         await output.WriteLineAsync(outcome.Message);
         return 0;
     }
+
+    private static string? Safe(string? text) => text is null ? null : new string([.. text.Select(c =>
+        char.IsControl(c) || char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Format
+            or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator ? '?' : c)]);
 
     private static async Task<User?> ApproverAsync(HomePortDb db, AgentPlan plan, string? name)
     {
