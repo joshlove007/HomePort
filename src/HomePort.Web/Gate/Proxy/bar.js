@@ -470,6 +470,9 @@
     const shells = [document.body, ...document.body.getElementsByTagName('*')]
       .filter(target => target !== host && target instanceof HTMLElement && !/^(fixed|absolute|sticky)$/.test(getComputedStyle(target).position))
       .reverse();
+    for (const target of [...shells, html]) {
+      fitHeight(target, 'min-height');
+    }
     const scrollShells = new Set();
     for (const target of shells) {
       const style = getComputedStyle(target);
@@ -477,11 +480,6 @@
         for (let parent = target.parentElement; parent && parent !== html; parent = parent.parentElement) {
           scrollShells.add(parent);
         }
-      }
-    }
-    for (const target of [...shells, html]) {
-      if (!scrollShells.has(target)) {
-        fitHeight(target, 'min-height');
       }
     }
     for (const target of [...shells, html]) {

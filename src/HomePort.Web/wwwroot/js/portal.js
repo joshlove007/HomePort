@@ -743,6 +743,13 @@
   // A docked app's page from the address: loaded with the pane when it hasn't loaded yet, otherwise asked for. Back
   // and Forward raise both popstate and hashchange, so the same page asked for within a second goes once.
   const asked = new WeakMap();
+  const forgetAsked = pane => {
+    const last = asked.get(pane);
+    if (last) {
+      clearTimeout(last.timer);
+      asked.delete(pane);
+    }
+  };
   const openAt = (pane, path) => {
     const dock = window.HomePortDock;
     const frame = frameOf(pane);
@@ -752,10 +759,20 @@
         (last?.path === clean && Date.now() - last.at < 1000)) {
       return;
     }
-    asked.set(pane, { path: clean, at: Date.now() });
     paneLinks(pane, pane.dataset.dockOrigin + clean);
     if (frame.dataset.loaded === 'true') {
-      dock.navigate(pane, clean);
+      if (dock.navigate(pane, clean)) {
+        forgetAsked(pane);
+        const next = { path: clean, at: Date.now(), timer: 0 };
+        next.timer = setTimeout(() => {
+          if (asked.get(pane) === next) {
+            forgetAsked(pane);
+          }
+        }, 4000);
+        asked.set(pane, next);
+      } else {
+        forgetAsked(pane);
+      }
     } else {
       frame.dataset.src = pane.dataset.dockOrigin + clean;
     }
@@ -770,10 +787,10 @@
       // Kept on the frame, so a pane that's closed after a while (timeout "close") opens again at the same page.
       frameOf(pane).dataset.src = pane.dataset.dockOrigin + event.detail.path;
       const last = asked.get(pane);
-      if (last && last.path !== event.detail.path) {
+      if (last && last.path !== event.detail.path && Date.now() - last.at < 4000) {
         return;
       }
-      asked.delete(pane);
+      forgetAsked(pane);
       paneLinks(pane, frameOf(pane).dataset.src);
       if (pane.dataset.state === 'pending' || pane.dataset.state === 'loading') {
         stopWatch(pane);
@@ -787,6 +804,7 @@
         });
       }
     } else if (kind === 'ready') {
+      forgetAsked(pane);
       // Its hello proves it works: neither "Not loading?" nor the no-hello bar applies.
       clearHint(pane);
       // Said hello before its frame's load (a slow image, say): no need to wait for that load.
@@ -802,8 +820,11 @@
       if (navigation && (pane.dataset.state === 'pending' || pane.dataset.state === 'loading')) {
         revealDocked(pane, navigation);
       }
-    } else if (kind === 'nohello' && pane.dataset.state === 'loaded' && !pane.dataset.hint) {
-      pane.dataset.hint = 'dock';
+    } else if (kind === 'nohello') {
+      forgetAsked(pane);
+      if (pane.dataset.state === 'loaded' && !pane.dataset.hint) {
+        pane.dataset.hint = 'dock';
+      }
     }
   });
 
