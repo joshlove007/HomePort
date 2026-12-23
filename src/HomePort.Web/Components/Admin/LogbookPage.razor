@@ -123,8 +123,9 @@ else
         if (id is { } wanted)
         {
             var entry = await ReadAsync(db => db.LogbookEntries.AsNoTracking().FirstOrDefaultAsync(e => e.Id == wanted));
+            // Only an address an Admin approved (§2.6): a pending or rejected registration's mustn't become a link.
             var sourceUrl = entry is null ? null : await ReadAsync(db => db.LogbookSources.AsNoTracking()
-                .Where(s => s.Source == entry.Source).OrderByDescending(s => s.Id).Select(s => s.SourceUrl).FirstOrDefaultAsync());
+                .Where(s => s.Source == entry.Source && s.Approved != null).OrderByDescending(s => s.Id).Select(s => s.SourceUrl).FirstOrDefaultAsync());
             if (load == _loads)
             {
                 (_entry, _data, _link) = (entry, entry is null ? null : Data(entry.Body), entry is null ? null : Link(entry.Body, sourceUrl));
