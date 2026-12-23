@@ -4,6 +4,7 @@ using HomePort.Web.Dock;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Dock;
@@ -80,6 +81,21 @@ public sealed class DockGateTests
         Assert.Equal(DockProof.Different, await proof.CheckAsync(App, new DockFetchSettings(TimeSpan.FromSeconds(5), (_, _) => new FakeProof(factory.Services, observed, wrong: true)), Ct));
         Assert.Equal(DockProof.Different, await proof.CheckAsync(App, new DockFetchSettings(TimeSpan.FromSeconds(5), (_, _) => new FakeProof(factory.Services, observed, host: "other.example.test")), Ct));
         Assert.Equal(DockProof.Inconclusive, await proof.CheckAsync(App, new DockFetchSettings(TimeSpan.FromSeconds(5), (_, _) => new FakeProof(factory.Services, observed, fail: true)), Ct));
+        Assert.Equal(DockProof.Inconclusive, await proof.CheckAsync(App, new DockFetchSettings(TimeSpan.FromSeconds(5), (_, _) => new FakeProof(factory.Services, observed, status: 503)), Ct));
+    }
+
+    [Fact]
+    public async Task The_enabled_gate_answers_the_public_proof_before_access()
+    {
+        await using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", Host.ToString())] };
+        await ConfigureGateAsync(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var proof = scope.ServiceProvider.GetRequiredService<DockGateProof>();
+        var handler = factory.Server.CreateHandler();
+        using var publicHandler = handler;
+        var settings = new DockFetchSettings(TimeSpan.FromSeconds(5), (_, _) => new KeptHandler(handler));
+
+        Assert.Equal(DockProof.Passed, await proof.CheckAsync(App, settings, Ct));
     }
 
     [Fact]
@@ -134,6 +150,37 @@ public sealed class DockGateTests
             await db.SaveChangesAsync(Ct);
         });
         Assert.Contains("bar", await DockGate.CurrentAsync(services, gated, Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Turning_the_gate_off_and_on_never_revives_an_old_pairing()
+    {
+        await using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", Host.ToString())] };
+        await ConfigureGateAsync(factory);
+        await factory.UpdateAsync(async db =>
+        {
+            var tab = new Tab { Name = "Gated transition", Url = App.ToString(), Image = "dashboard-icons::ship", Enabled = true, GroupId = GroupLevels.User, Type = TabType.Iframe };
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Ct);
+            var store = new SettingsStore(db, TimeProvider.System);
+            await store.SaveAsync(DockApps.Section, new DockApps { Apps = new() { [tab.Id] = new DockApp { Origin = App.ToString().TrimEnd('/'), Gated = true } } }, Ct);
+        });
+        await factory.UpdateAsync(async db =>
+        {
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(GateSettings.Section, new GateSettings(), Ct);
+        });
+        await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+        await factory.UpdateAsync(async db =>
+        {
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true }, Ct);
+        });
+        await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var dock = (await DockApps.LoadAsync(services.GetRequiredService<SettingsStore>(), Ct)).Apps.Values.Single();
+        Assert.True(dock.GatedChanged);
+        Assert.True(dock.GatedPaused);
+        Assert.Equal(DockGate.Changed, await DockGate.CurrentAsync(services, dock, Ct));
     }
 
     [Fact]
@@ -193,7 +240,7 @@ public sealed class DockGateTests
         await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
     }
 
-    private sealed class FakeProof(IServiceProvider services, List<string> observed, bool wrong = false, bool fail = false, string? host = null) : HttpMessageHandler
+    private sealed class FakeProof(IServiceProvider services, List<string> observed, bool wrong = false, bool fail = false, string? host = null, int status = 200) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -202,6 +249,11 @@ public sealed class DockGateTests
             if (fail)
             {
                 throw new HttpRequestException("network");
+            }
+
+            if (status != 200)
+            {
+                return new((System.Net.HttpStatusCode)status);
             }
 
             if (wrong)

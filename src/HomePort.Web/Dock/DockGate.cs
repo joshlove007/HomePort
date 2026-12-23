@@ -110,5 +110,35 @@ internal static class DockGate
         return Current(await ReadAsync(services, new Uri(dock.Origin), host, cancellationToken), dock);
     }
 
+    /// <summary>Gate reloads record a serving transition, so turning it off and on cannot revive an old pairing.</summary>
+    internal static Task RecordRoutesAsync(HomePortDb db, SettingsStore settings, IEnumerable<string> previous, IEnumerable<string> current,
+        bool hadSnapshot, CancellationToken cancellationToken)
+    {
+        var before = previous.ToHashSet(StringComparer.Ordinal);
+        var after = current.ToHashSet(StringComparer.Ordinal);
+        return DockApps.UpdateAsync(db, settings, apps =>
+        {
+            var changed = false;
+            foreach (var dock in apps.Apps.Values)
+            {
+                if (!Uri.TryCreate(dock.Origin, UriKind.Absolute, out var app))
+                {
+                    continue;
+                }
+
+                var host = GateSettings.NormalizeHostName(app.IdnHost);
+                var serving = after.Contains(host);
+                if (!dock.GatedChanged && (dock.Gated != serving || (hadSnapshot && before.Contains(host) != serving)))
+                {
+                    dock.GatedChanged = true;
+                    dock.GatedPaused = true;
+                    changed = true;
+                }
+            }
+
+            return Task.FromResult(changed);
+        }, cancellationToken);
+    }
+
     public static string Notice(string name) => $"HomePort serves {name} through its own gate, so HomePort can see everything {name} shows. Docking adds no separation between them.";
 }

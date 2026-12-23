@@ -533,6 +533,10 @@
   // afresh.
   const navigate = (pane, force) => {
     const frame = frameOf(pane);
+    if (pane.dataset.dockPause) {
+      fail(pane, 'paused');
+      return;
+    }
     frame.dataset.loaded = 'true';
     // A docked app reloads at the page it was on, the one the address shows.
     const page = pane.dataset.dockOrigin && window.HomePortDock?.state(pane).location;
@@ -746,6 +750,9 @@
   const openAt = (pane, path) => {
     const dock = window.HomePortDock;
     const frame = frameOf(pane);
+    if (pane.dataset.dockPause) {
+      return;
+    }
     const clean = dock?.cleanPath(path, pane.dataset.dockOrigin);
     const last = asked.get(pane);
     if (!frame || clean === null || clean === undefined || dockPage(pane)?.path === clean ||

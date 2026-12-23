@@ -33,6 +33,10 @@ internal sealed class DockGateProof(TimeProvider time)
             using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(app, PathPrefix + nonce));
             request.Headers.UserAgent.ParseAdd("HomePort");
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token);
+            if ((int)response.StatusCode is 502 or 503 or 504)
+            {
+                return DockProof.Inconclusive;
+            }
             if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentLength > 128)
             {
                 return DockProof.Different;
