@@ -439,14 +439,27 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Theory]
-    [InlineData(GroupLevels.User, false, HttpStatusCode.Unauthorized)]
-    [InlineData(GroupLevels.User, true, HttpStatusCode.OK)]
-    [InlineData(GroupLevels.CoAdmin, false, HttpStatusCode.OK)]
-    public async Task A_password_from_before_provenance_is_a_directory_copy_unless_something_shows_it_was_set(int group, bool reset, HttpStatusCode expected)
+    [InlineData(GroupLevels.User, false, null, HttpStatusCode.Unauthorized)]
+    [InlineData(GroupLevels.User, true, null, HttpStatusCode.OK)]
+    // A directory sign-in abandoned at the two-factor step could have overwritten it without a trace.
+    [InlineData(GroupLevels.User, true, "secret", HttpStatusCode.Unauthorized)]
+    [InlineData(GroupLevels.User, true, "reset", HttpStatusCode.Unauthorized)]
+    [InlineData(GroupLevels.CoAdmin, false, null, HttpStatusCode.OK)]
+    public async Task A_password_from_before_provenance_is_a_directory_copy_unless_something_shows_it_was_set(
+        int group, bool reset, string? twoFactor, HttpStatusCode expected)
     {
         await UseLdapAsync(LdapSettings.Both);
-        var name = $"legacy{group}{reset}".ToLowerInvariant();
+        var name = $"legacy{group}{reset}{twoFactor}".ToLowerInvariant();
         var user = await _fixture.AddUserAsync(name, "Stored-pass-1", group, change: u => u.AuthSource = DirectoryIdentity.Provider);
+        if (twoFactor == "secret")
+        {
+            await _fixture.WithScopeAsync(async s =>
+            {
+                await s.GetRequiredService<SecretStore>().ApplyAsync(PasswordSignIn.TotpSecretName(user.Id), "JBSWY3DPEHPK3PXP");
+                return true;
+            });
+        }
+
         if (reset)
         {
             await _fixture.Factory.UpdateAsync(async db =>
@@ -456,6 +469,13 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
             });
         }
 
+        if (twoFactor == "reset")
+        {
+            var admin = await _fixture.AddUserAsync(name + "-admin", "Admin-pass-1", GroupLevels.Admin);
+            await _fixture.WithScopeAsync(s => TwoFactorReset.ResetAsync(s.GetRequiredService<HomePortDb>(), s.GetRequiredService<SecretStore>(),
+                TimeProvider.System, user.Id, new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null), Cancel));
+        }
+
         _fixture.Ldap.Accounts[name + "@corp.test"] = "Directory-pass-2";
         using var response = await LoginAsync(name, "Stored-pass-1");
 
@@ -463,19 +483,21 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Theory]
-    [InlineData(false, true, HttpStatusCode.Unauthorized)]
-    [InlineData(true, false, HttpStatusCode.OK)]
-    [InlineData(true, true, HttpStatusCode.Unauthorized)]
-    public async Task An_imported_password_of_a_name_the_directory_knows_is_a_directory_copy(bool lookupAccount, bool inDirectory, HttpStatusCode expected)
+    [InlineData(false, true, "DC=corp,DC=test", HttpStatusCode.Unauthorized)]
+    [InlineData(true, false, "DC=corp,DC=test", HttpStatusCode.OK)]
+    [InlineData(true, true, "DC=corp,DC=test", HttpStatusCode.Unauthorized)]
+    // People outside the base DN can still bind, so not finding them there says nothing.
+    [InlineData(true, false, "OU=People,DC=corp,DC=test", HttpStatusCode.Unauthorized)]
+    public async Task An_imported_password_of_a_name_the_directory_knows_is_a_directory_copy(bool lookupAccount, bool inDirectory, string baseDn, HttpStatusCode expected)
     {
-        await UseLdapAsync(LdapSettings.Both, ldap => ldap.BindUsername = lookupAccount ? "lookup@corp.test" : string.Empty);
+        await UseLdapAsync(LdapSettings.Both, ldap => (ldap.BindUsername, ldap.BaseDn) = (lookupAccount ? "lookup@corp.test" : string.Empty, baseDn));
         _fixture.Ldap.Accounts["lookup@corp.test"] = "Lookup-pass-1";
         await _fixture.WithScopeAsync(async s =>
         {
             await s.GetRequiredService<SecretStore>().ApplyAsync(LdapSettings.BindPasswordSecret, "Lookup-pass-1");
             return true;
         });
-        var name = $"unlinked{lookupAccount}{inDirectory}".ToLowerInvariant();
+        var name = $"unlinked{lookupAccount}{inDirectory}{baseDn[0]}".ToLowerInvariant();
         await _fixture.AddUserAsync(name, "Organizr-pass-1", change: u => u.AuthSource = "import");
         if (inDirectory)
         {

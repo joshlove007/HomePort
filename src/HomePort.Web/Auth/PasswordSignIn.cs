@@ -423,12 +423,14 @@ internal sealed partial class PasswordSignIn(
     /// <summary>
     /// Whether the directory may have someone by <paramref name="loginName"/>: yes unless searches with the lookup account
     /// say there's no such entry, under that name or the name it binds as. When that can't be told (no lookup account, a
-    /// DN as the bind name, a failed search), yes.
+    /// DN as the bind name, a base DN below the domain root, a failed search), yes.
     /// </summary>
     private async Task<bool> DirectoryMayHaveAsync(LdapSettings directory, string loginName, CancellationToken cancellationToken)
     {
         var bindName = directory.UserPrefix + loginName + directory.UserSuffix;
-        if (string.IsNullOrWhiteSpace(directory.BindUsername) || bindName.Contains('=', StringComparison.Ordinal))
+        // The lookup only searches the base DN, but people outside it can still bind.
+        var domainRoot = directory.BaseDn.Split(',').All(part => part.TrimStart().StartsWith("dc=", StringComparison.OrdinalIgnoreCase));
+        if (string.IsNullOrWhiteSpace(directory.BindUsername) || bindName.Contains('=', StringComparison.Ordinal) || !domainRoot)
         {
             return true;
         }

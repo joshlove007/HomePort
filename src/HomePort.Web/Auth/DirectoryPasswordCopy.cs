@@ -43,17 +43,21 @@ internal static class DirectoryPasswordCopy
         var viaDirectory = await db.AuditLog
             .Where(e => e.UserId == user.Id && e.Action == "signin.ok" && e.Detail != null && e.Detail.StartsWith("method=" + PasswordSignIn.LdapMethod + " "))
             .MaxAsync(e => (DateTime?)e.Time, cancellationToken);
-        if (set is not null && (viaDirectory is null || viaDirectory < set))
+        var linked = user.AuthSource == DirectoryIdentity.Provider ||
+            await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken);
+        // Before this was recorded, a directory sign-in saved its copy before the two-factor step, so one abandoned there
+        // overwrote the password without an entry: with two-factor sign-in in play, what was set before can't be trusted.
+        var unseen = linked && await HadTwoFactorAsync(db, user, set ?? DateTime.MinValue, cancellationToken);
+        if (!unseen && set is not null && (viaDirectory is null || viaDirectory < set))
         {
             await RecordAsync(db, user, fromDirectory: false, cancellationToken);
             return false;
         }
 
-        if (user.AuthSource == DirectoryIdentity.Provider ||
-            await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken))
+        if (linked)
         {
             // Nothing says it was set: only an account HomePort made with a password that never signed in kept its own.
-            if (user.AuthSource is UserRules.LocalSource or Registration.AuthSource && user.LastLogin is null)
+            if (!unseen && user.AuthSource is UserRules.LocalSource or Registration.AuthSource && user.LastLogin is null)
             {
                 await RecordAsync(db, user, fromDirectory: false, cancellationToken);
                 return false;
@@ -70,7 +74,25 @@ internal static class DirectoryPasswordCopy
             return true;
         }
 
-        return user.AuthSource == HomePort.Import.OrganizrImport.ImportedAuthSource && await directoryMayHaveThem(cancellationToken);
+        // Make local changes the account's origin, but not the record that it was imported.
+        var imported = user.AuthSource == HomePort.Import.OrganizrImport.ImportedAuthSource ||
+            await db.ExternalLogins.AnyAsync(
+                l => l.UserId == user.Id && l.Provider == HomePort.Import.OrganizrImport.ImportProvenanceProvider, cancellationToken);
+        return imported && await directoryMayHaveThem(cancellationToken);
+    }
+
+    private static async Task<bool> HadTwoFactorAsync(HomePortDb db, User user, DateTime since, CancellationToken cancellationToken)
+    {
+        var secret = PasswordSignIn.TotpSecretName(user.Id);
+        var named = $"User {user.Id} '";
+        // An Admin's reset names the account only in its text; its UserId is the Admin's.
+        var reset = $"two-factor sign-in turned off for user {user.Id}";
+        return await db.Secrets.AnyAsync(s => s.Name == secret, cancellationToken) ||
+            await db.AuditLog.AnyAsync(
+                e => e.Time > since &&
+                    ((e.Action == "user.2fa.reset" && e.Detail == reset) ||
+                     (e.Action == "user.2fa.off" && (e.UserId == user.Id || (e.Detail != null && e.Detail.StartsWith(named))))),
+                cancellationToken);
     }
 
     /// <summary>
