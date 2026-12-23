@@ -215,8 +215,10 @@ else
     // Each value on its own, before escaping can hide a secret from the patterns; a secret's name masks all of its value.
     private static System.Text.Json.Nodes.JsonNode? Masked(System.Text.Json.Nodes.JsonNode? node) => node switch
     {
-        System.Text.Json.Nodes.JsonObject members => new System.Text.Json.Nodes.JsonObject(members.Select(member => KeyValuePair.Create(
-            member.Key, AuditRedaction.LooksSecret(member.Key + "=x") ? AuditRedaction.Mask : Masked(member.Value)))),
+        System.Text.Json.Nodes.JsonObject members => new System.Text.Json.Nodes.JsonObject(members.Select((member, index) => KeyValuePair.Create(
+            // A name can be a secret itself. Names are letters and digits, so a numbered mask can't collide with one.
+            AuditRedaction.LooksSecret(member.Key) ? AuditRedaction.Mask + index : member.Key,
+            AuditRedaction.LooksSecret(member.Key + "=x") ? AuditRedaction.Mask : Masked(member.Value)))),
         System.Text.Json.Nodes.JsonArray items => new System.Text.Json.Nodes.JsonArray([.. items.Select(Masked)]),
         System.Text.Json.Nodes.JsonValue value when value.GetValueKind() == JsonValueKind.String => AuditRedaction.Redact(value.GetValue<string>()),
         _ => node?.DeepClone(),
