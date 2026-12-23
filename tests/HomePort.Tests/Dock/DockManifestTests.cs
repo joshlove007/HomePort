@@ -174,7 +174,8 @@ public sealed class DockManifestTests
         Assert.Equal(["container", "project", "hostname"], subjects.Surfaces[0].Subjects);
         Invalid(With("surfaces", """{"rigging.wire":{"path":"/wire","subjects":["container","container"]}}"""));
         Invalid(With("surfaces", """{"account.security":{"path":"/","subjects":["hostname"]}}"""));
-        Invalid(With("surfaces", """{"admin.other":{"path":"/"}}"""));
+        Assert.Empty(Valid(With("surfaces", """{"admin.other":{"path":"/"}}""")).Surfaces);
+        Assert.Empty(Valid(With("surfaces", """{"future.card":{"path":"/","subjects":["future"]}}""")).Surfaces[0].Subjects);
     }
 
     [Fact]

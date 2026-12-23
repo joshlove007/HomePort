@@ -71,7 +71,13 @@ internal static class DockGate
             return $"{manifest.Name} doesn't allow gated docking (embed.hostGate must be allowed). HomePort's gate already sees everything it shows.";
         }
 
-        return acknowledged ? null : $"Acknowledge that HomePort serves {manifest.Name} through its own gate and can see everything it shows; docking adds no separation.";
+        if (!acknowledged)
+        {
+            return $"Acknowledge that HomePort serves {manifest.Name} through its own gate and can see everything it shows; docking adds no separation.";
+        }
+
+        // The next step adds the public gate proof and backend fetches. Keep this trust level closed until both exist.
+        return "Gated docking is not available yet: HomePort still needs to verify its gate is in the public path and fetch through it.";
     }
 
     public static string Notice(string name) => $"HomePort serves {name} through its own gate, so HomePort can see everything {name} shows. Docking adds no separation between them.";

@@ -278,6 +278,11 @@ internal static class DockConnect
 
         // The pairing's proof covered the page the tab opened; a new one needs its own.
         var current = await DockApps.FindAsync(settings, tabId, cancellationToken);
+        if (current is { Gated: true } && DockManifest.FromSnapshot(current.Manifest, current.Origin) is { } old &&
+            new DockUpdate(old, fresh).GatedWithdrawn)
+        {
+            return await UndockAsync(services, caller, tabId, cancellationToken);
+        }
         var moved = current is not null && DockManifest.FromSnapshot(current.Manifest, current.Origin)?.EmbedPath != fresh.EmbedPath;
         if (moved && (await FramingAsync(services, admin, host, fresh, cancellationToken)) is { Value: null } refused)
         {

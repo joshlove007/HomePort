@@ -255,11 +255,9 @@ public sealed class DockManifest
             foreach (var entry in entries)
             {
                 var at = $"surfaces.{entry.Name}";
-                if (!DockRules.IsToken(entry.Name) || (entry.Name.StartsWith("account.", StringComparison.Ordinal) && entry.Name is not ("account.profile" or "account.security")) ||
-                    (entry.Name.StartsWith("admin.", StringComparison.Ordinal) && entry.Name != "admin.user") ||
-                    (entry.Name is not ("account.profile" or "account.security" or "admin.user") && !entry.Name.Contains('.', StringComparison.Ordinal)))
+                if (!DockRules.IsToken(entry.Name))
                 {
-                    Fail<string>($"surfaces[{DockRules.Number(list.Count)}]", "must be a standard name or an app-namespaced lowercase token");
+                    Fail<string>($"surfaces[{DockRules.Number(list.Count)}]", "must be named with a lowercase token");
                     continue;
                 }
 
@@ -270,11 +268,20 @@ public sealed class DockManifest
                 }
 
                 var subjects = Array(entry.Value, "subjects", 1, 4, false, true, (item, position) =>
-                    item.ValueKind == JsonValueKind.String && item.GetString() is "user" or "container" or "project" or "hostname"
-                        ? item.GetString()! : Fail<string>(position, "must be a subject kind"), at + ".");
+                    item.ValueKind == JsonValueKind.String ? item.GetString()! : Fail<string>(position, "must be text"), at + ".");
+                if (subjects.Any(s => !DockRules.IsToken(s)))
+                {
+                    problems.Add($"{at}.subjects must list lowercase tokens.");
+                }
+                subjects = subjects.Where(s => s is "user" or "container" or "project" or "hostname").ToList();
                 if (subjects.Contains("user") && entry.Name != "admin.user" || entry.Name.StartsWith("account.", StringComparison.Ordinal) && subjects.Count > 0)
                 {
                     problems.Add($"{at}.subjects may only list user for admin.user; account surfaces take none.");
+                }
+                if (entry.Name.StartsWith("account.", StringComparison.Ordinal) && entry.Name is not ("account.profile" or "account.security") ||
+                    entry.Name.StartsWith("admin.", StringComparison.Ordinal) && entry.Name != "admin.user")
+                {
+                    continue;
                 }
                 list.Add(new DockSurface(entry.Name, Path(entry.Value, $"{at}.path", required: true) ?? "/", Integer(entry.Value, $"{at}.minHeight", 0, 2000) ?? 80, subjects));
             }

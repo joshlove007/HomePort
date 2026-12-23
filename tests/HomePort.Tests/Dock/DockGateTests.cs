@@ -33,7 +33,7 @@ public sealed class DockGateTests
         Assert.True(info.Gated);
         Assert.Null(info.Problem);
         Assert.Contains("Acknowledge", DockGate.Refusal(info, manifest), StringComparison.Ordinal);
-        Assert.Null(DockGate.Refusal(info, manifest, true));
+        Assert.Contains("not available yet", DockGate.Refusal(info, manifest, true), StringComparison.Ordinal);
         Assert.Contains("doesn't allow", DockGate.Refusal(info, DockManifest.Parse(FakeDockApp.DefaultManifest, manifest.Origin, out _)!, true), StringComparison.Ordinal);
 
         var entry = factory.Services.GetRequiredService<GateConfig>().Routes.Single();
