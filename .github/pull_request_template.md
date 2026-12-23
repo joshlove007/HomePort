@@ -6,6 +6,10 @@
 
 <!-- Commands you ran, parity tests against Organizr, screenshots of UI changes, etc. -->
 
+## Known follow-ups
+
+<!-- Anything left for a later PR, with an issue link if there is one. Reviewers don't need to raise these again, except security problems. -->
+
 ## Checklist
 
 - [ ] No secrets, keys, tokens or real user data in code, config, logs or test data
