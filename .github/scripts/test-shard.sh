@@ -23,9 +23,9 @@ for ((s = 0; s < shards; s++)); do : > "$work/shard-$s"; done
 
 # Measured classes, slowest first ("seconds<TAB>class"), and the classes without a time. Every runner sees the same
 # files and sorts the same way, so every runner deals the classes out the same way.
-awk -F '\t' 'NR == FNR { if ($0 !~ /^#/ && NF == 2) t[$1] = $2; next } $0 in t { print t[$0] "\t" $0 }' \
+awk -F '\t' 'FILENAME == ARGV[1] { if ($0 !~ /^#/ && NF == 2) t[$1] = $2; next } $0 in t { print t[$0] "\t" $0 }' \
   "$timings" "$work/classes" | LC_ALL=C sort -t "$(printf '\t')" -k1,1gr -k2,2 > "$work/timed"
-awk -F '\t' 'NR == FNR { timed[$2]; next } !($0 in timed)' "$work/timed" "$work/classes" > "$work/untimed"
+awk -F '\t' 'FILENAME == ARGV[1] { timed[$2]; next } !($0 in timed)' "$work/timed" "$work/classes" > "$work/untimed"
 
 awk -F '\t' -v shards="$shards" -v work="$work" '
   BEGIN { for (s = 0; s < shards; s++) load[s] = 0 }
