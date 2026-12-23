@@ -320,6 +320,26 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
     }
 
     [Fact]
+    public async Task A_promotion_of_a_linked_account_that_isnt_a_directory_account_drops_the_copy_too()
+    {
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser });
+        AddPerson("ida", "HP Power");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("ida"));
+        var ida = await UserAsync("ida");
+        // An imported account that picked up its link by signing in through the directory keeps its own origin.
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == ida.Id, Cancel)).AuthSource = "import";
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("linked-promoting-admin", null, GroupLevels.Admin));
+
+        (await PutAsync(admin, $"/api/v2/users/{ida.Id}", new { group_id = GroupLevels.Admin })).AssertSuccess("User info updated");
+
+        Assert.Null((await UserAsync("ida")).PasswordHash);
+    }
+
+    [Fact]
     public async Task The_refresh_looks_a_long_name_up_by_the_whole_name_not_the_link_s_cut()
     {
         var name = "pre." + new string('p', 226);
