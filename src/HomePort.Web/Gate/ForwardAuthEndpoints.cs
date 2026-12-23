@@ -267,6 +267,12 @@ internal static class ForwardAuthEndpoints
         }
 
         var uri = forwarded.Count == 1 ? forwarded[0] : original.Count == 1 ? original[0] : null;
+        return PagePath(uri);
+    }
+
+    /// <summary>The path of a request target as <see cref="ForwardedPath"/> reads it, or null when it can't be relied on.</summary>
+    internal static PathString? PagePath(string? uri)
+    {
         // A request target never carries a fragment, so a '#' is part of the path for whoever reads it next: not known.
         if (uri is null || !uri.StartsWith('/') || uri.Length > 8000 || uri.Contains('#'))
         {

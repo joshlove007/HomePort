@@ -22,6 +22,7 @@
     <Actions>
         @if (_isAdmin && _apps is not null)
         {
+            <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Science" Href="/admin/gate/try">Try a request</MudButton>
             <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.UploadFile" OnClick="() => _importing = !_importing"
                        aria-expanded="@(_importing ? "true" : "false")">Import gate rules</MudButton>
             <MudButton @ref="_addButton" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="() => Edit(null)">Add app</MudButton>
