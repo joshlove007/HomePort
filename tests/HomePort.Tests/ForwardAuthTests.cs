@@ -1188,6 +1188,23 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task The_simulator_decides_like_the_check()
+    {
+        var host = await AddAppAsync("try", app => (app.Mode, app.MinGroupId, app.LanCidrs, app.PathRules) =
+            (GateMode.Lan, GroupLevels.CoAdmin, ["192.168.0.0/24"], [new GatePathRule { Prefix = "/private", Access = GatePathAccess.LanOnly }]));
+        var config = Factory.Services.GetRequiredService<HomePort.Web.Gate.Proxy.GateConfig>();
+        var user = new HomePort.Web.Gate.ForwardAuthIdentity(int.MaxValue, "plain", null, GroupLevels.User, null);
+        HomePort.Web.Gate.GateTrial Try(string path, HomePort.Web.Gate.ForwardAuthIdentity? caller, string from) =>
+            HomePort.Web.Gate.GateSimulator.Try(config, [], new Uri($"https://{host}{path}"), caller, IPAddress.Parse(from))!;
+
+        Assert.True(Try("/", null, "192.168.0.5").Allowed);
+        Assert.Equal("Asked to sign in", Try("/", null, "203.0.113.6").Verdict);
+        Assert.Equal("Refused (403): not allowed", Try("/", user, "203.0.113.6").Verdict);
+        Assert.Equal("Refused (403): local network only", Try("/private/x", user, "203.0.113.6").Verdict);
+        Assert.Null(HomePort.Web.Gate.GateSimulator.Try(config, [], new Uri("https://unknown.example.com/"), null, null));
+    }
+
+    [Fact]
     public async Task Health_checks_cover_apps_forward_auth_decides_for_while_the_gate_is_off()
     {
         var host = await AddAppAsync("health", app => app.MinGroupId = GroupLevels.User);

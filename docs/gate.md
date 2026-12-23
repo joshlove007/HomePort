@@ -970,6 +970,13 @@ The host is the request's `Host` header, never `X-Forwarded-Host`; DSM's rules a
 `Host` and only names the browser's host in `X-Forwarded-Host` gets its requests refused as unknown hosts; HomePort
 logs a warning saying so once.
 
+## Try a request
+
+*Admin > Gate > Try a request* (Admins only) takes a page's address, a person (or nobody signed in) and a client IP,
+and says what would happen: let in (and whether the app is told who), asked to sign in, refused, or the maintenance
+page. It uses the apps' rules as saved, without sending anything; while the gate is off it answers as a forward-auth
+check with `app=` would.
+
 ## Gate or any proxy?
 
 Who gets in is always HomePort's call, but the requests don't have to go through HomePort. There are two ways to run:

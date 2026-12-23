@@ -1,0 +1,114 @@
+@page "/admin/gate/try"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Try a request", Icon = Icons.Material.Outlined.Science, Group = "Access", Parent = "/admin/gate", Order = 42)]
+@inherits AdminPage
+@using System.Net
+@using HomePort.Web.Gate
+@using HomePort.Web.Gate.Proxy
+@using Microsoft.EntityFrameworkCore
+@inject HomePort.Web.Hosting.HomePortOptions Options
+@inject GateConfig Config
+
+<PageTitle>Try a request · Admin · HomePort</PageTitle>
+
+<AdminPageShell Title="Try a request" Docs="gate.md#try-a-request" Parent="/admin/gate"
+                Description="See what the gate would do with one person at one address, without sending anything.">
+<ChildContent>
+@if (_people is null)
+{
+    <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="200px" aria-label="Loading" />
+}
+else
+{
+    <MudStack Spacing="3" Style="max-width: 36rem">
+        <MudTextField @bind-Value="_address" Label="Page" Placeholder="https://sonarr.example.com/api" Variant="Variant.Outlined" Margin="Margin.Dense" />
+        <MudSelect T="int" @bind-Value="_person" Label="Person" Variant="Variant.Outlined" Margin="Margin.Dense">
+            <MudSelectItem T="int" Value="0">Not signed in</MudSelectItem>
+            @foreach (var person in _people)
+            {
+                <MudSelectItem T="int" Value="person.Id">@person.Username</MudSelectItem>
+            }
+        </MudSelect>
+        <MudTextField @bind-Value="_from" Label="From the IP address" Placeholder="203.0.113.9" HelperText="Empty: not on any local network."
+                      Variant="Variant.Outlined" Margin="Margin.Dense" />
+        <div>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="TryAsync">Try it</MudButton>
+        </div>
+    </MudStack>
+    <div aria-live="polite">
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Warning" Class="mt-4">@_error</MudAlert>
+        }
+        else if (_trial is { } trial)
+        {
+            <MudAlert Severity="@(trial.Allowed ? Severity.Success : Severity.Error)" Class="mt-4">@trial.Verdict</MudAlert>
+            <ul class="mt-2">
+                @foreach (var reason in trial.Reasons)
+                {
+                    <li>@reason</li>
+                }
+            </ul>
+        }
+    </div>
+}
+</ChildContent>
+</AdminPageShell>
+
+@code {
+    private List<User>? _people;
+    private string? _address;
+    private string? _from;
+    private int _person;
+    private GateTrial? _trial;
+    private string? _error;
+
+    private protected override async Task LoadAsync() =>
+        _people = await ReadAsync(db => db.Users.AsNoTracking().Where(u => !u.Disabled && !u.Locked).OrderBy(u => u.Username).ToListAsync());
+
+    private async Task TryAsync()
+    {
+        (_trial, _error) = (null, null);
+        // A page stays open as long as its connection: an Admin demoted or signed out since gets nothing more.
+        if (await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is not { GroupId: GroupLevels.Admin })
+        {
+            _error = "Your session ended or you're no longer an Admin. Reload the page to sign in again.";
+            return;
+        }
+
+        var text = _address?.Trim() ?? string.Empty;
+        if (!Uri.TryCreate(text.Contains("://", StringComparison.Ordinal) ? text : "https://" + text, UriKind.Absolute, out var address) ||
+            address.Scheme is not ("http" or "https"))
+        {
+            _error = "Enter the page's address, such as https://sonarr.example.com/api.";
+            return;
+        }
+
+        IPAddress? from = null;
+        if (!string.IsNullOrWhiteSpace(_from) && !IPAddress.TryParse(_from.Trim(), out from))
+        {
+            _error = "That isn't an IP address.";
+            return;
+        }
+
+        ForwardAuthIdentity? caller = null;
+        if (_person != 0)
+        {
+            var user = await ReadAsync(db => db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == _person && !u.Disabled && !u.Locked));
+            if (user is null)
+            {
+                _error = "That account can't sign in any more.";
+                return;
+            }
+
+            caller = new ForwardAuthIdentity(user.Id, user.Username, user.Email, user.GroupId, null);
+        }
+
+        _trial = GateSimulator.Try(Config, Options.GetTrustedProxyNetworks(), address, caller, from);
+        if (_trial is null)
+        {
+            _error = "No enabled gate app answers that address, so the gate doesn't decide it.";
+        }
+    }
+}
