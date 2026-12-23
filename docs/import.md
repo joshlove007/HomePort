@@ -1365,3 +1365,12 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   `oidc.entra.clientSecret` and the expiry the admin warnings read. A client secret file set on the provider still wins
   over the stored secret. Better: give the script an [API token](api-tokens.md) with only the `config:write` scope
   (`Authorization: Bearer hp_...`); the body and answer are the same.
+
+## From Homepage, Dashy or Homarr
+
+*Admin > Tabs > Import* reads the links of another dashboard: Homepage's `services.yaml`, Dashy's `conf.yml` or a
+Homarr 0.x config (JSON). Paste it or choose the file, then tick the links to add. Each becomes a tab that opens in a
+new window, shown to the group you pick (Admins by default), in a category named after its group or section. Widgets,
+API keys and anything that isn't an `http` or `https` link are left out; links with variables (`{{...}}`) too. An icon
+that's a picture address is kept, an app logo name HomePort knows is used, and otherwise the logo with the app's name or
+a plain link icon. A link whose name a tab already has is skipped.
