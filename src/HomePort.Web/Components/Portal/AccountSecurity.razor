@@ -32,7 +32,7 @@
         <p class="hp-account-note hp-account-note-warn" role="alert">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_error</span></p>
     }
 
-    @if (_offer == PasswordChangeOffer.Directory && _surface is { } surface)
+    @if (_offer == PasswordChangeOffer.Directory && _surface is { } surface && !ManageHomePortTwoFactor)
     {
         @* A docked app's password card (the Dock spec §8.3) takes the place of "Managed by your directory":
            the change happens right here, typed into the app's own page, which HomePort can't read. *@
@@ -44,7 +44,7 @@
             <DockSurfaceFrame View="surface" Title="@($"{surface.TabName}: password and sign-in security")" />
         </section>
     }
-    else
+    else if (_surface is null || !ManageHomePortTwoFactor)
     {
     <section class="hp-account-card" id="password" aria-labelledby="security-password">
         <div class="hp-account-card-head">
@@ -126,6 +126,17 @@
     </section>
     }
 
+    @if (_surface is not null && !ManageHomePortTwoFactor)
+    {
+        <p class="hp-account-small hp-muted"><a class="hp-account-link" href="/account/security?homeport-2fa=1#security-2fa">Manage HomePort's separate password sign-in factor</a></p>
+    }
+    else if (_surface is not null)
+    {
+        <p class="hp-account-small"><a class="hp-account-link" href="/account/security">Back to @_surface.TabName security</a></p>
+    }
+
+    @if (_surface is null || ManageHomePortTwoFactor)
+    {
     <section class="hp-account-card" aria-labelledby="security-2fa">
         <div class="hp-account-card-head">
             <h2 id="security-2fa">Two-factor sign-in</h2>
@@ -193,6 +204,7 @@
             <form method="post" @formname="totp-confirm" @onsubmit="ConfirmAsync" hidden></form>
         }
     </section>
+    }
 
     <PlexAccountSection />
 </AccountShell>
@@ -226,6 +238,11 @@
 
     [SupplyParameterFromQuery(Name = "ended")]
     private int? EndedSessions { get; set; }
+
+    [SupplyParameterFromQuery(Name = "homeport-2fa")]
+    private int? HomePortTwoFactor { get; set; }
+
+    private bool ManageHomePortTwoFactor => HomePortTwoFactor == 1;
 
     private PasswordChangeOffer _offer;
 

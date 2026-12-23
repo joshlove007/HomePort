@@ -97,11 +97,14 @@ An app can offer **cards** (Dock calls them surfaces) for HomePort's own pages. 
 has a place for gets its own box; tick the ones you want:
 
 - **Profile card** on **Account › Profile**, for people whose account comes from the directory. When none of their
-  details is HomePort's to edit, it takes the place of "Your details".
+  details is HomePort's to edit, it takes the place of "Your details". The app owns the profile picture and name on
+  that page; HomePort doesn't show a second copy or a second picture editor.
 - **Password card** on **Account › Security**, for people whose password is the directory's. It takes the place of
   "Managed by your directory". When the app's admin allows passwords inside HomePort
   ([below](#docked-with-passwords-inside-homeport)), people change their password right there, in the app's own page;
-  otherwise the card shows a button that opens the app's password page in its own window.
+  otherwise the card shows a button that opens the app's password page in its own window. The app owns the visible
+  two-factor controls here. A separate link opens HomePort's own password sign-in factor only when someone wants to
+  manage it explicitly; that page doesn't show the app's card at the same time.
 - **User editor card** in **Admin › Users**, when you edit someone with an Active Directory account. HomePort tells the
   app which person that is (their directory object ID), and the app decides what you may do there.
 
