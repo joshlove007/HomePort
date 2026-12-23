@@ -336,14 +336,17 @@
         }
     }
 
-    private async Task DockSavedAsync()
+    private async Task DockSavedAsync(bool close)
     {
         if (Reload is not null)
         {
             await Reload();
         }
 
-        Dialog.Close(DialogResult.Ok(true));
+        if (close)
+        {
+            Dialog.Close(DialogResult.Ok(true));
+        }
     }
 
     // A save that set up the tab's address: the dialog stays open to show what happened, read-only, with Done instead of Save.

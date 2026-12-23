@@ -74,11 +74,13 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task A_sign_in_keeps_the_gated_jellyfin_credentials_host_only()
+    public async Task A_sign_in_writes_the_shared_cookie_for_the_direct_route_even_while_jellyfin_is_gated()
     {
         var signIn = await SignInAsync();
 
-        Assert.DoesNotContain(signIn.SetCookies, c => c.StartsWith(Credentials + "=", StringComparison.Ordinal));
+        var shared = Assert.Single(signIn.SetCookies, c => c.StartsWith(Credentials + "=", StringComparison.Ordinal) && c.Contains("domain=.example.test", StringComparison.Ordinal));
+        Assert.StartsWith(AliceCredentials, Uri.UnescapeDataString(ValueOf(shared)), StringComparison.Ordinal);
+        Assert.DoesNotContain("httponly", shared, StringComparison.Ordinal);
 
         // The copy for the gate's hand-off stays on HomePort's host: HttpOnly, encrypted.
         var handoff = Assert.Single(signIn.SetCookies, c => c.StartsWith(Handoff + "=", StringComparison.Ordinal));
@@ -97,6 +99,24 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
             var shared = Assert.Single(signIn.SetCookies, c => c.StartsWith(Credentials + "=", StringComparison.Ordinal) && c.Contains("domain=.example.test", StringComparison.Ordinal));
             Assert.Contains("domain=.example.test", shared, StringComparison.Ordinal);
             Assert.DoesNotContain("httponly", shared, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await SaveJellyfinAsync(enabled: true);
+        }
+    }
+
+    [Fact]
+    public async Task Dock_only_warns_about_the_exposed_cookie_for_the_direct_jellyfin_route()
+    {
+        await using var scope = fixture.Factory.Services.CreateAsyncScope();
+        var cookies = await HomePort.Web.Dock.DockSites.ReachingCookiesAsync(scope.ServiceProvider, "ship.example.test", Ct);
+        Assert.DoesNotContain(cookies, c => c.Name == Credentials);
+        await SaveJellyfinAsync(enabled: true, host: "direct.example.test");
+        try
+        {
+            cookies = await HomePort.Web.Dock.DockSites.ReachingCookiesAsync(scope.ServiceProvider, "ship.example.test", Ct);
+            Assert.Contains(cookies, c => c.Name == Credentials);
         }
         finally
         {

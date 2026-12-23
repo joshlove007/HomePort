@@ -84,11 +84,8 @@ internal static class JellyfinSso
         var credentials = CredentialsJson(settings.BrowserUrl!, result);
         // Script-readable: the plugin reads it with document.cookie on Jellyfin's subdomain when Jellyfin is reached
         // directly. So can every sibling app's scripts, which is why an admin may cut its lifetime short (CookieMinutes).
-        if (!JellyfinHandoff.IsGated(http.RequestServices, settings))
-        {
-            await SsoCookies.SetAsync(http, CredentialsCookie, credentials, scriptReadable: true,
-                settings.CookieMinutes > 0 ? TimeSpan.FromMinutes(Math.Min(settings.CookieMinutes, JellyfinSsoSettings.MaxCookieMinutes)) : null, cancellationToken);
-        }
+        await SsoCookies.SetAsync(http, CredentialsCookie, credentials, scriptReadable: true,
+            settings.CookieMinutes > 0 ? TimeSpan.FromMinutes(Math.Min(settings.CookieMinutes, JellyfinSsoSettings.MaxCookieMinutes)) : null, cancellationToken);
         // And for Jellyfin behind the built-in gate, now or later: kept encrypted on HomePort's host for the hand-off.
         await JellyfinHandoff.SetAsync(http, settings.BrowserUrl, credentials, cancellationToken);
         return how;
