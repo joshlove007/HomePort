@@ -1441,13 +1441,18 @@ html[data-hp-install-hint] .hp-usermenu-hint {
 }
 
 .hp-scripted .hp-pane:is([data-state="pending"], [data-state="loading"]) > .hp-pane-loading,
-.hp-scripted .hp-pane[data-state="failed"] > .hp-pane-failed {
+.hp-scripted .hp-pane[data-state="failed"] > .hp-pane-failed,
+.hp-pane[data-dock-pause] > .hp-pane-failed {
   position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   background: var(--hp-bg);
+}
+
+.hp-pane[data-dock-pause] > .hp-frame {
+  display: none;
 }
 
 .hp-pane-loading-body {

@@ -16,7 +16,7 @@ public sealed partial class DockPortalTests : IClassFixture<HomePortFactory>
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>A tab at <paramref name="url"/> docked with the fake app, granted <paramref name="sandbox"/> and <paramref name="permissions"/>.</summary>
-    private async Task<string> DockedTabAsync(string url, string sandbox = "allow-downloads allow-top-navigation", string permissions = "clipboard-write camera")
+    private async Task<string> DockedTabAsync(string url, string sandbox = "allow-downloads allow-top-navigation", string permissions = "clipboard-write camera", bool paused = false)
     {
         var name = "Docked " + Guid.NewGuid().ToString("N")[..6];
         await _factory.UpdateAsync(async db =>
@@ -32,6 +32,8 @@ public sealed partial class DockPortalTests : IClassFixture<HomePortFactory>
                 Grants = "theme navigate sections",
                 Sandbox = sandbox,
                 Permissions = permissions,
+                Gated = paused,
+                GatedPaused = paused,
             };
             await new SettingsStore(db, TimeProvider.System).SaveAsync(DockApps.Section, apps, Ct);
         });
@@ -80,6 +82,19 @@ public sealed partial class DockPortalTests : IClassFixture<HomePortFactory>
 
         Assert.StartsWith("clipboard-write;", allow, StringComparison.Ordinal);
         Assert.DoesNotContain("publickey", allow, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_paused_docking_never_exposes_its_frame_or_grants_to_the_scripts()
+    {
+        var name = await DockedTabAsync("https://ship.example.test/", paused: true);
+        var pane = await PaneAsync(name, "?at=%2Fpeople");
+
+        Assert.Equal(DockGate.Paused, Attribute(pane, "data-dock-pause"));
+        Assert.Equal(string.Empty, Attribute(pane, "data-dock-origin"));
+        Assert.Equal(string.Empty, Attribute(pane, "data-dock-grants"));
+        Assert.Equal(string.Empty, Attribute(Frame(pane), "src"));
+        Assert.Contains("Open in a new window", pane, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -182,6 +197,6 @@ public sealed partial class DockPortalTests : IClassFixture<HomePortFactory>
         Assert.Contains("href=\"https://ship.example.test/people\" target=\"_blank\"", html, StringComparison.Ordinal);
     }
 
-    [GeneratedRegex("<section class=\"hp-pane\"[^>]*>[\\s\\S]*?<iframe[^>]*>", RegexOptions.None)]
+    [GeneratedRegex("<section class=\"hp-pane\"[^>]*>[\\s\\S]*?<iframe[^>]*>[\\s\\S]*?</section>", RegexOptions.None)]
     private static partial Regex Pane();
 }

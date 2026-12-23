@@ -105,13 +105,30 @@ internal static class SecurityHeaders
     /// </summary>
     internal static readonly string[] TopLevelOnlyPaths = ["/admin/plans"];
 
+    private static readonly string[] CredentialPaths =
+    [
+        "/signin", "/account/security", "/oidc", "/signout", "/sso/plex/continue", "/admin",
+        "/api/v2/login", "/api/v2/oidc", "/api/v2/2fa", "/api/v2/users/recover",
+    ];
+
     internal static bool IsTopLevelOnly(PathString path) =>
         TopLevelOnlyPaths.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
+
+    internal static bool IsCredentialPath(PathString path) =>
+        CredentialPaths.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
+
+    internal static string CredentialCsp(IEnumerable<string> ancestors, IEnumerable<string>? connectSources = null)
+    {
+        var configured = ancestors.Select(NormalizeOrigin).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return BuildContentSecurityPolicy([], topLevelOnly: true, connectSources: connectSources).Replace("frame-ancestors 'none'",
+            "frame-ancestors " + (configured.Count == 0 ? "'none'" : string.Join(' ', configured)), StringComparison.Ordinal);
+    }
 
     internal static IApplicationBuilder UseHomePortSecurityHeaders(this IApplicationBuilder app, HomePortOptions options)
     {
         var csp = BuildContentSecurityPolicy(options.FrameAncestors);
         var topLevelCsp = BuildContentSecurityPolicy([], topLevelOnly: true);
+        var credentialCsp = CredentialCsp(options.FrameAncestors);
         var allowFramingElsewhere = options.FrameAncestors.Count > 0;
 
         return app.Use((context, next) =>
@@ -126,6 +143,14 @@ internal static class SecurityHeaders
             {
                 headers.ContentSecurityPolicy = topLevelCsp;
                 headers.XFrameOptions = "DENY";
+            }
+            else if (IsCredentialPath(context.Request.Path))
+            {
+                headers.ContentSecurityPolicy = credentialCsp;
+                if (!allowFramingElsewhere)
+                {
+                    headers.XFrameOptions = "DENY";
+                }
             }
             else if (!allowFramingElsewhere)
             {

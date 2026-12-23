@@ -325,6 +325,8 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             }
 
             var routes = byHost.Values.Concat(byPrefix).OrderBy(route => route.Id).ToList();
+            await Dock.DockGate.RecordRoutesAsync(db, scope.ServiceProvider.GetRequiredService<SettingsStore>(),
+                byHost.Keys, cancellationToken);
             proxy.Update([.. routes.Select(ToRouteConfig)], [.. routes.Select(ToClusterConfig)]);
             // Longest prefix first, so /apps/x wins over a (never reserved, but possible) /apps.
             Volatile.Write(ref _current, new Snapshot(enabled, byHost.ToFrozenDictionary(StringComparer.Ordinal), [.. byPrefix.OrderByDescending(route => route.PathPrefix!.Length)])

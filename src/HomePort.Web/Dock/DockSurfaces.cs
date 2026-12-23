@@ -18,7 +18,7 @@ internal static class DockSurfaces
     /// granted it (and the <c>surfaces</c> capability) and the manifest snapshot still has it; otherwise null. HomePort
     /// docks one app per origin, so the first such tab is the only one.
     /// </summary>
-    public static async Task<DockSurfaceView?> FindAsync(HomePortDb db, SettingsStore settings, int group, string surface, CancellationToken cancellationToken)
+    public static async Task<DockSurfaceView?> FindAsync(HomePortDb db, SettingsStore settings, int group, string surface, CancellationToken cancellationToken, IServiceProvider? services = null)
     {
         var apps = await DockApps.LoadAsync(settings, cancellationToken);
         var granted = apps.Apps.Where(entry => DockRules.Tokens(entry.Value.Surfaces).Contains(surface) && DockRules.Tokens(entry.Value.Grants).Contains("surfaces"))
@@ -33,7 +33,8 @@ internal static class DockSurfaces
         {
             var app = apps.Apps[tab.Id];
             if (!DockApps.Applies(tab, app) || DockManifest.FromSnapshot(app.Manifest, app.Origin) is not { } manifest ||
-                manifest.Surfaces.FirstOrDefault(s => s.Name == surface) is not { } declared)
+                manifest.Surfaces.FirstOrDefault(s => s.Name == surface) is not { } declared ||
+                (services is not null && await DockGate.CurrentAsync(services, app, cancellationToken) is not null))
             {
                 continue;
             }

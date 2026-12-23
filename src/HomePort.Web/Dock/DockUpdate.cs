@@ -28,6 +28,8 @@ internal sealed class DockUpdate(DockManifest old, DockManifest fresh)
     /// <summary>Another app id: not an update of this app at all (protocol 1.1 §11.4), so it's never taken.</summary>
     public bool DifferentApp => old.Id != fresh.Id;
 
+    public bool GatedWithdrawn => !DifferentApp && old.HostGateAllowed && !fresh.HostGateAllowed;
+
     /// <summary>Every difference, one plain sentence each; empty when the manifest is the same.</summary>
     public IReadOnlyList<string> Changes
     {
@@ -52,6 +54,11 @@ internal sealed class DockUpdate(DockManifest old, DockManifest fresh)
             Compare(changes, "Search limits", Describe(old.Search), Describe(fresh.Search));
             Lists(changes, "Surfaces", old.Surfaces.Select(Describe), fresh.Surfaces.Select(Describe));
             Compare(changes, "Account status", old.StatusPath, fresh.StatusPath);
+            Compare(changes, "Badges", old.BadgesPath, fresh.BadgesPath);
+            if (old.HostGateAllowed != fresh.HostGateAllowed)
+            {
+                changes.Add(fresh.HostGateAllowed ? "The app now allows gated docking." : "The app no longer allows gated docking.");
+            }
             Compare(changes, "Automation (MCP)", old.Agent?.Mcp, fresh.Agent?.Mcp);
             Compare(changes, "Automation (OpenAPI)", old.Agent?.OpenApi, fresh.Agent?.OpenApi);
             if (old.SameSiteRequired != fresh.SameSiteRequired)

@@ -1,7 +1,12 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Security;
 using System.Text;
+using HomePort.Data;
+using HomePort.Web.Gate;
+using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Tabs;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Dock;
 
@@ -11,6 +16,8 @@ namespace HomePort.Web.Dock;
 /// </summary>
 internal sealed record DockFetchSettings(TimeSpan Timeout, Func<bool, Action, HttpMessageHandler> CreateHandler)
 {
+    public Func<GatedApp, HttpMessageHandler>? BackendHandler { get; init; }
+
     public static DockFetchSettings Default { get; } = new(FrameCheck.Timeout, (privateOnly, certificateRefused) =>
         FrameCheck.CreateHandler(privateOnly ? address => FrameCheck.IsAllowedAddress(address) && DockFetch.IsPrivate(address) : FrameCheck.IsAllowedAddress,
             certificateRefused));
@@ -21,6 +28,8 @@ internal sealed record DockFetchResult<T>(T? Value, string? Error) where T : cla
 {
     /// <summary>The app answered and said no (framing refused), as opposed to no usable answer at all.</summary>
     public bool Refused { get; init; }
+
+    public bool GateProblem { get; init; }
 }
 
 /// <summary>
@@ -29,7 +38,7 @@ internal sealed record DockFetchResult<T>(T? Value, string? Error) where T : cla
 /// loopback, link-local, multicast or metadata addresses (checked on the address dialled), certificates validated,
 /// 5 seconds in all. https only; http only when HomePort itself is on http and the app is on a private address.
 /// </summary>
-internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<DockFetch> logger)
+internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<DockFetch> logger, IServiceScopeFactory? scopes = null)
 {
     public const string ManifestPath = ".well-known/dock-app.json";
 
@@ -81,10 +90,11 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
             return new(null, problem);
         }
 
+        var route = await RouteAsync(address, cancellationToken);
         var url = ManifestUrl(address);
         var origin = DockRules.Origin(address);
         using var budget = Budget(cancellationToken);
-        return await SendAsync(url, null, async (response, token) =>
+        return await SendAsync(url, null, route, async (response, token) =>
         {
             if ((int)response.StatusCode is >= 300 and < 400)
             {
@@ -135,7 +145,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         }
 
         using var budget = Budget(cancellationToken);
-        var result = await SendAsync(url, null, async (response, token) =>
+        var result = await SendAsync(url, null, await RouteAsync(url, cancellationToken), async (response, token) =>
             response.StatusCode == HttpStatusCode.OK && string.Equals(response.Content.Headers.ContentType?.MediaType, "image/png", StringComparison.OrdinalIgnoreCase) &&
             await ReadAsync(response, MaxIconBytes, token) is { } bytes
                 ? new DockFetchResult<byte[]>(bytes, null)
@@ -157,12 +167,13 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
 
         var origin = DockRules.Origin(embed);
         var url = embed;
+        var route = await RouteAsync(embed, cancellationToken);
         using var budget = Budget(cancellationToken);
         for (var hop = 0; hop <= FrameCheck.MaxRedirects; hop++)
         {
             var next = default(Uri);
             var site = DockRules.Origin(url) == DockRules.Origin(host) ? "same-origin" : sameSite && DockSites.SameSite(url, host) ? "same-site" : "cross-site";
-            var result = await SendAsync(url, site, (response, _) =>
+            var result = await SendAsync(url, site, route, (response, _) =>
             {
                 if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
                 {
@@ -170,7 +181,9 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
                     return Task.FromResult(new DockFetchResult<DockFraming>(null, null));
                 }
 
-                return Task.FromResult(Judge(response, url, host));
+                return Task.FromResult(route is not null && (int)response.StatusCode is 502 or 503 or 504
+                    ? new DockFetchResult<DockFraming>(null, $"HomePort couldn't reach {url.IdnHost} through its gate.")
+                    : Judge(response, url, host));
             }, budget, cancellationToken);
             if (next is null)
             {
@@ -229,12 +242,74 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         return budget;
     }
 
-    private async Task<DockFetchResult<T>> SendAsync<T>(Uri url, string? frameSite, Func<HttpResponseMessage, CancellationToken, Task<DockFetchResult<T>>> read,
+    private async Task<GatedApp?> RouteAsync(Uri url, CancellationToken cancellationToken)
+    {
+        if (scopes is null)
+        {
+            return null;
+        }
+
+        await using var scope = scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var name = GateSettings.NormalizeHostName(url.IdnHost);
+        var config = services.GetRequiredService<GateConfig>();
+        if (config.Routes.FirstOrDefault(route => route.PathPrefix is null && route.Host == name) is not { } route)
+        {
+            return null;
+        }
+
+        return await services.GetRequiredService<HomePortDb>().GatedApps.AsNoTracking().FirstOrDefaultAsync(app => app.Id == route.Id, cancellationToken);
+    }
+
+    internal static Uri BackendUrl(GatedApp app, Uri publicUrl)
+    {
+        var backend = new Uri(app.BackendUrl);
+        var prefix = backend.AbsolutePath.TrimEnd('/');
+        return new UriBuilder(backend.Scheme, backend.Host, backend.Port, prefix + publicUrl.AbsolutePath)
+        {
+            Query = publicUrl.Query, Fragment = string.Empty,
+        }.Uri;
+    }
+
+    private static SocketsHttpHandler Backend(GatedApp app, Action certificateRefused)
+    {
+        var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(5) };
+        if (app.AcceptAnyCertificate)
+        {
+#pragma warning disable CA5359 // The gate's explicit backend certificate setting applies here too.
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+#pragma warning restore CA5359
+        }
+        else
+        {
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, errors) =>
+            {
+                if (errors != SslPolicyErrors.None)
+                {
+                    certificateRefused();
+                }
+
+                return errors == SslPolicyErrors.None;
+            };
+        }
+
+        return handler;
+    }
+
+    private async Task<DockFetchResult<T>> SendAsync<T>(Uri url, string? frameSite, GatedApp? route, Func<HttpResponseMessage, CancellationToken, Task<DockFetchResult<T>>> read,
         CancellationTokenSource budget, CancellationToken cancellationToken) where T : class
     {
         var certificateRefused = false;
-        using var http = new HttpClient(settings.CreateHandler(url.Scheme == Uri.UriSchemeHttp, () => certificateRefused = true)) { Timeout = settings.Timeout };
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var http = new HttpClient(route is null ? settings.CreateHandler(url.Scheme == Uri.UriSchemeHttp, () => certificateRefused = true) :
+            settings.BackendHandler?.Invoke(route) ?? Backend(route, () => certificateRefused = true)) { Timeout = settings.Timeout };
+        using var request = new HttpRequestMessage(HttpMethod.Get, route is null ? url : BackendUrl(route, url));
+        if (route is not null)
+        {
+            request.Headers.Host = url.Authority;
+            request.Headers.TryAddWithoutValidation("X-Forwarded-Proto", url.Scheme);
+            request.Headers.TryAddWithoutValidation("X-Forwarded-Host", url.Authority);
+            request.Headers.TryAddWithoutValidation("X-Forwarded-For", "127.0.0.1");
+        }
         request.Headers.UserAgent.ParseAdd("HomePort");
         if (frameSite is not null && url.Scheme == Uri.UriSchemeHttps)
         {
@@ -257,22 +332,23 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         }
         catch (Exception exception) when (FrameCheck.IsBlockedAddress(exception))
         {
-            return new(default, url.Scheme == Uri.UriSchemeHttp
+            return new(default, route is not null ? $"HomePort couldn't reach {url.IdnHost} through its gate."
+                : url.Scheme == Uri.UriSchemeHttp
                 ? "HomePort only docks an http:// app on a private network address, and never one on this computer."
                 : "HomePort doesn't contact that address (this computer, link-local or cloud metadata addresses).");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return new(default, "The app didn't answer in time.");
+            return new(default, route is null ? "The app didn't answer in time." : $"HomePort couldn't reach {url.IdnHost} through its gate in time.");
         }
         catch (HttpRequestException) when (certificateRefused)
         {
-            return new(default, "HomePort doesn't trust the app's https certificate.");
+            return new(default, route is null ? "HomePort doesn't trust the app's https certificate." : $"HomePort couldn't reach {url.IdnHost} through its gate: it doesn't trust the backend certificate.");
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException)
         {
             LogUnreachable(logger, url.IdnHost, exception.GetType().Name);
-            return new(default, "HomePort couldn't reach the app. Check the address.");
+            return new(default, route is null ? "HomePort couldn't reach the app. Check the address." : $"HomePort couldn't reach {url.IdnHost} through its gate. Check the backend address.");
         }
     }
 

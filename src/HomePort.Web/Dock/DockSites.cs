@@ -30,22 +30,18 @@ internal static class DockSites
     /// Why an app on <paramref name="app"/> can't be docked into HomePort on <paramref name="host"/>, or null: never
     /// HomePort's own host or one of its other names (<c>HomePort__AdditionalHosts</c>) on any port (a same-origin frame
     /// could lift its own sandbox, cookies aren't kept apart by port, and the gate serves its path-mode apps on every one
-    /// of those names), and never an app HomePort's gate serves (HomePort would sit in its traffic, protocol §2.3).
+    /// of those names). An app on a gated host is checked separately by <see cref="DockGate"/>.
     /// </summary>
-    public static async Task<string?> RefusalAsync(IServiceProvider services, Uri app, Uri host, CancellationToken cancellationToken)
+    public static Task<string?> RefusalAsync(IServiceProvider services, Uri app, Uri host, CancellationToken cancellationToken)
     {
         var appHost = Gate.GateSettings.NormalizeHostName(app.IdnHost);
         var ownNames = services.GetRequiredService<HomePortOptions>().AdditionalHosts.Select(name => Gate.GateSettings.NormalizeHostName(name ?? string.Empty).Trim('[', ']'));
         if (appHost == Gate.GateSettings.NormalizeHostName(host.IdnHost) || ownNames.Contains(appHost.Trim('[', ']')))
         {
-            return "That's HomePort's own address. A docked app must have an address of its own, such as https://ship.example.com.";
+            return Task.FromResult<string?>("That's HomePort's own address. A docked app must have an address of its own, such as https://ship.example.com.");
         }
 
-        var db = services.GetRequiredService<HomePortDb>();
-        var hosts = await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).Select(a => a.Host).ToListAsync(cancellationToken);
-        return hosts.Any(gated => Gate.GateSettings.NormalizeHostName(gated) == appHost)
-            ? "HomePort's gate serves this app, so HomePort would see everything it shows. Dock apps are loaded straight from their own address: take it off the gate first."
-            : null;
+        return Task.FromResult<string?>(null);
     }
 
     /// <summary>

@@ -201,7 +201,7 @@
         // source); the card shows the directory's side of them, for whoever is signed in to the app.
         if (_user.DirectoryObjectId is not null || await PasswordChange.OfferAsync(Db, _user, ldap, aborted) == PasswordChangeOffer.Directory)
         {
-            _surface = await DockSurfaces.FindAsync(Db, Settings, CurrentUser.From(HttpContext).GroupId, "account.profile", aborted);
+            _surface = await DockSurfaces.FindAsync(Db, Settings, CurrentUser.From(HttpContext).GroupId, "account.profile", aborted, HttpContext.RequestServices);
             if (_surface is not null)
             {
                 HttpContext.Response.Headers[SecurityHeaders.OpenerPolicyHeader] = SecurityHeaders.FramingPageOpenerPolicy;

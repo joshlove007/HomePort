@@ -9,7 +9,7 @@ public sealed record DockSection(string Id, string Label, string Path, string? R
 public sealed record DockLink(string Rel, string Path, string? Label);
 
 /// <summary>A small page of the app a host can show inside its own pages (protocol 1.1 §8.3).</summary>
-public sealed record DockSurface(string Name, string Path, int MinHeight);
+public sealed record DockSurface(string Name, string Path, int MinHeight, IReadOnlyList<string> Subjects);
 
 /// <summary>Where the app describes itself to automation (protocol 1.1 §11.2): discovery only, never used by HomePort.</summary>
 public sealed record DockAgent(string? Mcp, string? OpenApi);
@@ -53,6 +53,8 @@ public sealed class DockManifest
 
     public bool SameSiteRequired { get; init; }
 
+    public bool HostGateAllowed { get; init; }
+
     public IReadOnlyList<string> Permissions { get; init; } = [];
 
     public IReadOnlyList<string> Sandbox { get; init; } = [];
@@ -73,6 +75,8 @@ public sealed class DockManifest
 
     /// <summary>Where a host's browser reads account status (protocol 1.1 §8.4); no query or fragment.</summary>
     public string? StatusPath { get; init; }
+
+    public string? BadgesPath { get; init; }
 
     public DockAgent? Agent { get; init; }
 
@@ -133,6 +137,7 @@ public sealed class DockManifest
 
             var embedPath = "/";
             var sameSite = false;
+            var hostGate = false;
             List<string> permissions = [];
             List<string> sandbox = [];
             if (Object(root, "embed") is { } embed)
@@ -141,6 +146,11 @@ public sealed class DockManifest
                 if (embed.TryGetProperty("sameSiteRequired", out var flag))
                 {
                     sameSite = flag.ValueKind == JsonValueKind.True || (flag.ValueKind != JsonValueKind.False && Fail<bool>("embed.sameSiteRequired", "must be true or false"));
+                }
+
+                if (embed.TryGetProperty("hostGate", out var gate))
+                {
+                    hostGate = gate.ValueKind == JsonValueKind.String && gate.GetString() == "allowed";
                 }
 
                 permissions = Array(embed, "permissions", 0, 16, required: false, unique: true, TokenItem, "embed.");
@@ -183,6 +193,14 @@ public sealed class DockManifest
                     : Path(statusRead, "status.path", required: true);
             }
 
+            string? badges = null;
+            if (Object(root, "badges") is { } badgeRead)
+            {
+                badges = badgeRead.TryGetProperty("path", out var raw) && raw.ValueKind == JsonValueKind.String && raw.GetString()!.IndexOfAny(['?', '#']) >= 0
+                    ? Fail<string>("badges.path", "must not have a query or fragment")
+                    : Path(badgeRead, "badges.path", required: true);
+            }
+
             DockAgent? agent = null;
             if (Object(root, "agent") is { } automation)
             {
@@ -202,6 +220,7 @@ public sealed class DockManifest
                 Icons = icons,
                 EmbedPath = embedPath,
                 SameSiteRequired = sameSite,
+                HostGateAllowed = hostGate,
                 Permissions = permissions,
                 Sandbox = sandbox,
                 Capabilities = capabilities,
@@ -212,6 +231,7 @@ public sealed class DockManifest
                 Homepage = HttpsUrl(root, "homepage"),
                 Surfaces = surfaces,
                 StatusPath = status,
+                BadgesPath = badges,
                 Agent = agent is { Mcp: null, OpenApi: null } ? null : agent,
             };
         }
@@ -247,7 +267,23 @@ public sealed class DockManifest
                     continue;
                 }
 
-                list.Add(new DockSurface(entry.Name, Path(entry.Value, $"{at}.path", required: true) ?? "/", Integer(entry.Value, $"{at}.minHeight", 0, 2000) ?? 80));
+                var subjects = Array(entry.Value, "subjects", 1, 4, false, true, (item, position) =>
+                    item.ValueKind == JsonValueKind.String ? item.GetString()! : Fail<string>(position, "must be text"), at + ".");
+                if (subjects.Any(s => !DockRules.IsToken(s)))
+                {
+                    problems.Add($"{at}.subjects must list lowercase tokens.");
+                }
+                subjects = subjects.Where(s => s is "user" or "container" or "project" or "hostname").ToList();
+                if (subjects.Contains("user") && entry.Name != "admin.user" || entry.Name.StartsWith("account.", StringComparison.Ordinal) && subjects.Count > 0)
+                {
+                    problems.Add($"{at}.subjects may only list user for admin.user; account surfaces take none.");
+                }
+                if (entry.Name.StartsWith("account.", StringComparison.Ordinal) && entry.Name is not ("account.profile" or "account.security") ||
+                    entry.Name.StartsWith("admin.", StringComparison.Ordinal) && entry.Name != "admin.user")
+                {
+                    continue;
+                }
+                list.Add(new DockSurface(entry.Name, Path(entry.Value, $"{at}.path", required: true) ?? "/", Integer(entry.Value, $"{at}.minHeight", 0, 2000) ?? 80, subjects));
             }
 
             return list;

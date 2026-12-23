@@ -8,6 +8,18 @@
     return;
   }
 
+  const dockSignIn = document.querySelector('[data-dock-signed-in]')?.dataset.dockSignedIn;
+  if (dockSignIn) {
+    try {
+      if ('BroadcastChannel' in window) {
+        const channel = new BroadcastChannel(dockSignIn);
+        channel.postMessage({ signedIn: true });
+        channel.close();
+      }
+    } catch { /* Storage is the fallback. */ }
+    try { localStorage.setItem(dockSignIn, String(Date.now())); } catch { /* No channel or storage: the frame offers Reload. */ }
+  }
+
   // --- Sidebar and its menu button ----------------------------------------------------------------------------
   // Wide screens: the menu button hides and shows the sidebar, remembered per account in local storage (the same hash
   // of the user id as the categories below; js/portal-start.js applies it before the first paint). Narrow screens:
@@ -364,7 +376,7 @@
   };
 
   const knownFailure = (pane, frame) =>
-    insecure(frame.dataset.src) ? 'insecure' : pane.dataset.frameHint === 'blocked' ? 'blocked' : null;
+    pane.dataset.dockPause ? 'paused' : insecure(frame.dataset.src) ? 'insecure' : pane.dataset.frameHint === 'blocked' ? 'blocked' : null;
 
   // A server hint stays until the tab editor checks the app again, so an app that has since started allowing HomePort
   // would keep its card. For co-admins (data-frame-recheck) the pane runs the same check once per page when it's first
@@ -533,6 +545,10 @@
   // afresh.
   const navigate = (pane, force) => {
     const frame = frameOf(pane);
+    if (pane.dataset.dockPause) {
+      fail(pane, 'paused');
+      return;
+    }
     frame.dataset.loaded = 'true';
     // A docked app reloads at the page it was on, the one the address shows.
     const page = pane.dataset.dockOrigin && window.HomePortDock?.state(pane).location;
@@ -769,6 +785,9 @@
   const openAt = (pane, path) => {
     const dock = window.HomePortDock;
     const frame = frameOf(pane);
+    if (pane.dataset.dockPause) {
+      return;
+    }
     const clean = dock?.cleanPath(path, pane.dataset.dockOrigin);
     const last = asked.get(pane);
     if (!frame || clean === null || clean === undefined || (dockPage(pane)?.path === clean && (!last || last.path === clean)) ||

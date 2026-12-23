@@ -144,7 +144,7 @@
         if (_subject is not null)
         {
             var caller = CurrentUser.From((await AuthenticationState).User);
-            _surface = await DockSurfaces.FindAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), settings, caller.GroupId, "admin.user", CancellationToken.None);
+            _surface = await DockSurfaces.FindAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), settings, caller.GroupId, "admin.user", CancellationToken.None, scope.ServiceProvider);
         }
     }
 

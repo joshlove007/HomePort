@@ -24,7 +24,7 @@ internal static class DockStatus
     /// The status source for <paramref name="group"/>: an https app docked in an enabled tab they can see, granted
     /// <c>status</c>, whose manifest snapshot declares it; otherwise null. One app per origin, so at most one per app.
     /// </summary>
-    public static async Task<DockStatusSource?> FindAsync(HomePortDb db, SettingsStore settings, int group, Uri host, CancellationToken cancellationToken)
+    public static async Task<DockStatusSource?> FindAsync(HomePortDb db, SettingsStore settings, int group, Uri host, CancellationToken cancellationToken, IServiceProvider? services = null)
     {
         var apps = await DockApps.LoadAsync(settings, cancellationToken);
         var granted = apps.Apps.Where(entry => DockRules.Tokens(entry.Value.Grants).Contains("status")).Select(entry => entry.Key).ToList();
@@ -38,7 +38,7 @@ internal static class DockStatus
         {
             var app = apps.Apps[tab.Id];
             if (DockApps.Applies(tab, app) && DockManifest.FromSnapshot(app.Manifest, app.Origin) is { StatusPath: { } path } manifest &&
-                Possible(manifest, host))
+                Possible(manifest, host) && (services is null || await DockGate.CurrentAsync(services, app, cancellationToken) is null))
             {
                 var signIn = manifest.Links.FirstOrDefault(link => link.Rel == "signin")?.Path ?? manifest.EmbedPath;
                 return new DockStatusSource(tab.Name, app.Origin, app.Origin + path, app.Origin + signIn);

@@ -425,7 +425,7 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
     }
 
     [Fact]
-    public async Task An_app_behind_HomePorts_gate_is_never_docked()
+    public async Task A_configured_but_inactive_gate_does_not_make_an_app_gated()
     {
         var admin = await SignInAsync();
         await _fixture.Host.UpdateAsync(async db =>
@@ -437,9 +437,10 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         var found = await InScopeAsync(services => DockConnect.FindAsync(services, admin, "https://gated.example.test/", Host, Ct));
         var dotted = await InScopeAsync(services => DockConnect.FindAsync(services, admin, "https://gated.example.test./", Host, Ct));
 
-        Assert.Null(found.Value);
-        Assert.Contains("gate", found.Error, StringComparison.Ordinal);
-        Assert.Contains("gate", dotted.Error, StringComparison.Ordinal);
+        Assert.NotNull(found.Value);
+        Assert.NotNull(dotted.Value);
+        Assert.Equal("https://gated.example.test", found.Value.Origin);
+        Assert.Equal("https://gated.example.test.", dotted.Value.Origin);
     }
 
     [Fact]
@@ -585,8 +586,10 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         await _fixture.Host.UpdateAsync(async db =>
         {
             db.GatedApps.Add(gated);
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(HomePort.Web.Gate.GateSettings.Section, new HomePort.Web.Gate.GateSettings { ProxyEnabled = true }, Ct);
             await db.SaveChangesAsync(Ct);
         });
+        await _fixture.Host.Services.GetRequiredService<HomePort.Web.Gate.Proxy.GateConfig>().ReloadAsync(Ct);
         try
         {
             // The gate's own framing headers would pass the check, which then proves nothing about the app.
@@ -597,7 +600,12 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         }
         finally
         {
-            await _fixture.Host.UpdateAsync(db => db.GatedApps.Where(a => a.Id == gated.Id).ExecuteDeleteAsync(Ct));
+            await _fixture.Host.UpdateAsync(async db =>
+            {
+                await db.GatedApps.Where(a => a.Id == gated.Id).ExecuteDeleteAsync(Ct);
+                await new SettingsStore(db, TimeProvider.System).SaveAsync(HomePort.Web.Gate.GateSettings.Section, new HomePort.Web.Gate.GateSettings(), Ct);
+            });
+            await _fixture.Host.Services.GetRequiredService<HomePort.Web.Gate.Proxy.GateConfig>().ReloadAsync(Ct);
         }
     }
 

@@ -890,7 +890,7 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 
 ### Docked apps
 
-HomePort is a Dock host: wire version 1, document revision 1.1.0 of [the Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md) (the spec;
+HomePort is a Dock host: wire version 1, with gated pairing and backend fetches from document revision 1.2.1 of [the Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md) (the spec;
 the admin guide is [docking.md](docking.md)). Everything is in `Dock/`, plus `Components/Admin/DockSection.razor` (the
 tab editor's part) and `DockReturnPage.razor` (`/admin/dock/return`). In the tab editor, `DockSection` (`Detect`) looks
 for a manifest once the address has settled for 600 ms (an Admin only; each look counts against the frame check's
@@ -915,14 +915,20 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   embed URL with `Sec-Fetch-Dest: iframe` (as a browser asks for a frame; §10.4 has apps answer the same either way,
   and apps before 1.0.1 may not), headers only, redirects only on the app's exact origin (at most 3); only the final
   response is judged, and it passes only on an explicit CSP `frame-ancestors` that allows HomePort's origin (`*` or a
-  bare scheme passes with a warning).
+  bare scheme passes with a warning). For an enabled host on HomePort's own gate, `DockFetch` instead goes straight
+  to the gate app's configured backend (its scheme, address and certificate setting), preserving the public `Host` and
+  `X-Forwarded-*` headers, without cookies, credentials or identity. Redirects are still checked against the public
+  origin and each hop is sent through the backend again. `DockGateProof` checks `/.homeport/dock-proof/{nonce}` on the
+  exact public https origin before pairing and on re-checks; only that enabled gate host may answer, with a separate
+  host-bound HMAC. A different HTTP answer requires a new pairing, while a timeout or network failure pauses docking.
 - **Pairing** (`DockPairing`, `DockConnect`). `state` is 32 random bytes, kept in memory as a SHA-256 hash for 10
   minutes with the admin, their session, HomePort's origin, the manifest and a copy of the tab being edited. The
   approval page opens at the top level. `/admin/dock/return` only shows what came back (`Referrer-Policy: no-referrer`,
   `no-store`); **Finish** takes the state (same admin and session, still an Admin, once), grants the intersection of
   what was asked and returned, runs the framing check and only then saves the tab and its `DockApp` in one transaction.
   `host_origin` is `HomePort__PublicUrl` when set; the editor refuses to pair from another address. Never HomePort's
-  own origin, never a host the gate serves. Cookie scope (`DockSites.ReachingCookiesAsync`): anything on
+  own origin; a host the gate serves needs the manifest's explicit `embed.hostGate: "allowed"` and the admin's
+  gated acknowledgement. Cookie scope (`DockSites.ReachingCookiesAsync`): anything on
   `HomePort__CookieDomain` that covers the app's host is listed, and a HomePort sign-in among it needs the admin's
   "weaker isolation" acceptance. Same site is the last-two-labels heuristic (three under well-known two-level suffixes).
   The pairing URL also carries the ticked browser features (`permissions`, 1.1). One app per origin

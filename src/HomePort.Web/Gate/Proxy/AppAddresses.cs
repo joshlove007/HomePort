@@ -366,6 +366,13 @@ internal static class AppAddresses
     public static async Task<(AppAddressOutcome? Outcome, AdminError? Error)> SyncAsync(
         HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab, AppAddressRequest request, string? via = null)
     {
+        if (tab.Id != 0 && tab.Type == TabType.Iframe &&
+            await Dock.DockApps.FindAsync(services.GetRequiredService<SettingsStore>(), tab.Id, CancellationToken.None) is { Gated: true } dock &&
+            Dock.DockApps.Applies(tab, dock))
+        {
+            return await SyncGatedAsync(db, caller, time, tab, via);
+        }
+
         var plan = await PlanAsync(db, services, tab, request);
         var admin = IsAdmin(caller);
         if (!plan.Wanted)
@@ -526,6 +533,26 @@ internal static class AppAddresses
 
         await db.SaveChangesAsync();
         return (new AppAddressOutcome(created ? "Created" : "Updated", plan.Address, row.PathPrefix is not null, notes) { AppId = row.Id }, null);
+    }
+
+    /// <summary>Gated docking keeps a tab-owned gate and its public address, but still follows changes to who may open the tab.</summary>
+    internal static async Task<(AppAddressOutcome? Outcome, AdminError? Error)> SyncGatedAsync(HomePortDb db, CurrentUser caller, TimeProvider time, Tab tab, string? via = null)
+    {
+        if (await db.GatedApps.FirstOrDefaultAsync(app => app.TabId == tab.Id) is not { } app || app.MinGroupId == GroupFor(tab))
+        {
+            return (null, null);
+        }
+
+        if (!IsAdmin(caller))
+        {
+            return (null, OnlyAdmins);
+        }
+
+        app.MinGroupId = GroupFor(tab);
+        await db.SaveChangesAsync();
+        AdminAudit.Add(db, caller, time, "gate.app.update", Describe(app, tab, [nameof(GatedApp.MinGroupId)]), via);
+        await db.SaveChangesAsync();
+        return (new AppAddressOutcome("Updated", tab.Url, false, []) { AppId = app.Id }, null);
     }
 
     /// <summary>

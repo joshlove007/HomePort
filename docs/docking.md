@@ -4,13 +4,13 @@ Some apps can **dock** into HomePort: they open in a tab like any other app, but
 first. The app's pages show up in HomePort's top bar, HomePort's light or dark mode applies inside it, the address bar
 follows the page you're on, the app can flag its tab ("Recovery not set up"), and Ctrl+K searches the app too.
 
-Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md), which lives in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock). HomePort speaks wire version 1, document revision 1.1.0. Revision 1.2.0 adds docking for apps HomePort's own gate serves; see [How far HomePort and the app are kept apart](#how-far-homeport-and-the-app-are-kept-apart).
+Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md), which lives in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock). HomePort speaks wire version 1 and implements gated pairing and backend fetches from document revision 1.2.1; see [How far HomePort and the app are kept apart](#how-far-homeport-and-the-app-are-kept-apart).
 
 ## Before you start
 
 - **The app needs its own address**, such as `https://ship.example.com`. An app on a path of HomePort's own address
-  can't be docked. Nor, today, can one HomePort's built-in gate serves: HomePort would sit in its traffic. Dock 1.2
-  lets such an app dock as a *gated* app, if the app allows it ([below](#gated-apps-dock-12-coming-to-homeport)).
+  can't be docked. An app HomePort's built-in gate serves can dock as a *gated* app, if the app allows it
+  ([below](#gated-apps-dock-12)).
 - **Use https.** HomePort on https only docks apps on https. (On a plain-http test install, an http app on a private
   network address works too.)
 - **Open HomePort at its public address** (`HomePort__PublicUrl`) when you dock: the app sends you back there.
@@ -161,7 +161,7 @@ The trade-off: if HomePort itself were ever broken into, a fake password box in 
 only for a HomePort you run yourself, on the same site, over https. Without the option, a password box inside a
 HomePort tab is a warning sign.
 
-### Gated apps (Dock 1.2, coming to HomePort)
+### Gated apps (Dock 1.2)
 
 Some apps sit behind HomePort's own gate on purpose, such as Rigging, the OwnWaters app that wires the others up, which
 only Admins reach. Every page of such an app already passes through HomePort, so **HomePort can see everything it
@@ -189,7 +189,10 @@ Rigging then shows "Docked in HomePort (proxied)".
   apps from its server, though its pages can still read the Plex and Jellyfin sign-in cookies HomePort puts on the
   shared domain; only no shared cookie domain keeps those from it entirely.
 - Turning the gate off, or disabling or removing the app's gate entry, undocks the tab until you pair it again. So
-  does HomePort finding that something other than its gate answers the app's address.
+  does HomePort finding that something other than its gate answers the app's address. HomePort proves the gate is in
+  the public path at pairing and on **Check again**; a timeout or network failure pauses the tab until a later check
+  passes. The manifest, icons and framing checks go straight to the gate's configured backend, not to the public
+  sign-in page.
 - If your HomePort sign-in has run out, the tab shows **Sign in to HomePort**. It opens HomePort's sign-in in a new
   browser tab and brings you back. Dock 1.2 keeps HomePort's own sign-in out of every tab, gated or not.
 - The app's own sign-in, codes and tokens can still open in their own window, and its approvals happen only there

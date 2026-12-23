@@ -10,6 +10,7 @@
 @inject HomePort.Web.Gate.Proxy.GateConfig Gate
 @inject HomePort.Web.Gate.Proxy.GateSignInLoops Loops
 @inject HomePort.Web.AdminApi.SetupOptions Setup
+@inject HomePort.Web.Hosting.HomePortOptions Options
 
 <PageTitle>Sign in · HomePort</PageTitle>
 
@@ -236,6 +237,12 @@ else
     protected override async Task OnInitializedAsync()
     {
         _settings = await PasswordSignIn.GetSettingsAsync(Aborted);
+        if (_settings.RetireLegacySessionCookie && !SessionCookie.UsesSecureName(HttpContext) &&
+            Uri.TryCreate(Options.PublicUrl, UriKind.Absolute, out var publicUrl) && publicUrl.Scheme == Uri.UriSchemeHttps)
+        {
+            Navigation.NavigateTo(publicUrl.GetLeftPart(UriPartial.Authority) + HttpContext.Request.PathBase + HttpContext.Request.Path + HttpContext.Request.QueryString, forceLoad: true);
+            return;
+        }
         _returnTo = await ReturnUrls.ResolveAsync(HttpContext, ReturnUrl, _settings, Aborted);
         _buttons = await Hooks.GetButtonsAsync(HttpContext, Aborted);
         _links = await HomePort.Web.SelfService.SelfServiceLinks.ForSignInAsync(HttpContext.RequestServices, _settings, Aborted);

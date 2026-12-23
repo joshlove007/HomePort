@@ -70,6 +70,9 @@
     [SupplyParameterFromQuery(Name = "surfaces")]
     public string? Surfaces { get; set; }
 
+    [SupplyParameterFromQuery(Name = "gated")]
+    public string? Gated { get; set; }
+
     private PendingDock? _pending;
     private DockOutcome? _outcome;
     private string? _tabName;
@@ -100,7 +103,7 @@
         {
             _tabName = _pending?.Draft.Name.Trim();
             await using var scope = Scopes.CreateAsyncScope();
-            _outcome = await DockConnect.FinishAsync(scope.ServiceProvider, CurrentUser.From((await AuthenticationState).User), State, Result, Capabilities, Surfaces, CancellationToken.None);
+            _outcome = await DockConnect.FinishAsync(scope.ServiceProvider, CurrentUser.From((await AuthenticationState).User), State, Result, Capabilities, Surfaces, CancellationToken.None, Gated);
         }
         finally
         {

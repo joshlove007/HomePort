@@ -39,8 +39,15 @@ public sealed class FakeDockApp : IAsyncDisposable
         _app.Use(async (context, next) =>
         {
             Requests.Enqueue(new FakeDockRequest(context.Request.Method, context.Request.Path + context.Request.QueryString,
-                context.Request.Headers.Cookie.ToString(), context.Request.Headers.Authorization.ToString(), context.Request.Headers["Sec-Fetch-Dest"].ToString(),
-                context.Request.Headers["Sec-Fetch-Site"].ToString()));
+                context.Request.Headers.Cookie.ToString(), context.Request.Headers.Authorization.ToString(), context.Request.Headers["Sec-Fetch-Dest"].ToString())
+            {
+                Host = context.Request.Headers.Host.ToString(),
+                ForwardedHost = context.Request.Headers["X-Forwarded-Host"].ToString(),
+                ForwardedProto = context.Request.Headers["X-Forwarded-Proto"].ToString(),
+                ForwardedFor = context.Request.Headers["X-Forwarded-For"].ToString(),
+                Identity = context.Request.Headers["Remote-User"].ToString(),
+                FetchSite = context.Request.Headers["Sec-Fetch-Site"].ToString(),
+            });
             await next(context);
         });
         _app.MapGet("/.well-known/dock-app.json", (HttpContext http) =>
@@ -169,7 +176,15 @@ public sealed class FakeDockApp : IAsyncDisposable
     }
 }
 
-public sealed record FakeDockRequest(string Method, string PathAndQuery, string Cookie, string Authorization, string FetchDest, string FetchSite);
+public sealed record FakeDockRequest(string Method, string PathAndQuery, string Cookie, string Authorization, string FetchDest)
+{
+    public string FetchSite { get; init; } = string.Empty;
+    public string Host { get; init; } = string.Empty;
+    public string ForwardedHost { get; init; } = string.Empty;
+    public string ForwardedProto { get; init; } = string.Empty;
+    public string ForwardedFor { get; init; } = string.Empty;
+    public string Identity { get; init; } = string.Empty;
+}
 
 /// <summary>Hands requests to the fake app without letting each fetch's HttpClient dispose it.</summary>
 internal sealed class KeptHandler(HttpMessageHandler inner) : HttpMessageHandler

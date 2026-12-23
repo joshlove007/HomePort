@@ -128,7 +128,18 @@ internal sealed class SessionCookieManager : ICookieManager
         var name = SessionCookie.Name(context);
         if (name == SessionCookie.LegacyName)
         {
-            return _inner.GetRequestCookie(context, name);
+            if (_inner.GetRequestCookie(context, name) is not { Length: > 0 } cookie)
+            {
+                return null;
+            }
+            var publicUrl = context.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl;
+            if (Uri.TryCreate(publicUrl, UriKind.Absolute, out var portal) && portal.Scheme == Uri.UriSchemeHttps &&
+                context.RequestServices.GetRequiredService<HomePort.Data.SettingsStore>().GetAsync<SigninSettings>(SigninSettings.Section, context.RequestAborted)
+                    .GetAwaiter().GetResult().RetireLegacySessionCookie)
+            {
+                return null;
+            }
+            return cookie;
         }
 
         // Request.Cookies ignores case, so a __HOST-homeport_session (which a browser checking the prefix case-sensitively
@@ -142,6 +153,12 @@ internal sealed class SessionCookieManager : ICookieManager
         var legacy = _inner.GetRequestCookie(context, SessionCookie.LegacyName);
         if (!string.IsNullOrEmpty(legacy))
         {
+            if (context.RequestServices.GetRequiredService<HomePort.Data.SettingsStore>()
+                .GetAsync<SigninSettings>(SigninSettings.Section, context.RequestAborted).GetAwaiter().GetResult().RetireLegacySessionCookie)
+            {
+                return null;
+            }
+
             SessionCookie.NoteLegacy(context);
         }
 

@@ -53,9 +53,13 @@ internal static class GatePages
         response.ContentType = "text/html; charset=utf-8";
         var headers = response.Headers;
         headers.CacheControl = "no-store";
-        headers.ContentSecurityPolicy = $"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors {FrameAncestors(http)}; base-uri 'none'; form-action 'none'";
+        headers.ContentSecurityPolicy = $"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors {await FrameAncestorsAsync(http)}; base-uri 'none'; form-action 'none'";
         headers.XContentTypeOptions = "nosniff";
         headers["Referrer-Policy"] = "no-referrer";
+        if (GateMiddleware.Route(http) is { } route)
+        {
+            await GateDockCors.RefusalAsync(http, route);
+        }
         if (status == StatusCodes.Status503ServiceUnavailable)
         {
             headers.RetryAfter = "60";
@@ -89,6 +93,16 @@ internal static class GatePages
         portal.Scheme is "http" or "https"
             ? $"'self' {portal.GetLeftPart(UriPartial.Authority)}"
             : "'self'";
+
+    private static async Task<string> FrameAncestorsAsync(HttpContext http)
+    {
+        if (GateMiddleware.Route(http) is { } route && await Dock.DockGate.PairingAsync(http, route) is not null)
+        {
+            return http.RequestServices.GetRequiredService<GateConfig>().PortalOrigin ?? "'none'";
+        }
+
+        return FrameAncestors(http);
+    }
 
     private static string ReasonPhrase(int status) => Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(status) is { Length: > 0 } phrase
         ? phrase
