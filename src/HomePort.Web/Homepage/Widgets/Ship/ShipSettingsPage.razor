@@ -114,14 +114,17 @@
         _refreshSeconds = _form.RefreshMs / 1000;
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
         _saved.Take(Snapshot);
-        // Filled in after the snapshot, so the unsaved-changes bar offers to save it.
-        _fromDock = _isAdmin && string.IsNullOrWhiteSpace(_form.Url)
+        // Offered once, so Discard goes back to the saved settings. Filled in after the snapshot, so the unsaved-changes
+        // bar offers to save it.
+        _fromDock = !_offeredFromDock && _isAdmin && string.IsNullOrWhiteSpace(_form.Url)
             ? await ReadAsync(db => ShipAdmin.DockedUrlAsync(db, new SettingsStore(db, Time), CancellationToken.None))
             : null;
+        _offeredFromDock = true;
         _form.Url = _fromDock ?? _form.Url;
     }
 
     private string? _fromDock;
+    private bool _offeredFromDock;
 
     // With a saved address, the page says straight away whether SHIP answers, and what failed if it doesn't.
     private bool _checkedOnLoad;
@@ -132,7 +135,8 @@
         if (!_checkedOnLoad && _form is { } form)
         {
             _checkedOnLoad = true;
-            if (!string.IsNullOrWhiteSpace(form.Url))
+            // Only a saved address: nothing, a token file's token included, goes to an address the admin hasn't saved.
+            if (!string.IsNullOrWhiteSpace(form.Url) && _fromDock is null)
             {
                 await TestAsync();
                 StateHasChanged();
