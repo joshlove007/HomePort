@@ -297,7 +297,7 @@ internal sealed partial class SecurityAlertSender(
         catch (Exception exception) when (exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
             LogTryAgain(logger, exception.GetType().Name);
-            _ = LaterAsync(retry.Recover, stopping => BeginAsync(open, stopping));
+            _ = LaterAsync(retry.Recover, _running, stopping => BeginAsync(open, stopping));
             return;
         }
 
@@ -381,7 +381,7 @@ internal sealed partial class SecurityAlertSender(
         {
             if (job.Outcome is null && await TryAsync(job, cancellationToken) is { } backoff)
             {
-                _ = LaterAsync(backoff, stopping => AttemptAsync(job, stopping));
+                _ = LaterAsync(backoff, WorkersFor(job), stopping => AttemptAsync(job, stopping));
                 return;
             }
 
@@ -391,12 +391,15 @@ internal sealed partial class SecurityAlertSender(
         catch (Exception exception) when (exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
             LogTryAgain(logger, exception.GetType().Name);
-            _ = LaterAsync(retry.Recover, stopping => AttemptAsync(job, stopping));
+            _ = LaterAsync(retry.Recover, WorkersFor(job), stopping => AttemptAsync(job, stopping));
             return;
         }
 
         JobDone(job.Open);
     }
+
+    // Copies are retried among copies too, so they never take a worker new alerts wait for.
+    private SemaphoreSlim WorkersFor(Job job) => job.IsCopy ? _copying : _running;
 
     // Sends the job once, unless its admin may no longer get alerts, and sets its outcome; returns the backoff instead
     // when the try failed and may be retried.
@@ -437,22 +440,22 @@ internal sealed partial class SecurityAlertSender(
         return null;
     }
 
-    // Waits out the delay without a worker, then takes one for the work. Stopping leaves the alert pending, so the
-    // checkpoint keeps it for the next run.
-    private async Task LaterAsync(TimeSpan delay, Func<CancellationToken, Task> work)
+    // Waits out the delay without a worker, then takes one of <paramref name="workers"/> for the work. Stopping leaves the
+    // alert pending, so the checkpoint keeps it for the next run.
+    private async Task LaterAsync(TimeSpan delay, SemaphoreSlim workers, Func<CancellationToken, Task> work)
     {
         var stopping = _stopping;
         try
         {
             await Task.Delay(delay, time, stopping);
-            await _running.WaitAsync(stopping);
+            await workers.WaitAsync(stopping);
             try
             {
                 await work(stopping);
             }
             finally
             {
-                _running.Release();
+                workers.Release();
             }
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
