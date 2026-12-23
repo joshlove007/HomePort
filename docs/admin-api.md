@@ -281,7 +281,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$SETUP_TOKEN" |
 - `portalMode` is optional: `full` (the default, the whole portal) or `front-door` ([front door only](deploy.md#front-door-only):
   sign-in, the gate and docked apps, without a homepage). Rigging's install wizard sends it. Anything else is refused
   with `setup.invalid-portalmode` (422). A change is audited as `config.update`; Admins switch it later on
-  *Admin > Portal > Portal settings*.
+  *Admin > Portal > Portal settings* or with [`PUT /portal/mode`](#portal-mode).
 - `agentToken.kind` `service` makes a service integration's token instead (Rigging, say): it must name whose items it
   may change in `ownerScope` (`rigging` or `external`, see [Owners](#owners)); `scopes` defaults to `read` and
   `config:plan`, `days` to 90.
@@ -309,6 +309,14 @@ The subshell makes the file readable by you alone (`umask 077`) and refuses to o
 (`noclobber`). Standard output gets only the token (the description and any refusal go to standard error), or `--out <file>` writes it to a file
 only its owner can read (mode 600). `--name <name>` makes a script token instead; `--from 192.168.1.0/24` limits where
 it may be used. `admin:high` is refused. Audited as `apitoken.create` through `cli`. See [admin-cli.md](admin-cli.md).
+
+## Portal mode
+
+- `GET /portal/mode` (`read`): `{ "mode": "full" }` or `{ "mode": "front-door" }`, with an ETag.
+- `PUT /portal/mode` (`config:apply` plus `admin:high` from a token; Admin sessions only): send `{ "mode": "full" }`
+  or `{ "mode": "front-door" }`. It keeps the other portal settings, audits a change as `config.update`, and returns
+  the current mode and ETag. Send `If-Match` to refuse a concurrent change with `412`. Owner-limited tokens cannot
+  change this HomePort-wide setting.
 
 ## Tokens
 
