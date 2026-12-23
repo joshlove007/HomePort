@@ -13,11 +13,14 @@ internal sealed class LogbookLimits : IDisposable
     private const int MinuteRefillSeconds = 1;
     private const int HourRefillSeconds = 6;
 
-    private readonly PartitionedRateLimiter<string> _tokens = Bucket(Burst, PerSecond, TimeSpan.FromSeconds(1));
+    private readonly PartitionedRateLimiter<string> _tokens;
     private readonly PartitionedRateLimiter<string> _heartbeats = Bucket(2, 1, TimeSpan.FromSeconds(30));
     private readonly PartitionedRateLimiter<string> _perMinute = Bucket(60, 1, TimeSpan.FromSeconds(MinuteRefillSeconds));
     private readonly PartitionedRateLimiter<string> _perHour = Bucket(600, 1, TimeSpan.FromSeconds(HourRefillSeconds));
     private readonly Lock _sources = new();
+
+    /// <param name="tokenRefill">How often a token's bucket refills; tests of the limit make it long.</param>
+    public LogbookLimits(TimeSpan? tokenRefill = null) => _tokens = Bucket(Burst, PerSecond, tokenRefill ?? TimeSpan.FromSeconds(1));
 
     /// <summary>Takes one request from the token's bucket; over the limit, the seconds to wait (else null).</summary>
     public int? Take(string token)

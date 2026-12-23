@@ -13,7 +13,8 @@ namespace HomePort.Web.Logbook;
 /// most 30 an hour per source and then one summary an hour. The entries are the state, so nothing is lost by a restart.
 /// </summary>
 internal sealed partial class LogbookNotifier(
-    IServiceScopeFactory scopes, SecurityAlertSender sender, TimeProvider time, HomePortOptions options, ILogger<LogbookNotifier> logger)
+    IServiceScopeFactory scopes, SecurityAlertSender sender, TimeProvider time, HomePortOptions options, LogbookCaps caps,
+    ILogger<LogbookNotifier> logger)
     : BackgroundService
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(10);
@@ -254,7 +255,7 @@ internal sealed partial class LogbookNotifier(
         {
             var kind = KindOf(source);
             var alert = new SecurityAlert(EventOf(kind), $"{AppName(kind)}: critical backlog full",
-                $"{AppName(kind)} ({Install(source)}) has {Count(LogbookIntake.CriticalCap)} critical events in 7 days, which is all HomePort keeps. " +
+                $"{AppName(kind)} ({Install(source)}) has {Count(caps.Critical)} critical events in 7 days, which is all HomePort keeps. " +
                 $"New ones wait at {AppName(kind)} until older ones age out. {Where()}", now, "logbook:critical-full:" + source) { Privileged = true };
             if (sender.TryQueueWhenRoom(alert))
             {
