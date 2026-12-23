@@ -284,7 +284,7 @@ internal static class TabsApiEndpoints
             }
 
             body.Name ??= name;
-            (created, var refused, errors) = await CreateTabAsync(call, body, [.. sent, "name"], cancellationToken);
+            (created, var refused, errors) = await CreateTabAsync(call, body, new HashSet<string>(sent, sent.Comparer) { "name" }, cancellationToken);
             return refused;
         }, cancellationToken);
         if (error is not null)

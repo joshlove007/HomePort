@@ -428,7 +428,8 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
     {
         var (token, tokenId) = await AgentAsync(AgentScopes.ConfigApply);
         var name = Unique("Jellyfin");
-        const string body = """{ "url": "https://jf.example.com/", "image": "plugins/images/tabs/jellyfin.png" }""";
+        // Field names in any case, as everywhere in the API.
+        const string body = """{ "Url": "https://jf.example.com/", "image": "plugins/images/tabs/jellyfin.png", "Group": "Power User" }""";
 
         using var created = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{name}", token, body);
         using var again = await SendAsync(HttpMethod.Put, $"/tabs/by-name/{name}", token, body);
@@ -440,6 +441,7 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetInt32();
         Assert.Equal($"{Base}/tabs/{id}", created.Headers.Location!.OriginalString);
+        Assert.Equal(GroupLevels.PowerUser, await Factory.QueryAsync(db => db.Tabs.Where(t => t.Id == id).Select(t => t.GroupId).SingleAsync(Cancel)));
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
         Assert.Equal("No change", JsonElement.Parse(await again.Content.ReadAsStringAsync(Cancel)).GetProperty("message").GetString());
         var after = JsonElement.Parse(await changed.Content.ReadAsStringAsync(Cancel));
