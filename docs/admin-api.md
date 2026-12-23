@@ -11,9 +11,9 @@ as it is for Organizr's scripts and apps.
 - A [setup token](#setup-token) so a fresh install can be set up without a browser.
 
 This page covers the foundation (authentication, scopes, errors, concurrency, the setup token, tokens, the overview and
-diagnostics), the resources so far: [tabs, categories and groups](#tabs-categories-and-groups) and the
-[gate](#gate), and [plans](#plans), which an Admin [approves](#approving-an-agents-plan). More (people, settings, ...)
-are added area by area and listed in the OpenAPI document.
+diagnostics), [tabs, categories and groups](#tabs-categories-and-groups), [people](#people-and-groups), the
+[homepage](#homepage), [announcements](#announcements), the [gate](#gate), and [plans](#plans), which an Admin
+[approves](#approving-an-agents-plan). More (settings, ...) are listed in the OpenAPI document as they're added.
 
 ## Agents
 
@@ -453,6 +453,54 @@ name (`"Power User"`). The `ETag` leaves out `lastLogin`.
   addresses, display names, group images and signing out someone who isn't an Admin or Co-Admin are Normal.
 - Every change is audited as on the pages (`user.create`, `user.update`, `user.password-reset`, `user.signout-all`,
   `user.2fa.reset`, `user.delete`, `group.*`) with the token in `Via`, so the security alerts for new Admins follow it.
+
+## Homepage
+
+Widgets as *Admin > Homepage* shows them, in homepage order. Sessions need Co-Admin. Reads need `read`; writes need
+`config:apply`.
+
+| Route | |
+| --- | --- |
+| `GET /homepage/widgets` | Every installed widget, plus items whose widget isn't in this version, as `{ "items": [...] }`. |
+| `GET /homepage/widgets/{type}` | One installed widget by type (`welcome`, `plex`, ...), with its `ETag`. `404` if it isn't installed. |
+| `PUT /homepage/widgets/{type}` | Change `enabled`, `group` and/or `refreshSeconds`; fields left out stay as they are. Takes `If-Match`. |
+| `PUT /homepage/order` | `{ "types": ["welcome", "bookmarks"] }`: place these widget types first in this order, with the rest after them in their existing order. Duplicates are ignored. The answer is the updated list. |
+
+A widget: `{ "type": "welcome", "title": "Welcome", "installed": true, "enabled": false, "group": 4, "order": 1,
+"refreshSeconds": null, "status": "off" }`. `group` is who sees it and anyone more privileged; a group may be a level
+or name (`"User"`), `998`/`"anyone signed in"`, or `999`/`"everyone"`. A stored group with one of those names wins
+over the alias; use its level to avoid ambiguity. `refreshSeconds` is a number from 5 to 86,400, `0` to load once, or
+`null` to use the widget's default. `status` is `off`, `needs-setup`, `problem` or `ok`.
+Widgets with a saved place come before those still at their default position; `order` is their one-based place in the list.
+
+Switching a widget on or widening who sees an enabled widget is High risk for a token: it needs `admin:high`. Narrowing
+access, switching off and changing refresh are Normal. The `ETag` covers enabled state, group and refresh, not order or
+status. Changes are audited as `homepage.update` or `homepage.reorder`, with the token in `Via`.
+
+## Announcements
+
+The portal banners and sign-in notices, with the rules of *Admin > Announcements*. Reads need `read`; writes need
+`config:apply` and an Admin's session (a Co-Admin can't write). A public announcement shows on the sign-in page to
+anyone, so creating one or editing it while it stays public is High risk for a token: it needs `admin:high`.
+Taking it off the sign-in page and deleting it are Normal.
+
+| Route | |
+| --- | --- |
+| `GET /announcements` | Every announcement, newest first, as `{ "items": [...] }`. |
+| `GET /announcements/{id}` | One announcement, with its `ETag`. |
+| `POST /announcements` | Add an announcement. `201` with `Location` and `ETag`. Takes `Idempotency-Key`. |
+| `PATCH /announcements/{id}` | Change only the fields in the body. Takes `If-Match`. |
+| `DELETE /announcements/{id}` | Delete an announcement. Takes `If-Match`. `204`. |
+
+An announcement: `{ "id": 12, "title": "Maintenance", "text": "Back soon", "severity": "warning", "starts": null,
+"ends": null, "groups": [], "public": false, "dismissible": true, "created": "2026-12-22T12:00:00Z",
+"updated": "2026-12-22T12:00:00Z", "dismissed": 0 }`. `severity` is `info`, `warning` or `critical`; `starts` and
+`ends` are ISO 8601 times with an explicit offset (`Z` for UTC, or `+hh:mm`/`-hh:mm`; `null` removes a limit); responses use UTC. `groups` is a list of levels or names (`["User"]`), empty for
+everyone signed in. Only an announcement for everyone can also be public. `dismissible` starts `true`; `dismissed` is
+the number of people who closed it and isn't part of the `ETag`. `PATCH` also accepts `"showAgain": true` to show it
+again to people who closed it. Title is required (120 characters maximum), and text is at most 2,000 characters.
+
+Every change is audited as `announcement.create`, `announcement.update` or `announcement.delete`, with the token in `Via`.
 
 ## Plans
 A plan is a list of changes an agent (or a service like Rigging) asks for, which an Admin approves before anything
