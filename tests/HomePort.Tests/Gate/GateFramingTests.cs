@@ -466,6 +466,28 @@ public sealed class GateFramingTests(GateFramingFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task A_gated_apps_refusal_is_used_by_the_portal_before_the_frame_loads()
+    {
+        var tab = new Tab { Name = "Gate Hint Portal", Url = "https://decide.example.com/calendar", Type = TabType.Iframe, Enabled = true, GroupId = GroupLevels.Guest };
+        await fixture.Factory.UpdateAsync(async db => { db.Tabs.Add(tab); await db.SaveChangesAsync(Cancel); });
+        var session = await SessionAsync();
+        (string, string)[] signedIn = [("Sec-Fetch-Dest", "iframe"), ("Cookie", session)];
+        try
+        {
+            (await SendAsync("decide.example.com", "/x?type=text/html&h=X-Frame-Options:SAMEORIGIN", headers: signedIn)).Dispose();
+            using var portal = await SendAsync("portal.example.com", "/tab/Gate%20Hint%20Portal");
+            var html = await portal.Content.ReadAsStringAsync(Cancel);
+            Assert.Contains("aria-label=\"Gate Hint Portal\" data-frame-hint=\"blocked\"", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("src=\"https://decide.example.com/calendar\"", html.Replace("data-src=", "data-x=", StringComparison.Ordinal), StringComparison.Ordinal);
+        }
+        finally
+        {
+            (await SendAsync("decide.example.com", "/x?type=text/html", headers: signedIn)).Dispose();
+            await fixture.Factory.UpdateAsync(async db => { db.Tabs.Remove(tab); await db.SaveChangesAsync(Cancel); });
+        }
+    }
+
+    [Fact]
     public async Task A_304_only_has_the_policies_it_carries_rewritten_and_never_gets_a_new_one()
     {
         using var bare = await SendAsync("only.example.com", "/x?status=304");

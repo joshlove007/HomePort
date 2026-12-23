@@ -1032,18 +1032,22 @@ microphone and screen capture are off by default; a tab that needs them (a video
   `same-origin`, or the page's default). Unticking `allow-same-origin` warns that an app behind the gate won't load;
   ticking `allow-top-navigation` warns that the app can replace HomePort without a click. Choosing Custom the first
   time starts from what the tab had. Saved values go through `PortalSettings.Tokens` (lowercase words and dashes
-  only); an empty sandbox list renders `sandbox=""` (nothing allowed). An unknown preset number reads as Recommended.
+  only); a null sandbox leaves the attribute out, while an explicitly empty list renders `sandbox=""` (nothing allowed).
+  An unknown preset number reads as Recommended.
 - **Permissions-Policy** on the tab shell is per feature: `camera=(self "<origin>" ...)` lists only the origins of the
   caller's iframe tabs whose `allow` grants that feature, and a feature no tab gets stays `()`. Every other response
   sends `camera=(), microphone=(), display-capture=(), geolocation=(), payment=(), usb=()`.
 - Each pane's `allow` then ends with `<feature> 'none'` for every one of those six features the tab isn't granted
   (`FramePolicy.AllowAttribute`). Leaving a feature out isn't enough: they default to `'self'` in a frame, so once one
   tab gets the camera (and the page's policy allows `self`), an app on HomePort's own origin could otherwise ask too.
+  Strict and Custom also explicitly deny every ungranted feature the editor offers.
 - **Which pages the portal may frame** (`portal.frameSources`, on *Admin > Portal > Portal settings*): `any` (the default,
   CSP `frame-src 'self' http: https:`) or `tabs`: only the origins of the caller's iframe tabs plus the origins in
   `portal.frameSourcesList` (one per line; only bare `https://host[:port]` origins are accepted). It applies to the tab
   shell; other pages keep the default. An app that sends its frame to another site, for example to sign in with an
   identity provider, goes blank unless that site is listed; the settings page says so.
+- A gated app's recent framing refusal is also used by the portal before it loads the tab; a failed or rate-limited
+  reachability check never reveals an unacknowledged loopback frame.
 - Audit: the editor's `tab.update` entry names `IframeSecurity`, `IframeSandbox`, `IframeAllow` and
   `IframeReferrerPolicy` when they changed (`TabRules.ApplyEdit`); the menu page's `config.update` entry names
   `frameSources` (with old → new when it changed) and `frameSourcesList` when the list changed.
