@@ -360,7 +360,8 @@ Provider notes:
 **Re-check sign-in every N hours** (0, the default, is off; 4 is a good start). On the first top-level page load of a
 HomePort page after N hours, HomePort sends the browser to the provider with `prompt=none` (and, as `id_token_hint`,
 the ID token of the sign-in, which SHIP requires) and straight back. A session started before re-checks were on has no
-ID token kept, so SHIP asks for a new sign-in at its first re-check.
+ID token kept: with SHIP, which refuses `prompt=none` without one, that session ends at its first re-check and the person
+signs in again.
 
 - the provider still knows the person: the session goes on, with a fresh `auth_time`, and the group mapping is applied
   again as at sign-in (when the provider updates groups at sign-in). If the group they now land in needs a second step

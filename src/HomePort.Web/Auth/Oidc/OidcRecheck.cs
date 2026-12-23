@@ -108,8 +108,15 @@ internal static partial class OidcRecheck
 
         var request = http.Request;
         var returnUrl = (request.PathBase + request.Path + request.QueryString).ToString();
-        // Who to re-check (OIDC Core §3.1.2.1); SHIP refuses prompt=none without it. A longer one wouldn't fit in an address.
+        // Who to re-check (OIDC Core §3.1.2.1). A longer one wouldn't fit in an address.
         var hint = OidcSessionInfo.UnprotectIdToken(services, row.IdTokenHint) is { Length: <= MaxHintLength } token ? token : null;
+        // SHIP refuses prompt=none without it, on an error page of its own that never comes back: sign in again instead,
+        // which keeps the token.
+        if (hint is null && await IsShipAsync(services, db, store, preset, cancellationToken))
+        {
+            return await EndSessionAsync(http, providerId, sessionId, CurrentUser.From(http).Id!.Value, "there's no ID token to ask SHIP about", returnUrl);
+        }
+
         try
         {
             return await OidcFlow.StartAsync(http, preset, provider, OidcFlow.IsLocalPath(returnUrl) ? returnUrl : null, linkUserId: null,
@@ -230,7 +237,11 @@ internal static partial class OidcRecheck
     }
 
     /// <summary>Ends the session the re-check was for, says so in the audit log, and shows the sign-in page with a note.</summary>
-    private static async Task<IResult> EndAsync(HttpContext http, string providerId, string sessionId, int userId, string reason, string returnUrl)
+    private static async Task<IResult> EndAsync(HttpContext http, string providerId, string sessionId, int userId, string reason, string returnUrl) =>
+        Results.Redirect(await EndSessionAsync(http, providerId, sessionId, userId, reason, returnUrl));
+
+    // The ending itself; returns where the sign-in page with the note is.
+    private static async Task<string> EndSessionAsync(HttpContext http, string providerId, string sessionId, int userId, string reason, string returnUrl)
     {
         var services = http.RequestServices;
         var db = services.GetRequiredService<HomePortDb>();
@@ -247,8 +258,12 @@ internal static partial class OidcRecheck
         var logger = Logger(http);
         LogEnded(logger, providerId, userId);
         await Sessions.EndAsync(http);
-        return Results.Redirect($"{http.Request.PathBase}{AuthSetup.SignInPath}?ended={EndedNote}&{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(returnUrl)}");
+        return $"{http.Request.PathBase}{AuthSetup.SignInPath}?ended={EndedNote}&{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(returnUrl)}";
     }
+
+    private static async Task<bool> IsShipAsync(IServiceProvider services, HomePortDb db, SettingsStore store, OidcPreset preset, CancellationToken cancellationToken) =>
+        preset.Id == OidcPresets.Ship ||
+        ShipSignIn.Find(await OidcConfig.LoadAsync(store, cancellationToken), await ShipSignIn.AddressesAsync(db, store, cancellationToken)) == preset;
 
     // The provider's error code only (its words are the provider's own), kept to what an error code looks like.
     private static string Sanitize(string error) => new([.. error.Where(c => char.IsAsciiLetterOrDigit(c) || c == '_').Take(40)]);

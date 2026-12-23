@@ -135,13 +135,37 @@ public sealed class ShipSignInTests : IDisposable
         }
 
         _test.Time.Offset = TimeSpan.FromHours(2);
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/account/security", UriKind.Relative));
-        request.Headers.Accept.ParseAdd("text/html");
-        using var page = await client.SendAsync(request, Ct);
+        using var page = await NavigateAsync(client);
 
         var query = QueryHelpers.ParseQuery(page.Headers.Location!.Query);
         Assert.Equal("none", query["prompt"].ToString());
         Assert.Equal(3, query["id_token_hint"].ToString().Split('.').Length);
+    }
+
+    [Fact]
+    public async Task A_ship_recheck_without_an_id_token_signs_in_again_instead()
+    {
+        await _test.ConfigureAsync(OidcPresets.Ship);
+        using var client = _test.Client();
+        using (var signedIn = await _test.SignInAsync(client, OidcPresets.Ship))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        }
+
+        // Re-checks turned on afterwards: the session kept no ID token.
+        await _test.ConfigureAsync(OidcPresets.Ship, provider: p => p.RecheckHours = 1);
+        _test.Time.Offset = TimeSpan.FromHours(2);
+        using var page = await NavigateAsync(client);
+
+        Assert.StartsWith("/signin?ended=recheck", page.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.True(await _test.WithDbAsync(db => db.Sessions.AllAsync(s => s.Revoked, Ct)));
+    }
+
+    private static async Task<HttpResponseMessage> NavigateAsync(HttpClient client)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/account/security", UriKind.Relative));
+        request.Headers.Accept.ParseAdd("text/html");
+        return await client.SendAsync(request, Ct);
     }
 
     private static ShipSetupRequest Request(string address = FakeIdp.Issuer, string? secret = FakeIdp.ClientSecret, bool groups = false) =>
