@@ -104,6 +104,7 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
         static byte[] Body(string link) => Encoding.UTF8.GetBytes("{\"data\":{\"link\":\"" + link + "\"}}");
 
         Assert.Equal("https://rigging.example.com/apps/1", LogbookPage.Link(Body("/apps/1"), "https://rigging.example.com"));
+        Assert.Equal("https://rigging.example.com/hosts/9a1c3e5f7b2d4a6c8e0f", LogbookPage.Link(Body("/hosts/9a1c3e5f7b2d4a6c8e0f"), "https://rigging.example.com"));
         Assert.Null(LogbookPage.Link(Body("//evil.example.com"), "https://rigging.example.com"));
         Assert.Null(LogbookPage.Link(Body("apps"), "https://rigging.example.com"));
         Assert.Null(LogbookPage.Link(Body("/a?u=javascript:1"), "https://rigging.example.com"));

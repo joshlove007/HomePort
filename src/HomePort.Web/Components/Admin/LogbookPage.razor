@@ -236,7 +236,8 @@ else
         return sourceUrl is not null && document.RootElement.GetProperty("data").TryGetProperty("link", out var value) &&
                value.ValueKind == JsonValueKind.String && value.GetString() is { Length: >= 1 and <= 256 } path && path.StartsWith('/') &&
                !path.Contains("//", StringComparison.Ordinal) && !path.Contains('\\') && !path.Contains(':') && path.All(c => c is >= '!' and <= '~') &&
-               !AuditRedaction.LooksSecret(path)
+               // Only the query and fragment: an id in the path looks like a token and isn't one.
+               !(path.IndexOfAny(['?', '#']) is >= 0 and var query && AuditRedaction.LooksSecret(path[query..]))
             ? sourceUrl + path
             : null;
     }
