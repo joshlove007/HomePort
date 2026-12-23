@@ -34,9 +34,10 @@ internal static class ShipAdmin
         var tabs = await db.Tabs.AsNoTracking().Where(t => ids.Contains(t.Id)).OrderBy(t => t.Id).ToListAsync(cancellationToken);
         return tabs.Where(tab => DockApps.Applies(tab, docked[tab.Id]))
             .Select(tab => docked[tab.Id])
-            .Where(app => DockManifest.FromSnapshot(app.Manifest, app.Origin)?.Id == DockId && ShipSettings.UrlProblem(app.Origin) is null)
-            .Select(app => app.Origin)
-            .FirstOrDefault();
+            .Where(app => DockManifest.FromSnapshot(app.Manifest, app.Origin)?.Id == DockId)
+            // The address SHIP was found under, which keeps a base path such as /ship.
+            .Select(app => app.ManifestBase?.TrimEnd('/') ?? app.Origin)
+            .FirstOrDefault(url => ShipSettings.UrlProblem(url) is null);
     }
 
     /// <summary>Saves the settings and the token (<c>***Secure***</c> or null keeps it, empty removes it), and audits it.</summary>

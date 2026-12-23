@@ -28,10 +28,11 @@ public sealed class ShipDockedUrlTests
         docks.Apps[ship.Id] = new DockApp
         {
             Origin = "https://ship.example.com",
+            ManifestBase = "https://ship.example.com/ship/",
             Manifest = Dock.FakeDockApp.DefaultManifest.Replace("test.fake.ship", ShipAdmin.DockId, StringComparison.Ordinal),
         };
         await settings.SaveAsync(DockApps.Section, docks, Cancel);
 
-        Assert.Equal("https://ship.example.com", await ShipAdmin.DockedUrlAsync(db, settings, Cancel));
+        Assert.Equal("https://ship.example.com/ship", await ShipAdmin.DockedUrlAsync(db, settings, Cancel));
     }
 }
