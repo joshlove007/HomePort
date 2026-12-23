@@ -1,0 +1,6 @@
+@attribute [HomepageWidget(TypeId, "Vaultwarden", Order = 64, RefreshSeconds = 300, SettingsPage = "/admin/homepage/vaultwarden",
+    Description = "A way into your password vault, and whether Vaultwarden is up. Nothing from the vault is read.")]
+@using HomePort.Web.Homepage.Widgets.AppCards
+@inherits AppCardWidget
+
+<AppCardMarkup Title="Vaultwarden" Empty="Vaultwarden is up." />

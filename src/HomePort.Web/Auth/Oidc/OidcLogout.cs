@@ -301,8 +301,10 @@ internal static partial class OidcLogout
 
         if (sid is not null)
         {
-            var stored = OidcSessionInfo.Cut(sid);
-            sessions = sessions.Where(s => s.ProviderSid == stored);
+            var stored = OidcSessionInfo.StoredSid(sid);
+            // Sessions from before sids were hashed kept them as they were, cut at 200 characters; they end within RememberMeDays.
+            var legacy = OidcSessionInfo.LegacySid(sid);
+            sessions = legacy is null ? sessions.Where(s => s.ProviderSid == stored) : sessions.Where(s => s.ProviderSid == stored || s.ProviderSid == legacy);
         }
 
         var ended = await sessions.Select(s => new { s.Id, s.UserId, s.User!.Username }).ToListAsync(cancellationToken);
@@ -447,11 +449,13 @@ internal sealed class OidcRecentLogouts(TimeProvider time)
     private readonly Lock _lock = new();
     private readonly Dictionary<string, DateTimeOffset> _subjects = new(StringComparer.Ordinal);
 
+    /// <summary>A logout request named <paramref name="sid"/> (as the provider sent it).</summary>
     public void Note(string providerId, string sid, bool signed) =>
-        (signed ? _signed : _unsigned).TryConsume(Key(providerId, sid), time.GetUtcNow() + Keep);
+        (signed ? _signed : _unsigned).TryConsume(SidKey(providerId, OidcSessionInfo.StoredSid(sid)!), time.GetUtcNow() + Keep);
 
-    public bool Has(string providerId, string? sid) =>
-        sid is not null && (_signed.Contains(Key(providerId, sid)) || _unsigned.Contains(Key(providerId, sid)));
+    /// <summary>Whether a logout named the session id a sign-in stored (<see cref="OidcSessionInfo.Sid"/>, already in <see cref="OidcSessionInfo.StoredSid"/> form).</summary>
+    public bool Has(string providerId, string? storedSid) =>
+        storedSid is not null && (_signed.Contains(SidKey(providerId, storedSid)) || _unsigned.Contains(SidKey(providerId, storedSid)));
 
     /// <summary>A signed logout named <paramref name="subject"/> without a session: their sign-ins started before now end.</summary>
     public void NoteSubject(string providerId, string subject)
@@ -484,6 +488,8 @@ internal sealed class OidcRecentLogouts(TimeProvider time)
     }
 
     private static string Key(string providerId, string value) => providerId + "\n" + OidcSessionInfo.Cut(value);
+
+    private static string SidKey(string providerId, string storedSid) => providerId + "\n" + storedSid;
 }
 
 /// <summary>

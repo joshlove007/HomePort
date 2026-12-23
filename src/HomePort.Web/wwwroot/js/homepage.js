@@ -4,6 +4,7 @@
 //
 //   data-hp-text="path"         text content (dot paths into the JSON; "." is the value itself)
 //   data-hp-datetime="path"     an ISO date shown in the visitor's locale
+//   data-hp-date="path"         an ISO date as a short date in the visitor's locale (22 Dec)
 //   data-hp-attr="name:path"    attributes, "; " separated; href/src only take http(s) URLs, on* and style are refused
 //   data-hp-show / data-hp-hide="path"   shown or hidden by truthiness (an empty list is false)
 //   data-hp-class="name:path"   classes toggled by truthiness
@@ -87,7 +88,7 @@
 
   const minimumInterval = 5000;
   const maximumListItems = 500;
-  const bindings = '[data-hp-text], [data-hp-datetime], [data-hp-attr], [data-hp-show], [data-hp-hide], [data-hp-class], [data-hp-percent], [data-hp-list]';
+  const bindings = '[data-hp-text], [data-hp-datetime], [data-hp-date], [data-hp-attr], [data-hp-show], [data-hp-hide], [data-hp-class], [data-hp-percent], [data-hp-list]';
   const urlAttributes = new Set(['href', 'src', 'action', 'formaction', 'poster', 'cite', 'xlink:href']);
 
   const valueAt = (data, path) => {
@@ -170,6 +171,11 @@
       if (set.hpDatetime !== undefined) {
         const date = new Date(valueAt(data, set.hpDatetime));
         element.textContent = Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
+      }
+
+      if (set.hpDate !== undefined) {
+        const date = new Date(valueAt(data, set.hpDate));
+        element.textContent = Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
       }
 
       if (set.hpAttr !== undefined) {

@@ -1,0 +1,10 @@
+@page "/admin/homepage/immich"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Immich", Icon = Icons.Material.Filled.PhotoLibrary, Group = "Homepage", EditsRefresh = true, Order = 71)]
+@using HomePort.Web.Homepage.Widgets.AppCards
+
+<PageTitle>Immich · Homepage · Admin · HomePort</PageTitle>
+
+<AppCardSettingsForm Type="@ImmichWidget.TypeId" Description="How many photos and videos Immich keeps, and the space they take, on the homepage." />

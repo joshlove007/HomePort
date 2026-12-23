@@ -59,7 +59,8 @@ then opens HomePort's reset page (`/signin/recover`).
   HomePort.
 - Disabled and locked accounts, and accounts without a usable email (imported `@placeholder.eml` ones), get nothing.
 - **Limits**: 5 requests per 15 minutes from one address, 3 emails per hour per account, 10 bad or used links per 15
-  minutes from one address. A reset also clears the account's sign-in lockout.
+  minutes from one address (reset and confirmation links together, whether opened or submitted; opening a link that
+  works counts nothing). A reset also clears the account's sign-in lockout.
 - **Audit log**: `user.recovery_request` (a link was emailed), `user.recovery_request.refused` (nothing sent, or
   only a notice, and why; a request that matched no account is recorded without what was typed),
   `user.recovery_request.error` (the email couldn't be sent), `user.password_reset`, `user.password_reset.rejected`.

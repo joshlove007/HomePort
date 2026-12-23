@@ -1,0 +1,165 @@
+@* The settings page of an app card (Home Assistant, Immich, Nextcloud, RSS, Vaultwarden); each widget's
+   <Name>SettingsPage.razor is the route and puts this on it. The rules are in AppCardAdmin. *@
+@inherits AdminPage
+@using HomePort.Integrations
+@using HomePort.Web.Admin
+@using Microsoft.EntityFrameworkCore
+
+<AdminPageShell Title="@App.Title">
+    <DescriptionContent>
+        @Description
+        @if (App.SecretLabel is { } label)
+        {
+            <text> HomePort reads @App.Title from the server, so the @label.ToLowerInvariant() never reaches anyone's browser.</text>
+        }
+    </DescriptionContent>
+    <ChildContent>
+        @if (_form is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <MudCard Outlined="true" Class="mb-4">
+                <MudCardContent>
+                    <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+                    @if (!_isAdmin)
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">@AppCardAdmin.AdminsOnly</MudAlert>
+                    }
+                    <MudTextField T="string" Immediate="true" @bind-Value="_form.Url" Label="@App.UrlLabel" Placeholder="@App.UrlExample" Class="mt-2" Disabled="!_isAdmin"
+                                  MaxLength="AppCardAdmin.MaxUrlLength" HelperText="@($"The address HomePort's server uses to reach {App.Title}.")" />
+                    @if (App.SecretLabel is { } secretLabel)
+                    {
+                        <MudTextField T="string" Immediate="true" @bind-Value="_secret" Label="@secretLabel" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
+                                      autocomplete="new-password" MaxLength="AppCardAdmin.MaxSecretLength"
+                                      HelperText="@($"{App.SecretHelp} Write-only: leave it as is to keep it, clear it to remove it.")" />
+                    }
+                    <MudSwitch T="bool" @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
+                    <MudSwitch T="bool" @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
+                               Label="Check the HTTPS certificate against the custom CA uploaded under Homepage widgets" />
+                    @if (App.EntitiesHelp is { } entitiesHelp)
+                    {
+                        <MudTextField T="string" Immediate="true" @bind-Value="_form.Entities" Label="Entities to show" Lines="3" Class="mt-4" Disabled="!_isAdmin"
+                                      MaxLength="AppCardAdmin.MaxEntitiesLength" Placeholder="sensor.living_room_temperature, light.porch" HelperText="@entitiesHelp" />
+                    }
+                </MudCardContent>
+                <MudCardActions>
+                    <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="@(_busy || !_isAdmin)">Test connection</MudButton>
+                </MudCardActions>
+            </MudCard>
+
+            @if (_test is { } test)
+            {
+                <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status" Class="mb-4">@test.Message</MudAlert>
+            }
+
+            <MudCard Outlined="true">
+                <MudCardContent>
+                    <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
+                    <MudTextField T="string" Immediate="true" @bind-Value="_form.Header" Label="Title" Placeholder="@App.Title" Class="mt-2" MaxLength="AppCardAdmin.MaxHeaderLength" />
+                    <MudSwitch T="bool" @bind-Value="_form.HeaderToggle" Color="Color.Primary" Class="mt-2" Label="Show the title" />
+                    @if (App.HasLimit)
+                    {
+                        <MudNumericField T="int" Immediate="true" @bind-Value="_form.Limit" Label="Entries to show" Min="1" Max="AppCardAdmin.MaxLimit" Class="mt-4" />
+                    }
+                    <MudSwitch T="bool" @bind-Value="_form.ShowLink" Color="Color.Primary" Class="mt-2" Label="@($"An \"Open {App.Title}\" link under the card")" />
+                    <MudTextField T="string" Immediate="true" @bind-Value="_form.LinkUrl" Label="Link address (optional)" Class="mt-2" Disabled="@(!_isAdmin || !_form.ShowLink)"
+                                  MaxLength="AppCardAdmin.MaxUrlLength" HelperText="Where people open it in their browser, when that isn't the address above." />
+                    <RefreshField @bind-Seconds="_refreshSeconds" DefaultSeconds="DefaultSeconds" Class="mt-4" />
+                </MudCardContent>
+            </MudCard>
+        }
+
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
+
+@code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _form, _secret, _refreshSeconds };
+
+    private Task DiscardAsync() => LoadAsync();
+
+    /// <summary>The widget type, whose <see cref="AppCardApp"/> this page edits.</summary>
+    [Parameter, EditorRequired]
+    public string Type { get; set; } = string.Empty;
+
+    [Inject]
+    private HomepageWidgets Widgets { get; set; } = default!;
+
+    private AppCardApp? _app;
+
+    private AppCardApp App => _app ??= ((AppCardWidget)Widgets.Find(Type)!.Create()).AppCard;
+
+    private int DefaultSeconds => Widgets.Find(Type)!.Attribute.RefreshSeconds;
+
+    /// <summary>What the card shows, in a sentence.</summary>
+    [Parameter, EditorRequired]
+    public string Description { get; set; } = string.Empty;
+
+    private AppCardSettings? _form;
+    private string? _secret;
+    private int _refreshSeconds;
+    private bool _isAdmin;
+    private bool _busy;
+    private (bool Ok, string Message)? _test;
+
+    private protected override async Task LoadAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<HomePortDb>();
+        _isAdmin = await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is { GroupId: GroupLevels.Admin };
+        _form = await services.GetRequiredService<SettingsStore>().GetAsync<AppCardSettings>(App.Section, CancellationToken.None);
+        _secret = App.SecretName is { } name && await services.GetRequiredService<SecretStore>().ExistsAsync(name) ? SecretStore.Masked : string.Empty;
+        // Never saved: the card refreshes as its widget says until someone picks another interval.
+        var saved = await db.Settings.AsNoTracking().AnyAsync(s => s.Name == App.Section);
+        _refreshSeconds = saved ? _form.RefreshMs / 1000 : DefaultSeconds;
+        _saved.Take(Snapshot);
+    }
+
+    private AppCardSettings Form()
+    {
+        _form!.RefreshMs = _refreshSeconds * 1000;
+        return _form;
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            var form = Form();
+            var secret = _secret;
+            await ChangeInScopeAsync((services, caller) => AppCardAdmin.SaveAsync(services, App, caller, form, secret, CancellationToken.None), $"{App.Title} settings saved");
+        }
+        catch (Exception)
+        {
+            // An exception here would end the page's connection; nothing about it is shown.
+            Snackbar.Add("Something went wrong while saving. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        _test = null;
+        try
+        {
+            // A fresh scope per test; the caller is checked again first, as for every change.
+            await using var scope = Scopes.CreateAsyncScope();
+            _test = await AppCardAdmin.TestAsync(scope.ServiceProvider, App, Caller, Form(), _secret, CancellationToken.None);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
