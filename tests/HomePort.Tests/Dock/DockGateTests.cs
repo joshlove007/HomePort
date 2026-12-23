@@ -61,6 +61,7 @@ public sealed class DockGateTests
         });
         Assert.Contains("Pass the Organizr cookie", (await DockGate.ReadAsync(services, App, Host, Ct)).Problem, StringComparison.Ordinal);
         Assert.Contains("same site", (await DockGate.ReadAsync(services, App, new Uri("https://homepage.other.test"), Ct)).Problem, StringComparison.Ordinal);
+        Assert.Contains("trailing dot", (await DockGate.ReadAsync(services, new Uri("https://ship.example.test./"), Host, Ct)).Problem, StringComparison.Ordinal);
     }
 
     [Fact]

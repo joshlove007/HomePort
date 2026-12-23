@@ -63,7 +63,11 @@ internal static class DockGate
             ? (found.CookieAllowList.Count == 0 ? "No app cookies (the list is empty)." : string.Join(", ", found.CookieAllowList))
             : "All cookies the browser sends, except HomePort's own credentials.";
         string? problem = null;
-        if (active && (app.Scheme != Uri.UriSchemeHttps || !app.IsDefaultPort || host.Scheme != Uri.UriSchemeHttps || !DockSites.SameSite(app.IdnHost, host.IdnHost)))
+        if (active && app.IdnHost.EndsWith('.'))
+        {
+            problem = "Gated docking needs the exact gate host without a trailing dot.";
+        }
+        else if (active && (app.Scheme != Uri.UriSchemeHttps || !app.IsDefaultPort || host.Scheme != Uri.UriSchemeHttps || !DockSites.SameSite(app.IdnHost, host.IdnHost)))
         {
             problem = "Gated docking needs HomePort and the app on the same site, both over https, at exactly the gate host on the default port.";
         }
