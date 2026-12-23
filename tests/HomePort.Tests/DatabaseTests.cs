@@ -239,9 +239,11 @@ public sealed class DatabaseTests
             // HomePort on a port of its own: the tab's address has it, the app's host doesn't.
             await InsertAsync(connection, "Tabs", new() { ["Id"] = 3, ["Name"] = "Radarr", ["Url"] = "https://Portal.example.com:8443/radarr/" }, cancel);
             await InsertAsync(connection, "GatedApps", new() { ["Id"] = 4, ["Host"] = "portal.example.com", ["PathPrefix"] = "/radarr", ["BackendUrl"] = "http://192.168.0.25:7878/", ["TabId"] = 3 }, cancel);
-            // The prefix only counts at the start of the path, as a whole segment.
+            // The prefix only counts at the start of the path, as a whole segment: not in a longer name or a query.
             await InsertAsync(connection, "Tabs", new() { ["Id"] = 4, ["Name"] = "Music", ["Url"] = "https://portal.example.com/music-old/?next=/music" }, cancel);
             await InsertAsync(connection, "GatedApps", new() { ["Id"] = 5, ["Host"] = "portal.example.com", ["PathPrefix"] = "/music", ["BackendUrl"] = "http://192.168.0.26/", ["TabId"] = 4 }, cancel);
+            await InsertAsync(connection, "Tabs", new() { ["Id"] = 5, ["Name"] = "Books", ["Url"] = "https://portal.example.com:8443?next=/books" }, cancel);
+            await InsertAsync(connection, "GatedApps", new() { ["Id"] = 6, ["Host"] = "portal.example.com", ["PathPrefix"] = "/books", ["BackendUrl"] = "http://192.168.0.27/", ["TabId"] = 5 }, cancel);
             await InsertAsync(connection, "GateHandshakeCodes", new() { ["Id"] = "code", ["AppId"] = 1, ["SessionId"] = "s" }, cancel);
 
             await migrator.MigrateAsync(all[addresses - 1], cancel);
@@ -249,7 +251,8 @@ public sealed class DatabaseTests
             Assert.Equal(["wiki.example.com"], await ReadAsync(connection, """SELECT "Host" FROM "GatedApps" """, cancel));
             Assert.Empty(await ReadAsync(connection, """SELECT "Id" FROM "GateHandshakeCodes" """, cancel));
             // The tab that opened the path-mode app opens the app itself again; one pointing elsewhere is left alone.
-            Assert.Equal(["http://192.168.0.22:8096/", "https://elsewhere.example.com/", "http://192.168.0.25:7878/", "https://portal.example.com/music-old/?next=/music"],
+            Assert.Equal(["http://192.168.0.22:8096/", "https://elsewhere.example.com/", "http://192.168.0.25:7878/", "https://portal.example.com/music-old/?next=/music",
+                    "https://portal.example.com:8443?next=/books"],
                 await ReadAsync(connection, """SELECT "Url" FROM "Tabs" ORDER BY "Id" """, cancel));
             await connection.CloseAsync();
         }
