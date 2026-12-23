@@ -302,7 +302,11 @@ internal static class GateAdmin
 
             spellings.Add(string.Join('/', parts.Select((part, index) => index == 0 ? part : TitleCase(part))));
             spellings.Add(string.Join('/', parts.Select((part, index) => index == 0 ? part : InverseTitleCase(part))));
-            return spellings.SelectMany(spelling => new[] { (spelling, spelling), (spelling, spelling.TrimEnd('/') + "/homeport-check") });
+            return spellings.SelectMany(spelling => new[]
+            {
+                (AuditRedaction.LooksSecret(path) ? path : spelling, spelling),
+                (AuditRedaction.LooksSecret(path) ? path : spelling, spelling.TrimEnd('/') + "/homeport-check"),
+            });
         }
 
         static string TitleCase(string part) => part.Length == 0 ? part : char.ToUpperInvariant(part[0]) + part[1..].ToLowerInvariant();
