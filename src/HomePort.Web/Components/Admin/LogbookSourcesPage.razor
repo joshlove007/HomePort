@@ -1,0 +1,59 @@
+@page "/admin/logbook/sources"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Logbook sources", Icon = Icons.Material.Outlined.Sensors, Group = "Access", Parent = "/admin/api-tokens", Order = 45)]
+@inherits AdminPage
+@using HomePort.Web.Logbook
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Logbook sources · Admin · HomePort</PageTitle>
+
+<AdminPageShell Title="Logbook sources" Docs="logbook-events.md#5-pairing"
+                Description="Apps that send HomePort signed events. A new one waits here until you compare its six words and approve it.">
+<ChildContent>
+<BrowserZone>
+@if (_sources is null)
+{
+    <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="160px" aria-label="Loading sources" />
+}
+else if (_sources.Count == 0)
+{
+    <MudPaper Outlined="true" Elevation="0">
+        <EmptyState Icon="@Icons.Material.Outlined.Sensors"
+                    Text="No sources yet. Make a service token with logbook:write on API tokens and give it to the app; it registers itself." />
+    </MudPaper>
+}
+else
+{
+    <MudTable T="LogbookSource" Items="_sources" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
+        <HeaderContent>
+            <MudTh>Source</MudTh>
+            <MudTh>Address</MudTh>
+            <MudTh>Token</MudTh>
+            <MudTh>Status</MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd DataLabel="Source">
+                <MudLink Href="@($"{LogbookSources.SourcesPath}/{context.Id}")">@LogbookSourcePage.Shown(context)</MudLink>
+                <div class="mud-text-secondary">@context.Kind · <code>@context.Source[(context.Kind.Length + 3)..][..8]</code></div>
+            </MudTd>
+            <MudTd DataLabel="Address">@context.SourceUrl</MudTd>
+            <MudTd DataLabel="Token">@(context.Token?.Name ?? "Cleared")</MudTd>
+            <MudTd DataLabel="Status"><LogbookSourceStatus Source="context" Now="_now" /></MudTd>
+        </RowTemplate>
+    </MudTable>
+}
+</BrowserZone>
+</ChildContent>
+</AdminPageShell>
+
+@code {
+    private List<LogbookSource>? _sources;
+    private DateTime _now;
+
+    private protected override async Task LoadAsync()
+    {
+        _now = Time.GetUtcNow().UtcDateTime;
+        _sources = await ReadAsync(db => db.LogbookSources.AsNoTracking().Include(s => s.Token).OrderByDescending(s => s.Id).ToListAsync());
+    }
+}
