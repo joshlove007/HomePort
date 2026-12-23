@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223102518_AddLogbookRotation";
+    public override string LastMigrationId => "20261223104053_AddLogbookSilence";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1191,6 +1191,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
 
                 b.Property<byte[]>("RotationHash")
                     .HasColumnType("BLOB");
+
+                b.Property<DateTime?>("SilentSince")
+                    .HasColumnType("TEXT");
 
                 b.Property<string>("Source")
                     .IsRequired()

@@ -67,6 +67,7 @@ internal sealed partial class LogbookNotifier(
             var settings = await SecurityAlertSettings.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), cancellationToken);
             var now = time.GetUtcNow().UtcDateTime;
             var queued = new List<SecurityAlert>();
+            await LogbookSilence.CheckAsync(db, scope.ServiceProvider.GetRequiredService<SettingsStore>(), now, cancellationToken);
             await FinishAsync(db, now, queued, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             var pending = await db.LogbookEntries.Where(e => e.Notify == LogbookNotify.Pending).OrderBy(e => e.Id).Take(Batch)

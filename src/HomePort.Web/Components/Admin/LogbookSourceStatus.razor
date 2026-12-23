@@ -12,6 +12,10 @@ else if (Source.State == LogbookSourceState.Pending)
 {
     <StatusBadge Status="AdminStatus.NeedsSetup" Label="Waiting for approval" />
 }
+else if (Source.SilentSince is not null)
+{
+    <StatusBadge Status="AdminStatus.Problem" Label="Silent" />
+}
 else
 {
     <StatusBadge Status="AdminStatus.Ok" Label="Approved" />
