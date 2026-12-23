@@ -421,7 +421,7 @@ Accounts and groups, with the code and rules of *Admin > Users* and *Admin > Gro
 | --- | --- | --- |
 | `GET /users` | `users` | Every account, by id: `{ "items": [...] }`. |
 | `GET /users/{id}`, `GET /users/by-name/{name}` | `users` | One account (the name ignores case), with its `ETag`. |
-| `POST /users` | `users` | Add an account with a HomePort password: `{ "username", "password", "email", "displayName", "principalName", "otherEmails", "group", "locked", "disabled" }`. Starts in the default group unless `group` says otherwise. `201` with `Location` and `ETag`. Takes `Idempotency-Key`. |
+| `POST /users` | `users` | Add an account with a HomePort password: `{ "username", "password", "email", "displayName", "principalName", "otherEmails", "group", "locked", "disabled" }`. Starts in the default group unless `group` says otherwise. `201` with `Location` and `ETag`. No `Idempotency-Key`, since the body holds a password; on a lost answer, read `GET /users/by-name/{name}`. |
 | `PATCH /users/{id}` | `users` | Change the fields the body gives (not the password). Takes `If-Match`. |
 | `DELETE /users/{id}` | `users` | Delete the account, its sessions, sign-in links and two-factor secret. Takes `If-Match`. `204`. |
 | `PUT /users/{id}/password` | `users`, High | `{ "password" }`: a new HomePort password; every session of the account ends. `204`. |
@@ -441,7 +441,8 @@ name (`"Power User"`). The `ETag` leaves out `lastLogin`.
   changes their own group, locks or deletes themselves, and the last Admin stays.
 - **High risk** (`admin:high` from a token, `403` `auth.high-risk` without it): anything about an Admin's or Co-Admin's
   account, making someone an Admin or Co-Admin (adding one too), letting a locked or disabled account sign in again,
-  changing someone's email address (password recovery sends there), setting a password, resetting two-factor sign-in,
+  renaming an account or changing its email address (directory sign-in and the apps behind HomePort go by the name, and
+  password recovery sends to the address), setting a password, resetting two-factor sign-in,
   and making Co-Admin the group new accounts start in. Locking, disabling, narrowing a group and signing out someone who isn't an Admin or Co-Admin are Normal.
 - Every change is audited as on the pages (`user.create`, `user.update`, `user.password-reset`, `user.signout-all`,
   `user.2fa.reset`, `user.delete`, `group.*`) with the token in `Via`, so the security alerts for new Admins follow it.

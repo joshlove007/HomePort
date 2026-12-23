@@ -94,7 +94,8 @@ public sealed class PeopleApiTests : IClassFixture<HomePortFactory>
         using var twoFactor = await SendAsync(HttpMethod.Post, $"/users/{person.Id}/reset-2fa", token);
         using var signOutAdmin = await SendAsync(HttpMethod.Delete, $"/users/{admin.Id}/sessions", token);
         using var email = await SendAsync(HttpMethod.Patch, $"/users/{person.Id}", token, """{ "email": "someone.else@example.test" }""");
-        Assert.All([makeAdmin, promote, touchAdmin, password, twoFactor, signOutAdmin, email], response => Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode));
+        using var rename = await SendAsync(HttpMethod.Patch, $"/users/{person.Id}", token, $$"""{ "username": "{{Unique("api-taken-over")}}" }""");
+        Assert.All([makeAdmin, promote, touchAdmin, password, twoFactor, signOutAdmin, email, rename], response => Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode));
         Assert.Equal("auth.high-risk", await CodeAsync(promote));
         Assert.Equal("auth.high-risk", await CodeAsync(password));
 
@@ -108,7 +109,7 @@ public sealed class PeopleApiTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task A_token_never_makes_identifiers_trusted_and_creates_accounts_locked_when_asked()
     {
-        var (token, _) = await TokenAsync(AgentScopes.Users);
+        var (token, _) = await RawTokenAsync(AgentScopes.Users, AgentScopes.AdminHigh);
         var person = await _factory.AddUserAsync(Unique("api-trust"), GroupLevels.User);
         await _factory.UpdateAsync(async db =>
         {

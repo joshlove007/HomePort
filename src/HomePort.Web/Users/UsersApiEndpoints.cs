@@ -4,7 +4,6 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Gate.Proxy;
-using HomePort.Web.Users.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -81,7 +80,6 @@ internal static class UsersApiEndpoints
 
         users.MapPost("/", CreateAsync)
             .RequireAdminApi(AgentScopes.Users)
-            .WithIdempotency()
             .WithName("users.create")
             .Accepts<UserBody>("application/json")
             .WithSummary("Add an account with a HomePort password; making an Admin or Co-Admin is High risk")
@@ -321,15 +319,19 @@ internal static class UsersApiEndpoints
 
     /// <summary>
     /// High-risk parts of a change to <paramref name="user"/> that <paramref name="form"/> makes, for a token: anything about an
-    /// Admin or Co-Admin, making one, letting a locked or disabled account sign in again, and changing the primary email
-    /// (password recovery sends there, so it's as good as setting the password).
+    /// Admin or Co-Admin, making one, letting a locked or disabled account sign in again, and renaming an account or changing
+    /// its primary email. Directory sign-in and the apps behind HomePort go by the user name, and password recovery sends to
+    /// the email, so either is as good as taking the account over.
     /// </summary>
     private static AdminError? HighRiskChange(AdminCall call, User user, UserForm form) =>
         user.GroupId <= GroupLevels.CoAdmin ? call.HighRisk("Changing an Admin's or Co-Admin's account", HighRefusal)
         : form.GroupId <= GroupLevels.CoAdmin ? call.HighRisk("Making someone an Admin or Co-Admin", HighRefusal)
         : (user.Locked && !form.Locked) || (user.Disabled && !form.Disabled) ? call.HighRisk("Letting a locked or disabled account sign in again", HighRefusal)
-        : UserIdentity.Key(user.Email ?? "") != UserIdentity.Key(form.Email ?? "") ? call.HighRisk("Changing an account's email address", HighRefusal)
+        : !string.Equals(form.Username.Trim(), user.Username, StringComparison.Ordinal) ? call.HighRisk("Renaming an account", HighRefusal)
+        : !UserRules.SameIdentifier(Trimmed(user.Email), Trimmed(form.Email)) ? call.HighRisk("Changing an account's email address", HighRefusal)
         : null;
+
+    private static string? Trimmed(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     /// <summary>Runs shared code that audits without a Via, then gives its entries this call's Via.</summary>
     private static async Task<AdminError?> StampedAsync(AdminCall call, Func<Task<AdminError?>> change, CancellationToken cancellationToken)
