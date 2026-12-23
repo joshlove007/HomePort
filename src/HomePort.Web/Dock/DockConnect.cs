@@ -539,7 +539,17 @@ internal static class DockConnect
             }
 
             await db.SaveChangesAsync(cancellationToken);
-            if (!request.Gated)
+            if (request.Gated)
+            {
+                var (address, addressError) = await AppAddresses.SyncGatedAsync(db, admin, services.GetRequiredService<TimeProvider>(), tab);
+                if (addressError is not null)
+                {
+                    return addressError;
+                }
+
+                gateChanged = address is not null;
+            }
+            else
             {
                 var (address, addressError) = await AppAddresses.SyncAsync(db, services, admin, services.GetRequiredService<TimeProvider>(), tab, new AppAddressRequest());
                 if (addressError is not null)
