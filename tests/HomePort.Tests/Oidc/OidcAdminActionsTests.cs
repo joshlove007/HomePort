@@ -45,6 +45,21 @@ public sealed class OidcAdminActionsTests : IDisposable
     }
 
     [Fact]
+    public async Task Saving_too_many_valid_pins_explains_the_limit_separately_from_a_bad_thumbprint()
+    {
+        await _test.ConfigureAsync();
+        var admin = await CallerAsync(await _test.AddUserAsync("pins-admin", GroupLevels.Admin));
+        var settings = await _test.WithDbAsync(db => new SettingsStore(db, TimeProvider.System).GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor("keycloak"), Ct));
+        settings.PinnedKeys = [.. Enumerable.Range(0, OidcKeyPins.MaxPins).Select(i =>
+            System.Buffers.Text.Base64Url.EncodeToString(System.Security.Cryptography.SHA256.HashData([(byte)i])))];
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", settings, "synthetic", Ct));
+        settings.PinnedKeys.Add(System.Buffers.Text.Base64Url.EncodeToString(System.Security.Cryptography.SHA256.HashData([(byte)OidcKeyPins.MaxPins])));
+        Assert.Equal(OidcAdminActions.TooManyPins, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", settings, "synthetic", Ct));
+        settings.PinnedKeys = ["bad"];
+        Assert.Equal(OidcAdminActions.InvalidPin, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", settings, "synthetic", Ct));
+    }
+
+    [Fact]
     public async Task Only_admins_change_providers_certificates_and_other_peoples_links()
     {
         await _test.ConfigureAsync();

@@ -371,6 +371,21 @@ public sealed class PlexWidgetTests : IDisposable
     }
 
     [Theory]
+    [InlineData(".%20", ".")]
+    [InlineData("..%20", "..")]
+    public async Task Dot_queries_padded_by_the_card_reach_the_search_route(string segment, string query)
+    {
+        await _app.SetUpAsync();
+        await UseMediaSearchAsync(true, "4");
+        using var user = await _app.ClientAsync("plex-dot", GroupLevels.User);
+
+        (await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/search/" + segment)).AssertSuccess(null);
+
+        Assert.StartsWith("/search?query=" + Uri.EscapeDataString(query) + "&",
+            _app.Fake.Requests.Single(request => request.PathAndQuery.StartsWith("/search?", StringComparison.Ordinal)).PathAndQuery, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("/api/v2/homepage/plex/search/AC%2FDC", "AC%2FDC", "AC/DC")]
     [InlineData("/api/v2/homepage/plex/search/AC%2fDC?x=1", "AC%2fDC", "AC/DC")]
     // A typed "%2F" arrives as %252F: decoded once it's "%2F" again, never a slash.

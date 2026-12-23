@@ -1203,8 +1203,8 @@ What the API refuses, as the editor does:
   the same one, would publish that one); turning an app back on; turning `identityHeaders` on (the app then trusts
   who HomePort says is signed in; turning it off is Normal); and the gate's own
   settings need a token with `admin:high` (`403` `auth.high-risk` otherwise). An Admin's session decides by level, as on
-  the page. Everything else (timeouts, upload limit, framing, cookies, the bar, maintenance, turning an app off) only
-  needs `gate:write`. A preview tells you up front: `highRisk: true`.
+  the page. Everything else (timeouts, upload limit, framing, cookies, the bar, turning an app off) only
+  needs `gate:write`. Maintenance is read-only through the API; change it on Admin > Gate. A preview tells you up front: `highRisk: true`.
 - **Owners.** A token limited to one owner (Rigging's) only changes that owner's apps (`403` `owner.not-yours`), and
   apps it imports belong to that owner.
 

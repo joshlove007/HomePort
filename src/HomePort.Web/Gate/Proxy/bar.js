@@ -467,14 +467,25 @@
     };
     // Every minimum first, so a shell that's only at least the window high, and the children it stretches, no longer
     // measure as the window's height; then the heights, innermost first, so a window-high child doesn't hold its parent.
-    const shells = [...new Set([document.body, ...document.body.children].flatMap(child => [child, ...child.children]))]
+    const shells = [document.body, ...document.body.getElementsByTagName('*')]
       .filter(target => target !== host && target instanceof HTMLElement && !/^(fixed|absolute|sticky)$/.test(getComputedStyle(target).position))
       .reverse();
     for (const target of [...shells, html]) {
       fitHeight(target, 'min-height');
     }
+    const scrollShells = new Set();
+    for (const target of shells) {
+      const style = getComputedStyle(target);
+      if (Math.abs(parseFloat(style.height) - windowHeight) < 1 && /^(auto|scroll|hidden)$/.test(style.overflowY)) {
+        for (let parent = target.parentElement; parent && parent !== html; parent = parent.parentElement) {
+          scrollShells.add(parent);
+        }
+      }
+    }
     for (const target of [...shells, html]) {
-      fitHeight(target, 'height');
+      if (!scrollShells.has(target)) {
+        fitHeight(target, 'height');
+      }
     }
     // A drawer as high as the window (top 0, height 100vh) that moved down would end below it: it ends at the bottom.
     // Fixed elements only: a sticky one's place depends on the scrolling, and it stays in the page's flow.
