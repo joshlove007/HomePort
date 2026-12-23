@@ -16,7 +16,7 @@
 <MudStack Spacing="3" Class="hp-form-column">
     <MudTextField T="string" Value="_text" ValueChanged="Typed" Label="services.yaml, conf.yml or a Homarr config" Lines="10" Variant="Variant.Outlined"
                   MaxLength="DashboardImport.MaxPasteLength" HelperText="Paste it here, or choose the file below (needed over 100,000 characters)." />
-    <DropZone Id="dashboard-file" What="the file" Accept=".yaml,.yml,.json" MaxBytes="DashboardImport.MaxLength" OnChange="ReadFileAsync" Selected="@_file?.Name" />
+    <DropZone Id="dashboard-file" What="the file" Accept=".yaml,.yml,.json" MaxBytes="DashboardImport.MaxLength" OnChange="ReadFileAsync" OnRejected="Rejected" Selected="@_file?.Name" />
     <div>
         <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="PreviewAsync">Preview</MudButton>
     </div>
@@ -79,14 +79,33 @@
     private protected override async Task LoadAsync() =>
         _groups = await ReadAsync(db => db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync());
 
-    private void Typed(string text) => (_text, _file) = (text, null);
+    private void Typed(string text) => Use(text, null);
 
     private async Task ReadFileAsync(InputFileChangeEventArgs e)
     {
-        using var reader = new StreamReader(e.File.OpenReadStream(DashboardImport.MaxLength));
-        _file = (e.File.Name, await reader.ReadToEndAsync());
+        Use(_text, null);
+        try
+        {
+            using var reader = new StreamReader(e.File.OpenReadStream(DashboardImport.MaxLength));
+            _file = (e.File.Name, await reader.ReadToEndAsync());
+        }
+        catch (IOException)
+        {
+            _problem = "That file couldn't be read. Try again.";
+            return;
+        }
+
         await PreviewAsync();
     }
+
+    private void Rejected(string problem)
+    {
+        Use(_text, null);
+        _problem = problem;
+    }
+
+    // A preview only ever shows what's there to import now.
+    private void Use(string text, (string, string)? file) => (_text, _file, _rows, _problem) = (text, file, [], null);
 
     private async Task PreviewAsync()
     {
