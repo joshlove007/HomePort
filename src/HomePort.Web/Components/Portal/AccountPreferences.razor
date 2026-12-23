@@ -21,7 +21,7 @@
     </section>
 
     @* Posted as a normal form and answered with a redirect, so the page (and its header) is drawn again with the new choice. *@
-    <form method="post" @formname="account-navigation" @onsubmit="SaveNavigationAsync" data-enhance="false" class="hp-account-card">
+    <form method="post" @formname="account-navigation" @onsubmit="SaveNavigationAsync" data-enhance="false" class="hp-account-card" hidden="@_frontDoor">
         <AntiforgeryToken />
         <fieldset class="hp-account-choices">
             <legend><h2>Navigation</h2></legend>
@@ -78,6 +78,7 @@
     private string? Saved { get; set; }
 
     private bool _noAppSearch;
+    private bool _frontDoor;
 
     private string _choice = string.Empty;
     private string _siteDefault = PortalNavigation.Sidebar;
@@ -100,7 +101,9 @@
     protected override async Task OnInitializedAsync()
     {
         _theme = HeaderTheme.From(HttpContext);
-        _siteDefault = PortalNavigation.Resolve((await Settings.GetAsync<PortalSettings>(PortalSettings.Section, HttpContext.RequestAborted)).NavigationStyle, null);
+        var portal = await Settings.GetAsync<PortalSettings>(PortalSettings.Section, HttpContext.RequestAborted);
+        _frontDoor = portal.IsFrontDoor;
+        _siteDefault = PortalNavigation.Resolve(portal.NavigationStyle, null);
         if (CurrentUser.From(HttpContext).Id is { } id)
         {
             var mine = await Settings.GetAsync<UserPortalSettings>(PortalNavigation.UserSection(id), HttpContext.RequestAborted);
@@ -112,6 +115,10 @@
     private async Task SaveNavigationAsync()
     {
         if (CurrentUser.From(HttpContext).Id is not { } id)
+        {
+            return;
+        }
+        if (await PortalMode.IsFrontDoorAsync(Settings, HttpContext.RequestAborted))
         {
             return;
         }

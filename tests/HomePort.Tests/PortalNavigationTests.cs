@@ -163,6 +163,30 @@ public sealed class PortalNavigationTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Front_door_hides_navigation_and_keeps_the_saved_full_portal_choice()
+    {
+        using var factory = new HomePortFactory();
+        var user = await factory.AddUserAsync("frontdoor-nav", GroupLevels.User);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        await store.SaveAsync(PortalNavigation.UserSection(user.Id), new UserPortalSettings { NavigationStyle = "sidebar" }, Ct);
+        await store.SaveAsync(PortalSettings.Section, new PortalSettings { Mode = PortalMode.FrontDoor }, Ct);
+        using var client = await factory.SignedInClientAsync(user);
+        var url = new Uri("/account/preferences", UriKind.Relative);
+
+        var page = await client.GetStringAsync(url, Ct);
+        Assert.Matches("<form[^>]*class=\"hp-account-card\"[^>]*hidden", page);
+        Assert.Contains("name=\"NavigationChoice\"", page, StringComparison.Ordinal);
+        using var stale = await SigninFixture.PostFormAsync(client, "203.0.113.7", url, page, "account-navigation", ("NavigationChoice", "launcher"));
+        Assert.Equal(HttpStatusCode.OK, stale.StatusCode);
+        Assert.Equal("sidebar", (await store.GetAsync<UserPortalSettings>(PortalNavigation.UserSection(user.Id), Ct)).NavigationStyle);
+        await store.SaveAsync(PortalSettings.Section, new PortalSettings(), Ct);
+        var full = await client.GetStringAsync(url, Ct);
+        Assert.DoesNotMatch("<form[^>]*class=\"hp-account-card\" hidden>", full);
+        Assert.Contains("value=\"sidebar\" checked", full, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Launcher_lists_only_the_callers_tabs_grouped_by_category()
     {
         await _factory.UpdateAsync(db =>
