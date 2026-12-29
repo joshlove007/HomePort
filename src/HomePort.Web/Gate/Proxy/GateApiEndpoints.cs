@@ -295,12 +295,16 @@ internal static class GateApiEndpoints
             return new("No change", null, null);
         }
 
-        if (GateImport.TouchesAccess(changed, app!) && AppRisk(call, app!, "Changing who gets into an app") is { } high)
+        // Claiming a new host name is only the call's own business while nobody else uses it.
+        var claims = changed.Any(field => field.Split(' ')[0] == nameof(GatedApp.Host));
+        var pastOwn = app!.PassPortalCookies || app.AllowLocalBackend || call.Trust is not null && claims && await HostTakenAsync(call, app.Host, cancellationToken);
+
+        if (GateImport.TouchesAccess(changed, app) && AppRisk(call, pastOwn, "Changing who gets into an app") is { } high)
         {
             return new(null, null, high);
         }
 
-        if (GateImport.TurnsOnIdentityHeaders(changed, app!) && AppRisk(call, app!, IdentityHeadersRisk) is { } trusted)
+        if (GateImport.TurnsOnIdentityHeaders(changed, app) && AppRisk(call, pastOwn, IdentityHeadersRisk) is { } trusted)
         {
             return new(null, null, trusted);
         }
@@ -570,19 +574,40 @@ internal static class GateApiEndpoints
         call.HighRisk(what, Refusal(what));
 
     /// <summary>
-    /// <see cref="HighRisk"/> for one of the call's own apps, which a trusted token may change without approval unless
-    /// the app gets HomePort's cookie or uses a local backend: those reach past its own items.
+    /// <see cref="HighRisk"/> for the call's own app, which a trusted token may change without approval unless the change
+    /// reaches past its own items (<paramref name="pastOwn"/>): the app gets HomePort's cookie, uses a local backend, or
+    /// takes a host name someone else uses.
     /// </summary>
-    private static AdminError? AppRisk(AdminCall call, GatedApp app, string what) =>
-        app.PassPortalCookies || app.AllowLocalBackend ? HighRisk(call, what) : call.HighRiskOnOwnItem(what, Refusal(what));
+    private static AdminError? AppRisk(AdminCall call, bool pastOwn, string what) =>
+        pastOwn ? HighRisk(call, what) : call.HighRiskOnOwnItem(what, Refusal(what));
+
+    /// <summary>One of HomePort's own extra names, or a host a tab that isn't the call's opens.</summary>
+    private static async Task<bool> HostTakenAsync(AdminCall call, string host, CancellationToken cancellationToken)
+    {
+        var own = call.Services.GetRequiredService<HomePortOptions>().AdditionalHosts;
+        if (own.Any(name => GateSettings.NormalizeHostName(name ?? string.Empty) == host))
+        {
+            return true;
+        }
+
+        var owner = call.OwnerScope;
+        var tabs = await call.Db.Tabs.AsNoTracking().Where(t => t.Owner != owner).Select(t => new { t.Url, t.LocalUrl }).ToListAsync(cancellationToken);
+        return tabs.SelectMany(tab => new[] { tab.Url, tab.LocalUrl }).Any(url =>
+            Uri.TryCreate(url, UriKind.Absolute, out var address) && GateSettings.NormalizeHostName(address.IdnHost) == host);
+    }
 
     /// <summary><see cref="AppRisk"/> for every app an import changes; its LAN networks are gate-wide, never waived.</summary>
     private static async Task<AdminError?> ImportRiskAsync(AdminCall call, GateImportPlan plan, CancellationToken cancellationToken)
     {
         var hosts = plan.Changes.Where(change => change.ChangesAccess).Select(change => change.Host).ToList();
-        var pastOwnApps = plan.LanChange is not null || await call.Db.GatedApps.AnyAsync(
+        var pastOwn = plan.LanChange is not null || await call.Db.GatedApps.AnyAsync(
             a => a.PathPrefix == null && hosts.Contains(a.Host) && (a.PassPortalCookies || a.AllowLocalBackend), cancellationToken);
-        return pastOwnApps ? HighRisk(call, ImportRisk) : call.HighRiskOnOwnItem(ImportRisk, Refusal(ImportRisk));
+        foreach (var added in plan.Changes.Where(change => change.Action == "Add" && call.Trust is not null))
+        {
+            pastOwn = pastOwn || await HostTakenAsync(call, added.Host, cancellationToken);
+        }
+
+        return AppRisk(call, pastOwn, ImportRisk);
     }
 
     private static string Refusal(string what) => $"{what} is High risk: it needs a token with admin:high, or an Admin on the gate page.";

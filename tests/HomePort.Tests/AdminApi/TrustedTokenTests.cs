@@ -107,11 +107,20 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
             Import(cookieHost, """ "mode": "open" """));
         using var local = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token,
             Import(Unique("local") + ".example.com", """ "allowLocalBackend": true """, "http://127.0.0.1:8080"));
+        // A host one of HomePort's own tabs opens isn't free for the taking, new or renamed.
+        var taken = Unique("taken") + ".example.com";
+        await Factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = taken, Url = $"https://{taken}/" });
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var claimed = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token, Import(taken, """ "mode": "open" """));
+        using var renamed = await SendAsync(HttpMethod.Patch, $"/gate/apps/{fixture.Apps["rigged.example.com"]}", token, $$"""{ "host": "{{taken}}" }""");
         using var settings = await SendAsync(HttpMethod.Put, "/gate/settings", token, """{ "proxyEnabled": false }""");
         using var theirs = await SendAsync(HttpMethod.Patch, $"/gate/apps/{other}", token, """{ "enabled": false }""");
         using var announcement = await SendAsync(HttpMethod.Post, "/announcements", token, """{ "title": "x", "text": "y" }""");
 
-        foreach (var response in new[] { lan, cookie, cookieImport, local, settings })
+        foreach (var response in new[] { lan, cookie, cookieImport, local, claimed, renamed, settings })
         {
             Assert.Equal("auth.high-risk", await CodeAsync(response));
         }
