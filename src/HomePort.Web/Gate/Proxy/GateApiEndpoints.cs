@@ -462,7 +462,12 @@ internal static class GateApiEndpoints
                 return importError ?? (IsHighRisk(applied) ? await ImportRiskAsync(call, applied!, saved, cancellationToken) : null);
             }, cancellationToken);
             db.ChangeTracker.Clear();
-            plan = applied!;
+            if (applied is null)
+            {
+                return error!.ToProblem();
+            }
+
+            plan = applied;
             if (error is null)
             {
                 await ReloadAsync(call);

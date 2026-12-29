@@ -203,24 +203,27 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
         Assert.False(await Factory.QueryAsync(db => db.AuditLog.AnyAsync(a => a.Via == $"api:{id}" && a.Action == ApiTokenTrust.AppliedAction, Cancel)));
     }
 
-    [Fact]
-    public async Task Turning_it_off_stops_a_request_already_in_flight()
+    [Theory]
+    [InlineData("/categories", """{ "name": "Media", "image": "plugins/images/tabs/x.png" }""")]
+    [InlineData("/gate/import?preview=false", """{ "format": "homeport-gate/1.1", "apps": [{ "host": "late.example.com", "upstream": "http://192.168.0.29" }] }""")]
+    public async Task Turning_it_off_stops_a_request_already_in_flight(string path, string body)
     {
         var hook = new BeforeWrite();
         await using var factory = new HomePortFactory { TestServices = services => services.ConfigureDbContext<HomePortDb>(o => o.AddInterceptors(hook)) };
         var owner = await factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
-        var (token, id) = await ServiceTokenAsync(owner, "rigging", factory, AgentScopes.Read, AgentScopes.ConfigPlan);
+        var (token, id) = await ServiceTokenAsync(owner, "rigging", factory, AgentScopes.Read, AgentScopes.ConfigPlan, AgentScopes.GateWrite);
         await factory.UpdateAsync(db => db.ApiTokens.Where(t => t.Id == id).ExecuteUpdateAsync(s => s.SetProperty(t => t.TrustedSince, DateTime.UtcNow), Cancel));
         hook.Before = () => factory.UpdateAsync(db => db.ApiTokens.Where(t => t.Id == id)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.TrustedSince, (DateTime?)null), Cancel));
         using var client = factory.AnonymousClient();
-        using var request = AdminApiTests.Request(HttpMethod.Post, Base + "/categories", token);
-        request.Content = new StringContent("""{ "name": "Media", "image": "plugins/images/tabs/x.png" }""", Encoding.UTF8, "application/json");
+        using var request = AdminApiTests.Request(HttpMethod.Post, Base + path, token);
+        request.Content = new StringContent(body, Encoding.UTF8, "application/json");
 
         using var response = await client.SendAsync(request, Cancel);
 
         Assert.Equal("auth.high-risk", await CodeAsync(response));
-        Assert.False(await factory.QueryAsync(db => db.Categories.AnyAsync(c => c.Name == "Media", Cancel)));
+        Assert.False(await factory.QueryAsync(async db => await db.Categories.AnyAsync(c => c.Name == "Media", Cancel) ||
+                                                          await db.GatedApps.AnyAsync(a => a.Host == "late.example.com", Cancel)));
     }
 
     [Fact]
