@@ -124,10 +124,11 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
             var settings = new SettingsStore(db, TimeProvider.System);
             var gate = await settings.GetAsync<GateSettings>(GateSettings.Section, Cancel);
             gate.Hosts.Add(listed);
+            gate.Hosts.Add("*.lab.example.com");
             await settings.SaveAsync(GateSettings.Section, gate, Cancel);
         });
         var elsewhere = new List<HttpStatusCode>();
-        foreach (var host in new[] { "homeport", "127.0.0.1", listed, "x.other.test" })
+        foreach (var host in new[] { "homeport", "127.0.0.1", listed, "a.lab.example.com", "x.other.test" })
         {
             using var response = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token, Import(host, """ "mode": "open" """));
             elsewhere.Add(response.StatusCode);
@@ -171,6 +172,14 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
 
     private async Task<(string Token, int Id)> WiringTokenAsync(bool trusted)
     {
+        // As on a real install: apps live under the app domain.
+        await Factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            var gate = await settings.GetAsync<GateSettings>(GateSettings.Section, Cancel);
+            gate.AppDomain = "example.com";
+            await settings.SaveAsync(GateSettings.Section, gate, Cancel);
+        });
         var owner = await Factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
         var made = await ServiceTokenAsync(owner, "rigging", AgentScopes.Read, AgentScopes.ConfigPlan, AgentScopes.GateRead, AgentScopes.GateWrite);
         if (trusted)

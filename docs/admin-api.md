@@ -139,9 +139,9 @@ Still refused, so use a plan:
 
 - the gate-wide settings: `PUT /gate/settings` and an import's `lanNetworks` (`auth.high-risk`);
 - an app that gets HomePort's cookie (only an Admin turns that on) or uses a local backend (`auth.high-risk`);
-- a new host name, or a changed one, unless it's a name under HomePort's own domain (the app domain, the cookie domain
-  or `PublicUrl`'s parent) that isn't one of HomePort's `AdditionalHosts`, a host listed on the Forward auth page, or a
-  host someone else's tab opens (`auth.high-risk`);
+- a new host name, or a changed one, unless it's under the app domain, the cookie domain or `PublicUrl`'s own host, and
+  isn't one of HomePort's `AdditionalHosts`, a host matching the Forward auth page's list (a `*.` entry there covers
+  every new name under it), or a host someone else's tab opens (`auth.high-risk`);
 - bringing back a tab's Dock pairing (`auth.high-risk`);
 - anything that isn't Rigging's (`owner.not-yours`), tab and category order, homepage, announcements, and every other
   area, which keep needing their scopes.

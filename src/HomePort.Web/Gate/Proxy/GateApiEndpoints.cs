@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
+using HomePort.Web.Auth;
 using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -590,14 +591,14 @@ internal static class GateApiEndpoints
     {
         var options = call.Services.GetRequiredService<HomePortOptions>();
         var gate = await new SettingsStore(call.Db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
-        var portal = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var url) && url.HostNameType == UriHostNameType.Dns
-            ? GateSettings.NormalizeHostName(url.IdnHost) : null;
-        var parent = portal?[(portal.IndexOf('.', StringComparison.Ordinal) + 1)..];
-        var underOwnDomain = new[] { gate.AppDomain, options.CookieDomain, parent?.Contains('.', StringComparison.Ordinal) == true ? parent : portal }
+        var portal = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var url) && url.HostNameType == UriHostNameType.Dns ? url.IdnHost : null;
+        // Never PublicUrl's parent: under duckdns.org or synology.me that would be other people's names.
+        var underOwnDomain = new[] { gate.AppDomain, options.CookieDomain, portal }
             .Select(domain => GateSettings.NormalizeHostName(domain ?? string.Empty).TrimStart('.'))
             .Any(domain => domain.Contains('.', StringComparison.Ordinal) && host.EndsWith("." + domain, StringComparison.Ordinal));
         if (!underOwnDomain || System.Net.IPAddress.TryParse(host, out _) ||
-            options.AdditionalHosts.Concat(gate.Hosts ?? []).Any(name => GateSettings.NormalizeHostName(name ?? string.Empty) == host))
+            options.AdditionalHosts.Any(name => GateSettings.NormalizeHostName(name ?? string.Empty) == host) ||
+            (gate.Hosts ?? []).Any(pattern => ReturnUrls.HostMatches(host, pattern ?? string.Empty)))
         {
             return false;
         }
