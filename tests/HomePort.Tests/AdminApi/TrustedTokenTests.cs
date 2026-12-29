@@ -174,7 +174,7 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
             db.GatedApps.AddRange(apps);
             var tab = new Tab { Name = tabName, Url = $"https://{paired}/", Owner = ItemOwner.Rigging };
             var category = new Category { CategoryId = 9100, Name = Unique("cat"), Owner = ItemOwner.Rigging };
-            db.Tabs.AddRange(tab, new Tab { Name = Unique("mine"), Url = "https://{username}.example.com/", CategoryId = 9100 });
+            db.Tabs.AddRange(tab, new Tab { Name = Unique("mine"), Url = "https://{username}-home.example.com/", CategoryId = 9100 });
             db.Categories.Add(category);
             await db.SaveChangesAsync(Cancel);
             (categoryId, pairedTab) = (category.Id, tab.Id);
@@ -189,7 +189,7 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
         }
 
         // A tab of someone else's could open any name its variable stands for.
-        using var claimed = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token, Import("alice.example.com", """ "mode": "open" """));
+        using var claimed = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token, Import("alice-home.example.com", """ "mode": "open" """));
         using var variable = await SendAsync(HttpMethod.Post, "/tabs", token,
             $$"""{ "name": "{{Unique("vars")}}", "url": "https://rigging.example.com/?k={komga}", "image": "plugins/images/tabs/x.png" }""");
         using var pairedGone = await SendAsync(HttpMethod.Delete, $"/tabs/{pairedTab}", token);
