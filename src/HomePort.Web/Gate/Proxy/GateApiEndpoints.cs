@@ -94,7 +94,7 @@ internal static class GateApiEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         gate.MapPatch("/apps/{id:int}", PatchAsync)
-            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin)
+            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin, ownItems: true)
             .WithName("gate.apps.update")
             .WithSummary("Change the fields the body gives, in the import file's words. Changing who gets in needs admin:high")
             .Accepts<GateImportApp>("application/json")
@@ -105,7 +105,7 @@ internal static class GateApiEndpoints
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         gate.MapDelete("/apps/{id:int}", DeleteAsync)
-            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin)
+            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin, ownItems: true)
             .WithName("gate.apps.delete")
             .WithSummary("Delete a gated app. One made for a tab gives the tab its own address back, in a new window")
             .Produces(StatusCodes.Status204NoContent)
@@ -135,7 +135,7 @@ internal static class GateApiEndpoints
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         gate.MapPost("/import", ImportAsync)
-            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin)
+            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin, ownItems: true)
             .AddEndpointFilter(LimitImportBodyAsync)
             .WithIdempotency()
             .WithName("gate.import")
@@ -295,12 +295,12 @@ internal static class GateApiEndpoints
             return new("No change", null, null);
         }
 
-        if (GateImport.TouchesAccess(changed, app!) && HighRisk(call, "Changing who gets into an app") is { } high)
+        if (GateImport.TouchesAccess(changed, app!) && AppRisk(call, app!, "Changing who gets into an app") is { } high)
         {
             return new(null, null, high);
         }
 
-        if (GateImport.TurnsOnIdentityHeaders(changed, app!) && HighRisk(call, IdentityHeadersRisk) is { } trusted)
+        if (GateImport.TurnsOnIdentityHeaders(changed, app!) && AppRisk(call, app!, IdentityHeadersRisk) is { } trusted)
         {
             return new(null, null, trusted);
         }
@@ -455,7 +455,7 @@ internal static class GateApiEndpoints
             error = await AdminWrite.RunAsync(db, async () =>
             {
                 (applied, var importError) = await GateImport.ImportAsync(db, call.Caller, call.Time, options, text, call);
-                return importError ?? (IsHighRisk(applied) ? HighRisk(call, ImportRisk) : null);
+                return importError ?? (IsHighRisk(applied) ? await ImportRiskAsync(call, applied!, cancellationToken) : null);
             }, cancellationToken);
             db.ChangeTracker.Clear();
             plan = applied!;
@@ -567,7 +567,25 @@ internal static class GateApiEndpoints
 
     /// <summary>Refused for a token without <c>admin:high</c>; people (sessions) decide by their level, as on the gate page. A plan notes it.</summary>
     internal static AdminError? HighRisk(AdminCall call, string what) =>
-        call.HighRisk(what, $"{what} is High risk: it needs a token with admin:high, or an Admin on the gate page.");
+        call.HighRisk(what, Refusal(what));
+
+    /// <summary>
+    /// <see cref="HighRisk"/> for one of the call's own apps, which a trusted token may change without approval unless
+    /// the app gets HomePort's cookie or uses a local backend: those reach past its own items.
+    /// </summary>
+    private static AdminError? AppRisk(AdminCall call, GatedApp app, string what) =>
+        app.PassPortalCookies || app.AllowLocalBackend ? HighRisk(call, what) : call.HighRiskOnOwnItem(what, Refusal(what));
+
+    /// <summary><see cref="AppRisk"/> for every app an import changes; its LAN networks are gate-wide, never waived.</summary>
+    private static async Task<AdminError?> ImportRiskAsync(AdminCall call, GateImportPlan plan, CancellationToken cancellationToken)
+    {
+        var hosts = plan.Changes.Where(change => change.ChangesAccess).Select(change => change.Host).ToList();
+        var pastOwnApps = plan.LanChange is not null || await call.Db.GatedApps.AnyAsync(
+            a => a.PathPrefix == null && hosts.Contains(a.Host) && (a.PassPortalCookies || a.AllowLocalBackend), cancellationToken);
+        return pastOwnApps ? HighRisk(call, ImportRisk) : call.HighRiskOnOwnItem(ImportRisk, Refusal(ImportRisk));
+    }
+
+    private static string Refusal(string what) => $"{what} is High risk: it needs a token with admin:high, or an Admin on the gate page.";
 
     /// <summary>Why turning on an app's identity headers needs an Admin: the approval page's and a token's refusal's words.</summary>
     internal const string IdentityHeadersRisk =

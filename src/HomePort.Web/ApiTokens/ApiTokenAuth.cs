@@ -41,6 +41,9 @@ internal static partial class ApiTokenAuth
         /// <summary>The only owner whose items it may change (<see cref="ApiToken.OwnerScope"/>); null for no limit.</summary>
         public string? OwnerScope { get; init; }
 
+        /// <summary>An Admin let it change its own items without approval (<see cref="ApiTokenTrust"/>).</summary>
+        public bool Trusted { get; init; }
+
         /// <summary>How the audit log and forward auth name the caller.</summary>
         public string Username => "API token: " + Name;
     }
@@ -111,7 +114,7 @@ internal static partial class ApiTokenAuth
             .Where(t => t.TokenHash == hash)
             .Select(t => new
             {
-                t.Id, t.Name, t.Scopes, t.Kind, t.OwnerScope, t.Expires, t.Revoked, t.LastUsed, t.AllowedNetworks, t.UserId,
+                t.Id, t.Name, t.Scopes, t.Kind, t.OwnerScope, t.TrustedSince, t.Expires, t.Revoked, t.LastUsed, t.AllowedNetworks, t.UserId,
                 t.User!.Username, t.User.GroupId, t.User.Locked, t.User.Disabled,
             })
             .FirstOrDefaultAsync(cancellationToken);
@@ -153,7 +156,15 @@ internal static partial class ApiTokenAuth
 
         // Where it was used from as far as HomePort can vouch: never an untrusted proxy's address.
         services.GetRequiredService<ApiTokenUsage>().Note(row!.Id, row.LastUsed, now, AdminApi.ClientAddress.Verified(http)?.ToString());
-        return new Caller(row.Id, row.Name, ApiTokenScopes.Parse(row.Scopes)) { OwnerId = row.UserId, OwnerName = row.Username, Kind = row.Kind, OwnerScope = row.OwnerScope };
+        var scopes = ApiTokenScopes.Parse(row.Scopes);
+        return new Caller(row.Id, row.Name, scopes)
+        {
+            OwnerId = row.UserId,
+            OwnerName = row.Username,
+            Kind = row.Kind,
+            OwnerScope = row.OwnerScope,
+            Trusted = row.TrustedSince is not null && ApiTokenTrust.Eligible(row.Kind, row.OwnerScope, scopes),
+        };
     }
 
     /// <summary>Whether <paramref name="address"/> is in one of the token's networks (any address when it has none).</summary>

@@ -447,7 +447,31 @@ internal static partial class PendingRestore
         }
 
         ClearHighRiskTokens(connection, objects);
+        ClearTokenTrust(connection, objects);
         return ClearRecoveryCodes(connection, objects);
+    }
+
+    /// <summary>
+    /// Turns "apply without approval" off on the archive's API tokens: one turned off after the export would otherwise be
+    /// on again. An Admin turns it back on with their code.
+    /// </summary>
+    private static void ClearTokenTrust(SqliteConnection connection, List<(string Type, string Name)> objects)
+    {
+        if (objects.FirstOrDefault(o => o.Type == "table" && string.Equals(o.Name, "ApiTokens", StringComparison.OrdinalIgnoreCase)) is not { Name: { } tokens })
+        {
+            return;
+        }
+
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM pragma_table_info($table) WHERE name = 'TrustedSince' COLLATE NOCASE";
+        command.Parameters.AddWithValue("$table", tokens);
+        if (Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture) == 0)
+        {
+            return;
+        }
+
+        command.CommandText = $"UPDATE {Quote(tokens)} SET TrustedSince = NULL";
+        command.ExecuteNonQuery();
     }
 
     /// <summary>

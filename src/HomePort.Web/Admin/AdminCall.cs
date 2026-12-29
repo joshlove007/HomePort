@@ -172,6 +172,18 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
     }
 
     /// <summary>
+    /// Set when a trusted token calls a route that changes its own items (<see cref="ApiTokens.ApiTokenTrust"/>).
+    /// </summary>
+    public ApiTokens.TrustedUse? Trust { get; init; }
+
+    /// <summary>
+    /// <see cref="HighRisk"/> for a change to one of the call's own items (<see cref="MayChange"/> already checked),
+    /// which a trusted token may make without approval.
+    /// </summary>
+    public AdminError? HighRiskOnOwnItem(string what, string refusal) =>
+        HighRiskNotes is null && Trust is not null ? null : HighRisk(what, refusal);
+
+    /// <summary>
     /// A token that may plan but not apply (no <c>config:apply</c>): every plan it makes needs a person's approval before
     /// it applies, even when all its steps are Normal risk (<see cref="AdminApi.PlanRules"/>).
     /// </summary>

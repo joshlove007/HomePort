@@ -109,7 +109,7 @@ Tabs and gated apps have an **owner**: `homeport` (people in HomePort, the defau
   categories and gated apps (`PATCH /gate/apps/{id}`, and per app in an import). At most 100 printable characters,
   trimmed; `""` or `null` clears it. Any other caller sending `ownerRef` (a token without an owner, a person) gets `422`
   `owner.ref-needs-owner`;
-- it never gets `admin:high`.
+- it never gets `admin:high`. Rigging's can be allowed to [apply without approval](#apply-without-approval).
 
 Categories have an owner and `ownerRef` too, so Rigging can add a category of its own and put its tabs in it.
 
@@ -120,6 +120,33 @@ days).
 Every endpoint names the scope it needs (OpenAPI: `x-homeport-scope`) and its risk (`x-homeport-risk`, `Normal` or
 `High`). A token without the scope gets `403` with code `auth.scope`; a High endpoint without `admin:high`, `403`
 `auth.high-risk`. Each refusal is in the audit log (`api.refused`).
+
+### Apply without approval
+
+One-click wiring for Rigging: an Admin can turn on **Apply without approval** for Rigging's service token (kind
+service, owner `rigging`, with `config:plan` or `config:apply`) on *Admin > API tokens*, confirmed with their two-factor
+code. Never through the API, `admin` or the setup call. Only the Admin the token acts for turns it on; any Admin turns it
+off. The token's resource shows `trustedSince` (`GET /tokens/{id}`).
+
+While it's on, these work for the token on **its own** items, High-risk changes included:
+
+- `POST`, `PATCH`, `DELETE /tabs` and `PUT /tabs/by-name/{name}`, and `POST`, `PATCH`, `DELETE /categories`, without
+  `config:apply`;
+- `PATCH`, `DELETE /gate/apps/{id}` and `POST /gate/import`, which still need `gate:write`: new apps, who gets in
+  (making an app public included), the upstream and identity headers.
+
+Still refused, so use a plan:
+
+- the gate-wide settings: `PUT /gate/settings` and an import's `lanNetworks` (`auth.high-risk`);
+- an app that gets HomePort's cookie (only an Admin turns that on) or uses a local backend (`auth.high-risk`);
+- bringing back a tab's Dock pairing (`auth.high-risk`);
+- anything that isn't Rigging's (`owner.not-yours`), tab and category order, homepage, announcements, and every other
+  area, which keep needing their scopes.
+
+Each change is audited as usual, plus `apitoken.trusted-apply`, which raises the "Change without approval" security
+alert. A restore turns it off.
+
+Rigging can simply try the direct call and fall back to a plan when it's refused (`auth.scope` or `auth.high-risk`).
 
 ### admin:high
 

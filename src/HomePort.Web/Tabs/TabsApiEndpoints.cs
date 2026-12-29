@@ -50,7 +50,7 @@ internal static class TabsApiEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         tabs.MapPost("/", CreateAsync)
-            .RequireAdminApi(AgentScopes.ConfigApply)
+            .RequireAdminApi(AgentScopes.ConfigApply, ownItems: true)
             .WithIdempotency()
             .WithName("tabs.create")
             .WithSummary("Add a tab. Frame security looser than Recommended needs admin:high")
@@ -61,7 +61,7 @@ internal static class TabsApiEndpoints
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         tabs.MapPatch("/{id:int}", PatchAsync)
-            .RequireAdminApi(AgentScopes.ConfigApply)
+            .RequireAdminApi(AgentScopes.ConfigApply, ownItems: true)
             .WithName("tabs.update")
             .WithSummary("Change the fields the body gives. Showing the tab to more people or loosening its frame needs admin:high")
             .Accepts<TabBody>("application/json")
@@ -73,7 +73,7 @@ internal static class TabsApiEndpoints
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         tabs.MapDelete("/{id:int}", DeleteAsync)
-            .RequireAdminApi(AgentScopes.ConfigApply)
+            .RequireAdminApi(AgentScopes.ConfigApply, ownItems: true)
             .WithName("tabs.delete")
             .WithSummary("Delete a tab. One with an app address on the gate takes an Admin's session")
             .Produces(StatusCodes.Status204NoContent)
@@ -82,7 +82,7 @@ internal static class TabsApiEndpoints
             .ProducesProblem(StatusCodes.Status412PreconditionFailed);
 
         tabs.MapPut("/by-name/{name}", PutByNameAsync)
-            .RequireAdminApi(AgentScopes.ConfigApply)
+            .RequireAdminApi(AgentScopes.ConfigApply, ownItems: true)
             .WithName("tabs.put-by-name")
             .WithSummary("Add the tab with this name, or change the fields the body gives when there is one; takes If-Match")
             .Accepts<TabBody>("application/json")
@@ -426,7 +426,9 @@ internal static class TabsApiEndpoints
             ?? (TabRisk.ShowsToMore(before, edited) ? HighRisk(call, "Showing a tab to more people") : null)
             ?? (TabRisk.LoosensFrame(before, edited, await PortalAsync(call, cancellationToken), context.Docks.Apps.GetValueOrDefault(id))
                 ? HighRisk(call, "Loosening a tab's frame security") : null)
-            ?? (TabRisk.RestoresDock(before, edited, context.Docks.Apps.GetValueOrDefault(id)) ? HighRisk(call, "Bringing back a tab's Dock pairing") : null)
+            // A Dock pairing was an Admin's grant to an app, so bringing one back always needs approval.
+            ?? (TabRisk.RestoresDock(before, edited, context.Docks.Apps.GetValueOrDefault(id))
+                ? call.HighRisk("Bringing back a tab's Dock pairing", Refusal("Bringing back a tab's Dock pairing")) : null)
             ?? await MayTakeDefaultAsync(call, edited, cancellationToken);
         if (refused is not null)
         {
@@ -635,7 +637,9 @@ internal static class TabsApiEndpoints
 
     /// <summary>A token without <c>admin:high</c> is refused; people (sessions) may, as in the tab editor. A plan notes it.</summary>
     private static AdminError? HighRisk(AdminCall call, string what) =>
-        call.HighRisk(what, $"{what} is High risk: it needs a token with admin:high, or a person in the tab editor.");
+        call.HighRiskOnOwnItem(what, Refusal(what));
+
+    private static string Refusal(string what) => $"{what} is High risk: it needs a token with admin:high, or a person in the tab editor.";
 
     /// <summary>A changed field's name in the API's words, for the answer's message (the audit keeps the column names).</summary>
     private static string ApiName(string property) => property switch

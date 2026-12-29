@@ -48,6 +48,20 @@ public sealed class RestoreDatabaseChecksTests
     }
 
     [Fact]
+    public void Apply_without_approval_is_off_after_a_restore()
+    {
+        using var temp = new TempDirectory();
+        var path = Database(temp, """
+            CREATE TABLE ApiTokens (Id INTEGER, Scopes TEXT, TrustedSince TEXT);
+            INSERT INTO ApiTokens VALUES (1, 'read config:plan', '2026-12-29 00:00:00'), (2, 'read', NULL);
+            """);
+
+        PendingRestore.ClearSignIns(path);
+
+        Assert.Equal(2L, Scalar(path, "SELECT COUNT(*) FROM ApiTokens WHERE TrustedSince IS NULL"));
+    }
+
+    [Fact]
     public void Two_factor_recovery_codes_are_cleared_and_counted()
     {
         using var temp = new TempDirectory();

@@ -1,0 +1,199 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using HomePort.Data;
+using HomePort.Tests.Gate;
+using HomePort.Web.Admin;
+using HomePort.Web.AdminApi;
+using HomePort.Web.ApiTokens;
+using HomePort.Web.Auth;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using static HomePort.Tests.CompatCalls;
+
+namespace HomePort.Tests.AdminApi;
+
+/// <summary>
+/// "Apply without approval" (<see cref="ApiTokenTrust"/>): Rigging's service token changes its own apps and tabs
+/// directly once an Admin turns it on with their code, and still nothing that reaches past them.
+/// </summary>
+public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<GateApiFixture>
+{
+    private const string Base = "/api/admin/v1";
+    private const string Secret = "JBSWY3DPEHPK3PXP";
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private HomePortFactory Factory => fixture.Factory;
+
+    [Fact]
+    public async Task Only_riggings_tokens_admin_turns_it_on_with_a_fresh_code_and_any_admin_turns_it_off()
+    {
+        var owner = await Factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var other = await Factory.AddUserAsync(Unique("admin"), GroupLevels.Admin);
+        var (_, id) = await ServiceTokenAsync(owner, "rigging", AgentScopes.Read, AgentScopes.ConfigPlan);
+        var (_, readOnly) = await ServiceTokenAsync(owner, "rigging", AgentScopes.Read);
+        var (_, external) = await ServiceTokenAsync(owner, "external", AgentScopes.Read, AgentScopes.ConfigPlan);
+
+        Assert.Equal("token.trust-needs-2fa", await SetAsync(owner, id, true, "000000"));
+        await SetTotpAsync(owner);
+        await SetTotpAsync(other);
+        Assert.Equal("token.trust-code", await SetAsync(owner, id, true, WrongCode()));
+        Assert.Equal("token.trust-owner", await SetAsync(other, id, true, Code()));
+        Assert.Equal("token.trust-ineligible", await SetAsync(owner, readOnly, true, Code()));
+        Assert.Equal("token.trust-ineligible", await SetAsync(owner, external, true, Code()));
+        Assert.Null(await SinceAsync(id));
+
+        Assert.Null(await SetAsync(owner, id, true, Code()));
+        Assert.NotNull(await SinceAsync(id));
+        Assert.Null(await SetAsync(other, id, false, null));
+        Assert.Null(await SinceAsync(id));
+        Assert.Equal([ApiTokenTrust.OnAction, ApiTokenTrust.OffAction], await Factory.QueryAsync(db => db.AuditLog.AsNoTracking()
+            .Where(a => a.Detail!.StartsWith($"API token {id} ") && a.Action.StartsWith("apitoken.trust"))
+            .OrderBy(a => a.Id).Select(a => a.Action).ToListAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task A_trusted_token_wires_an_app_without_approval_and_each_change_is_marked()
+    {
+        var (token, id) = await WiringTokenAsync(trusted: false);
+        var host = Unique("wired") + ".example.com";
+        var file = Import(host, """ "mode": "open" """);
+        var tabName = Unique("Wired");
+        var tab = $$"""{ "name": "{{tabName}}", "url": "https://{{host}}/", "image": "plugins/images/tabs/x.png", "group": "User" }""";
+
+        using var refusedImport = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token, file);
+        using var refusedTab = await SendAsync(HttpMethod.Post, "/tabs", token, tab);
+        Assert.Equal("auth.high-risk", await CodeAsync(refusedImport));
+        Assert.Equal("auth.scope", await CodeAsync(refusedTab));
+
+        await TrustAsync(id);
+        using var imported = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token, file);
+        var app = await Factory.QueryAsync(db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Host == host, Cancel));
+        using var repointed = await SendAsync(HttpMethod.Patch, $"/gate/apps/{app.Id}", token, """{ "upstream": "http://192.168.0.31:80" }""");
+        using var created = await SendAsync(HttpMethod.Post, "/tabs", token, tab);
+        var tabId = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetInt32();
+        using var wider = await SendAsync(HttpMethod.Patch, $"/tabs/{tabId}", token, """{ "group": "Guest" }""");
+        using var tabGone = await SendAsync(HttpMethod.Delete, $"/tabs/{tabId}", token);
+        using var appGone = await SendAsync(HttpMethod.Delete, $"/gate/apps/{app.Id}", token);
+
+        Assert.Equal(
+            [HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.Created, HttpStatusCode.OK, HttpStatusCode.NoContent, HttpStatusCode.NoContent],
+            [imported.StatusCode, repointed.StatusCode, created.StatusCode, wider.StatusCode, tabGone.StatusCode, appGone.StatusCode]);
+        Assert.Equal(ItemOwner.Rigging, app.Owner);
+        var marked = await Factory.QueryAsync(db => db.AuditLog.AsNoTracking()
+            .Where(a => a.Via == $"api:{id}" && a.Action == ApiTokenTrust.AppliedAction).Select(a => a.Detail).ToListAsync(Cancel));
+        Assert.Equal(6, marked.Count);
+    }
+
+    [Fact]
+    public async Task A_trusted_token_still_needs_approval_for_what_reaches_past_its_own_apps()
+    {
+        var (token, id) = await WiringTokenAsync(trusted: true);
+        var other = fixture.Apps["reader.example.com"];
+
+        using var lan = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token,
+            """{ "format": "homeport-gate/1.1", "lanNetworks": ["192.168.9.0/24"], "apps": [] }""");
+        // An Admin gave this app HomePort's cookie: pointing it elsewhere would hand that somewhere new.
+        var cookieHost = Unique("cookie") + ".example.com";
+        await Factory.UpdateAsync(async db =>
+        {
+            db.GatedApps.Add(new GatedApp { Host = cookieHost, BackendUrl = "http://192.168.0.26/", Owner = ItemOwner.Rigging, PassPortalCookies = true });
+            await db.SaveChangesAsync(Cancel);
+        });
+        var cookieId = await Factory.QueryAsync(db => db.GatedApps.Where(a => a.Host == cookieHost).Select(a => a.Id).SingleAsync(Cancel));
+        using var cookie = await SendAsync(HttpMethod.Patch, $"/gate/apps/{cookieId}", token, """{ "upstream": "http://192.168.0.27:80" }""");
+        using var cookieImport = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token,
+            Import(cookieHost, """ "mode": "open" """));
+        using var local = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token,
+            Import(Unique("local") + ".example.com", """ "allowLocalBackend": true """, "http://127.0.0.1:8080"));
+        using var settings = await SendAsync(HttpMethod.Put, "/gate/settings", token, """{ "proxyEnabled": false }""");
+        using var theirs = await SendAsync(HttpMethod.Patch, $"/gate/apps/{other}", token, """{ "enabled": false }""");
+        using var announcement = await SendAsync(HttpMethod.Post, "/announcements", token, """{ "title": "x", "text": "y" }""");
+
+        foreach (var response in new[] { lan, cookie, cookieImport, local, settings })
+        {
+            Assert.Equal("auth.high-risk", await CodeAsync(response));
+        }
+
+        Assert.Equal("owner.not-yours", await CodeAsync(theirs));
+        Assert.Equal("auth.scope", await CodeAsync(announcement));
+        Assert.False(await Factory.QueryAsync(db => db.AuditLog.AnyAsync(a => a.Via == $"api:{id}" && a.Action == ApiTokenTrust.AppliedAction, Cancel)));
+    }
+
+    private static async Task<string?> CodeAsync(HttpResponseMessage response) =>
+        (await AdminApiTests.ProblemAsync(response)).GetProperty("code").GetString();
+
+    private static string Import(string host, string extra, string upstream = "http://192.168.0.30:8096") =>
+        $$"""{ "format": "homeport-gate/1.1", "apps": [{ "host": "{{host}}", "upstream": "{{upstream}}", {{extra}} }] }""";
+
+    private string Code() => Totp.Code(Secret, Totp.StepAt(Factory.Services.GetRequiredService<TimeProvider>().GetUtcNow()));
+
+    private string WrongCode()
+    {
+        var step = Totp.StepAt(Factory.Services.GetRequiredService<TimeProvider>().GetUtcNow());
+        var accepted = Enumerable.Range(-3, 7).Select(offset => Totp.Code(Secret, step + offset)).ToHashSet();
+        return Enumerable.Range(0, 1_000_000).Select(n => n.ToString("D6", System.Globalization.CultureInfo.InvariantCulture)).First(c => !accepted.Contains(c));
+    }
+
+    private async Task SetTotpAsync(User user)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(user.Id), Secret, Cancel);
+    }
+
+    private async Task<(string Token, int Id)> WiringTokenAsync(bool trusted)
+    {
+        var owner = await Factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var made = await ServiceTokenAsync(owner, "rigging", AgentScopes.Read, AgentScopes.ConfigPlan, AgentScopes.GateRead, AgentScopes.GateWrite);
+        if (trusted)
+        {
+            await TrustAsync(made.Id);
+        }
+
+        return made;
+    }
+
+    private async Task TrustAsync(int id)
+    {
+        var owner = await Factory.QueryAsync(db => db.ApiTokens.Where(t => t.Id == id).Select(t => t.User!).SingleAsync(Cancel));
+        await SetTotpAsync(owner);
+        Assert.Null(await SetAsync(owner, id, true, Code()));
+    }
+
+    private async Task<string?> SetAsync(User admin, int id, bool on, string? code)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null));
+        return (await ApiTokenTrust.SetAsync(call, id, on, code, Cancel))?.Code;
+    }
+
+    private Task<DateTime?> SinceAsync(int id) =>
+        Factory.QueryAsync(db => db.ApiTokens.Where(t => t.Id == id).Select(t => t.TrustedSince).SingleAsync(Cancel));
+
+    private async Task<(string Token, int Id)> ServiceTokenAsync(User owner, string owns, params string[] scopes)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null));
+        var (created, error) = await ApiTokensAdmin.CreateAsync(call, new ApiTokensAdmin.TokenRequest(null, ApiTokensAdmin.ServiceDefaultDays, scopes)
+        {
+            Kind = ApiToken.KindService,
+            AgentName = "Rigging on nas",
+            OwnerScope = owns,
+        }, Cancel);
+        Assert.Null(error);
+        return (created!.Token, created.Id);
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string token, string? body = null)
+    {
+        using var client = Factory.AnonymousClient();
+        using var request = AdminApiTests.Request(method, Base + path, token);
+        if (body is not null)
+        {
+            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        }
+
+        return await client.SendAsync(request, Cancel);
+    }
+}

@@ -29,11 +29,25 @@ internal static class AdminAudit
     /// </summary>
     public static void Add(AdminCall call, string action, string detail)
     {
+        if (call.Trust is { Recorded: false } trust && IsOwnItemChange(action))
+        {
+            trust.Recorded = true;
+            Write(call, ApiTokens.ApiTokenTrust.AppliedAction, $"Token '{call.Via.TokenName}' changed Rigging's items without approval: {action}, {detail}");
+        }
+
         if (call.Via is { Kind: AdminVia.Plan, TokenName: { } token })
         {
             detail = $"{detail}; asked for by token '{token}'";
         }
 
+        Write(call, action, detail);
+    }
+
+    private static bool IsOwnItemChange(string action) =>
+        action.StartsWith("tab.", StringComparison.Ordinal) || action.StartsWith("category.", StringComparison.Ordinal) ||
+        action.StartsWith("gate.app.", StringComparison.Ordinal);
+
+    private static void Write(AdminCall call, string action, string detail) =>
         call.Db.AuditLog.Add(new AuditEntry
         {
             Time = call.Now,
@@ -43,7 +57,6 @@ internal static class AdminAudit
             Detail = detail.Length > 2000 ? detail[..2000] : detail,
             Via = call.Via.Stamp,
         });
-    }
 
     /// <summary>The newest audit entry's id, before a change whose entries come from code that doesn't know the call.</summary>
     public static async Task<long> LastIdAsync(HomePortDb db, CancellationToken cancellationToken) =>

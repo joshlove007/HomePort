@@ -56,7 +56,7 @@ internal static class CategoriesApiEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         categories.MapPost("/", CreateAsync)
-            .RequireAdminApi(AgentScopes.ConfigApply)
+            .RequireAdminApi(AgentScopes.ConfigApply, ownItems: true)
             .WithIdempotency()
             .WithName("categories.create")
             .WithSummary("Add a category")
@@ -67,7 +67,7 @@ internal static class CategoriesApiEndpoints
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         categories.MapPatch("/{id:int}", PatchAsync)
-            .RequireAdminApi(AgentScopes.ConfigApply)
+            .RequireAdminApi(AgentScopes.ConfigApply, ownItems: true)
             .WithName("categories.update")
             .WithSummary("Change the fields the body gives")
             .Accepts<CategoryBody>("application/json")
@@ -79,7 +79,7 @@ internal static class CategoriesApiEndpoints
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         categories.MapDelete("/{id:int}", DeleteAsync)
-            .RequireAdminApi(AgentScopes.ConfigApply)
+            .RequireAdminApi(AgentScopes.ConfigApply, ownItems: true)
             .WithName("categories.delete")
             .WithSummary("Delete a category; its tabs stay and show as Unsorted")
             .Produces(StatusCodes.Status204NoContent)

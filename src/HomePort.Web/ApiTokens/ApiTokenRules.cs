@@ -38,6 +38,9 @@ internal static class ApiTokenRules
         /// <summary>The Admin it acts for.</summary>
         public int OwnerId { get; init; }
 
+        /// <summary>Since when it applies its own changes without approval; null when it doesn't.</summary>
+        public DateTime? TrustedSince { get; init; }
+
         public bool IsActive(DateTime now) => Revoked is null && Expires > now;
 
         /// <summary><c>hp_WfR…</c>, or null for a token made before the prefix was kept.</summary>
@@ -69,7 +72,7 @@ internal static class ApiTokenRules
     private static async Task<List<Row>> ReadAsync(IQueryable<ApiToken> query, CancellationToken cancellationToken)
     {
         var rows = await query
-            .Select(t => new { t.Id, t.Name, t.Prefix, t.Scopes, t.UserId, Owner = t.User!.Username, t.Created, t.Expires, t.LastUsed, t.Revoked, t.Kind, t.LastUsedFrom, t.AllowedNetworks, t.OwnerScope })
+            .Select(t => new { t.Id, t.Name, t.Prefix, t.Scopes, t.UserId, Owner = t.User!.Username, t.Created, t.Expires, t.LastUsed, t.Revoked, t.Kind, t.LastUsedFrom, t.AllowedNetworks, t.OwnerScope, t.TrustedSince })
             .ToListAsync(cancellationToken);
         return [.. rows.Select(t => new Row(t.Id, t.Name, t.Prefix, ApiTokenScopes.Parse(t.Scopes), t.Owner, t.Created, t.Expires, t.LastUsed, t.Revoked)
         {
@@ -78,6 +81,7 @@ internal static class ApiTokenRules
             AllowedNetworks = t.AllowedNetworks,
             OwnerScope = t.OwnerScope,
             OwnerId = t.UserId,
+            TrustedSince = t.TrustedSince,
         })];
     }
 
