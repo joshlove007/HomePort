@@ -139,8 +139,9 @@ Still refused, so use a plan:
 
 - the gate-wide settings: `PUT /gate/settings` and an import's `lanNetworks` (`auth.high-risk`);
 - an app that gets HomePort's cookie (only an Admin turns that on) or uses a local backend (`auth.high-risk`);
-- a new host name, or a changed one, that is one of HomePort's `AdditionalHosts` or that a tab of someone else's opens
-  (`auth.high-risk`);
+- a new host name, or a changed one, unless it's a name under HomePort's own domain (the app domain, the cookie domain
+  or `PublicUrl`'s parent) that isn't one of HomePort's `AdditionalHosts`, a host listed on the Forward auth page, or a
+  host someone else's tab opens (`auth.high-risk`);
 - bringing back a tab's Dock pairing (`auth.high-risk`);
 - anything that isn't Rigging's (`owner.not-yours`), tab and category order, homepage, announcements, and every other
   area, which keep needing their scopes.
@@ -148,9 +149,9 @@ Still refused, so use a plan:
 Each change is audited as usual, plus `apitoken.trusted-apply`, which raises the "Change without approval" security
 alert. A restore turns it off.
 
-One thing HomePort can't check: if another proxy protects a host name with HomePort's forward auth and there's no app for
-that name here, a trusted token can add one, and `app=auto` then follows that app's rules. Don't turn this on if you rely
-on that.
+One thing HomePort can't check: if another proxy protects a name under your domain with forward auth that isn't listed
+on the Forward auth page and has no app here, a trusted token can add one, and `app=auto` then follows that app's rules.
+List such names there (or don't turn this on).
 
 Rigging can simply try the direct call and fall back to a plan when it's refused (`auth.scope` or `auth.high-risk`).
 

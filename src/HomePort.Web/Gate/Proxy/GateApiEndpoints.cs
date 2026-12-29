@@ -297,7 +297,7 @@ internal static class GateApiEndpoints
 
         // Claiming a new host name is only the call's own business while nobody else uses it.
         var claims = changed.Any(field => field.Split(' ')[0] == nameof(GatedApp.Host));
-        var pastOwn = app!.PassPortalCookies || app.AllowLocalBackend || call.Trust is not null && claims && await HostTakenAsync(call, app.Host, cancellationToken);
+        var pastOwn = app!.PassPortalCookies || app.AllowLocalBackend || call.Trust is not null && claims && !await MayClaimAsync(call, app.Host, cancellationToken);
 
         if (GateImport.TouchesAccess(changed, app) && AppRisk(call, pastOwn, "Changing who gets into an app") is { } high)
         {
@@ -576,24 +576,36 @@ internal static class GateApiEndpoints
     /// <summary>
     /// <see cref="HighRisk"/> for the call's own app, which a trusted token may change without approval unless the change
     /// reaches past its own items (<paramref name="pastOwn"/>): the app gets HomePort's cookie, uses a local backend, or
-    /// takes a host name someone else uses.
+    /// takes a host name it may not (<see cref="MayClaimAsync"/>).
     /// </summary>
     private static AdminError? AppRisk(AdminCall call, bool pastOwn, string what) =>
         pastOwn ? HighRisk(call, what) : call.HighRiskOnOwnItem(what, Refusal(what));
 
-    /// <summary>One of HomePort's own extra names, or a host a tab that isn't the call's opens.</summary>
-    private static async Task<bool> HostTakenAsync(AdminCall call, string host, CancellationToken cancellationToken)
+    /// <summary>
+    /// Whether a trusted token may take <paramref name="host"/> without approval: a name under HomePort's own domain that
+    /// nothing else here uses. Anything else (a single-label or loopback name a proxy may call HomePort by, an address,
+    /// another domain, one of HomePort's names, a forward-auth host, a host another owner's tab opens) needs an Admin.
+    /// </summary>
+    private static async Task<bool> MayClaimAsync(AdminCall call, string host, CancellationToken cancellationToken)
     {
-        var own = call.Services.GetRequiredService<HomePortOptions>().AdditionalHosts;
-        if (own.Any(name => GateSettings.NormalizeHostName(name ?? string.Empty) == host))
+        var options = call.Services.GetRequiredService<HomePortOptions>();
+        var gate = await new SettingsStore(call.Db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
+        var portal = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var url) && url.HostNameType == UriHostNameType.Dns
+            ? GateSettings.NormalizeHostName(url.IdnHost) : null;
+        var parent = portal?[(portal.IndexOf('.', StringComparison.Ordinal) + 1)..];
+        var underOwnDomain = new[] { gate.AppDomain, options.CookieDomain, parent?.Contains('.', StringComparison.Ordinal) == true ? parent : portal }
+            .Select(domain => GateSettings.NormalizeHostName(domain ?? string.Empty).TrimStart('.'))
+            .Any(domain => domain.Contains('.', StringComparison.Ordinal) && host.EndsWith("." + domain, StringComparison.Ordinal));
+        if (!underOwnDomain || System.Net.IPAddress.TryParse(host, out _) ||
+            options.AdditionalHosts.Concat(gate.Hosts ?? []).Any(name => GateSettings.NormalizeHostName(name ?? string.Empty) == host))
         {
-            return true;
+            return false;
         }
 
         var owner = call.OwnerScope;
         var tabs = await call.Db.Tabs.AsNoTracking().Where(t => t.Owner != owner).Select(t => new { t.Url, t.LocalUrl }).ToListAsync(cancellationToken);
-        return tabs.SelectMany(tab => new[] { tab.Url, tab.LocalUrl }).Any(url =>
-            Uri.TryCreate(url, UriKind.Absolute, out var address) && GateSettings.NormalizeHostName(address.IdnHost) == host);
+        return !tabs.SelectMany(tab => new[] { tab.Url, tab.LocalUrl }).Any(address =>
+            Uri.TryCreate(address, UriKind.Absolute, out var opened) && GateSettings.NormalizeHostName(opened.IdnHost) == host);
     }
 
     /// <summary><see cref="AppRisk"/> for every app an import changes; its LAN networks are gate-wide, never waived.</summary>
@@ -604,7 +616,7 @@ internal static class GateApiEndpoints
             a => a.PathPrefix == null && hosts.Contains(a.Host) && (a.PassPortalCookies || a.AllowLocalBackend), cancellationToken);
         foreach (var added in plan.Changes.Where(change => change.Action == "Add" && call.Trust is not null))
         {
-            pastOwn = pastOwn || await HostTakenAsync(call, added.Host, cancellationToken);
+            pastOwn = pastOwn || !await MayClaimAsync(call, added.Host, cancellationToken);
         }
 
         return AppRisk(call, pastOwn, ImportRisk);

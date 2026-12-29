@@ -7,6 +7,7 @@ using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
+using HomePort.Web.Gate;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using static HomePort.Tests.CompatCalls;
@@ -116,6 +117,23 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
         });
         using var claimed = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token, Import(taken, """ "mode": "open" """));
         using var renamed = await SendAsync(HttpMethod.Patch, $"/gate/apps/{fixture.Apps["rigged.example.com"]}", token, $$"""{ "host": "{{taken}}" }""");
+        // Nor are the names a proxy calls HomePort by, forward-auth hosts, or other domains.
+        var listed = Unique("listed") + ".example.com";
+        await Factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            var gate = await settings.GetAsync<GateSettings>(GateSettings.Section, Cancel);
+            gate.Hosts.Add(listed);
+            await settings.SaveAsync(GateSettings.Section, gate, Cancel);
+        });
+        var elsewhere = new List<HttpStatusCode>();
+        foreach (var host in new[] { "homeport", "127.0.0.1", listed, "x.other.test" })
+        {
+            using var response = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token, Import(host, """ "mode": "open" """));
+            elsewhere.Add(response.StatusCode);
+        }
+
+        Assert.All(elsewhere, status => Assert.Equal(HttpStatusCode.Forbidden, status));
         using var settings = await SendAsync(HttpMethod.Put, "/gate/settings", token, """{ "proxyEnabled": false }""");
         using var theirs = await SendAsync(HttpMethod.Patch, $"/gate/apps/{other}", token, """{ "enabled": false }""");
         using var announcement = await SendAsync(HttpMethod.Post, "/announcements", token, """{ "title": "x", "text": "y" }""");
