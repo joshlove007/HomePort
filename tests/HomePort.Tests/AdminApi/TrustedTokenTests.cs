@@ -11,6 +11,7 @@ using HomePort.Web.Dock;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Sso.Jellyfin;
+using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using static HomePort.Tests.CompatCalls;
@@ -190,6 +191,12 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
 
         // A tab of someone else's could open any name its variable stands for.
         using var claimed = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token, Import("alice-home.example.com", """ "mode": "open" """));
+        foreach (var form in (string[])["https:/a.example.com/", "https:\\\\a.example.com\\x", "//a.example.com", "HTTPS://user@a.example.com:443"])
+        {
+            Assert.True(TabUrls.CouldOpen(form, "a.example.com"), form);
+        }
+
+        Assert.False(TabUrls.CouldOpen("/a.example.com", "a.example.com"));
         using var variable = await SendAsync(HttpMethod.Post, "/tabs", token,
             $$"""{ "name": "{{Unique("vars")}}", "url": "https://rigging.example.com/?k={komga}", "image": "plugins/images/tabs/x.png" }""");
         using var pairedGone = await SendAsync(HttpMethod.Delete, $"/tabs/{pairedTab}", token);

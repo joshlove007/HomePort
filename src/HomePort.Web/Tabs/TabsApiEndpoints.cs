@@ -430,6 +430,9 @@ internal static class TabsApiEndpoints
             // A Dock pairing was an Admin's grant to an app, so bringing one back always needs approval.
             ?? (TabRisk.RestoresDock(before, edited, context.Docks.Apps.GetValueOrDefault(id))
                 ? call.HighRisk("Bringing back a tab's Dock pairing", Refusal("Bringing back a tab's Dock pairing")) : null)
+            // Switching off an active pairing (by how the tab opens) is the Admin's too.
+            ?? (call.OnlyTrusted && TabRisk.RestoresDock(edited, before, context.Docks.Apps.GetValueOrDefault(id))
+                ? call.HighRisk("Switching off a tab's Dock pairing", Refusal("Switching off a tab's Dock pairing")) : null)
             ?? VariableRisk(call, before, edited)
             ?? await MayTakeDefaultAsync(call, edited, cancellationToken);
         if (refused is not null)

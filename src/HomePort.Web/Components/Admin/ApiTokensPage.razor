@@ -209,7 +209,8 @@
                 This token will add, change and delete Rigging's own tabs, categories and gated apps right away, including who
                 can reach them, even making one public. Each change is in the audit log and raises a security alert. The gate's
                 own settings, anything that isn't Rigging's, host names outside your domain or already in use, and apps that get
-                HomePort's sign-in cookie or use a local backend still need you.
+                HomePort's sign-in cookie or use a local backend still need you. Apps it adds under your cookie domain receive
+                the shared sign-in cookies (Plex, Seerr) like any other app there.
             </MudText>
             @if (!trusting.Scopes.Contains(AgentScopes.GateWrite))
             {

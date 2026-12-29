@@ -38,7 +38,8 @@ internal static class ApiTokenTrust
         }
 
         var (id, now) = (call.Via.TokenId, call.Now);
-        return await call.Db.ApiTokens.AnyAsync(t => t.Id == id && t.TrustedSince != null && t.Revoked == null && t.Expires > now, cancellationToken)
+        return await call.Db.ApiTokens.AnyAsync(t => t.Id == id && t.TrustedSince != null && t.Revoked == null && t.Expires > now &&
+                t.User!.GroupId == GroupLevels.Admin && !t.User.Locked && !t.User.Disabled, cancellationToken)
             ? null
             : new AdminError(StatusCodes.Status403Forbidden, "\"Apply without approval\" was turned off for this token; make a plan instead.", Code: "auth.high-risk");
     }

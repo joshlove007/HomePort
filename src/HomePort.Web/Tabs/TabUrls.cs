@@ -47,32 +47,41 @@ internal static partial class TabUrls
 
     /// <summary>
     /// Whether a browser showing <paramref name="url"/> could end up on <paramref name="host"/> for some viewer: variables
-    /// in the host part stand for anything.
+    /// in the host part stand for anything, and an address whose host can't be told could be anywhere.
     /// </summary>
     public static bool CouldOpen(string? url, string host)
     {
-        url = url?.Trim() ?? string.Empty;
+        url = url?.Trim().Replace('\\', '/') ?? string.Empty;
         if (url.StartsWith('{'))
         {
             return true;
         }
 
-        var start = url.IndexOf("//", StringComparison.Ordinal);
-        if (start < 0 || (start > 0 && url[start - 1] != ':'))
+        // Browsers take https:\\host, https:/host and //host as naming the host.
+        var scheme = SchemeAndSlashes().Match(url);
+        if (!scheme.Success)
         {
             return false;
         }
 
-        var authority = url[(start + 2)..].Split('/', '?', '#', '\\')[0];
+        var authority = url[scheme.Length..].Split('/', '?', '#')[0];
         authority = authority[(authority.LastIndexOf('@') + 1)..].Split(':')[0];
+        if (authority.Contains('%', StringComparison.Ordinal))
+        {
+            return true;
+        }
+
         if (!authority.Contains('{', StringComparison.Ordinal))
         {
-            return Uri.TryCreate(url, UriKind.Absolute, out var opened) && opened.IdnHost.TrimEnd('.').Equals(host, StringComparison.OrdinalIgnoreCase);
+            return !Uri.TryCreate("http://" + authority, UriKind.Absolute, out var opened) || opened.IdnHost.TrimEnd('.').Equals(host, StringComparison.OrdinalIgnoreCase);
         }
 
         var pattern = "^" + string.Join(".*", Variable().Split(authority.TrimEnd('.')).Select(Regex.Escape)) + "$";
         return Regex.IsMatch(host, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
+
+    [GeneratedRegex(@"^(?:https?:/*|//+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SchemeAndSlashes();
 
     [GeneratedRegex(@"\{[a-z_]+\}")]
     private static partial Regex Variable();

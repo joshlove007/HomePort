@@ -610,8 +610,14 @@ internal static class GateApiEndpoints
         var docked = (await Dock.DockApps.LoadAsync(store, cancellationToken)).Apps.Values
             .Select(dock => Uri.TryCreate(dock.Origin, UriKind.Absolute, out var origin) ? GateSettings.NormalizeHostName(origin.IdnHost) : null)
             .ToHashSet();
+        // A tab whose address has variables could send a viewer's values ({komga} is a session cookie) to this app.
+        var templates = (await call.Db.Tabs.AsNoTracking().Select(t => new { t.Url, t.LocalUrl }).ToListAsync(cancellationToken))
+            .SelectMany(tab => new[] { tab.Url, tab.LocalUrl })
+            .Where(url => url?.Contains('{', StringComparison.Ordinal) == true)
+            .ToList();
         return states.Select(state => state.Host).Any(host =>
-            host == jellyfin || docked.Contains(host) || (gate.Hosts ?? []).Any(pattern => ReturnUrls.HostMatches(host, pattern ?? string.Empty)));
+            host == jellyfin || docked.Contains(host) || (gate.Hosts ?? []).Any(pattern => ReturnUrls.HostMatches(host, pattern ?? string.Empty)) ||
+            templates.Any(url => Tabs.TabUrls.CouldOpen(url, host)));
     }
 
     /// <summary>
@@ -628,7 +634,7 @@ internal static class GateApiEndpoints
         var underOwnDomain = new[] { gate.AppDomain, options.CookieDomain, portal }
             .Select(domain => GateSettings.NormalizeHostName(domain ?? string.Empty).TrimStart('.'))
             .Any(domain => domain.Contains('.', StringComparison.Ordinal) && host.EndsWith("." + domain, StringComparison.Ordinal));
-        if (!underOwnDomain || System.Net.IPAddress.TryParse(host, out _) ||
+        if (!underOwnDomain || UnknownHosts.IsLoopback(host) || System.Net.IPAddress.TryParse(host, out _) ||
             options.AdditionalHosts.Any(name => GateSettings.NormalizeHostName(name ?? string.Empty) == host))
         {
             return false;

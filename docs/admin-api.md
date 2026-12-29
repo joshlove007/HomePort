@@ -139,13 +139,14 @@ Still refused for High-risk changes, so use a plan:
 
 - the gate-wide settings: `PUT /gate/settings` and an import's `lanNetworks` (`auth.high-risk`);
 - an app, before or after the change, that gets HomePort's cookie (only an Admin turns that on) or uses a local
-  backend, or whose host is on the Forward auth page's list, is Jellyfin's sign-on host, or has a Dock pairing
-  (`auth.high-risk`);
+  backend, or whose host is on the Forward auth page's list, is Jellyfin's sign-on host, has a Dock pairing, or a tab
+  address with variables could open it (`auth.high-risk`);
 - a new host name, or a changed one, unless it's under the app domain, the cookie domain or `PublicUrl`'s own host, and
   isn't one of HomePort's `AdditionalHosts` or a host someone else's tab could open (`auth.high-risk`);
 - bringing back a tab's Dock pairing (`auth.high-risk`); and for a token without `config:apply`, setting a tab address
-  with [variables](spec/api/tabs.md#url-variables) or showing such a tab to more people, deleting a tab that has a Dock
-  pairing (`auth.high-risk`), or deleting a category that holds tabs that aren't Rigging's (`owner.not-yours`);
+  with [variables](spec/api/tabs.md#url-variables) or showing such a tab to more people, switching off or deleting a
+  tab's Dock pairing (`auth.high-risk`), or deleting a category that holds tabs that aren't Rigging's
+  (`owner.not-yours`);
 - anything else that isn't Rigging's (`owner.not-yours`);
 - tab and category order, homepage, announcements, and every other area, which keep needing their scopes.
 
@@ -154,6 +155,10 @@ verification, maintenance) works as before. Turning trust off also stops request
 
 Each change is audited as usual, plus `apitoken.trusted-apply`, which raises the "Change without approval" security
 alert. A restore turns it off.
+
+One thing to weigh before turning it on: apps the token adds under your cookie domain get what every app there gets,
+including the sign-in cookies HomePort shares for single sign-on (the Plex token `mpt`, Seerr's `connect.sid`). So a
+stolen token could put a site there that collects them.
 
 One thing HomePort can't check: if another proxy protects a name under your domain with forward auth that isn't listed
 on the Forward auth page and has no app here, a trusted token can add one, and `app=auto` then follows that app's rules.
