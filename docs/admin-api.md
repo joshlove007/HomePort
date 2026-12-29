@@ -143,10 +143,10 @@ Still refused for High-risk changes, so use a plan:
   (`auth.high-risk`);
 - a new host name, or a changed one, unless it's under the app domain, the cookie domain or `PublicUrl`'s own host, and
   isn't one of HomePort's `AdditionalHosts` or a host someone else's tab could open (`auth.high-risk`);
-- bringing back a tab's Dock pairing, deleting a tab that has one, or any change to a tab whose address has
-  [variables](spec/api/tabs.md#url-variables) (`auth.high-risk`);
-- deleting a category that holds tabs that aren't Rigging's, and anything else that isn't Rigging's
-  (`owner.not-yours`);
+- bringing back a tab's Dock pairing (`auth.high-risk`); and for a token without `config:apply`, setting a tab address
+  with [variables](spec/api/tabs.md#url-variables) or showing such a tab to more people, deleting a tab that has a Dock
+  pairing (`auth.high-risk`), or deleting a category that holds tabs that aren't Rigging's (`owner.not-yours`);
+- anything else that isn't Rigging's (`owner.not-yours`);
 - tab and category order, homepage, announcements, and every other area, which keep needing their scopes.
 
 Trust only waives approval. What `gate:write` already allows without it (turning an app off or deleting it, TLS

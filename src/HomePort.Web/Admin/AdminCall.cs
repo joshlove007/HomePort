@@ -176,6 +176,9 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
     /// </summary>
     public ApiTokens.TrustedUse? Trust { get; init; }
 
+    /// <summary>The call applies only because it's trusted: its token has no <c>config:apply</c>.</summary>
+    public bool OnlyTrusted => Trust is not null && !Allows(AdminApi.AgentScopes.ConfigApply);
+
     /// <summary>
     /// <see cref="HighRisk"/> for a change to one of the call's own items (<see cref="MayChange"/> already checked),
     /// which a trusted token may make without approval.

@@ -251,7 +251,7 @@ internal static class CategoriesApiEndpoints
 
         // Deleting would move other owners' tabs to Unsorted, which a trusted token may not do without approval.
         var owner = call.OwnerScope;
-        if (call.Trust is not null && await db.Tabs.AnyAsync(t => t.CategoryId == category.CategoryId && t.Owner != owner, cancellationToken))
+        if (call.OnlyTrusted && await db.Tabs.AnyAsync(t => t.CategoryId == category.CategoryId && t.Owner != owner, cancellationToken))
         {
             return new AdminError(StatusCodes.Status403Forbidden, "Tabs that aren't Rigging's are in this category; make a plan instead.", Code: "owner.not-yours");
         }

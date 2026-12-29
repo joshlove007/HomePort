@@ -196,7 +196,7 @@ internal static class TabsApiEndpoints
             // A new tab starts from Recommended, as in the tab editor.
             ?? (TabRisk.LoosensFrame(new Tab { Name = string.Empty }, tab, await PortalAsync(call, cancellationToken), dock: null)
                 ? HighRisk(call, "Frame security looser than Recommended") : null)
-            ?? VariableRisk(call, tab)
+            ?? VariableRisk(call, before: null, tab)
             ?? await MayTakeDefaultAsync(call, tab, cancellationToken);
         if (refused is not null)
         {
@@ -430,7 +430,7 @@ internal static class TabsApiEndpoints
             // A Dock pairing was an Admin's grant to an app, so bringing one back always needs approval.
             ?? (TabRisk.RestoresDock(before, edited, context.Docks.Apps.GetValueOrDefault(id))
                 ? call.HighRisk("Bringing back a tab's Dock pairing", Refusal("Bringing back a tab's Dock pairing")) : null)
-            ?? VariableRisk(call, edited)
+            ?? VariableRisk(call, before, edited)
             ?? await MayTakeDefaultAsync(call, edited, cancellationToken);
         if (refused is not null)
         {
@@ -510,7 +510,7 @@ internal static class TabsApiEndpoints
 
         var settings = call.Services.GetRequiredService<SettingsStore>();
         // Deleting forgets a Dock pairing an Admin granted, so a trusted token needs approval for it.
-        if (call.Trust is not null && await DockApps.FindAsync(settings, tab.Id, cancellationToken) is not null &&
+        if (call.OnlyTrusted && await DockApps.FindAsync(settings, tab.Id, cancellationToken) is not null &&
             call.HighRisk("Deleting a tab with a Dock pairing", Refusal("Deleting a tab with a Dock pairing")) is { } paired)
         {
             return (false, paired);
@@ -650,11 +650,17 @@ internal static class TabsApiEndpoints
 
     private static string Refusal(string what) => $"{what} is High risk: it needs a token with admin:high, or a person in the tab editor.";
 
-    // A variable can send the viewer's name, email or Komga cookie to the address, so a trusted token needs approval.
-    private static AdminError? VariableRisk(AdminCall call, Tab tab) =>
-        call.Trust is not null && (tab.Url?.Contains('{', StringComparison.Ordinal) == true || tab.LocalUrl?.Contains('{', StringComparison.Ordinal) == true)
+    // A variable can send the viewer's name, email or Komga cookie to the address. So a trusted token needs approval to
+    // set such an address without config:apply, or to show such a tab to more people (before is null for a new tab).
+    private static AdminError? VariableRisk(AdminCall call, Tab? before, Tab after) =>
+        call.Trust is not null && HasVariables(after) && (before is null
+            ? call.OnlyTrusted
+            : (call.OnlyTrusted && (after.Url != before.Url || after.LocalUrl != before.LocalUrl)) || TabRisk.ShowsToMore(before, after))
             ? call.HighRisk("A tab address with variables", Refusal("A tab address with variables"))
             : null;
+
+    private static bool HasVariables(Tab tab) =>
+        tab.Url?.Contains('{', StringComparison.Ordinal) == true || tab.LocalUrl?.Contains('{', StringComparison.Ordinal) == true;
 
     /// <summary>A changed field's name in the API's words, for the answer's message (the audit keeps the column names).</summary>
     private static string ApiName(string property) => property switch
