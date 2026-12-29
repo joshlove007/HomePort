@@ -8,6 +8,13 @@ namespace HomePort.Web.Admin;
 internal static class AdminWrite
 {
     /// <summary>
+    /// <see cref="RunAsync(HomePortDb, Func{Task{AdminError}}, CancellationToken)"/> for a change a trusted token may
+    /// make: its "apply without approval" is checked again under the write lock.
+    /// </summary>
+    public static Task<AdminError?> RunAsync(AdminCall call, Func<Task<AdminError?>> change, CancellationToken cancellationToken) =>
+        RunAsync(call.Db, async () => await ApiTokens.ApiTokenTrust.CheckStillOnAsync(call, cancellationToken) ?? await change(), cancellationToken);
+
+    /// <summary>
     /// Runs <paramref name="change"/> in a transaction and commits it only when it returns no error. Serializable makes
     /// SQLite start with <c>BEGIN IMMEDIATE</c>, which takes the write lock before the first read, so the checks inside
     /// (one default, the last admin) see exactly the data the change is saved against: a second writer waits for this

@@ -26,6 +26,23 @@ internal static class ApiTokenTrust
         kind == ApiToken.KindService && ItemOwners.Parse(ownerScope) == ItemOwner.Rigging &&
         scopes.Any(scope => scope is AgentScopes.ConfigPlan or AgentScopes.ConfigApply);
 
+    /// <summary>
+    /// Under a write transaction: a call relying on "apply without approval" must still have it, so turning it off (or
+    /// revoking the token) also stops requests already in flight.
+    /// </summary>
+    public static async Task<AdminError?> CheckStillOnAsync(AdminCall call, CancellationToken cancellationToken)
+    {
+        if (call.Trust is null)
+        {
+            return null;
+        }
+
+        var (id, now) = (call.Via.TokenId, call.Now);
+        return await call.Db.ApiTokens.AnyAsync(t => t.Id == id && t.TrustedSince != null && t.Revoked == null && t.Expires > now, cancellationToken)
+            ? null
+            : new AdminError(StatusCodes.Status403Forbidden, "\"Apply without approval\" was turned off for this token; make a plan instead.", Code: "auth.high-risk");
+    }
+
     /// <summary>Turns it on (the token's own Admin, on the API tokens page, with a fresh code) or off (any Admin).</summary>
     public static async Task<AdminError?> SetAsync(AdminCall call, int id, bool on, string? code, CancellationToken cancellationToken)
     {

@@ -155,7 +155,7 @@ internal static class TabsApiEndpoints
 
         Tab? tab = null;
         Dictionary<string, string[]>? errors = null;
-        var error = await AdminWrite.RunAsync(call.Db, async () =>
+        var error = await AdminWrite.RunAsync(call, async () =>
         {
             (tab, var refused, errors) = await CreateTabAsync(call, body, sent, cancellationToken);
             return refused;
@@ -196,6 +196,7 @@ internal static class TabsApiEndpoints
             // A new tab starts from Recommended, as in the tab editor.
             ?? (TabRisk.LoosensFrame(new Tab { Name = string.Empty }, tab, await PortalAsync(call, cancellationToken), dock: null)
                 ? HighRisk(call, "Frame security looser than Recommended") : null)
+            ?? VariableRisk(call, tab)
             ?? await MayTakeDefaultAsync(call, tab, cancellationToken);
         if (refused is not null)
         {
@@ -219,7 +220,7 @@ internal static class TabsApiEndpoints
 
         var db = call.Db;
         TabEdit? edit = null;
-        var error = await AdminWrite.RunAsync(db, async () =>
+        var error = await AdminWrite.RunAsync(call, async () =>
         {
             edit = await UpdateTabAsync(call, id, body, sent, ifMatch, cancellationToken);
             return edit.Error;
@@ -268,7 +269,7 @@ internal static class TabsApiEndpoints
         int? existing = null;
         TabEdit? edit = null;
         Dictionary<string, string[]>? errors = null;
-        var error = await AdminWrite.RunAsync(call.Db, async () =>
+        var error = await AdminWrite.RunAsync(call, async () =>
         {
             // The column is NOCASE, so this finds the name without regard to case, as the name rules compare it.
             existing = await call.Db.Tabs.Where(t => t.Name == name).Select(t => (int?)t.Id).FirstOrDefaultAsync(cancellationToken);
@@ -429,6 +430,7 @@ internal static class TabsApiEndpoints
             // A Dock pairing was an Admin's grant to an app, so bringing one back always needs approval.
             ?? (TabRisk.RestoresDock(before, edited, context.Docks.Apps.GetValueOrDefault(id))
                 ? call.HighRisk("Bringing back a tab's Dock pairing", Refusal("Bringing back a tab's Dock pairing")) : null)
+            ?? VariableRisk(call, edited)
             ?? await MayTakeDefaultAsync(call, edited, cancellationToken);
         if (refused is not null)
         {
@@ -466,7 +468,7 @@ internal static class TabsApiEndpoints
     private static async Task<IResult> DeleteAsync(AdminCall call, int id, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
     {
         var gateChanged = false;
-        var error = await AdminWrite.RunAsync(call.Db, async () =>
+        var error = await AdminWrite.RunAsync(call, async () =>
         {
             (gateChanged, var refused) = await DeleteTabAsync(call, id, ifMatch, cancellationToken);
             return refused;
@@ -506,6 +508,14 @@ internal static class TabsApiEndpoints
             return (false, notYours);
         }
 
+        var settings = call.Services.GetRequiredService<SettingsStore>();
+        // Deleting forgets a Dock pairing an Admin granted, so a trusted token needs approval for it.
+        if (call.Trust is not null && await DockApps.FindAsync(settings, tab.Id, cancellationToken) is not null &&
+            call.HighRisk("Deleting a tab with a Dock pairing", Refusal("Deleting a tab with a Dock pairing")) is { } paired)
+        {
+            return (false, paired);
+        }
+
         var lastAudit = await AdminAudit.LastIdAsync(db, cancellationToken);
         // Its app address on the gate goes with it, which only an Admin may do (as in the tab editor).
         var (gateChanged, refused) = await AppAddresses.RemoveForDeletedTabAsync(db, call.Caller, call.Time, tab, call.Via.Stamp);
@@ -514,7 +524,6 @@ internal static class TabsApiEndpoints
             return (false, refused);
         }
 
-        var settings = call.Services.GetRequiredService<SettingsStore>();
         var tabId = tab.Id;
         await TabsAdmin.DeleteTabAsync(db, tab, cancellationToken);
         // AppAddresses audits the gate changes this makes without a Via; they're part of this call's change.
@@ -640,6 +649,12 @@ internal static class TabsApiEndpoints
         call.HighRiskOnOwnItem(what, Refusal(what));
 
     private static string Refusal(string what) => $"{what} is High risk: it needs a token with admin:high, or a person in the tab editor.";
+
+    // A variable can send the viewer's name, email or Komga cookie to the address, so a trusted token needs approval.
+    private static AdminError? VariableRisk(AdminCall call, Tab tab) =>
+        call.Trust is not null && (tab.Url?.Contains('{', StringComparison.Ordinal) == true || tab.LocalUrl?.Contains('{', StringComparison.Ordinal) == true)
+            ? call.HighRisk("A tab address with variables", Refusal("A tab address with variables"))
+            : null;
 
     /// <summary>A changed field's name in the API's words, for the answer's message (the audit keeps the column names).</summary>
     private static string ApiName(string property) => property switch

@@ -96,6 +96,9 @@ internal sealed record GateRoute(
 
     /// <summary>The largest request body in bytes, or null for no limit.</summary>
     public long? MaxRequestBodyBytes { get; init; }
+
+    /// <summary>The backend may be on this machine (<see cref="BackendConnect"/>).</summary>
+    public bool AllowLocalBackend { get; init; }
 }
 
 /// <summary>
@@ -161,6 +164,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 
     /// <summary>Cluster metadata: the connect timeout in seconds, read by the gate's HTTP client factory.</summary>
     public const string ConnectTimeoutMetadata = "homeport.connectTimeout";
+
+    /// <summary>On a cluster whose app allows a local backend (<see cref="BackendConnect"/>).</summary>
+    public const string AllowLocalMetadata = "homeport.allowLocalBackend";
 
     // Ahead of every HomePort endpoint, should routing ever pick one of these for a gated host.
     private const int RouteOrder = -100_000;
@@ -453,6 +459,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             BarOverlapsPage = app.BarOverlapsPage,
             PathPrefix = app.PathPrefix,
             StripPathPrefix = app.PathPrefix is not null && app.StripPathPrefix,
+            AllowLocalBackend = app.AllowLocalBackend,
             TabId = app.TabId,
             ForwardCookies = Enum.IsDefined(app.ForwardCookies) ? app.ForwardCookies : GateCookieForwarding.OnlyNamed,
             CookieAllowList = [.. app.CookieAllowList],
@@ -513,7 +520,11 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         HttpClient = new HttpClientConfig { DangerousAcceptAnyServerCertificate = route.AcceptAnyCertificate },
         // The app's own idle limit (100 s unless an admin chose otherwise): a backend that sends nothing for this long is treated as down.
         HttpRequest = new ForwarderRequestConfig { ActivityTimeout = route.ActivityTimeout },
-        Metadata = new Dictionary<string, string> { [ConnectTimeoutMetadata] = route.ConnectTimeout.TotalSeconds.ToString(CultureInfo.InvariantCulture) },
+        Metadata = new Dictionary<string, string>
+        {
+            [ConnectTimeoutMetadata] = route.ConnectTimeout.TotalSeconds.ToString(CultureInfo.InvariantCulture),
+            [AllowLocalMetadata] = route.AllowLocalBackend ? "true" : "false",
+        },
     };
 
     private static string? PublicOrigin(string? publicUrl) =>

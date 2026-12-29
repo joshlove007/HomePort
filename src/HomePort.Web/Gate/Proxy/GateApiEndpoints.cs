@@ -212,7 +212,7 @@ internal static class GateApiEndpoints
 
         var db = call.Db;
         AppEdit? edit = null;
-        var error = await AdminWrite.RunAsync(db, async () =>
+        var error = await AdminWrite.RunAsync(call, async () =>
         {
             edit = await UpdateAppAsync(call, id, patch, ifMatch, cancellationToken);
             return edit.Error;
@@ -296,16 +296,14 @@ internal static class GateApiEndpoints
             return new("No change", null, null);
         }
 
-        // Claiming a new host name is only the call's own business while nobody else uses it.
-        var claims = changed.Any(field => field.Split(' ')[0] == nameof(GatedApp.Host));
-        var pastOwn = app!.PassPortalCookies || app.AllowLocalBackend || call.Trust is not null && claims && !await MayClaimAsync(call, app.Host, cancellationToken);
+        var pastOwn = await PastOwnAsync(call, existing, app!, cancellationToken);
 
-        if (GateImport.TouchesAccess(changed, app) && AppRisk(call, pastOwn, "Changing who gets into an app") is { } high)
+        if (GateImport.TouchesAccess(changed, app!) && AppRisk(call, pastOwn, "Changing who gets into an app") is { } high)
         {
             return new(null, null, high);
         }
 
-        if (GateImport.TurnsOnIdentityHeaders(changed, app) && AppRisk(call, pastOwn, IdentityHeadersRisk) is { } trusted)
+        if (GateImport.TurnsOnIdentityHeaders(changed, app!) && AppRisk(call, pastOwn, IdentityHeadersRisk) is { } trusted)
         {
             return new(null, null, trusted);
         }
@@ -324,7 +322,7 @@ internal static class GateApiEndpoints
 
     private static async Task<IResult> DeleteAsync(AdminCall call, int id, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
     {
-        var error = await AdminWrite.RunAsync(call.Db, () => DeleteAppAsync(call, id, ifMatch, cancellationToken), cancellationToken);
+        var error = await AdminWrite.RunAsync(call, () => DeleteAppAsync(call, id, ifMatch, cancellationToken), cancellationToken);
         if (error is not null)
         {
             return error.ToProblem();
@@ -457,10 +455,11 @@ internal static class GateApiEndpoints
         else
         {
             GateImportPlan? applied = null;
-            error = await AdminWrite.RunAsync(db, async () =>
+            error = await AdminWrite.RunAsync(call, async () =>
             {
+                var saved = call.Trust is null ? [] : await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).ToListAsync(cancellationToken);
                 (applied, var importError) = await GateImport.ImportAsync(db, call.Caller, call.Time, options, text, call);
-                return importError ?? (IsHighRisk(applied) ? await ImportRiskAsync(call, applied!, cancellationToken) : null);
+                return importError ?? (IsHighRisk(applied) ? await ImportRiskAsync(call, applied!, saved, cancellationToken) : null);
             }, cancellationToken);
             db.ChangeTracker.Clear();
             plan = applied!;
@@ -576,16 +575,44 @@ internal static class GateApiEndpoints
 
     /// <summary>
     /// <see cref="HighRisk"/> for the call's own app, which a trusted token may change without approval unless the change
-    /// reaches past its own items (<paramref name="pastOwn"/>): the app gets HomePort's cookie, uses a local backend, or
-    /// takes a host name it may not (<see cref="MayClaimAsync"/>).
+    /// reaches past its own items (<paramref name="pastOwn"/>, from <see cref="PastOwnAsync"/>).
     /// </summary>
     private static AdminError? AppRisk(AdminCall call, bool pastOwn, string what) =>
         pastOwn ? HighRisk(call, what) : call.HighRiskOnOwnItem(what, Refusal(what));
 
     /// <summary>
+    /// For a trusted token: whether changing an app reaches past its own items, so it needs approval after all. The saved
+    /// or new app gets HomePort's cookie or uses a local backend, its host has more behind it (the forward-auth list,
+    /// Jellyfin sign-on, a Dock pairing), or it takes a host it may not claim.
+    /// </summary>
+    private static async Task<bool> PastOwnAsync(AdminCall call, GatedApp? saved, GatedApp app, CancellationToken cancellationToken)
+    {
+        if (call.Trust is null)
+        {
+            return false;
+        }
+
+        GatedApp[] states = saved is null ? [app] : [saved, app];
+        if (states.Any(state => state.PassPortalCookies || state.AllowLocalBackend) ||
+            saved?.Host != app.Host && !await MayClaimAsync(call, app.Host, cancellationToken))
+        {
+            return true;
+        }
+
+        var store = new SettingsStore(call.Db, call.Time);
+        var gate = await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
+        var (jellyfin, _, _) = await Sso.Jellyfin.JellyfinHandoff.HostAsync(store, cancellationToken);
+        var docked = (await Dock.DockApps.LoadAsync(store, cancellationToken)).Apps.Values
+            .Select(dock => Uri.TryCreate(dock.Origin, UriKind.Absolute, out var origin) ? GateSettings.NormalizeHostName(origin.IdnHost) : null)
+            .ToHashSet();
+        return states.Select(state => state.Host).Any(host =>
+            host == jellyfin || docked.Contains(host) || (gate.Hosts ?? []).Any(pattern => ReturnUrls.HostMatches(host, pattern ?? string.Empty)));
+    }
+
+    /// <summary>
     /// Whether a trusted token may take <paramref name="host"/> without approval: a name under HomePort's own domain that
     /// nothing else here uses. Anything else (a single-label or loopback name a proxy may call HomePort by, an address,
-    /// another domain, one of HomePort's names, a forward-auth host, a host another owner's tab opens) needs an Admin.
+    /// another domain, one of HomePort's names, a host another owner's tab can open) needs an Admin.
     /// </summary>
     private static async Task<bool> MayClaimAsync(AdminCall call, string host, CancellationToken cancellationToken)
     {
@@ -597,27 +624,27 @@ internal static class GateApiEndpoints
             .Select(domain => GateSettings.NormalizeHostName(domain ?? string.Empty).TrimStart('.'))
             .Any(domain => domain.Contains('.', StringComparison.Ordinal) && host.EndsWith("." + domain, StringComparison.Ordinal));
         if (!underOwnDomain || System.Net.IPAddress.TryParse(host, out _) ||
-            options.AdditionalHosts.Any(name => GateSettings.NormalizeHostName(name ?? string.Empty) == host) ||
-            (gate.Hosts ?? []).Any(pattern => ReturnUrls.HostMatches(host, pattern ?? string.Empty)))
+            options.AdditionalHosts.Any(name => GateSettings.NormalizeHostName(name ?? string.Empty) == host))
         {
             return false;
         }
 
         var owner = call.OwnerScope;
         var tabs = await call.Db.Tabs.AsNoTracking().Where(t => t.Owner != owner).Select(t => new { t.Url, t.LocalUrl }).ToListAsync(cancellationToken);
-        return !tabs.SelectMany(tab => new[] { tab.Url, tab.LocalUrl }).Any(address =>
-            Uri.TryCreate(address, UriKind.Absolute, out var opened) && GateSettings.NormalizeHostName(opened.IdnHost) == host);
+        return !tabs.SelectMany(tab => new[] { tab.Url, tab.LocalUrl }).Any(address => Tabs.TabUrls.CouldOpen(address, host));
     }
 
-    /// <summary><see cref="AppRisk"/> for every app an import changes; its LAN networks are gate-wide, never waived.</summary>
-    private static async Task<AdminError?> ImportRiskAsync(AdminCall call, GateImportPlan plan, CancellationToken cancellationToken)
+    /// <summary>
+    /// <see cref="AppRisk"/> for every app an import changes, compared with <paramref name="saved"/> (read before it); its
+    /// LAN networks are gate-wide, never waived.
+    /// </summary>
+    private static async Task<AdminError?> ImportRiskAsync(AdminCall call, GateImportPlan plan, List<GatedApp> saved, CancellationToken cancellationToken)
     {
-        var hosts = plan.Changes.Where(change => change.ChangesAccess).Select(change => change.Host).ToList();
-        var pastOwn = plan.LanChange is not null || await call.Db.GatedApps.AnyAsync(
-            a => a.PathPrefix == null && hosts.Contains(a.Host) && (a.PassPortalCookies || a.AllowLocalBackend), cancellationToken);
-        foreach (var added in plan.Changes.Where(change => change.Action == "Add" && call.Trust is not null))
+        var pastOwn = plan.LanChange is not null;
+        foreach (var change in plan.Changes.Where(change => change.ChangesAccess && call.Trust is not null))
         {
-            pastOwn = pastOwn || !await MayClaimAsync(call, added.Host, cancellationToken);
+            var app = await call.Db.GatedApps.AsNoTracking().FirstAsync(a => a.PathPrefix == null && a.Host == change.Host, cancellationToken);
+            pastOwn = pastOwn || await PastOwnAsync(call, saved.FirstOrDefault(a => a.Host == change.Host), app, cancellationToken);
         }
 
         return AppRisk(call, pastOwn, ImportRisk);

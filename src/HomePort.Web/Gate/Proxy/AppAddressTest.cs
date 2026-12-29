@@ -166,6 +166,7 @@ internal sealed partial class AppAddressTest(HttpClient client, IHttpClientFacto
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(backend.GetLeftPart(UriPartial.Path).TrimEnd('/') + appPath));
+        request.Options.Set(BackendConnect.AllowLocal, app.AllowLocalBackend);
         if (app.PreserveHost)
         {
             request.Headers.Host = publicUri.Authority;

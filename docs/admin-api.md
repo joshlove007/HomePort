@@ -135,16 +135,22 @@ While it's on, these work for the token on **its own** items, High-risk changes 
 - `PATCH`, `DELETE /gate/apps/{id}` and `POST /gate/import`, which still need `gate:write`: new apps, who gets in
   (making an app public included), the upstream and identity headers.
 
-Still refused, so use a plan:
+Still refused for High-risk changes, so use a plan:
 
 - the gate-wide settings: `PUT /gate/settings` and an import's `lanNetworks` (`auth.high-risk`);
-- an app that gets HomePort's cookie (only an Admin turns that on) or uses a local backend (`auth.high-risk`);
+- an app, before or after the change, that gets HomePort's cookie (only an Admin turns that on) or uses a local
+  backend, or whose host is on the Forward auth page's list, is Jellyfin's sign-on host, or has a Dock pairing
+  (`auth.high-risk`);
 - a new host name, or a changed one, unless it's under the app domain, the cookie domain or `PublicUrl`'s own host, and
-  isn't one of HomePort's `AdditionalHosts`, a host matching the Forward auth page's list (a `*.` entry there covers
-  every new name under it), or a host someone else's tab opens (`auth.high-risk`);
-- bringing back a tab's Dock pairing (`auth.high-risk`);
-- anything that isn't Rigging's (`owner.not-yours`), tab and category order, homepage, announcements, and every other
-  area, which keep needing their scopes.
+  isn't one of HomePort's `AdditionalHosts` or a host someone else's tab could open (`auth.high-risk`);
+- bringing back a tab's Dock pairing, deleting a tab that has one, or any change to a tab whose address has
+  [variables](spec/api/tabs.md#url-variables) (`auth.high-risk`);
+- deleting a category that holds tabs that aren't Rigging's, and anything else that isn't Rigging's
+  (`owner.not-yours`);
+- tab and category order, homepage, announcements, and every other area, which keep needing their scopes.
+
+Trust only waives approval. What `gate:write` already allows without it (turning an app off or deleting it, TLS
+verification, maintenance) works as before. Turning trust off also stops requests already on their way.
 
 Each change is audited as usual, plus `apitoken.trusted-apply`, which raises the "Change without approval" security
 alert. A restore turns it off.

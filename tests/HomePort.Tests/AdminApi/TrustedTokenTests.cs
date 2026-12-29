@@ -7,7 +7,10 @@ using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
+using HomePort.Web.Dock;
 using HomePort.Web.Gate;
+using HomePort.Web.Gate.Proxy;
+using HomePort.Web.Sso.Jellyfin;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using static HomePort.Tests.CompatCalls;
@@ -149,6 +152,107 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
         Assert.False(await Factory.QueryAsync(db => db.AuditLog.AnyAsync(a => a.Via == $"api:{id}" && a.Action == ApiTokenTrust.AppliedAction, Cancel)));
     }
 
+    [Fact]
+    public async Task A_trusted_token_needs_approval_where_more_hangs_on_a_name_or_a_tab()
+    {
+        var (token, id) = await WiringTokenAsync(trusted: true);
+        var (forwardAuth, jellyfin, paired) = (Unique("fa") + ".example.com", Unique("jf") + ".example.com", Unique("dock") + ".example.com");
+        var tabName = Unique("paired");
+        var categoryId = 0;
+        var pairedTab = 0;
+        await Factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            var gate = await settings.GetAsync<GateSettings>(GateSettings.Section, Cancel);
+            gate.Hosts.Add(forwardAuth);
+            await settings.SaveAsync(GateSettings.Section, gate, Cancel);
+            var sso = await settings.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, Cancel);
+            sso.PublicUrl = $"https://{jellyfin}";
+            await settings.SaveAsync(JellyfinSsoSettings.Section, sso, Cancel);
+            var apps = new[] { forwardAuth, jellyfin, paired }
+                .Select(host => new GatedApp { Host = host, BackendUrl = "http://192.168.0.28/", Owner = ItemOwner.Rigging }).ToList();
+            db.GatedApps.AddRange(apps);
+            var tab = new Tab { Name = tabName, Url = $"https://{paired}/", Owner = ItemOwner.Rigging };
+            var category = new Category { CategoryId = 9100, Name = Unique("cat"), Owner = ItemOwner.Rigging };
+            db.Tabs.AddRange(tab, new Tab { Name = Unique("mine"), Url = "https://{username}.example.com/", CategoryId = 9100 });
+            db.Categories.Add(category);
+            await db.SaveChangesAsync(Cancel);
+            (categoryId, pairedTab) = (category.Id, tab.Id);
+            await settings.SaveAsync(DockApps.Section, new DockApps { Apps = { [tab.Id] = new DockApp { Origin = $"https://{paired}" } } }, Cancel);
+        });
+
+        var statuses = new List<string?>();
+        foreach (var host in new[] { forwardAuth, jellyfin, paired })
+        {
+            using var repointed = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token, Import(host, """ "mode": "open" """));
+            statuses.Add(await CodeAsync(repointed));
+        }
+
+        // A tab of someone else's could open any name its variable stands for.
+        using var claimed = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token, Import("alice.example.com", """ "mode": "open" """));
+        using var variable = await SendAsync(HttpMethod.Post, "/tabs", token,
+            $$"""{ "name": "{{Unique("vars")}}", "url": "https://rigging.example.com/?k={komga}", "image": "plugins/images/tabs/x.png" }""");
+        using var pairedGone = await SendAsync(HttpMethod.Delete, $"/tabs/{pairedTab}", token);
+        using var categoryGone = await SendAsync(HttpMethod.Delete, $"/categories/{categoryId}", token);
+
+        Assert.Equal(["auth.high-risk", "auth.high-risk", "auth.high-risk"], statuses);
+        Assert.Equal("auth.high-risk", await CodeAsync(claimed));
+        Assert.Equal("auth.high-risk", await CodeAsync(variable));
+        Assert.Equal("auth.high-risk", await CodeAsync(pairedGone));
+        Assert.Equal("owner.not-yours", await CodeAsync(categoryGone));
+        Assert.False(await Factory.QueryAsync(db => db.AuditLog.AnyAsync(a => a.Via == $"api:{id}" && a.Action == ApiTokenTrust.AppliedAction, Cancel)));
+    }
+
+    [Fact]
+    public async Task Turning_it_off_stops_a_request_already_in_flight()
+    {
+        var hook = new BeforeWrite();
+        await using var factory = new HomePortFactory { TestServices = services => services.ConfigureDbContext<HomePortDb>(o => o.AddInterceptors(hook)) };
+        var owner = await factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var (token, id) = await ServiceTokenAsync(owner, "rigging", factory, AgentScopes.Read, AgentScopes.ConfigPlan);
+        await factory.UpdateAsync(db => db.ApiTokens.Where(t => t.Id == id).ExecuteUpdateAsync(s => s.SetProperty(t => t.TrustedSince, DateTime.UtcNow), Cancel));
+        hook.Before = () => factory.UpdateAsync(db => db.ApiTokens.Where(t => t.Id == id)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.TrustedSince, (DateTime?)null), Cancel));
+        using var client = factory.AnonymousClient();
+        using var request = AdminApiTests.Request(HttpMethod.Post, Base + "/categories", token);
+        request.Content = new StringContent("""{ "name": "Media", "image": "plugins/images/tabs/x.png" }""", Encoding.UTF8, "application/json");
+
+        using var response = await client.SendAsync(request, Cancel);
+
+        Assert.Equal("auth.high-risk", await CodeAsync(response));
+        Assert.False(await factory.QueryAsync(db => db.Categories.AnyAsync(c => c.Name == "Media", Cancel)));
+    }
+
+    [Fact]
+    public async Task The_gate_only_connects_to_loopback_for_an_app_that_allows_it()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var endpoint = new DnsEndPoint("localhost", ((IPEndPoint)listener.LocalEndpoint).Port);
+
+        await Assert.ThrowsAsync<HttpRequestException>(async () => await BackendConnect.ConnectAsync(endpoint, allowLocal: false, Cancel));
+        await using var allowed = await BackendConnect.ConnectAsync(endpoint, allowLocal: true, Cancel);
+        Assert.True(allowed.CanWrite);
+    }
+
+    private sealed class BeforeWrite : Microsoft.EntityFrameworkCore.Diagnostics.DbTransactionInterceptor
+    {
+        public Func<Task>? Before { get; set; }
+
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbTransaction>> TransactionStartingAsync(
+            System.Data.Common.DbConnection connection, Microsoft.EntityFrameworkCore.Diagnostics.TransactionStartingEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbTransaction> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.IsolationLevel == System.Data.IsolationLevel.Serializable && Before is { } before)
+            {
+                Before = null;
+                await before();
+            }
+
+            return result;
+        }
+    }
+
     private static async Task<string?> CodeAsync(HttpResponseMessage response) =>
         (await AdminApiTests.ProblemAsync(response)).GetProperty("code").GetString();
 
@@ -207,9 +311,12 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
     private Task<DateTime?> SinceAsync(int id) =>
         Factory.QueryAsync(db => db.ApiTokens.Where(t => t.Id == id).Select(t => t.TrustedSince).SingleAsync(Cancel));
 
-    private async Task<(string Token, int Id)> ServiceTokenAsync(User owner, string owns, params string[] scopes)
+    private async Task<(string Token, int Id)> ServiceTokenAsync(User owner, string owns, params string[] scopes) =>
+        await ServiceTokenAsync(owner, owns, Factory, scopes);
+
+    private static async Task<(string Token, int Id)> ServiceTokenAsync(User owner, string owns, HomePortFactory factory, params string[] scopes)
     {
-        await using var scope = Factory.Services.CreateAsyncScope();
+        await using var scope = factory.Services.CreateAsyncScope();
         var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null));
         var (created, error) = await ApiTokensAdmin.CreateAsync(call, new ApiTokensAdmin.TokenRequest(null, ApiTokensAdmin.ServiceDefaultDays, scopes)
         {

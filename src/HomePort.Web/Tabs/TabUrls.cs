@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace HomePort.Web.Tabs;
 
@@ -20,7 +21,7 @@ internal sealed record TabUrlContext(string Domain, string Username, string Emai
 }
 
 /// <summary>Tab URLs as shown to the caller. Variables: docs/spec/api/tabs.md "URL variables".</summary>
-internal static class TabUrls
+internal static partial class TabUrls
 {
     /// <summary>
     /// Replaces <c>{domain}</c>, <c>{username}</c>, <c>{username_lower}</c>, <c>{email}</c>, <c>{group}</c>,
@@ -43,6 +44,38 @@ internal static class TabUrls
             .Replace("{group}", caller.GroupName, StringComparison.Ordinal)
             .Replace("{komga}", caller.Komga, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// Whether a browser showing <paramref name="url"/> could end up on <paramref name="host"/> for some viewer: variables
+    /// in the host part stand for anything.
+    /// </summary>
+    public static bool CouldOpen(string? url, string host)
+    {
+        url = url?.Trim() ?? string.Empty;
+        if (url.StartsWith('{'))
+        {
+            return true;
+        }
+
+        var start = url.IndexOf("//", StringComparison.Ordinal);
+        if (start < 0 || (start > 0 && url[start - 1] != ':'))
+        {
+            return false;
+        }
+
+        var authority = url[(start + 2)..].Split('/', '?', '#', '\\')[0];
+        authority = authority[(authority.LastIndexOf('@') + 1)..].Split(':')[0];
+        if (!authority.Contains('{', StringComparison.Ordinal))
+        {
+            return Uri.TryCreate(url, UriKind.Absolute, out var opened) && opened.IdnHost.TrimEnd('.').Equals(host, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var pattern = "^" + string.Join(".*", Variable().Split(authority.TrimEnd('.')).Select(Regex.Escape)) + "$";
+        return Regex.IsMatch(host, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    [GeneratedRegex(@"\{[a-z_]+\}")]
+    private static partial Regex Variable();
 
     /// <summary>
     /// The URL if a browser may be sent there: http(s) or relative. Anything else (<c>javascript:</c>, <c>data:</c>,
