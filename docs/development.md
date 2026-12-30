@@ -1392,7 +1392,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   paths made public (`gate.app.public-paths`, written instead when the save doesn't make the whole app public but leaves
   paths open that weren't: `OpeningAsync` asks `GatePathRules.Access` about every path a rule or the paths mode names,
   before and after; all of them in one entry and one alert, naming the host, the count and up to three paths that don't
-  look like secrets; same switch as an app made public); a backup restore staged (`database.restore.staged`) and applied (`database.restore`, written at the start that applied it, right after the watcher took its fresh baseline from the restored database). A feature whose change should alert writes an audit entry with one of these keys.
+  look like secrets; same switch as an app made public); a backup restore staged (`database.restore.staged`) and applied (`database.restore`, written at the start that applied it, right after the watcher took its fresh baseline from the restored database); confirming sensitive actions loosened (`stepup.weaken`, [sso.md](sso.md#confirming-sensitive-actions)). A feature whose change should alert writes an audit entry with one of these keys.
 - **Throttle**: one alert per event and account (or address, IPv6 by /64) per 10 minutes; what's held back follows as
   one summary with a count. Failed sign-ins and lockouts are capped across keys too: a look with 4 or more failing
   accounts or addresses raises one "N accounts or addresses" alert, and at most 5 such alerts go out per window; the

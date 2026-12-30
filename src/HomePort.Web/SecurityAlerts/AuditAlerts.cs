@@ -123,6 +123,13 @@ internal static partial class AuditAlerts
                     "the gate) without anyone approving them. Revoke it on the API tokens page if this wasn't planned.",
                     entry.Time, "protection-off:admin-high:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
                 break;
+            case Auth.StepUpAdmin.WeakenAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Confirming sensitive actions was loosened",
+                    $"{By(entry)} changed how sensitive actions are confirmed, so they now ask for less than before. " +
+                    "Change it back on Admin > Sign-in if this wasn't planned.",
+                    entry.Time, "protection-off:stepup:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
             case Auth.Oidc.OidcAdminActions.LinkAdminsAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Single sign-on may link admin accounts",
                     $"{By(entry)} let a single sign-on provider link admin accounts by itself ({entry.Detail}). Whoever controls a matching account " +

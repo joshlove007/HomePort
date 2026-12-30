@@ -234,7 +234,7 @@ internal sealed class AdminApiAccessHandler : AuthorizationHandler<AdminApiAcces
             }
             else if (requirement.Risk == AdminRisk.High && !caller.Scopes!.Contains(AgentScopes.AdminHigh))
             {
-                Forbidden(context, "auth.high-risk", $"This change is High risk: it needs a token with {AgentScopes.AdminHigh}, which an Admin makes with their two-factor code.");
+                Forbidden(context, "auth.high-risk", $"This change is High risk: it needs a token with {AgentScopes.AdminHigh}, which an Admin makes on the API tokens page.");
             }
             else
             {

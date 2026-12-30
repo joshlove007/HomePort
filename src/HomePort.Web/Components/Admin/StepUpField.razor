@@ -1,0 +1,147 @@
+@using HomePort.Web.Auth
+@using HomePort.Web.Auth.Oidc
+@using Microsoft.AspNetCore.WebUtilities
+@inject IServiceScopeFactory Scopes
+@inject NavigationManager Navigation
+
+@* How the signed-in person confirms a sensitive action: their single sign-on, a HomePort code, or (asking turned off)
+   just a tick. It only shows and collects; FreshCode.CheckAsync decides on the server. *@
+<div class="hp-stepup @Class">
+    @if (_status is { } status)
+    {
+        if (!status.Required || status.Counting is not null)
+        {
+            if (status.Required)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">Your @status.Counting sign-in counts, so no code is needed.</MudText>
+            }
+            <MudCheckBox T="bool" Value="_confirmed" ValueChanged="ConfirmedChangedAsync" Color="Color.Primary" Label="@ConfirmLabel" />
+        }
+        else
+        {
+            if (_failure is not null)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">@_failure</MudAlert>
+            }
+            if (status.HasCode)
+            {
+                <MudTextField T="string" Value="Code" ValueChanged="CodeChangedAsync" Immediate="true" Label="Two-factor code" MaxLength="8"
+                              InputMode="InputMode.numeric" HelperText="The current code from your authenticator app."
+                              UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
+            }
+            foreach (var provider in status.CanConfirm)
+            {
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.VerifiedUser" Class="mr-2 mt-1"
+                           OnClick="() => ConfirmWith(provider.Id)">Confirm with @provider.Name</MudButton>
+            }
+            if (!status.HasCode && status.CanConfirm.Count == 0)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true">
+                    Confirm it's you first: turn on two-factor sign-in at <MudLink Href="account/security">Account › Security</MudLink>,
+                    or sign out and back in with single sign-on that uses two-step verification.
+                </MudAlert>
+            }
+        }
+    }
+</div>
+
+@code {
+    /// <summary>The HomePort code typed, for the server; null when none is needed.</summary>
+    [Parameter]
+    public string? Code { get; set; }
+
+    [Parameter]
+    public EventCallback<string?> CodeChanged { get; set; }
+
+    /// <summary>Whether the person has done their part, so the action's button may be used.</summary>
+    [Parameter]
+    public bool Ready { get; set; }
+
+    [Parameter]
+    public EventCallback<bool> ReadyChanged { get; set; }
+
+    [Parameter]
+    public string ConfirmLabel { get; set; } = "Yes, go ahead";
+
+    [Parameter]
+    public string? Class { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private StepUpStatus? _status;
+    private bool _confirmed;
+    private string? _failure;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var query = QueryHelpers.ParseQuery(new Uri(Navigation.Uri).Query);
+        _failure = query.TryGetValue(OidcConfirm.ResultParameter, out var result) ? Words(result.ToString()) : null;
+        await LoadAsync();
+    }
+
+    protected override Task OnParametersSetAsync() => TellReadyAsync();
+
+    /// <summary>Looks again (after an action, or a refusal: a sign-in may have stopped counting) and clears the tick.</summary>
+    public async Task RefreshAsync()
+    {
+        _confirmed = false;
+        await LoadAsync();
+        StateHasChanged();
+    }
+
+    private async Task LoadAsync()
+    {
+        var caller = CurrentUser.From((await AuthenticationState).User);
+        await using var scope = Scopes.CreateAsyncScope();
+        _status = await StepUp.StatusAsync(scope.ServiceProvider, caller, CancellationToken.None);
+        await TellReadyAsync();
+    }
+
+    private Task CodeChangedAsync(string? code)
+    {
+        Code = code;
+        return Task.WhenAll(CodeChanged.InvokeAsync(code), TellReadyAsync());
+    }
+
+    private Task ConfirmedChangedAsync(bool confirmed)
+    {
+        _confirmed = confirmed;
+        return TellReadyAsync();
+    }
+
+    private Task TellReadyAsync()
+    {
+        var ready = _status switch
+        {
+            null => false,
+            { Required: false } or { Counting: not null } => _confirmed,
+            { HasCode: true } => !string.IsNullOrWhiteSpace(Code),
+            _ => false,
+        };
+        if (ready == Ready)
+        {
+            return Task.CompletedTask;
+        }
+
+        Ready = ready;
+        return ReadyChanged.InvokeAsync(ready);
+    }
+
+    // Back to this page afterwards.
+    private void ConfirmWith(string providerId)
+    {
+        var here = new Uri(Navigation.GetUriWithQueryParameter(OidcConfirm.ResultParameter, (string?)null));
+        Navigation.NavigateTo(OidcConfirm.Url(providerId, here.PathAndQuery), forceLoad: true);
+    }
+
+    private static string Words(string result) => result switch
+    {
+        "mfa" => "Your provider didn't confirm a second step. Turn on two-step verification there, or use a HomePort code.",
+        "account" => "That was a different account from the one you signed in to HomePort with, or it was linked after you signed in.",
+        "stale" => "Your provider didn't ask you to sign in again. Try once more.",
+        "cancelled" => "Confirming was cancelled.",
+        "unavailable" => "That sign-in can't confirm this.",
+        _ => "Confirming didn't work. Try again.",
+    };
+}

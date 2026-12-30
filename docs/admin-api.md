@@ -28,9 +28,10 @@ Telling an AI agent "set up HomePort for me" is the point of this API. What keep
   for josh", limited to its own items: it may only change the tabs and gated apps it owns ([Owners](#owners)).
 - **Changes can wait for you.** An agent can [make a plan](#plans) instead of changing things: it applies only when
   you approve it on `/admin/plans/{id}`, seeing every change, and a High-risk plan (anything that shows a tab to more
-  people or lets more people through the gate, for example) takes your two-factor code. Without a plan, High-risk
-  changes need the interim [`admin:high`](#adminhigh) scope, which only you can put on a token, with your two-factor
-  code, for at most 24 hours.
+  people or lets more people through the gate, for example) asks you to
+  [confirm it's you](sso.md#confirming-sensitive-actions). Without a plan, High-risk
+  changes need the interim [`admin:high`](#adminhigh) scope, which only you can put on a token, confirming it's you,
+  for at most 24 hours.
 - **Secrets are write-only.** No response, error, diagnostics bundle or log line contains a secret's value.
 - **Everything is audited** with the token that did it ([Audit](#audit)).
 
@@ -124,8 +125,8 @@ Every endpoint names the scope it needs (OpenAPI: `x-homeport-scope`) and its ri
 ### Apply without approval
 
 One-click wiring for Rigging: an Admin can turn on **Apply without approval** for Rigging's service token (kind
-service, owner `rigging`, with `config:plan` or `config:apply`) on its *Admin > API tokens* page, confirmed with their two-factor
-code. Never through the API, `admin` or the setup call. Only the Admin the token acts for turns it on; any Admin turns it
+service, owner `rigging`, with `config:plan` or `config:apply`) on its *Admin > API tokens* page,
+[confirming it's them](sso.md#confirming-sensitive-actions). Never through the API, `admin` or the setup call. Only the Admin the token acts for turns it on; any Admin turns it
 off. The token's resource shows `trustedSince` (`GET /tokens/{id}`).
 
 While it's on, these work for the token on **its own** items, High-risk changes included:
@@ -171,12 +172,12 @@ Rigging can simply try the direct call and fall back to a plan when it's refused
 
 The interim scope for High-risk changes, until plans with approval replace it:
 
-- Only made on *Admin > API tokens*, by the Admin it's for, confirmed with the current code from their authenticator
-  app. An Admin without two-factor sign-in can't make one (turn it on at `/account/security`).
+- Only made on *Admin > API tokens*, by the Admin it's for, who
+  [confirms it's them](sso.md#confirming-sensitive-actions).
 - Never by a token, the setup call or `admin create-token`.
 - Ends 24 hours after it's made, at the latest.
 - Audited as `apitoken.create-high` ("HIGH RISK ...") and raised as a "protection off" security alert, so nobody makes
-  one quietly. **Extend** on the same page gives it another 24 hours, again only to its Admin and with a fresh code
+  one quietly. **Extend** on the same page gives it another 24 hours, again only to its Admin and confirmed again
   (`apitoken.extend-high`, with the same alert).
 
 ## Errors
@@ -673,8 +674,8 @@ plans*.
    folded away at the end and isn't checked by HomePort: decide by the changes, never by the note.
 4. A step marked **Changed since the plan was made** (or one HomePort would refuse now) blocks the whole plan. Reject
    it; the agent makes it again.
-5. **Approve**: tick "I checked these changes" for a Normal plan, or type the current code from your authenticator app
-   for a High one (turn on two-factor sign-in first if you haven't). *Apply N changes now* applies every step at once,
+5. **Approve**: tick "I checked these changes" for a Normal plan. A High one also asks you to
+   [confirm it's you](sso.md#confirming-sensitive-actions). *Apply N changes now* applies every step at once,
    in your name but within the token's limits, or none of them if anything changed meanwhile. It applies once: a second click, or another Admin at the
    same time, changes nothing and says so. There's no automatic undo; the audit log has each change with
    `Via plan:<id>`.

@@ -86,25 +86,15 @@ else
                     }
                     else if (_owns)
                     {
-                        @if (_hasTwoFactor)
-                        {
-                            <div class="hp-token-code">
-                                <MudTextField T="string" Immediate="true" @bind-Value="_trustCode" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric"
-                                              UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
-                            </div>
-                        }
-                        else
-                        {
-                            <MudAlert Severity="Severity.Warning" Dense="true">Needs two-factor sign-in on your account. <MudLink Href="/account/security">Set it up</MudLink>, then turn this on.</MudAlert>
-                        }
-                        <MudButton Variant="Variant.Filled" Color="Color.Warning" OnClick="() => TrustAsync(true)" Disabled="@(_busy || !_hasTwoFactor)">Turn on</MudButton>
+                        <StepUpField @key="@($"trust-{_attempt}")" @bind-Code="_trustCode" @bind-Ready="_trustReady" ConfirmLabel="Yes, let it apply without approval" Class="hp-token-code" />
+                        <MudButton Variant="Variant.Filled" Color="Color.Warning" OnClick="() => TrustAsync(true)" Disabled="@(_busy || !_trustReady)">Turn on</MudButton>
                     }
                 </section>
             }
 
             <section class="hp-token-setting" aria-labelledby="token-permissions">
                 <MudText Typo="Typo.h6" HtmlTag="h2" id="token-permissions">Permissions</MudText>
-                <MudText Class="mud-text-secondary">Give it only what it needs. Adding permissions needs your current two-factor code; removing them does not.</MudText>
+                <MudText Class="mud-text-secondary">Give it only what it needs. Adding permissions asks you to confirm it's you; removing them does not.</MudText>
                 @if (_owns)
                 {
                     @if (token.Kind == ApiToken.KindScript)
@@ -140,7 +130,7 @@ else
                 @if (_owns)
                 {
                     <MudTextField T="string" Immediate="true" @bind-Value="_networks" Label="Only from (optional)" Disabled="_busy"
-                                  HelperText="Networks it may be used from, like 192.168.1.0/24, separated by spaces. Empty: anywhere. Removing or widening this needs your code." />
+                                  HelperText="Networks it may be used from, like 192.168.1.0/24, separated by spaces. Empty: anywhere. Removing or widening this asks you to confirm." />
                 }
                 else
                 {
@@ -154,18 +144,11 @@ else
                 {
                     <section class="hp-token-setting" aria-labelledby="token-code">
                         <MudText Typo="Typo.h6" HtmlTag="h2" id="token-code">Confirm wider access</MudText>
-                        <MudAlert Severity="Severity.Warning" Dense="true">Adding permissions or removing or widening the network restriction needs your current two-factor code.</MudAlert>
-                        @if (!_hasTwoFactor)
-                        {
-                            <MudAlert Severity="Severity.Warning" Dense="true">Needs two-factor sign-in on your account. <MudLink Href="/account/security">Set it up</MudLink> first.</MudAlert>
-                        }
-                        <div class="hp-token-code">
-                            <MudTextField T="string" Immediate="true" @bind-Value="_updateCode" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric"
-                                          UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
-                        </div>
+                        <MudAlert Severity="Severity.Warning" Dense="true">Adding permissions or removing or widening the network restriction asks you to confirm it's you.</MudAlert>
+                        <StepUpField @key="@($"update-{_attempt}")" @bind-Code="_updateCode" @bind-Ready="_updateReady" ConfirmLabel="Yes, widen its access" Class="hp-token-code" />
                     </section>
                 }
-                <div><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="@(_busy || !Changed(token))">Save permissions and networks</MudButton></div>
+                <div><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="@(_busy || !Changed(token) || (Widening(token) && !_updateReady))">Save permissions and networks</MudButton></div>
             }
 
             <section class="hp-token-setting" aria-labelledby="token-expiry">
@@ -178,13 +161,10 @@ else
                                      Adornment="Adornment.End" AdornmentText="days from now" Disabled="high" HelperText="@ExtendHint(token, high)" />
                     @if (high)
                     {
-                        <MudAlert Severity="Severity.Warning" Dense="true">admin:high makes High-risk changes without asking you, for another 24 hours. Confirm with the current code from your authenticator app.</MudAlert>
-                        <div class="hp-token-code">
-                            <MudTextField T="string" Immediate="true" @bind-Value="_extendCode" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric"
-                                          UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
-                        </div>
+                        <MudAlert Severity="Severity.Warning" Dense="true">admin:high makes High-risk changes without asking you, for another 24 hours.</MudAlert>
+                        <StepUpField @key="@($"extend-{_attempt}")" @bind-Code="_extendCode" @bind-Ready="_extendReady" ConfirmLabel="Yes, extend it" Class="hp-token-code" />
                     }
-                    <div><MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="ExtendAsync" Disabled="_busy">Extend</MudButton></div>
+                    <div><MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="ExtendAsync" Disabled="@(_busy || (high && !_extendReady))">Extend</MudButton></div>
                 }
             </section>
 
@@ -212,8 +192,11 @@ else
     private int _loads;
     private bool _loading = true;
     private bool _owns;
-    private bool _hasTwoFactor;
     private bool _busy;
+    private int _attempt;
+    private bool _trustReady;
+    private bool _updateReady;
+    private bool _extendReady;
     private HashSet<string> _scopes = [];
     private string? _networks;
     private string? _trustCode;
@@ -231,18 +214,18 @@ else
         {
             _token = null;
             _loading = true;
+            (_trustCode, _updateCode, _extendCode) = (null, null, null);
+            NewAttempt();
         }
         var now = Time.GetUtcNow().UtcDateTime;
         var (token, owner) = await ReadAsync(async db => (await ApiTokensAdmin.FindAsync(db, id, now, CancellationToken.None),
             await db.ApiTokens.AsNoTracking().Where(t => t.Id == id).Select(t => (int?)t.UserId).FirstOrDefaultAsync(CancellationToken.None)));
-        await using var scope = Scopes.CreateAsyncScope();
-        var secret = Caller.Id is { } callerId ? await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(callerId)) : null;
         if (load != _loads)
         {
             return;
         }
         var previous = _token;
-        (_token, _owns, _hasTwoFactor, _now, _loading) = (token, owner == Caller.Id, Totp.IsUsableSecret(secret), now, false);
+        (_token, _owns, _now, _loading) = (token, owner == Caller.Id, now, false);
         if (token is not null)
         {
             if (_draftId != token.Id || !Changed(token))
@@ -305,10 +288,8 @@ else
         {
             await ChangeInScopeAsync((services, caller) => ApiTokensAdmin.UpdateAsync(AdminCall.ForPage(services, caller), token.Id, scopes, networks, code, CancellationToken.None), "Token permissions and networks saved");
         }
-        finally { _busy = false; }
-    }
-
-    private async Task TrustAsync(bool on)
+        finally { _busy = false; NewAttempt(); }
+    }    private async Task TrustAsync(bool on)
     {
         if (_token is not { } token) { return; }
         var code = _trustCode;
@@ -319,7 +300,7 @@ else
             await ChangeInScopeAsync((services, caller) => ApiTokenTrust.SetAsync(AdminCall.ForPage(services, caller), token.Id, on, code, CancellationToken.None),
                 on ? "Token now applies without approval" : "Token waits for approval again");
         }
-        finally { _busy = false; }
+        finally { _busy = false; NewAttempt(); }
     }
 
     private async Task ExtendAsync()
@@ -332,7 +313,14 @@ else
         {
             await ChangeInScopeAsync((services, caller) => ApiTokensAdmin.ExtendAsync(AdminCall.ForPage(services, caller), token.Id, days, code, CancellationToken.None), "Token extended");
         }
-        finally { _busy = false; }
+        finally { _busy = false; NewAttempt(); }
+    }
+
+    // Fresh confirmation fields: a code and a tick each work once.
+    private void NewAttempt()
+    {
+        _attempt++;
+        (_trustReady, _updateReady, _extendReady) = (false, false, false);
     }
 
     private async Task RevokeAsync()

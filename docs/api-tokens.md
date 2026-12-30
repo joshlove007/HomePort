@@ -22,9 +22,9 @@ with `read` and `config:plan` ticked, so it reads and proposes, and every change
 (`admin create-token --agent` and the setup call start from the same two); tick
 `config:apply` ("Make everyday changes without asking") to let it make Normal-risk changes itself. Those three come
 first, and the rest are under **More permissions**. The page names each scope in plain words ("Propose changes for you
-to approve"), with the scope's own name small next to it. Ticking `admin:high` asks for your two-factor code and makes it end after 24
-hours (unticking it gives *Works for* back what it had). Without two-factor sign-in on your account, `admin:high` can't
-be ticked, and says where to turn it on. See [admin-api.md](admin-api.md#agents) for what an agent token can and can never do. The same preset makes a
+to approve"), with the scope's own name small next to it. Ticking `admin:high` asks you to
+[confirm it's you](sso.md#confirming-sensitive-actions) and makes it end after 24
+hours (unticking it gives *Works for* back what it had). See [admin-api.md](admin-api.md#agents) for what an agent token can and can never do. The same preset makes a
 token for a **service integration** such as Rigging: choose *A service integration* and whose items it may change
 (Rigging's, or another service's); it's named "Rigging on nas for <you>", may only touch tabs and gated apps that
 owner has, and lasts 90 days by default ([admin-api.md](admin-api.md#owners)).
@@ -41,8 +41,9 @@ token in use already has the name you type.
 On a token's page, only the Admin it acts for can edit it. **Permissions** uses the same scopes and rules as making
 it: agent and service tokens get only admin API scopes; service tokens never get `admin:high`; `logbook:write` goes
 alone on Rigging's or SHIP's service token. `admin:high` can't be added here: make a new token. Any added permission
-needs your current two-factor code; removing permissions doesn't. **Allowed networks** accepts up to 10 CIDRs, or
-single addresses; removing or widening the restriction also needs your code. Narrowing to fewer addresses doesn't.
+asks you to [confirm it's you](sso.md#confirming-sensitive-actions); removing permissions doesn't. **Allowed
+networks** accepts up to 10 CIDRs, or single addresses; removing or widening the restriction also asks you to confirm.
+Narrowing to fewer addresses doesn't.
 Widening raises a security alert, and narrowing away from `config:plan` and `config:apply` turns off
 **Apply without approval** on Rigging's service token. The audit log keeps old and new scopes and networks
 (`apitoken.update`), as well as creation, extension, revocation and clearing (`apitoken.create`, `apitoken.extend`,
@@ -50,13 +51,14 @@ Widening raises a security alert, and narrowing away from `config:plan` and `con
 
 **Expiry** (on your own tokens) pushes a token's end date out to up to its kind's longest life from today (30 days
 for an agent's, a year otherwise), so whatever uses it needs no new token; an `admin:high` one gets another 24 hours
-after your two-factor code. **Revoke** stops it at once and asks for confirmation; any Admin can revoke it.
+after you confirm it's you. **Revoke** stops it at once and asks for confirmation; any Admin can revoke it.
 
 ## Apply without approval
 
 For one-click wiring, an Admin can let **Rigging's service token** change Rigging's own tabs, categories and gated apps
-directly. On *Admin > API tokens*, open Rigging's service token and turn on **Apply without approval** with the current
-code from your authenticator app. Only the Admin the token acts for can turn it on; any Admin can turn it off. It's off by
+directly. On *Admin > API tokens*, open Rigging's service token, turn on **Apply without approval** and
+[confirm it's you](sso.md#confirming-sensitive-actions) (your single sign-on's two-step verification, or a code from
+your authenticator app). Only the Admin the token acts for can turn it on; any Admin can turn it off. It's off by
 default, each change is audited and raises the "Change without approval" [security alert](development.md#security-alerts),
 and a backup restore turns it off again. What it covers and what still needs you:
 [admin-api.md](admin-api.md#apply-without-approval).

@@ -329,8 +329,8 @@ internal static class PlansAdmin
     /// <summary>
     /// Approves and applies the plan in one transaction, as the Admin of <paramref name="call"/> (re-read first), only
     /// when it's the plan they were shown (<paramref name="shownHash"/>, checked against HomePort's own hash of the stored
-    /// steps), still pending, and every step's precondition still holds. A High-risk plan also needs their current
-    /// two-factor code. Any refusal applies nothing. A plan applies once: a second approval (another tab, a double
+    /// steps), still pending, and every step's precondition still holds. A High-risk plan also needs them to confirm it's
+    /// them (<see cref="FreshCode"/>). Any refusal applies nothing. A plan applies once: a second approval (another tab, a double
     /// click) changes nothing and says so.
     /// </summary>
     public static async Task<Outcome> ApproveAsync(AdminCall call, string id, string shownHash, string? code, CancellationToken cancellationToken)
@@ -516,16 +516,18 @@ internal static class PlansAdmin
     {
         if (call.Caller.Id is not { } userId || await call.Db.Users.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken) is not { } user)
         {
-            return new AdminError(StatusCodes.Status403Forbidden, "A High-risk plan is approved with an Admin's two-factor code.", Code: "plan.needs-2fa");
+            // The command line has no account of its own; nothing to check while asking is turned off.
+            return (await StepUp.SettingsAsync(call.Services, cancellationToken)).Required
+                ? new AdminError(StatusCodes.Status403Forbidden, "A High-risk plan is approved by an Admin who confirms it's them.", Code: "plan.needs-2fa")
+                : null;
         }
 
         return await FreshCode.CheckAsync(call, user, code, "plan-approve-code", cancellationToken) switch
         {
+            FreshCodeResult.Ok => null,
             FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "plan.code-limit"),
-            FreshCodeResult.NoTwoFactor => new AdminError(StatusCodes.Status409Conflict,
-                "Turn on two-factor sign-in for your account first (Account > Security): a High-risk plan needs your code.", Code: "plan.needs-2fa"),
             FreshCodeResult.Wrong => new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "plan.code"),
-            _ => null,
+            _ => new AdminError(StatusCodes.Status409Conflict, FreshCode.NothingToConfirmWith, Code: "plan.needs-2fa"),
         };
     }
 

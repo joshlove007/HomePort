@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace HomePort.Web.ApiTokens;
 
 /// <summary>
-/// "Apply without approval": an Admin, with their two-factor code, lets Rigging's service token change Rigging's own
+/// "Apply without approval": an Admin, confirming it's them (<see cref="FreshCode"/>), lets Rigging's service token change Rigging's own
 /// tabs, categories and gated apps directly, High-risk changes included, so wiring an app takes one click. Off by
 /// default. It adds no scope (<c>gate:write</c> is still needed for gate apps), and what reaches past Rigging's own items
 /// still waits for approval: the gate-wide settings, and apps that get HomePort's cookie or use a local backend.
@@ -44,7 +44,7 @@ internal static class ApiTokenTrust
             : new AdminError(StatusCodes.Status403Forbidden, "\"Apply without approval\" was turned off for this token; make a plan instead.", Code: "auth.high-risk");
     }
 
-    /// <summary>Turns it on (the token's own Admin, on the API tokens page, with a fresh code) or off (any Admin).</summary>
+    /// <summary>Turns it on (the token's own Admin, on the API tokens page, confirmed) or off (any Admin).</summary>
     public static async Task<AdminError?> SetAsync(AdminCall call, int id, bool on, string? code, CancellationToken cancellationToken)
     {
         if (call.IsToken || call.Via.Kind != AdminVia.Ui || call.Caller is not { Id: { } callerId, GroupId: GroupLevels.Admin, IsScopedToken: false })
@@ -83,11 +83,10 @@ internal static class ApiTokenTrust
 
             var refused = await FreshCode.CheckAsync(call, row.User!, code, "api-trust-code", cancellationToken) switch
             {
+                FreshCodeResult.Ok => null,
                 FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "token.trust-code-limit"),
-                FreshCodeResult.NoTwoFactor => new AdminError(StatusCodes.Status409Conflict,
-                    "Turn on two-factor sign-in for your account first (Account > Security): this needs your code.", Code: "token.trust-needs-2fa"),
                 FreshCodeResult.Wrong => new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "token.trust-code"),
-                _ => null,
+                _ => new AdminError(StatusCodes.Status409Conflict, FreshCode.NothingToConfirmWith, Code: "token.trust-needs-2fa"),
             };
             if (refused is not null)
             {

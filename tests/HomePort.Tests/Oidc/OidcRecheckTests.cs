@@ -100,6 +100,25 @@ public sealed class OidcRecheckTests : IDisposable
     }
 
     [Fact]
+    public async Task A_recheck_without_a_second_step_doesnt_renew_it()
+    {
+        _test.Idp.Claims["amr"] = new[] { "pwd", "mfa" };
+        var signedInAt = DateTimeOffset.UtcNow.AddHours(-3).ToUnixTimeSeconds();
+        _test.Idp.Claims["auth_time"] = signedInAt;
+        using var client = await SignedInAsync(recheckHours: 4);
+        _test.Time.Offset = TimeSpan.FromHours(5);
+
+        var authorize = await StartRecheckAsync(client, "/account/security");
+        _test.Idp.Claims["amr"] = new[] { "pwd" };
+        _test.Idp.Claims["auth_time"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        using var back = await CallbackAsync(client, authorize, $"code={_test.Idp.Approve(authorize)}");
+
+        var session = await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct));
+        Assert.False(session.Revoked);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(signedInAt).UtcDateTime, session.AuthTime);
+    }
+
+    [Fact]
     public async Task A_recheck_that_says_the_password_never_expires_drops_the_date()
     {
         _test.Idp.Claims["ship_pwd_expires_at"] = DateTimeOffset.UtcNow.AddDays(3).ToString("O");

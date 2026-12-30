@@ -15,7 +15,7 @@ namespace HomePort.Web.ApiTokens;
 /// <list type="bullet">
 /// <item>a token never makes a token (there is no API route for it, and this refuses any call that came with one);</item>
 /// <item>a token only revokes itself;</item>
-/// <item><see cref="AgentScopes.AdminHigh"/> only from an Admin's own page with a fresh two-factor code, for at most 24 hours;</item>
+/// <item><see cref="AgentScopes.AdminHigh"/> only from an Admin's own page, confirmed (<see cref="FreshCode"/>), for at most 24 hours;</item>
 /// <item>the token itself is returned once and never stored, logged or audited.</item>
 /// </list>
 /// </summary>
@@ -50,7 +50,7 @@ internal static class ApiTokensAdmin
         /// <summary>Space- or comma-separated networks (CIDR) it may be used from; empty for anywhere.</summary>
         public string? AllowedNetworks { get; init; }
 
-        /// <summary>The Admin's current two-factor code, needed for <see cref="AgentScopes.AdminHigh"/>.</summary>
+        /// <summary>The Admin's current two-factor code, for <see cref="AgentScopes.AdminHigh"/> when one is needed.</summary>
         public string? TwoFactorCode { get; init; }
 
         /// <summary>The <c>admin</c> command's <c>--for</c>: the Admin the token acts for. Others make tokens for themselves.</summary>
@@ -132,7 +132,7 @@ internal static class ApiTokensAdmin
     /// <summary>
     /// Pushes a token's end date out to <paramref name="days"/> from now, up to its kind's maximum, so whatever uses it
     /// keeps working without a new token. Only its owner, on the API tokens page; an <c>admin:high</c> one again for 24
-    /// hours with a fresh two-factor code. An ended or revoked token stays ended.
+    /// hours once they confirm it's them. An ended or revoked token stays ended.
     /// </summary>
     public static async Task<AdminError?> ExtendAsync(AdminCall call, int id, int days, string? twoFactorCode, CancellationToken cancellationToken)
     {
@@ -228,8 +228,7 @@ internal static class ApiTokensAdmin
                 return result switch
                 {
                     FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "token.update-code-limit"),
-                    FreshCodeResult.NoTwoFactor => new AdminError(StatusCodes.Status409Conflict,
-                        "Turn on two-factor sign-in for your account first (Account > Security): widening a token needs your code.", Code: "token.update-needs-2fa"),
+                    FreshCodeResult.NoTwoFactor => new AdminError(StatusCodes.Status409Conflict, FreshCode.NothingToConfirmWith, Code: "token.update-needs-2fa"),
                     _ => new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "token.update-code"),
                 };
             }
@@ -456,8 +455,8 @@ internal static class ApiTokensAdmin
     public const string HighExtendAction = "apitoken.extend-high";
 
     /// <summary>
-    /// <see cref="AgentScopes.AdminHigh"/> only from an Admin on the API tokens page, with a current two-factor code that
-    /// hasn't been used yet (it's used up here, like at sign-in). Wrong codes are limited per Admin.
+    /// <see cref="AgentScopes.AdminHigh"/> only from an Admin on the API tokens page, who confirms it's them
+    /// (<see cref="FreshCode"/>).
     /// </summary>
     private static async Task<AdminError?> CheckHighAsync(AdminCall call, User owner, string? code, CancellationToken cancellationToken)
     {
@@ -465,16 +464,15 @@ internal static class ApiTokensAdmin
             call.Services.GetService<RequestLimits>() is null || call.Services.GetService<SecretStore>() is null)
         {
             return new AdminError(StatusCodes.Status403Forbidden,
-                "admin:high is only made on the API tokens page, by the Admin it's for, with their two-factor code.", Code: "token.high-needs-page");
+                "admin:high is only made on the API tokens page, by the Admin it's for, confirming it's them.", Code: "token.high-needs-page");
         }
 
         return await FreshCode.CheckAsync(call, owner, code, "admin-high-code", cancellationToken) switch
         {
+            FreshCodeResult.Ok => null,
             FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "token.high-code-limit"),
-            FreshCodeResult.NoTwoFactor => new AdminError(StatusCodes.Status409Conflict,
-                "Turn on two-factor sign-in for your account first (Account > Security): admin:high needs your code.", Code: "token.high-needs-2fa"),
             FreshCodeResult.Wrong => new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "token.high-code"),
-            _ => null,
+            _ => new AdminError(StatusCodes.Status409Conflict, FreshCode.NothingToConfirmWith, Code: "token.high-needs-2fa"),
         };
     }
 

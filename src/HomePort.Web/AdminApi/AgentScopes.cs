@@ -56,7 +56,7 @@ internal static class AgentScopes
         (SecretsWrite, "Set secret values (passwords, keys). They can never be read back."),
         (Backups, "Make, list and download database backups and exports."),
         (LogbookWrite, "Send signed Logbook events, for Rigging's or SHIP's service token only, and on its own."),
-        (AdminHigh, "High-risk changes (sign-in, Admins, the gate's doors) without a plan approval. At most 24 hours; needs your two-factor code."),
+        (AdminHigh, "High-risk changes (sign-in, Admins, the gate's doors) without a plan approval. At most 24 hours; you confirm it's you."),
     ];
 
     /// <summary>

@@ -149,6 +149,10 @@
                 <span>Two-step verification: done at @_providerTwoStep. This sign-in included a second step there, so HomePort didn't ask for its own code.</span>
             </p>
         }
+        @if (_sensitiveActions is not null)
+        {
+            <p class="hp-account-small hp-muted">@_sensitiveActions</p>
+        }
         @if (_recoveryCodes is not null)
         {
             <p>Two-factor sign-in is on. Keep these recovery codes somewhere safe. Each works once if you lose your phone, and they won't be shown again.</p>
@@ -264,6 +268,7 @@
     private User? _user;
     private bool _hasTwoFactor;
     private string? _providerTwoStep;
+    private string? _sensitiveActions;
     private bool _expiredConfirmPosted;
     private string? _enrollSecret;
     private string? _enrollUri;
@@ -284,6 +289,7 @@
         _user = id is null ? null : await Db.Users.FindAsync([id.Value], Aborted);
         _hasTwoFactor = _user is not null && await PasswordSignIn.HasTwoFactorAsync(_user, Aborted);
         _providerTwoStep = await ProviderTwoStepAsync();
+        _sensitiveActions = await SensitiveActionsAsync();
 
         // Blazor only runs a form's handler if that form is on the page, so keep showing the set-up form while it's posted.
         if (_user is not null && !_hasTwoFactor && ReadEnrollToken() is { } secret)
@@ -344,6 +350,23 @@
 
         var config = await OidcConfig.LoadAsync(Settings, Aborted);
         return preset.NameFor(config.GetProvider(providerId));
+    }
+
+    // For Admins whose single sign-on can stand in for a HomePort code (or who aren't asked at all), so nobody thinks
+    // they need to set one up for that.
+    private async Task<string?> SensitiveActionsAsync()
+    {
+        var caller = CurrentUser.From(HttpContext);
+        if (caller.GroupId != GroupLevels.Admin)
+        {
+            return null;
+        }
+
+        var status = await StepUp.StatusAsync(HttpContext.RequestServices, caller, Aborted);
+        return !status.Required ? "Sensitive admin actions don't ask for a second factor (Admin › Sign-in)."
+            : status.CanConfirm.Count > 0
+                ? $"You don't need a HomePort code for sensitive admin actions: your {string.Join(" or ", status.CanConfirm.Select(p => p.Name))} sign-in with two-step verification counts."
+                : null;
     }
 
     private string EndedText => EndedSessions switch

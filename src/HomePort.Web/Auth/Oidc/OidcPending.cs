@@ -26,6 +26,9 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     /// <summary>Set for a re-check (<c>prompt=none</c>) of the session with this handle (<c>SessionConsole.Handle</c>) rather than a sign-in.</summary>
     public string? Recheck { get; init; }
 
+    /// <summary>Set to confirm a sensitive action (<c>OidcConfirm</c>) for the session with this handle rather than sign in.</summary>
+    public string? Confirm { get; init; }
+
     /// <summary>When this attempt began, in milliseconds (<see cref="Created"/> is whole seconds): a logout from then on ends it.</summary>
     public long StartedMs { get; init; }
 

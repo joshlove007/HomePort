@@ -53,8 +53,10 @@ internal static class PlanCommand
             return await AdminCommands.RefuseAsync(services, command, output, "Plan not approved.");
         }
 
+        var needsCode = plan.Risk == nameof(AdminRisk.High) &&
+                        (await AdminCommands.InScopeAsync(services, (scope, _) => StepUp.SettingsAsync(scope, CancellationToken.None))).Required;
         var code = command.Code;
-        if (plan.Risk == nameof(AdminRisk.High) && string.IsNullOrWhiteSpace(code))
+        if (needsCode && string.IsNullOrWhiteSpace(code))
         {
             await output.WriteLineAsync("Current two-factor code: ");
             code = await input.ReadLineAsync();
@@ -63,12 +65,12 @@ internal static class PlanCommand
         var outcome = await AdminCommands.InScopeAsync(services, async (scope, db) =>
         {
             var call = AdminCall.ForCommandLine(scope);
-            if (plan.Risk == nameof(AdminRisk.High))
+            if (needsCode)
             {
                 var user = await ApproverAsync(db, plan, command.User);
                 if (user is null)
                 {
-                    var message = "Choose an Admin with two-factor sign-in using --for <user>.";
+                    var message = "Choose an Admin with two-factor sign-in using --for <user>, or approve it on its page.";
                     return new PlansAdmin.Outcome(false, message, new AdminError(StatusCodes.Status403Forbidden, message, Code: "plan.needs-2fa"));
                 }
 

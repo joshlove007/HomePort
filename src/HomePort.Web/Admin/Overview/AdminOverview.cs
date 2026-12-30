@@ -96,7 +96,9 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         if (isAdmin)
         {
             var twoFactor = await UserSignIns.WithTwoFactorAsync(db, cancellationToken);
-            var adminsWithTwoFactor = await db.Users.CountAsync(user => user.GroupId == GroupLevels.Admin && !user.Disabled && twoFactor.Contains(user.Id), cancellationToken);
+            // A second step proved by single sign-on counts too.
+            var viaProvider = await db.Sessions.Where(s => s.SecondFactor == OidcAssurance.ByProvider).Select(s => s.UserId).Distinct().ToListAsync(cancellationToken);
+            var adminsWithTwoFactor = await db.Users.CountAsync(user => user.GroupId == GroupLevels.Admin && !user.Disabled && (twoFactor.Contains(user.Id) || viaProvider.Contains(user.Id)), cancellationToken);
             setup.Add(new("Protect admins with two-factor sign-in",
                 adminsWithTwoFactor > 0 ? $"{HumanText.Count(adminsWithTwoFactor, "admin")} with two-factor sign-in." : "Turn it on for your own account under Account › Security.",
                 "/account/security", adminsWithTwoFactor > 0));

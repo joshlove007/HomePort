@@ -202,7 +202,7 @@ internal static partial class SetupEndpoints
                 if (scopes.Contains(AgentScopes.AdminHigh))
                 {
                     return new AdminError(StatusCodes.Status403Forbidden,
-                        "admin:high can't be given at setup: the Admin makes it on the API tokens page with their two-factor code.", Code: "token.high-needs-page");
+                        "admin:high can't be given at setup: the Admin makes it on the API tokens page.", Code: "token.high-needs-page");
                 }
 
                 var days = wanted.Days ?? (kind == ApiToken.KindService ? ApiTokensAdmin.ServiceDefaultDays : ApiTokensAdmin.AgentDefaultDays);
@@ -240,7 +240,7 @@ internal static partial class SetupEndpoints
             result = new SetupResult(new SetupAdminView(user.Id, user.Username), SignInLink(publicUrl),
                 agentToken,
                 [
-                    "Sign in and turn on two-factor sign-in at /account/security (High-risk changes will need your code).",
+                    "Sign in and turn on two-factor sign-in at /account/security (High-risk changes ask you to confirm it's you).",
                     "Read GET /api/admin/v1/overview for what's left to set up.",
                     "Make more tokens, or revoke this one, at /admin/api-tokens.",
                 ]);
