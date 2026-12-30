@@ -145,8 +145,8 @@ Still refused for High-risk changes, so use a plan:
   isn't one of HomePort's `AdditionalHosts` or a host someone else's tab could open (`auth.high-risk`);
 - bringing back a tab's Dock pairing, or showing a tab with an active pairing to more people (`auth.high-risk`); and
   for a token without `config:apply`, setting a tab address with [variables](spec/api/tabs.md#url-variables) or showing
-  such a tab to more people, switching off or deleting a tab's Dock pairing (`auth.high-risk`), or deleting a category
-  that holds tabs that aren't Rigging's (`owner.not-yours`);
+  such a tab to more people, switching off (turning the tab off included) or deleting a tab's Dock pairing
+  (`auth.high-risk`), or deleting a category that holds tabs that aren't Rigging's (`owner.not-yours`);
 - anything else that isn't Rigging's (`owner.not-yours`);
 - tab and category order, homepage, announcements, and every other area, which keep needing their scopes.
 
@@ -158,7 +158,8 @@ alert. A restore turns it off.
 
 One thing to weigh before turning it on: apps the token adds under your cookie domain get what every app there gets,
 including the sign-in cookies HomePort shares for single sign-on (the Plex token `mpt`, Seerr's `connect.sid`). So a
-stolen token could put a site there that collects them.
+stolen token could put a site there that collects them. It also chooses each app's upstream, so it could publish a
+service on your network under a new name without the sign-in another app puts in front of it.
 
 One thing HomePort can't check: if another proxy protects a name under your domain with forward auth that isn't listed
 on the Forward auth page and has no app here, a trusted token can add one, and `app=auto` then follows that app's rules.

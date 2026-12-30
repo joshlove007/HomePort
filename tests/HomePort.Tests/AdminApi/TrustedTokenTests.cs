@@ -202,6 +202,7 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
         using var variable = await SendAsync(HttpMethod.Post, "/tabs", token,
             $$"""{ "name": "{{Unique("vars")}}", "url": "https://rigging.example.com/?k={komga}", "image": "plugins/images/tabs/x.png" }""");
         using var pairedWider = await SendAsync(HttpMethod.Patch, $"/tabs/{pairedTab}", token, """{ "group": "Guest" }""");
+        using var pairedOff = await SendAsync(HttpMethod.Patch, $"/tabs/{pairedTab}", token, """{ "enabled": false }""");
         using var pairedGone = await SendAsync(HttpMethod.Delete, $"/tabs/{pairedTab}", token);
         using var categoryGone = await SendAsync(HttpMethod.Delete, $"/categories/{categoryId}", token);
 
@@ -209,6 +210,7 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
         Assert.Equal("auth.high-risk", await CodeAsync(claimed));
         Assert.Equal("auth.high-risk", await CodeAsync(variable));
         Assert.Equal("auth.high-risk", await CodeAsync(pairedWider));
+        Assert.Equal("auth.high-risk", await CodeAsync(pairedOff));
         Assert.Equal("auth.high-risk", await CodeAsync(pairedGone));
         Assert.Equal("owner.not-yours", await CodeAsync(categoryGone));
         Assert.False(await Factory.QueryAsync(db => db.AuditLog.AnyAsync(a => a.Via == $"api:{id}" && a.Action == ApiTokenTrust.AppliedAction, Cancel)));
