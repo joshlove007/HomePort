@@ -69,6 +69,11 @@ internal static class GateProxySetup
             UseCookies = false,
             UseProxy = false,
             ConnectTimeout = GateHealth.Timeout,
+            // No pooling: a connection opened for an app that allows a local backend must never serve one that doesn't.
+            PooledConnectionLifetime = TimeSpan.Zero,
+            // Loopback only for a request whose app allows a local backend.
+            ConnectCallback = (connect, cancellationToken) => BackendConnect.ConnectAsync(connect.DnsEndPoint,
+                connect.InitialRequestMessage.Options.TryGetValue(BackendConnect.AllowLocal, out var allow) && allow, cancellationToken),
         };
         if (acceptAnyCertificate)
         {
@@ -90,10 +95,19 @@ internal static class GateProxySetup
         {
             base.ConfigureHandler(context, handler);
             handler.ConnectTimeout = ConnectTimeout(context.NewMetadata);
+            var allowLocal = AllowsLocal(context.NewMetadata);
+            if (!allowLocal)
+            {
+                handler.ConnectCallback = (connect, cancellationToken) => BackendConnect.ConnectAsync(connect.DnsEndPoint, allowLocal: false, cancellationToken);
+            }
         }
 
         protected override bool CanReuseOldClient(ForwarderHttpClientContext context) =>
-            base.CanReuseOldClient(context) && ConnectTimeout(context.OldMetadata) == ConnectTimeout(context.NewMetadata);
+            base.CanReuseOldClient(context) && ConnectTimeout(context.OldMetadata) == ConnectTimeout(context.NewMetadata) &&
+            AllowsLocal(context.OldMetadata) == AllowsLocal(context.NewMetadata);
+
+        private static bool AllowsLocal(IReadOnlyDictionary<string, string>? metadata) =>
+            metadata?.GetValueOrDefault(GateConfig.AllowLocalMetadata) == "true";
 
         internal static TimeSpan ConnectTimeout(IReadOnlyDictionary<string, string>? metadata) =>
             metadata?.GetValueOrDefault(GateConfig.ConnectTimeoutMetadata) is { } text &&

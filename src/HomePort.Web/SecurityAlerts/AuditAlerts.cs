@@ -90,6 +90,20 @@ internal static partial class AuditAlerts
                     "the gate) without anyone approving them. Revoke it on the API tokens page if this wasn't planned.",
                     entry.Time, "protection-off:admin-high:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
                 break;
+            case ApiTokens.ApiTokenTrust.OnAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "A token may apply without approval",
+                    $"{By(entry)} let Rigging's API token change Rigging's apps and tabs without approval. Turn it off on the API " +
+                    "tokens page if this wasn't planned.",
+                    entry.Time, "protection-off:api-trust:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
+            case ApiTokens.ApiTokenTrust.AppliedAction:
+                // Fixed words and the token's number only: the entry holds names the token itself chose.
+                scan.Raise(new SecurityAlert(SecurityEvent.TrustedChange, "Rigging made a change without approval",
+                    $"API token {entry.Via?.Split(':')[^1]} changed Rigging's apps or tabs without approval; the audit log lists each " +
+                    "change. If this wasn't planned, turn off \"Apply without approval\" or revoke the token on the API tokens page.",
+                    entry.Time, "trusted-change:" + entry.Via, entry.Username));
+                break;
             case SecurityAlertsAdmin.SourceOffAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An app's alerts were switched off",
                     $"{By(entry)} stopped HomePort sending the alerts an app reports to the Logbook ({(entry.Detail ?? string.Empty).Replace("Switched off ", string.Empty, StringComparison.Ordinal)}). " +

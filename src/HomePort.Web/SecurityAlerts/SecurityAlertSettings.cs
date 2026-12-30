@@ -37,6 +37,9 @@ internal sealed class SecurityAlertSettings
     /// <summary>An API token (an AI agent, a service like Rigging) made a plan that waits for an Admin.</summary>
     public bool AgentPlan { get; set; } = true;
 
+    /// <summary>A trusted token changed its own items without approval (ApiTokens.ApiTokenTrust).</summary>
+    public bool TrustedChange { get; set; } = true;
+
     /// <summary>An app was made public (No sign-in, sign-in on some paths only) or a path rule made one of its paths public.</summary>
     public bool AppPublic { get; set; } = true;
 
@@ -70,6 +73,7 @@ internal sealed class SecurityAlertSettings
         SecurityEvent.CredentialDue => CredentialDue,
         SecurityEvent.RiggingAlert => AlertsFromRigging,
         SecurityEvent.ShipAlert => AlertsFromShip,
+        SecurityEvent.TrustedChange => TrustedChange,
         _ => true,
     };
 

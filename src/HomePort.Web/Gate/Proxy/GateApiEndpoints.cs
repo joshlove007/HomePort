@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
+using HomePort.Web.Auth;
 using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -94,7 +95,7 @@ internal static class GateApiEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         gate.MapPatch("/apps/{id:int}", PatchAsync)
-            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin)
+            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin, ownItems: true)
             .WithName("gate.apps.update")
             .WithSummary("Change the fields the body gives, in the import file's words. Changing who gets in needs admin:high")
             .Accepts<GateImportApp>("application/json")
@@ -105,7 +106,7 @@ internal static class GateApiEndpoints
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         gate.MapDelete("/apps/{id:int}", DeleteAsync)
-            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin)
+            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin, ownItems: true)
             .WithName("gate.apps.delete")
             .WithSummary("Delete a gated app. One made for a tab gives the tab its own address back, in a new window")
             .Produces(StatusCodes.Status204NoContent)
@@ -135,7 +136,7 @@ internal static class GateApiEndpoints
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         gate.MapPost("/import", ImportAsync)
-            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin)
+            .RequireAdminApi(AgentScopes.GateWrite, GroupLevels.Admin, ownItems: true)
             .AddEndpointFilter(LimitImportBodyAsync)
             .WithIdempotency()
             .WithName("gate.import")
@@ -211,7 +212,7 @@ internal static class GateApiEndpoints
 
         var db = call.Db;
         AppEdit? edit = null;
-        var error = await AdminWrite.RunAsync(db, async () =>
+        var error = await AdminWrite.RunAsync(call, async () =>
         {
             edit = await UpdateAppAsync(call, id, patch, ifMatch, cancellationToken);
             return edit.Error;
@@ -295,12 +296,14 @@ internal static class GateApiEndpoints
             return new("No change", null, null);
         }
 
-        if (GateImport.TouchesAccess(changed, app!) && HighRisk(call, "Changing who gets into an app") is { } high)
+        var pastOwn = await PastOwnAsync(call, existing, app!, cancellationToken);
+
+        if (GateImport.TouchesAccess(changed, app!) && AppRisk(call, pastOwn, "Changing who gets into an app") is { } high)
         {
             return new(null, null, high);
         }
 
-        if (GateImport.TurnsOnIdentityHeaders(changed, app!) && HighRisk(call, IdentityHeadersRisk) is { } trusted)
+        if (GateImport.TurnsOnIdentityHeaders(changed, app!) && AppRisk(call, pastOwn, IdentityHeadersRisk) is { } trusted)
         {
             return new(null, null, trusted);
         }
@@ -319,7 +322,7 @@ internal static class GateApiEndpoints
 
     private static async Task<IResult> DeleteAsync(AdminCall call, int id, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
     {
-        var error = await AdminWrite.RunAsync(call.Db, () => DeleteAppAsync(call, id, ifMatch, cancellationToken), cancellationToken);
+        var error = await AdminWrite.RunAsync(call, () => DeleteAppAsync(call, id, ifMatch, cancellationToken), cancellationToken);
         if (error is not null)
         {
             return error.ToProblem();
@@ -452,13 +455,19 @@ internal static class GateApiEndpoints
         else
         {
             GateImportPlan? applied = null;
-            error = await AdminWrite.RunAsync(db, async () =>
+            error = await AdminWrite.RunAsync(call, async () =>
             {
+                var saved = call.Trust is null ? [] : await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).ToListAsync(cancellationToken);
                 (applied, var importError) = await GateImport.ImportAsync(db, call.Caller, call.Time, options, text, call);
-                return importError ?? (IsHighRisk(applied) ? HighRisk(call, ImportRisk) : null);
+                return importError ?? (IsHighRisk(applied) ? await ImportRiskAsync(call, applied!, saved, cancellationToken) : null);
             }, cancellationToken);
             db.ChangeTracker.Clear();
-            plan = applied!;
+            if (applied is null)
+            {
+                return error!.ToProblem();
+            }
+
+            plan = applied;
             if (error is null)
             {
                 await ReloadAsync(call);
@@ -567,7 +576,92 @@ internal static class GateApiEndpoints
 
     /// <summary>Refused for a token without <c>admin:high</c>; people (sessions) decide by their level, as on the gate page. A plan notes it.</summary>
     internal static AdminError? HighRisk(AdminCall call, string what) =>
-        call.HighRisk(what, $"{what} is High risk: it needs a token with admin:high, or an Admin on the gate page.");
+        call.HighRisk(what, Refusal(what));
+
+    /// <summary>
+    /// <see cref="HighRisk"/> for the call's own app, which a trusted token may change without approval unless the change
+    /// reaches past its own items (<paramref name="pastOwn"/>, from <see cref="PastOwnAsync"/>).
+    /// </summary>
+    private static AdminError? AppRisk(AdminCall call, bool pastOwn, string what) =>
+        pastOwn ? HighRisk(call, what) : call.HighRiskOnOwnItem(what, Refusal(what));
+
+    /// <summary>
+    /// For a trusted token: whether changing an app reaches past its own items, so it needs approval after all. The saved
+    /// or new app gets HomePort's cookie or uses a local backend, its host has more behind it (the forward-auth list,
+    /// Jellyfin sign-on, a Dock pairing), or it takes a host it may not claim.
+    /// </summary>
+    private static async Task<bool> PastOwnAsync(AdminCall call, GatedApp? saved, GatedApp app, CancellationToken cancellationToken)
+    {
+        if (call.Trust is null)
+        {
+            return false;
+        }
+
+        GatedApp[] states = saved is null ? [app] : [saved, app];
+        if (states.Any(state => state.PassPortalCookies || state.AllowLocalBackend) ||
+            saved?.Host != app.Host && !await MayClaimAsync(call, app.Host, cancellationToken))
+        {
+            return true;
+        }
+
+        var store = new SettingsStore(call.Db, call.Time);
+        var gate = await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
+        var (jellyfin, _, _) = await Sso.Jellyfin.JellyfinHandoff.HostAsync(store, cancellationToken);
+        var docked = (await Dock.DockApps.LoadAsync(store, cancellationToken)).Apps.Values
+            .Select(dock => Uri.TryCreate(dock.Origin, UriKind.Absolute, out var origin) ? GateSettings.NormalizeHostName(origin.IdnHost) : null)
+            .ToHashSet();
+        // A tab whose address has variables could send a viewer's values ({komga} is a session cookie) to this app.
+        var templates = (await call.Db.Tabs.AsNoTracking().Select(t => new { t.Url, t.LocalUrl }).ToListAsync(cancellationToken))
+            .SelectMany(tab => new[] { tab.Url, tab.LocalUrl })
+            .Where(url => url?.Contains('{', StringComparison.Ordinal) == true)
+            .ToList();
+        return states.Select(state => state.Host).Any(host =>
+            host == jellyfin || docked.Contains(host) || (gate.Hosts ?? []).Any(pattern => ReturnUrls.HostMatches(host, pattern ?? string.Empty)) ||
+            templates.Any(url => Tabs.TabUrls.CouldOpen(url, host)));
+    }
+
+    /// <summary>
+    /// Whether a trusted token may take <paramref name="host"/> without approval: a name under HomePort's own domain that
+    /// nothing else here uses. Anything else (a single-label or loopback name a proxy may call HomePort by, an address,
+    /// another domain, one of HomePort's names, a host another owner's tab can open) needs an Admin.
+    /// </summary>
+    private static async Task<bool> MayClaimAsync(AdminCall call, string host, CancellationToken cancellationToken)
+    {
+        var options = call.Services.GetRequiredService<HomePortOptions>();
+        var gate = await new SettingsStore(call.Db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
+        var portal = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var url) && url.HostNameType == UriHostNameType.Dns ? url.IdnHost : null;
+        // Never PublicUrl's parent: under duckdns.org or synology.me that would be other people's names.
+        var underOwnDomain = new[] { gate.AppDomain, options.CookieDomain, portal }
+            .Select(domain => GateSettings.NormalizeHostName(domain ?? string.Empty).TrimStart('.'))
+            .Any(domain => domain.Contains('.', StringComparison.Ordinal) && host.EndsWith("." + domain, StringComparison.Ordinal));
+        if (!underOwnDomain || UnknownHosts.IsLoopback(host) || System.Net.IPAddress.TryParse(host, out _) ||
+            options.AdditionalHosts.Any(name => GateSettings.NormalizeHostName(name ?? string.Empty) == host))
+        {
+            return false;
+        }
+
+        var owner = call.OwnerScope;
+        var tabs = await call.Db.Tabs.AsNoTracking().Where(t => t.Owner != owner).Select(t => new { t.Url, t.LocalUrl }).ToListAsync(cancellationToken);
+        return !tabs.SelectMany(tab => new[] { tab.Url, tab.LocalUrl }).Any(address => Tabs.TabUrls.CouldOpen(address, host));
+    }
+
+    /// <summary>
+    /// <see cref="AppRisk"/> for every app an import changes, compared with <paramref name="saved"/> (read before it); its
+    /// LAN networks are gate-wide, never waived.
+    /// </summary>
+    private static async Task<AdminError?> ImportRiskAsync(AdminCall call, GateImportPlan plan, List<GatedApp> saved, CancellationToken cancellationToken)
+    {
+        var pastOwn = plan.LanChange is not null;
+        foreach (var change in plan.Changes.Where(change => change.ChangesAccess && call.Trust is not null))
+        {
+            var app = await call.Db.GatedApps.AsNoTracking().FirstAsync(a => a.PathPrefix == null && a.Host == change.Host, cancellationToken);
+            pastOwn = pastOwn || await PastOwnAsync(call, saved.FirstOrDefault(a => a.Host == change.Host), app, cancellationToken);
+        }
+
+        return AppRisk(call, pastOwn, ImportRisk);
+    }
+
+    private static string Refusal(string what) => $"{what} is High risk: it needs a token with admin:high, or an Admin on the gate page.";
 
     /// <summary>Why turning on an app's identity headers needs an Admin: the approval page's and a token's refusal's words.</summary>
     internal const string IdentityHeadersRisk =

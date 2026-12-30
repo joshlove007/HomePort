@@ -289,11 +289,11 @@ internal static class GateRules
             return true;
         }
 
-        if (!IPAddress.TryParse(host, out var address))
-        {
-            return false;
-        }
+        return IPAddress.TryParse(host, out var address) && IsLocal(address);
+    }
 
+    internal static bool IsLocal(IPAddress address)
+    {
         if (address.IsIPv4MappedToIPv6)
         {
             address = address.MapToIPv4();

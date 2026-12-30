@@ -38,6 +38,14 @@
   white-space: nowrap;
 }
 
+.hp-token-trust {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 4px;
+}
+
 .hp-token-section-head {
   display: flex;
   flex-wrap: wrap;

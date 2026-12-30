@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223125715_AddPasswordFromDirectory";
+    public override string LastMigrationId => "20261229214928_AddApiTokenTrust";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -292,6 +292,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<string>("TokenHash")
                     .IsRequired()
                     .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("TrustedSince")
                     .HasColumnType("TEXT");
 
                 b.Property<int>("UserId")

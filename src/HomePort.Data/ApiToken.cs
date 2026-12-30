@@ -43,6 +43,12 @@ public sealed class ApiToken
     public string? OwnerScope { get; set; }
 
     /// <summary>
+    /// When an Admin let Rigging's service token change Rigging's own tabs, categories and gated apps without an
+    /// approval (docs/admin-api.md#apply-without-approval); null while it can't, which is the default.
+    /// </summary>
+    public DateTime? TrustedSince { get; set; }
+
+    /// <summary>
     /// Space-separated networks (CIDR) the token may be used from, for example <c>192.168.1.0/24</c>. Null: anywhere.
     /// </summary>
     [MaxLength(500)]

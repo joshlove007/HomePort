@@ -58,7 +58,11 @@ internal static class ApiTokensAdmin
     /// <summary>A token as the API lists it: never the token or its hash, only its first characters.</summary>
     internal sealed record TokenView(
         int Id, string Name, string Kind, string? AgentName, string? OwnerScope, string? Prefix, IReadOnlyList<string> Scopes, string Owner,
-        DateTime Created, DateTime Expires, DateTime? LastUsed, string? LastUsedFrom, DateTime? Revoked, string? AllowedNetworks, string Status);
+        DateTime Created, DateTime Expires, DateTime? LastUsed, string? LastUsedFrom, DateTime? Revoked, string? AllowedNetworks, string Status)
+    {
+        /// <summary>Since when it applies its own changes without approval (<see cref="ApiTokenTrust"/>); null when it doesn't.</summary>
+        public DateTime? TrustedSince { get; init; }
+    }
 
     /// <summary>
     /// One token as <c>GET /tokens/{id}</c> answers it, with its ETag: <see cref="TokenView"/> without what moves while
@@ -66,13 +70,13 @@ internal static class ApiTokensAdmin
     /// </summary>
     internal sealed record TokenResource(
         int Id, string Name, string Kind, string? AgentName, string? OwnerScope, string? Prefix, IReadOnlyList<string> Scopes, string Owner,
-        DateTime Created, DateTime Expires, DateTime? Revoked, string? AllowedNetworks);
+        DateTime Created, DateTime Expires, DateTime? Revoked, string? AllowedNetworks, DateTime? TrustedSince);
 
     /// <summary>When and from where a token was last used, and whether it still works (<c>GET /tokens/{id}/use</c>, no ETag).</summary>
     internal sealed record TokenUse(DateTime? LastUsed, string? LastUsedFrom, string Status);
 
     public static TokenResource ResourceOf(TokenView view) => new(
-        view.Id, view.Name, view.Kind, view.AgentName, view.OwnerScope, view.Prefix, view.Scopes, view.Owner, view.Created, view.Expires, view.Revoked, view.AllowedNetworks);
+        view.Id, view.Name, view.Kind, view.AgentName, view.OwnerScope, view.Prefix, view.Scopes, view.Owner, view.Created, view.Expires, view.Revoked, view.AllowedNetworks, view.TrustedSince);
 
     public static TokenUse UseOf(TokenView view) => new(view.LastUsed, view.LastUsedFrom, view.Status);
 
@@ -365,7 +369,10 @@ internal static class ApiTokensAdmin
     private static TokenView View(ApiToken t, string owner, DateTime now) => new(
         t.Id, t.Name, t.Kind, t.AgentName, t.OwnerScope, t.Prefix is null ? null : t.Prefix + "…", ApiTokenScopes.Parse(t.Scopes), owner,
         t.Created, t.Expires, t.LastUsed, t.LastUsedFrom, t.Revoked, t.AllowedNetworks,
-        t.Revoked is not null ? "revoked" : t.Expires <= now ? "expired" : "active");
+        t.Revoked is not null ? "revoked" : t.Expires <= now ? "expired" : "active")
+    {
+        TrustedSince = t.TrustedSince,
+    };
 
     /// <summary>
     /// Revokes token <paramref name="id"/> at once. A token may only revoke itself; anything else needs a person (an

@@ -56,7 +56,7 @@ internal static class CategoriesApiEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         categories.MapPost("/", CreateAsync)
-            .RequireAdminApi(AgentScopes.ConfigApply)
+            .RequireAdminApi(AgentScopes.ConfigApply, ownItems: true)
             .WithIdempotency()
             .WithName("categories.create")
             .WithSummary("Add a category")
@@ -67,7 +67,7 @@ internal static class CategoriesApiEndpoints
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         categories.MapPatch("/{id:int}", PatchAsync)
-            .RequireAdminApi(AgentScopes.ConfigApply)
+            .RequireAdminApi(AgentScopes.ConfigApply, ownItems: true)
             .WithName("categories.update")
             .WithSummary("Change the fields the body gives")
             .Accepts<CategoryBody>("application/json")
@@ -79,7 +79,7 @@ internal static class CategoriesApiEndpoints
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         categories.MapDelete("/{id:int}", DeleteAsync)
-            .RequireAdminApi(AgentScopes.ConfigApply)
+            .RequireAdminApi(AgentScopes.ConfigApply, ownItems: true)
             .WithName("categories.delete")
             .WithSummary("Delete a category; its tabs stay and show as Unsorted")
             .Produces(StatusCodes.Status204NoContent)
@@ -130,7 +130,7 @@ internal static class CategoriesApiEndpoints
         }
 
         Category? category = null;
-        var error = await AdminWrite.RunAsync(call.Db, async () =>
+        var error = await AdminWrite.RunAsync(call, async () =>
         {
             (category, var refused) = await CreateCategoryAsync(call, body, sent, cancellationToken);
             return refused;
@@ -178,7 +178,7 @@ internal static class CategoriesApiEndpoints
         }
 
         Category? category = null;
-        var error = await AdminWrite.RunAsync(call.Db, async () =>
+        var error = await AdminWrite.RunAsync(call, async () =>
         {
             (category, var refused) = await UpdateCategoryAsync(call, id, body, sent, ifMatch, cancellationToken);
             return refused;
@@ -231,7 +231,7 @@ internal static class CategoriesApiEndpoints
 
     private static async Task<IResult> DeleteAsync(AdminCall call, int id, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
     {
-        var error = await AdminWrite.RunAsync(call.Db, () => DeleteCategoryAsync(call, id, ifMatch, cancellationToken), cancellationToken);
+        var error = await AdminWrite.RunAsync(call, () => DeleteCategoryAsync(call, id, ifMatch, cancellationToken), cancellationToken);
         return error?.ToProblem() ?? TypedResults.NoContent();
     }
 
@@ -247,6 +247,13 @@ internal static class CategoriesApiEndpoints
         if ((ETags.Mismatch(CategoryView.From(category).ETag, ifMatch) ?? call.MayChange(category.Owner)) is { } refused)
         {
             return refused;
+        }
+
+        // Deleting would move other owners' tabs to Unsorted, which a trusted token may not do without approval.
+        var owner = call.OwnerScope;
+        if (call.OnlyTrusted && await db.Tabs.AnyAsync(t => t.CategoryId == category.CategoryId && t.Owner != owner, cancellationToken))
+        {
+            return new AdminError(StatusCodes.Status403Forbidden, "Tabs that aren't Rigging's are in this category; make a plan instead.", Code: "owner.not-yours");
         }
 
         // Its tabs stay and show as Unsorted, as on the categories page.

@@ -16,6 +16,9 @@ internal enum SecurityEvent
     /// <summary>A Logbook source of this kind reported an alert (Logbook.LogbookNotifier).</summary>
     RiggingAlert,
     ShipAlert,
+
+    /// <summary>A trusted API token changed its own items without approval.</summary>
+    TrustedChange,
     Test,
 }
 
@@ -60,6 +63,7 @@ internal sealed record SecurityAlert(
         SecurityEvent.CredentialDue => "credential-due",
         SecurityEvent.RiggingAlert => "rigging-alert",
         SecurityEvent.ShipAlert => "ship-alert",
+        SecurityEvent.TrustedChange => "trusted-change",
         _ => "test",
     };
 
@@ -76,6 +80,7 @@ internal sealed record SecurityAlert(
         SecurityEvent.CredentialDue => "Credential due",
         SecurityEvent.RiggingAlert => "Rigging alert",
         SecurityEvent.ShipAlert => "SHIP alert",
+        SecurityEvent.TrustedChange => "Change without approval",
         _ => "Test",
     };
 }

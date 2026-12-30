@@ -83,6 +83,7 @@ internal sealed partial class GateHealth(GateConfig config, IHttpClientFactory c
     internal static HttpRequestMessage Request(GateRoute route)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, route.Backend);
+        request.Options.Set(BackendConnect.AllowLocal, route.AllowLocalBackend);
         if (route.PreserveHost)
         {
             request.Headers.Host = route.Host;

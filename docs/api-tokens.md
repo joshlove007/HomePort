@@ -39,6 +39,15 @@ longest life from today (30 days for an agent's, a year otherwise), so whatever 
 extending, revoking and clearing are in the audit log (`apitoken.create`, `apitoken.extend`, `apitoken.revoke`,
 `apitoken.clear`), without the token.
 
+## Apply without approval
+
+For one-click wiring, an Admin can let **Rigging's service token** change Rigging's own tabs, categories and gated apps
+directly. On *Admin > API tokens*, press **Apply without approval…** on the token and confirm with the current code from
+your authenticator app. Only the Admin the token acts for can turn it on; any Admin can turn it off. It's off by
+default, each change is audited and raises the "Change without approval" [security alert](development.md#security-alerts),
+and a backup restore turns it off again. What it covers and what still needs you:
+[admin-api.md](admin-api.md#apply-without-approval).
+
 ## Scopes
 
 | Scope | What it allows |

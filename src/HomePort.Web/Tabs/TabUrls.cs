@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace HomePort.Web.Tabs;
 
@@ -20,7 +22,7 @@ internal sealed record TabUrlContext(string Domain, string Username, string Emai
 }
 
 /// <summary>Tab URLs as shown to the caller. Variables: docs/spec/api/tabs.md "URL variables".</summary>
-internal static class TabUrls
+internal static partial class TabUrls
 {
     /// <summary>
     /// Replaces <c>{domain}</c>, <c>{username}</c>, <c>{username_lower}</c>, <c>{email}</c>, <c>{group}</c>,
@@ -43,6 +45,57 @@ internal static class TabUrls
             .Replace("{group}", caller.GroupName, StringComparison.Ordinal)
             .Replace("{komga}", caller.Komga, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// Whether a browser showing <paramref name="url"/> could end up on <paramref name="host"/> for some viewer: variables
+    /// in the host part stand for anything, and an address whose host can't be told could be anywhere.
+    /// </summary>
+    public static bool CouldOpen(string? url, string host)
+    {
+        url = url?.Trim().Replace('\\', '/') ?? string.Empty;
+        if (url.StartsWith('{'))
+        {
+            return true;
+        }
+
+        // Browsers take https:\\host, https:/host and //host as naming the host.
+        var scheme = SchemeAndSlashes().Match(url);
+        if (!scheme.Success)
+        {
+            return false;
+        }
+
+        var authority = url[scheme.Length..].Split('/', '?', '#')[0];
+        // Around a user name or port, with an address as its value, or in an international name, a variable can put the
+        // host anywhere.
+        if (authority.Contains('{', StringComparison.Ordinal) &&
+            (authority.Contains('@') || authority.Contains(':') || authority.Contains("{email}", StringComparison.Ordinal) || !Ascii.IsValid(authority)))
+        {
+            return true;
+        }
+
+        authority = authority[(authority.LastIndexOf('@') + 1)..];
+        // Strip the port, keeping an IPv6 literal's colons.
+        authority = authority.StartsWith('[') ? authority[..(authority.IndexOf(']', StringComparison.Ordinal) + 1)] : authority.Split(':')[0];
+        if (authority.Contains('%', StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (!authority.Contains('{', StringComparison.Ordinal))
+        {
+            return !Uri.TryCreate("http://" + authority, UriKind.Absolute, out var opened) || opened.IdnHost.TrimEnd('.').Equals(host, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var pattern = "^" + string.Join(".*", Variable().Split(authority.TrimEnd('.')).Select(Regex.Escape)) + "$";
+        return Regex.IsMatch(host, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    [GeneratedRegex(@"^(?:https?:/*|//+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SchemeAndSlashes();
+
+    [GeneratedRegex(@"\{[a-z_]+\}")]
+    private static partial Regex Variable();
 
     /// <summary>
     /// The URL if a browser may be sent there: http(s) or relative. Anything else (<c>javascript:</c>, <c>data:</c>,

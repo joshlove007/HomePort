@@ -27,6 +27,8 @@
         HomePort's admin API, <code>/api/admin/v1</code>, named after the agent and you. It starts able to read and to propose changes, which wait
         for your approval on <MudLink Href="@Plans.PlansAdmin.ApprovalPath">Agent plans</MudLink>; tick "Make everyday changes without asking" only for an agent you trust with that. Give it only the scopes the job needs. A token never makes
         another token; <code>admin:high</code> (High-risk changes) needs your two-factor code and ends after 24 hours.
+        On Rigging's service token, <strong>Apply without approval</strong> (also with your code) lets it change Rigging's
+        own tabs and gated apps directly.
     </p>
     <p>
         A token stops working when it ends, when it's revoked, and when the admin who made it is no longer an Admin or is locked or disabled.
@@ -199,6 +201,39 @@
         </MudPaper>
     }
 
+    @if (_trusting is { } trusting)
+    {
+        <MudPaper Outlined="true" Class="pa-4 hp-form-column" id="hp-token-trust">
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Apply without approval: @trusting.Name</MudText>
+            <MudText Class="mud-text-secondary mb-3">
+                This token will add, change and delete Rigging's own tabs, categories and gated apps right away, including who
+                can reach them, even making one public. Each change is in the audit log and raises a security alert. The gate's
+                own settings, anything that isn't Rigging's, host names outside your domain or already in use, and apps that get
+                HomePort's sign-in cookie or use a local backend still need you. Apps it adds under your cookie domain receive
+                the shared sign-in cookies (Plex, Seerr) like any other app there.
+            </MudText>
+            @if (!trusting.Scopes.Contains(AgentScopes.GateWrite))
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">Without gate:write it changes its tabs, not gated apps.</MudAlert>
+            }
+            @if (_hasTwoFactor)
+            {
+                <MudTextField T="string" Immediate="true" @bind-Value="_trustCode" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric"
+                              UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
+            }
+            else
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true">
+                    Needs two-factor sign-in on your account. <MudLink Href="/account/security">Set it up</MudLink>, then turn this on.
+                </MudAlert>
+            }
+            <MudStack Row="true" Spacing="2" Class="mt-3">
+                <MudButton Variant="Variant.Filled" Color="Color.Warning" OnClick="TrustAsync" Disabled="_busy || !_hasTwoFactor">Turn on</MudButton>
+                <MudButton Variant="Variant.Text" OnClick="CloseTrust" Disabled="_busy">Cancel</MudButton>
+            </MudStack>
+        </MudPaper>
+    }
+
     @if (_list is null)
     {
         <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="160px" aria-label="Loading tokens" />
@@ -355,6 +390,7 @@
         _code = null;
         _form = agent ? new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentDefaults) : new ApiTokenForm(ApiTokenRules.DefaultDays, []);
         _extending = null;
+        _trusting = null;
         _showForm = true;
         Focus.Open("#hp-token-form");
     }
@@ -429,6 +465,7 @@
     private void OpenExtend(ApiTokenRules.Row token)
     {
         _showForm = false;
+        _trusting = null;
         _extending = token;
         _extendCode = null;
         _extendDays = token.Scopes.Contains(AgentScopes.AdminHigh) ? 1
@@ -468,6 +505,54 @@
             _busy = false;
         }
     }
+
+    private ApiTokenRules.Row? _trusting;
+    private string? _trustCode;
+
+    private void OpenTrust(ApiTokenRules.Row token)
+    {
+        _showForm = false;
+        _extending = null;
+        _trusting = token;
+        _trustCode = null;
+        Focus.Open("#hp-token-trust");
+    }
+
+    private void CloseTrust()
+    {
+        _trusting = null;
+        Focus.Return();
+    }
+
+    private async Task TrustAsync()
+    {
+        if (_trusting is not { } token)
+        {
+            return;
+        }
+
+        // A code works once; the next try needs the next one.
+        var code = _trustCode;
+        _trustCode = null;
+        _busy = true;
+        try
+        {
+            var error = await ChangeInScopeAsync((services, caller) =>
+                ApiTokenTrust.SetAsync(AdminCall.ForPage(services, caller), token.Id, on: true, code, CancellationToken.None), $"{token.Name} now applies without approval");
+            if (error is null)
+            {
+                CloseTrust();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task TurnTrustOffAsync(ApiTokenRules.Row token) =>
+        ChangeInScopeAsync((services, caller) =>
+            ApiTokenTrust.SetAsync(AdminCall.ForPage(services, caller), token.Id, on: false, code: null, CancellationToken.None), $"{token.Name} waits for approval again");
 
     private async Task CopyAsync()
     {
@@ -524,7 +609,28 @@
                     }
                 </span>
             </MudTd>
-            <MudTd DataLabel="For">@(context.Kind switch { ApiToken.KindAgent => "AI agent", ApiToken.KindService => "Service", _ => "Script" })@(context.OwnerScope is { } only ? $" ({only}'s items only)" : null)</MudTd>
+            <MudTd DataLabel="For">
+                @(context.Kind switch { ApiToken.KindAgent => "AI agent", ApiToken.KindService => "Service", _ => "Script" })@(context.OwnerScope is { } only ? $" ({only}'s items only)" : null)
+                @if (revocable && context.IsActive(_now) && ApiTokenTrust.Eligible(context.Kind, context.OwnerScope, context.Scopes))
+                {
+                    @if (context.TrustedSince is { } since)
+                    {
+                        <div class="hp-token-trust">
+                            <StatusBadge Status="AdminStatus.NeedsSetup" Label="No approval needed" />
+                            <span class="mud-text-secondary">since <LocalTime Value="since" /></span>
+                            <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => TurnTrustOffAsync(context))" Disabled="_busy"
+                                       aria-label="@($"Require approval again for {context.Name}")">Turn off</MudButton>
+                        </div>
+                    }
+                    else if (context.OwnerId == Caller.Id)
+                    {
+                        <div class="hp-token-trust">
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => OpenTrust(context))"
+                                       aria-label="@($"Let {context.Name} apply without approval")">Apply without approval…</MudButton>
+                        </div>
+                    }
+                }
+            </MudTd>
             <MudTd DataLabel="Made by">@context.Owner</MudTd>
             <MudTd DataLabel="Created"><LocalTime Value="context.Created" /></MudTd>
             <MudTd DataLabel="Last used">

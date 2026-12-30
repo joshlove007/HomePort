@@ -30,6 +30,7 @@ internal static class AgentAuth
     private const string OwnerNameClaim = "homeport:api-token-owner-name";
     private const string ScopeClaim = "homeport:scope";
     private const string OwnerScopeClaim = "homeport:owner-scope";
+    private const string TrustedClaim = "homeport:api-token-trusted";
 
     /// <summary>Set on the request when its bearer token was presented and refused, so the 401 says so.</summary>
     private const string RefusedItem = "homeport:admin-api-refused";
@@ -45,6 +46,9 @@ internal static class AgentAuth
     {
         /// <summary>A token's owner limit (<see cref="ApiToken.OwnerScope"/>); null for none.</summary>
         public ItemOwner? OwnerScope { get; init; }
+
+        /// <summary>A token that changes its own items without approval (<see cref="ApiTokenTrust"/>).</summary>
+        public bool Trusted { get; init; }
 
         public bool IsToken => TokenId is not null;
 
@@ -77,6 +81,7 @@ internal static class AgentAuth
                     token.FindAll(ScopeClaim).Select(c => c.Value).ToHashSet(StringComparer.Ordinal))
                 {
                     OwnerScope = ItemOwners.Parse(ownerScope),
+                    Trusted = token.HasClaim(TrustedClaim, "true"),
                 }
                 : null;
         }
@@ -97,7 +102,11 @@ internal static class AgentAuth
 
         return caller.IsToken
             ? new AdminCall(http.RequestServices, new CurrentUser(caller.UserId, caller.Username, GroupLevels.Admin, null) { IsScopedToken = true },
-                AdminVia.Token(caller.TokenId!.Value, caller.TokenName ?? string.Empty), caller.Scopes) { OwnerScope = caller.OwnerScope }
+                AdminVia.Token(caller.TokenId!.Value, caller.TokenName ?? string.Empty), caller.Scopes)
+            {
+                OwnerScope = caller.OwnerScope,
+                Trust = caller.Trusted && http.GetEndpoint()?.Metadata.GetMetadata<AdminApiAccess>() is { OwnItems: true } ? new TrustedUse() : null,
+            }
             : new AdminCall(http.RequestServices, new CurrentUser(caller.UserId, caller.Username, caller.GroupId, caller.SessionId), new AdminVia(AdminVia.Api));
     }
 
@@ -125,6 +134,11 @@ internal static class AgentAuth
         if (token.OwnerScope is { } owner)
         {
             identity.AddClaim(new Claim(OwnerScopeClaim, owner));
+        }
+
+        if (token.Trusted)
+        {
+            identity.AddClaim(new Claim(TrustedClaim, "true"));
         }
 
         foreach (var scope in token.Scopes)
@@ -192,8 +206,12 @@ internal static class AgentAuth
         http.GetEndpoint() is RouteEndpoint { RoutePattern.RawText: { } raw } ? "/" + raw.TrimStart('/') : "(unmatched)";
 }
 
-/// <summary>What an admin API endpoint needs: a scope (from a token), a level (from a session) and its risk.</summary>
-internal sealed record AdminApiAccess(string Scope, int Level, AdminRisk Risk) : IAuthorizationRequirement;
+/// <summary>
+/// What an admin API endpoint needs: a scope (from a token), a level (from a session) and its risk.
+/// <see cref="OwnItems"/>: it changes owned items, so a trusted token needs no <c>config:apply</c> for it
+/// (<see cref="ApiTokenTrust"/>).
+/// </summary>
+internal sealed record AdminApiAccess(string Scope, int Level, AdminRisk Risk, bool OwnItems = false) : IAuthorizationRequirement;
 
 /// <summary>Decides <see cref="AdminApiAccess"/> for the authenticated caller.</summary>
 internal sealed class AdminApiAccessHandler : AuthorizationHandler<AdminApiAccess>
@@ -209,7 +227,8 @@ internal sealed class AdminApiAccessHandler : AuthorizationHandler<AdminApiAcces
 
         if (caller.IsToken)
         {
-            if (requirement.Scope != AgentScopes.AnyToken && !caller.Scopes!.Contains(requirement.Scope))
+            var trustedInstead = requirement.OwnItems && caller.Trusted && requirement.Scope == AgentScopes.ConfigApply;
+            if (requirement.Scope != AgentScopes.AnyToken && !trustedInstead && !caller.Scopes!.Contains(requirement.Scope))
             {
                 Forbidden(context, "auth.scope", $"This token doesn't have the {requirement.Scope} scope.");
             }
@@ -256,10 +275,11 @@ internal static class AdminApiAccessExtensions
     /// the rate limits, and for writes by a session, the antiforgery check. The scope and risk show in the OpenAPI
     /// document as <c>x-homeport-scope</c> and <c>x-homeport-risk</c>.
     /// </summary>
-    public static TBuilder RequireAdminApi<TBuilder>(this TBuilder builder, string scope, int level = GroupLevels.CoAdmin, AdminRisk risk = AdminRisk.Normal)
+    public static TBuilder RequireAdminApi<TBuilder>(this TBuilder builder, string scope, int level = GroupLevels.CoAdmin, AdminRisk risk = AdminRisk.Normal,
+        bool ownItems = false)
         where TBuilder : IEndpointConventionBuilder
     {
-        var access = new AdminApiAccess(scope, level, risk);
+        var access = new AdminApiAccess(scope, level, risk, ownItems);
         builder.WithMetadata(access);
         builder.RequireAuthorization(policy => policy.AddAuthenticationSchemes(AgentAuth.Scheme).AddRequirements(access));
         builder.RequireRateLimiting(AdminApiRateLimits.Policy);
