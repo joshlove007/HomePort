@@ -197,6 +197,7 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
         }
 
         Assert.False(TabUrls.CouldOpen("/a.example.com", "a.example.com"));
+        Assert.False(TabUrls.CouldOpen("http://[fd00::10]:8080/?u={username}", "a.example.com"));
         using var variable = await SendAsync(HttpMethod.Post, "/tabs", token,
             $$"""{ "name": "{{Unique("vars")}}", "url": "https://rigging.example.com/?k={komga}", "image": "plugins/images/tabs/x.png" }""");
         using var pairedGone = await SendAsync(HttpMethod.Delete, $"/tabs/{pairedTab}", token);

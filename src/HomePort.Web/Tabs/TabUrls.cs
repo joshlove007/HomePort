@@ -65,7 +65,9 @@ internal static partial class TabUrls
         }
 
         var authority = url[scheme.Length..].Split('/', '?', '#')[0];
-        authority = authority[(authority.LastIndexOf('@') + 1)..].Split(':')[0];
+        authority = authority[(authority.LastIndexOf('@') + 1)..];
+        // Strip the port, keeping an IPv6 literal's colons.
+        authority = authority.StartsWith('[') ? authority[..(authority.IndexOf(']', StringComparison.Ordinal) + 1)] : authority.Split(':')[0];
         if (authority.Contains('%', StringComparison.Ordinal))
         {
             return true;
