@@ -31,19 +31,32 @@ owner has, and lasts 90 days by default ([admin-api.md](admin-api.md#owners)).
 
 HomePort shows the token **once**, right after it's made (`hp_` and 43 more characters). Copy it then: HomePort keeps
 only a SHA-256 fingerprint of it and its first 6 characters (`hp_` and three of the random ones, far too few to
-matter), and can't show it again. **In use** lists every token that still works (never cut off), with its name, those
-first characters (`hp_WfR…`, to tell tokens apart), scopes, who made it, when it was made and last used, and when it
-ends; **Revoke** stops it at once. **Extend** (on your own tokens) pushes a token's end date out to up to its kind's
-longest life from today (30 days for an agent's, a year otherwise), so whatever uses it needs no new token; an
-`admin:high` one gets another 24 hours after your two-factor code. An ended or revoked token stays ended. The form warns when a token in use already has the name you type. **Ended and revoked** lists the rest, newest first, 50 at a time; **Clear these** deletes them all. Making,
-extending, revoking and clearing are in the audit log (`apitoken.create`, `apitoken.extend`, `apitoken.revoke`,
-`apitoken.clear`), without the token.
+matter), and can't show it again. **In use** lists every token that still works (never cut off). Each compact row
+shows its name and first characters (`hp_WfR…`, to tell tokens apart), permissions, last use (the address is on hover),
+and status and end date. Open a row to see its summary: name, kind, owner scope, who made it, when it was made, its
+last use and address, and when it ends. **Ended and revoked** lists the rest, newest first, 50 at a time;
+**Clear these** deletes them all. An ended token's page is read-only; it can't be used again. The form warns when a
+token in use already has the name you type.
+
+On a token's page, only the Admin it acts for can edit it. **Permissions** uses the same scopes and rules as making
+it: agent and service tokens get only admin API scopes; service tokens never get `admin:high`; `logbook:write` goes
+alone on Rigging's or SHIP's service token. `admin:high` can't be added here: make a new token. Any added permission
+needs your current two-factor code; removing permissions doesn't. **Allowed networks** accepts up to 10 CIDRs, or
+single addresses; removing or widening the restriction also needs your code. Narrowing to fewer addresses doesn't.
+Widening raises a security alert, and narrowing away from `config:plan` and `config:apply` turns off
+**Apply without approval** on Rigging's service token. The audit log keeps old and new scopes and networks
+(`apitoken.update`), as well as creation, extension, revocation and clearing (`apitoken.create`, `apitoken.extend`,
+`apitoken.revoke`, `apitoken.clear`), without the token.
+
+**Expiry** (on your own tokens) pushes a token's end date out to up to its kind's longest life from today (30 days
+for an agent's, a year otherwise), so whatever uses it needs no new token; an `admin:high` one gets another 24 hours
+after your two-factor code. **Revoke** stops it at once and asks for confirmation; any Admin can revoke it.
 
 ## Apply without approval
 
 For one-click wiring, an Admin can let **Rigging's service token** change Rigging's own tabs, categories and gated apps
-directly. On *Admin > API tokens*, press **Apply without approval…** on the token and confirm with the current code from
-your authenticator app. Only the Admin the token acts for can turn it on; any Admin can turn it off. It's off by
+directly. On *Admin > API tokens*, open Rigging's service token and turn on **Apply without approval** with the current
+code from your authenticator app. Only the Admin the token acts for can turn it on; any Admin can turn it off. It's off by
 default, each change is audited and raises the "Change without approval" [security alert](development.md#security-alerts),
 and a backup restore turns it off again. What it covers and what still needs you:
 [admin-api.md](admin-api.md#apply-without-approval).

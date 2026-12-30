@@ -124,7 +124,7 @@ Every endpoint names the scope it needs (OpenAPI: `x-homeport-scope`) and its ri
 ### Apply without approval
 
 One-click wiring for Rigging: an Admin can turn on **Apply without approval** for Rigging's service token (kind
-service, owner `rigging`, with `config:plan` or `config:apply`) on *Admin > API tokens*, confirmed with their two-factor
+service, owner `rigging`, with `config:plan` or `config:apply`) on its *Admin > API tokens* page, confirmed with their two-factor
 code. Never through the API, `admin` or the setup call. Only the Admin the token acts for turns it on; any Admin turns it
 off. The token's resource shows `trustedSince` (`GET /tokens/{id}`).
 

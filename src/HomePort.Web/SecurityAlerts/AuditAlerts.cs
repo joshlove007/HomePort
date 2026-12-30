@@ -97,6 +97,12 @@ internal static partial class AuditAlerts
                     entry.Time, "protection-off:api-trust:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
+            case ApiTokens.ApiTokensAdmin.WidenedAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An API token's access was widened",
+                    $"{By(entry)} gave an API token more permissions or allowed it from more networks. Check its settings on the API tokens page if this wasn't planned.",
+                    entry.Time, "protection-off:token-widened:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
             case ApiTokens.ApiTokenTrust.AppliedAction:
                 // Fixed words and the token's number only: the entry holds names the token itself chose.
                 scan.Raise(new SecurityAlert(SecurityEvent.TrustedChange, "Rigging made a change without approval",

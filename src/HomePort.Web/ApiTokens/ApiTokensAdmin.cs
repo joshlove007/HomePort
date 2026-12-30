@@ -28,6 +28,8 @@ internal static class ApiTokensAdmin
     public const int ServiceDefaultDays = ApiTokenRules.DefaultDays;
     public const int AgentNameLimit = 60;
     public const int NetworkLimit = 10;
+    public const string UpdateAction = "apitoken.update";
+    public const string WidenedAction = "apitoken.widened";
 
     /// <summary>What to make.</summary>
     /// <param name="Name">A script token's name; ignored for an agent token, whose name is "&lt;agent&gt; for &lt;admin&gt;".</param>
@@ -174,6 +176,140 @@ internal static class ApiTokensAdmin
         AdminAudit.Add(call, high ? HighExtendAction : "apitoken.extend", high ? "HIGH RISK, admin:high for 24 more hours: " + detail : detail);
         await call.Db.SaveChangesAsync(cancellationToken);
         return null;
+    }
+
+    /// <summary>Edits an active token on its own Admin's page. Adding any permission or network access needs a fresh code.</summary>
+    public static async Task<AdminError?> UpdateAsync(AdminCall call, int id, IReadOnlyList<string> scopes, string? allowedNetworks,
+        string? twoFactorCode, CancellationToken cancellationToken)
+    {
+        if (call.IsToken || call.Via.Kind != AdminVia.Ui || call.Caller is not { Id: { } callerId, GroupId: GroupLevels.Admin, IsScopedToken: false })
+        {
+            return new AdminError(StatusCodes.Status403Forbidden, "Only an Admin edits a token, on the API tokens page.", Code: "token.update-forbidden");
+        }
+
+        var row = await call.Db.ApiTokens.Include(t => t.User).FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        if (row is null)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "There's no token with that id.", Code: "token.not-found");
+        }
+        if (row.UserId != callerId)
+        {
+            return new AdminError(StatusCodes.Status403Forbidden, $"Only {row.User!.Username}, who it acts for, can edit it.", Code: "token.update-owner");
+        }
+        if (row.Revoked is not null || row.Expires <= call.Now)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "That token has ended. Make a new one.", Code: "token.ended");
+        }
+
+        var oldScopes = ApiTokenScopes.Parse(row.Scopes);
+        if (scopes.Contains(AgentScopes.AdminHigh) && !oldScopes.Contains(AgentScopes.AdminHigh))
+        {
+            return Invalid("scopes", "admin:high can't be added to an existing token. Make a new token for it.");
+        }
+
+        var (_, error) = Check(row.User!, new TokenRequest(row.Name, 1, scopes)
+        {
+            Kind = row.Kind, AgentName = row.AgentName, OwnerScope = row.OwnerScope, AllowedNetworks = allowedNetworks,
+        }, call.Now);
+        if (error is not null)
+        {
+            return error;
+        }
+
+        var newScopes = ApiTokenScopes.Format(scopes.Distinct(StringComparer.Ordinal));
+        var networks = NormalizeNetworks(allowedNetworks)!;
+        var oldNetworks = row.AllowedNetworks ?? string.Empty;
+        var scopeWidened = scopes.Any(scope => !oldScopes.Contains(scope));
+        var networksWidened = NetworksWidened(oldNetworks, networks);
+        if (scopeWidened || networksWidened)
+        {
+            if (await FreshCode.CheckAsync(call, row.User!, twoFactorCode, "token-update-code", cancellationToken) is var result && result != FreshCodeResult.Ok)
+            {
+                return result switch
+                {
+                    FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "token.update-code-limit"),
+                    FreshCodeResult.NoTwoFactor => new AdminError(StatusCodes.Status409Conflict,
+                        "Turn on two-factor sign-in for your account first (Account > Security): widening a token needs your code.", Code: "token.update-needs-2fa"),
+                    _ => new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "token.update-code"),
+                };
+            }
+        }
+
+        var changes = new List<string>();
+        if (row.Scopes != newScopes)
+        {
+            changes.Add($"scopes {row.Scopes} to {newScopes}");
+            row.Scopes = newScopes;
+        }
+        if (oldNetworks != networks)
+        {
+            changes.Add($"allowed networks {(oldNetworks.Length == 0 ? "anywhere" : oldNetworks)} to {(networks.Length == 0 ? "anywhere" : networks)}");
+            row.AllowedNetworks = networks.Length == 0 ? null : networks;
+        }
+        if (row.TrustedSince is not null && !ApiTokenTrust.Eligible(row.Kind, row.OwnerScope, ApiTokenScopes.Parse(row.Scopes)))
+        {
+            row.TrustedSince = null;
+            changes.Add("apply without approval off");
+        }
+        if (changes.Count == 0)
+        {
+            return null;
+        }
+
+        AdminAudit.Add(call, UpdateAction, AdminAudit.Describe("API token", row.Id, row.Name, changes));
+        if (scopeWidened || networksWidened)
+        {
+            // A separate fixed action lets the alerts know it widened, without reading token-chosen detail.
+            AdminAudit.Add(call, WidenedAction, string.Create(CultureInfo.InvariantCulture, $"API token {row.Id}"));
+        }
+        await call.Db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    /// <summary>Whether a newly allowed network includes anything outside the old restriction.</summary>
+    public static bool NetworksWidened(string? oldNetworks, string? newNetworks)
+    {
+        if (NormalizeNetworks(oldNetworks) is not { } before || NormalizeNetworks(newNetworks) is not { } after)
+        {
+            return false;
+        }
+        var old = before.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var next = after.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (old.Length == 0 || next.Length == 0)
+        {
+            return old.Length != 0 && next.Length == 0;
+        }
+        return next.Any(network => !CoversNetwork(old.Select(Network).ToArray(), Network(network)));
+    }
+
+    private static IPNetwork Network(string network)
+    {
+        var value = IPNetwork.Parse(network);
+        return value.BaseAddress.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
+            ? new IPNetwork(value.BaseAddress.MapToIPv6(), value.PrefixLength + 96) : value;
+    }
+
+    private static bool CoversNetwork(IReadOnlyList<IPNetwork> old, IPNetwork next)
+    {
+        if (old.Any(outer => outer.BaseAddress.AddressFamily == next.BaseAddress.AddressFamily &&
+            outer.PrefixLength <= next.PrefixLength && outer.Contains(next.BaseAddress)))
+        {
+            return true;
+        }
+
+        var inside = old.Where(outer => outer.BaseAddress.AddressFamily == next.BaseAddress.AddressFamily &&
+            outer.PrefixLength > next.PrefixLength && next.Contains(outer.BaseAddress)).ToArray();
+        if (inside.Length == 0)
+        {
+            return false;
+        }
+
+        var bytes = next.BaseAddress.GetAddressBytes();
+        var prefix = next.PrefixLength;
+        var first = new IPNetwork(new IPAddress(bytes), prefix + 1);
+        bytes[prefix / 8] |= (byte)(1 << (7 - prefix % 8));
+        var second = new IPNetwork(new IPAddress(bytes), prefix + 1);
+        return CoversNetwork(inside, first) && CoversNetwork(inside, second);
     }
 
     /// <summary>The longest a token of <paramref name="kind"/> may run from when it's made or extended.</summary>
