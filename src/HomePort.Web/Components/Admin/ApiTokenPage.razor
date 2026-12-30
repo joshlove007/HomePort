@@ -208,6 +208,7 @@ else
 
     private ApiTokensAdmin.TokenView? _token;
     private int? _loadedFor;
+    private int? _draftId;
     private int _loads;
     private bool _loading = true;
     private bool _owns;
@@ -240,13 +241,21 @@ else
         {
             return;
         }
+        var previous = _token;
         (_token, _owns, _hasTwoFactor, _now, _loading) = (token, owner == Caller.Id, Totp.IsUsableSecret(secret), now, false);
         if (token is not null)
         {
-            _scopes = [.. token.Scopes];
-            _networks = token.AllowedNetworks;
-            _days = token.Scopes.Contains(AgentScopes.AdminHigh) ? 1 : token.Scopes.Contains(AgentScopes.LogbookWrite) ? ApiTokenRules.MaxDays
-                : token.Kind == ApiToken.KindAgent ? ApiTokensAdmin.AgentDefaultDays : ApiTokenRules.DefaultDays;
+            if (_draftId != token.Id || !Changed(token))
+            {
+                _scopes = [.. token.Scopes];
+                _networks = token.AllowedNetworks;
+                _draftId = token.Id;
+            }
+            if (previous?.Id != token.Id || previous.Expires != token.Expires)
+            {
+                _days = token.Scopes.Contains(AgentScopes.AdminHigh) ? 1 : token.Scopes.Contains(AgentScopes.LogbookWrite) ? ApiTokenRules.MaxDays
+                    : token.Kind == ApiToken.KindAgent ? ApiTokensAdmin.AgentDefaultDays : ApiTokenRules.DefaultDays;
+            }
         }
     }
 
