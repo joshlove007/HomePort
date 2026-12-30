@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace HomePort.Web.Tabs;
@@ -65,6 +66,14 @@ internal static partial class TabUrls
         }
 
         var authority = url[scheme.Length..].Split('/', '?', '#')[0];
+        // Around a user name or port, with an address as its value, or in an international name, a variable can put the
+        // host anywhere.
+        if (authority.Contains('{', StringComparison.Ordinal) &&
+            (authority.Contains('@') || authority.Contains(':') || authority.Contains("{email}", StringComparison.Ordinal) || !Ascii.IsValid(authority)))
+        {
+            return true;
+        }
+
         authority = authority[(authority.LastIndexOf('@') + 1)..];
         // Strip the port, keeping an IPv6 literal's colons.
         authority = authority.StartsWith('[') ? authority[..(authority.IndexOf(']', StringComparison.Ordinal) + 1)] : authority.Split(':')[0];

@@ -424,7 +424,10 @@ internal static class TabsApiEndpoints
             ?? TabRules.CheckRange(edited)
             ?? (sent.Contains("categoryId") ? await CheckCategoryAsync(db, edited.CategoryId, cancellationToken) : null)
             ?? TabRules.CheckDocked(before, edited, current.Docked)
-            ?? (TabRisk.ShowsToMore(before, edited) ? HighRisk(call, "Showing a tab to more people") : null)
+            // An Admin's Dock pairing reaches whoever sees the tab, so trust doesn't widen a docked one.
+            ?? (!TabRisk.ShowsToMore(before, edited) ? null
+                : current.Docked ? call.HighRisk("Showing a tab to more people", Refusal("Showing a tab to more people"))
+                : HighRisk(call, "Showing a tab to more people"))
             ?? (TabRisk.LoosensFrame(before, edited, await PortalAsync(call, cancellationToken), context.Docks.Apps.GetValueOrDefault(id))
                 ? HighRisk(call, "Loosening a tab's frame security") : null)
             // A Dock pairing was an Admin's grant to an app, so bringing one back always needs approval.

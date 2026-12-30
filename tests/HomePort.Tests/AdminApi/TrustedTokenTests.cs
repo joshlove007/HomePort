@@ -173,7 +173,7 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
             var apps = new[] { forwardAuth, jellyfin, paired }
                 .Select(host => new GatedApp { Host = host, BackendUrl = "http://192.168.0.28/", Owner = ItemOwner.Rigging }).ToList();
             db.GatedApps.AddRange(apps);
-            var tab = new Tab { Name = tabName, Url = $"https://{paired}/", Owner = ItemOwner.Rigging };
+            var tab = new Tab { Name = tabName, Url = $"https://{paired}/", Owner = ItemOwner.Rigging, Enabled = true };
             var category = new Category { CategoryId = 9100, Name = Unique("cat"), Owner = ItemOwner.Rigging };
             db.Tabs.AddRange(tab, new Tab { Name = Unique("mine"), Url = "https://{username}-home.example.com/", CategoryId = 9100 });
             db.Categories.Add(category);
@@ -191,7 +191,8 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
 
         // A tab of someone else's could open any name its variable stands for.
         using var claimed = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token, Import("alice-home.example.com", """ "mode": "open" """));
-        foreach (var form in (string[])["https:/a.example.com/", "https:\\\\a.example.com\\x", "//a.example.com", "HTTPS://user@a.example.com:443"])
+        foreach (var form in (string[])["https:/a.example.com/", "https:\\\\a.example.com\\x", "//a.example.com", "HTTPS://user@a.example.com:443",
+            "https://me:{komga}@b.example.com/", "https://x.{email}/", "https://bücher.{domain}/"])
         {
             Assert.True(TabUrls.CouldOpen(form, "a.example.com"), form);
         }
@@ -200,12 +201,14 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
         Assert.False(TabUrls.CouldOpen("http://[fd00::10]:8080/?u={username}", "a.example.com"));
         using var variable = await SendAsync(HttpMethod.Post, "/tabs", token,
             $$"""{ "name": "{{Unique("vars")}}", "url": "https://rigging.example.com/?k={komga}", "image": "plugins/images/tabs/x.png" }""");
+        using var pairedWider = await SendAsync(HttpMethod.Patch, $"/tabs/{pairedTab}", token, """{ "group": "Guest" }""");
         using var pairedGone = await SendAsync(HttpMethod.Delete, $"/tabs/{pairedTab}", token);
         using var categoryGone = await SendAsync(HttpMethod.Delete, $"/categories/{categoryId}", token);
 
         Assert.Equal(["auth.high-risk", "auth.high-risk", "auth.high-risk"], statuses);
         Assert.Equal("auth.high-risk", await CodeAsync(claimed));
         Assert.Equal("auth.high-risk", await CodeAsync(variable));
+        Assert.Equal("auth.high-risk", await CodeAsync(pairedWider));
         Assert.Equal("auth.high-risk", await CodeAsync(pairedGone));
         Assert.Equal("owner.not-yours", await CodeAsync(categoryGone));
         Assert.False(await Factory.QueryAsync(db => db.AuditLog.AnyAsync(a => a.Via == $"api:{id}" && a.Action == ApiTokenTrust.AppliedAction, Cancel)));
