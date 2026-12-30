@@ -222,7 +222,8 @@ internal static partial class OidcRecheck
 
         await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s
             .SetProperty(x => x.ProviderCheckedAt, now)
-            .SetProperty(x => x.AuthTime, x => info.AuthTime ?? x.AuthTime)
+            // Sensitive actions date the provider's second step by this: a newer sign-in without one doesn't move it.
+            .SetProperty(x => x.AuthTime, x => x.SecondFactor == OidcAssurance.ByProvider && !proved ? x.AuthTime : info.AuthTime ?? x.AuthTime)
             .SetProperty(x => x.ProviderSid, x => info.Sid ?? x.ProviderSid)
             .SetProperty(x => x.SecondFactor, x => x.SecondFactor ?? provedBy)
             .SetProperty(x => x.PasswordExpires, x => info.PasswordNeverExpires ? null : info.PasswordExpires ?? x.PasswordExpires)

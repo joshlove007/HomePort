@@ -27,8 +27,8 @@
         <strong>For an AI agent</strong> makes a short-lived token (@ApiTokensAdmin.AgentDefaultDays days by default, at most @ApiTokensAdmin.AgentMaxDays) for
         HomePort's admin API, <code>/api/admin/v1</code>, named after the agent and you. It starts able to read and to propose changes, which wait
         for your approval on <MudLink Href="@Plans.PlansAdmin.ApprovalPath">Agent plans</MudLink>; tick "Make everyday changes without asking" only for an agent you trust with that. Give it only the scopes the job needs. A token never makes
-        another token; <code>admin:high</code> (High-risk changes) needs your two-factor code and ends after 24 hours.
-        On Rigging's service token page, <strong>Apply without approval</strong> (also with your code) lets it change Rigging's
+        another token; <code>admin:high</code> (High-risk changes) asks you to confirm it's you and ends after 24 hours.
+        On Rigging's service token page, <strong>Apply without approval</strong> (also confirmed) lets it change Rigging's
         own tabs and gated apps directly. Open a token to change its permissions, allowed networks or expiry, or to revoke it.
     </p>
     <p>
@@ -163,14 +163,12 @@
                 {
                     <MudAlert Severity="Severity.Warning" Dense="true">
                         admin:high lets the token make High-risk changes (sign-in, Admins, who gets through the gate) without asking you. It ends after 24 hours.
-                        Confirm with the current code from your authenticator app.
                     </MudAlert>
-                    <MudTextField T="string" Immediate="true" @bind-Value="_code" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric"
-                                  UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
+                    <StepUpField @key="_attempt" @bind-Code="_code" @bind-Ready="_highReady" ConfirmLabel="Yes, make an admin:high token" />
                 }
             </MudStack>
             <MudStack Row="true" Spacing="2" Class="mt-3">
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CreateAsync" Disabled="_busy">Create token</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CreateAsync" Disabled="@(_busy || (High && !_highReady))">Create token</MudButton>
                 <MudButton Variant="Variant.Text" OnClick="CloseForm" Disabled="_busy">Cancel</MudButton>
             </MudStack>
         </MudPaper>
@@ -217,7 +215,8 @@
     private bool _showForm;
     private string? _name;
     private ApiTokenForm _form = new(ApiTokenRules.DefaultDays, []);
-    private bool _hasTwoFactor;
+    private bool _highReady;
+    private int _attempt;
     private bool _agent;
     private string _kind = ApiToken.KindAgent;
     private string? _ownerScope = "rigging";
@@ -250,19 +249,10 @@
     /// <summary>One scope's checkbox: what it lets the token do in plain words, its name small, and what it covers.</summary>
     private RenderFragment ScopeBox((string Name, string Description) scope) => __builder =>
     {
-        // admin:high needs the Admin's two-factor code: without two-factor sign-in, say so before anyone types one.
-        var needsTwoFactor = scope.Name == AgentScopes.AdminHigh && !_hasTwoFactor;
-        <MudCheckBox T="bool" Value="_form.Scopes.Contains(scope.Name)" ValueChanged="on => _form.Toggle(scope.Name, on)" Dense="true" Color="Color.Primary"
-                     Disabled="needsTwoFactor">
+        <MudCheckBox T="bool" Value="_form.Scopes.Contains(scope.Name)" ValueChanged="on => _form.Toggle(scope.Name, on)" Dense="true" Color="Color.Primary">
             <span class="hp-choice-name">@ApiTokenScopeWords.Title(scope.Name) <code class="hp-scope-id">@scope.Name</code></span>
             <span class="hp-choice-hint">@scope.Description</span>
         </MudCheckBox>
-        @if (needsTwoFactor)
-        {
-            <MudText Typo="Typo.body2" Class="hp-choice-note">
-                Needs two-factor sign-in on your account. <MudLink Href="/account/security">Set it up</MudLink>
-            </MudText>
-        }
         @if (scope.Name == AgentScopes.ConfigPlan)
         {
             <MudText Typo="Typo.body2" Class="hp-choice-note">
@@ -290,9 +280,6 @@
         _now = Time.GetUtcNow().UtcDateTime;
         _list = await ReadAsync(db => ApiTokenRules.ListAsync(db, _now, _endedLimit, CancellationToken.None));
         _pendingPlans = await ReadAsync(db => Plans.PlansAdmin.CountPendingAsync(db, _now, CancellationToken.None));
-        await using var scope = Scopes.CreateAsyncScope();
-        var totp = Caller.Id is { } id ? await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(id)) : null;
-        _hasTwoFactor = Totp.IsUsableSecret(totp);
     }
 
     private Task ShowMoreAsync()
@@ -330,6 +317,8 @@
         _agentName = null;
         _networks = null;
         _code = null;
+        _highReady = false;
+        _attempt++;
         _form = agent ? new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentDefaults) : new ApiTokenForm(ApiTokenRules.DefaultDays, []);
         _showForm = true;
         Focus.Open("#hp-token-form");
@@ -378,6 +367,9 @@
         finally
         {
             _busy = false;
+            // A code and a tick each work once.
+            _highReady = false;
+            _attempt++;
         }
     }
 

@@ -61,6 +61,7 @@ internal static partial class OidcFlow
         {
             Retried = options?.Retried == true,
             Recheck = options?.Recheck,
+            Confirm = options?.Confirm,
         };
         pending.Save(http);
 
@@ -83,6 +84,11 @@ internal static partial class OidcFlow
         if (options?.AcrValues is { } acrValues)
         {
             parameters["acr_values"] = acrValues;
+        }
+
+        if (options?.MaxAge is { } maxAge)
+        {
+            parameters["max_age"] = maxAge.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         if (options?.IdTokenHint is { } idTokenHint)
@@ -125,6 +131,12 @@ internal static partial class OidcFlow
         if (firstUse && pending!.Recheck is not null)
         {
             return await OidcRecheck.CompleteAsync(http, providerId, pending);
+        }
+
+        // Confirming a sensitive action: errors included, it goes back to the page and never signs anyone in.
+        if (firstUse && pending!.Confirm is not null)
+        {
+            return await OidcConfirm.CompleteAsync(http, providerId, pending);
         }
 
         if (!string.IsNullOrEmpty(query["error"]))
@@ -545,7 +557,9 @@ internal static partial class OidcFlow
 }
 
 /// <summary>Extra authorization request parameters: a re-check (<c>prompt=none</c>) or asking once more for a second step.</summary>
-internal sealed record OidcStartOptions(string? Prompt = null, string? AcrValues = null, bool Retried = false, string? Recheck = null, string? IdTokenHint = null)
+internal sealed record OidcStartOptions(
+    string? Prompt = null, string? AcrValues = null, bool Retried = false, string? Recheck = null, string? IdTokenHint = null,
+    string? Confirm = null, int? MaxAge = null)
 {
     // The generated ToString would print the ID token.
     public override string ToString() => $"OidcStartOptions {{ Prompt = {Prompt} }}";

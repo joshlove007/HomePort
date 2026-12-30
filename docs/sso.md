@@ -307,6 +307,40 @@ Provider notes:
 - **Keycloak**, **Authentik** and similar providers can report `acr` and `amr`, depending on their version and
   configuration (claim mappers, authentication flows). Set the acr value your multi-factor flow reports, if any.
 
+## Confirming sensitive actions
+
+Some actions ask a signed-in Admin to confirm it's them, however old their session is: turning on
+[Apply without approval](admin-api.md#apply-without-approval), making or extending an
+[`admin:high`](admin-api.md#adminhigh) token, [approving a High-risk plan](admin-api.md#approving-an-agents-plan), and
+loosening these settings. **Admin > Sign-in > Confirming sensitive actions** (Admins only) sets how:
+
+- **Ask for a second factor** (on by default). Off: those actions only ask you to tick a box, so one stray click does
+  nothing.
+- **Accept single sign-on MFA instead of a HomePort code** (on by default), and how long it **counts for**: 15 minutes,
+  1 hour (default), 12 hours or the whole session.
+
+A HomePort two-factor code always works for someone who has one.
+
+Single sign-on counts only when all of these hold:
+
+- the session is live and yours, and its second step was done at the provider (at sign-in, or confirmed since);
+- the provider is enabled, has **Trust the provider's two-factor** on, its settings haven't been saved since the session
+  began (sign out and back in after changing them), and your identity there was linked before the session began;
+- you signed in there within the window: the ID token's `auth_time`, or when it has none, the moment you signed in to
+  HomePort (or confirmed). A re-check that comes back without a second step doesn't move it.
+
+When it doesn't count, the page offers **Confirm with {provider}**: you're sent there with `prompt=login` and
+`max_age=0` (and the acr value, if one is set), and come back to the same page. Only this session is updated, only when
+the answer is for an identity already yours, proves a second step, and (when the provider reports `auth_time`) is from
+this sign-in. It never signs anyone in, links an account or changes groups. It's recorded as `stepup.confirm`.
+
+Loosening the settings (turning asking off, accepting single sign-on, or a longer window) has to pass the current check,
+is recorded as `stepup.weaken` and raises a security alert. Tokens and the Organizr-compatible config API can't change
+them. On the server, `admin approve-plan` can't use single sign-on: it takes a code unless asking is off.
+
+With single sign-on accepted, whoever can change the sign-on settings or link an identity to your account can get past
+this check; turn it off if you want a HomePort code for everything.
+
 ### Signing out together with the provider
 
 All three are off by default.

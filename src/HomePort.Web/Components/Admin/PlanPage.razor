@@ -206,18 +206,7 @@ else
                     <MudText Class="mb-2">All or nothing: if any step fails, none apply. There's no automatic undo; the audit log records each change.</MudText>
                     @if (High)
                     {
-                        @if (!_hasTwoFactor)
-                        {
-                            <MudAlert Severity="Severity.Warning" Class="mb-3">
-                                A High-risk plan is approved with your two-factor code. Turn on two-factor sign-in at <MudLink Href="/account/security">Account › Security</MudLink> first.
-                            </MudAlert>
-                        }
-                        else
-                        {
-                            <MudTextField T="string" @bind-Value="_code" Immediate="true" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric"
-                                          HelperText="High risk: confirm with the current code from your authenticator app." Class="hp-plan-code"
-                                          UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
-                        }
+                        <StepUpField @key="_loads" @ref="_stepUp" @bind-Code="_code" @bind-Ready="_stepUpReady" ConfirmLabel="I checked these changes" Class="hp-plan-code" />
                     }
                     else
                     {
@@ -256,7 +245,8 @@ else
     private bool _previewed;
     private bool _ended;
     private bool _busy;
-    private bool _hasTwoFactor;
+    private StepUpField? _stepUp;
+    private bool _stepUpReady;
     private bool _confirmed;
     private string? _code;
     private string? _reason;
@@ -271,7 +261,7 @@ else
     // The token that asked was revoked (or revoked and cleared away since).
     private bool TokenGone => _maker?.Revoked is not null || (_plan?.CreatedByTokenId is not null && _maker is null);
 
-    private bool CanApprove => !Blocked && !TokenGone && (High ? _hasTwoFactor && !string.IsNullOrWhiteSpace(_code) : _confirmed);
+    private bool CanApprove => !Blocked && !TokenGone && (High ? _stepUpReady : _confirmed);
 
     private int ChangeCount => _results.Sum(r => r.Changes.Count);
 
@@ -294,7 +284,7 @@ else
         _loading = true;
         _loadedFor = planId;
         // A decision is for the plan as it's shown now: never carried over to a reload or another plan.
-        (_confirmed, _code, _reason) = (false, null, null);
+        (_confirmed, _stepUpReady, _code, _reason) = (false, false, null, null);
         var now = Time.GetUtcNow().UtcDateTime;
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -317,14 +307,12 @@ else
         List<StepResult> results = previewed
             ? await PlansAdmin.PreviewAsync(AdminCall.ForPage(services, caller), plan!, CancellationToken.None)
             : [.. (document?.Steps ?? []).Select((step, index) => new StepResult(index + 1, step, step.Precondition, false, null, step.Reasons, [], false))];
-        var secret = caller.Id is { } id ? await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(id)) : null;
         if (load != _loads)
         {
             return;
         }
 
         (_plan, _maker, _note, _stepCount, _previewed, _results, _now) = (plan, maker, document?.Note, document?.Steps.Count ?? 0, previewed, results, now);
-        _hasTwoFactor = Totp.IsUsableSecret(secret);
         _loading = false;
     }
 

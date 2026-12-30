@@ -80,4 +80,13 @@ public sealed class Session
 
     /// <summary>Single sign-on only: when the provider last confirmed this session (the sign-in or a re-check).</summary>
     public DateTime? ProviderCheckedAt { get; set; }
+
+    /// <summary>
+    /// The provider this session's holder last signed in at again, with a second step, to confirm a sensitive action
+    /// (<c>OidcConfirm</c>), and when. Null when they never did.
+    /// </summary>
+    [MaxLength(50)]
+    public string? ConfirmedProvider { get; set; }
+
+    public DateTime? ConfirmedAt { get; set; }
 }

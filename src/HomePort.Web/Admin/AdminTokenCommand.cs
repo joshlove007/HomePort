@@ -9,8 +9,8 @@ namespace HomePort.Web.Admin;
 /// <c>admin create-token --for &lt;admin&gt; (--agent &lt;what runs it&gt; | --name &lt;name&gt;) [--scopes a,b] [--days N]
 /// [--from &lt;networks&gt;] [--out &lt;file&gt;]</c>: an API token made on the server, for an agent that has a shell on the box.
 /// The token goes only to standard output (alone on its line, nothing else there) or to <c>--out</c>, a file only its
-/// owner can read (mode 600); never to the log or the audit log. <c>admin:high</c> can't be made here: it needs an Admin's
-/// two-factor code on the API tokens page.
+/// owner can read (mode 600); never to the log or the audit log. <c>admin:high</c> can't be made here: an Admin makes it
+/// on the API tokens page.
 /// </summary>
 internal static class AdminTokenCommand
 {
@@ -89,7 +89,7 @@ internal static class AdminTokenCommand
         if (scopes.Contains(AgentScopes.AdminHigh))
         {
             return await AdminCommands.RefuseAsync(services, command, Console.Error,
-                "admin:high can't be made on the command line: make it on the API tokens page with your two-factor code.");
+                "admin:high can't be made on the command line: make it on the API tokens page.");
         }
 
         if (options.Out is { } target && (!IsUsablePath(target) || File.Exists(target) || Directory.Exists(target)))

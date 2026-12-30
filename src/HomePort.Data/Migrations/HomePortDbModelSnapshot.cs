@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229214928_AddApiTokenTrust";
+    public override string LastMigrationId => "20261230021359_AddSessionConfirmation";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1310,6 +1310,13 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.Property<DateTime?>("AuthTime")
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("ConfirmedAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ConfirmedProvider")
+                    .HasMaxLength(50)
                     .HasColumnType("TEXT");
 
                 b.Property<DateTime>("Created")

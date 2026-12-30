@@ -14,26 +14,45 @@ internal enum FreshCodeResult
     /// <summary>Too many wrong codes lately; wait.</summary>
     Limited,
 
-    /// <summary>The account has no two-factor sign-in to ask a code of.</summary>
+    /// <summary>Nothing to confirm with: no HomePort code, and no single sign-on that counts.</summary>
     NoTwoFactor,
 
     Wrong,
 }
 
 /// <summary>
-/// A person confirming something risky with the current code from their authenticator app, whatever their session's age:
-/// making an <c>admin:high</c> token, approving a High-risk plan. A code works once (it's used up here, as at sign-in),
-/// and wrong codes are limited per account and purpose.
+/// A person confirming something risky: making an <c>admin:high</c> token, approving a High-risk plan, letting a token
+/// apply without approval. The one server-side gate for all of them (<see cref="StepUpSettings"/>): a single sign-on
+/// second step that counts (<see cref="StepUp"/>), else the current code from their authenticator app, whatever their
+/// session's age; nothing when an Admin turned asking off. A code works once (it's used up here, as at sign-in), and
+/// wrong codes are limited per account and purpose.
 /// </summary>
 internal static class FreshCode
 {
     public const int Attempts = 5;
+
+    public const string NothingToConfirmWith =
+        "Confirm it's you first: turn on two-factor sign-in (Account > Security) for a code, or confirm with your single sign-on.";
 
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
 
     /// <param name="purpose">Names the wrong-code limit (<c>admin-high-code</c>, <c>plan-approve-code</c>).</param>
     public static async Task<FreshCodeResult> CheckAsync(AdminCall call, User user, string? code, string purpose, CancellationToken cancellationToken)
     {
+        // These confirm a person; a token never does.
+        if (call.IsToken)
+        {
+            return FreshCodeResult.NoTwoFactor;
+        }
+
+        var settings = await StepUp.SettingsAsync(call.Services, cancellationToken);
+        if (!settings.Required ||
+            (call.Via.Kind == AdminVia.Ui && call.Caller.Id == user.Id &&
+             (await StepUp.SsoAsync(call.Services, user.Id, call.Caller.SessionId, settings, cancellationToken)).Counting is not null))
+        {
+            return FreshCodeResult.Ok;
+        }
+
         var limits = call.Services.GetRequiredService<RequestLimits>();
         var key = purpose + ":" + user.Id.ToString(CultureInfo.InvariantCulture);
         if (limits.IsLimited(key, Attempts, Window))
@@ -45,6 +64,12 @@ internal static class FreshCode
         if (!Totp.IsUsableSecret(secret))
         {
             return FreshCodeResult.NoTwoFactor;
+        }
+
+        // Nothing typed isn't a guess (a page sends none while it thinks single sign-on counts).
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            return FreshCodeResult.Wrong;
         }
 
         // Only a newer step than the last one used counts, and claiming it is one conditional update, so a code works once.
