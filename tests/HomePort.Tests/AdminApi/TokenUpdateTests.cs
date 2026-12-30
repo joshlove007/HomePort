@@ -98,6 +98,8 @@ public sealed class TokenUpdateTests(HomePortFactory factory) : IClassFixture<Ho
         Assert.False(ApiTokensAdmin.NetworksWidened("192.0.0.0/16", "192.0.2.0/24"));
         Assert.False(ApiTokensAdmin.NetworksWidened("192.0.2.0/24", "::ffff:192.0.2.0/120"));
         Assert.False(ApiTokensAdmin.NetworksWidened("192.0.2.0/25 192.0.2.128/25", "192.0.2.0/24"));
+        Assert.False(ApiTokensAdmin.NetworksWidened("::/0", "192.0.2.0/24"));
+        Assert.True(ApiTokensAdmin.NetworksWidened("192.0.2.0/24", "::/0"));
         Assert.True(ApiTokensAdmin.NetworksWidened("192.0.2.0/24", "198.51.100.0/24"));
         Assert.Contains(await factory.AuditAsync(ApiTokensAdmin.UpdateAction), a => a.Detail!.Contains("to anywhere", StringComparison.Ordinal));
     }

@@ -285,8 +285,8 @@ internal static class ApiTokensAdmin
     private static IPNetwork Network(string network)
     {
         var value = IPNetwork.Parse(network);
-        return value.BaseAddress.IsIPv4MappedToIPv6 && value.PrefixLength >= 96
-            ? new IPNetwork(value.BaseAddress.MapToIPv4(), value.PrefixLength - 96) : value;
+        return value.BaseAddress.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
+            ? new IPNetwork(value.BaseAddress.MapToIPv6(), value.PrefixLength + 96) : value;
     }
 
     private static bool CoversNetwork(IReadOnlyList<IPNetwork> old, IPNetwork next)
