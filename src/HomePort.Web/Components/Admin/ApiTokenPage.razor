@@ -1,0 +1,341 @@
+@page "/admin/api-tokens/{Id:int}"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@inherits AdminPage
+@using HomePort.Web.Admin
+@using HomePort.Web.AdminApi
+@using HomePort.Web.ApiTokens
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>@(_token?.Name ?? "API token") · Admin · HomePort</PageTitle>
+
+<AdminPageShell Title="@(_token?.Name ?? "API token")" Parent="/admin/api-tokens" Docs="api-tokens.md"
+                Description="See what this token can do and change its access.">
+<ChildContent>
+<BrowserZone>
+@if (_loading)
+{
+    <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="240px" aria-label="Loading token" />
+}
+else if (_token is not { } token)
+{
+    <MudAlert Severity="Severity.Info">There's no such token. It may have been cleared. <MudLink Href="/admin/api-tokens">See all tokens</MudLink>.</MudAlert>
+}
+else
+{
+    <MudStack Spacing="4" Class="hp-token-detail">
+        <section class="hp-plan-card" aria-labelledby="token-summary">
+            <MudText Typo="Typo.h6" HtmlTag="h2" id="token-summary">Summary</MudText>
+            <dl class="hp-plan-facts">
+                <div><dt>Name</dt><dd class="hp-token-detail-name">@token.Name</dd></div>
+                <div><dt>Kind</dt><dd>@Kind(token.Kind)</dd></div>
+                @if (token.Prefix is { } prefix) { <div><dt>Token</dt><dd><code class="hp-token-prefix">@prefix</code></dd></div> }
+                <div><dt>Owner scope</dt><dd>@(token.OwnerScope is { } owner ? $"{owner}'s items only" : "No owner restriction")</dd></div>
+                <div><dt>Made by</dt><dd>@token.Owner</dd></div>
+                <div><dt>Created</dt><dd><LocalTime Value="token.Created" /></dd></div>
+                <div><dt>Last used</dt><dd>@if (token.LastUsed is { } used) { <LocalTime Value="used" /> } else { <span class="mud-text-secondary">Never</span> }</dd></div>
+                <div><dt>From where</dt><dd>@(token.LastUsedFrom ?? "Not recorded")</dd></div>
+                <div><dt>Ends</dt><dd><LocalTime Value="token.Expires" /></dd></div>
+                <div><dt>Status</dt><dd>
+                    @if (token.Revoked is { } revoked) { <StatusBadge Status="AdminStatus.Off" Label="Revoked" /> <span class="mud-text-secondary">on <LocalTime Value="revoked" /></span> }
+                    else if (token.Status == "expired") { <StatusBadge Status="AdminStatus.Off" Label="Expired" /> }
+                    else { <StatusBadge Status="AdminStatus.Ok" Label="Active" /> }
+                </dd></div>
+            </dl>
+        </section>
+
+        @if (token.Status != "active")
+        {
+            <MudAlert Severity="Severity.Info">This token has ended and can't be used again. <MudLink Href="/admin/api-tokens">Make a new token</MudLink> if you need one.</MudAlert>
+            <section class="hp-token-setting" aria-labelledby="token-permissions">
+                <MudText Typo="Typo.h6" HtmlTag="h2" id="token-permissions">Permissions</MudText>
+                <div class="hp-token-scopes hp-token-all-scopes">
+                    @foreach (var scope in token.Scopes) { <span class="hp-token-scope" title="@ApiTokenScopeWords.Title(scope)">@scope</span> }
+                </div>
+            </section>
+            <section class="hp-token-setting" aria-labelledby="token-networks">
+                <MudText Typo="Typo.h6" HtmlTag="h2" id="token-networks">Allowed networks</MudText>
+                <MudText>@(token.AllowedNetworks ?? "Anywhere")</MudText>
+            </section>
+        }
+        else
+        {
+            @if (!_owns)
+            {
+                <MudAlert Severity="Severity.Info">Only @token.Owner, who this token acts for, can change its permissions, networks or expiry.</MudAlert>
+            }
+            @if (ApiTokenTrust.Eligible(token.Kind, token.OwnerScope, token.Scopes))
+            {
+                <section class="hp-token-setting" aria-labelledby="token-trust">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" id="token-trust">Apply without approval</MudText>
+                    <MudText Class="mud-text-secondary">
+                        This token will add, change and delete Rigging's own tabs, categories and gated apps right away, including who
+                        can reach them, even making one public. Each change is in the audit log and raises a security alert. The gate's
+                        own settings, anything that isn't Rigging's, host names outside your domain or already in use, and apps that get
+                        HomePort's sign-in cookie or use a local backend still need you. Apps it adds under your cookie domain receive
+                        the shared sign-in cookies (Plex, Seerr) like any other app there.
+                    </MudText>
+                    @if (!token.Scopes.Contains(AgentScopes.GateWrite))
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true">Without gate:write it changes its tabs, not gated apps.</MudAlert>
+                    }
+                    @if (token.TrustedSince is { } since)
+                    {
+                        <MudText>On since <LocalTime Value="since" />.</MudText>
+                        <MudButton Variant="Variant.Outlined" OnClick="() => TrustAsync(false)" Disabled="_busy">Turn off</MudButton>
+                    }
+                    else if (_owns)
+                    {
+                        @if (_hasTwoFactor)
+                        {
+                            <div class="hp-token-code">
+                                <MudTextField T="string" Immediate="true" @bind-Value="_trustCode" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric"
+                                              UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
+                            </div>
+                        }
+                        else
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true">Needs two-factor sign-in on your account. <MudLink Href="/account/security">Set it up</MudLink>, then turn this on.</MudAlert>
+                        }
+                        <MudButton Variant="Variant.Filled" Color="Color.Warning" OnClick="() => TrustAsync(true)" Disabled="@(_busy || !_hasTwoFactor)">Turn on</MudButton>
+                    }
+                </section>
+            }
+
+            <section class="hp-token-setting" aria-labelledby="token-permissions">
+                <MudText Typo="Typo.h6" HtmlTag="h2" id="token-permissions">Permissions</MudText>
+                <MudText Class="mud-text-secondary">Give it only what it needs. Adding permissions needs your current two-factor code; removing them does not.</MudText>
+                @if (_owns)
+                {
+                    @if (token.Kind == ApiToken.KindScript)
+                    {
+                        <fieldset class="hp-frame-choices hp-scope-choices"><legend>Organizr-compatible API (/api/v2)</legend>
+                            @foreach (var scope in ApiTokenScopes.All) { @ScopeBox(scope) }
+                        </fieldset>
+                        <fieldset class="hp-frame-choices hp-scope-choices"><legend>HomePort itself</legend>
+                            @foreach (var scope in ApiTokenScopes.Own) { @ScopeBox(scope) }
+                        </fieldset>
+                    }
+                    <fieldset class="hp-frame-choices hp-scope-choices"><legend>HomePort admin API (/api/admin/v1)</legend>
+                        @foreach (var scope in AdminApiScopes(token))
+                        {
+                            @ScopeBox(scope)
+                        }
+                    </fieldset>
+                    @if (!token.Scopes.Contains(AgentScopes.AdminHigh) && token.Kind != ApiToken.KindService)
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">admin:high can't be added here. <MudLink Href="/admin/api-tokens">Make a new token</MudLink> for high-risk changes.</MudText>
+                    }
+                }
+                else
+                {
+                    <div class="hp-token-scopes hp-token-all-scopes">
+                        @foreach (var scope in token.Scopes) { <span class="hp-token-scope" title="@ApiTokenScopeWords.Title(scope)">@scope</span> }
+                    </div>
+                }
+            </section>
+
+            <section class="hp-token-setting" aria-labelledby="token-networks">
+                <MudText Typo="Typo.h6" HtmlTag="h2" id="token-networks">Allowed networks</MudText>
+                @if (_owns)
+                {
+                    <MudTextField T="string" Immediate="true" @bind-Value="_networks" Label="Only from (optional)" Disabled="_busy"
+                                  HelperText="Networks it may be used from, like 192.168.1.0/24, separated by spaces. Empty: anywhere. Removing or widening this needs your code." />
+                }
+                else
+                {
+                    <MudText>@(token.AllowedNetworks ?? "Anywhere")</MudText>
+                }
+            </section>
+
+            @if (_owns)
+            {
+                @if (Widening(token))
+                {
+                    <section class="hp-token-setting" aria-labelledby="token-code">
+                        <MudText Typo="Typo.h6" HtmlTag="h2" id="token-code">Confirm wider access</MudText>
+                        <MudAlert Severity="Severity.Warning" Dense="true">Adding permissions or removing or widening the network restriction needs your current two-factor code.</MudAlert>
+                        @if (!_hasTwoFactor)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true">Needs two-factor sign-in on your account. <MudLink Href="/account/security">Set it up</MudLink> first.</MudAlert>
+                        }
+                        <div class="hp-token-code">
+                            <MudTextField T="string" Immediate="true" @bind-Value="_updateCode" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric"
+                                          UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
+                        </div>
+                    </section>
+                }
+                <div><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="@(_busy || !Changed(token))">Save permissions and networks</MudButton></div>
+            }
+
+            <section class="hp-token-setting" aria-labelledby="token-expiry">
+                <MudText Typo="Typo.h6" HtmlTag="h2" id="token-expiry">Expiry</MudText>
+                <MudText Class="mud-text-secondary">The same token keeps working, so nothing that uses it needs a new one.</MudText>
+                @if (_owns)
+                {
+                    var high = token.Scopes.Contains(AgentScopes.AdminHigh);
+                    <MudNumericField T="int" Immediate="true" @bind-Value="_days" Label="Ends in" Min="1" Max="@(high ? 1 : ApiTokensAdmin.MaxDaysFor(token.Kind))"
+                                     Adornment="Adornment.End" AdornmentText="days from now" Disabled="high" HelperText="@ExtendHint(token, high)" />
+                    @if (high)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true">admin:high makes High-risk changes without asking you, for another 24 hours. Confirm with the current code from your authenticator app.</MudAlert>
+                        <div class="hp-token-code">
+                            <MudTextField T="string" Immediate="true" @bind-Value="_extendCode" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric"
+                                          UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
+                        </div>
+                    }
+                    <div><MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="ExtendAsync" Disabled="_busy">Extend</MudButton></div>
+                }
+            </section>
+
+            <section class="hp-token-setting hp-token-danger" aria-labelledby="token-revoke">
+                <MudText Typo="Typo.h6" HtmlTag="h2" id="token-revoke">Revoke</MudText>
+                <MudText Class="mud-text-secondary">It stops working at once. Scripts using it get no access until you give them a new token.</MudText>
+                <div><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block" OnClick="RevokeAsync" Disabled="_busy">Revoke token</MudButton></div>
+            </section>
+        }
+    </MudStack>
+}
+</BrowserZone>
+<link rel="stylesheet" href="@Assets["css/plans.css"]" />
+<link rel="stylesheet" href="@Assets["css/api-tokens.css"]" />
+</ChildContent>
+</AdminPageShell>
+
+@code {
+    [Parameter]
+    public int Id { get; set; }
+
+    private ApiTokensAdmin.TokenView? _token;
+    private int? _loadedFor;
+    private int _loads;
+    private bool _loading = true;
+    private bool _owns;
+    private bool _hasTwoFactor;
+    private bool _busy;
+    private HashSet<string> _scopes = [];
+    private string? _networks;
+    private string? _trustCode;
+    private string? _updateCode;
+    private string? _extendCode;
+    private int _days;
+    private DateTime _now;
+
+    private protected override async Task LoadAsync()
+    {
+        var load = ++_loads;
+        var id = Id;
+        _loadedFor = id;
+        if (_token?.Id != id)
+        {
+            _token = null;
+            _loading = true;
+        }
+        var now = Time.GetUtcNow().UtcDateTime;
+        var (token, owner) = await ReadAsync(async db => (await ApiTokensAdmin.FindAsync(db, id, now, CancellationToken.None),
+            await db.ApiTokens.AsNoTracking().Where(t => t.Id == id).Select(t => (int?)t.UserId).FirstOrDefaultAsync(CancellationToken.None)));
+        await using var scope = Scopes.CreateAsyncScope();
+        var secret = Caller.Id is { } callerId ? await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(callerId)) : null;
+        if (load != _loads)
+        {
+            return;
+        }
+        (_token, _owns, _hasTwoFactor, _now, _loading) = (token, owner == Caller.Id, Totp.IsUsableSecret(secret), now, false);
+        if (token is not null)
+        {
+            _scopes = [.. token.Scopes];
+            _networks = token.AllowedNetworks;
+            _days = token.Scopes.Contains(AgentScopes.AdminHigh) ? 1 : token.Scopes.Contains(AgentScopes.LogbookWrite) ? ApiTokenRules.MaxDays
+                : token.Kind == ApiToken.KindAgent ? ApiTokensAdmin.AgentDefaultDays : ApiTokenRules.DefaultDays;
+        }
+    }
+
+    protected override Task OnParametersSetAsync() => _loadedFor == Id ? Task.CompletedTask : LoadAsync();
+
+    private static string Kind(string kind) => kind switch { ApiToken.KindAgent => "AI agent", ApiToken.KindService => "Service", _ => "Script" };
+
+    private static IEnumerable<(string Name, string Description)> AdminApiScopes(ApiTokensAdmin.TokenView token) =>
+        AgentScopes.All.Where(scope => (token.Kind == ApiToken.KindScript || !ApiTokenScopes.All.Any(v2 => v2.Name == scope.Name)) &&
+            !(token.Kind == ApiToken.KindService && scope.Name == AgentScopes.AdminHigh) &&
+            !(scope.Name == AgentScopes.LogbookWrite && token.Kind != ApiToken.KindService) &&
+            !(scope.Name == AgentScopes.AdminHigh && !token.Scopes.Contains(scope.Name)));
+
+    private RenderFragment ScopeBox((string Name, string Description) scope) => @<MudCheckBox T="bool" Value="_scopes.Contains(scope.Name)"
+        ValueChanged="on => Toggle(scope.Name, on)" Dense="true" Color="Color.Primary" Disabled="_busy">
+        <span class="hp-choice-name">@ApiTokenScopeWords.Title(scope.Name) <code class="hp-scope-id">@scope.Name</code></span>
+        <span class="hp-choice-hint">@scope.Description</span>
+    </MudCheckBox>;
+
+    private void Toggle(string name, bool on)
+    {
+        if (!on) { _scopes.Remove(name); return; }
+        if (name == AgentScopes.LogbookWrite) { _scopes.Clear(); }
+        else { _scopes.Remove(AgentScopes.LogbookWrite); }
+        _scopes.Add(name);
+    }
+
+    private bool Changed(ApiTokensAdmin.TokenView token) =>
+        !token.Scopes.ToHashSet(StringComparer.Ordinal).SetEquals(_scopes) || (token.AllowedNetworks ?? string.Empty) != (ApiTokensAdmin.NormalizeNetworks(_networks) ?? _networks ?? string.Empty);
+
+    private bool Widening(ApiTokensAdmin.TokenView token) =>
+        _scopes.Any(scope => !token.Scopes.Contains(scope)) || ApiTokensAdmin.NetworksWidened(token.AllowedNetworks, _networks);
+
+    private string ExtendHint(ApiTokensAdmin.TokenView token, bool high) =>
+        high ? "admin:high tokens end after 24 hours."
+        : _days >= 1 && _days <= ApiTokensAdmin.MaxDaysFor(token.Kind)
+            ? $"Then ends {_now.AddDays(_days):d MMM yyyy}; now {token.Expires:d MMM yyyy}."
+            : $"Between 1 and {ApiTokensAdmin.MaxDaysFor(token.Kind)} days.";
+
+    private async Task SaveAsync()
+    {
+        if (_token is not { } token || !_owns) { return; }
+        var (scopes, networks, code) = (_scopes.ToArray(), _networks, _updateCode);
+        _updateCode = null;
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync((services, caller) => ApiTokensAdmin.UpdateAsync(AdminCall.ForPage(services, caller), token.Id, scopes, networks, code, CancellationToken.None), "Token permissions and networks saved");
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task TrustAsync(bool on)
+    {
+        if (_token is not { } token) { return; }
+        var code = _trustCode;
+        _trustCode = null;
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync((services, caller) => ApiTokenTrust.SetAsync(AdminCall.ForPage(services, caller), token.Id, on, code, CancellationToken.None),
+                on ? "Token now applies without approval" : "Token waits for approval again");
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task ExtendAsync()
+    {
+        if (_token is not { } token || !_owns) { return; }
+        var (days, code) = (_days, _extendCode);
+        _extendCode = null;
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync((services, caller) => ApiTokensAdmin.ExtendAsync(AdminCall.ForPage(services, caller), token.Id, days, code, CancellationToken.None), "Token extended");
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task RevokeAsync()
+    {
+        if (_token is not { } token) { return; }
+        var which = token.Prefix is { } shown ? $"{token.Name} ({shown})" : token.Name;
+        if (!await ConfirmAsync("Revoke token", $"{which} stops working at once. Scripts using it get no access until you give them a new token.", "Revoke")) { return; }
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync((services, caller) => ApiTokensAdmin.RevokeAsync(AdminCall.ForPage(services, caller), token.Id, null, CancellationToken.None), "Token revoked");
+        }
+        finally { _busy = false; }
+    }
+}

@@ -8,6 +8,7 @@
 @using HomePort.Web.ApiTokens
 @using Microsoft.JSInterop
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
 
 <PageTitle>API tokens · Admin · HomePort</PageTitle>
 
@@ -27,8 +28,8 @@
         HomePort's admin API, <code>/api/admin/v1</code>, named after the agent and you. It starts able to read and to propose changes, which wait
         for your approval on <MudLink Href="@Plans.PlansAdmin.ApprovalPath">Agent plans</MudLink>; tick "Make everyday changes without asking" only for an agent you trust with that. Give it only the scopes the job needs. A token never makes
         another token; <code>admin:high</code> (High-risk changes) needs your two-factor code and ends after 24 hours.
-        On Rigging's service token, <strong>Apply without approval</strong> (also with your code) lets it change Rigging's
-        own tabs and gated apps directly.
+        On Rigging's service token page, <strong>Apply without approval</strong> (also with your code) lets it change Rigging's
+        own tabs and gated apps directly. Open a token to change its permissions, allowed networks or expiry, or to revoke it.
     </p>
     <p>
         A token stops working when it ends, when it's revoked, and when the admin who made it is no longer an Admin or is locked or disabled.
@@ -175,65 +176,6 @@
         </MudPaper>
     }
 
-    @if (_extending is { } extending)
-    {
-        var high = extending.Scopes.Contains(AgentScopes.AdminHigh);
-        <MudPaper Outlined="true" Class="pa-4 hp-form-column" id="hp-token-extend">
-            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Extend @extending.Name</MudText>
-            <MudText Class="mud-text-secondary mb-3">The same token keeps working, so nothing that uses it needs a new one.</MudText>
-            <MudStack Spacing="3">
-                <MudNumericField T="int" Immediate="true" @bind-Value="_extendDays" Label="Ends in" Min="1" Max="@(high ? 1 : ApiTokensAdmin.MaxDaysFor(extending.Kind))"
-                                 Adornment="Adornment.End" AdornmentText="days from now" Disabled="high"
-                                 HelperText="@ExtendHint(extending, high)" />
-                @if (high)
-                {
-                    <MudAlert Severity="Severity.Warning" Dense="true">
-                        admin:high makes High-risk changes without asking you, for another 24 hours. Confirm with the current code from your authenticator app.
-                    </MudAlert>
-                    <MudTextField T="string" Immediate="true" @bind-Value="_extendCode" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric"
-                                  UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
-                }
-            </MudStack>
-            <MudStack Row="true" Spacing="2" Class="mt-3">
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ExtendAsync" Disabled="_busy">Extend</MudButton>
-                <MudButton Variant="Variant.Text" OnClick="CloseExtend" Disabled="_busy">Cancel</MudButton>
-            </MudStack>
-        </MudPaper>
-    }
-
-    @if (_trusting is { } trusting)
-    {
-        <MudPaper Outlined="true" Class="pa-4 hp-form-column" id="hp-token-trust">
-            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Apply without approval: @trusting.Name</MudText>
-            <MudText Class="mud-text-secondary mb-3">
-                This token will add, change and delete Rigging's own tabs, categories and gated apps right away, including who
-                can reach them, even making one public. Each change is in the audit log and raises a security alert. The gate's
-                own settings, anything that isn't Rigging's, host names outside your domain or already in use, and apps that get
-                HomePort's sign-in cookie or use a local backend still need you. Apps it adds under your cookie domain receive
-                the shared sign-in cookies (Plex, Seerr) like any other app there.
-            </MudText>
-            @if (!trusting.Scopes.Contains(AgentScopes.GateWrite))
-            {
-                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">Without gate:write it changes its tabs, not gated apps.</MudAlert>
-            }
-            @if (_hasTwoFactor)
-            {
-                <MudTextField T="string" Immediate="true" @bind-Value="_trustCode" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric"
-                              UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
-            }
-            else
-            {
-                <MudAlert Severity="Severity.Warning" Dense="true">
-                    Needs two-factor sign-in on your account. <MudLink Href="/account/security">Set it up</MudLink>, then turn this on.
-                </MudAlert>
-            }
-            <MudStack Row="true" Spacing="2" Class="mt-3">
-                <MudButton Variant="Variant.Filled" Color="Color.Warning" OnClick="TrustAsync" Disabled="_busy || !_hasTwoFactor">Turn on</MudButton>
-                <MudButton Variant="Variant.Text" OnClick="CloseTrust" Disabled="_busy">Cancel</MudButton>
-            </MudStack>
-        </MudPaper>
-    }
-
     @if (_list is null)
     {
         <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="160px" aria-label="Loading tokens" />
@@ -242,7 +184,7 @@
     {
         <section aria-labelledby="tokens-in-use">
             <MudText Typo="Typo.h6" HtmlTag="h2" id="tokens-in-use" Class="mb-2">In use</MudText>
-            @TokenTable(_list.Active, true, "No API tokens in use. Make one for each script, with only the scopes it needs.")
+            @TokenTable(_list.Active, "No API tokens in use. Make one for each script, with only the scopes it needs.")
         </section>
 
         @if (_list.EndedCount > 0)
@@ -253,7 +195,7 @@
                     <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.DeleteSweep" OnClick="ClearEndedAsync" Disabled="_busy">Clear these</MudButton>
                 </div>
                 <MudText Class="mud-text-secondary mb-2">They can't be used again. Clearing removes them from this list; the audit log keeps what happened.</MudText>
-                @TokenTable(_list.Ended, false, "No ended tokens.")
+                @TokenTable(_list.Ended, "No ended tokens.")
                 @if (_list.Ended.Count < _list.EndedCount)
                 {
                     <MudButton Variant="Variant.Text" Class="mt-2" OnClick="ShowMoreAsync">Show @Math.Min(ApiTokenRules.EndedPageSize, _list.EndedCount - _list.Ended.Count) more</MudButton>
@@ -389,8 +331,6 @@
         _networks = null;
         _code = null;
         _form = agent ? new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentDefaults) : new ApiTokenForm(ApiTokenRules.DefaultDays, []);
-        _extending = null;
-        _trusting = null;
         _showForm = true;
         Focus.Open("#hp-token-form");
     }
@@ -441,119 +381,6 @@
         }
     }
 
-    private async Task RevokeAsync(ApiTokenRules.Row token)
-    {
-        var which = token.Shown is { } shown ? $"{token.Name} ({shown})" : token.Name;
-        if (!await ConfirmAsync("Revoke token", $"{which} stops working at once. Scripts using it get no access until you give them a new token.", "Revoke"))
-        {
-            return;
-        }
-
-        await ChangeInScopeAsync((services, caller) => ApiTokensAdmin.RevokeAsync(AdminCall.ForPage(services, caller), token.Id, null, CancellationToken.None), $"{token.Name} revoked");
-    }
-
-    private ApiTokenRules.Row? _extending;
-    private int _extendDays;
-    private string? _extendCode;
-
-    private string ExtendHint(ApiTokenRules.Row token, bool high) =>
-        high ? "admin:high tokens end after 24 hours."
-        : _extendDays >= 1 && _extendDays <= ApiTokensAdmin.MaxDaysFor(token.Kind)
-            ? $"Then ends {_now.AddDays(_extendDays):d MMM yyyy}; now {token.Expires:d MMM yyyy}."
-            : $"Between 1 and {ApiTokensAdmin.MaxDaysFor(token.Kind)} days.";
-
-    private void OpenExtend(ApiTokenRules.Row token)
-    {
-        _showForm = false;
-        _trusting = null;
-        _extending = token;
-        _extendCode = null;
-        _extendDays = token.Scopes.Contains(AgentScopes.AdminHigh) ? 1
-            : token.Scopes.Contains(AgentScopes.LogbookWrite) ? ApiTokenRules.MaxDays
-            : token.Kind == ApiToken.KindAgent ? ApiTokensAdmin.AgentDefaultDays : ApiTokenRules.DefaultDays;
-        Focus.Open("#hp-token-extend");
-    }
-
-    private void CloseExtend()
-    {
-        _extending = null;
-        Focus.Return();
-    }
-
-    private async Task ExtendAsync()
-    {
-        if (_extending is not { } token)
-        {
-            return;
-        }
-
-        var (days, code) = (_extendDays, _extendCode);
-        // A code works once; the next try needs the next one.
-        _extendCode = null;
-        _busy = true;
-        try
-        {
-            var error = await ChangeInScopeAsync((services, caller) =>
-                ApiTokensAdmin.ExtendAsync(AdminCall.ForPage(services, caller), token.Id, days, code, CancellationToken.None), $"{token.Name} extended");
-            if (error is null)
-            {
-                CloseExtend();
-            }
-        }
-        finally
-        {
-            _busy = false;
-        }
-    }
-
-    private ApiTokenRules.Row? _trusting;
-    private string? _trustCode;
-
-    private void OpenTrust(ApiTokenRules.Row token)
-    {
-        _showForm = false;
-        _extending = null;
-        _trusting = token;
-        _trustCode = null;
-        Focus.Open("#hp-token-trust");
-    }
-
-    private void CloseTrust()
-    {
-        _trusting = null;
-        Focus.Return();
-    }
-
-    private async Task TrustAsync()
-    {
-        if (_trusting is not { } token)
-        {
-            return;
-        }
-
-        // A code works once; the next try needs the next one.
-        var code = _trustCode;
-        _trustCode = null;
-        _busy = true;
-        try
-        {
-            var error = await ChangeInScopeAsync((services, caller) =>
-                ApiTokenTrust.SetAsync(AdminCall.ForPage(services, caller), token.Id, on: true, code, CancellationToken.None), $"{token.Name} now applies without approval");
-            if (error is null)
-            {
-                CloseTrust();
-            }
-        }
-        finally
-        {
-            _busy = false;
-        }
-    }
-
-    private Task TurnTrustOffAsync(ApiTokenRules.Row token) =>
-        ChangeInScopeAsync((services, caller) =>
-            ApiTokenTrust.SetAsync(AdminCall.ForPage(services, caller), token.Id, on: false, code: null, CancellationToken.None), $"{token.Name} waits for approval again");
-
     private async Task CopyAsync()
     {
         if (_created is null)
@@ -575,110 +402,82 @@
     private static readonly TimeSpan EndsSoon = TimeSpan.FromDays(14);
 
     // No column headings over nothing: one sentence until there's a token.
-    private RenderFragment TokenTable(IReadOnlyList<ApiTokenRules.Row> rows, bool revocable, string empty) => rows.Count == 0
+    private RenderFragment TokenTable(IReadOnlyList<ApiTokenRules.Row> rows, string empty) => rows.Count == 0
     ? @<MudPaper Outlined="true" Elevation="0"><EmptyState Icon="@Icons.Material.Outlined.VpnKey" Text="@empty" /></MudPaper>
-    : @<MudTable T="ApiTokenRules.Row" Items="rows" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
-        <HeaderContent>
-            <MudTh>Name</MudTh>
-            <MudTh>Token</MudTh>
-            <MudTh>Scopes</MudTh>
-            <MudTh>For</MudTh>
-            <MudTh>Made by</MudTh>
-            <MudTh>Created</MudTh>
-            <MudTh>Last used</MudTh>
-            <MudTh>Status</MudTh>
-            <MudTh><span class="hp-visually-hidden">Actions</span></MudTh>
-        </HeaderContent>
-        <RowTemplate>
-            <MudTd DataLabel="Name">@context.Name</MudTd>
-            <MudTd DataLabel="Token">
-                @if (context.Shown is { } shown)
-                {
-                    <code class="hp-token-prefix" title="The token's first characters, to tell it apart">@shown</code>
-                }
-                else
-                {
-                    <span class="mud-text-secondary">-</span>
-                }
-            </MudTd>
-            <MudTd DataLabel="Scopes">
-                <span class="hp-token-scopes">
-                    @foreach (var scope in context.Scopes)
-                    {
-                        <span class="hp-token-scope" title="@ApiTokenScopeWords.Title(scope)">@scope</span>
-                    }
-                </span>
-            </MudTd>
-            <MudTd DataLabel="For">
-                @(context.Kind switch { ApiToken.KindAgent => "AI agent", ApiToken.KindService => "Service", _ => "Script" })@(context.OwnerScope is { } only ? $" ({only}'s items only)" : null)
-                @if (revocable && context.IsActive(_now) && ApiTokenTrust.Eligible(context.Kind, context.OwnerScope, context.Scopes))
-                {
-                    @if (context.TrustedSince is { } since)
-                    {
-                        <div class="hp-token-trust">
-                            <StatusBadge Status="AdminStatus.NeedsSetup" Label="No approval needed" />
-                            <span class="mud-text-secondary">since <LocalTime Value="since" /></span>
-                            <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => TurnTrustOffAsync(context))" Disabled="_busy"
-                                       aria-label="@($"Require approval again for {context.Name}")">Turn off</MudButton>
-                        </div>
-                    }
-                    else if (context.OwnerId == Caller.Id)
-                    {
-                        <div class="hp-token-trust">
-                            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => OpenTrust(context))"
-                                       aria-label="@($"Let {context.Name} apply without approval")">Apply without approval…</MudButton>
-                        </div>
-                    }
-                }
-            </MudTd>
-            <MudTd DataLabel="Made by">@context.Owner</MudTd>
-            <MudTd DataLabel="Created"><LocalTime Value="context.Created" /></MudTd>
-            <MudTd DataLabel="Last used">
-                @if (context.LastUsed is { } used)
-                {
-                    <LocalTime Value="used" />
-                    @if (context.LastUsedFrom is { } from)
-                    {
-                        <div class="mud-text-secondary">from @from</div>
-                    }
-                }
-                else
-                {
-                    <span class="mud-text-secondary">Never</span>
-                }
-            </MudTd>
-            <MudTd DataLabel="Status">
-                <div>
-                @if (context.Revoked is { } revoked)
-                {
-                    <StatusBadge Status="AdminStatus.Off" Label="Revoked" />
-                    <div class="mud-text-secondary"><LocalTime Value="revoked" /></div>
-                }
-                else if (context.Expires <= _now)
-                {
-                    <StatusBadge Status="AdminStatus.Off" Label="Expired" />
-                    <div class="mud-text-secondary"><LocalTime Value="context.Expires" /></div>
-                }
-                else
-                {
-                    <StatusBadge Status="@(context.Expires - _now < EndsSoon ? AdminStatus.NeedsSetup : AdminStatus.Ok)"
-                                 Label="@(context.Expires - _now < EndsSoon ? "Ends soon" : "Active")" />
-                    <div class="mud-text-secondary"><LocalTime Value="context.Expires" Prefix="ends " /></div>
-                }
-                </div>
-            </MudTd>
-            <MudTd>
-                @if (revocable && context.IsActive(_now))
-                {
-                    @if (context.OwnerId == Caller.Id)
-                    {
-                        <MudIconButton Icon="@Icons.Material.Outlined.MoreTime" Size="Size.Small"
-                                       aria-label="@($"Extend {context.Name}{(context.Shown is { } start ? $" ({start})" : null)}")" title="Extend token" OnClick="@(() => OpenExtend(context))" />
-                    }
-                    <MudIconButton Icon="@Icons.Material.Outlined.Block" Size="Size.Small" Class="hp-danger-icon"
-                                   aria-label="@($"Revoke {context.Name}{(context.Shown is { } prefix ? $" ({prefix})" : null)}")" title="Revoke token" OnClick="@(() => RevokeAsync(context))" />
-                }
-            </MudTd>
-        </RowTemplate>
-    </MudTable>;
+    : @<div class="hp-token-table-wrap">
+        <table class="hp-token-table">
+            <thead><tr><th scope="col">Name</th><th scope="col">Permissions</th><th scope="col">Last used</th><th scope="col">Status</th><th scope="col"><span class="hp-visually-hidden">Open token</span></th></tr></thead>
+            <tbody>
+            @foreach (var token in rows)
+            {
+                <tr @key="token.Id">
+                    <td class="hp-token-name-cell">
+                        <a class="hp-token-link" href="@($"/admin/api-tokens/{token.Id}")" title="@token.Name" aria-label="@token.Name">
+                            <span class="hp-token-name">@token.Name</span>
+                            <span class="hp-token-subtitle">
+                                @if (token.Shown is { } shown) { <code>@shown</code><span aria-hidden="true"> · </span> }
+                                <span>@KindWords(token)</span>
+                            </span>
+                        </a>
+                    </td>
+                    <td class="hp-token-permissions" @onclick="() => OpenToken(token.Id)"><span class="hp-token-scopes">
+                        <span class="hp-visually-hidden">@string.Join(", ", token.Scopes)</span>
+                        @foreach (var (scope, index) in token.Scopes.Select((scope, index) => (scope, index)).Take(2))
+                        {
+                            <span class="@($"hp-token-scope{(index == 1 ? " hp-token-second" : null)}")" title="@ApiTokenScopeWords.Title(scope)" aria-hidden="true">@scope</span>
+                        }
+                        @if (token.Scopes.Count > 2)
+                        {
+                            <span class="hp-token-scope hp-token-extra" title="@string.Join(", ", token.Scopes.Skip(2))" aria-hidden="true">+@(token.Scopes.Count - 2)</span>
+                        }
+                        @if (token.Scopes.Count > 1)
+                        {
+                            <span class="hp-token-scope hp-token-extra-phone" title="@string.Join(", ", token.Scopes.Skip(1))" aria-hidden="true">+@(token.Scopes.Count - 1)</span>
+                        }
+                    </span></td>
+                    <td class="hp-token-used" title="@UsedTitle(token)" @onclick="() => OpenToken(token.Id)">
+                        @if (token.LastUsed is { } used)
+                        {
+                            <MudTooltip Text="@UsedTitle(token)" Inline="true"><time datetime="@used.ToString("O")">@RelativeTime.Describe(used, _now)</time></MudTooltip>
+                        }
+                        else { <span class="mud-text-secondary">Never</span> }
+                    </td>
+                    <td class="hp-token-status" @onclick="() => OpenToken(token.Id)">
+                        @if (token.Revoked is { } revoked)
+                        {
+                            <StatusBadge Status="AdminStatus.Off" Label="Revoked" />
+                            <span class="hp-token-end">@EndDate(revoked)</span>
+                        }
+                        else if (token.Expires <= _now)
+                        {
+                            <StatusBadge Status="AdminStatus.Off" Label="Expired" />
+                            <span class="hp-token-end">@EndDate(token.Expires)</span>
+                        }
+                        else
+                        {
+                            <StatusBadge Status="@(token.Expires - _now < EndsSoon ? AdminStatus.NeedsSetup : AdminStatus.Ok)" Label="@(token.Expires - _now < EndsSoon ? "Ends soon" : "Active")" />
+                            <span class="hp-token-end">ends @EndDate(token.Expires)</span>
+                        }
+                    </td>
+                    <td class="hp-token-chevron" aria-hidden="true" @onclick="() => OpenToken(token.Id)"><MudIcon Icon="@Icons.Material.Outlined.ChevronRight" Size="Size.Small" /></td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>;
+
+    private void OpenToken(int id) => Navigation.NavigateTo($"/admin/api-tokens/{id}");
+
+    private static string KindWords(ApiTokenRules.Row token) => token.Kind switch
+    {
+        ApiToken.KindService => token.OwnerScope switch { "rigging" => "Rigging service", "ship" => "SHIP service", "external" => "External service", _ => "Service" },
+        ApiToken.KindAgent => "AI agent",
+        _ => token.OwnerScope is { } owner ? $"Script · {owner}" : "Script",
+    };
+
+    private static string? UsedTitle(ApiTokenRules.Row token) => token.LastUsed is { } used
+        ? (token.LastUsedFrom is { } from ? $"From {from} · " : string.Empty) + used.ToString("d MMM yyyy, HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture)
+        : null;
+
+    private static RenderFragment EndDate(DateTime date) => @<time datetime="@date.ToString("O")" title="@date.ToString("d MMM yyyy 'UTC'", System.Globalization.CultureInfo.InvariantCulture)">@date.ToString("d MMM", System.Globalization.CultureInfo.InvariantCulture)<span class="hp-token-end-year"> @date.ToString("yyyy", System.Globalization.CultureInfo.InvariantCulture)</span></time>;
 }
