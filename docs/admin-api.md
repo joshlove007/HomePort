@@ -999,8 +999,8 @@ Later, not settled in detail: `PUT /gate/apps/owned`, your whole list of apps in
 ## Certificates
 
 This is contract C26, which Rigging builds against ([#261](https://github.com/joshlove007/HomePort/issues/261)). They're
-for [HomePort's own HTTPS](https.md), which is off by default. The code `certificates.last-one` and the alerts
-`certificate.unusable` and `certificate.expiring` come once HTTPS can be more than tested.
+for [HomePort's own HTTPS](https.md), which is off by default. The alerts
+`certificate.unusable` and `certificate.expiring` come before HTTPS can be more than tested.
 
 For a tool that gets certificates for HomePort, such as Rigging. **HomePort makes the private key and never gives it out.**
 The tool asks for a signing request (CSR), has it signed, and sends back the certificate with its chain. All of that is
@@ -1159,7 +1159,9 @@ good for a `DELETE` until one of the first four changes.
   `precondition-failed`, with the current `ETag`.
 - **For a compromised key:** ask with `"newKey": true`, send the chain, then delete `previous` with the `ETag` from that
   `PUT`. After a `412`, read it again and delete only if `previous.fingerprint` is still the compromised one.
-- The last certificate can't be deleted while HomePort's HTTPS is on: `409` `certificates.last-one`.
+- The last certificate can't be deleted while HomePort's HTTPS is on or being tested: `409` `certificates.last-one`. That's
+  the last one HomePort has the key of, valid or not, and it goes for `previous` too when that's the last. One whose key is
+  gone can always be deleted.
 
 ### Codes for certificates
 
@@ -1175,7 +1177,7 @@ These come on top of the [common ones](#errors).
 | `certificates.request-used` | 409 | The request is closed, and this isn't what closed it. |
 | `certificates.too-many-requests` | 409 | The token has 10 pending requests. |
 | `certificates.too-many` | 409 | HomePort has 100 certificates, the most it keeps, and this `id` would be one more. |
-| `certificates.last-one` | 409 | The last certificate, while HTTPS is on. |
+| `certificates.last-one` | 409 | The last certificate, while HTTPS is on or being tested. |
 | `request.too-large` | 413 | The chain is over 64 KiB. |
 | `certificates.invalid-id`, `certificates.invalid-names` | 422 | Not an id or name as described above. |
 | `certificates.name-not-allowed` | 422 | A name outside HomePort's own domains. |
@@ -1195,7 +1197,7 @@ Admin's choice stays stored, so it wins again by itself once its certificate is 
 
 They come from the audit log: `certificate.install` (a new id or new names, always an alert) and `certificate.renew` (a
 routine renewal, which an Admin can switch off on *Security alerts*). `certificate.unusable` and `certificate.expiring` come
-later, with HTTPS.
+before HTTPS can be more than tested.
 
 ### What this HomePort can do with certificates
 

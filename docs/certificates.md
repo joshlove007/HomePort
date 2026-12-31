@@ -56,6 +56,8 @@ HTTP too.
   the previous one hasn't.
 - **Delete the previous one** drops that way back and deletes its key. Do this when a key may have leaked.
 - **Remove** deletes the certificate and all its keys. HomePort can't bring a key back.
+- **The last certificate** HomePort can use stays while its own [HTTPS](https.md) is on or being tested. Add another one first,
+  or turn HTTPS off.
 
 If someone changed a certificate after you opened the page, HomePort refuses your change and shows how it is now, so an
 old page can't delete a newer key.

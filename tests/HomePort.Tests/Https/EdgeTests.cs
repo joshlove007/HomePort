@@ -270,6 +270,47 @@ public sealed class EdgeTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_certificate_is_in_use_while_https_listens_and_the_last_one_stays()
+    {
+        await AddCertificateAsync("wildcard", "*.example.com");
+        await AddCertificateAsync("elsewhere", "other.example.net");
+        var admin = await _factory.AddUserAsync("https-admin", GroupLevels.Admin);
+        async Task<T> CallAsync<T>(Func<AdminCall, Task<T>> action)
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            return await action(AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(admin.Id, admin.Username, admin.GroupId, null)));
+        }
+
+        var token = await CallAsync(async call => (await ApiTokensAdmin.CreateAsync(call, new ApiTokensAdmin.TokenRequest("certificates", 30, [AgentScopes.CertificatesRead]), Ct)).Created!.Token);
+        async Task<string> InUseAsync()
+        {
+            using var client = new HttpClient();
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(HttpPorts[0], "/api/admin/v1/certificates"));
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+            using var response = await client.SendAsync(request, Ct);
+            var list = JsonElement.Parse(await response.Content.ReadAsStringAsync(Ct)).GetProperty("certificates").EnumerateArray();
+            return string.Join(',', list.Where(one => one.GetProperty("inUse").GetBoolean()).Select(one => one.GetProperty("id").GetString()));
+        }
+
+        async Task<string?> RemoveAsync(string id) => await CallAsync(async call =>
+        {
+            var seen = (await call.Services.GetRequiredService<SettingsStore>().GetAsync<CertificateSettings>(CertificateSettings.Section, Ct)).Find(id)!.Version();
+            return (await AdminWrite.RunAsync(call.Db, () => CertificatesAdmin.RemoveAsync(call, id, seen, null, Ct), Ct))?.Code;
+        });
+
+        Assert.Equal(string.Empty, await InUseAsync());
+        await StartAsync();
+        Assert.Equal("wildcard", await InUseAsync());
+
+        Assert.Null(await RemoveAsync("elsewhere"));
+        Assert.Equal("certificates.last-one", await RemoveAsync("wildcard"));
+        await SetAsync(HttpsState.Off);
+        await UntilAsync(status => status == EdgeStatus.Closed);
+        Assert.Equal(string.Empty, await InUseAsync());
+        Assert.Null(await RemoveAsync("wildcard"));
+    }
+
+    [Fact]
     public async Task A_port_that_is_taken_is_reported_and_tried_again_and_http_carries_on()
     {
         var other = new TcpListener(IPAddress.Loopback, _https) { ExclusiveAddressUse = true };

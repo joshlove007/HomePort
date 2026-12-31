@@ -37,6 +37,9 @@ internal static partial class CertificatesAdmin
     private static readonly AdminError Changed = new(StatusCodes.Status409Conflict,
         "That changed while this page was open, so nothing was done. Check how it is now, then try again.", Code: ChangedCode);
 
+    private static readonly AdminError LastOne = new(StatusCodes.Status409Conflict,
+        "This is the last certificate HomePort can use, and its own HTTPS is on or being tested. Add another one first, or turn HTTPS off.", Code: "certificates.last-one");
+
     private static readonly AdminError CouldNotSave = new(StatusCodes.Status500InternalServerError,
         "The certificate couldn't be saved. Check that HomePort can write to its data folder, then try again.", Code: "certificates.not-saved");
 
@@ -260,7 +263,7 @@ internal static partial class CertificatesAdmin
 
             AdminAudit.Add(call, "certificate.request-cancel", $"Certificate '{id}': cancelled the signing request and deleted its key");
             return null;
-        }, cancellationToken);
+        }, null, cancellationToken);
 
     /// <summary>Removes a certificate, with every key it has.</summary>
     public static Task<AdminError?> RemoveAsync(AdminCall call, string id, string seen, string? code, CancellationToken cancellationToken) =>
@@ -268,7 +271,7 @@ internal static partial class CertificatesAdmin
         {
             Remove(call, settings, item);
             return null;
-        }, cancellationToken);
+        }, (settings, item) => LastOneAsync(call, settings, item, onlyPrevious: false, cancellationToken), cancellationToken);
 
     /// <summary>Drops the certificate kept from before the last replacement, with its key, so nothing can fall back to it.</summary>
     public static Task<AdminError?> DropPreviousAsync(AdminCall call, string id, string seen, string? code, CancellationToken cancellationToken) =>
@@ -281,7 +284,27 @@ internal static partial class CertificatesAdmin
 
             DropPrevious(call, settings, item, item.Previous);
             return null;
-        }, cancellationToken);
+        }, (settings, item) => LastOneAsync(call, settings, item, onlyPrevious: true, cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// Refuses to delete the last certificate HomePort can use while its own https is on, also only to test it. By the saved
+    /// setting, not by whether the port is open: a port that's taken for a moment mustn't let it through. One that can't be
+    /// used any more, because its key is gone, can always go.
+    /// </summary>
+    private static async Task<AdminError?> LastOneAsync(
+        AdminCall call, CertificateSettings settings, StoredCertificate item, bool onlyPrevious, CancellationToken cancellationToken)
+    {
+        if (Https.HttpsSettings.Parse((await call.Db.Settings.FindAsync([Https.HttpsSettings.Section], cancellationToken))?.Json) is not { State: not Https.HttpsState.Off })
+        {
+            return null;
+        }
+
+        var files = Files(call);
+        bool Usable(CertificateVersion? version) => version is not null && files.Check(version) is not null;
+        var goes = Usable(item.Previous) || (!onlyPrevious && Usable(item.Current));
+        var stays = (onlyPrevious && Usable(item.Current)) || settings.Items.Exists(other => other != item && (Usable(other.Current) || Usable(other.Previous)));
+        return goes && !stays ? LastOne : null;
+    }
 
     private static void Remove(AdminCall call, CertificateSettings settings, StoredCertificate item)
     {
@@ -474,7 +497,8 @@ internal static partial class CertificatesAdmin
     }
 
     private static async Task<AdminError?> ChangeAsync(
-        AdminCall call, string id, string seen, string? code, Func<CertificateSettings, StoredCertificate, string?> change, CancellationToken cancellationToken)
+        AdminCall call, string id, string seen, string? code, Func<CertificateSettings, StoredCertificate, string?> change,
+        Func<CertificateSettings, StoredCertificate, Task<AdminError?>>? check, CancellationToken cancellationToken)
     {
         if (await RefusedAsync(call, code, cancellationToken) is { } refused)
         {
@@ -486,6 +510,11 @@ internal static partial class CertificatesAdmin
         if (item is null)
         {
             return error;
+        }
+
+        if (check is not null && await check(settings, item) is { } no)
+        {
+            return no;
         }
 
         if (change(settings, item) is { } problem)

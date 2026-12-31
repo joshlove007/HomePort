@@ -12,6 +12,7 @@ using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
 using HomePort.Web.Certificates;
+using HomePort.Web.Https;
 using HomePort.Web.SecurityAlerts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -168,6 +169,51 @@ public sealed class CertificatesApiTests : IDisposable
     }
 
     [Fact]
+    public async Task The_last_certificate_stays_while_https_is_on_or_tested()
+    {
+        async Task HttpsAsync(HttpsState state) => await _factory.UpdateAsync(db =>
+            new SettingsStore(db, TimeProvider.System).SaveAsync(HttpsSettings.Section, new HttpsSettings { State = state }, Ct));
+        async Task<string> MakeAsync(string id)
+        {
+            var asked = await AskAsync(id);
+            return (await SendAsync(asked, _made.Answer(asked.Text("csr")))).ETag!;
+        }
+
+        var last = (HttpStatusCode.Conflict, (string?)"certificates.last-one");
+        await MakeAsync("wildcard");
+        var etag = await MakeAsync("wildcard");
+        await HttpsAsync(HttpsState.Testing);
+        Assert.Equal((HttpStatusCode.PreconditionFailed, "precondition-failed"), Of(await DeleteAsync("wildcard", "\"old\"")));
+        Assert.Equal(last, Of(await DeleteAsync("wildcard", etag)));
+        Assert.Equal(etag, (await GetAsync()).ETag);
+
+        // A leaked key can always go once there's a new certificate, and one of two certificates can too.
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("wildcard/previous", etag)).Status);
+        var other = await MakeAsync("other");
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("wildcard", (await GetAsync()).ETag)).Status);
+        Assert.Equal(last, Of(await DeleteAsync("other", other)));
+
+        // A request that has no certificate yet isn't one, so it doesn't stand in for the last, and can go itself.
+        await AskAsync("waiting");
+        Assert.Equal(last, Of(await DeleteAsync("other", other)));
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("waiting", (await GetAsync("waiting")).ETag)).Status);
+
+        // The previous one is the last when the current one's key is gone. Once both are gone, there's nothing left to keep.
+        other = await MakeAsync("other");
+        var stored = (await SettingsAsync()).Find("other")!;
+        void Lose(string file) => KeyFiles().Where(path => Path.GetFileName(path).StartsWith(file, StringComparison.Ordinal)).ToList().ForEach(File.Delete);
+        Lose(stored.Current!.File);
+        Assert.Equal(last, Of(await DeleteAsync("other/previous", other)));
+        Assert.Equal(last, Of(await DeleteAsync("other", other)));
+        Lose(stored.Previous!.File);
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("other", other)).Status);
+
+        etag = await MakeAsync("wildcard");
+        await HttpsAsync(HttpsState.Off);
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("wildcard", etag)).Status);
+    }
+
+    [Fact]
     public async Task The_same_certificate_takes_the_last_good_chain_and_a_closed_request_nothing_else()
     {
         var asked = await AskAsync();
@@ -187,12 +233,28 @@ public sealed class CertificatesApiTests : IDisposable
         Assert.Equal(2, await StoredChainAsync());
         Assert.Equal((HttpStatusCode.Conflict, "certificates.request-used"), Of(await SendAsync(asked, _made.Answer(asked.Text("csr")))));
 
+        // A root at the end makes no difference, whichever way was sent last: it's still what's stored.
+        var root = _made.Root.ExportCertificatePem() + "\n";
+        foreach (var (chain, tag) in new[]
+        {
+            (shortWay + root, etag), (shortWay, etag), (shortWay + root, etag), (longWay + root, longer.ETag), (longWay, longer.ETag), (longWay + root, longer.ETag),
+            (shortWay + root, etag), (shortWay, etag),
+        })
+        {
+            var again = await SendAsync(asked, chain);
+            Assert.Equal((HttpStatusCode.OK, tag, tag), (again.Status, again.ETag, (await GetAsync()).ETag));
+            Assert.Equal(tag == etag ? 2 : 3, await StoredChainAsync());
+        }
+
+        Assert.Equal(4, (await _factory.AuditAsync("certificate.chain")).Count);
+
         // As the previous one: only exactly what's stored.
         var renewal = await AskAsync();
         Assert.Equal(HttpStatusCode.Created, renewal.Status);
         var renewed = _made.Answer(renewal.Text("csr"));
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(renewal, renewed)).Status);
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(asked, shortWay)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(asked, shortWay + root)).Status);
         Assert.Equal((HttpStatusCode.Conflict, "certificates.request-used"), Of(await SendAsync(asked, longWay)));
 
         // A late retry of what's stored is fine, even once it has expired. Another chain isn't.
