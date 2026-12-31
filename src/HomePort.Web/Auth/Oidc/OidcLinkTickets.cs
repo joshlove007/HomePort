@@ -24,7 +24,13 @@ internal static class OidcLinkTickets
 
     private static readonly TimeSpan Life = TimeSpan.FromMinutes(5);
 
-    private sealed record Ticket(string SessionId, string Provider);
+    // Used flips once, so two requests racing on one ticket can't both get through.
+    private sealed record Ticket(string SessionId, string Provider)
+    {
+        private int _used;
+
+        public bool TryUse() => Interlocked.Exchange(ref _used, 1) == 0;
+    }
 
     /// <summary>The link URL to go to, or why not.</summary>
     public static async Task<(string? Url, string? Refused)> StartAsync(
@@ -51,8 +57,7 @@ internal static class OidcLinkTickets
             return (null, refused.Message);
         }
 
-        var ticket = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-        services.GetRequiredService<IMemoryCache>().Set(Key(ticket), new Ticket(caller.SessionId, providerId), Life);
+        var ticket = Issue(services.GetRequiredService<IMemoryCache>(), caller.SessionId, providerId);
         AdminAudit.Add(call, AuditAction, providerId);
         await call.Db.SaveChangesAsync(cancellationToken);
         return (QueryHelpers.AddQueryString(url, Parameter, ticket), null);
@@ -62,17 +67,38 @@ internal static class OidcLinkTickets
     public static async Task<bool> NeededAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken) =>
         GroupLevels.Allows(caller.GroupId, GroupLevels.CoAdmin) && (await StepUp.SettingsAsync(services, cancellationToken)).Required;
 
-    /// <summary>Uses up <paramref name="ticket"/>; true when it was made for this session and provider.</summary>
+    /// <summary>A new ticket for this session and provider.</summary>
+    internal static string Issue(IMemoryCache cache, string sessionId, string providerId)
+    {
+        var ticket = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        cache.Set(Key(ticket), new Ticket(sessionId, providerId), Life);
+        return ticket;
+    }
+
+    /// <summary>Whether <paramref name="ticket"/> was made for this session and provider and hasn't been used.</summary>
+    public static bool Matches(IMemoryCache cache, string? ticket, string? sessionId, string providerId) =>
+        Find(cache, ticket, sessionId, providerId) is not null;
+
+    /// <summary>
+    /// Uses up <paramref name="ticket"/>; true when it was made for this session and provider, for one caller only. The
+    /// link takes it once the redirect to the provider is ready, so a provider that's briefly down doesn't cost it.
+    /// </summary>
     public static bool Take(IMemoryCache cache, string? ticket, string? sessionId, string providerId)
     {
-        if (string.IsNullOrEmpty(ticket) || sessionId is null || !cache.TryGetValue(Key(ticket), out Ticket? found))
+        if (Find(cache, ticket, sessionId, providerId) is not { } found || !found.TryUse())
         {
             return false;
         }
 
-        cache.Remove(Key(ticket));
-        return found!.SessionId == sessionId && found.Provider == providerId;
+        cache.Remove(Key(ticket!));
+        return true;
     }
+
+    private static Ticket? Find(IMemoryCache cache, string? ticket, string? sessionId, string providerId) =>
+        !string.IsNullOrEmpty(ticket) && sessionId is not null && cache.TryGetValue(Key(ticket), out Ticket? found) &&
+        found!.SessionId == sessionId && found.Provider == providerId
+            ? found
+            : null;
 
     private static string Key(string ticket) => "oidc-link-ticket:" + ticket;
 }

@@ -198,7 +198,7 @@ else if (_provider is not null)
         <MudPaper Outlined="true" Class="pa-4 mt-4">
             <MudText Typo="Typo.subtitle2">Confirm it's you to save</MudText>
             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Whoever controls a sign-in provider can sign in as the people linked to it, so changing one needs a second factor.</MudText>
-            <StepUpField AllowWithoutFactor="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change this provider" />
+            <StepUpField AllowWithoutFactor="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change this provider" />
         </MudPaper>
     }
     <UnsavedChangesBar Dirty="@(_isAdmin && _saved.IsDirty(Snapshot))" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
@@ -220,18 +220,8 @@ else if (_provider is not null)
     private OidcProviderSettings? _provider;
     private bool _clientAuthNotChosen;
     private string? _secret;
-    private string? _code;
+    private StepUpField? _field;
     private bool _confirmReady;
-    private int _attempt;
-
-    // A code works once, so every save starts the field again.
-    private string? TakeCode()
-    {
-        var code = _code;
-        _code = null;
-        _attempt++;
-        return code;
-    }
     private List<GroupMappingRow> _mappingRows = [];
     private List<Group> _groups = [];
     private string _mappingMode = OidcSettings.ModeFirst;
@@ -355,7 +345,7 @@ else if (_provider is not null)
             _provider.TenantId = _provider.TenantId.Trim();
             _provider.DiscoveryUrl = _provider.DiscoveryUrl.Trim();
 
-            if (await OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, new Confirmation(TakeCode()), CancellationToken.None) is { } refused)
+            if (await OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, new Confirmation(_field is null ? null : await _field.TakeCodeAsync()), CancellationToken.None) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
                 if (refused == OidcAdminActions.ReenterClientSecret)

@@ -160,16 +160,15 @@ internal static class OidcAdminActions
             var secrets = services.GetRequiredService<SecretStore>();
             var section = OidcProviderSettings.SectionFor(providerId);
             var stored = await store.GetAsync<OidcProviderSettings>(section, cancellationToken);
-            if (SecretStore.IsMasked(secret) && await secrets.ExistsAsync(OidcProviderSettings.SecretName(providerId), cancellationToken) &&
-                CredentialBindings.NeedsSecretsAgain(section, stored, submitted))
+            var hadSecret = await secrets.ExistsAsync(OidcProviderSettings.SecretName(providerId), cancellationToken);
+            if (SecretStore.IsMasked(secret) && hadSecret && CredentialBindings.NeedsSecretsAgain(section, stored, submitted))
             {
                 return ReenterClientSecret;
             }
 
             // The attribute mapping has its own page (User attributes); keep what that saved.
             submitted.Attributes = stored.Attributes;
-            var secretChanged = !SecretStore.IsMasked(secret) &&
-                ((secret ?? string.Empty).Length > 0 || await secrets.ExistsAsync(OidcProviderSettings.SecretName(providerId), cancellationToken));
+            var secretChanged = !SecretStore.IsMasked(secret) && ((secret ?? string.Empty).Length > 0 || hadSecret);
             if (!secretChanged && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
             {
                 return null;
@@ -321,7 +320,8 @@ internal static class OidcAdminActions
     private static bool SameTargets(OidcSettings stored, OidcSettings submitted) =>
         stored.DefaultGroupId == submitted.DefaultGroupId && SameMappings(stored.GroupMappings, submitted.GroupMappings);
 
-    private static bool PrivilegeChanged(OidcSettings stored, OidcSettings submitted) =>
+    /// <summary>Whether saving <paramref name="submitted"/> changes who may sign in or which group they get, so an Admin confirms it.</summary>
+    internal static bool PrivilegeChanged(OidcSettings stored, OidcSettings submitted) =>
         stored.Enabled != submitted.Enabled ||
         stored.AutoCreateUsers != submitted.AutoCreateUsers ||
         stored.LinkExistingUsers != submitted.LinkExistingUsers ||

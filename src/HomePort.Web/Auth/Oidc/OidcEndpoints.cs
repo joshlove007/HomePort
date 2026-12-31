@@ -32,17 +32,20 @@ internal static partial class OidcEndpoints
                 return Results.NotFound();
             }
 
-            // An Admin's link was confirmed on the page that sent them here (OidcLinkTickets).
+            // An Admin's link was confirmed on the page that sent them here (OidcLinkTickets). The ticket is checked now
+            // and used up once the redirect is ready, so a provider that can't be reached doesn't cost it.
             var caller = CurrentUser.From(http);
-            if (await OidcLinkTickets.NeededAsync(http.RequestServices, caller, http.RequestAborted) &&
-                !OidcLinkTickets.Take(http.RequestServices.GetRequiredService<IMemoryCache>(), ticket, caller.SessionId, provider))
+            var cache = http.RequestServices.GetRequiredService<IMemoryCache>();
+            var needsTicket = await OidcLinkTickets.NeededAsync(http.RequestServices, caller, http.RequestAborted);
+            if (needsTicket && !OidcLinkTickets.Matches(cache, ticket, caller.SessionId, provider))
             {
-                return OidcErrors.Page(http, "Linking a sign-in to an admin account needs a confirmation. Go back to Admin > Single sign-on and use Link my account there.");
+                return LinkNeedsConfirmation(http);
             }
 
             try
             {
-                return Results.Redirect(await OidcFlow.StartAsync(http, OidcPresets.Find(provider)!, config.GetProvider(provider), rd ?? "/admin/oidc", caller.Id));
+                var url = await OidcFlow.StartAsync(http, OidcPresets.Find(provider)!, config.GetProvider(provider), rd ?? "/admin/oidc", caller.Id);
+                return needsTicket && !OidcLinkTickets.Take(cache, ticket, caller.SessionId, provider) ? LinkNeedsConfirmation(http) : Results.Redirect(url);
             }
             catch (Exception exception) when (IsProviderFailure(exception))
             {
@@ -57,6 +60,9 @@ internal static partial class OidcEndpoints
         app.MapOidcLogoutEndpoints();
         return app;
     }
+
+    private static IResult LinkNeedsConfirmation(HttpContext http) =>
+        OidcErrors.Page(http, "Linking a sign-in to an admin account needs a confirmation. Go back to Admin > Single sign-on and use Link my account there.");
 
     /// <summary><c>GET /api/v2/oidc/providers</c>: enabled providers keyed by id, or an empty array.</summary>
     public static async Task<IResult> ProvidersAsync(SettingsStore store, CancellationToken cancellationToken)

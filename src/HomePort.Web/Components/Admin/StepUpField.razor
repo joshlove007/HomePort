@@ -104,6 +104,22 @@
         StateHasChanged();
     }
 
+    /// <summary>
+    /// The code typed, for the server, once: a code works once, so the field starts again (no code, no tick) and looks
+    /// at the person again, since a sign-in may have stopped counting.
+    /// </summary>
+    public async Task<string?> TakeCodeAsync()
+    {
+        var code = Code;
+        Code = null;
+        _confirmed = false;
+        _failure = null;
+        await CodeChanged.InvokeAsync(null);
+        await LoadAsync();
+        StateHasChanged();
+        return code;
+    }
+
     private async Task LoadAsync()
     {
         var caller = CurrentUser.From((await AuthenticationState).User);

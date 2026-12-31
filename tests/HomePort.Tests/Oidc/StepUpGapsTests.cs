@@ -1,8 +1,10 @@
 using System.Net;
+using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Components.Admin.Oidc;
 using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -112,6 +114,52 @@ public sealed class StepUpGapsTests : IDisposable
         using var cache = new MemoryCache(new MemoryCacheOptions());
         Assert.False(OidcLinkTickets.Take(cache, "made-up", "session", "keycloak"));
         Assert.False(OidcLinkTickets.Take(cache, null, "session", "keycloak"));
+
+        // Someone else's session or another provider can't use it, and doesn't use it up either.
+        var ticket = OidcLinkTickets.Issue(cache, "session", "keycloak");
+        Assert.False(OidcLinkTickets.Take(cache, ticket, "other-session", "keycloak"));
+        Assert.False(OidcLinkTickets.Take(cache, ticket, "session", "google"));
+        Assert.True(OidcLinkTickets.Matches(cache, ticket, "session", "keycloak"));
+        Assert.True(OidcLinkTickets.Take(cache, ticket, "session", "keycloak"));
+        Assert.False(OidcLinkTickets.Matches(cache, ticket, "session", "keycloak"));
+    }
+
+    [Fact]
+    public async Task Two_requests_racing_on_one_ticket_get_through_once()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        for (var round = 0; round < 50; round++)
+        {
+            var ticket = OidcLinkTickets.Issue(cache, "session", "keycloak");
+            using var start = new Barrier(8);
+            var takes = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
+            {
+                start.SignalAndWait(Ct);
+                return OidcLinkTickets.Take(cache, ticket, "session", "keycloak");
+            }, Ct)));
+            Assert.Single(takes, taken => taken);
+        }
+    }
+
+    [Fact]
+    public void The_single_sign_on_page_asks_to_confirm_only_what_the_server_asks_for()
+    {
+        var stored = new OidcSettings { GroupMappings = new() { ["Staff"] = GroupLevels.PowerUser } };
+        var form = JsonSerializer.Deserialize<OidcSettings>(JsonSerializer.Serialize(stored))!;
+        var rows = GroupMappingRows.From(form.GroupMappings);
+        Assert.False(OidcAdmin.ChangesPrivilege(stored, form, rows));
+
+        // Where sign-in goes first decides nobody's access.
+        form.AutoRedirect = !form.AutoRedirect;
+        Assert.False(OidcAdmin.ChangesPrivilege(stored, form, rows));
+
+        // A new mapping does, and the check leaves the form as it was.
+        rows.Add(new GroupMappingRow { Source = "Everyone", GroupId = GroupLevels.Admin });
+        Assert.True(OidcAdmin.ChangesPrivilege(stored, form, rows));
+        Assert.Single(form.GroupMappings!);
+        rows.RemoveAt(rows.Count - 1);
+        form.AutoCreateUsers = !form.AutoCreateUsers;
+        Assert.True(OidcAdmin.ChangesPrivilege(stored, form, rows));
     }
 
     [Fact]

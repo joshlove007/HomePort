@@ -164,14 +164,14 @@
                 </MudCard>
             </MudStack>
 
-            @if (_saved.IsDirty(Snapshot))
+            @if (NeedsConfirmation)
             {
                 <MudPaper Outlined="true" Class="pa-4 mt-4">
                     <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">A mapping that makes people Admins or Co-Admins needs a second factor to save.</MudText>
-                    <StepUpField AllowWithoutFactor="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" />
+                    <StepUpField AllowWithoutFactor="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" />
                 </MudPaper>
             }
-            <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
+            <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" CanSave="@(!NeedsConfirmation || _confirmReady)" OnSave="SaveAsync" OnDiscard="LoadAsync" />
         }
     </ChildContent>
 </AdminPageShell>
@@ -260,9 +260,11 @@
         };
     }
 
-    private string? _code;
+    private StepUpField? _field;
     private bool _confirmReady;
-    private int _attempt;
+
+    // The server asks only when the change is to who the mapping makes Admins or Co-Admins.
+    private bool NeedsConfirmation => _saved.IsDirty(Snapshot) && Build(out _) is { } draft && DirectoryGroupsAdmin.NeedsConfirmation(_stored, draft);
 
     private async Task SaveAsync()
     {
@@ -288,9 +290,7 @@
         _busy = true;
         try
         {
-            var code = _code;
-            _code = null;
-            _attempt++;
+            var code = _field is null ? null : await _field.TakeCodeAsync();
             await ChangeInScopeAsync((services, caller) => DirectoryGroupsAdmin.SaveAsync(services, caller, Time, settings, confirmed, code, CancellationToken.None), "Directory group mapping saved");
         }
         finally

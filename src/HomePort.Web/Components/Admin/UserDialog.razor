@@ -50,7 +50,7 @@
             </MudSelect>
             @if (Promoting)
             {
-                <StepUpField AllowWithoutFactor="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, give them admin rights" />
+                <StepUpField AllowWithoutFactor="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, give them admin rights" />
             }
             @if (!IsNew)
             {
@@ -120,9 +120,8 @@
     private string? _subject;
     private IReadOnlyList<SkippedValue> _skipped = [];
     private bool _saving;
-    private string? _code;
+    private StepUpField? _field;
     private bool _confirmReady;
-    private int _attempt;
 
     // Making someone an Admin or Co-Admin is confirmed (UserFormSave.ConfirmPromotionAsync).
     private bool Promoting => _form.GroupId <= GroupLevels.CoAdmin && (IsNew || _form.GroupId < Form.GroupId);
@@ -198,16 +197,11 @@
         _saving = true;
         try
         {
-            _form.ConfirmCode = Promoting ? _code : null;
+            _form.ConfirmCode = Promoting && _field is not null ? await _field.TakeCodeAsync() : null;
             if (await Save(_form))
             {
                 Dialog.Close(DialogResult.Ok(true));
-                return;
             }
-
-            // A code works once.
-            _code = null;
-            _attempt++;
         }
         finally
         {
