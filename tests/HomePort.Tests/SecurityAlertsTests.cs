@@ -474,8 +474,12 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         await AuditAsync("signin.failed", "ip=203.0.113.21", user);
         var alert = Assert.Single(await ScanAsync());
 
-        var webhook = await NextRequestAsync(r => r.Uri.Host == "hooks.example.test" && r.Text.Contains(alert.Id.ToString(), StringComparison.Ordinal));
-        var ntfy = await NextRequestAsync(r => r.Uri.Host == "ntfy.example.test" && r.Text.Contains("homeport-alerts", StringComparison.Ordinal));
+        // Each channel has its own line, so either can be first.
+        bool IsWebhook(SecurityAlertsFixture.Captured r) => r.Uri.Host == "hooks.example.test" && r.Text.Contains(alert.Id.ToString(), StringComparison.Ordinal);
+        bool IsNtfy(SecurityAlertsFixture.Captured r) => r.Uri.Host == "ntfy.example.test" && r.Text.Contains("homeport-alerts", StringComparison.Ordinal);
+        var one = await NextRequestAsync(r => IsWebhook(r) || IsNtfy(r));
+        var other = await NextRequestAsync(IsWebhook(one) ? IsNtfy : IsWebhook);
+        var (webhook, ntfy) = IsWebhook(one) ? (one, other) : (other, one);
 
         var expected = "sha256=" + Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(WebhookSecret), webhook.Body));
         Assert.Equal(expected, webhook.Headers[SecurityAlertPayload.SignatureHeader]);
