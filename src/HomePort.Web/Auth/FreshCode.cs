@@ -85,4 +85,46 @@ internal static class FreshCode
         user.TotpLastStep = step;
         return FreshCodeResult.Ok;
     }
+
+    /// <summary>
+    /// <see cref="CheckAsync"/> for the signed-in person confirming their own action, as the refusal to show (null when it
+    /// passes). <paramref name="purpose"/> names the wrong-code limit.
+    /// </summary>
+    public static async Task<AdminError?> RequireAsync(AdminCall call, string? code, string purpose, CancellationToken cancellationToken)
+    {
+        if (call.Caller.Id is not { } callerId || await call.Db.Users.FirstOrDefaultAsync(u => u.Id == callerId, cancellationToken) is not { } user)
+        {
+            return new AdminError(StatusCodes.Status403Forbidden, "Your session has ended. Reload the page.", Code: "stepup.forbidden");
+        }
+
+        return await CheckAsync(call, user, code, purpose, cancellationToken) switch
+        {
+            FreshCodeResult.Ok => null,
+            FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "stepup.code-limit"),
+            FreshCodeResult.Wrong => new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "stepup.code"),
+            _ => new AdminError(StatusCodes.Status409Conflict, NothingToConfirmWith, Code: "stepup.needs-2fa"),
+        };
+    }
+}
+
+/// <summary>
+/// What someone typed to confirm a change that takes several saves (setting up SHIP saves its provider and the global
+/// settings). The first save checks it with <see cref="FreshCode.RequireAsync"/>; once that passed the later ones do too,
+/// since a code works only once and the first save itself stops single sign-on counting for this session.
+/// </summary>
+internal sealed class Confirmation(string? code)
+{
+    private bool _passed;
+
+    public async Task<AdminError?> RequireAsync(AdminCall call, string purpose, CancellationToken cancellationToken)
+    {
+        if (_passed)
+        {
+            return null;
+        }
+
+        var refused = await FreshCode.RequireAsync(call, code, purpose, cancellationToken);
+        _passed = refused is null;
+        return refused;
+    }
 }

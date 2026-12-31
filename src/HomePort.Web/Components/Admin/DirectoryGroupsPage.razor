@@ -164,6 +164,13 @@
                 </MudCard>
             </MudStack>
 
+            @if (_saved.IsDirty(Snapshot))
+            {
+                <MudPaper Outlined="true" Class="pa-4 mt-4">
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">A mapping that makes people Admins or Co-Admins needs a second factor to save.</MudText>
+                    <StepUpField @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" />
+                </MudPaper>
+            }
             <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
         }
     </ChildContent>
@@ -253,6 +260,10 @@
         };
     }
 
+    private string? _code;
+    private bool _confirmReady;
+    private int _attempt;
+
     private async Task SaveAsync()
     {
         if (Build(out var error) is not { } settings)
@@ -277,7 +288,10 @@
         _busy = true;
         try
         {
-            await ChangeInScopeAsync((services, caller) => DirectoryGroupsAdmin.SaveAsync(services, caller, Time, settings, confirmed, CancellationToken.None), "Directory group mapping saved");
+            var code = _code;
+            _code = null;
+            _attempt++;
+            await ChangeInScopeAsync((services, caller) => DirectoryGroupsAdmin.SaveAsync(services, caller, Time, settings, confirmed, code, CancellationToken.None), "Directory group mapping saved");
         }
         finally
         {

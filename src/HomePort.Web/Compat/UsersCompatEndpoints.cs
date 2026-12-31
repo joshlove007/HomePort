@@ -130,7 +130,7 @@ internal static class UsersCompatEndpoints
             previousImage = user.Image;
             var changed = new List<string>();
             var unconfirmed = caller.Id == id && ChangesCredential(user, body) && user.SecurityStamp != confirmation.Stamp;
-            if ((UserRules.CheckCanManage(caller, user) ?? await ApplyAsync(db, caller, body, user, changed, cancellationToken)) is { } invalid)
+            if ((UserRules.CheckCanManage(caller, user) ?? await ApplyAsync(http.RequestServices, db, caller, body, user, changed, cancellationToken)) is { } invalid)
             {
                 return invalid;
             }
@@ -167,7 +167,8 @@ internal static class UsersCompatEndpoints
         (body.Text("email")?.Trim() is { Length: > 0 } email && !UserRules.SameIdentifier(email, user.Email));
 
     /// <summary>The PUT rules, in the spec's order. Nothing is saved when one fails.</summary>
-    private static async Task<AdminError?> ApplyAsync(HomePortDb db, CurrentUser caller, CompatBody body, User user, List<string> changed, CancellationToken cancellationToken)
+    private static async Task<AdminError?> ApplyAsync(
+        IServiceProvider services, HomePortDb db, CurrentUser caller, CompatBody body, User user, List<string> changed, CancellationToken cancellationToken)
     {
         var identifierChanged = false;
         if (body.Has("username"))
@@ -214,6 +215,11 @@ internal static class UsersCompatEndpoints
             if (await UserRules.CheckGroupChangeAsync(db, caller, user, groupId, cancellationToken) is { } error)
             {
                 return error;
+            }
+
+            if (await Users.UserFormSave.PromotionNeedsPageAsync(services, user.GroupId, groupId, cancellationToken))
+            {
+                return new AdminError(StatusCodes.Status403Forbidden, Users.UserFormSave.PromoteOnUsersPage);
             }
 
             if (groupId != user.GroupId)

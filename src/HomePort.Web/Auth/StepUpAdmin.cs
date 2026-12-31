@@ -14,7 +14,7 @@ internal static class StepUpAdmin
 
     public static async Task<AdminError?> SaveAsync(AdminCall call, StepUpSettings next, string? code, CancellationToken cancellationToken)
     {
-        if (call.IsToken || call.Via.Kind != AdminVia.Ui || call.Caller is not { Id: { } callerId, GroupId: GroupLevels.Admin, IsScopedToken: false })
+        if (call.IsToken || call.Via.Kind != AdminVia.Ui || call.Caller is not { Id: not null, GroupId: GroupLevels.Admin, IsScopedToken: false })
         {
             return new AdminError(StatusCodes.Status403Forbidden, "Only an Admin changes this, on the Sign-in page.", Code: "stepup.forbidden");
         }
@@ -33,14 +33,7 @@ internal static class StepUpAdmin
         var weaker = current.IsWeakenedBy(next);
         if (weaker)
         {
-            var user = await call.Db.Users.FirstAsync(u => u.Id == callerId, cancellationToken);
-            var refused = await FreshCode.CheckAsync(call, user, code, "confirm-settings-code", cancellationToken) switch
-            {
-                FreshCodeResult.Ok => null,
-                FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "stepup.code-limit"),
-                FreshCodeResult.Wrong => new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "stepup.code"),
-                _ => new AdminError(StatusCodes.Status409Conflict, FreshCode.NothingToConfirmWith, Code: "stepup.needs-2fa"),
-            };
+            var refused = await FreshCode.RequireAsync(call, code, "confirm-settings-code", cancellationToken);
             if (refused is not null)
             {
                 return refused;

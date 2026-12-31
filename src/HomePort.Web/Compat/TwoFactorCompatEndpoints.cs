@@ -130,6 +130,12 @@ internal static class TwoFactorCompatEndpoints
             return missing;
         }
 
+        var caller = CurrentUser.From(http);
+        if (await StepUp.ConfirmBeforeCodeAsync(http.RequestServices, user.Id, user.GroupId, caller.Id == user.Id ? caller.SessionId : null, cancellationToken) is { } provider)
+        {
+            return OrganizrResponse.Error($"Confirm it's you with {provider.Name} first, on Account > Security", StatusCodes.Status409Conflict);
+        }
+
         // One serialized write (SQLite BEGIN IMMEDIATE), as on the account page: the set-up is read, checked and used up in
         // it, so of two racing saves (or a save racing a new set-up) only one acts, on the set-up that is current; the
         // secret, recovery codes, last used step and new security stamp are saved together.

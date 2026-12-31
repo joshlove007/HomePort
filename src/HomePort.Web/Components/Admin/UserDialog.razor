@@ -48,6 +48,10 @@
                     <MudSelectItem Value="group.Id">@group.Name</MudSelectItem>
                 }
             </MudSelect>
+            @if (Promoting)
+            {
+                <StepUpField @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, give them admin rights" />
+            }
             @if (!IsNew)
             {
                 <MudSwitch T="bool" @bind-Value="_form.Locked" Label="Locked (can't sign in until an admin unlocks it)" Color="Color.Warning" Disabled="IsSelf" />
@@ -66,7 +70,7 @@
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
-        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_saving" OnClick="SaveAsync">@(IsNew ? "Add" : "Save")</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(_saving || (Promoting && !_confirmReady))" OnClick="SaveAsync">@(IsNew ? "Add" : "Save")</MudButton>
     </DialogActions>
 </MudDialog>
 
@@ -116,6 +120,12 @@
     private string? _subject;
     private IReadOnlyList<SkippedValue> _skipped = [];
     private bool _saving;
+    private string? _code;
+    private bool _confirmReady;
+    private int _attempt;
+
+    // Making someone an Admin or Co-Admin is confirmed (UserFormSave.ConfirmPromotionAsync).
+    private bool Promoting => _form.GroupId <= GroupLevels.CoAdmin && (IsNew || _form.GroupId < Form.GroupId);
     private List<string> _managedLabels = [];
 
     protected override void OnInitialized()
@@ -188,10 +198,16 @@
         _saving = true;
         try
         {
+            _form.ConfirmCode = Promoting ? _code : null;
             if (await Save(_form))
             {
                 Dialog.Close(DialogResult.Ok(true));
+                return;
             }
+
+            // A code works once.
+            _code = null;
+            _attempt++;
         }
         finally
         {

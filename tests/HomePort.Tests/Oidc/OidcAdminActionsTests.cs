@@ -52,11 +52,11 @@ public sealed class OidcAdminActionsTests : IDisposable
         var settings = await _test.WithDbAsync(db => new SettingsStore(db, TimeProvider.System).GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor("keycloak"), Ct));
         settings.PinnedKeys = [.. Enumerable.Range(0, OidcKeyPins.MaxPins).Select(i =>
             System.Buffers.Text.Base64Url.EncodeToString(System.Security.Cryptography.SHA256.HashData([(byte)i])))];
-        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", settings, "synthetic", Ct));
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", settings, "synthetic", new Confirmation(null), Ct));
         settings.PinnedKeys.Add(System.Buffers.Text.Base64Url.EncodeToString(System.Security.Cryptography.SHA256.HashData([(byte)OidcKeyPins.MaxPins])));
-        Assert.Equal(OidcAdminActions.TooManyPins, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", settings, "synthetic", Ct));
+        Assert.Equal(OidcAdminActions.TooManyPins, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", settings, "synthetic", new Confirmation(null), Ct));
         settings.PinnedKeys = ["bad"];
-        Assert.Equal(OidcAdminActions.InvalidPin, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", settings, "synthetic", Ct));
+        Assert.Equal(OidcAdminActions.InvalidPin, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", settings, "synthetic", new Confirmation(null), Ct));
     }
 
     [Fact]
@@ -79,7 +79,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         var scopes = _test.Scopes;
         var evil = new OidcProviderSettings { Enabled = true, ClientId = "evil", DiscoveryUrl = "https://evil.example/.well-known/openid-configuration" };
 
-        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.SaveProviderAsync(scopes, coAdmin, "keycloak", evil, "evil-secret", Ct));
+        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.SaveProviderAsync(scopes, coAdmin, "keycloak", evil, "evil-secret", new Confirmation(null), Ct));
         Assert.Equal((FakeIdp.ClientId, FakeIdp.ClientSecret), await ProviderAsync());
 
         Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.CreateEntraCertificateAsync(scopes, coAdmin, Ct));
@@ -88,13 +88,13 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.RemoveLinkAsync(scopes, coAdmin, links.Theirs, Ct));
         Assert.Null(await OidcAdminActions.RemoveLinkAsync(scopes, coAdmin, links.Own, Ct));
 
-        Assert.Null(await OidcAdminActions.SaveProviderAsync(scopes, admin, "keycloak", evil, "new-secret", Ct));
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(scopes, admin, "keycloak", evil, "new-secret", new Confirmation(null), Ct));
         Assert.Equal(("evil", "new-secret"), await ProviderAsync());
 
         // Letting it link admins is recorded once, for the security alert.
         evil.LinkAdmins = true;
-        Assert.Null(await OidcAdminActions.SaveProviderAsync(scopes, admin, "keycloak", evil, SecretStore.Masked, Ct));
-        Assert.Null(await OidcAdminActions.SaveProviderAsync(scopes, admin, "keycloak", evil, SecretStore.Masked, Ct));
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(scopes, admin, "keycloak", evil, SecretStore.Masked, new Confirmation(null), Ct));
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(scopes, admin, "keycloak", evil, SecretStore.Masked, new Confirmation(null), Ct));
         Assert.Equal(1, await _test.WithDbAsync(db => db.AuditLog.CountAsync(a => a.Action == OidcAdminActions.LinkAdminsAction, Ct)));
         Assert.Null(await OidcAdminActions.RemoveLinkAsync(scopes, admin, links.Theirs, Ct));
         Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
@@ -513,7 +513,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         }
 
         Assert.False((await GlobalAsync()).AutoRedirect);
-        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.SaveProviderAsync(_test.Scopes, signedOut, "keycloak", new OidcProviderSettings(), "x", Ct));
+        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.SaveProviderAsync(_test.Scopes, signedOut, "keycloak", new OidcProviderSettings(), "x", new Confirmation(null), Ct));
         Assert.Equal(FakeIdp.ClientId, (await ProviderAsync()).ClientId);
     }
 
@@ -539,7 +539,7 @@ public sealed class OidcAdminActionsTests : IDisposable
             adminWrite = await Assert.ThrowsAsync<SqliteException>(() => update.ExecuteNonQueryAsync(Ct));
         };
 
-        Assert.Null(await OidcAdminActions.SaveGlobalAsync(_test.Scopes, coAdmin, submitted, Ct));
+        Assert.Null(await OidcAdminActions.SaveGlobalAsync(_test.Scopes, coAdmin, submitted, new Confirmation(null), Ct));
 
         Assert.Equal(5, adminWrite!.SqliteErrorCode); // SQLITE_BUSY
         var saved = await GlobalAsync();
@@ -577,7 +577,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         // Writing the secret fails after the settings were saved: neither may stay.
         _test.Saves.Before = data =>
             data.Context!.ChangeTracker.Entries<Secret>().Any() ? throw new InvalidOperationException("disk full") : Task.CompletedTask;
-        await Assert.ThrowsAsync<InvalidOperationException>(() => OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", changed, "new-secret", Ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", changed, "new-secret", new Confirmation(null), Ct));
         _test.Saves.Before = null;
 
         Assert.Equal((FakeIdp.ClientId, FakeIdp.ClientSecret), await ProviderAsync());
@@ -591,13 +591,13 @@ public sealed class OidcAdminActionsTests : IDisposable
         OidcProviderSettings At(string discoveryUrl) => new() { Enabled = true, ClientId = FakeIdp.ClientId, DiscoveryUrl = discoveryUrl };
         const string Elsewhere = "https://evil.example.test/.well-known/openid-configuration";
 
-        Assert.Equal(OidcAdminActions.ReenterClientSecret, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", At(Elsewhere), SecretStore.Masked, Ct));
+        Assert.Equal(OidcAdminActions.ReenterClientSecret, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", At(Elsewhere), SecretStore.Masked, new Confirmation(null), Ct));
         Assert.Equal(FakeIdp.DiscoveryUrl, (await StoredProviderAsync()).DiscoveryUrl);
         Assert.Equal((FakeIdp.ClientId, FakeIdp.ClientSecret), await ProviderAsync());
 
         // The same provider keeps it; typed again (or cleared) it may go to the new one.
-        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", At(FakeIdp.DiscoveryUrl), SecretStore.Masked, Ct));
-        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", At(Elsewhere), "synthetic-new", Ct));
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", At(FakeIdp.DiscoveryUrl), SecretStore.Masked, new Confirmation(null), Ct));
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", At(Elsewhere), "synthetic-new", new Confirmation(null), Ct));
         Assert.Equal((FakeIdp.ClientId, "synthetic-new"), await ProviderAsync());
     }
 
@@ -613,8 +613,8 @@ public sealed class OidcAdminActionsTests : IDisposable
 
         // Another admin moves the provider and types its secret; this page then saves its unchanged address.
         var moved = new OidcProviderSettings { Enabled = true, ClientId = FakeIdp.ClientId, DiscoveryUrl = "https://elsewhere.example.test/.well-known/openid-configuration" };
-        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, other, "keycloak", moved, "synthetic-elsewhere", Ct));
-        Assert.Equal(OidcAdminActions.ReenterClientSecret, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", form, SecretStore.Masked, Ct));
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, other, "keycloak", moved, "synthetic-elsewhere", new Confirmation(null), Ct));
+        Assert.Equal(OidcAdminActions.ReenterClientSecret, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", form, SecretStore.Masked, new Confirmation(null), Ct));
 
         // Compared with what's saved now, the page knows its form needs the secret again, even as a public client.
         var (saved, hasSecret) = await OidcAdminActions.SavedProviderAsync(_test.Scopes, "keycloak", Ct);
@@ -631,17 +631,17 @@ public sealed class OidcAdminActionsTests : IDisposable
         OidcProviderSettings Mode(string clientAuth, string expires = "") =>
             new() { Enabled = true, ClientId = FakeIdp.ClientId, DiscoveryUrl = FakeIdp.DiscoveryUrl, ClientAuth = clientAuth, ClientSecretExpires = expires };
 
-        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.SaveProviderAsync(_test.Scopes, coAdmin, "keycloak", Mode(OidcProviderSettings.AuthNone), SecretStore.Masked, Ct));
+        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.SaveProviderAsync(_test.Scopes, coAdmin, "keycloak", Mode(OidcProviderSettings.AuthNone), SecretStore.Masked, new Confirmation(null), Ct));
         // Only Entra signs with HomePort's certificate.
-        Assert.Equal(OidcAdminActions.UnknownClientAuth, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode(OidcProviderSettings.AuthCertificate), SecretStore.Masked, Ct));
-        Assert.Equal(OidcAdminActions.UnknownClientAuth, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode("NONE"), SecretStore.Masked, Ct));
+        Assert.Equal(OidcAdminActions.UnknownClientAuth, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode(OidcProviderSettings.AuthCertificate), SecretStore.Masked, new Confirmation(null), Ct));
+        Assert.Equal(OidcAdminActions.UnknownClientAuth, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode("NONE"), SecretStore.Masked, new Confirmation(null), Ct));
         Assert.Equal(OidcProviderSettings.AuthSecret, (await StoredProviderAsync()).ClientAuth);
 
-        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode(OidcProviderSettings.AuthSecret, "2027-01-31"), SecretStore.Masked, Ct));
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode(OidcProviderSettings.AuthSecret, "2027-01-31"), SecretStore.Masked, new Confirmation(null), Ct));
         Assert.Equal("2027-01-31", (await StoredProviderAsync()).ClientSecretExpires);
 
         // A public client has no secret, so the expiry is cleared rather than warned about.
-        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode(OidcProviderSettings.AuthNone, "2027-01-31"), SecretStore.Masked, Ct));
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode(OidcProviderSettings.AuthNone, "2027-01-31"), SecretStore.Masked, new Confirmation(null), Ct));
         var stored = await StoredProviderAsync();
         Assert.True(stored.IsPublicClient);
         Assert.Empty(stored.ClientSecretExpires);
@@ -660,11 +660,11 @@ public sealed class OidcAdminActionsTests : IDisposable
         var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
         var mine = await GlobalAsync();
         mine.AutoCreateUsers = false;
-        Assert.Null(await OidcAdminActions.SaveGlobalAsync(_test.Scopes, admin, mine, Ct));
+        Assert.Null(await OidcAdminActions.SaveGlobalAsync(_test.Scopes, admin, mine, new Confirmation(null), Ct));
 
         // Another admin turns it back on; this page then saves its (unchanged) form again.
         await _test.WithDbAsync(db => db.Settings.Where(s => s.Name == OidcSettings.Section).ExecuteUpdateAsync(s => s.SetProperty(x => x.Json, "{\"enabled\":true,\"autoCreateUsers\":true}"), Ct));
-        Assert.Null(await OidcAdminActions.SaveGlobalAsync(_test.Scopes, admin, mine, Ct));
+        Assert.Null(await OidcAdminActions.SaveGlobalAsync(_test.Scopes, admin, mine, new Confirmation(null), Ct));
 
         Assert.False((await GlobalAsync()).AutoCreateUsers);
     }
@@ -677,8 +677,10 @@ public sealed class OidcAdminActionsTests : IDisposable
     }
 
     /// <summary>The user as an open admin page knows them, with a real session.</summary>
+    // These tests are about the settings, not confirming them (StepUpGapsTests).
     private async Task<CurrentUser> CallerAsync(User user)
     {
+        await _test.NoSecondFactorAsync();
         var sessionId = Guid.NewGuid().ToString("N");
         await _test.WithDbAsync(async db =>
         {
@@ -693,7 +695,7 @@ public sealed class OidcAdminActionsTests : IDisposable
     {
         var submitted = await GlobalAsync();
         change(submitted);
-        return await OidcAdminActions.SaveGlobalAsync(_test.Scopes, caller, submitted, Ct);
+        return await OidcAdminActions.SaveGlobalAsync(_test.Scopes, caller, submitted, new Confirmation(null), Ct);
     }
 
     private async Task<OidcSettings> GlobalAsync()

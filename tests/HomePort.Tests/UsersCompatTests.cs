@@ -123,8 +123,10 @@ public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
         (await PutAsync(coAdmin, $"/api/v2/users/{target.Id}", new { group_id = 77 })).AssertError(HttpStatusCode.NotFound, "group_id does not exist");
         Assert.Equal(GroupLevels.PowerUser, await GroupOfAsync(target.Id));
 
-        (await PutAsync(admin, $"/api/v2/users/{target.Id}", new { group_id = 0 })).AssertSuccess("User info updated");
-        Assert.Equal(GroupLevels.Admin, await GroupOfAsync(target.Id));
+        // A person makes admins on the Users page, where they confirm it's them (issue #257).
+        (await PutAsync(admin, $"/api/v2/users/{target.Id}", new { group_id = 0 })).AssertError(HttpStatusCode.Forbidden, HomePort.Web.Users.UserFormSave.PromoteOnUsersPage);
+        Assert.Equal(GroupLevels.PowerUser, await GroupOfAsync(target.Id));
+        await _factory.UpdateAsync(db => db.Users.Where(u => u.Id == target.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.Admin)));
         (await PutAsync(coAdmin, $"/api/v2/users/{target.Id}", new { email = "x@example.test" })).AssertError(HttpStatusCode.Unauthorized, "Cannot update admin unless you are admin");
     }
 

@@ -178,8 +178,10 @@ public sealed class ShipSignInTests : IDisposable
 
     private static Task<string> PageAsync(HttpClient client) => GetAsync(client, "/signin");
 
+    // These tests are about setting SHIP up, not confirming it (StepUpGapsTests).
     private async Task<CurrentUser> CallerAsync(User user)
     {
+        await _test.NoSecondFactorAsync();
         var sessionId = Guid.NewGuid().ToString("N");
         await _test.WithDbAsync(async db =>
         {

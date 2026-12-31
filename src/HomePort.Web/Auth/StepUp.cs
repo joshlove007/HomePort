@@ -61,6 +61,24 @@ internal static class StepUp
     }
 
     /// <summary>
+    /// The provider an Admin or Co-Admin has to confirm with before this session sets up a HomePort two-factor code, or
+    /// null when it may. A new code confirms sensitive actions, so when the person could already confirm with single
+    /// sign-on that has to count first: otherwise whoever holds the session gets a code of their own. Someone with nothing
+    /// to confirm with may set one up (it raises a security alert); anyone else needs nothing.
+    /// </summary>
+    public static async Task<StepUpProvider?> ConfirmBeforeCodeAsync(IServiceProvider services, int userId, int groupId, string? sessionId, CancellationToken cancellationToken)
+    {
+        var settings = await SettingsAsync(services, cancellationToken);
+        if (!GroupLevels.Allows(groupId, GroupLevels.CoAdmin) || !settings.Required)
+        {
+            return null;
+        }
+
+        var (counting, canConfirm) = await SsoAsync(services, userId, sessionId, settings, cancellationToken);
+        return counting is not null || canConfirm.Count == 0 ? null : canConfirm[0];
+    }
+
+    /// <summary>
     /// Single sign-on as a second factor for this session of <paramref name="userId"/>. A provider qualifies while it's
     /// enabled, trusts its own two-factor, hasn't had its settings saved since this session began, and the person had linked
     /// it before then (a link made since proves nothing about who holds the session). Its sign-in counts when this session's

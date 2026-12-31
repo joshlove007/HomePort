@@ -153,6 +153,14 @@
         {
             <p class="hp-account-small hp-muted">@_sensitiveActions</p>
         }
+        @if (_confirmFirst is not null)
+        {
+            <p class="hp-account-note hp-account-note-warn" role="alert">
+                @HomePortHeader.Svg(Icons.Material.Outlined.Info)
+                <span>A HomePort code can confirm sensitive admin actions, so confirm it's you before setting one up.
+                    <a class="hp-account-link" href="@OidcConfirm.Url(_confirmFirst.Id, "/account/security?homeport-2fa=1#security-2fa")">Confirm with @_confirmFirst.Name</a></span>
+            </p>
+        }
         @if (_recoveryCodes is not null)
         {
             <p>Two-factor sign-in is on. Keep these recovery codes somewhere safe. Each works once if you lose your phone, and they won't be shown again.</p>
@@ -193,7 +201,7 @@
         else
         {
             <p>Add a code from your phone to password sign-ins, so a stolen password isn't enough.</p>
-            <form method="post" @formname="totp-start" @onsubmit="Start" class="hp-account-form">
+            <form method="post" @formname="totp-start" @onsubmit="StartAsync" class="hp-account-form">
                 <AntiforgeryToken />
                 <div class="hp-account-actions">
                     <button type="submit" class="hp-account-button hp-account-primary">Set up two-factor sign-in</button>
@@ -269,6 +277,7 @@
     private bool _hasTwoFactor;
     private string? _providerTwoStep;
     private string? _sensitiveActions;
+    private StepUpProvider? _confirmFirst;
     private bool _expiredConfirmPosted;
     private string? _enrollSecret;
     private string? _enrollUri;
@@ -404,14 +413,22 @@
     private static string? SafeLink(string? url) =>
         Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) ? uri.AbsoluteUri : null;
 
-    private void Start()
+    private async Task StartAsync()
     {
-        if (_user is null)
+        if (_user is null || !await MaySetUpAsync())
         {
             return;
         }
 
         ShowEnrollment(Totp.NewSecret());
+    }
+
+    // An Admin who could confirm with single sign-on does that first (StepUp.ConfirmBeforeCodeAsync).
+    private async Task<bool> MaySetUpAsync()
+    {
+        var caller = CurrentUser.From(HttpContext);
+        _confirmFirst = await StepUp.ConfirmBeforeCodeAsync(HttpContext.RequestServices, _user!.Id, caller.GroupId, caller.SessionId, Aborted);
+        return _confirmFirst is null;
     }
 
     private async Task ConfirmAsync()
@@ -420,6 +437,11 @@
         if (_user is null || _hasTwoFactor || ReadEnrollToken() is not { } secret)
         {
             _error = _hasTwoFactor ? "Two-factor sign-in is already on." : "That took too long. Please start again.";
+            return;
+        }
+
+        if (!await MaySetUpAsync())
+        {
             return;
         }
 

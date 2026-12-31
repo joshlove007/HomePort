@@ -312,7 +312,8 @@ Provider notes:
 Some actions ask a signed-in Admin to confirm it's them, however old their session is: turning on
 [Apply without approval](admin-api.md#apply-without-approval), making or extending an
 [`admin:high`](admin-api.md#adminhigh) token, [approving a High-risk plan](admin-api.md#approving-an-agents-plan), and
-loosening these settings. **Admin > Sign-in > Confirming sensitive actions** (Admins only) sets how:
+loosening these settings, and the sign-in changes [below](#what-else-asks-for-it). **Admin > Sign-in > Confirming
+sensitive actions** (Admins only) sets how:
 
 - **Ask for a second factor** (on by default). Off: those actions only ask you to tick a box, so one stray click does
   nothing.
@@ -338,8 +339,37 @@ Loosening the settings (turning asking off, accepting single sign-on, or a longe
 is recorded as `stepup.weaken` and raises a security alert. Tokens and the Organizr-compatible config API can't change
 them. On the server, `admin approve-plan` can't use single sign-on: it takes a code unless asking is off.
 
-With single sign-on accepted, whoever can change the sign-on settings or link an identity to your account can get past
-this check; turn it off if you want a HomePort code for everything.
+### What else asks for it
+
+Anything that could later stand in for a HomePort code asks for the same check:
+
+- **Saving a sign-in provider**: any change to its settings or client secret, SHIP setup included. Saving it unchanged
+  asks for nothing. One confirmation covers SHIP setup's two saves (the provider and turning single sign-on on).
+- **Who single sign-on lets in**: turning it on or off, new accounts, linking existing accounts, the default group and
+  the group mappings.
+- **A directory group mapping** that changes who becomes an Admin or Co-Admin (after the "Give admin rights?" question).
+- **Linking a sign-in to an Admin or Co-Admin account.** The page checks it and gives the link a one-time ticket for this
+  session and provider, good for 5 minutes. Someone with nothing to confirm with yet (no code, no single sign-on that
+  could count) links without one.
+- **Making someone an Admin or Co-Admin** on the Users page (adding them as one, or moving them up). A session through
+  the admin API or the Organizr-compatible API is refused for this and told to use the Users page; tokens still need
+  [`admin:high`](admin-api.md#adminhigh).
+- **Setting up a HomePort two-factor code** as an Admin or Co-Admin while single sign-on could confirm for you: you
+  confirm with it first (**Confirm with {provider}** on Account › Security). With nothing to confirm with, you set one
+  up as before.
+
+These are recorded in the audit log. All but `oidc.global` also raise a security alert:
+
+| Audit action | When |
+|---|---|
+| `oidc.provider` | A provider's settings or client secret were saved. |
+| `oidc.global` | Who may sign in with single sign-on, or which group they get, changed. |
+| `oidc.admin-groups` | Single sign-on may now make people Admins or Co-Admins in a new way. |
+| `oidc.link-start` | Someone started linking a sign-in to their admin account. |
+| `user.2fa.on` | An Admin or Co-Admin set up a HomePort code (the alert is only for them). |
+
+Someone who holds an admin session but can't pass the check can no longer point a provider at their own server, link
+their own identity or make a second admin to get past it.
 
 ### Signing out together with the provider
 

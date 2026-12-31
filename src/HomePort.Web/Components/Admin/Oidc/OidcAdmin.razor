@@ -119,6 +119,15 @@ else
         </MudCardContent>
     </MudCard>
 
+    @if (_linking is { } linking)
+    {
+        <MudPaper Outlined="true" Class="pa-4 mb-4">
+            <MudText Typo="Typo.body2" Class="mb-2">A linked sign-in can confirm sensitive actions for your admin account, so confirm it's you before linking it.</MudText>
+            <StepUpField @key="_attempt" @bind-Code="_code" @bind-Ready="_linkReady" ConfirmLabel="Yes, link this sign-in" />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2" Disabled="!_linkReady" OnClick="() => Link(linking)">Link my account</MudButton>
+            <MudButton Variant="Variant.Text" Class="mt-2 ml-2" OnClick="() => _linking = null">Cancel</MudButton>
+        </MudPaper>
+    }
     <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Your linked sign-ins</MudText>
     @if (_myLinks.Count == 0)
     {
@@ -150,6 +159,13 @@ else
         </ul>
     }
 
+    @if (_isAdmin && _saved.IsDirty(Snapshot))
+    {
+        <MudPaper Outlined="true" Class="pa-4 mt-4">
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Changing who may sign in or which group they get needs a second factor.</MudText>
+            <StepUpField @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change single sign-on" />
+        </MudPaper>
+    }
     <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
 }
 </AdminPageShell>
@@ -167,6 +183,20 @@ else
     private List<ExternalLogin> _myLinks = [];
     private CurrentUser _caller = CurrentUser.Guest;
     private bool _isAdmin;
+    private string? _code;
+    private bool _confirmReady;
+    private string? _linking;
+    private bool _linkReady;
+    private int _attempt;
+
+    // A code works once, so every save starts the field again.
+    private string? TakeCode()
+    {
+        var code = _code;
+        _code = null;
+        _attempt++;
+        return code;
+    }
     private OidcPreset? _ship;
     private string _layout = SigninSettings.LayoutSsoFirst;
     private bool _busy;
@@ -242,10 +272,15 @@ else
 
     private static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
+    /// <summary>A provider to link, from a page that sent the person here to confirm first.</summary>
+    [SupplyParameterFromQuery(Name = "link")]
+    public string? LinkProvider { get; set; }
+
     protected override async Task OnInitializedAsync()
     {
         _caller = CurrentUser.From((await AuthenticationState).User);
         await LoadAsync();
+        _linking = OidcPresets.Find(LinkProvider)?.Id;
     }
 
     // The page lives as long as its connection, so every load and change uses a fresh scope (and database context).
@@ -311,7 +346,7 @@ else
         _busy = true;
         try
         {
-            if (await OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, CancellationToken.None) is { } refused)
+            if (await OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, new Confirmation(TakeCode()), CancellationToken.None) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
             }
@@ -328,8 +363,23 @@ else
         }
     }
 
-    private void Link(string providerId) =>
-        Navigation.NavigateTo($"/oidc/{providerId}/link?rd={Uri.EscapeDataString("/admin/oidc")}", forceLoad: true);
+    // Straight there when nothing more is needed; otherwise ask to confirm first (OidcLinkTickets).
+    private async Task Link(string providerId)
+    {
+        var asked = _linking is not null;
+        var (url, refused) = await OidcLinkTickets.StartAsync(Scopes, _caller, providerId, TakeCode(), "/admin/oidc", CancellationToken.None);
+        if (url is not null)
+        {
+            Navigation.NavigateTo(url, forceLoad: true);
+            return;
+        }
+
+        _linking = providerId;
+        if (asked)
+        {
+            Snackbar.Add(refused!, Severity.Error);
+        }
+    }
 
     private async Task UnlinkAsync(ExternalLogin link, string name)
     {

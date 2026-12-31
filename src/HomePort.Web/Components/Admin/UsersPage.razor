@@ -355,10 +355,14 @@
     }
 
     private Task<AdminError?> CreateAsync(UserForm form) =>
-        ChangeAsync((db, caller) => UserFormSave.CreateAsync(db, caller, form, Time, PasswordDialog.MinimumLength, CancellationToken.None), $"Added {form.Username.Trim()}");
+        ChangeInScopeAsync(async (services, caller) =>
+            await UserFormSave.ConfirmPromotionAsync(services, caller, null, form, CancellationToken.None) ??
+            await UserFormSave.CreateAsync(services.GetRequiredService<HomePortDb>(), caller, form, Time, PasswordDialog.MinimumLength, CancellationToken.None), $"Added {form.Username.Trim()}");
 
     private Task<AdminError?> UpdateAsync(int id, UserForm form) =>
-        ChangeInScopeAsync((services, caller) => UserFormSave.UpdateAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), caller, id, form, Time, CancellationToken.None), "Saved");
+        ChangeInScopeAsync(async (services, caller) =>
+            await UserFormSave.ConfirmPromotionAsync(services, caller, id, form, CancellationToken.None) ??
+            await UserFormSave.UpdateAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), caller, id, form, Time, CancellationToken.None), "Saved");
 
     private async Task ResetPasswordAsync(User user)
     {

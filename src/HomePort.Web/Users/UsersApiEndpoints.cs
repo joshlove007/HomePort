@@ -167,6 +167,11 @@ internal static class UsersApiEndpoints
                 form.GroupId = await DefaultGroupAsync(call.Db, cancellationToken);
             }
 
+            if (await SessionPromotionAsync(call, int.MaxValue, form.GroupId, cancellationToken) is { } promotion)
+            {
+                return promotion;
+            }
+
             var lastBefore = await AdminAudit.LastIdAsync(call.Db, cancellationToken);
             if (await UserFormSave.CreateAsync(call.Db, call.Caller, form, call.Time, Components.Admin.PasswordDialog.MinimumLength, cancellationToken) is { } refused)
             {
@@ -224,6 +229,11 @@ internal static class UsersApiEndpoints
             if (HighRiskChange(call, user, form) is { } high)
             {
                 return high;
+            }
+
+            if (await SessionPromotionAsync(call, user.GroupId, form.GroupId, cancellationToken) is { } promotion)
+            {
+                return promotion;
             }
 
             var lastBefore = await AdminAudit.LastIdAsync(call.Db, cancellationToken);
@@ -320,6 +330,11 @@ internal static class UsersApiEndpoints
     /// its email addresses. Directory sign-in and the apps behind HomePort go by the user name, and password recovery sends to
     /// the primary and other addresses, so either is as good as taking the account over.
     /// </summary>
+    private static async Task<AdminError?> SessionPromotionAsync(AdminCall call, int fromGroupId, int groupId, CancellationToken cancellationToken) =>
+        !call.IsToken && call.Via.Kind == AdminVia.Api && await UserFormSave.PromotionNeedsPageAsync(call.Services, fromGroupId, groupId, cancellationToken)
+            ? new AdminError(StatusCodes.Status403Forbidden, UserFormSave.PromoteOnUsersPage, Code: "auth.confirm-on-page")
+            : null;
+
     private static AdminError? HighRiskChange(AdminCall call, User user, UserForm form) =>
         user.GroupId <= GroupLevels.CoAdmin ? call.HighRisk("Changing an Admin's or Co-Admin's account", HighRefusal)
         : form.GroupId <= GroupLevels.CoAdmin ? call.HighRisk("Making someone an Admin or Co-Admin", HighRefusal)

@@ -91,7 +91,10 @@ public sealed class OidcEndpointTests : IDisposable
         var admin = await _test.AddUserAsync("alice", GroupLevels.Admin, "alice@example.test");
         using var signedIn = await SignedInAsync(admin);
 
-        using var start = await signedIn.GetAsync(new Uri("/oidc/keycloak/link?rd=/admin/oidc", UriKind.Relative), Ct);
+        // An admin's link carries the ticket the page gives once it's confirmed (OidcLinkTickets).
+        var session = await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == admin.Id).Select(s => s.Id).SingleAsync(Ct));
+        var (link, _) = await OidcLinkTickets.StartAsync(_test.Scopes, new CurrentUser(admin.Id, admin.Username, admin.GroupId, session), "keycloak", null, "/admin/oidc", Ct);
+        using var start = await signedIn.GetAsync(new Uri(link!, UriKind.Relative), Ct);
         var authorizeUrl = start.Headers.Location!;
         var state = QueryHelpers.ParseQuery(authorizeUrl.Query)["state"].ToString();
         using var linked = await signedIn.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code={_test.Idp.Approve(authorizeUrl)}&state={state}", UriKind.Relative), Ct);
