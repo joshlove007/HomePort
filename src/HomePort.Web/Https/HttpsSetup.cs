@@ -19,6 +19,7 @@ internal static class HttpsSetup
         ((IConfigurationBuilder)builder.Configuration).Add(endpoints);
         builder.Services.AddSingleton(endpoints);
         builder.Services.AddSingleton<HostNetworks>();
+        builder.Services.AddSingleton<OutgoingCheck>();
         builder.Services.AddSingleton<EdgeNames>();
         builder.Services.AddSingleton<EdgeCertificates>();
         builder.Services.AddSingleton<EdgeLimits>();
