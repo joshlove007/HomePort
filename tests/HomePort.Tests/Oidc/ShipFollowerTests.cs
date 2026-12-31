@@ -373,6 +373,8 @@ public sealed class ShipFollowerTests : IDisposable
         using var member = await _test.SignedInClientAsync(users[0].User);
         using var other = await _test.SignedInClientAsync(users[1].User);
         Assert.Equal((200, 200, 200), (await GateAsync(admin, 0), await GateAsync(member, 4), await GateAsync(other, 4)));
+        // The first read is always a full one, and those only tell who is there.
+        await ReadAsync();
 
         Item(alex)["enabled"] = false;
         Item(users[0].Id)["enabled"] = false;
@@ -406,6 +408,24 @@ public sealed class ShipFollowerTests : IDisposable
         var back = await UserAsync(users[0].User.Id);
         Assert.Equal((GroupLevels.User, false), (back.GroupId, back.Disabled));
         Assert.Contains(users[0].User.Id, (await StateAsync()).Held.Select(h => h.UserId));
+    }
+
+    [Fact]
+    public async Task Getting_admin_access_back_is_written_down_with_the_level()
+    {
+        var alex = Ship.Person("alex", email: "alex@example.com");
+        _admins.Add(alex);
+        var user = await AccountAsync("alex", GroupLevels.Admin, alex);
+        await FamilyOfAsync(6);
+        foreach (var enabled in new[] { false, true })
+        {
+            Item(alex)["enabled"] = enabled;
+            await ReadAsync();
+            Assert.Equal(!enabled, (await UserAsync(user.Id)).Disabled);
+        }
+
+        // The exact words the security alerts look for.
+        Assert.Contains(await AuditAsync("user.update"), a => a.Detail == $"User {user.Id} 'alex': enabled, from SHIP; in group 0");
     }
 
     [Fact]
