@@ -712,6 +712,8 @@ public sealed class CertificatesAdminTests : IDisposable
         SqliteConnection.ClearAllPools();
         _factory = Start();
         Assert.True(_factory.Services.GetRequiredService<RestoreOutcomes>().Last!.Applied);
+        // The round at the start notes the day in the aside- folder, over a temporary file. This one waits for it and has nothing left to write.
+        await CleanAsync();
     }
 
     private async Task<AdminError?> AddAsync(string? id, X509Certificate2 leaf, bool replace = false)
