@@ -901,7 +901,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   Nothing there writes an account. A group missing from an answer freezes its level (`ShipLevelState.Frozen`), it
   never takes the level away. `ShipMode` holds what's different for accounts while HomePort follows SHIP, and the words
   every refusal uses; pages show `Components/Admin/InShip.razor` where something is done in SHIP. `ShipAccountSignIn`
-  finds the account at sign-in, by id only. Anything new that adds accounts, changes a name, level or password, or starts
+  finds the account at sign-in, by id only. `ShipTies` answers whose account it is and whether they can get in: ask it
+  instead of working that out again. Whether a token is from SHIP is `ShipMode.IsShipAsync`, by the saved issuer and never
+  by the provider's id. Anything new that adds accounts, changes a name, level or password, or starts
   a session must ask `ShipMode` first. `tests/HomePort.Tests/Oidc/FakeShipFeed.cs` is a made-up SHIP for tests.
 - **Links to apps** (tabs, app cards, the SHIP widget, the password portal's links) use `rel="noopener"` without
   `noreferrer`, so the app sees HomePort's origin (only that, by `Referrer-Policy`) and can tell the click came from it.

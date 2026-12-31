@@ -98,7 +98,7 @@
                 <label for="profile-principal-name">Principal name</label>
                 <input id="profile-principal-name" name="@PostedName(IdentityField.PrincipalName, nameof(PrincipalName))" value="@_principalName"
                        readonly="@Locked(IdentityField.PrincipalName)" maxlength="@IdentityValues.PrincipalNameLimit" autocomplete="off" spellcheck="false" @attributes="@FormError.Attributes(_error, "profile-principal-name", hint: "profile-principal-name-hint")" />
-                <p class="hp-account-hint" id="profile-principal-name-hint">@Hint(IdentityField.PrincipalName, "Optional: a longer name you can sign in with, such as name@example.com.")</p>
+                <p class="hp-account-hint" id="profile-principal-name-hint">@Hint(IdentityField.PrincipalName, _following ? "Optional: a longer name, such as name@example.com. You sign in with SHIP, so you can't sign in to HomePort with it." : "Optional: a longer name you can sign in with, such as name@example.com.")</p>
 
                 <label for="profile-email">Email</label>
                 <input id="profile-email" type="email" value="@(Email(user.Email) ?? string.Empty)" readonly aria-describedby="profile-email-hint" />
@@ -189,6 +189,7 @@
     private IReadOnlyDictionary<IdentityField, ManagedField> _managed = new Dictionary<IdentityField, ManagedField>();
     private string? _displayName;
     private string? _principalName;
+    private bool _following;
     private string? _otherEmails;
     private FormError? _error;
 
@@ -209,6 +210,7 @@
             return;
         }
 
+        _following = await Auth.ShipDirectory.ShipMode.FollowsAsync(Db, _user, aborted);
         _managed = await UserIdentity.ManagedFieldsAsync(Db, _user.Id, aborted);
         (_displayName, _principalName, _otherEmails) = (_user.DisplayName, _user.PrincipalName, string.Join('\n', _user.OtherEmailList()));
         _picture = PortalMenu.AvatarUrl(_user.Image);

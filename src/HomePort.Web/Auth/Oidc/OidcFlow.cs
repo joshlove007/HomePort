@@ -1,7 +1,7 @@
-using HomePort.Web.Auth.ShipDirectory;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
+using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Hosting;
 using HomePort.Web.Users.Avatars;
 using HomePort.Web.Users.Identity;
@@ -204,7 +204,7 @@ internal static partial class OidcFlow
 
             if (await ShipMode.IsOnAsync(db, cancellationToken))
             {
-                await ShipAccountSignIn.CheckLinkAsync(services, db, providerId, identity, linkUserId, cancellationToken);
+                await ShipAccountSignIn.CheckLinkAsync(db, providerId, identity, linkUserId, cancellationToken);
             }
 
             await OidcAccounts.LinkToAsync(db, providerId, name, identity, linkUserId, now, cancellationToken);
@@ -370,7 +370,7 @@ internal static partial class OidcFlow
         var name = OidcPresets.Find(info.ProviderId)?.NameFor(provider) ?? info.ProviderId;
         var loggedOut = LoggedOut(services, info, account);
         // HomePort started following SHIP while this waited for a code. An Admin is only linked by name when it doesn't.
-        if (!await ShipMode.MayFinishAsync(db, user, account.LinkAdminVouched is null ? info.ProviderId : null, cancellationToken))
+        if (!await ShipMode.MayFinishAsync(db, user, account.LinkAdminVouched is null ? info.ProviderId : null, account.Issuer, cancellationToken))
         {
             throw new OidcSignInException(EndedWhileFinishing);
         }

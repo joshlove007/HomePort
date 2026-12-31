@@ -436,6 +436,6 @@ internal static partial class ShipSwitch
         await db.Entry(user).ReloadAsync(cancellationToken);
     }
 
-    [LoggerMessage(EventId = 784, Level = LogLevel.Error, Message = "SHIP directory: couldn't start following SHIP")]
+    [LoggerMessage(EventId = 788, Level = LogLevel.Error, Message = "SHIP directory: couldn't start following SHIP")]
     private static partial void LogNotStarted(ILogger logger, Exception exception);
 }

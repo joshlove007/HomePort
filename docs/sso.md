@@ -267,9 +267,15 @@ again, up to three times.
   and in `POST /api/v2/login`. Apps that send HomePort a password, or that HomePort signs people in to with the password
   they typed, stop working for them. The Local account keeps its own page.
 - SHIP's id decides whose account it is, never a name, an email address or a group in the sign-in. HomePort asks SHIP
-  for news first, so a new person gets in at once. If SHIP doesn't answer, the last good copy decides. An account that's
-  tied to two people signs neither in until an Admin sorts it out.
+  for news first, so a new person gets in at once. If SHIP doesn't answer, or HomePort can't use or save the answer, the
+  last good copy decides. Before there is one, only the Local account gets in. An account that's tied to two people
+  signs neither in until an Admin sorts it out.
+- Only the SHIP at the saved address counts, compared exactly. A provider that's called SHIP but has another address
+  signs nobody in, and neither does its second step count. Somebody signed in through another provider is signed out
+  when HomePort would next ask that provider about them.
 - A second step done at SHIP is enough, so HomePort's own code isn't asked as well.
+- The commands go by the same rules: `list-admins` and `unlink` count SHIP as the way in, `link-oidc` refuses a second
+  account for a person, and `create-admin` is refused. To get in without SHIP, use the Local account.
 - User name, display name, email address and level are read-only in HomePort, on its pages and in its APIs. Other email
   addresses, the profile picture and blocking somebody by hand still work here.
 - Adding users, invites, self-registration, password reset by email and importing are off, and links already sent don't

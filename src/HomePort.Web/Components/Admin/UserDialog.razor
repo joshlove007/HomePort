@@ -21,7 +21,7 @@
                           ReadOnly="@IsManaged(IdentityField.Username)" HelperText="@Help(IdentityField.Username, "What people sign in with, and what other apps see")"
                           Adornment="@LockAdornment(IdentityField.Username)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.Username)" />
             <MudTextField @bind-Value="_form.PrincipalName" Label="Principal name" MaxLength="IdentityValues.PrincipalNameLimit" Variant="Variant.Outlined" Margin="Margin.Dense"
-                          ReadOnly="@IsManaged(IdentityField.PrincipalName)" HelperText="@Help(IdentityField.PrincipalName, "Optional long sign-in name, for example name@example.com")"
+                          ReadOnly="@IsManaged(IdentityField.PrincipalName)" HelperText="@Help(IdentityField.PrincipalName, LevelFromShip ? "Optional long name, for example name@example.com. Not for signing in: they use SHIP" : "Optional long sign-in name, for example name@example.com")"
                           Adornment="@LockAdornment(IdentityField.PrincipalName)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.PrincipalName)" />
             @SkippedNotes(IdentityField.PrincipalName)
             <MudTextField @bind-Value="_form.Email" Label="Email" InputType="InputType.Email" MaxLength="UserRules.EmailLimit" Variant="Variant.Outlined" Margin="Margin.Dense"

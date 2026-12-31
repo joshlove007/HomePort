@@ -108,6 +108,12 @@ internal static partial class OidcRecheck
 
         var request = http.Request;
         var returnUrl = (request.PathBase + request.Path + request.QueryString).ToString();
+        // A session from before HomePort followed SHIP: another provider has nothing to say about anybody now.
+        if (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken) && !(await ShipDirectory.ShipMode.ProviderIdsAsync(db, cancellationToken)).Contains(providerId))
+        {
+            return await EndSessionAsync(http, providerId, sessionId, CurrentUser.From(http).Id!.Value, OnlyShip, returnUrl);
+        }
+
         // Who to re-check (OIDC Core §3.1.2.1). A longer one wouldn't fit in an address.
         var hint = OidcSessionInfo.UnprotectIdToken(services, row.IdTokenHint) is { Length: <= MaxHintLength } token ? token : null;
         // SHIP refuses prompt=none without it, on an error page of its own that never comes back: sign in again instead,
@@ -129,6 +135,8 @@ internal static partial class OidcRecheck
             return null;
         }
     }
+
+    private const string OnlyShip = "HomePort takes its people from SHIP now";
 
     /// <summary>The provider's answer to a re-check this browser started (the callback hands it over once the state checks out).</summary>
     public static async Task<IResult> CompleteAsync(HttpContext http, string providerId, OidcPending pending)
@@ -183,10 +191,19 @@ internal static partial class OidcRecheck
         }
 
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        // As at sign-in: while HomePort follows SHIP, only that SHIP's answer counts, and its second step does.
+        if (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
+        {
+            if (!await ShipDirectory.ShipMode.IsShipAsync(db, providerId, redeemed.Identity.Issuer, cancellationToken))
+            {
+                return await EndAsync(http, providerId, sessionId, userId, OnlyShip, returnUrl);
+            }
+
+            provider.TrustProviderTwoFactor = true;
+        }
+
         // The group the person ends up in may now need a second step this session never had (say, newly mapped to
         // Admins): unless this answer proves one, they sign in again, where the rule applies.
-        // As at sign-in: while HomePort follows SHIP, its second step counts.
-        provider.TrustProviderTwoFactor |= await ShipDirectory.ShipMode.IsShipAsync(db, providerId, cancellationToken);
         var proved = provider.TrustProviderTwoFactor &&
             OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr);
         var current = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => new { s.SecondFactor, s.User }).FirstOrDefaultAsync(cancellationToken);
