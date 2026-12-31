@@ -122,15 +122,26 @@
     }
 
     /// <summary>As the other, for a change that says in its own way whether it worked; <see cref="Confirmation.Asked"/> tells when it asks.</summary>
-    internal static async Task<T> RunAsync<T>(IDialogService dialogs, Func<Confirmation, Task<T>> save, string? why = null)
+    internal static async Task<T> RunAsync<T>(IDialogService dialogs, Func<Confirmation, Task<T>> save, string? why = null) => (await TryAsync(dialogs, save, why)).Result;
+
+    /// <summary>For a change that returns what to say when it's refused, or null.</summary>
+    internal static async Task<string?> RunAsync(IDialogService dialogs, Func<Confirmation, Task<string?>> save, string? why = null) =>
+        await TryAsync(dialogs, save, why) is var (refused, confirmed) && confirmed ? refused : Cancelled;
+
+    private static async Task<(T Result, bool Confirmed)> TryAsync<T>(IDialogService dialogs, Func<Confirmation, Task<T>> save, string? why)
     {
         while (true)
         {
             var confirmation = new Confirmation(null);
             var result = await save(confirmation);
-            if (confirmation.Asked is not { } ask || !await AskAsync(dialogs, ask, why))
+            if (confirmation.Asked is not { } ask)
             {
-                return result;
+                return (result, true);
+            }
+
+            if (!await AskAsync(dialogs, ask, why))
+            {
+                return (result, false);
             }
         }
     }
