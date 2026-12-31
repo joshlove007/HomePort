@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace HomePort.Web.Users.Avatars;
 
 /// <summary>
@@ -24,4 +27,8 @@ internal sealed class AvatarSettings
 
     /// <summary><c>avatarSyncCronSchedule</c>: five-field cron expression, in the server's time zone.</summary>
     public string CronSchedule { get; set; } = DefaultSchedule;
+
+    /// <summary>What a newer version wrote, kept when this section is saved again.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Other { get; set; }
 }

@@ -26,6 +26,9 @@ internal static class Confirmed
     /// <summary>As <see cref="Done"/>, for what takes a <see cref="Confirmation"/>.</summary>
     public static Confirmation Passed => Confirmation.Noting(() => { });
 
+    /// <summary>An admin page's call by somebody who has confirmed it's them.</summary>
+    public static AdminCall Call(IServiceProvider services, CurrentUser caller) => AdminCall.ForPage(services, caller) with { Confirmation = Passed };
+
     /// <summary>The caller has just confirmed it's them again, in the session they have. Returns the code to send: none.</summary>
     public static string? Again(IServiceProvider services, CurrentUser caller)
     {

@@ -38,12 +38,27 @@ internal static class PortalSettingsAdmin
         var frameSources = FrameSources(edited);
         stored["frameSources"] = frameSources;
         stored["frameSourcesList"] = string.Join('\n', extra);
-        AdminAudit.Add(call, "config.update",
-            "Portal menu: navigationStyle, unsortedTabs, expandCategoriesByDefault, autoCollapseCategories, iconBackgrounds, sectionIcons, " +
-            FrameSourcesAudit(before, frameSources, extra));
+        var changed = ChangedFields.Between(Menu(before), Menu(edited));
+        if (FrameSources(before) != frameSources || !before.ExtraFrameSources().SequenceEqual(extra, StringComparer.OrdinalIgnoreCase))
+        {
+            changed.Add(FrameSourcesAudit(before, frameSources, extra));
+        }
+
+        AdminAudit.Add(call, "config.update", $"Portal menu: {ChangedFields.Words(changed)}");
         await store.SaveAsync(PortalSettings.Section, stored, cancellationToken);
         return null;
     }
+
+    /// <summary>The menu's settings as they're saved.</summary>
+    private static object Menu(PortalSettings settings) => new
+    {
+        NavigationStyle = PortalNavigation.Resolve(settings.NavigationStyle, null),
+        UnsortedTabs = settings.UnsortedAtBottom ? "bottom" : "top",
+        settings.ExpandCategoriesByDefault,
+        settings.AutoCollapseCategories,
+        IconBackgrounds = settings.SubtleIconTiles ? "subtle" : "none",
+        settings.SectionIcons,
+    };
 
     /// <summary>Whether a site is new on the list, or any site may be framed again: then a person confirms it's them.</summary>
     internal static bool AllowsMoreFrames(PortalSettings before, PortalSettings after) =>
