@@ -175,11 +175,6 @@
   white-space: nowrap;
 }
 
-/* The hidden "Actions" heading is positioned against this, so it can't make the page itself scroll sideways. */
-.hp-access-table .mud-table-container {
-  position: relative;
-}
-
 /* A table wider than its card scrolls sideways under its last column, so a row's actions are always in reach. (Below 960px
    the rows are cards.) */
 @media (min-width: 960px) {

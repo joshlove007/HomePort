@@ -68,7 +68,9 @@ you to [confirm it's you](sso.md#confirming-sensitive-actions). A stolen token l
   written as IPv6 (`::ffff:203.0.113.0/120`) follow the IPv4 limit, and Teredo addresses (`2001::/32`) can't be
   used at all. List the service's **single address** (`172.20.0.5/32`), not the whole Docker network or loopback range:
   behind a proxy that doesn't send the client's address, or a published port that hides it, callers from the internet
-  can look like the Docker gateway or loopback, and a wide range would let them all in;
+  can look like the Docker gateway or loopback, and a wide range would let them all in. If the service runs on the
+  Docker host itself, its single address *is* the gateway or loopback, the same as those hidden callers. The proxy must
+  then send the client's address, and HomePort must [trust the proxy](deploy.md#4-trusted-proxy-network) for it;
 - it can't have [Apply without approval](#apply-without-approval) or `admin:high`. While one is on, the other is refused,
   whichever comes second.
 

@@ -17,14 +17,14 @@ internal static class SignInChrome
         request.Cookies[ThemeCookie] is "light" or "dark" ? request.Cookies[ThemeCookie] : null;
 
     /// <summary>
-    /// "Light · Dark · Auto", a small row of text buttons under the card, so the page stays the brand and one box with
-    /// one primary action; signin.js writes the cookie (and deletes it for Auto, which follows the system).
+    /// "System · Light · Dark", a small row of text buttons under the card, so the page stays the brand and one box with
+    /// one primary action; signin.js writes the cookie (and deletes it for System).
     /// </summary>
     public static string ThemeSwitcher(string? theme) =>
         "<div class=\"hp-signin-theme\" role=\"group\" aria-label=\"Theme\">" +
+        ThemeButton("system", "System", "Match the system", theme is null) + Dot +
         ThemeButton("light", "Light", "Light", theme == "light") + Dot +
-        ThemeButton("dark", "Dark", "Dark", theme == "dark") + Dot +
-        ThemeButton("system", "Auto", "Match the system", theme is null) +
+        ThemeButton("dark", "Dark", "Dark", theme == "dark") +
         "</div>";
 
     public static string Brand(string logoUrl) =>
