@@ -18,6 +18,12 @@
 <PageTitle>Portal settings · Admin · HomePort</PageTitle>
 
 <AdminPageShell Title="Portal settings" Description="How HomePort is used, how the portal lists tabs, which pages it may show inside itself, and whether it installs as an app.">
+    <DescriptionContent>
+        @if (_isAdmin)
+        {
+            @(" The public address, trusted proxies and cookies are on ")<MudLink Href="/admin/address">Address and network</MudLink>@(".")
+        }
+    </DescriptionContent>
     <ChildContent>
         @if (_settings is null)
         {

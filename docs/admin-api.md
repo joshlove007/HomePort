@@ -368,6 +368,20 @@ it may be used. `--never-expires` makes a `--service` token limited with `--from
   the current mode and ETag. Send `If-Match` to refuse a concurrent change with `412`. Owner-limited tokens cannot
   change this HomePort-wide setting.
 
+## Address and network
+
+The settings on [Address and network](deploy.md#address-and-network).
+
+- `GET /address` (`read`): `publicUrl`, `trustedProxyNetworks`, `frameAncestors`, `cookieDomain` and `additionalHosts`,
+  each with `value`, `source` (`compose` or `saved`) and `compose`, plus `pending` (`until`, `by`) while a change waits to
+  be confirmed. With an ETag.
+- `PATCH /address` (`config:apply` plus `admin:high`, tokens only): send the settings to change; an empty value means
+  none. `useCompose` lists settings to give back to Compose, `keepOldHost` (default true) keeps the old public name as an
+  additional one, `acceptWarnings` accepts what a 422 `address.warnings` said.
+
+A change is undone after two minutes unless an Admin confirms it on the page; a token can't confirm. While one waits,
+another change is refused (409 `address.pending`).
+
 ## Tokens
 
 | Route | Scope | |

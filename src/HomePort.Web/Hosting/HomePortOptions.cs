@@ -38,7 +38,7 @@ internal sealed class HomePortOptions
     public string? PublicUrl
     {
         get => Volatile.Read(ref _address) is { } address ? address.PublicUrl : _publicUrl;
-        set => _publicUrl = value;
+        set => (_publicUrl, _address) = (value, null);
     }
 
     /// <summary>
@@ -48,7 +48,7 @@ internal sealed class HomePortOptions
     public string? CookieDomain
     {
         get => Volatile.Read(ref _address) is { } address ? address.CookieDomain : _cookieDomain;
-        set => _cookieDomain = value;
+        set => (_cookieDomain, _address) = (value, null);
     }
 
     /// <summary>Origins allowed to show HomePort in a frame. Empty means only HomePort itself.</summary>
@@ -118,6 +118,11 @@ internal sealed class HomePortOptions
             (!Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var url) || (url.Scheme != Uri.UriSchemeHttps && url.Scheme != Uri.UriSchemeHttp)))
         {
             throw new InvalidOperationException($"{SectionName}:PublicUrl must be an absolute http(s) URL like https://homepage.example.com");
+        }
+
+        if (options._networks.Find(entry => !IPNetwork.TryParse(entry, out _)) is { } network)
+        {
+            throw new InvalidOperationException($"{SectionName}:TrustedProxyNetworks must list networks like 172.17.0.1/32, not \"{network}\".");
         }
 
         options.Apply(AddressSnapshot.FromCompose(options.Compose));

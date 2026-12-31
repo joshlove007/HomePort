@@ -20,7 +20,7 @@
             }
             @if (_weaker)
             {
-                <div class="mt-1"><span class="hp-chip hp-chip-warning">Weaker isolation</span> HomePort's sign-in still reaches this app's address (HomePort__CookieDomain).</div>
+                <div class="mt-1"><span class="hp-chip hp-chip-warning">Weaker isolation</span> HomePort's sign-in still reaches this app's address (the cookie domain on Address and network).</div>
             }
             @if (dock.Gated)
             {
@@ -182,7 +182,7 @@
             @if (_cookies.Count > 0 && _gate?.Gated != true)
             {
                 <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-1">
-                    Because of HomePort__CookieDomain, browsers also send @AppHost: @string.Join("; ", _cookies.Select(c => $"{c.What} ({c.Name})")).
+                    Because of the cookie domain, browsers also send @AppHost: @string.Join("; ", _cookies.Select(c => $"{c.What} ({c.Name})")).
                     @if (_cookies.Any(c => c.SignIn))
                     {
                         <span> A compromised @manifest.Name could then act as anyone signed in to HomePort. Narrow the cookie domain to keep them apart, or accept the risk.</span>

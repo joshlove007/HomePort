@@ -25,7 +25,7 @@
                 else if (_linkBase is null)
                 {
                     <MudAlert Severity="Severity.Warning">
-                        Enter the address people use to reach HomePort below (or set <code>HomePort__PublicUrl</code>): emails can't
+                        Enter the address people use to reach HomePort below (or set the public address on <MudLink Href="/admin/address">Address and network</MudLink>): emails can't
                         carry reset or confirmation links without it.
                     </MudAlert>
                 }
@@ -114,7 +114,7 @@
 
     private string PortalUrlHelp => string.IsNullOrWhiteSpace(Options.PublicUrl)
         ? "Where links in emails point. Required for password reset and confirmations."
-        : $"Where links in emails point. Empty uses HomePort__PublicUrl ({Options.PublicUrl}).";
+        : $"Where links in emails point. Empty uses HomePort's public address ({Options.PublicUrl}).";
 
     private protected override async Task LoadAsync()
     {

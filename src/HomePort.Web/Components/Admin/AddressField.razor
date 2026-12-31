@@ -4,7 +4,8 @@
 <MudPaper Outlined="true" Class="pa-4 hp-settings-card">
     <div class="hp-settings-card-head">
         <MudText Typo="Typo.h6" HtmlTag="h2">@Label</MudText>
-        <StatusBadge Status="@(Form.UseCompose ? AdminStatus.Off : AdminStatus.Ok)" Label="@(Form.UseCompose ? "From Compose" : "Set here")" />
+        <StatusBadge Status="@(Form.Dirty ? AdminStatus.NeedsSetup : Form.UseCompose ? AdminStatus.Off : AdminStatus.Ok)"
+                     Label="@(Form.Dirty ? "Changed, not in use yet" : Form.UseCompose ? "From Compose" : "Set here")" />
     </div>
     <MudText Class="hp-settings-card-help">@Help</MudText>
     <MudTextField T="string" Value="Form.Text" ValueChanged="TypedAsync" Immediate="true" Disabled="Disabled" Label="@FieldLabel" Placeholder="@Placeholder"
@@ -31,6 +32,13 @@
         public bool UseCompose { get; set; } = useCompose;
 
         public bool Dirty => UseCompose != _savedUseCompose || Text != _savedText;
+
+        /// <summary>Typed: no longer the Compose value, unless it's back to what was there.</summary>
+        public void Type(string text)
+        {
+            Text = text;
+            UseCompose = _savedUseCompose && text == _savedText;
+        }
     }
 
     [Parameter, EditorRequired]
@@ -67,8 +75,7 @@
 
     private Task TypedAsync(string? text)
     {
-        Form.Text = text ?? string.Empty;
-        Form.UseCompose = false;
+        Form.Type(text ?? string.Empty);
         return Edited.InvokeAsync();
     }
 

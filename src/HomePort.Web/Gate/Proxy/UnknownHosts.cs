@@ -27,6 +27,8 @@ internal sealed partial class UnknownHosts
         _logger = logger;
         _options = options;
         _answer = Enum.IsDefined(options.UnknownHosts) ? options.UnknownHosts : UnknownHostAnswer.NotFound;
+        // A Compose entry that isn't a name stops startup, also when a saved list is used instead of it now.
+        _ = Names.From(Address.AddressSnapshot.FromCompose(options.Compose));
         _names = Names.From(options.Address);
     }
 

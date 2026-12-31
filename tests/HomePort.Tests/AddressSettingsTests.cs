@@ -315,6 +315,9 @@ public sealed class AddressSettingsTests : IDisposable
     [InlineData("trustedProxyNetworks", "0.0.0.0/0")]
     [InlineData("trustedProxyNetworks", "::/0")]
     [InlineData("trustedProxyNetworks", "8.0.0.0/8")]
+    [InlineData("trustedProxyNetworks", "0.0.0.0/1")]
+    [InlineData("trustedProxyNetworks", "::ffff:0:0/96")]
+    [InlineData("trustedProxyNetworks", "::ffff:0:0/97")]
     [InlineData("trustedProxyNetworks", "proxy")]
     [InlineData("frameAncestors", "https://dash.example.com/path")]
     [InlineData("frameAncestors", "*")]
@@ -446,6 +449,28 @@ public sealed class AddressSettingsTests : IDisposable
         using var second = Factory();
         Assert.Equal(publicUrl, Options(second).PublicUrl);
         Assert.Equal([network], Options(second).TrustedProxyNetworks);
+    }
+
+    [Theory]
+    [InlineData("HomePort:AdditionalHosts:0", "https://wrong.example.com")]
+    [InlineData("HomePort:FrameAncestors:0", "wrong value")]
+    [InlineData("HomePort:TrustedProxyNetworks:0", "wrong")]
+    public async Task A_bad_compose_value_stops_startup_even_behind_a_saved_one(string key, string value)
+    {
+        using (var first = Factory())
+        {
+            await first.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(AddressSettings.Section, new AddressSettings
+            {
+                Saved = new AddressValues { AdditionalHosts = [], FrameAncestors = [], TrustedProxyNetworks = ["10.9.0.1"] },
+            }, Ct));
+        }
+
+        SqliteConnection.ClearAllPools();
+        using var second = new HomePortFactory { DataFolder = _data.Path, Settings = [("HomePort:PublicUrl", Old), (key, value)] };
+
+        // Otherwise going back to Compose would break every request.
+        var error = Record.Exception(() => second.Services.GetRequiredService<UnknownHosts>());
+        Assert.Contains(key.Split(':')[1], error?.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

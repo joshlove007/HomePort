@@ -127,7 +127,10 @@ internal static class SecurityHeaders
     internal static IApplicationBuilder UseHomePortSecurityHeaders(this IApplicationBuilder app, HomePortOptions options)
     {
         var topLevelCsp = BuildContentSecurityPolicy([], topLevelOnly: true);
-        // Built now, so a Compose value that isn't an origin stops startup, and again when the sites change.
+        // A Compose value that isn't an origin stops startup, also when a saved one is used instead: going back to it later
+        // would fail every request.
+        _ = BuildContentSecurityPolicy([.. options.Compose.FrameAncestors ?? []]);
+        // Built again when the sites change.
         var built = Build(options.Address);
 
         return app.Use((context, next) =>

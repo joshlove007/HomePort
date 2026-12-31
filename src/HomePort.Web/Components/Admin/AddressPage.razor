@@ -1,7 +1,7 @@
 @page "/admin/address"
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.Admin)]
-@attribute [AdminNav("Address and network", Icon = Icons.Material.Filled.Lan, Group = "System", Order = 59)]
+@attribute [AdminNav("Address and network", Icon = Icons.Material.Filled.Lan, Group = "Portal", Parent = "/admin/portal", Order = 30)]
 @inherits AdminPage
 @implements IDisposable
 @using HomePort.Web.Address
@@ -103,7 +103,7 @@
                         @if (_check.Notes.Count > 0)
                         {
                             <MudText Typo="Typo.body2">Good to know:</MudText>
-                            <ul class="hp-plain-list mb-3">
+                            <ul class="hp-plain-list ml-5 mb-3">
                                 @foreach (var note in _check.Notes)
                                 {
                                     <li><MudText Typo="Typo.body2">@note</MudText></li>

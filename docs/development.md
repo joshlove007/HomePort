@@ -75,7 +75,10 @@ cat timings/*/*.txt | LC_ALL=C sort -t "$(printf '\t')" -k2,2gr -k1,1 > .github/
 ### Bootstrap settings
 
 Read from the `HomePort` configuration section, so environment variables are `HomePort__<Name>`. Everything else is
-edited in the UI and stored in the database.
+edited in the UI and stored in the database. `PublicUrl`, `TrustedProxyNetworks`, `FrameAncestors`, `CookieDomain` and
+`AdditionalHosts` can be changed there too ([Address and network](deploy.md#address-and-network), folder `Address/`):
+`HomePortOptions` returns the values in use now, so read them each time and don't keep a copy. Decisions about one
+request's proxy use `TrustedProxy.Networks(http, options)`, which stay the same for the whole request.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
