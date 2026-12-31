@@ -37,7 +37,7 @@ internal sealed class MadeCertificates : IDisposable
     }
 
     /// <summary>What an authority sends back for a signing request, PEM, with the intermediate.</summary>
-    public string Answer(string csr, string[]? names = null)
+    public string Answer(string csr, string[]? names = null, int startsIn = -1, int days = 90)
     {
         var request = CertificateRequest.LoadSigningRequestPem(csr, HashAlgorithmName.SHA256, CertificateRequestLoadOptions.UnsafeLoadCertificateExtensions);
         if (names is not null)
@@ -46,8 +46,21 @@ internal sealed class MadeCertificates : IDisposable
             Describe(request, names, "1.3.6.1.5.5.7.3.1");
         }
 
-        using var signed = Sign(request, -1, 90);
+        using var signed = Sign(request, startsIn, days);
         return signed.ExportCertificatePem() + "\n" + Intermediate.ExportCertificatePem() + "\n";
+    }
+
+    /// <summary>
+    /// Another way from <see cref="Intermediate"/>'s key to the root, over one more certificate, as authorities offer next to
+    /// the short one: PEM, to go after the certificate in the place of the intermediate.
+    /// </summary>
+    public string LongWay()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var (from, to) = (DateTimeOffset.UtcNow.AddYears(-1), DateTimeOffset.UtcNow.AddYears(1));
+        using var bridge = Authority("CN=Example Bridge", key).Create(Root, from, to, Serial());
+        using var middle = Authority("CN=Example Intermediate", _middleKey).Create(bridge.SubjectName, X509SignatureGenerator.CreateForECDsa(key), from, to, Serial());
+        return middle.ExportCertificatePem() + "\n" + bridge.ExportCertificatePem() + "\n";
     }
 
     public static string KeyPem(X509Certificate2 certificate)

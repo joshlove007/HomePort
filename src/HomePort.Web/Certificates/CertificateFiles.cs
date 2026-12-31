@@ -26,6 +26,7 @@ internal sealed class CertificateFiles(HomePortOptions options, IDataProtectionP
     private const string ChainSuffix = ".pem";
     private const string TemporaryPrefix = ".new-";
     private const string AsidePrefix = "aside-";
+    private const string ProbeName = TemporaryPrefix + "probe";
     private const string AsideDate = "yyyy-MM-dd";
 
     /// <summary>In such a folder: the days HomePort ran since, one per line.</summary>
@@ -228,6 +229,21 @@ internal sealed class CertificateFiles(HomePortOptions options, IDataProtectionP
             : [.. Directory.EnumerateDirectories(Folder, AsidePrefix + "*")
                 .Select(path => (IsDay: DateOnly.TryParseExact(Path.GetFileName(path)[AsidePrefix.Length..], AsideDate, CultureInfo.InvariantCulture, DateTimeStyles.None, out var day), day, path))
                 .Where(aside => aside.IsDay).Select(aside => (aside.day, aside.path)).OrderByDescending(aside => aside.day)];
+
+    /// <summary>Whether a key could be kept here now, by writing something and deleting it again.</summary>
+    public bool CanWrite()
+    {
+        try
+        {
+            Write(Path.Combine(Folder, ProbeName), [0]);
+            File.Delete(Path.Combine(Folder, ProbeName));
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>Deletes half-written files a crash left. Only while no change is running (inside a write transaction).</summary>
     public void DeleteHalfWritten()

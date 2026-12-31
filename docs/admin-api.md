@@ -14,7 +14,7 @@ This page covers the foundation (authentication, scopes, errors, concurrency, th
 diagnostics), [tabs, categories and groups](#tabs-categories-and-groups), [people](#people-and-groups), the
 [homepage](#homepage), [announcements](#announcements), the [gate](#gate), and [plans](#plans), which an Admin
 [approves](#approving-an-agents-plan). [Items by your own id, and Rigging's status
-token](#items-by-your-own-id-and-riggings-status-token) and [certificates](#certificates) are agreed but not built yet.
+token](#items-by-your-own-id-and-riggings-status-token) are agreed but not built yet.
 More (settings, ...) are listed in the OpenAPI document as they're added.
 
 ## Agents
@@ -74,6 +74,8 @@ users of the machine could read it. The examples below write this as `hp_curl`:
 | `gate:read`, `gate:write` | The built-in gate: its apps, health, settings and import ([below](#gate)). Changing who gets in is High risk. |
 | `secrets:write` | Set secret values directly. They can never be read back. |
 | `backups` | Backups and exports. |
+| `certificates:read` | HomePort's [certificates](#certificates): names, dates, issuer and state, never a private key. `read` doesn't include it. |
+| `certificates:write` | Get certificates for HomePort and remove its own. Only for Rigging's service token, and only an Admin on the API tokens page gives it, confirming it's them. |
 | `logbook:write` | Sending [Logbook events](logbook-events.md): only Rigging's or SHIP's service token, on its own, and only on the Logbook routes (a year at most). |
 | `admin:high` | High-risk changes without a plan approval. See [below](#adminhigh). |
 
@@ -692,6 +694,7 @@ plans*.
 
 > **Agreed, not built yet.** None of the calls, fields, scopes and codes in this section work in this version. It's the
 > contract Rigging builds against, from [#276](https://github.com/joshlove007/HomePort/issues/276) section 8.
+> Only [`GET /gate/capabilities`](#what-this-homeport-can-do) works already, with just the `certificates` family.
 > Everything else on this page stays as it is, except where
 > [What changes for today's calls](#what-changes-for-todays-calls) says so.
 
@@ -981,10 +984,9 @@ Later, not settled in detail: `PUT /gate/apps/owned`, your whole list of apps in
 
 ## Certificates
 
-> **Agreed, not built yet.** None of the calls, scopes and codes in this section work in this version. It's contract C26,
-> which Rigging builds against, from [#261](https://github.com/joshlove007/HomePort/issues/261). Rigging
-> [agreed](https://github.com/joshlove007/HomePort/issues/261#issuecomment-8247189696) and the Suite
-> [signed it off](https://github.com/joshlove007/HomePort/issues/261#issuecomment-8247216025).
+This is contract C26, which Rigging builds against ([#261](https://github.com/joshlove007/HomePort/issues/261)). **HomePort
+keeps these certificates but doesn't use them yet:** it can't answer on HTTPS itself, so `inUse` is always `false`. The code
+`certificates.last-one` and the alerts `certificate.unusable` and `certificate.expiring` come with HTTPS.
 
 For a tool that gets certificates for HomePort, such as Rigging. **HomePort makes the private key and never gives it out.**
 The tool asks for a signing request (CSR), has it signed, and sends back the certificate with its chain. All of that is
@@ -1172,8 +1174,9 @@ Admin's choice stays stored, so it wins again by itself once its certificate is 
 
 ### Alerts for certificates
 
-They come from the audit log: `certificate.install` (a new id or new names, always an alert), `certificate.renew` (a
-routine renewal, which an Admin can quiet), `certificate.unusable` and `certificate.expiring`.
+They come from the audit log: `certificate.install` (a new id or new names, always an alert) and `certificate.renew` (a
+routine renewal, which an Admin can switch off on *Security alerts*). `certificate.unusable` and `certificate.expiring` come
+later, with HTTPS.
 
 ### What this HomePort can do with certificates
 

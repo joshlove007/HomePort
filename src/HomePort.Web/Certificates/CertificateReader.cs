@@ -59,6 +59,7 @@ internal static class CertificateReader
     public const int MaxRsaBits = 8192;
 
     private const string RsaOid = "1.2.840.113549.1.1.1";
+    private const string NotInOrder = "Each certificate in the chain has to be signed by the next one, with nothing else in between.";
     private const string PssOid = "1.2.840.113549.1.1.10";
     private const string EcOid = "1.2.840.10045.2.1";
     private const string AnyUsageOid = "2.5.29.37.0";
@@ -250,20 +251,9 @@ internal static class CertificateReader
         }
 
         var facts = FactsOf(leaf);
-        if (facts.Names.Count == 0)
+        if (Unfit(leaf, facts) is { } unfit)
         {
-            return (null, "That certificate has no host names in it (subject alternative names), so browsers wouldn't accept it for any address.");
-        }
-
-        if (facts.Names.Count > MaxNames)
-        {
-            return (null, $"That certificate has more than {MaxNames} names, which is more than HomePort takes.");
-        }
-
-        if (leaf.Extensions.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault() is { } usage &&
-            !usage.EnhancedKeyUsages.Cast<Oid>().Any(oid => oid.Value is CustomCertificateAuthority.ServerAuthenticationOid or AnyUsageOid))
-        {
-            return (null, "That certificate isn't meant for websites (it lacks \"TLS Web Server Authentication\"), so browsers wouldn't accept it.");
+            return (null, unfit);
         }
 
         if (facts.NotAfter <= now)
@@ -297,6 +287,132 @@ internal static class CertificateReader
 
         found.Release(chain);
         return (new ReadCertificate(chain, keepKey ? found.TakeKey() : null, facts), null);
+    }
+
+    // Why browsers wouldn't take it for any address, whenever they look.
+    private static string? Unfit(X509Certificate2 leaf, CertificateVersion facts) =>
+        facts.Names.Count == 0 ? "That certificate has no host names in it (subject alternative names), so browsers wouldn't accept it for any address."
+        : facts.Names.Count > MaxNames ? $"That certificate has more than {MaxNames} names, which is more than HomePort takes."
+        : leaf.Extensions.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault() is { } usage &&
+            !usage.EnhancedKeyUsages.Cast<Oid>().Any(oid => oid.Value is CustomCertificateAuthority.ServerAuthenticationOid or AnyUsageOid)
+            ? "That certificate isn't meant for websites (it lacks \"TLS Web Server Authentication\"), so browsers wouldn't accept it."
+        : null;
+
+    /// <summary>
+    /// The certificates in a chain sent through the API, in its order, without a root at the end (devices use their own
+    /// copy). Null when it isn't PEM with only certificates in it.
+    /// </summary>
+    public static List<byte[]>? ReadPem(string pem)
+    {
+        var chain = new List<byte[]>();
+        ReadOnlySpan<char> text = pem;
+        try
+        {
+            while (PemEncoding.TryFind(text, out var found))
+            {
+                if (text[found.Label] is not "CERTIFICATE" || chain.Count == MaxCertificates)
+                {
+                    return null;
+                }
+
+                var der = Convert.FromBase64String(text[found.Base64Data].ToString());
+                using var certificate = X509CertificateLoader.LoadCertificate(der);
+                chain.Add(certificate.RawData);
+                text = text[found.Location.End..];
+            }
+
+            // One that's cut off or damaged is skipped above, which would leave a hole nobody hears about.
+            if (chain.Count == 0 || pem.AsSpan().Count("-----BEGIN ") != chain.Count)
+            {
+                return null;
+            }
+
+            using var last = X509CertificateLoader.LoadCertificate(chain[^1]);
+            return chain.Count > 1 && IsSelfIssued(last) && NotSignedBy(chain[^2], last) is null ? chain[..^1] : chain;
+        }
+        catch (Exception exception) when (IsBadInput(exception))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// A chain from <see cref="ReadPem"/> with every check of contract C26 (docs/admin-api.md, "Send the chain"): the
+    /// certificate made with <paramref name="key"/> (PKCS#8) for exactly <paramref name="names"/>, valid now, each one signed
+    /// by the next, up to an authority in <paramref name="roots"/> (null: those this system trusts).
+    /// </summary>
+    public static (ReadCertificate? Certificate, string? Code, string? Problem) ReadIssued(
+        IReadOnlyList<byte[]> sent, byte[] key, IReadOnlyCollection<string> names, X509Certificate2Collection? roots, DateTime now)
+    {
+        var chain = sent.Select(der => X509CertificateLoader.LoadCertificate(der)).ToList();
+        ReadCertificate? read = null;
+        try
+        {
+            var (code, problem) = Check(out var facts);
+            read = code is null ? new ReadCertificate(chain, null, facts) : null;
+            return (read, code, problem);
+        }
+        catch (Exception exception) when (IsBadInput(exception))
+        {
+            return (null, "certificates.invalid-chain", Unreadable);
+        }
+        finally
+        {
+            if (read is null)
+            {
+                chain.ForEach(certificate => certificate.Dispose());
+            }
+        }
+
+        (string? Code, string? Problem) Check(out CertificateVersion facts)
+        {
+            var leaf = chain[0];
+            facts = FactsOf(leaf);
+            if (KeyTypeOf(leaf) is null || !IsKeyOf(key, leaf))
+            {
+                return chain.Skip(1).Any(other => KeyTypeOf(other) is not null && IsKeyOf(key, other))
+                    ? ("certificates.invalid-chain", "The certificate has to come first in the chain, then each one's issuer.")
+                    : ("certificates.key-mismatch", "That certificate wasn't made from this request's CSR.");
+            }
+
+            if (Unfit(leaf, facts) is { } unfit)
+            {
+                return ("certificates.invalid-chain", unfit);
+            }
+
+            if (!facts.Names.ToHashSet(StringComparer.Ordinal).SetEquals(names))
+            {
+                return ("certificates.names-mismatch", "The certificate's names aren't exactly the ones this request asked for.");
+            }
+
+            if (now < facts.NotBefore || facts.NotAfter <= now)
+            {
+                return ("certificates.not-valid-now", now < facts.NotBefore ? $"The certificate isn't valid until {Day(facts.NotBefore)}." : $"The certificate expired on {Day(facts.NotAfter)}.");
+            }
+
+            for (var i = 1; i < chain.Count; i++)
+            {
+                if (NotSignedBy(sent[i - 1], chain[i]) is { } problem)
+                {
+                    return ("certificates.invalid-chain", problem);
+                }
+            }
+
+            facts.Trust = TrustOf(leaf, chain.Skip(1), roots);
+            return facts.Trust == CertificateTrust.Public ? (null, null)
+                : ("certificates.not-trusted", "The chain doesn't lead to an authority HomePort trusts. An intermediate may be missing or expired.");
+        }
+    }
+
+    private static string? NotSignedBy(byte[] signed, X509Certificate2 issuer)
+    {
+        using var certificate = X509CertificateLoader.LoadCertificate(signed);
+        return certificate.IssuerName.RawData.AsSpan().SequenceEqual(issuer.SubjectName.RawData) ? IsSignedBy(certificate, issuer) switch
+        {
+            true => null,
+            null => CannotCheck(certificate),
+            false => NotInOrder,
+        } : NotInOrder;
     }
 
     // The certificates and key in one file, added to found; what's wrong, if anything.
@@ -721,7 +837,7 @@ internal static class CertificateReader
 
     // Against this system's own list of authorities, without fetching anything. A missing intermediate counts as not trusted,
     // which is how a browser may see it too, also when this system happens to know the missing one.
-    private static string TrustOf(X509Certificate2 leaf, IEnumerable<X509Certificate2> intermediates)
+    private static string TrustOf(X509Certificate2 leaf, IEnumerable<X509Certificate2> intermediates, X509Certificate2Collection? roots = null)
     {
         if (IsSelfIssued(leaf))
         {
@@ -734,6 +850,11 @@ internal static class CertificateReader
         chain.ChainPolicy.ApplicationPolicy.Add(new Oid(CustomCertificateAuthority.ServerAuthenticationOid));
         var sent = intermediates.ToArray();
         chain.ChainPolicy.ExtraStore.AddRange(sent);
+        if (roots is not null)
+        {
+            chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+            chain.ChainPolicy.CustomTrustStore.AddRange(roots);
+        }
 
         try
         {
