@@ -65,11 +65,13 @@ internal static class GateDockSignin
         });
         var signin = QueryHelpers.AddQueryString(AuthSetup.SignInPath, AuthSetup.ReturnUrlParameter, handshake);
         var reload = pairing.App.Origin + path;
+        // A plain address could be sent straight back to the tab, and so to this page.
+        var outside = DockRules.Standalone(reload);
         var html = HtmlEncoder.Default;
         var name = html.Encode(pairing.Tab.Name);
         var (title, text, action) = looping
             ? ($"{name} can't keep you signed in", $"You're signed in to HomePort, but your browser didn't keep the cookie {name} needs. Allow cookies for {html.Encode(route.Host)}, then reload.",
-                $"<a class=\"hp-button\" href=\"{html.Encode(reload)}\" target=\"_blank\" rel=\"noopener\">Open {name} in a new window</a>")
+                $"<a class=\"hp-button\" href=\"{html.Encode(outside)}\" target=\"_blank\" rel=\"noopener\">Open {name} in a new window</a>")
             : ("Sign in to HomePort", $"Then come back to {name}.",
                 $"<a class=\"hp-button\" href=\"{html.Encode(signin)}\" target=\"_blank\" rel=\"noopener\">Sign in to HomePort</a>");
         var theme = SignInChrome.ThemeFrom(http.Request) is { } choice ? $" data-theme=\"{choice}\"" : string.Empty;

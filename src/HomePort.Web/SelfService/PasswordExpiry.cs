@@ -105,9 +105,10 @@ internal static class PasswordExpiry
             return null;
         }
 
-        var settings = await services.GetRequiredService<SettingsStore>().GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, http.RequestAborted);
+        var store = services.GetRequiredService<SettingsStore>();
+        var settings = await store.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, http.RequestAborted);
         return Notice(expires, now, settings.PasswordExpiryNoticeDays) is { } notice
-            ? new PasswordReminder(notice, settings.PasswordPortal.ChangeLink, settings.PasswordPortal.DisplayName, dismissValue)
+            ? new PasswordReminder(notice, await Dock.DockApps.OutsideAsync(store, settings.PasswordPortal.ChangeLink, http.RequestAborted), settings.PasswordPortal.DisplayName, dismissValue)
             : null;
     }
 }

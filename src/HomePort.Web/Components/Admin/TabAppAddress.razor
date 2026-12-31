@@ -19,7 +19,7 @@
         @if (outcome.Action is "Created" or "Updated")
         {
             <MudAlert Severity="@(outcome.Report is { Works: false } ? Severity.Warning : Severity.Success)" Dense="true" role="status">
-                <div><strong>Opens at <MudLink Href="@outcome.Address" Target="_blank">@outcome.Address</MudLink></strong>@(BarWords(State.Request.Bar))</div>
+                <div><strong>Opens at <MudLink Href="@Docks.Outside(outcome.Address)" Target="_blank">@outcome.Address</MudLink></strong>@(BarWords(State.Request.Bar))</div>
                 @if (outcome.Report is { } report)
                 {
                     <div class="mt-1">@(report.Works ? "Tested through its new address: works." : "Tested through its new address: " + report.Summary)</div>
@@ -58,7 +58,7 @@
     else if (!IsAdmin)
     {
         <MudText Typo="Typo.body2">
-            Opens at <MudLink Href="@Tab.Url" Target="_blank">@Tab.Url</MudLink>, an address of its own.
+            Opens at <MudLink Href="@Docks.Outside(Tab.Url)" Target="_blank">@Tab.Url</MudLink>, an address of its own.
             Only an Admin can change its address, its HomePort bar or where it really runs.
         </MudText>
     }
@@ -150,7 +150,7 @@
                         @(plan.Existing is null ? "On Save it opens at " : plan.Moves ? "On Save it moves to " : "Opens at ")
                         @if (plan.Existing is not null && !plan.Moves)
                         {
-                            <MudLink Href="@address" Target="_blank">@address</MudLink>
+                            <MudLink Href="@Docks.Outside(address)" Target="_blank">@address</MudLink>
                         }
                         else
                         {
@@ -303,6 +303,11 @@
 
     private AppAddressPlan? _plan;
 
+    // For the links that open the app (DockApps.Outside); a save can dock it, so they're read again after one.
+    private HomePort.Web.Dock.DockApps? _docks;
+
+    private HomePort.Web.Dock.DockApps Docks => _docks ?? new();
+
     // A new-window tab without an address of its own: what it would get, for the offer.
     private AppAddressPlan? _offer;
 
@@ -330,6 +335,13 @@
             _outcomeSeen = State.Outcome;
             _signInCancel?.Cancel();
             (_signIn, _signInWaited) = (null, false);
+            _docks = null;
+        }
+
+        if (_docks is null)
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            _docks = await HomePort.Web.Dock.DockApps.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None);
         }
 
         // Worked out again only when something it depends on changed, not on every keystroke elsewhere.
@@ -637,7 +649,7 @@
                         </MudText>
                         break;
                 }
-                <MudButton Href="@outcome.Address" Target="_blank" Rel="noopener" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                <MudButton Href="@Docks.Outside(outcome.Address)" Target="_blank" Rel="noopener" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
                            StartIcon="@Icons.Material.Filled.OpenInNew" Class="mt-1" OnClick="() => StartSignInCheckAsync(app.Id)">
                     @(_signIn is null ? "Open it and check sign-in" : "Open it again")
                 </MudButton>

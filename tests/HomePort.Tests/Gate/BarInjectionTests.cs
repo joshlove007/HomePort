@@ -677,8 +677,12 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
                 new Tab { Name = "Window " + suffix, Url = "https://window.example.test/", Type = TabType.NewWindow, Enabled = true, GroupId = GroupLevels.User, Order = 2 },
                 new Tab { Name = "Here " + suffix, Url = "https://bar.example.com/web/", Type = TabType.NewWindow, SameWindow = true, Enabled = true, GroupId = GroupLevels.User, CategoryId = 70, Order = 3 },
                 new Tab { Name = "Admins " + suffix, Url = "https://admins.example.test/", Type = TabType.Iframe, Enabled = true, GroupId = GroupLevels.Admin, Order = 4 },
-                new Tab { Name = "Off " + suffix, Url = "https://off.example.test/", Type = TabType.Iframe, Enabled = false, GroupId = GroupLevels.User, Order = 5 });
+                new Tab { Name = "Off " + suffix, Url = "https://off.example.test/", Type = TabType.Iframe, Enabled = false, GroupId = GroupLevels.User, Order = 5 },
+                new Tab { Name = "Docked " + suffix, Url = "https://docked.example.test/page", Type = TabType.NewWindow, Enabled = true, GroupId = GroupLevels.User, Order = 6 });
             await db.SaveChangesAsync(Cancel);
+            // An app docked in another tab: a link that opens it outside that tab says so.
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(Web.Dock.DockApps.Section,
+                new Web.Dock.DockApps { Apps = { [int.MaxValue] = new() { Origin = "https://docked.example.test" } } }, Cancel);
         });
         var user = await fixture.Factory.AddUserAsync("bar-list-" + suffix, GroupLevels.User);
 
@@ -695,9 +699,10 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
         Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("here").ValueKind);
         Assert.Equal("system", json.RootElement.GetProperty("theme").GetString());
         Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("admin").ValueKind);
-        Assert.Equal(["Frame " + suffix, "Here " + suffix, "Window " + suffix], apps.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(["Docked " + suffix, "Frame " + suffix, "Here " + suffix, "Window " + suffix], apps.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(("portal", $"https://portal.example.com/tab/Frame%20{suffix}"), Opens(apps["Frame " + suffix].App));
         Assert.Equal(("new-window", "https://window.example.test/"), Opens(apps["Window " + suffix].App));
+        Assert.Equal(("new-window", "https://docked.example.test/page?dock_standalone=1"), Opens(apps["Docked " + suffix].App));
         Assert.Equal(("this-window", "https://bar.example.com/web/"), Opens(apps["Here " + suffix].App));
         Assert.Equal("Media " + suffix, apps["Frame " + suffix].Heading);
         Assert.True(apps["Here " + suffix].App.GetProperty("current").GetBoolean());

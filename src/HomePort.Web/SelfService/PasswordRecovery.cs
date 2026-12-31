@@ -178,10 +178,11 @@ internal static class PasswordRecovery
         var kind = await KindAsync(db, ldap, settings, user, cancellationToken);
         var addresses = MailAddresses.Of(user);
         var username = user.Username;
+        var docks = await Dock.DockApps.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
         Func<string, OutgoingMail>? notice = kind switch
         {
-            RecoveryKind.Directory => to => SelfServiceEmails.ManagedElsewhere(to, username, directory: true, DirectoryResetLink(signin, settings)),
-            RecoveryKind.SingleSignOn => to => SelfServiceEmails.ManagedElsewhere(to, username, directory: false, ExternalResetLink(signin)),
+            RecoveryKind.Directory => to => SelfServiceEmails.ManagedElsewhere(to, username, directory: true, docks.Outside(DirectoryResetLink(signin, settings))),
+            RecoveryKind.SingleSignOn => to => SelfServiceEmails.ManagedElsewhere(to, username, directory: false, docks.Outside(ExternalResetLink(signin))),
             RecoveryKind.AdminAccount => to => SelfServiceEmails.AdminNotByEmail(to, username),
             _ => null,
         };

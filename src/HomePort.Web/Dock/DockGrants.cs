@@ -39,8 +39,8 @@ internal static class DockGrants
 
     /// <summary>
     /// Browser features a docked app may be given in the iframe's <c>allow</c> (protocol §17). Passkeys
-    /// (<c>publickey-credentials-get</c>) were withdrawn in 1.1: a stored grant of it is ignored, since everything that
-    /// reads grants keeps only these.
+    /// (<c>publickey-credentials-get</c> and <c>-create</c>, optional again since 1.3) aren't offered yet: asking for them
+    /// changes nothing, and everything that reads grants keeps only these.
     /// </summary>
     public static readonly DockChoice[] Permissions =
     [

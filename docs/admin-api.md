@@ -14,7 +14,8 @@ This page covers the foundation (authentication, scopes, errors, concurrency, th
 diagnostics), [tabs, categories and groups](#tabs-categories-and-groups), [people](#people-and-groups), the
 [homepage](#homepage), [announcements](#announcements), the [gate](#gate), and [plans](#plans), which an Admin
 [approves](#approving-an-agents-plan). [Items by your own id, and Rigging's status
-token](#items-by-your-own-id-and-riggings-status-token) are agreed but not built yet. More (settings, ...) are listed in the OpenAPI document as they're added.
+token](#items-by-your-own-id-and-riggings-status-token) and [certificates](#certificates) are agreed but not built yet.
+More (settings, ...) are listed in the OpenAPI document as they're added.
 
 ## Agents
 
@@ -789,7 +790,7 @@ Match on `code`; `message` is for people. Status answers have no `ETag`. `GET /g
 
 ### What this HomePort can do
 
-`GET /gate/capabilities`, scope `gate:read`. Shortened:
+`GET /gate/capabilities`, scope `gate:read`, `certificates:read` or `certificates:write`. Shortened:
 
 ```json
 {
@@ -804,8 +805,8 @@ Match on `code`; `message` is for people. Status answers have no `ETag`. `GET /g
 
 The families are `gate`, `tabs`, `categories`, `certificates` and `integrations`. One this version doesn't have is left
 out, and so is a feature it doesn't have. `gate` names the access modes, path prefixes, framing choices, identity
-headers, custom headers, health checks and limits; `certificates` the kinds of certificate. Ignore names you don't
-know, and never compare version numbers.
+headers, custom headers, health checks and limits; [`certificates`](#what-this-homeport-can-do-with-certificates) the kinds
+of certificate. Ignore names you don't know, and never compare version numbers.
 
 ### Rigging's status token
 
@@ -976,6 +977,216 @@ over a token without an Admin. The same goes for a token whose row was deleted b
   can't be reached `by-ref` until its owner changes it.
 
 Later, not settled in detail: `PUT /gate/apps/owned`, your whole list of apps in one call, previewed by default.
+
+## Certificates
+
+> **Agreed, not built yet.** None of the calls, scopes and codes in this section work in this version. It's contract C26,
+> which Rigging builds against, from [#261](https://github.com/joshlove007/HomePort/issues/261). Rigging
+> [agreed](https://github.com/joshlove007/HomePort/issues/261#issuecomment-8247189696) and the Suite
+> [signed it off](https://github.com/joshlove007/HomePort/issues/261#issuecomment-8247216025).
+
+For a tool that gets certificates for HomePort, such as Rigging. **HomePort makes the private key and never gives it out.**
+The tool asks for a signing request (CSR), has it signed, and sends back the certificate with its chain. All of that is
+public.
+
+| Route | Scope | |
+| --- | --- | --- |
+| `POST /certificates/requests` | `certificates:write` | [Make a key and its signing request](#ask-for-a-signing-request). Takes `Idempotency-Key`. |
+| `PUT /certificates/requests/{requestId}/chain` | `certificates:write` | [Send the signed certificate](#send-the-chain) with its chain. |
+| `GET /certificates` | `certificates:read` | [All certificates](#read-certificates). |
+| `GET /certificates/{id}` | `certificates:read` | One, with its `ETag`. |
+| `DELETE /certificates/{id}/previous` | `certificates:write` | [Destroy the key](#delete-a-key) of the one before. Needs `If-Match`. |
+| `DELETE /certificates/{id}` | `certificates:write` | Destroy the certificate and all its keys. Needs `If-Match`. |
+
+- **`certificates:write`** is only for a service token of the owner `rigging`. Only an Admin grants it, in HomePort,
+  [confirming it's them](sso.md#confirming-sensitive-actions). Never the setup call, the command line or a token.
+- **`certificates:read`** is for any token an Admin gives it to. The general `read` scope doesn't include it.
+- A token sees all certificates but changes only its owner's. It never turns HTTPS on or off, chooses which certificate an
+  address uses, or uploads a key.
+- **HomePort never requests, renews, replaces or re-keys an id Rigging owns by itself.** That includes the Let's Encrypt
+  client planned for HomePort.
+- **Changes run one at a time,** for all ids together, and an Admin on the page goes through the same queue. Each one
+  reads what's there after the one before it has finished. So a `PUT` for a request whose key a `newKey` call just
+  replaced finds no request and changes nothing.
+- A refused token gets the codes in [What changes for today's calls](#what-changes-for-todays-calls), such as
+  `auth.token-revoked` and `auth.token-expired`.
+
+### Ask for a signing request
+
+`POST /certificates/requests`
+
+```json
+{ "id": "wildcard", "names": ["*.example.com", "example.com"], "newKey": false }
+```
+
+`201` for a new request, `200` when the same one is waiting already:
+
+```json
+{
+  "requestId": "cr_7f3k...", "id": "wildcard", "names": ["*.example.com", "example.com"],
+  "csr": "-----BEGIN CERTIFICATE REQUEST-----\n...", "expires": "2027-01-06T12:00:00Z"
+}
+```
+
+- **`id`** is your name for the certificate: `[a-z0-9][a-z0-9-]{0,62}`.
+- **`names`**: 1 to 100 DNS names, international ones in `xn--` form, with `*` only as the whole first label. Each must
+  equal, or be under, HomePort's app domain, its cookie domain or the host of its public address.
+- **While a request waits,** the same `id` and `names` get that request again. Other `names` are `409`
+  `certificates.request-pending`. `"newKey": true` always makes a new key and deletes the waiting one.
+- **A request whose key is gone isn't waiting any more,** for example after a restore on a new server, because keys aren't
+  in backups. A `POST` for its `id` makes a new one (`201`), also with `"newKey": false` and with other `names`. The old
+  one's `PUT` is `404` `certificates.request-not-found`. So you never get a CSR signed that HomePort can't use.
+- A request expires after 7 days, and its key is deleted.
+- **At most 10 pending requests per token at a time.** One is freed when it completes or expires, and one whose key is gone
+  doesn't count. The refusal says "This
+  token already has 10 pending requests in HomePort", so nobody takes it for Let's Encrypt's limit.
+- **[`Idempotency-Key`](#idempotency)** works as on every other `POST`. After `409` `idempotency.answer-lost`, send the
+  request again with `"newKey": false` and a new `Idempotency-Key`: you get the pending request with its CSR. A restore
+  forgets all keys sent before it, so it never brings back an old answer with a CSR that no longer works.
+
+### Send the chain
+
+`PUT /certificates/requests/{requestId}/chain`
+
+```json
+{ "chain": "-----BEGIN CERTIFICATE-----\n..." }
+```
+
+PEM, the certificate first and each one signed by the next, 64 KiB at most. HomePort checks that the certificate has the
+request's key and exactly its names, that it's valid now, that each certificate really signed the one before it, that
+nothing in the chain is unrelated or there twice, and that it leads to an authority HomePort trusts. If a check fails,
+nothing changes.
+
+`200`, with the certificate's `ETag` in the header:
+
+```json
+{ "applied": true, "routine": true, "certificate": { } }
+```
+
+`certificate` is one item as [below](#read-certificates), read after the change: the certificate it replaced is already in
+`previous`, and the `ETag` is the one after that move. `routine` is `true` for a renewal of the same `id` and names.
+
+**A request is closed after its first success.** What the same `PUT` answers after that:
+
+| Sent again | Answer |
+| --- | --- |
+| Exactly the stored chain | `200`, and nothing changes. No checks run again, so a late retry also gets `200` after the certificate has expired. |
+| The same certificate with another chain, while it's the current one | Every check of the first `PUT`. Passed: `200`, stored as sent, longer or shorter, and the `ETag` changes. Failed: its `422`, and nothing changes. |
+| The same certificate with another chain, once it's the previous one | `409` `certificates.request-used` |
+| Another certificate, also for the same CSR | `409` `certificates.request-used` |
+
+- "The same certificate" means the same DER, so the same `fingerprint`.
+- The key, the certificate and `previous` never change here, and there's no install or renewal alert. The change is in
+  the audit log.
+- `404` `certificates.request-not-found` is for a request that never existed, expired or was replaced, for a waiting one
+  whose key is gone, and for a closed one whose certificate is gone.
+
+### Read certificates
+
+```json
+{ "certificates": [ {
+  "id": "wildcard", "owner": "rigging", "names": ["*.example.com", "example.com"],
+  "issuer": "Example CA R1", "notBefore": "2026-12-30T00:00:00Z", "notAfter": "2027-03-30T00:00:00Z",
+  "fingerprint": "64 lowercase hex digits", "state": "ok", "inUse": true,
+  "usedFor": ["homepage.example.com"],
+  "previous": { "names": [], "issuer": "", "notBefore": "", "notAfter": "", "fingerprint": "" },
+  "pending": { "requestId": "cr_...", "names": [], "created": "", "expires": "" },
+  "lastRefusal": { "code": "certificates.names-mismatch", "message": "...", "time": "" }
+} ] }
+```
+
+- `fingerprint` is the SHA-256 of the certificate's DER.
+- `previous`, `pending` and `lastRefusal` are `null` when there is none. When there is a `previous`, all its fields are
+  there, its `fingerprint` always.
+- `inUse` means HTTPS is listening and at least one address uses it. While HomePort doesn't listen on HTTPS itself, it's
+  always `false`.
+
+**`state`.** An id that has had a certificate is in the first of these that applies, with `pending` filled in under any of
+them:
+
+1. `needs-certificate`: HomePort no longer has a usable key for the current certificate, for example after a restore on a
+   new server.
+2. `expired`: the current certificate has expired.
+3. `ok`.
+
+An id that never had one is in the first of these that applies:
+
+1. `needs-certificate`: HomePort lost the key of its request, for example after a restore. Ask for a new one.
+2. `refused`: its request is still open, and the last chain sent for it was refused.
+3. `pending`: its request is waiting for a chain.
+
+For such an id `names`, `issuer`, `notBefore`, `notAfter`, `fingerprint` and `previous` are `null`, and `usedFor` is empty.
+The names you asked for are in `pending`. `pending` is `null` for any id whose request lost its key, since nothing is
+waiting then.
+
+The state is about the **current** certificate. If the previous one is standing in for a current one that can't be used,
+the state is still `needs-certificate` or `expired`, because it has to be replaced.
+
+**After a restore,** the certificate fields are those of the last known certificate, if the backup had them. Otherwise
+they're `null`.
+
+**The `ETag` covers** the certificate, its chain, `previous` and `pending`. It changes when another chain is stored for
+the same certificate. It doesn't change with `state`, `inUse`, `usedFor` or `lastRefusal`, so the one from the `PUT` stays
+good for a `DELETE` until one of the first four changes.
+
+### Delete a key
+
+`204`, and the key is destroyed.
+
+- **`If-Match` is required** here: without it, or with `*`, it's `428` `precondition-required`. An old one is `412`
+  `precondition-failed`, with the current `ETag`.
+- **For a compromised key:** ask with `"newKey": true`, send the chain, then delete `previous` with the `ETag` from that
+  `PUT`. After a `412`, read it again and delete only if `previous.fingerprint` is still the compromised one.
+- The last certificate can't be deleted while HomePort's HTTPS is on: `409` `certificates.last-one`.
+
+### Codes for certificates
+
+These come on top of the [common ones](#errors).
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `owner.not-yours` | 403 | Someone else's certificate. Never retry. |
+| `certificates.not-found` | 404 | No certificate with that id. |
+| `certificates.no-previous` | 404 | There's no previous certificate to delete, for example because an Admin did it first. |
+| `certificates.request-not-found` | 404 | See [Send the chain](#send-the-chain). |
+| `certificates.request-pending` | 409 | A request with other names is waiting for that id. |
+| `certificates.request-used` | 409 | The request is closed, and this isn't what closed it. |
+| `certificates.too-many-requests` | 409 | The token has 10 pending requests. |
+| `certificates.too-many` | 409 | HomePort has 100 certificates, the most it keeps, and this `id` would be one more. |
+| `certificates.last-one` | 409 | The last certificate, while HTTPS is on. |
+| `request.too-large` | 413 | The chain is over 64 KiB. |
+| `certificates.invalid-id`, `certificates.invalid-names` | 422 | Not an id or name as described above. |
+| `certificates.name-not-allowed` | 422 | A name outside HomePort's own domains. |
+| `certificates.invalid-chain` | 422 | Not readable, out of order, a signature that doesn't fit, or something unrelated or twice in it. |
+| `certificates.key-mismatch` | 422 | Not made from this request's CSR. |
+| `certificates.names-mismatch` | 422 | Its names aren't exactly the request's. |
+| `certificates.not-valid-now` | 422 | Expired, or not valid yet. |
+| `certificates.not-trusted` | 422 | It doesn't lead to an authority HomePort trusts. |
+| `precondition-required` | 428 | A `DELETE` without `If-Match`. |
+
+### Which certificate an address uses
+
+A valid certificate goes before an expired one, even one an Admin chose. The alert then names both certificates. The
+Admin's choice stays stored, so it wins again by itself once its certificate is valid.
+
+### Alerts for certificates
+
+They come from the audit log: `certificate.install` (a new id or new names, always an alert), `certificate.renew` (a
+routine renewal, which an Admin can quiet), `certificate.unusable` and `certificate.expiring`.
+
+### What this HomePort can do with certificates
+
+In [`GET /gate/capabilities`](#what-this-homeport-can-do), which a token with `gate:read`, `certificates:read` or
+`certificates:write` may read:
+
+```json
+{ "families": { "certificates": { "features": ["requests"], "kinds": ["public"] } } }
+```
+
+- `requests`: the calls in this section.
+- `kinds`: which certificates HomePort accepts through them. `public` is one from an authority that the system HomePort
+  runs on trusts. Others may follow, such as one from your own authority.
+- The family is left out when HomePort can't keep certificates, for example because it can't write to its key folder.
 
 ## Overview and diagnostics
 

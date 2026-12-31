@@ -16,14 +16,14 @@ internal static class ShipCard
     /// shows the homepage's own neutral "SHIP couldn't be reached." (502) with Retry. <paramref name="showHints"/>: say how to fix a
     /// problem (Co-Admins and up; everyone else only sees what's wrong).
     /// </summary>
-    public static object Build(ShipReading reading, ShipSettings settings, DateTimeOffset now, TimeZoneInfo zone, bool showHints)
+    public static object Build(ShipReading reading, ShipSettings settings, Dock.DockApps docks, DateTimeOffset now, TimeZoneInfo zone, bool showHints)
     {
         if (reading.Outcome == ShipOutcome.Unreachable)
         {
             throw new HttpRequestException("SHIP couldn't be reached.");
         }
 
-        var link = Link(settings);
+        var link = docks.Outside(Link(settings));
         if (reading.Metrics is not { } metrics)
         {
             var (title, hint, error) = Problem(reading.Outcome);
