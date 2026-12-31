@@ -180,10 +180,13 @@ services:
       - NET_BIND_SERVICE
 ```
 
+- **This needs Docker 24 or newer** (`sudo docker version`). With `no-new-privileges`, older versions don't pass the right on to
+  a container that isn't root, and the two entries do nothing. Then update Docker, or keep 8443 and 8081 and leave the proxy
+  in front.
 - Keep `cap_drop: [ALL]`, `no-new-privileges`, `read_only` and the user as you have them. HomePort gets this one right and no
   other, and only has it switched on for the moment it opens a port.
 - Run `sudo docker compose up -d`. HomePort is away for a moment. Then set the ports to **443** and **80** on the HTTPS page.
-- With only one of the two, HomePort starts as usual, and the page and the log say it isn't allowed to open the port.
+- With only one of the two, or an older Docker, HomePort starts as usual, and the page and the log say it isn't allowed to open the port.
 - Before going back to a HomePort from before this existed, take the `entrypoint` line out: that image doesn't have the second
   copy and wouldn't start.
 

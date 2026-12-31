@@ -309,7 +309,7 @@ internal sealed partial class EdgeListeners(
         if (!LowPorts.MayOpen(port))
         {
             LogNotAllowed(logger, port);
-            return (false, $"HomePort isn't allowed to open port {port}. In a container, the guide's \"Ports 443 and 80 without root\" has the lines for the Compose file (docs/https.md). A port from 1024 up always works.");
+            return (false, $"HomePort isn't allowed to open port {port}. In a container, the guide's \"Ports 443 and 80 without root\" has the lines for the Compose file (docs/https.md). If they're there already, Docker is probably too old: it needs 24 or newer. A port from 1024 up always works.");
         }
 
         LogNotOpen(logger, port);
@@ -370,7 +370,7 @@ internal sealed partial class EdgeListeners(
     [LoggerMessage(EventId = 2622, Level = LogLevel.Warning, Message = "HomePort's own https: port {Port} couldn't be opened. HomePort carries on without it and tries again")]
     private static partial void LogNotOpen(ILogger logger, int port);
 
-    [LoggerMessage(EventId = 2625, Level = LogLevel.Warning, Message = "HomePort's own https: HomePort isn't allowed to open port {Port}, so it carries on without it. docs/https.md \"Ports 443 and 80 without root\" says what to add to the Compose file")]
+    [LoggerMessage(EventId = 2625, Level = LogLevel.Warning, Message = "HomePort's own https: HomePort isn't allowed to open port {Port}, so it carries on without it. docs/https.md \"Ports 443 and 80 without root\" says what to add to the Compose file. If it's there already, Docker is probably too old: it needs 24 or newer")]
     private static partial void LogNotAllowed(ILogger logger, int port);
 
     [LoggerMessage(EventId = 2623, Level = LogLevel.Warning, Message = "The saved https settings can't be read, so HomePort's own https is off")]
