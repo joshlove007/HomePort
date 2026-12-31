@@ -96,6 +96,7 @@ internal static class ConfirmedChanges
                     "PAGE /admin/tabs", "PAGE /admin/tabs/import", "POST /api/admin/v1/tabs", "PATCH /api/admin/v1/tabs/{id:int}", "PUT /api/admin/v1/tabs/by-name/{name}",
                     "POST /api/v2/tabs", "PUT /api/v2/tabs/{id:int}", "PAGE /admin/portal", "PATCH /api/admin/v1/settings/portal"),
                 new("App sign-on for Jellyfin and Seerr", "PAGE /admin/sso/apps", "PAGE /admin/sso/jellyfin", "PAGE /admin/sso/seerr"),
+                new("Where HomePort reads SHIP's metrics, and with which token", "PAGE /admin/homepage/ship"),
                 new("A CA certificate for the homepage apps", "PAGE /admin/homepage", "POST /api/v2/certificate/custom"),
             ]),
         new(ConfirmGroup.Mail, "Email, alerts and logs", ConfirmChoice.Follow,
