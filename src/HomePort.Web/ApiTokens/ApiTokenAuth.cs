@@ -136,14 +136,10 @@ internal static partial class ApiTokenAuth
             null => hash is null ? "malformed" : "unknown",
             { Revoked: not null } => "revoked",
             { } expired when expired.Expires <= now => "expired",
-            { } owner when owner.GroupId != GroupLevels.Admin || owner.Locked || owner.Disabled => "owner is locked, disabled or no longer an admin",
+            { } owner when OwnerRefusal(owner.GroupId, owner.Locked, owner.Disabled) is { } useless => useless,
             { } fenced when !string.IsNullOrWhiteSpace(fenced.AllowedNetworks) && !AllowedFrom(fenced.AllowedNetworks, AdminApi.ClientAddress.Verified(http)) =>
                 "not allowed from this address",
-            { } endless when endless.Expires == ApiToken.Never &&
-                ApiTokensAdmin.NeverExpiresRefusal(endless.Kind, ApiTokenScopes.Parse(endless.Scopes), endless.AllowedNetworks, endless.TrustedSince is not null) is not null =>
-                "it never expires, which its settings don't allow",
-            { OwnerScope: { } limit } when ItemOwners.Parse(limit) is null => "its owner limit isn't one HomePort knows",
-            _ => null,
+            { } settings => SettingsRefusal(settings.Kind, settings.Scopes, settings.AllowedNetworks, settings.TrustedSince is not null, settings.Expires, settings.OwnerScope),
         };
 
         if (refusal is not null)
@@ -182,6 +178,16 @@ internal static partial class ApiTokenAuth
             Trusted = row.TrustedSince is not null && ApiTokenTrust.Eligible(row.Kind, row.OwnerScope, scopes),
         };
     }
+
+    /// <summary>Why nobody can use a token that acts for this person, or null. A restore asks too (<see cref="Backups.RestoredTokens"/>).</summary>
+    internal static string? OwnerRefusal(int groupId, bool locked, bool disabled) =>
+        groupId != GroupLevels.Admin || locked || disabled ? "owner is locked, disabled or no longer an admin" : null;
+
+    /// <summary>Why a token with these settings doesn't work for anyone, or null. A restore asks too.</summary>
+    internal static string? SettingsRefusal(string kind, string scopes, string? networks, bool trusted, DateTime expires, string? ownerScope) =>
+        expires == ApiToken.Never && ApiTokensAdmin.NeverExpiresRefusal(kind, ApiTokenScopes.Parse(scopes), networks, trusted) is not null
+            ? "it never expires, which its settings don't allow"
+            : ownerScope is not null && ItemOwners.Parse(ownerScope) is null ? "its owner limit isn't one HomePort knows" : null;
 
     /// <summary>Whether <paramref name="address"/> is in one of the token's networks (any address when it has none).</summary>
     internal static bool AllowedFrom(string? networks, IPAddress? address)

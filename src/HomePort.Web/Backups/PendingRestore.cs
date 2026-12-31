@@ -140,7 +140,7 @@ internal static partial class PendingRestore
     /// journal) can't even be put back, startup stops rather than run on an empty or incomplete one.
     /// </summary>
     /// <param name="protection">The app's Data Protection, which re-protects what the archive's keys protected.</param>
-    /// <param name="stopAfter">Tests only: return right after recording this step, as a crash would.</param>
+    /// <param name="stopAfter">Tests only: return right after recording this step, as a crash would (<see cref="RestoreStep.Staged"/>: just before the next one is recorded).</param>
     public static async Task<RestoreOutcome?> ApplyAsync(
         string dataPath, TimeProvider time, ILogger logger, IDataProtectionProvider? protection, RestoreStep? stopAfter = null)
     {
@@ -204,19 +204,25 @@ internal static partial class PendingRestore
                         var safetyCopy = replacesDatabase
                             ? (await DatabaseBackups.CreateAsync(live, time, BackupNote.BeforeFailedRestore, CancellationToken.None)).Name
                             : null;
-                        var tokensRevoked = replacesDatabase ? RestoredTokens.Reconcile(staged, live, time.GetUtcNow().UtcDateTime) : 0;
-                        marker = marker with
-                        {
-                            Step = RestoreStep.Copied,
-                            SafetyBackup = safetyCopy,
-                            Previous = Path.GetFileName(previous),
-                            Warnings =
-                            [
-                                .. codesCleared > 0 ? [RecoveryCodesCleared(codesCleared)] : marker.Warnings ?? [],
-                                .. tokensRevoked > 0 ? [RestoredTokens.Revoked(tokensRevoked)] : Array.Empty<string>(),
-                            ],
-                        };
+                        var tokens = RestoredTokens.Plan.Make(staged, replacesDatabase ? live : null, dataPath, Path.Combine(files, "keys"));
+
+                        // The warnings are kept before the tokens change: after a crash in between, the next start finds
+                        // nothing left to revoke, and nobody would hear of it.
+                        string?[] found = [codesCleared > 0 ? RecoveryCodesCleared(codesCleared) : null, tokens.Warning];
+                        marker = marker with { Warnings = [.. (marker.Warnings ?? []).Union(found.OfType<string>(), StringComparer.Ordinal)] };
                         Write(folder, marker);
+                        tokens.Apply(staged, time.GetUtcNow().UtcDateTime);
+                        if (stopAfter == RestoreStep.Staged)
+                        {
+                            return null;
+                        }
+
+                        marker = marker with { Step = RestoreStep.Copied, SafetyBackup = safetyCopy, Previous = Path.GetFileName(previous) };
+                        Write(folder, marker);
+                        if (stopAfter == RestoreStep.Copied)
+                        {
+                            return null;
+                        }
                     }
 
                     SwapDatabase(live, staged, previous);

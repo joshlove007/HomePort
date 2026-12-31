@@ -173,16 +173,33 @@ files are still there. Starting again retries the restore.
 
 ### API tokens after a restore
 
-**On a server that was already in use,** a token from the archive keeps working only if this server still had it just
-before the restore and hadn't revoked it. It then has at most the access it had just before: no scope it had lost, no
-wider networks and no later end date. Every other token from the archive comes back revoked: one revoked since the export, one
-whose person was deleted, one cleared from the list. Tokens made after the export aren't in the archive, so they're
-gone, and what uses them needs a new one. The page and the audit entry say how many came back revoked. HomePort compares tokens by their stored hash, never by
+**On a server that was already in use,** a token from the archive keeps working only if it still worked here just before
+the restore. It then has at most the access it had just before: no scope it had lost, no wider networks and no later end
+date. Every other token from the archive comes back revoked:
+
+- one that was revoked since the export, or cleared from the list;
+- one whose person was deleted, locked or turned off, or isn't an Admin any more, also when the restore makes that
+  person an Admin again.
+
+Tokens made after the export aren't in the archive, so they're gone, and what uses them needs a new one. The page, the
+log and the audit entry name the tokens that came back revoked. HomePort compares tokens by their stored hash, never by
 their number, which can be used again.
 
-**On a new server** (one that never had an API token and shares no account with the archive), HomePort can't know what was
-revoked after the export, so every token in it works again until it ends. After such a restore, look through the API tokens page and
-revoke what shouldn't work.
+**When this server's database is damaged** and HomePort can't read what it needs to compare, the restore goes ahead and
+every token from the archive comes back revoked, with a warning that says so.
+
+**On a new server** HomePort can't know what was revoked after the export, so every token in the archive works again until
+it ends. After such a restore, look through the API tokens page and revoke what shouldn't work. A server counts as new
+only when all of this is true:
+
+- its database never had an API token, has no account in common with the archive and isn't damaged;
+- its `keys/` folder has none of the keys the archive's secrets were protected with;
+- the databases in `backups/` and `restore-previous/` don't show an earlier life either, and can be read.
+
+So moving a damaged `homeport.db` away and starting over doesn't bring revoked tokens back, as long as the rest of the
+data folder is still there. (An archive without the key ring and without a single stored secret can only be recognised by
+the databases in `backups/` and `restore-previous/`.) If you empty the whole folder first, nothing tells HomePort that the server isn't new, and
+**the archive's tokens work again**, revoked ones included.
 
 ### Undoing a restore
 

@@ -946,8 +946,9 @@ needs an older `connectedAt` to come back with an older backup. If Rigging has n
 new token by itself. The restore page says so.
 
 **What a restore does to API tokens** ([backup.md](backup.md#api-tokens-after-a-restore)). Over an existing install, a
-token from the backup works only if HomePort still had it just before and hadn't revoked it, and it gets back no scope it had lost.
-Every other token comes back revoked, and Rigging gets `auth.token-revoked` if its own is one of them. On a new server HomePort can't know what was revoked, so there tokens come
+token from the backup works only if it still worked just before, and it gets back no scope it had lost. Every other token
+comes back revoked, also when its Admin had lost access or HomePort's database was damaged, and Rigging gets
+`auth.token-revoked` if its own is one of them. On a new server HomePort can't know what was revoked, so there tokens come
 back as they were in the backup. Either way a restore turns [Apply without approval](#apply-without-approval) off on every token, deletes tokens with `admin:high`, and
 gives a token that never expires an end, 90 days after the restore. Rigging's High-risk changes are then refused until an
 Admin turns **Apply without approval** on again. That isn't a removal.

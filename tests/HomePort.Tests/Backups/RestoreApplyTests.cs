@@ -22,6 +22,7 @@ public sealed class RestoreApplyTests
 {
     private const string Passphrase = "synthetic passphrase for tests";
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+    private static readonly string[] Suffixes = ["", "-wal", "-shm"];
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -200,12 +201,14 @@ public sealed class RestoreApplyTests
                 Created = DateTime.UtcNow, Expires = expires ?? later,
             };
             var owner = admin.Id!.Value;
+            var endless = Token("endless", owner, networks: "192.168.1.0/24", expires: ApiToken.Never);
+            (endless.Kind, endless.OwnerScope) = (ApiToken.KindService, "rigging");
             await before.UpdateAsync(async db =>
             {
                 db.ApiTokens.AddRange(Token("same", owner), Token("revoked", owner), Token("cleared", owner), Token("owner deleted", gone.Id),
                     Token("lost a scope", owner), Token("got scopes", owner, "read"), Token("other scopes", owner, "read"),
                     Token("narrowed", owner), Token("widened", owner, networks: "192.168.1.0/24"), Token("moved", owner, networks: "192.168.1.0/24"),
-                    Token("shortened", owner), Token("extended", owner, expires: soon), Token("endless", owner, expires: ApiToken.Never));
+                    Token("shortened", owner), Token("extended", owner, expires: soon), endless);
                 await db.SaveChangesAsync(Ct);
             });
             var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
@@ -253,6 +256,200 @@ public sealed class RestoreApplyTests
         Assert.InRange(tokens["endless"].Expires, DateTime.UtcNow.AddDays(89), DateTime.UtcNow.AddDays(91));
         Assert.Contains(after.Services.GetRequiredService<RestoreOutcomes>().Last!.Warnings, warning => warning.StartsWith("3 API tokens were revoked", StringComparison.Ordinal));
         Assert.Contains("3 API tokens were revoked", Assert.Single(await after.AuditAsync("database.restore")).Detail, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("ApiTokens", true)]
+    [InlineData("Users", true)]
+    [InlineData("Users", false)]
+    public async Task A_damaged_database_is_replaced_all_the_same_and_no_token_works_after_it(string table, bool tokensLeft)
+    {
+        using var data = new TempDirectory();
+        using (var before = Factory(data))
+        {
+            var admin = await AdminAsync(before, "damaged-admin");
+            await AddTokensAsync(before, admin.Id!.Value, "nightly", "backup script");
+            var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+            if (!tokensLeft)
+            {
+                await before.UpdateAsync(db => db.ApiTokens.ExecuteDeleteAsync(Ct));
+            }
+
+            await StageAsync(before, admin, archive);
+        }
+
+        SqliteConnection.ClearAllPools();
+        Damage(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName), table);
+        using var after = Factory(data);
+        _ = after.Services;
+
+        var outcome = after.Services.GetRequiredService<RestoreOutcomes>().Last;
+        Assert.True(outcome is { Applied: true, Problem: null });
+        Assert.All(await after.QueryAsync(db => db.ApiTokens.AsNoTracking().ToListAsync(Ct)), token => Assert.NotNull(token.Revoked));
+        const string Told = "This server's database was damaged, so HomePort couldn't tell which API tokens still worked. " +
+            "2 API tokens from the archive were revoked: \"nightly\", \"backup script\". Anything that uses them needs a new one.";
+        Assert.Contains(Told, outcome.Warnings);
+        Assert.Contains(Told, Assert.Single(await after.AuditAsync("database.restore")).Detail, StringComparison.Ordinal);
+        Assert.Contains(after.Logs.Entries, entry => entry.Message == "Restore: " + Told);
+    }
+
+    [Theory]
+    [InlineData("disabled")]
+    [InlineData("locked")]
+    [InlineData("co-admin")]
+    [InlineData("user")]
+    [InlineData("deleted")]
+    public async Task A_token_its_person_could_not_use_any_more_stays_dead_when_the_restore_brings_the_person_back(string change)
+    {
+        using var data = new TempDirectory();
+        using (var before = Factory(data))
+        {
+            var admin = await AdminAsync(before, "person-admin");
+            var person = await before.AddUserAsync("person-lost", GroupLevels.Admin);
+            await AddTokensAsync(before, person.Id, "theirs");
+            await AddTokensAsync(before, admin.Id!.Value, "mine");
+            var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+            await before.UpdateAsync(async db =>
+            {
+                var row = await db.Users.SingleAsync(u => u.Id == person.Id, Ct);
+                _ = change switch
+                {
+                    "disabled" => row.Disabled = true,
+                    "locked" => row.Locked = true,
+                    "co-admin" => (row.GroupId = GroupLevels.CoAdmin) > 0,
+                    "user" => (row.GroupId = GroupLevels.User) > 0,
+                    _ => db.Users.Remove(row) is not null,
+                };
+                await db.SaveChangesAsync(Ct);
+            });
+            await StageAsync(before, admin, archive);
+        }
+
+        SqliteConnection.ClearAllPools();
+        using var after = Factory(data);
+        _ = after.Services;
+
+        var tokens = await after.QueryAsync(db => db.ApiTokens.AsNoTracking().Include(t => t.User).ToDictionaryAsync(t => t.Name, Ct));
+        Assert.True(tokens["theirs"].User is { GroupId: GroupLevels.Admin, Disabled: false, Locked: false });
+        Assert.NotNull(tokens["theirs"].Revoked);
+        Assert.Null(tokens["mine"].Revoked);
+        Assert.Contains("1 API token was revoked because it wasn't active on this server before the restore: \"theirs\". Anything that uses it needs a new one.",
+            after.Services.GetRequiredService<RestoreOutcomes>().Last!.Warnings);
+    }
+
+    [Fact]
+    public async Task A_database_moved_away_does_not_make_this_a_new_server()
+    {
+        using var data = new TempDirectory();
+        byte[] archive;
+        using (var before = Factory(data))
+        {
+            var admin = await AdminAsync(before, "moved-admin");
+            await AddTokensAsync(before, admin.Id!.Value, "nightly");
+            await before.UpdateAsync(async db => await new SecretStore(db, before.Services.GetRequiredService<IDataProtectionProvider>(), TimeProvider.System, NullLogger<SecretStore>.Instance)
+                .SetAsync("own.token", "synthetic", Ct));
+            archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+        }
+
+        SqliteConnection.ClearAllPools();
+        foreach (var suffix in Suffixes)
+        {
+            File.Delete(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName + suffix));
+        }
+
+        using (var fresh = Factory(data))
+        {
+            await StageAsync(fresh, await AdminAsync(fresh, "someone-else"), archive);
+        }
+
+        SqliteConnection.ClearAllPools();
+        using var after = Factory(data);
+        _ = after.Services;
+
+        Assert.True(after.Services.GetRequiredService<RestoreOutcomes>().Last is { Applied: true });
+        Assert.NotNull((await after.QueryAsync(db => db.ApiTokens.AsNoTracking().SingleAsync(Ct))).Revoked);
+    }
+
+    [Theory]
+    [InlineData("tokens changed, not recorded")]
+    [InlineData("copied")]
+    [InlineData("database moved aside")]
+    [InlineData("swapped, not recorded")]
+    [InlineData("swapped")]
+    public async Task A_crash_anywhere_around_the_swap_brings_no_token_back_and_still_says_so_once(string crash)
+    {
+        using var data = new TempDirectory();
+        using (var before = Factory(data))
+        {
+            var admin = await AdminAsync(before, "crash-tokens");
+            await AddTokensAsync(before, admin.Id!.Value, "revoked", "kept");
+            var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+            await before.UpdateAsync(db => db.ApiTokens.Where(t => t.Name == "revoked").ExecuteUpdateAsync(t => t.SetProperty(x => x.Revoked, DateTime.UtcNow), Ct));
+            await StageAsync(before, admin, archive);
+        }
+
+        SqliteConnection.ClearAllPools();
+        var stop = crash switch { "tokens changed, not recorded" => RestoreStep.Staged, "swapped" => RestoreStep.Swapped, _ => RestoreStep.Copied };
+        Assert.Null(await PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance, protection: null, stopAfter: stop));
+        var marker = PendingRestore.Read(data.Path)!;
+        Assert.Equal(stop, marker.Step);
+        SqliteConnection.ClearAllPools();
+        var live = Path.Combine(data.Path, DatabaseSetup.DatabaseFileName);
+        if (crash is "database moved aside" or "swapped, not recorded")
+        {
+            foreach (var suffix in Suffixes.Where(suffix => File.Exists(live + suffix)))
+            {
+                File.Move(live + suffix, Path.Combine(data.Path, BackupFolders.PreviousFolderName, marker.Previous!, DatabaseSetup.DatabaseFileName + suffix));
+            }
+        }
+
+        if (crash == "swapped, not recorded")
+        {
+            File.Move(Path.Combine(PendingRestore.Folder(data.Path), "files", BackupArchive.DatabasePath), live);
+        }
+
+        using var after = Factory(data);
+        _ = after.Services;
+
+        var outcome = after.Services.GetRequiredService<RestoreOutcomes>().Last;
+        Assert.True(outcome is { Applied: true, Problem: null });
+        var tokens = await after.QueryAsync(db => db.ApiTokens.AsNoTracking().ToDictionaryAsync(t => t.Name, Ct));
+        Assert.NotNull(tokens["revoked"].Revoked);
+        Assert.Null(tokens["kept"].Revoked);
+        Assert.Contains("\"revoked\"", Assert.Single(outcome.Warnings, warning => warning.StartsWith("1 API token was revoked", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.False(Directory.Exists(PendingRestore.Folder(data.Path)));
+    }
+
+    private static Task AddTokensAsync(HomePortFactory on, int userId, params string[] names) =>
+        on.UpdateAsync(async db =>
+        {
+            db.ApiTokens.AddRange(names.Select(name => new ApiToken
+            {
+                Name = name, TokenHash = ApiToken.HashOf(name), UserId = userId, Scopes = "read", Created = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(30),
+            }));
+            await db.SaveChangesAsync(Ct);
+        });
+
+    /// <summary>Overwrites the first page of <paramref name="table"/>, as a failing disk could.</summary>
+    internal static void Damage(string databasePath, string table)
+    {
+        long page, size;
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString()))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            // Everything into the file itself first.
+            command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
+            command.ExecuteNonQuery();
+            command.CommandText = "PRAGMA page_size";
+            size = (long)command.ExecuteScalar()!;
+            command.CommandText = $"SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = '{table}'";
+            page = (long)command.ExecuteScalar()!;
+        }
+
+        using var file = File.OpenWrite(databasePath);
+        file.Position = (page - 1) * size;
+        file.Write([.. Enumerable.Repeat((byte)0xAB, (int)size)]);
     }
 
     [Fact]
