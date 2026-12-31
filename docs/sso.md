@@ -60,7 +60,7 @@ sign-in that returns to a HomePort path (`?rd=/plex/web/`) goes through `/sso/pl
 the script hands over the new token, or removes one it stored for an earlier person (whose `mpt` may be long gone),
 before Plex Web loads, and then goes on to that path. With Plex SSO off the portal script only removes what it stored.
 A HomePort that never had Plex SSO configured never stored a token, so its sign-ins go straight on. It
-only ever continues to a path on HomePort (anything else goes to `/`); the sign-in flows check the return URL as before.
+only ever continues to a page on HomePort (anything else, the API included, goes to `/`); the sign-in flows check the return URL as before.
 Every return goes through it, `/signin/continue` included (that page redirects local targets without rendering);
 only a redirect to exactly `/sso/plex/continue` is left as it is.
 

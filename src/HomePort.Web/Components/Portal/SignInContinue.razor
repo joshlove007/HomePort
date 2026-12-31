@@ -2,7 +2,6 @@
 @layout SignInLayout
 @inject PasswordSignIn PasswordSignIn
 @inject NavigationManager Navigation
-@inject HomePort.Web.Gate.Proxy.GateConfig Gate
 
 @* After a sign-in form post the browser lands here first. A form post may only redirect to HomePort itself
    (Content-Security-Policy form-action 'self', which covers every redirect that follows), so returning to another
@@ -34,22 +33,16 @@
     private string? _target;
     private string _where = "your app";
 
-    // HomePort's own addresses that can redirect to another host: the gate's handshakes, a tab that opens elsewhere, and
-    // the starts of single sign-on, account linking and Trakt.
-    private static readonly PathString[] Leaving = ["/gate", "/tab", "/oidc", "/api"];
-
     /// <summary>
     /// Where a sign-in form post redirects: straight to a page of HomePort's, through this page for another host or an
-    /// address of HomePort's that may redirect to one.
+    /// address of HomePort's that redirects to one.
     /// </summary>
-    public static string AfterPost(string returnTo) =>
-        ReturnUrls.IsLocalPath(returnTo) && !MayLeave(returnTo) ? returnTo : $"{Path}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(returnTo)}";
-
-    private static bool MayLeave(string localPath)
+    public static string AfterPost(HttpRequest request, string returnTo)
     {
-        var end = localPath.IndexOfAny(['?', '#']);
-        var path = new PathString(end < 0 ? localPath : localPath[..end]);
-        return Leaving.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
+        var local = ReturnUrls.IsLocalPath(returnTo);
+        return local && !ReturnUrls.LeavesHomePort(request, returnTo)
+            ? ReturnUrls.PageOrHome(request, returnTo)
+            : $"{Path}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(returnTo)}";
     }
 
     protected override async Task OnInitializedAsync()
@@ -58,7 +51,7 @@
         var settings = await PasswordSignIn.GetSettingsAsync(HttpContext.RequestAborted);
         var target = await ReturnUrls.ResolveAsync(HttpContext, ReturnUrl, settings, HttpContext.RequestAborted);
         var local = ReturnUrls.IsLocalPath(target);
-        if (local && !MayLeave(target))
+        if (local && !ReturnUrls.LeavesHomePort(HttpContext.Request, target))
         {
             Navigation.NavigateTo(target);
             return;
@@ -67,14 +60,9 @@
         _target = target;
         if (!local)
         {
+            // The address named this host itself. For a HomePort address the page doesn't say which app it leads to:
+            // whoever opens it may not be signed in.
             _where = new Uri(target).Host;
-        }
-        else if (target.StartsWith(HomePort.Web.Gate.Proxy.GateHandshake.PortalPath + "?", StringComparison.OrdinalIgnoreCase) &&
-                 int.TryParse(Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(target[target.IndexOf('?', StringComparison.Ordinal)..])["app"],
-                     System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var app) &&
-                 Gate.Find(app) is { } route)
-        {
-            _where = route.Host;
         }
     }
 }

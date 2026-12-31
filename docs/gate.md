@@ -375,7 +375,9 @@ from an opaque origin, without the HomePort sign-in cookie, and the gate answers
 
 **Signing in with a password** posts a form, and HomePort's `form-action 'self'` also covers every redirect after that
 post. So the sign-in page never redirects straight to the handshake: `/signin/continue` starts it with a navigation of
-its own.
+its own. It does that only for other hosts and the few HomePort addresses that lead to one (`ReturnUrls.LeavesHomePort`:
+the handshakes, a tab, the starts of single sign-on and of linking Trakt); everything else gets a plain redirect. A return
+address in HomePort's API goes to the home page.
 
 **A docked app's frame** (a gated app paired with the Dock) can't show the sign-in page. The gate sends it to
 `/gate/dock-signin` on HomePort instead, which issues the code itself when the person is signed in to HomePort. It does so
