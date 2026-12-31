@@ -350,8 +350,7 @@ public sealed class EdgeTests : IAsyncDisposable
             using var fine = await one.SendAsync(Get(Portal, "/healthz"), Ct);
             Assert.Equal(HttpStatusCode.OK, fine.StatusCode);
             using var two = Client(out _);
-            // HttpClient notices at one moment or another that the connection is gone.
-            Assert.True(await Record.ExceptionAsync(() => two.SendAsync(Get(Portal, "/healthz"), Ct)) is HttpRequestException or SocketException);
+            await TurnedAwayAsync(() => two.SendAsync(Get(Portal, "/healthz"), Ct));
         }
 
         var until = Environment.TickCount64 + (long)Guard.TotalMilliseconds;
@@ -392,7 +391,7 @@ public sealed class EdgeTests : IAsyncDisposable
         var (first, second) = (HttpPorts.Single(uri => uri.Host == "127.0.0.1"), HttpPorts.Single(uri => uri.Host == "127.0.0.2"));
         using var client = new HttpClient();
         await Listeners.ApplyAsync(JsonSerializer.Serialize(Settings(HttpsState.Off, second.Host), JsonSerializerOptions.Web), Ct);
-        await Assert.ThrowsAsync<HttpRequestException>(() => client.GetStringAsync(new Uri(second, "/healthz"), Ct));
+        await TurnedAwayAsync(() => client.GetStringAsync(new Uri(second, "/healthz"), Ct));
         Assert.Equal("Healthy", await client.GetStringAsync(new Uri(first, "/healthz"), Ct));
         await Listeners.ApplyAsync(null, Ct);
         await HttpWorksAsync();
@@ -867,6 +866,13 @@ public sealed class EdgeTests : IAsyncDisposable
         {
             Assert.Equal("Healthy", await client.GetStringAsync(new Uri(address, "/healthz"), Ct));
         }
+    }
+
+    // HttpClient has another exception for a connection that's closed before it looked at it.
+    private static async Task TurnedAwayAsync(Func<Task> request)
+    {
+        var exception = await Record.ExceptionAsync(request);
+        Assert.True(exception is HttpRequestException or SocketException, exception?.ToString() ?? "It was answered.");
     }
 
     private static async Task<bool> OpensAsync(int port)
