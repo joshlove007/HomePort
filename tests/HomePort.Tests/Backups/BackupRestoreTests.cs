@@ -301,6 +301,8 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
         Assert.Null(await InScopeAsync(factory, services =>
             BackupsAdmin.SaveSettingsAsync(services, admin, new BackupSettings { Schedule = BackupSettings.Daily, KeepLast = 2 }, Ct)));
 
+        // The tests share a database: no run of another one counts here.
+        await InScopeAsync(factory, services => SaveLastRunAsync(services, null));
         var first = await InScopeAsync(factory, services => BackupScheduler.RunDueAsync(services, Ct));
         var second = await InScopeAsync(factory, services => BackupScheduler.RunDueAsync(services, Ct));
         await InScopeAsync(factory, services => BackupsAdmin.CreateBackupAsync(services, admin, Ct));
@@ -358,14 +360,15 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
         {
             File.Delete(ahead);
             File.Delete(BackupNote.PathFor(ahead));
+            await InScopeAsync(factory, services => SaveLastRunAsync(services, null));
             await InScopeAsync(factory, services => BackupsAdmin.SaveSettingsAsync(services, admin, new BackupSettings(), Ct));
         }
+    }
 
-        static async Task<bool> SaveLastRunAsync(IServiceProvider services, DateTime? lastRun)
-        {
-            await services.GetRequiredService<SettingsStore>().SaveAsync(BackupScheduleState.Section, new BackupScheduleState { LastRun = lastRun }, Ct);
-            return true;
-        }
+    private static async Task<bool> SaveLastRunAsync(IServiceProvider services, DateTime? lastRun)
+    {
+        await services.GetRequiredService<SettingsStore>().SaveAsync(BackupScheduleState.Section, new BackupScheduleState { LastRun = lastRun }, Ct);
+        return true;
     }
 
     [Fact]
