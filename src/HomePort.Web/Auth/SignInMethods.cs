@@ -35,7 +35,7 @@ internal static class SignInMethods
         if (await ShipMode.IsOnAsync(db, cancellationToken))
         {
             return user.IsLocalAccount
-                ? !string.IsNullOrEmpty(user.PasswordHash) && await TwoFactorUsableAsync(services.GetRequiredService<SecretStore>(), user, cancellationToken)
+                ? !string.IsNullOrEmpty(user.PasswordHash) && await CodeUsableAsync(services.GetRequiredService<SecretStore>(), user, cancellationToken)
                 : (await ShipTies.LoadAsync(db, cancellationToken)).Without(user.Id, withoutLinkIds, withoutDirectoryId).CanSignIn(user.Id) &&
                   await ShipWorksAsync(services, db, files, cancellationToken);
         }
@@ -52,7 +52,7 @@ internal static class SignInMethods
         {
             var provider = oidc.GetProvider(link.Provider);
             if (await SsoLinkWorksAsync(oidc, cache, certificates, secrets, files, link, cancellationToken) &&
-                await SsoTwoFactorMetAsync(db, secrets, link, provider, await StrictestGroupAsync(db, oidc.Global, provider, user, cancellationToken), user, cancellationToken))
+                await SsoTwoFactorMetAsync(db, secrets, link, provider, await StrictestGroupAsync(db, oidc.Global, provider, user, cancellationToken), user, files, cancellationToken))
             {
                 return true;
             }
@@ -65,7 +65,9 @@ internal static class SignInMethods
                            (user.GroupId > GroupLevels.CoAdmin || user.AuthSource == DirectoryIdentity.Provider) &&
                            links.Any(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && l.Subject == subject);
         var viaPassword = HasPassword(user, ldap);
-        return (viaDirectory || viaPassword) && await TwoFactorUsableAsync(secrets, user, cancellationToken);
+        // The Local account never signs in without its code.
+        return (viaDirectory || viaPassword) &&
+               await (user.IsLocalAccount ? CodeUsableAsync(secrets, user, cancellationToken) : TwoFactorUsableAsync(secrets, user, cancellationToken));
     }
 
     // SHIP sign-in is set up for the SHIP that HomePort follows, by the same rules as any link. Its own second step counts,
@@ -128,7 +130,7 @@ internal static class SignInMethods
     /// so the link isn't a way in.
     /// </summary>
     private static async Task<bool> SsoTwoFactorMetAsync(
-        HomePortDb db, SecretStore secrets, ExternalLogin link, OidcProviderSettings provider, int group, User user, CancellationToken cancellationToken)
+        HomePortDb db, SecretStore secrets, ExternalLogin link, OidcProviderSettings provider, int group, User user, SecretFiles files, CancellationToken cancellationToken)
     {
         if (!provider.TrustProviderTwoFactor && await secrets.ExistsAsync(PasswordSignIn.TotpSecretName(user.Id), cancellationToken))
         {
@@ -143,8 +145,8 @@ internal static class SignInMethods
         // A session from before this link was made proves nothing about it: it may be an earlier, since-replaced identity's.
         var method = OidcSessionInfo.MethodFor(link.Provider);
         var linked = link.Linked;
-        return provider.TrustProviderTwoFactor &&
-               await db.Sessions.AnyAsync(s => s.UserId == user.Id && s.Method == method && s.SecondFactor == OidcAssurance.ByProvider && s.Created >= linked, cancellationToken);
+        return provider.TrustProviderTwoFactor && (files.UnknownCounts ||
+               await db.Sessions.AnyAsync(s => s.UserId == user.Id && s.Method == method && s.SecondFactor == OidcAssurance.ByProvider && s.Created >= linked, cancellationToken));
     }
 
     /// <summary>
@@ -180,9 +182,9 @@ internal static class SignInMethods
         var files = new Dictionary<string, SecretFiles.Read>(StringComparer.Ordinal);
         foreach (var (preset, provider) in config.UsableProviders())
         {
-            if (SecretFileReference(provider) is { } reference)
+            if (await ReadFileAsync(secrets, preset.Id, provider, cancellationToken) is { } read)
             {
-                files[preset.Id] = new(reference, await secrets.ResolveAsync(OidcProviderSettings.SecretName(preset.Id), reference, cancellationToken) is { Length: > 0 });
+                files[preset.Id] = read;
             }
         }
 
@@ -192,6 +194,54 @@ internal static class SignInMethods
         }
 
         return new SecretFiles(files);
+    }
+
+    /// <summary>For <see cref="KeepAnAdminWayInAsync{T}"/>: whether the secret file a provider is about to be saved with can be read.</summary>
+    public static async Task<SecretFiles> PrepareSaveAsync(SecretStore secrets, string providerId, OidcProviderSettings submitted, CancellationToken cancellationToken) =>
+        await ReadFileAsync(secrets, providerId, submitted, cancellationToken) is { } read
+            ? new(new Dictionary<string, SecretFiles.Read>(StringComparer.Ordinal) { [providerId] = read }, unknownCounts: true)
+            : SecretFiles.UnknownCount;
+
+    private static async Task<SecretFiles.Read?> ReadFileAsync(SecretStore secrets, string providerId, OidcProviderSettings provider, CancellationToken cancellationToken) =>
+        SecretFileReference(provider) is { } reference
+            ? new(reference, await secrets.ResolveAsync(OidcProviderSettings.SecretName(providerId), reference, cancellationToken) is { Length: > 0 })
+            : null;
+
+    /// <summary>
+    /// Runs <paramref name="save"/>, a change to how people sign in, and refuses it when no active Admin could sign in after
+    /// it while one could before. Runs in the caller's write transaction, which a refusal rolls back. It judges what HomePort
+    /// itself knows and never asks a provider or the directory: whatever it can't tell counts as a way in, so an outage
+    /// doesn't block the save that repairs it.
+    /// </summary>
+    /// <param name="refuse">Makes the refusal from its message; <paramref name="save"/> returns null when it saved.</param>
+    public static async Task<T?> KeepAnAdminWayInAsync<T>(
+        IServiceProvider services, SecretFiles files, Func<string, T> refuse, Func<Task<T?>> save, CancellationToken cancellationToken)
+        where T : class
+    {
+        var could = await AnyAdminCanAsync(services, files, cancellationToken);
+        return await save() is { } refused ? refused
+            : could && !await AnyAdminCanAsync(services, files, cancellationToken) ? refuse(NoAdminLeft)
+            : null;
+    }
+
+    public const string NoAdminLeft =
+        "Not saved: no Admin could sign in any more. First set up the Local account under Admin > Single sign-on > Local account, or give an Admin another way to sign in that stays on.";
+
+    private static async Task<bool> AnyAdminCanAsync(IServiceProvider services, SecretFiles files, CancellationToken cancellationToken)
+    {
+        var admins = await services.GetRequiredService<HomePortDb>().Users.AsNoTracking()
+            .Where(u => u.GroupId == GroupLevels.Admin && !u.Locked && !u.Disabled)
+            .OrderByDescending(u => u.IsLocalAccount).ThenBy(u => u.Id)
+            .ToListAsync(cancellationToken);
+        foreach (var admin in admins)
+        {
+            if (await HasAnyAsync(services, admin, [], files, cancellationToken))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static async Task LoadDiscoveryAsync(OidcHttp oidc, OidcConfig config, CancellationToken cancellationToken)
@@ -222,7 +272,7 @@ internal static class SignInMethods
     /// confidential client or one whose mode no Admin chose yet, its client secret, stored or in its file, readable),
     /// and the discovery document sign-in has cached (what it checks the
     /// tokens' issuer against, and so what links are matched on) is complete and names the link's issuer. Without a
-    /// cached document the issuer isn't known, so the link doesn't count.
+    /// cached document the issuer isn't known, so the link doesn't count (unless <see cref="SecretFiles.UnknownCounts"/>).
     /// </summary>
     private static async Task<bool> SsoLinkWorksAsync(
         OidcConfig oidc, IMemoryCache? cache, EntraCertificate? certificates, SecretStore secrets, SecretFiles files, ExternalLogin link, CancellationToken cancellationToken)
@@ -236,9 +286,9 @@ internal static class SignInMethods
         var configured = !string.IsNullOrWhiteSpace(provider.ClientId) &&
                          preset.DiscoveryUrlFor(provider) is { } discoveryUrl &&
                          cache is not null &&
-                         OidcHttp.CachedDiscovery(cache, discoveryUrl) is { } discovery &&
-                         discovery.MissingField() is null &&
-                         discovery.Issuer == link.Issuer;
+                         (OidcHttp.CachedDiscovery(cache, discoveryUrl) is { } discovery
+                             ? discovery.MissingField() is null && discovery.Issuer == link.Issuer
+                             : files.UnknownCounts);
         if (!configured)
         {
             return false;
@@ -279,12 +329,22 @@ internal static class SignInMethods
 /// Whether each provider's client secret file could be read when <see cref="SignInMethods.PrepareAsync"/> looked, keyed by
 /// provider id and the reference it read. <see cref="None"/> counts no file-backed secret.
 /// </summary>
-internal sealed class SecretFiles(IReadOnlyDictionary<string, SecretFiles.Read> reads)
+/// <param name="unknownCounts">See <see cref="UnknownCounts"/>.</param>
+internal sealed class SecretFiles(IReadOnlyDictionary<string, SecretFiles.Read> reads, bool unknownCounts = false)
 {
+    /// <summary>Nothing was read, and what isn't known counts (<see cref="UnknownCounts"/>).</summary>
+    public static SecretFiles UnknownCount { get; } = new(new Dictionary<string, Read>(), unknownCounts: true);
+
+    /// <summary>
+    /// What HomePort can't tell without asking somebody else counts as working: a file nobody read, a provider whose
+    /// discovery document isn't cached, a second step that provider was trusted with but never proved.
+    /// </summary>
+    public bool UnknownCounts => unknownCounts;
+
     public static SecretFiles None { get; } = new(new Dictionary<string, Read>());
 
     internal sealed record Read(string Reference, bool Readable);
 
     public bool IsReadable(string providerId, string reference) =>
-        reads.TryGetValue(providerId, out var read) && read.Reference == reference && read.Readable;
+        reads.TryGetValue(providerId, out var read) && read.Reference == reference ? read.Readable : unknownCounts;
 }

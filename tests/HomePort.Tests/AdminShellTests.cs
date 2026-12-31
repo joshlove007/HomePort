@@ -88,6 +88,20 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     }
 
     [Theory]
+    [InlineData(GroupLevels.Admin, true)]
+    [InlineData(GroupLevels.CoAdmin, false)]
+    public async Task The_single_sign_on_page_leads_to_the_local_account_without_SHIP(int group, bool shown)
+    {
+        // "Not saved: no Admin could sign in any more" sends people there.
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync($"shell-local-account-{group}", group));
+
+        var html = await GetHtmlAsync(client, "/admin/oidc");
+
+        Assert.Equal(shown, System.Text.RegularExpressions.Regex.IsMatch(html, "<a [^>]*href=\"/admin/oidc/ship/local-account\"[^>]*>Local account</a>"));
+        Assert.Contains("Admin > Single sign-on > Local account", HomePort.Web.Auth.SignInMethods.NoAdminLeft, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("/admin/oidc", "Single sign-on · Admin · HomePort")]
     [InlineData("/admin/oidc/keycloak", "Keycloak · Single sign-on · Admin · HomePort")]
     [InlineData("/admin/oidc/ship/setup", "Sign in with SHIP · Admin · HomePort")]
