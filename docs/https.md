@@ -134,6 +134,9 @@ network. Then, on the HTTPS page, set the ports to **443** and **80** and choose
 
 **What changes, and what to do about it:**
 
+- **The `sysctls` line needs Linux 4.11 or later.** Look with `uname -r` on the server first: Synology's DSM 7.2 has 4.4 on many
+  models. The container doesn't start with that line there, and without it HomePort can't open 443 and 80 itself, since it
+  isn't root. Keep 8443 and 8081 in that case and leave the proxy in front.
 - **The default route has to be the LAN's**, or answers to visitors from the internet go out the wrong way. Check it:
 
   ```bash
