@@ -201,7 +201,7 @@ else if (_provider is not null)
             <StepUpField AllowWithoutFactor="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change this provider" />
         </MudPaper>
     }
-    <UnsavedChangesBar Dirty="@(_isAdmin && _saved.IsDirty(Snapshot))" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
+    <UnsavedChangesBar Dirty="@(_isAdmin && _saved.IsDirty(Snapshot))" Busy="_busy" CanSave="_confirmReady" OnSave="SaveAsync" OnDiscard="LoadAsync" />
     </ChildContent>
     </AdminPageShell>
 }
@@ -348,11 +348,11 @@ else if (_provider is not null)
             if (await OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, new Confirmation(_field is null ? null : await _field.TakeCodeAsync()), CancellationToken.None) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
-                if (refused == OidcAdminActions.ReenterClientSecret)
+                if (refused != OidcAdminActions.AdminOnly)
                 {
-                    // Nothing was saved; keep the form so the secret can be typed (or cleared) and saved again. Someone
-                    // may have changed the saved provider since this page loaded, so compare with what's saved now:
-                    // that shows the note and the secret field even while this form's own address is unchanged.
+                    // Nothing was saved; keep the form (a new client secret too) so it can be fixed, or confirmed again,
+                    // and saved. Someone may have changed the saved provider since this page loaded, so compare with
+                    // what's saved now: that shows the note and the secret field even while this form's own address is unchanged.
                     (_stored, _hasStoredSecret) = await OidcAdminActions.SavedProviderAsync(Scopes, _preset!.Id, CancellationToken.None);
                     return;
                 }

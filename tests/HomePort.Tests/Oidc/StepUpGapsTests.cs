@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
@@ -127,6 +128,64 @@ public sealed class StepUpGapsTests : IDisposable
         Assert.False(OidcLinkTickets.Take(cache, ticket, "other-session", "keycloak"));
         Assert.True(OidcLinkTickets.Take(cache, ticket, "session", "keycloak"));
         Assert.False(OidcLinkTickets.Take(cache, ticket, "session", "keycloak"));
+    }
+
+    [Fact]
+    public async Task A_link_that_cant_reach_the_provider_keeps_its_ticket_and_try_again_repeats_it()
+    {
+        await _test.ConfigureAsync();
+        var admin = await _test.AddUserAsync("josh", GroupLevels.Admin);
+        using var client = await _test.SignedInClientAsync(admin);
+        var (url, _) = await OidcLinkTickets.StartAsync(_test.Scopes, await CallerAsync(admin), "keycloak", null, "/admin/oidc", Ct);
+        var link = new Uri(url!.TrimStart('/'), UriKind.Relative);
+
+        _test.Idp.PlainHttpTokenEndpoint = true;
+        using (var down = await client.GetAsync(link, Ct))
+        {
+            Assert.NotEqual(HttpStatusCode.Redirect, down.StatusCode);
+            var page = await down.Content.ReadAsStringAsync(Ct);
+            Assert.Contains($"href=\"{HtmlEncoder.Default.Encode(url)}\">Try again</a>", page, StringComparison.Ordinal);
+        }
+
+        _test.Idp.PlainHttpTokenEndpoint = false;
+        using (var back = await client.GetAsync(link, Ct))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, back.StatusCode);
+            Assert.StartsWith(FakeIdp.Issuer, back.Headers.Location!.AbsoluteUri, StringComparison.Ordinal);
+        }
+
+        using var again = await client.GetAsync(link, Ct);
+        Assert.NotEqual(HttpStatusCode.Redirect, again.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_page_opened_earlier_that_changes_only_the_auto_redirect_leaves_access_as_saved_now()
+    {
+        await _test.ConfigureAsync();
+        var (_, caller) = await AdminAsync();
+        var loaded = await GlobalAsync();
+        var form = await GlobalAsync();
+
+        // Another tab turns off new accounts.
+        var other = await GlobalAsync();
+        other.AutoCreateUsers = false;
+        Assert.Null(await OidcAdminActions.SaveGlobalAsync(_test.Scopes, caller, other, new Confirmation(null), Ct));
+
+        // This tab, opened before that, only changes where sign-in goes first.
+        form.AutoRedirect = true;
+        form.AutoRedirectProvider = "keycloak";
+        Assert.Null(await OidcAdminActions.SaveGlobalAsync(_test.Scopes, caller, form, loaded, new Confirmation(null), Ct));
+
+        var saved = await GlobalAsync();
+        Assert.False(saved.AutoCreateUsers);
+        Assert.True(saved.AutoRedirect);
+
+        // A change it did ask about is saved as sent.
+        loaded = saved;
+        form = await GlobalAsync();
+        form.LinkExistingUsers = !form.LinkExistingUsers;
+        Assert.Null(await OidcAdminActions.SaveGlobalAsync(_test.Scopes, caller, form, loaded, new Confirmation(null), Ct));
+        Assert.Equal(form.LinkExistingUsers, (await GlobalAsync()).LinkExistingUsers);
     }
 
     [Fact]
@@ -260,6 +319,12 @@ public sealed class StepUpGapsTests : IDisposable
         OidcAdminActions.SaveProviderAsync(_test.Scopes, caller, "keycloak", settings, SecretStore.Masked, new Confirmation(code), Ct);
 
     private Task<List<string>> ActionsAsync() => _test.WithDbAsync(db => db.AuditLog.Select(a => a.Action).ToListAsync(Ct));
+
+    private async Task<OidcSettings> GlobalAsync()
+    {
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcSettings>(OidcSettings.Section, Ct);
+    }
 
     private static string Code() => Totp.Code(Totp32, Totp.StepAt(DateTimeOffset.UtcNow));
 }

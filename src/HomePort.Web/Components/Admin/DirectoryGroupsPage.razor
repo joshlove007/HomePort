@@ -291,7 +291,12 @@
         try
         {
             var code = confirmed && _field is not null ? await _field.TakeCodeAsync() : null;
-            await ChangeInScopeAsync((services, caller) => DirectoryGroupsAdmin.SaveAsync(services, caller, Time, settings, confirmed, code, CancellationToken.None), "Directory group mapping saved");
+            if (await ChangeInScopeAsync((services, caller) => DirectoryGroupsAdmin.SaveAsync(services, caller, Time, settings, confirmed, code, CancellationToken.None), "Directory group mapping saved") is not null)
+            {
+                // The edits stay. The mapping may have changed elsewhere, so compare with it as it's saved now: the
+                // confirmation then shows whenever the server asks for one.
+                _stored = (await ReadAsync(db => new SettingsStore(db, Time).GetAsync<LdapSettings>(LdapSettings.Section))).Groups;
+            }
         }
         finally
         {

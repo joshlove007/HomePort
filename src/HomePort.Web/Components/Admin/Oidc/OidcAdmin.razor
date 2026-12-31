@@ -295,7 +295,7 @@ else
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         _config = await OidcConfig.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None);
         _settings = _config.Global;
-        _stored = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcSettings>(OidcSettings.Section);
+        _stored = await ReadStoredAsync();
         _mappingRows = GroupMappingRows.From(_settings.GroupMappings);
         _expiry = OidcExpiry.All(_config, Certificates.Current, Time.GetUtcNow().UtcDateTime);
         _groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
@@ -307,6 +307,12 @@ else
         _ship = ShipSignIn.Find(_config, await ShipSignIn.AddressesAsync(db, store, CancellationToken.None));
         _layout = (await store.GetAsync<SigninSettings>(SigninSettings.Section)).Layout;
         _saved.Take(Snapshot);
+    }
+
+    private async Task<OidcSettings> ReadStoredAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcSettings>(OidcSettings.Section);
     }
 
     private RenderFragment ShipCard() => __builder =>
@@ -351,15 +357,25 @@ else
         _busy = true;
         try
         {
-            if (await OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, new Confirmation(NeedsConfirmation && _field is not null ? await _field.TakeCodeAsync() : null), CancellationToken.None) is { } refused)
+            var code = NeedsConfirmation && _field is not null ? await _field.TakeCodeAsync() : null;
+            if (await OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, _stored, new Confirmation(code), CancellationToken.None) is { } refused)
             {
+                // Keep what was typed: a wrong code or a change made elsewhere shouldn't cost the edits. Compare with the
+                // settings as they're stored now, so the confirmation shows when the server will ask for it.
                 Snackbar.Add(refused, Severity.Error);
-            }
-            else
-            {
-                Snackbar.Add("Saved", Severity.Success);
+                if (refused == OidcAdminActions.NotAllowed)
+                {
+                    await LoadAsync();
+                }
+                else
+                {
+                    _stored = await ReadStoredAsync();
+                }
+
+                return;
             }
 
+            Snackbar.Add("Saved", Severity.Success);
             await LoadAsync();
         }
         finally

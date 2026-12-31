@@ -53,8 +53,10 @@ internal static partial class OidcEndpoints
                     OidcLinkTickets.GiveBack(cache, ticket);
                 }
 
+                // "Try again" asks for this same link (with its ticket), not a sign-in.
                 LogStartFailed(Logger(http), exception, provider);
-                return OidcErrors.Page(http, exception is OidcConfigurationException ? exception.Message : "The identity provider can't be reached right now. Try again in a moment.");
+                return OidcErrors.Page(http, exception is OidcConfigurationException ? exception.Message : "The identity provider can't be reached right now. Try again in a moment.",
+                    retry: http.Request.Path + http.Request.QueryString);
             }
         }).RequireGroup(GroupLevels.AnySignedIn);
 

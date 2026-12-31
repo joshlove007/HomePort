@@ -60,6 +60,17 @@ internal static class OidcAdminActions
     /// </summary>
     public static Task<string?> SaveGlobalAsync(
         IServiceScopeFactory scopes, CurrentUser caller, OidcSettings submitted, Confirmation confirmation, CancellationToken cancellationToken) =>
+        SaveGlobalAsync(scopes, caller, submitted, loaded: null, confirmation, cancellationToken);
+
+    /// <summary>
+    /// <see cref="SaveGlobalAsync(IServiceScopeFactory, CurrentUser, OidcSettings, Confirmation, CancellationToken)"/> from
+    /// a form that started from <paramref name="loaded"/>. When the form changes nothing about who may sign in or which
+    /// group they get, those settings stay as they're stored now, so a page opened earlier can't undo another tab's change
+    /// without asking.
+    /// </summary>
+    public static Task<string?> SaveGlobalAsync(
+        IServiceScopeFactory scopes, CurrentUser caller, OidcSettings submitted, OidcSettings? loaded, Confirmation confirmation,
+        CancellationToken cancellationToken) =>
         InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
         {
             var group = await CurrentGroupAsync(db, caller, Now(services), cancellationToken);
@@ -72,6 +83,11 @@ internal static class OidcAdminActions
             var stored = await store.GetAsync<OidcSettings>(OidcSettings.Section, cancellationToken);
             if (current == GroupLevels.Admin)
             {
+                if (loaded is not null && !PrivilegeChanged(loaded, submitted))
+                {
+                    KeepAccess(stored, submitted);
+                }
+
                 var privileged = PrivilegeChanged(stored, submitted);
                 if (privileged && await confirmation.RequireAsync(AdminCall.ForPage(services, caller), ConfirmPurpose, cancellationToken) is { } refused)
                 {
@@ -319,6 +335,19 @@ internal static class OidcAdminActions
 
     private static bool SameTargets(OidcSettings stored, OidcSettings submitted) =>
         stored.DefaultGroupId == submitted.DefaultGroupId && SameMappings(stored.GroupMappings, submitted.GroupMappings);
+
+    // Everything PrivilegeChanged looks at, copied from what's stored.
+    private static void KeepAccess(OidcSettings stored, OidcSettings submitted)
+    {
+        submitted.Enabled = stored.Enabled;
+        submitted.AutoCreateUsers = stored.AutoCreateUsers;
+        submitted.LinkExistingUsers = stored.LinkExistingUsers;
+        submitted.DefaultGroupId = stored.DefaultGroupId;
+        submitted.GroupClaim = stored.GroupClaim;
+        submitted.GroupMappingMode = stored.GroupMappingMode;
+        submitted.UpdateGroupsOnLogin = stored.UpdateGroupsOnLogin;
+        submitted.GroupMappings = stored.GroupMappings is null ? null : new(stored.GroupMappings);
+    }
 
     /// <summary>Whether saving <paramref name="submitted"/> changes who may sign in or which group they get, so an Admin confirms it.</summary>
     internal static bool PrivilegeChanged(OidcSettings stored, OidcSettings submitted) =>

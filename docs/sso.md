@@ -320,7 +320,8 @@ sensitive actions** (Admins only) sets how:
 - **Accept single sign-on MFA instead of a HomePort code** (on by default), and how long it **counts for**: 15 minutes,
   1 hour (default), 12 hours or the whole session.
 
-A HomePort two-factor code always works for someone who has one.
+A HomePort two-factor code always works for someone who has one. Save stays off until you've confirmed, and a refused
+confirmation (a mistyped code, say) keeps what you typed so you can confirm again.
 
 Single sign-on counts only when all of these hold:
 
@@ -346,11 +347,13 @@ Anything that could later stand in for a HomePort code asks for the same check:
 - **Saving a sign-in provider**: any change to its settings or client secret, SHIP setup included. Saving it unchanged
   asks for nothing. One confirmation covers SHIP setup's two saves (the provider and turning single sign-on on).
 - **Who single sign-on lets in**: turning it on or off, new accounts, linking existing accounts, the default group and
-  the group mappings.
+  the group mappings. A save that changes none of these (only the auto-redirect, say) leaves them as they're saved now,
+  so a page opened before someone else's change doesn't undo it.
 - **A directory group mapping** that changes who becomes an Admin or Co-Admin (after the "Give admin rights?" question).
 - **Linking a sign-in to an Admin or Co-Admin account.** The page checks it and gives the link a one-time ticket for this
-  session and provider, good for 5 minutes. Someone with nothing to confirm with yet (no code, no single sign-on that
-  could count) links without one.
+  session and provider, good for 5 minutes. If the provider can't be reached, the ticket isn't used up: **Try again**
+  on the error page repeats the link. Someone with nothing to confirm with yet (no code, no single sign-on that could
+  count) links without one.
 - **Making someone an Admin or Co-Admin** on the Users page (adding them as one, or moving them up). A session through
   the admin API or the Organizr-compatible API is refused for this and told to use the Users page; tokens still need
   [`admin:high`](admin-api.md#adminhigh).
