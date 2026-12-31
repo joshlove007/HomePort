@@ -157,6 +157,12 @@ internal static partial class AuditAlerts
                     entry.Time, "protection-off:address:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
+            case Https.HttpsAdmin.UpdateAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "HomePort's own HTTPS changed",
+                    $"{By(entry)} changed where HomePort answers on HTTPS itself. The audit log says how. Change it back on Admin > Gate > HTTPS if this wasn't planned.",
+                    entry.Time, "protection-off:https:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
             case Auth.StepUpAdmin.WeakenAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Confirming sensitive actions was loosened",
                     $"{By(entry)} changed how sensitive actions are confirmed, so they now ask for less than before. " +

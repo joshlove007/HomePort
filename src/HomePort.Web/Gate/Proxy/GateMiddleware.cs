@@ -47,7 +47,8 @@ internal static partial class GateMiddleware
                     return;
                 }
 
-                route = config.MatchPath(context.Request.Path);
+                // At the server's own address there are no apps (EdgeRequests.IsLocal).
+                route = Https.EdgeRequests.IsLocal(context) ? null : config.MatchPath(context.Request.Path);
             }
 
             if (route is null)

@@ -465,6 +465,7 @@ internal static partial class PendingRestore
     internal static string? KeepAddress(string stagedPath, string? livePath)
     {
         string? json = null;
+        string? https = null;
         if (livePath is not null && new FileInfo(livePath).Length > 0)
         {
             using var live = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = livePath, Pooling = false }.ToString());
@@ -475,6 +476,8 @@ internal static partial class PendingRestore
             try
             {
                 json = read.ExecuteScalar() as string;
+                read.Parameters["$name"].Value = Https.HttpsSettings.Section;
+                https = read.ExecuteScalar() as string;
             }
             catch (SqliteException)
             {
@@ -505,22 +508,31 @@ internal static partial class PendingRestore
 
         dropped.Undo();
         var (settings, readable) = Address.AddressSettings.Parse(json);
+        // HomePort's own https goes with this server too: its ports, its address and the certificates in its tls folder.
+        https = settings.Pending?.Sections.Find(section => section.Section == Https.HttpsSettings.Section) is { } tried ? tried.Json : https;
+        KeepSection(connection, Https.HttpsSettings.Section, https);
         settings.Undo();
         var note = Address.AddressChanges.NotRestored(dropped.Saved, settings.Saved);
+        KeepSection(connection, Address.AddressSettings.Section, json is null || !readable ? null : JsonSerializer.Serialize(settings, Json));
+        return note;
+    }
+
+    // The archive's section gives way to this one, or to none.
+    private static void KeepSection(SqliteConnection connection, string name, string? json)
+    {
         using var write = connection.CreateCommand();
         write.CommandText = "DELETE FROM Settings WHERE Name = $name COLLATE NOCASE";
-        write.Parameters.AddWithValue("$name", Address.AddressSettings.Section);
+        write.Parameters.AddWithValue("$name", name);
         write.ExecuteNonQuery();
-        if (json is null || !readable)
+        if (json is null)
         {
-            return note;
+            return;
         }
 
         write.CommandText = "INSERT INTO Settings (Name, Json, Updated) VALUES ($name, $json, $updated)";
-        write.Parameters.AddWithValue("$json", JsonSerializer.Serialize(settings, Json));
+        write.Parameters.AddWithValue("$json", json);
         write.Parameters.AddWithValue("$updated", DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture));
         write.ExecuteNonQuery();
-        return note;
     }
 
     /// <summary>

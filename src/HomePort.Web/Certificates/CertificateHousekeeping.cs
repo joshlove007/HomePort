@@ -27,6 +27,9 @@ internal sealed partial class CertificateHousekeeping(
     /// <summary>A change's clean-up runs right after it. A mark older than this may have come with a restored backup.</summary>
     private static readonly TimeSpan FreshFor = TimeSpan.FromDays(1);
 
+    /// <summary>After every change to the certificates and every round, whether or not it worked.</summary>
+    public event Action? Ran;
+
     /// <summary>One round. A failure is logged and tried again within the hour, never thrown: the change before it is saved.</summary>
     public async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -56,6 +59,10 @@ internal sealed partial class CertificateHousekeeping(
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException or DbUpdateException or JsonException)
         {
             LogFailed(logger, exception.GetType().Name);
+        }
+        finally
+        {
+            Ran?.Invoke();
         }
     }
 

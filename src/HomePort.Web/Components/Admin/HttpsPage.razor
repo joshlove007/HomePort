@@ -1,0 +1,290 @@
+@page "/admin/gate/https"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("HTTPS", Icon = Icons.Material.Outlined.Https, Group = "Access", Parent = "/admin/gate", Order = 44)]
+@inherits AdminPage
+@implements IDisposable
+@using System.Net
+@using HomePort.Web.Address
+@using HomePort.Web.Admin
+@using HomePort.Web.Https
+@using HomePort.Web.Hosting
+@inject NavigationManager Navigation
+@inject HomePortOptions Options
+@inject AddressChanges Changing
+@inject EdgeListeners Listeners
+@inject SeenVisitors Visitors
+@inject IServiceProvider Services
+@inject IHttpContextAccessor Http
+
+<PageTitle>HTTPS · Admin · HomePort</PageTitle>
+
+<AdminPageShell Title="HTTPS" Docs="https.md"
+                Description="Let HomePort answer on HTTPS itself, with its own certificates, so it doesn't need another reverse proxy in front of it.">
+    <Actions>
+        <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.WorkspacePremium" Href="@CertificatesPage.Path">Certificates</MudButton>
+    </Actions>
+    <Help>
+        <p>
+            <strong>Testing</strong> opens HomePort's own HTTPS port next to the way people reach it now. Nothing is redirected and your reverse proxy
+            keeps working, so you can try addresses and certificates first.
+        </p>
+        <p>In a container, the ports also have to be published in Compose, once. The guide has the lines to add.</p>
+    </Help>
+    <ChildContent>
+        @if (_saved is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <MudStack Spacing="4">
+                @if (_waiting)
+                {
+                    <MudAlert Severity="Severity.Warning" id="hp-https-waiting">
+                        The change is in use, but undoes itself unless you confirm that HomePort still works.
+                        <MudLink Href="@AddressEndpoints.PagePath">Confirm or undo it</MudLink>
+                    </MudAlert>
+                }
+                <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-https-state">
+                    <div class="hp-settings-card-head">
+                        <MudText Typo="Typo.h6" HtmlTag="h2">HomePort's own HTTPS</MudText>
+                        <StatusBadge Status="@Badge.Status" Label="@Badge.Label" />
+                    </div>
+                    <MudText Class="hp-settings-card-help">@StateWords</MudText>
+                    @if (_saved.State != HttpsState.Off && _status.Problem is { } problem)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3" role="alert">@problem</MudAlert>
+                    }
+                    <MudSwitch T="bool" Value="@(_state == HttpsState.Testing)" ValueChanged="on => _state = on ? HttpsState.Testing : HttpsState.Off" Color="Color.Primary"
+                               Disabled="Locked" Label="Test HTTPS next to the reverse proxy" id="hp-https-testing" />
+                    @if (_state != HttpsState.Off && Options.Address.PortalHost is null)
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
+                            HomePort doesn't know its public address, so it won't answer to any name here. Set it on
+                            <MudLink Href="@AddressEndpoints.PagePath">Address and network</MudLink> first.
+                        </MudAlert>
+                    }
+                </MudPaper>
+
+                <MudPaper Outlined="true" Class="pa-4 hp-settings-card">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="hp-settings-card-title">Where it answers</MudText>
+                    <MudText Class="hp-settings-card-help">
+                        The ports HomePort opens itself. In a container that shares the server's address, Docker publishes them as 443 and 80. One with an
+                        address of its own needs 443 and 80 here.
+                    </MudText>
+                    <MudGrid Spacing="3">
+                        <MudItem xs="12" sm="6"><MudNumericField T="int" @bind-Value="_port" Min="1" Max="65535" Label="HTTPS port" Disabled="Locked" HideSpinButtons="true" /></MudItem>
+                        <MudItem xs="12" sm="6"><MudNumericField T="int" @bind-Value="_redirectPort" Min="1" Max="65535" Label="Port for plain http" Disabled="Locked" HideSpinButtons="true" /></MudItem>
+                    </MudGrid>
+                    <MudSelect T="string" @bind-Value="_address" Label="Only on this address" Class="mt-3" Disabled="Locked"
+                               HelperText="For a container with its own address on your network. HomePort's http port is closed there then, and the change waits for you to confirm it.">
+                        <MudSelectItem T="string" Value="string.Empty">Every address</MudSelectItem>
+                        @foreach (var choice in _choices)
+                        {
+                            <MudSelectItem T="string" Value="choice">@choice</MudSelectItem>
+                        }
+                    </MudSelect>
+                    @if (_address.Length == 0)
+                    {
+                        <MudTextField T="string" @bind-Value="_localAddress" Immediate="true" Label="This server's address at home" Placeholder="@(SuggestedAddress ?? "192.168.1.10")" Class="mt-3" Disabled="Locked"
+                                      HelperText="Where you can still sign in from home when the public name or its certificate doesn't work. HomePort can't find this out from inside a container." />
+                    }
+                    @if (_saved.State != HttpsState.Off && _saved.LocalUrl is { } local)
+                    {
+                        <MudText Typo="Typo.body2" Class="mt-3">
+                            At home, try <MudLink Href="@local" Target="_blank" rel="noopener">@local</MudLink>. Your browser warns about the certificate, because nobody
+                            can sign one for an address like this. If Docker shows the port under another number, use that one.
+                        </MudText>
+                    }
+                </MudPaper>
+
+                @if (Dirty)
+                {
+                    <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-https-save">
+                        <StepUpField @key="_attempt" @ref="_stepUp" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" />
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="SaveAsync" Disabled="@(_busy || !_ready)">Save</MudButton>
+                        <MudButton Variant="Variant.Text" Class="ml-2 mt-3" OnClick="LoadAsync" Disabled="_busy">Discard</MudButton>
+                    </MudPaper>
+                }
+
+                <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-https-visitors">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="hp-settings-card-title">Who HomePort sees</MudText>
+                    <MudText Class="hp-settings-card-help">
+                        Rules for people at home, tokens limited to a network and sign-in limits need visitors' real addresses. Docker and some routers hide them.
+                    </MudText>
+                    @if (You is { } you)
+                    {
+                        <MudAlert Severity="@(you.Why is null ? Severity.Success : Severity.Warning)" Dense="true" id="hp-https-you">
+                            <strong>You came in through @Door(you.Door)</strong>, and @Words(you).
+                            @if (you.Door == VisitorDoor.Https && you.Why == UnknownPeer.Gateway)
+                            {
+                                <span>If you're at home, your DNS there probably gives HomePort's name your public address, so you come back in through the
+                                router. Let it answer HomePort's and your apps' names with HomePort's address at home.</span>
+                            }
+                        </MudAlert>
+                    }
+                    @if (_saved.State != HttpsState.Off)
+                    {
+                        <MudText Typo="Typo.subtitle2" HtmlTag="h3" Class="mt-4">Latest visitors</MudText>
+                        @if (_latest.Count == 0)
+                        {
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary">Nobody yet since HomePort started.</MudText>
+                        }
+                        else
+                        {
+                            <ul class="ml-5">
+                                @foreach (var seen in _latest)
+                                {
+                                    <li>
+                                        <MudText Typo="Typo.body2">
+                                            <strong>@(seen.Visitor.Address ?? $"Unknown ({seen.Visitor.Peer ?? "no address"})")</strong>@(seen.Visitor.AtHome ? ", at home" : null),
+                                            through @Door(seen.Visitor.Door), <LocalTime Value="seen.Last" />
+                                        </MudText>
+                                    </li>
+                                }
+                            </ul>
+                        }
+                        <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="() => _latest = Visitors.Latest()">Refresh</MudButton>
+                    }
+                </MudPaper>
+            </MudStack>
+        }
+    </ChildContent>
+</AdminPageShell>
+
+@code {
+    public const string Path = "/admin/gate/https";
+
+    private HttpsSettings? _saved;
+    private EdgeStatus _status = EdgeStatus.Closed;
+    private IReadOnlyList<VisitorSeen> _latest = [];
+    private IReadOnlyList<string> _choices = [];
+    private HttpsState _state;
+    private int _port;
+    private int _redirectPort;
+    private string _address = string.Empty;
+    private string? _localAddress;
+    private bool _waiting;
+    private bool _busy;
+    private bool _ready;
+    private int _attempt;
+    private StepUpField? _stepUp;
+
+    /// <summary>What the request for this page looked like; its live connection doesn't have one.</summary>
+    [PersistentState]
+    public SeenVisitor? You { get; set; }
+
+    private bool Locked => _busy || _waiting;
+
+    private bool Dirty => _saved is { } saved && (_state != saved.State || _port != saved.Port || _redirectPort != saved.RedirectPort ||
+        _address != (saved.Address ?? string.Empty) || (_address.Length == 0 && (_localAddress ?? string.Empty).Trim() != (saved.LocalAddress ?? string.Empty)));
+
+    private (AdminStatus Status, string Label) Badge =>
+        _saved!.State == HttpsState.Off ? (AdminStatus.Off, "Off")
+        : _status is { Https: true, Redirect: true } ? (AdminStatus.Ok, "Testing")
+        : _status.Problem is null ? (AdminStatus.NeedsSetup, "Opening the ports")
+        : (AdminStatus.NeedsSetup, "Not answering");
+
+    private string StateWords => _saved!.State == HttpsState.Off
+        ? "Off: people reach HomePort through your reverse proxy, as before."
+        : "HomePort answers on HTTPS for its own names and your apps' names. Nothing sends people there, and everything that worked still does.";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Http.HttpContext is { WebSockets.IsWebSocketRequest: false } http && !RendererInfo.IsInteractive)
+        {
+            You = EdgeRequests.Describe(http);
+        }
+
+        await base.OnInitializedAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await base.OnAfterRenderAsync(firstRender);
+        if (firstRender)
+        {
+            Listeners.Changed += OnChanged;
+            Changing.Changed += OnConfirmed;
+        }
+    }
+
+    private protected override async Task LoadAsync()
+    {
+        var (json, pending) = await ReadAsync(async db =>
+            ((await db.Settings.FindAsync(HttpsSettings.Section))?.Json, (await AddressSettings.ReadAsync(db, CancellationToken.None)).Settings.Pending));
+        _saved = HttpsSettings.Parse(json) ?? new HttpsSettings();
+        _waiting = pending?.Sections.Exists(section => section.Section == HttpsSettings.Section) == true;
+        (_state, _port, _redirectPort) = (_saved.State, _saved.Port, _saved.RedirectPort);
+        (_address, _localAddress) = (_saved.Address ?? string.Empty, _saved.LocalAddress);
+        _choices = [.. HttpsAdmin.Choices(Services).Concat(_saved.Address is { } chosen ? [chosen] : []).Distinct()];
+        _status = Listeners.Status;
+        _latest = Visitors.Latest();
+        (_ready, _attempt) = (false, _attempt + 1);
+    }
+
+    // Only shown as an example: the Admin decides.
+    private string? SuggestedAddress =>
+        IPAddress.TryParse(new Uri(Navigation.BaseUri).Host.Trim('[', ']'), out var address) && !IPAddress.IsLoopback(address) ? address.ToString() : null;
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            var code = _stepUp is null ? null : await _stepUp.TakeCodeAsync();
+            var edit = new HttpsEdit(_state, _port, _redirectPort, _address, _address.Length == 0 ? _localAddress : null);
+            var host = new Uri(Navigation.BaseUri).IdnHost;
+            if (await ChangeInScopeAsync((services, caller) => HttpsAdmin.SaveAsync(AdminCall.ForPage(services, caller), edit, host, code, CancellationToken.None), "HTTPS settings saved") is null)
+            {
+                await Changing.RefreshAsync();
+                await LoadAsync();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void OnChanged() => _ = InvokeAsync(() =>
+    {
+        _status = Listeners.Status;
+        StateHasChanged();
+    });
+
+    // Confirmed or undone elsewhere. What's being typed stays.
+    private void OnConfirmed() => _ = InvokeAsync(async () =>
+    {
+        if (_waiting && !_busy)
+        {
+            await LoadAsync();
+            StateHasChanged();
+        }
+    });
+
+    private static string Door(VisitorDoor door) => door switch
+    {
+        VisitorDoor.Https => "HomePort's own HTTPS",
+        VisitorDoor.Redirect => "the port for plain http",
+        _ => "HomePort's http port, where the reverse proxy comes in",
+    };
+
+    private static string Words(SeenVisitor visitor) => visitor.Why switch
+    {
+        null => $"HomePort sees your address as {visitor.Address}{(visitor.AtHome ? ", at home" : ", from the internet")}",
+        UnknownPeer.TrustedProxy => $"HomePort only sees your reverse proxy ({visitor.Peer}), which didn't say who you are",
+        UnknownPeer.ThisServer => $"HomePort sees this server itself ({visitor.Peer}), not you",
+        UnknownPeer.Gateway => $"HomePort only sees a gateway ({visitor.Peer}), which hides your address. That's Docker or your router",
+        UnknownPeer.ContainerNetwork => $"HomePort only sees an address in the container's own network ({visitor.Peer}), which hides yours",
+        UnknownPeer.CannotTell => $"HomePort can't tell whether {visitor.Peer} is your address, because it can't read this server's networks",
+        _ => "HomePort sees no address at all",
+    };
+
+    public void Dispose()
+    {
+        Listeners.Changed -= OnChanged;
+        Changing.Changed -= OnConfirmed;
+    }
+}

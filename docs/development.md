@@ -2008,8 +2008,7 @@ an old copy) goes in `PendingRestore.ClearedTables`; a new folder of uploads und
 
 ### Certificates
 
-`Certificates/` ([certificates.md](certificates.md)) holds the certificates HomePort will serve. Nothing listens on HTTPS
-yet.
+`Certificates/` ([certificates.md](certificates.md)) holds the certificates HomePort serves on [its own HTTPS](#https).
 
 - `CertificatesAdmin` makes every change: an Admin on the page, confirmed with `FreshCode`, never a token. The `certificates`
   settings section (`CertificateSettings`) holds only public facts.
@@ -2024,6 +2023,20 @@ yet.
 - A change that lets go of a key puts its file in `CertificateSettings.Discard` in the same save, and its caller runs
   `CertificateHousekeeping.RunAsync` after the commit, which deletes it. A crash in between only delays that to the next
   start.
+
+### HTTPS
+
+`Https/` ([https.md](https.md)) opens HomePort's own HTTPS port and a plain http port beside it, off by default.
+
+- They're Kestrel endpoints in a configuration source of their own (`EdgeEndpoints`), added once HomePort has started. Any
+  endpoint that's there at startup would take the place of `ASPNETCORE_URLS` and `ASPNETCORE_HTTP_PORTS`. So don't add one in
+  code or in `Kestrel:Endpoints`.
+- Nothing about them may keep HomePort from starting or its http port from working. Kestrel doesn't report a port it couldn't
+  open, so `EdgeListeners` connects to it and looks whether that arrives.
+- `EdgeRequests` is the first middleware. A request on these ports has its forwarded headers dropped and the connection's
+  own address, or **none** when `HostNetworks` says it can't be a visitor's. So code that reads `RemoteIpAddress` must take
+  `null` as "unknown", never as "this machine". `EdgeRequests.Is(http)` tells the two doors apart.
+- Tests set `Address` to `127.0.0.1`, so nothing listens on other addresses, and `HostNetworks.Read` to made-up networks.
 
 ## Secrets
 

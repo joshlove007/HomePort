@@ -998,9 +998,9 @@ Later, not settled in detail: `PUT /gate/apps/owned`, your whole list of apps in
 
 ## Certificates
 
-This is contract C26, which Rigging builds against ([#261](https://github.com/joshlove007/HomePort/issues/261)). **HomePort
-keeps these certificates but doesn't use them yet:** it can't answer on HTTPS itself, so `inUse` is always `false`. The code
-`certificates.last-one` and the alerts `certificate.unusable` and `certificate.expiring` come with HTTPS.
+This is contract C26, which Rigging builds against ([#261](https://github.com/joshlove007/HomePort/issues/261)). They're
+for [HomePort's own HTTPS](https.md), which is off by default. The code `certificates.last-one` and the alerts
+`certificate.unusable` and `certificate.expiring` come once HTTPS can be more than tested.
 
 For a tool that gets certificates for HomePort, such as Rigging. **HomePort makes the private key and never gives it out.**
 The tool asks for a signing request (CSR), has it signed, and sends back the certificate with its chain. All of that is
@@ -1121,8 +1121,7 @@ compares, because devices use their own copy.
   there, its `fingerprint` always.
 - `lastRefusal` is about the request in `pending`: why its latest chain was refused. It's `null` again once that request
   is answered, replaced or gone.
-- `inUse` means HTTPS is listening and at least one address uses it. While HomePort doesn't listen on HTTPS itself, it's
-  always `false`.
+- `inUse` means HTTPS is listening and at least one address uses it. While HTTPS is off, it's `false`.
 
 **`state`.** An id that has had a certificate is in the first of these that applies, with `pending` filled in under any of
 them:
@@ -1211,6 +1210,15 @@ In [`GET /gate/capabilities`](#what-this-homeport-can-do), which a token with `g
 - `kinds`: which certificates HomePort accepts through them. `public` is one from an authority that the system HomePort
   runs on trusts. Others may follow, such as one from your own authority.
 - The family is left out when HomePort can't keep certificates, for example because it can't write to its key folder.
+
+## HTTPS
+
+[HomePort's own HTTPS](https.md) is changed on its page only. The API reads it:
+
+| Call | Scope | Answer |
+| --- | --- | --- |
+| `GET /https` | `read` | `state` (`off`, `testing`), `port`, `redirectPort`, `address`, `localUrl`, `listening`, `redirectListening`, `problem`, and `you`: who HomePort takes this call to be from |
+| `GET /https/visitors` | `audit:read` | `visitors`: the latest 30 addresses HomePort saw, and why one is unknown. Kept in memory only, and empty while HTTPS is off. |
 
 ## Overview and diagnostics
 

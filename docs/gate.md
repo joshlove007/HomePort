@@ -1124,8 +1124,8 @@ HomePort as the proxy. Those options say **Needs HomePort as the proxy** in the 
 
 ## Certificates
 
-HomePort doesn't answer on HTTPS itself yet, so the reverse proxy in front of it serves the certificates for these hosts.
-*Certificates* on the gate page is where HomePort's own are kept ready: [certificates.md](certificates.md).
+The reverse proxy in front of HomePort serves the certificates for these hosts. HomePort can also answer on HTTPS itself, for
+now to try it out next to the proxy: [HomePort's own HTTPS](https.md), with [its own certificates](certificates.md).
 
 ## Who can change it
 

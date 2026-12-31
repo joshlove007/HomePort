@@ -1,11 +1,10 @@
 # Certificates
 
-*Admin › Access › Gate › Certificates* (`/admin/gate/certificates`, Admins only) keeps the certificates HomePort will
-serve itself, and decides which address uses which.
+*Admin › Access › Gate › Certificates* (`/admin/gate/certificates`, Admins only) keeps the certificates HomePort serves
+itself, and decides which address uses which.
 
-> **Not in use yet.** This version of HomePort can't answer on HTTPS, so nothing on this page changes how people reach it.
-> The reverse proxy in front of HomePort keeps serving its own certificate. The page is there so the certificates are
-> ready when HTTPS can be turned on ([#261](https://github.com/joshlove007/HomePort/issues/261)).
+> They're only used by [HomePort's own HTTPS](https.md), which is off by default. A reverse proxy in front of HomePort keeps
+> serving its own certificate.
 
 These aren't the CA certificates HomePort uses to check *other* servers. Those are on the Homepage and Sign-in pages.
 

@@ -29,7 +29,7 @@ internal static class CertificatesApiEndpoints
     internal sealed record PendingView(string RequestId, IReadOnlyList<string> Names, DateTime Created, DateTime Expires);
 
     /// <param name="Names">With the fields up to the fingerprint, null for an id that never had a certificate.</param>
-    /// <param name="InUse">HTTPS is on and an address uses it. HomePort can't listen on HTTPS yet, so it's always false.</param>
+    /// <param name="InUse">HomePort answers on HTTPS now and at least one address uses it.</param>
     internal sealed record CertificateView(
         string Id, string Owner, IReadOnlyList<string>? Names, string? Issuer, DateTime? NotBefore, DateTime? NotAfter, string? Fingerprint,
         string State, bool InUse, IReadOnlyList<string> UsedFor, VersionView? Previous, PendingView? Pending, CertificateRefusal? LastRefusal);
@@ -101,11 +101,11 @@ internal static class CertificatesApiEndpoints
     }
 
     private static async Task<IResult> ListAsync(AdminCall call, CancellationToken cancellationToken) =>
-        TypedResults.Ok(new CertificateList([.. (await CertificateOverview.ReadAsync(call.Services, cancellationToken)).Certificates.Select(View)]));
+        TypedResults.Ok(new CertificateList([.. (await CertificateOverview.ReadAsync(call.Services, cancellationToken)).Certificates.Select(row => View(call, row))]));
 
     private static async Task<IResult> GetAsync(AdminCall call, string id, CancellationToken cancellationToken) =>
         (await CertificateOverview.ReadAsync(call.Services, cancellationToken)).Certificates.FirstOrDefault(row => row.Item.Id == id) is { } row
-            ? ETags.With(TypedResults.Ok(View(row)), CertificatesAdmin.ETagOf(row.Item, row.HasPendingKey))
+            ? ETags.With(TypedResults.Ok(View(call, row)), CertificatesAdmin.ETagOf(row.Item, row.HasPendingKey))
             : CertificatesAdmin.NoSuch.ToProblem();
 
     private static async Task<IResult> AskAsync(AdminCall call, HttpRequest http, CertificateHousekeeping housekeeping, CancellationToken cancellationToken)
@@ -170,7 +170,7 @@ internal static class CertificatesApiEndpoints
 
         await housekeeping.RunAsync(CancellationToken.None);
         var version = applied!.Item.Current?.RequestId == requestId ? applied.Item.Current : applied.Item.Previous;
-        return ETags.With(TypedResults.Ok(new ChainApplied(true, version!.Routine, View(applied))), CertificatesAdmin.ETagOf(applied.Item, applied.HasPendingKey));
+        return ETags.With(TypedResults.Ok(new ChainApplied(true, version!.Routine, View(call, applied))), CertificatesAdmin.ETagOf(applied.Item, applied.HasPendingKey));
     }
 
     private static Task<IResult> DeletePreviousAsync(
@@ -195,12 +195,12 @@ internal static class CertificatesApiEndpoints
     }
 
     // The database's words for the current certificate, also when its key isn't here any more: state says so.
-    private static CertificateView View(CertificateStatus row)
+    private static CertificateView View(AdminCall call, CertificateStatus row)
     {
         var (item, current, previous) = (row.Item, row.Item.Current, row.Item.Previous);
         return new CertificateView(
             item.Id, item.Owner, current?.Names, current?.Issuer, current?.NotBefore, current?.NotAfter, current?.Fingerprint,
-            row.State, InUse: false, row.UsedFor,
+            row.State, InUse: call.Services.GetRequiredService<Https.EdgeListeners>().Status.Https && row.UsedFor.Count > 0, row.UsedFor,
             previous is null ? null : new VersionView(previous.Names, previous.Issuer, previous.NotBefore, previous.NotAfter, previous.Fingerprint),
             row.HasPendingKey ? new PendingView(item.Pending!.Id, item.Pending.Names, item.Pending.Created, item.Pending.Expires) : null,
             row.HasPendingKey ? item.LastRefusal : null);
