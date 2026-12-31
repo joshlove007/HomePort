@@ -1,0 +1,432 @@
+@page "/admin/oidc/ship/people"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Users and groups from SHIP", Icon = Icons.Material.Filled.Groups, Group = "Sign-in", Parent = "/admin/oidc", Order = 32)]
+@inherits AdminPage
+@using HomePort.Web.Auth.ShipDirectory
+
+<PageTitle>Users and groups from SHIP · Admin · HomePort</PageTitle>
+@* In the body: a page's HeadContent would replace the layout's (only one shows). *@
+<link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
+
+<AdminPageShell Parent="/admin/oidc" Title="Users and groups from SHIP" Wide="true"
+                Description="See what would change if HomePort followed the people and groups in SHIP. This is a preview: it never changes an account."
+                Docs="sso.md#users-and-groups-from-ship">
+    <Help>
+        <p>
+            Choose which SHIP group gives which HomePort level. When someone is in more than one, the best level counts.
+            Groups inside groups count too. HomePort remembers a group by its id in the directory, so renaming it in SHIP
+            is fine.
+        </p>
+        <p>
+            People are matched by that same kind of id first. If an account has never signed in with SHIP, its user name
+            decides, and a matching email address is only ever a hint.
+        </p>
+    </Help>
+    <Actions>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ReadShipAsync" Disabled="@(_busy || _saved is null)">
+            @(_reading ? "Reading SHIP…" : _snapshot is null ? "Read from SHIP" : "Read again")
+        </MudButton>
+    </Actions>
+    <ChildContent>
+        @if (_saved is null)
+        {
+            <div aria-busy="true">
+                <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="200px" Class="hp-access-skeleton" />
+            </div>
+        }
+        else
+        {
+            <div class="d-flex align-center gap-2 mb-4" aria-live="polite">
+                <StatusBadge Status="State.Status" Label="@State.Label" Detail="@State.Detail" />
+            </div>
+            @if (_problem is { } problem)
+            {
+                <MudAlert Severity="Severity.Warning" Class="mb-4">@problem</MudAlert>
+            }
+            @if (!_hasLocalAccount)
+            {
+                <MudAlert Severity="Severity.Info" Class="mb-4">
+                    HomePort can't follow SHIP without a way in when SHIP is down. <MudLink Href="@LocalAccountPage.Path">Set up the Local account</MudLink> first.
+                </MudAlert>
+            }
+            else
+            {
+                <MudText Typo="Typo.body2" Class="mb-4">When SHIP is down, the <MudLink Href="@LocalAccountPage.Path" Typo="Typo.body2">Local account</MudLink> still gets in.</MudText>
+            }
+
+            @if (_snapshot is { HasTotals: false })
+            {
+                <MudAlert Severity="Severity.Warning" Class="mb-4">
+                    SHIP needs an update before HomePort can follow it. When a group in this version's settings for HomePort is renamed, its people disappear from the
+                    answer without a warning, and it would look as if they had left.
+                </MudAlert>
+            }
+
+            @if (_snapshot is not null)
+            {
+                <MudCard Outlined="true" Class="mb-4">
+                    <MudCardContent>
+                        <MudText Typo="Typo.h6" HtmlTag="h2">Levels</MudText>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">Leave a level empty when no SHIP group should give it. Saving only keeps these choices.</MudText>
+                        <MudStack Spacing="4">
+                            @foreach (var choice in _choices)
+                            {
+                                var state = _plan?.Levels.FirstOrDefault(l => l.GroupId == choice.GroupId);
+                                <div @key="choice.GroupId">
+                                    <MudAutocomplete T="Guid?" Value="choice.ShipGroupId" ValueChanged="@(id => Pick(choice, id))" Label="@GroupLabels.Name(choice.GroupId, _groups)"
+                                                     SearchFunc="SearchAsync" ToStringFunc="GroupName" Clearable="true" ResetValueOnEmptyText="true" MaxItems="50"
+                                                     Variant="Variant.Outlined" Margin="Margin.Dense" HelperText="@LevelText(state)" />
+                                    @if (state is { CoversEveryone: true })
+                                    {
+                                        <MudAlert Severity="@(choice.GroupId <= GroupLevels.CoAdmin ? Severity.Error : Severity.Info)" Class="mt-2">@EveryoneText(state, choice.GroupId)</MudAlert>
+                                    }
+                                    @if (state is { Frozen: true } || Missing(choice).Count > 0)
+                                    {
+                                        <MudAlert Severity="@(state is { Frozen: true } ? Severity.Warning : Severity.Info)" Class="mt-2">
+                                            @if (state is { Frozen: true })
+                                            {
+                                                @MissingText(state)
+                                            }
+                                            @if (Missing(choice).Count > 0)
+                                            {
+                                                <MudCheckBox T="bool" Value="choice.Accepted.Count > 0" ValueChanged="@(on => Accept(choice, on))" Dense="true"
+                                                             Label="@AcceptText(Missing(choice))" />
+                                            }
+                                        </MudAlert>
+                                    }
+                                </div>
+                            }
+                        </MudStack>
+                    </MudCardContent>
+                </MudCard>
+            }
+
+            @if (_plan is { } plan && _local is { } local)
+            {
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">What would change</MudText>
+                @if (plan.Levels.Count == 0)
+                {
+                    <MudAlert Severity="Severity.Info" Class="mb-4">Choose a SHIP group for at least the @GroupLabels.Name(GroupLevels.Admin, _groups) level to see the preview.</MudAlert>
+                }
+                else
+                {
+                    @if (!plan.HasAdmin)
+                    {
+                        <MudAlert Severity="Severity.Warning" Class="mb-4">HomePort can't find an Admin in SHIP's answer. Link the @GroupLabels.Name(GroupLevels.Admin, _groups) level to a group with someone in it.</MudAlert>
+                    }
+                    @if (plan.UnknownIds > 0)
+                    {
+                        <MudAlert Severity="Severity.Warning" Class="mb-4">
+                            @Count(plan.UnknownIds, "account is", "accounts are") tied to a person in SHIP, but SHIP's answer has none of those people. SHIP is probably
+                            connected to a different directory now. HomePort doesn't match these accounts by user name, because the names may belong to other people.
+                        </MudAlert>
+                    }
+                    <MudTextField T="string" Value="_search" ValueChanged="Search" Immediate="true" DebounceInterval="250" Clearable="true" Label="Find a person"
+                                  Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-4 hp-access-search" />
+                    @foreach (var section in _sections)
+                    {
+                        var rows = ShipPreview.Search(section.Rows, _search);
+                        var pages = (rows.Count + PageRows - 1) / PageRows;
+                        var page = Math.Clamp(_pages.GetValueOrDefault(section.Title, 1), 1, Math.Max(pages, 1));
+                        <MudCard Outlined="true" Class="mb-4" @key="section.Title">
+                            <MudCardContent>
+                                <MudText Typo="Typo.subtitle1" HtmlTag="h3">@section.Title (@(rows.Count == section.Rows.Count ? $"{rows.Count}" : $"{rows.Count} of {section.Rows.Count}"))</MudText>
+                                @if (rows.Count > 0)
+                                {
+                                    <MudSimpleTable Dense="true" Class="mt-2 hp-ship-preview">
+                                        <thead><tr><th>Name</th><th>Now</th><th>With SHIP</th><th>Matched by</th><th>Note</th></tr></thead>
+                                        <tbody>
+                                            @foreach (var row in rows.Skip((page - 1) * PageRows).Take(PageRows))
+                                            {
+                                                <tr>
+                                                    <td>@row.Name@(string.IsNullOrWhiteSpace(row.DisplayName) || row.DisplayName == row.Name ? null : $" ({row.DisplayName})")</td>
+                                                    <td data-label="Now">@LevelName(row.Before)</td>
+                                                    <td data-label="With SHIP">@LevelName(row.After)</td>
+                                                    <td data-label="Matched by">@(row.AccountId is null || row.ShipId is null ? "–" : row.ByName ? "User name" : "SHIP id")</td>
+                                                    <td class="hp-ship-preview-note">
+                                                        @if (row.NeedsTick)
+                                                        {
+                                                            <strong>Check that this is the same person. </strong>
+                                                        }
+                                                        @if (row.MaybeNotAPerson)
+                                                        {
+                                                            <strong>No email address: is this a person? It may be a service account. </strong>
+                                                        }
+                                                        @row.Detail
+                                                    </td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </MudSimpleTable>
+                                }
+                                @if (pages > 1)
+                                {
+                                    <MudPagination Count="pages" Selected="page" SelectedChanged="@(to => _pages[section.Title] = to)" Class="mt-2" aria-label="@($"Pages of {section.Title}")" />
+                                }
+                            </MudCardContent>
+                        </MudCard>
+                    }
+
+                    <MudCard Outlined="true" Class="mb-4">
+                        <MudCardContent>
+                            <MudText Typo="Typo.subtitle1" HtmlTag="h3">What would stop working</MudText>
+                            <ul class="hp-access-links">
+                                @foreach (var line in Stops(plan, local))
+                                {
+                                    <li>@line</li>
+                                }
+                            </ul>
+                        </MudCardContent>
+                    </MudCard>
+                }
+            }
+
+            @if (_saved.IsDirty(Snapshot))
+            {
+                <MudPaper Outlined="true" Class="pa-4 mt-4">
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">These groups will decide who is an Admin, so saving needs a second factor.</MudText>
+                    <StepUpField AllowWithoutFactor="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" />
+                </MudPaper>
+            }
+            <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" CanSave="@(_confirmReady && _snapshot is not null)" OnSave="SaveAsync" OnDiscard="Discard" />
+        }
+    </ChildContent>
+</AdminPageShell>
+
+@code {
+    public const string Path = "/admin/oidc/ship/people";
+
+    private const int PageRows = 50;
+
+    private sealed class Choice
+    {
+        public int GroupId { get; init; }
+
+        public Guid? ShipGroupId { get; set; }
+
+        /// <summary>The missing groups that were on the page when the Admin ticked them as taken out on purpose.</summary>
+        public List<Guid> Accepted { get; set; } = [];
+    }
+
+    private FormSnapshot? _saved;
+    private ShipDirectorySettings _stored = new();
+    private List<Group> _groups = [];
+    private List<Choice> _choices = [];
+    private ShipSnapshot? _snapshot;
+    private string? _issuer;
+    private ShipLocalState? _local;
+    private ShipPlan? _plan;
+    private List<ShipPreviewSection> _sections = [];
+    private readonly Dictionary<string, int> _pages = [];
+    private string? _search;
+    private Dictionary<int, List<ShipNestedGroup>> _missing = [];
+    private string? _problem;
+    private bool _busy;
+    private bool _reading;
+    private bool _hasLocalAccount;
+    private StepUpField? _field;
+    private bool _confirmReady;
+
+    private object Snapshot => _choices;
+
+    private (AdminStatus Status, string? Label, string? Detail) State =>
+        _problem is not null ? (AdminStatus.Problem, null, "SHIP couldn't be read")
+        : _plan?.Levels.Any(l => l.Frozen) == true ? (AdminStatus.Problem, null, "a group is missing")
+        : _plan?.Rows.Any(r => r.NeedsSorting) == true ? (AdminStatus.Problem, null, "some people need sorting out")
+        : _stored.Links.Count == 0 ? (AdminStatus.NeedsSetup, null, "no levels linked yet")
+        : (AdminStatus.Off, null, "preview only");
+
+    private protected override async Task LoadAsync()
+    {
+        (_stored, _groups, _hasLocalAccount) = await ReadAsync(async db =>
+            (await new SettingsStore(db, Time).GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section), await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
+                await db.Users.AnyAsync(u => u.IsLocalAccount)));
+        Discard();
+    }
+
+    // Back to what's saved.
+    private void Discard()
+    {
+        _choices = [.. _groups.Where(g => ShipDirectoryAdmin.CanLink(g.Id)).Select(g => new Choice { GroupId = g.Id, ShipGroupId = _stored.Links.FirstOrDefault(l => l.GroupId == g.Id)?.ShipGroupId })];
+        _saved ??= new FormSnapshot();
+        _saved.Take(Snapshot);
+        Replan();
+    }
+
+    private async Task ReadShipAsync()
+    {
+        _busy = _reading = true;
+        try
+        {
+            // The last answer goes away first: a failed read mustn't leave an old preview standing.
+            (_snapshot, _plan, _local) = (null, null, null);
+            (_snapshot, _issuer, _problem) = await ShipDirectoryAdmin.ReadShipAsync(Scopes, Caller, CancellationToken.None);
+            if (_snapshot is not null)
+            {
+                _local = await ReadAsync(db => ShipDirectoryAdmin.LocalStateAsync(db, new SettingsStore(db, Time), _issuer!, Time.GetUtcNow().UtcDateTime, CancellationToken.None));
+            }
+
+            FindMissing();
+            // A tick only counts for the groups that were on the page. Another set has to be looked at again.
+            if (_snapshot is not null)
+            {
+                foreach (var choice in _choices.Where(c => !ShipDirectoryAdmin.StillAccepted(c.Accepted, Missing(c))))
+                {
+                    choice.Accepted = [];
+                }
+            }
+
+            Replan();
+        }
+        finally
+        {
+            _busy = _reading = false;
+        }
+    }
+
+    private IEnumerable<ShipLinkChoice> Chosen => _choices.Where(c => c.ShipGroupId is not null).Select(c => new ShipLinkChoice(c.GroupId, c.ShipGroupId!.Value, c.Accepted));
+
+    private void Replan()
+    {
+        FindMissing();
+        _plan = _snapshot is null || _local is null ? null : ShipPlanner.Plan(_snapshot, ShipDirectoryAdmin.Draft(_stored, Chosen, _snapshot), _local.Accounts);
+        _sections = _plan is null ? [] : ShipPreview.Sections(_plan);
+        _pages.Clear();
+    }
+
+    private void FindMissing() =>
+        _missing = _snapshot is not { } snapshot ? []
+            : _choices.Where(c => c.ShipGroupId is not null).ToDictionary(c => c.GroupId, c => ShipDirectoryAdmin.CanAccept(_stored, c.ShipGroupId!.Value, snapshot));
+
+    private List<ShipNestedGroup> Missing(Choice choice) => _missing.GetValueOrDefault(choice.GroupId) ?? [];
+
+    private void Search(string? text)
+    {
+        _search = text;
+        _pages.Clear();
+    }
+
+    private void Pick(Choice choice, Guid? id)
+    {
+        if (choice.ShipGroupId != id)
+        {
+            (choice.ShipGroupId, choice.Accepted) = (id, []);
+            Replan();
+        }
+    }
+
+    private void Accept(Choice choice, bool on)
+    {
+        choice.Accepted = on ? [.. Missing(choice).Select(n => n.Id)] : [];
+        Replan();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_snapshot is not { } snapshot || _issuer is not { } issuer)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var code = _field is null ? null : await _field.TakeCodeAsync();
+            await ChangeInScopeAsync((services, caller) => ShipDirectoryAdmin.SaveAsync(services, caller, Time, snapshot, issuer, [.. Chosen], code, CancellationToken.None), "Levels saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task<IEnumerable<Guid?>> SearchAsync(string? text, CancellationToken cancellationToken) =>
+        Task.FromResult<IEnumerable<Guid?>>(
+        [
+            .. _snapshot!.Groups.Values
+                .Where(g => !g.Hidden && (string.IsNullOrWhiteSpace(text) || g.Name!.Contains(text.Trim(), StringComparison.OrdinalIgnoreCase)))
+                .OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(g => (Guid?)g.Id),
+        ]);
+
+    // Two groups can have the same name, and then only the id tells them apart.
+    private string GroupName(Guid? id)
+    {
+        if (id is not { } known)
+        {
+            return string.Empty;
+        }
+
+        var name = _snapshot?.Groups.GetValueOrDefault(known)?.Name ?? _stored.Links.FirstOrDefault(l => l.ShipGroupId == known)?.Name;
+        return name is null ? known.ToString()
+            : _snapshot?.Groups.Values.Count(g => string.Equals(g.Name, name, StringComparison.OrdinalIgnoreCase)) > 1 ? $"{name} ({known})"
+            : name;
+    }
+
+    private static string? LevelText(ShipLevelState? state) => state switch
+    {
+        null => null,
+        { GroupMissing: true } => "SHIP doesn't list this group.",
+        _ => $"{Count(state.People, "person", "people")}{(state.Nested.Count > 0 ? $", including people in {Count(state.Nested.Count, "group", "groups")} inside it" : null)}",
+    };
+
+    private static string MissingText(ShipLevelState state) =>
+        state.GroupMissing
+            ? $"SHIP no longer lists {Named(state.Name, state.ShipGroupId)}. It may have been renamed, deleted or taken off the list of groups HomePort may see. Nobody loses this level because of it. Put it back in SHIP, or pick another group here."
+            : $"SHIP no longer lists {string.Join(", ", state.MissingInside.Select(n => Named(n.Name, n.Id)))} inside this group. People who had the level through it keep it. Check in SHIP whether it was renamed or left out by mistake.";
+
+    private string EveryoneText(ShipLevelState state, int level)
+    {
+        var who = state.People == state.Everyone ? $"everybody in SHIP ({state.People} people)" : $"nearly everybody in SHIP ({state.People} of {state.Everyone} people)";
+        return level <= GroupLevels.CoAdmin
+            ? $"This would make {who} {GroupLabels.Name(level, _groups)}. Pick a group that holds only the people who should be."
+            : $"This group holds {who}, so they all get at least this level. Groups like Domain Users always hold everyone.";
+    }
+
+    // Names every group, because the tick is for exactly these.
+    private static string AcceptText(List<ShipNestedGroup> missing) =>
+        $"I took {string.Join(", ", missing.Select(n => Named(n.Name, n.Id)))} out on purpose. People who had this level through {(missing.Count == 1 ? "it" : "them")} may lose it.";
+
+    private static string Named(string? name, Guid id) => name is null ? $"a group with id {id}" : $"\"{name}\"";
+
+    private static string Count(int count, string one, string many) => $"{count} {(count == 1 ? one : many)}";
+
+    private string LevelName(int? level) => level is { } id ? GroupLabels.Name(id, _groups) : "No access";
+
+    private static IEnumerable<string> Stops(ShipPlan plan, ShipLocalState local)
+    {
+        if (plan.PasswordUsers.Count > 0)
+        {
+            var names = string.Join(", ", plan.PasswordUsers.Take(20)) + (plan.PasswordUsers.Count > 20 ? $" and {plan.PasswordUsers.Count - 20} more" : null);
+            yield return $"Signing in with a HomePort password, for {names}. They'd sign in with SHIP. That includes apps and scripts that send a user name and password to HomePort (POST /api/v2/login).";
+        }
+
+        if (local.DirectoryPasswords)
+        {
+            yield return "Signing in to HomePort with a directory (LDAP) password. People would sign in with SHIP.";
+        }
+
+        if (local.Jellyfin)
+        {
+            yield return local.JellyfinQuickConnect
+                ? "Signing people in to Jellyfin with the password they typed. HomePort would use Quick Connect instead, which needs a Jellyfin API key and the same user name there."
+                : "Signing people in to Jellyfin. HomePort does it with the password they typed. Turn on Quick Connect for single sign-on to keep it.";
+        }
+
+        if (local.Seerr)
+        {
+            yield return "Signing people in to Seerr with the password they typed. It keeps working for people with a linked Plex account, or through Jellyfin's Quick Connect.";
+        }
+
+        foreach (var (token, owner) in plan.StoppedTokens)
+        {
+            yield return $"The API token \"{token}\" of {owner}, who would no longer be an Admin.";
+        }
+
+        if (plan.PasswordUsers.Count == 0 && !local.DirectoryPasswords && !local.Jellyfin && !local.Seerr && plan.StoppedTokens.Count == 0)
+        {
+            yield return "Nothing that HomePort knows of.";
+        }
+    }
+}

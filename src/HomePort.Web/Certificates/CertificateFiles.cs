@@ -26,6 +26,7 @@ internal sealed class CertificateFiles(HomePortOptions options, IDataProtectionP
     private const string ChainSuffix = ".pem";
     private const string TemporaryPrefix = ".new-";
     private const string AsidePrefix = "aside-";
+    private const string ProbePrefix = "probe-";
     private const string AsideDate = "yyyy-MM-dd";
 
     /// <summary>In such a folder: the days HomePort ran since, one per line.</summary>
@@ -229,12 +230,40 @@ internal sealed class CertificateFiles(HomePortOptions options, IDataProtectionP
                 .Select(path => (IsDay: DateOnly.TryParseExact(Path.GetFileName(path)[AsidePrefix.Length..], AsideDate, CultureInfo.InvariantCulture, DateTimeStyles.None, out var day), day, path))
                 .Where(aside => aside.IsDay).Select(aside => (aside.day, aside.path)).OrderByDescending(aside => aside.day)];
 
+    /// <summary>Whether a key could be kept here now, by writing something and deleting it again.</summary>
+    /// <remarks>Several may ask at once, so each has a file of its own, which <see cref="DeleteHalfWritten"/> leaves alone.</remarks>
+    public bool CanWrite()
+    {
+        try
+        {
+            PrivateDirectory.Ensure(Folder);
+            var probe = Path.Combine(Folder, ProbePrefix + NewName());
+            try
+            {
+                using var stream = BackupFolders.CreatePrivate(probe);
+                stream.Write([0]);
+                stream.Flush(flushToDisk: true);
+            }
+            finally
+            {
+                BackupFolders.TryDelete(probe);
+            }
+
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Deletes half-written files a crash left. Only while no change is running (inside a write transaction).</summary>
     public void DeleteHalfWritten()
     {
         if (Directory.Exists(Folder))
         {
-            foreach (var path in Directory.EnumerateFiles(Folder, TemporaryPrefix + "*"))
+            var oldProbes = Directory.EnumerateFiles(Folder, ProbePrefix + "*").Where(path => DateTime.UtcNow - File.GetLastWriteTimeUtc(path) > TimeSpan.FromHours(1));
+            foreach (var path in Directory.EnumerateFiles(Folder, TemporaryPrefix + "*").Concat(oldProbes))
             {
                 BackupFolders.TryDelete(path);
             }

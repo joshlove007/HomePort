@@ -250,7 +250,7 @@ else
     {
         _settings = await PasswordSignIn.GetSettingsAsync(Aborted);
         if (_settings.RetireLegacySessionCookie && !SessionCookie.UsesSecureName(HttpContext) &&
-            Uri.TryCreate(Options.PublicUrl, UriKind.Absolute, out var publicUrl) && publicUrl.Scheme == Uri.UriSchemeHttps)
+            Uri.TryCreate(Options.Address.PublicUrlFor(HttpContext), UriKind.Absolute, out var publicUrl) && publicUrl.Scheme == Uri.UriSchemeHttps)
         {
             Navigation.NavigateTo(publicUrl.GetLeftPart(UriPartial.Authority) + HttpContext.Request.PathBase + HttpContext.Request.Path + HttpContext.Request.QueryString, forceLoad: true);
             return;

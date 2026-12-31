@@ -551,3 +551,52 @@
   color: var(--mud-palette-text-secondary);
   font-size: .8125rem;
 }
+
+/* SHIP preview on phones: each person is a block, with the note right under the name instead of off to the right. */
+.hp-ship-preview td:first-child,
+.hp-ship-preview-note {
+  min-width: 9rem;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 599.98px) {
+  .hp-ship-preview.mud-simple-table table thead {
+    display: none;
+  }
+
+  .hp-ship-preview.mud-simple-table table,
+  .hp-ship-preview.mud-simple-table table tbody {
+    display: block;
+  }
+
+  .hp-ship-preview.mud-simple-table table tbody tr {
+    display: flex;
+    flex-direction: column;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--mud-palette-lines-default);
+  }
+
+  .hp-ship-preview.mud-simple-table table tbody tr > td {
+    order: 2;
+    padding: 2px 0;
+    border: 0;
+  }
+
+  .hp-ship-preview.mud-simple-table table tbody tr > td:first-child {
+    order: 0;
+    font-weight: 500;
+  }
+
+  .hp-ship-preview.mud-simple-table table tbody tr > td.hp-ship-preview-note {
+    order: 1;
+  }
+
+  .hp-ship-preview.mud-simple-table table tbody tr > td.hp-ship-preview-note:empty {
+    display: none;
+  }
+
+  .hp-ship-preview td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--mud-palette-text-secondary);
+  }
+}

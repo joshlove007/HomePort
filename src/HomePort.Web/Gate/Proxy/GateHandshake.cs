@@ -148,8 +148,9 @@ internal static class GateHandshake
         var cookieEnd = now + CookieLifetime < sessionEnd ? now + CookieLifetime : sessionEnd;
         // The host is part of it: an app moved to another name (the tab editor can) leaves no cookie behind that would let
         // whatever answers at the old name in.
+        // Over plain http it says so: it may have been read on the network, so it opens nothing under the https name.
         var value = Protector(http, CookiePurpose).Protect(string.Join('|', route.Id.ToString(CultureInfo.InvariantCulture), route.Host, sessionId,
-            cookieEnd.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
+            cookieEnd.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)) + (UsesSecureNames(http) ? string.Empty : "|http"));
         http.Response.Cookies.Append(CookieName(http, HostCookie), value, Options(http, expires: cookieEnd));
         http.Response.Cookies.Delete(CookieName(http, StateCookie), Options(http));
         http.Response.Headers.CacheControl = "no-store";
@@ -167,7 +168,8 @@ internal static class GateHandshake
     public static async Task<ForwardAuthIdentity> ReadHostCookieAsync(HttpContext http, GateRoute route, CancellationToken cancellationToken)
     {
         if (ReadCookie(http, CookieName(http, HostCookie)) is not { } cookie ||
-            Unprotect(http, CookiePurpose, cookie)?.Split('|') is not [var app, var host, var sessionId, var exp] ||
+            Unprotect(http, CookiePurpose, cookie)?.Split('|') is not [var app, var host, var sessionId, var exp, .. var plain] ||
+            (plain.Length > 0 && UsesSecureNames(http)) ||
             app != route.Id.ToString(CultureInfo.InvariantCulture) || host != route.Host ||
             !long.TryParse(exp, NumberStyles.None, CultureInfo.InvariantCulture, out var expiresAt))
         {
@@ -271,12 +273,12 @@ internal static class GateHandshake
         return value;
     }
 
-    /// <summary><paramref name="name"/> with the <c>__Host-</c> prefix when HomePort's public URL is https.</summary>
+    /// <summary><paramref name="name"/> with the <c>__Host-</c> prefix when HomePort's public URL is https (while a change waits, the one this request belongs to).</summary>
     public static string CookieName(HttpContext http, string name) =>
         UsesSecureNames(http) ? SecurePrefix + name : name;
 
     private static bool UsesSecureNames(HttpContext http) =>
-        http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl?.Trim().StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true;
+        HomePort.Web.Address.AddressSnapshot.IsHttps(http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http));
 
     // Host-only (no Domain) and Path=/, as the __Host- prefix requires; Secure whenever the names are prefixed.
     internal static CookieOptions Options(HttpContext http, DateTimeOffset? expires = null, TimeSpan? maxAge = null) => new()

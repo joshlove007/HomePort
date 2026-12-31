@@ -134,7 +134,7 @@ internal static class PasswordRecovery
         // (user name, principal name, primary address) come first, so ones that only list it can't crowd them out.
         var ids = await UserIdentity.HoldersAsync(db, identifier, MatchLimit, cancellationToken);
         ids.AddRange(await UserIdentity.ListingAsync(db, identifier, ids, MatchLimit - ids.Count, cancellationToken));
-        var found = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id)).ToListAsync(cancellationToken);
+        var found = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id) && !u.IsLocalAccount).ToListAsync(cancellationToken);
         var users = found.OrderBy(u => ids.IndexOf(u.Id)).ToList();
         if (users.Count == 0)
         {

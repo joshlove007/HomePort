@@ -84,8 +84,11 @@ internal sealed partial class PasswordSignIn(
     /// call <see cref="CompleteAsync"/> after any two-factor check. Every failure counts towards the lockout of the
     /// account, however it was named. The directory is asked with the account's own user name once the typed name found
     /// it, so the bind, the directory link and the lockout are the same whichever name was typed.
+    /// The Local account (<see cref="LocalAccount"/>) is an unknown name here: it signs in at its own page. Only its own
+    /// session, <paramref name="signedInAs"/>, may check its password (the lock screen, confirming a change).
     /// </summary>
-    public async Task<PasswordCheck> CheckPasswordAsync(HttpContext http, SigninSettings settings, string? username, string? password, CancellationToken cancellationToken)
+    public async Task<PasswordCheck> CheckPasswordAsync(
+        HttpContext http, SigninSettings settings, string? username, string? password, CancellationToken cancellationToken, int? signedInAs = null)
     {
         var ip = ClientIp(http);
         if ((username?.Length ?? 0) > MaxNameLength || (password?.Length ?? 0) > MaxPasswordLength)
@@ -97,7 +100,7 @@ internal sealed partial class PasswordSignIn(
         }
 
         var name = NormalizeUsername(username);
-        var local = name.Length == 0 ? null : await FindUserAsync(name, cancellationToken);
+        var local = name.Length == 0 ? null : await FindUserAsync(name, cancellationToken, signedInAs);
         var account = local is null ? SignInThrottle.AccountKey(name) : SignInThrottle.AccountKey(local.Id);
         if (throttle.IsLockedOut(ip, account))
         {
@@ -299,6 +302,21 @@ internal sealed partial class PasswordSignIn(
             return SignInStatus.LockedOut;
         }
 
+        if (await UseCodeAsync(user, code, expectedStamp, cancellationToken))
+        {
+            return SignInStatus.Success;
+        }
+
+        var status = (await FailAsync(ip, account, user, settings, cancellationToken)).Status;
+        return status == SignInStatus.LockedOut ? SignInStatus.LockedOut : SignInStatus.Failed;
+    }
+
+    /// <summary>
+    /// Uses up a TOTP or recovery code, as <see cref="CheckTwoFactorAsync"/> describes, without its lockout: false when it
+    /// isn't right. The caller limits how often that may be tried.
+    /// </summary>
+    public async Task<bool> UseCodeAsync(User user, string? code, string expectedStamp, CancellationToken cancellationToken)
+    {
         var secret = await secrets.GetAsync(TotpSecretName(user.Id), cancellationToken);
         if (string.IsNullOrEmpty(secret))
         {
@@ -317,18 +335,17 @@ internal sealed partial class PasswordSignIn(
         }
         else if (Totp.Match(secret, code, time.GetUtcNow(), user.TotpLastStep) is { } step && await ConsumeStepAsync(user, step, expectedStamp, cancellationToken))
         {
-            return SignInStatus.Success;
+            return true;
         }
 
         if (await ConsumeRecoveryCodeAsync(user, code, expectedStamp, cancellationToken))
         {
             Audit(user, "signin.recovery-code", null);
             await db.SaveChangesAsync(cancellationToken);
-            return SignInStatus.Success;
+            return true;
         }
 
-        var status = (await FailAsync(ip, account, user, settings, cancellationToken)).Status;
-        return status == SignInStatus.LockedOut ? SignInStatus.LockedOut : SignInStatus.Failed;
+        return false;
     }
 
     /// <summary>
@@ -361,7 +378,7 @@ internal sealed partial class PasswordSignIn(
 
         user.LastLogin = time.GetUtcNow().UtcDateTime;
         // The session's id goes with the entry, so the security alerts check this sign-in's own browser and network.
-        Audit(user, "signin.ok", $"method={method} ip={ClientIp(http)}", session.Id);
+        Audit(user, method == LocalAccount.Method ? LocalAccount.UsedAction : "signin.ok", $"method={method} ip={ClientIp(http)}", session.Id);
         await db.SaveChangesAsync(cancellationToken);
         throttle.RecordSuccess(SignInThrottle.AccountKey(user.Id), SignInThrottle.AccountKey(user.Username));
         await hooks.RunSignedInAsync(new SignInEvent(http, user, method, password, new Dictionary<string, string>()), cancellationToken);
@@ -450,8 +467,8 @@ internal sealed partial class PasswordSignIn(
         return unknown ? null : false;
     }
 
-    private Task<User?> FindUserAsync(string name, CancellationToken cancellationToken) =>
-        UserIdentity.FindForSignInAsync(db, name, cancellationToken);
+    private async Task<User?> FindUserAsync(string name, CancellationToken cancellationToken, int? signedInAs = null) =>
+        await UserIdentity.FindForSignInAsync(db, name, cancellationToken) is { } user && (!user.IsLocalAccount || user.Id == signedInAs) ? user : null;
 
     /// <summary>
     /// Copies what the directory says about the person who just signed in to their account (see <see cref="IdentitySync"/>),

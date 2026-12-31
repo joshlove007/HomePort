@@ -119,7 +119,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 {
     public const string RoutePrefix = "homeport-gate-";
     public const string AppIdMetadata = "homeport.gateAppId";
-    private const string ExternalSection = "gate.reload";
+    private const string ExternalSection = GatedApp.ReloadSection;
 
     private readonly SemaphoreSlim _checking = new(1, 1);
     private long _version;
@@ -132,7 +132,11 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 
     /// <summary>Lets a running web app see a gate change committed by the separate CLI process.</summary>
     public static Task PublishAsync(IServiceProvider services, CancellationToken cancellationToken) =>
-        services.GetRequiredService<SettingsStore>().SaveAsync(ExternalSection, new ReloadStamp { Value = Guid.NewGuid().ToString("N") }, cancellationToken);
+        PublishAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+
+    /// <inheritdoc cref="PublishAsync(IServiceProvider, CancellationToken)"/>
+    public static Task PublishAsync(SettingsStore settings, CancellationToken cancellationToken) =>
+        settings.SaveAsync(ExternalSection, new ReloadStamp { Value = Guid.NewGuid().ToString("N") }, cancellationToken);
 
     /// <summary>Reads the shared stamp only when another connection committed; reloads the routes if the CLI changed the gate.</summary>
     public async Task CheckExternalAsync(IServiceProvider services, CancellationToken cancellationToken)
@@ -204,19 +208,19 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     }
 
     /// <summary>HomePort's own host from <see cref="HomePortOptions.PublicUrl"/>, lower case; never proxied.</summary>
-    public string? PortalHost { get; } = PublicHost(options.PublicUrl);
+    public string? PortalHost => options.Address.PortalHost;
 
     /// <summary>
     /// HomePort's origin from <see cref="HomePortOptions.PublicUrl"/> (never from a request): what the framing rewrite
     /// allows. Should it ever be unusable, only framing stops (apps keep their own headers); routing never depends on it.
     /// </summary>
-    public string? PortalOrigin { get; } = PublicOrigin(options.PublicUrl);
+    public string? PortalOrigin => options.Address.PortalOrigin;
 
     /// <summary>
     /// <c>HomePort__FrameAncestors</c>: whoever may frame HomePort must also be allowed to frame the apps inside it
     /// (<c>frame-ancestors</c> checks every ancestor), so the framing rewrite adds them to every app's extra origins.
     /// </summary>
-    public IReadOnlyList<string> HomePortFrameAncestors { get; } = [.. options.FrameAncestors.Select(GateFramingRewrite.NormalizeOrigin).OfType<string>()];
+    public IReadOnlyList<string> HomePortFrameAncestors => options.Address.FrameOrigins;
 
     /// <summary>The app for a request's host (after trusted proxy headers), or null when it isn't gated.</summary>
     public GateRoute? Match(HostString host)
@@ -241,6 +245,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     /// nothing is served, checked or decided by them.
     /// </summary>
     public IReadOnlyList<GateRoute> DisabledRoutes => Volatile.Read(ref _current).Disabled;
+
+    /// <summary>Another object after every reload, for telling whether the rules may have changed.</summary>
+    internal object CurrentRules => Volatile.Read(ref _current);
 
     public GateRoute? Find(int id) => Routes.FirstOrDefault(route => route.Id == id);
 
@@ -554,13 +561,6 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             [AllowLocalMetadata] = route.AllowLocalBackend ? "true" : "false",
         },
     };
-
-    private static string? PublicOrigin(string? publicUrl) =>
-        Uri.TryCreate(publicUrl, UriKind.Absolute, out var url) ? GateFramingRewrite.Origin(url) : null;
-
-
-    private static string? PublicHost(string? publicUrl) =>
-        Uri.TryCreate(publicUrl, UriKind.Absolute, out var url) ? GateSettings.NormalizeHostName(url.IdnHost) : null;
 
     private sealed record Snapshot(bool Enabled, FrozenDictionary<string, GateRoute> ByHost, IReadOnlyList<GateRoute> ByPrefix)
     {

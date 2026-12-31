@@ -191,6 +191,31 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task Every_use_of_the_local_account_raises_an_alert_whatever_the_switches_say()
+    {
+        await UseSettingsAsync(s => s.NewDevice = false);
+        var local = await Factory.AddUserAsync("alerts-local-account", GroupLevels.Admin);
+        await ScanAsync();
+
+        for (var i = 0; i < 2; i++)
+        {
+            await AuditAsync(LocalAccount.UsedAction, "method=local-account ip=203.0.113.20", local);
+            var used = Assert.Single(await ScanAsync());
+            Assert.Contains("alerts-local-account", used.Text, StringComparison.Ordinal);
+            Assert.Contains("203.0.113.20", used.Text, StringComparison.Ordinal);
+        }
+
+        await AuditAsync(LocalAccount.WrongCodeAction, "ip=203.0.113.20", local);
+        Assert.Contains("knows the Local account's password", Assert.Single(await ScanAsync()).Title, StringComparison.Ordinal);
+
+        await UseSettingsAsync(s => (s.NewDevice, s.ProtectionOff) = (false, false));
+        await AuditAsync(LocalAccount.DeletedAction, $"User {local.Id} 'alerts-local-account'", local);
+        var deleted = Assert.Single(await ScanAsync());
+        Assert.Equal("The Local account was deleted", deleted.Title);
+        Assert.Contains("alerts-local-account", deleted.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_admin_signing_in_from_a_new_browser_and_network_raises_one_alert()
     {
         await UseSettingsAsync();
@@ -579,7 +604,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         var fresh = Status(_ => { });
         Assert.Equal("Not delivering: turn on email, a webhook or ntfy", fresh.Summary);
-        Assert.Equal((AdminStatus.NeedsSetup, false, "12 of 12 alerts on"), (fresh.Status, fresh.Delivering, fresh.EventsText));
+        Assert.Equal((AdminStatus.NeedsSetup, false, "13 of 13 alerts on"), (fresh.Status, fresh.Delivering, fresh.EventsText));
 
         Assert.Equal("Not delivering: webhook needs setup", Status(s => s.Webhook.Enabled = true, secret: false).Summary);
         // Chosen admins who can't get it (demoted, disabled, locked, no address) don't count.
@@ -597,8 +622,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal("Delivering to email and ntfy", working.Summary);
         Assert.Equal((AdminStatus.Ok, "Ready", null), (working.Status, working[AlertChannel.Email].Label, working[AlertChannel.Ntfy].Label));
 
-        var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.BackupRestore, s.AgentPlan, s.AppPublic, s.CredentialDue, s.AlertsFromRigging, s.AlertsFromShip, s.TrustedChange, s.Ntfy.Enabled) =
-            (false, false, false, false, false, false, false, false, false, false, false, false, true));
+        var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.BackupRestore, s.AgentPlan, s.AppPublic, s.CredentialDue, s.AlertsFromRigging, s.AlertsFromShip, s.TrustedChange, s.Certificate, s.Ntfy.Enabled) =
+            (false, false, false, false, false, false, false, false, false, false, false, false, false, true));
         Assert.Equal((AdminStatus.Off, false, "Off: no alerts are switched on"), (quiet.Status, quiet.Delivering, quiet.Summary));
     }
 

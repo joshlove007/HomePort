@@ -16,48 +16,74 @@ namespace HomePort.Web.Gate.Proxy;
 /// </summary>
 internal sealed partial class UnknownHosts
 {
-    private readonly string? _portalHost;
-    private readonly FrozenSet<string> _additional;
+    private readonly HomePortOptions _options;
     private readonly UnknownHostAnswer _answer;
-    private readonly string? _home;
     private readonly ILogger<UnknownHosts> _logger;
+    private Names _names;
     private int _warnedForwardedHost;
 
     public UnknownHosts(HomePortOptions options, ILogger<UnknownHosts> logger)
     {
         _logger = logger;
+        _options = options;
         _answer = Enum.IsDefined(options.UnknownHosts) ? options.UnknownHosts : UnknownHostAnswer.NotFound;
-        if (Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal))
-        {
-            _portalHost = GateSettings.NormalizeHostName(portal.IdnHost);
-            _home = portal.GetLeftPart(UriPartial.Authority) + "/";
-        }
+        // A Compose entry that isn't a name stops startup, also when a saved list is used instead of it now.
+        _ = Names.From(Address.AddressSnapshot.FromCompose(options.Compose));
+        _names = Names.From(options.Address);
+    }
 
-        var additional = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var entry in options.AdditionalHosts)
+    // The names from the address settings in use; made again when those change.
+    private Names Current
+    {
+        get
         {
-            var host = GateSettings.NormalizeHostName(entry ?? string.Empty);
-            if (!IPAddress.TryParse(host.Trim('[', ']'), out _) && (host.StartsWith('*') || host.StartsWith('.') || !GateSettings.IsValid(host)))
+            var names = Volatile.Read(ref _names);
+            if (!ReferenceEquals(names.Address, _options.Address))
             {
-                throw new InvalidOperationException($"{HomePortOptions.SectionName}:AdditionalHosts must list host names like homeport-test.example.com (no scheme, port or wildcard), not \"{entry}\".");
+                names = Names.From(_options.Address);
+                Volatile.Write(ref _names, names);
             }
 
-            additional.Add(host.Trim('[', ']'));
+            return names;
         }
+    }
 
-        _additional = additional.ToFrozenSet(StringComparer.Ordinal);
+    private sealed record Names(Address.AddressSnapshot Address, FrozenSet<string> Additional, string? Home)
+    {
+        public static Names From(Address.AddressSnapshot address)
+        {
+            var additional = address.PendingHosts.ToHashSet(StringComparer.Ordinal);
+            foreach (var entry in address.AdditionalHosts)
+            {
+                additional.Add(OwnName(entry) ??
+                    throw new InvalidOperationException($"{HomePortOptions.SectionName}:AdditionalHosts must list host names like homeport-test.example.com (no scheme, port or wildcard), not \"{entry}\"."));
+            }
+
+            return new Names(address, additional.ToFrozenSet(StringComparer.Ordinal),
+                Uri.TryCreate(address.PublicUrl, UriKind.Absolute, out var portal) ? portal.GetLeftPart(UriPartial.Authority) + "/" : null);
+        }
+    }
+
+    /// <summary>An additional host name in the form requests are compared in, or null when it isn't a name or address.</summary>
+    internal static string? OwnName(string? entry)
+    {
+        var host = GateSettings.NormalizeHostName(entry ?? string.Empty);
+        return !IPAddress.TryParse(host.Trim('[', ']'), out _) && (host.StartsWith('*') || host.StartsWith('.') || !GateSettings.IsValid(host))
+            ? null
+            : host.Trim('[', ']');
     }
 
     /// <summary>Whether HomePort answers for <paramref name="host"/> itself (ignoring the port).</summary>
     public bool IsKnown(HostString host)
     {
-        if (_portalHost is null || _answer == UnknownHostAnswer.Allow)
+        var names = Current;
+        if (names.Address.PortalHost is not { } portalHost || _answer == UnknownHostAnswer.Allow)
         {
             return true;
         }
 
         var name = GateSettings.NormalizeHostName(host.Host ?? string.Empty).Trim('[', ']');
-        return name.Length > 0 && (name == _portalHost || _additional.Contains(name) || IsLoopback(name));
+        return name.Length > 0 && (name == portalHost || names.Additional.Contains(name) || IsLoopback(name));
     }
 
     /// <summary>
@@ -85,10 +111,10 @@ internal sealed partial class UnknownHosts
 
         var response = http.Response;
         response.Headers.CacheControl = "no-store";
-        if (_answer == UnknownHostAnswer.Redirect && _home is not null)
+        if (_answer == UnknownHostAnswer.Redirect && Current.Home is { } home)
         {
             response.StatusCode = StatusCodes.Status302Found;
-            response.Headers.Location = _home;
+            response.Headers.Location = home;
             return true;
         }
 

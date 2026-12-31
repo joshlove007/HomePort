@@ -141,8 +141,8 @@ public sealed partial class OrganizrImport
     }
 
     /// <summary>
-    /// Whether <paramref name="user"/> could sign in after the import, by the same rules as sign-in: an SSO link always
-    /// counts; in <c>external</c> mode only the directory does (a password hash doesn't); in <c>both</c> mode the
+    /// Whether <paramref name="user"/> could sign in after the import, by the same rules as sign-in: a working SSO link
+    /// (<see cref="SsoLinkWorks"/>) counts; in <c>external</c> mode only the directory does (a password hash doesn't); in <c>both</c> mode the
     /// directory or a password hash HomePort can check; otherwise only the hash. The directory counts only for a directory
     /// account with its primary link (its own user name) in the imported directory.
     /// </summary>
