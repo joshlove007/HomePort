@@ -66,7 +66,7 @@
         }
         else
         {
-            <MudDropContainer T="BookmarkCategory" @ref="_categoryContainer" Items="_categories" ItemsSelector="@((_, _) => true)" ItemDropped="OnCategoryDroppedAsync" Class="d-flex flex-column mb-6">
+            <MudDropContainer T="BookmarkCategory" @ref="_categoryContainer" ItemDraggingClass="hp-dragging" Items="_categories" ItemsSelector="@((_, _) => true)" ItemDropped="OnCategoryDroppedAsync" Class="d-flex flex-column mb-6">
                 <ChildContent>
                     <MudDropZone T="BookmarkCategory" Identifier="categories" AllowReorder="true" Class="d-flex flex-column gap-2" />
                 </ChildContent>
@@ -105,7 +105,7 @@
         }
         else
         {
-            <MudDropContainer T="Bookmark" @ref="_bookmarkContainer" Items="_bookmarks" ItemsSelector="@((bookmark, zone) => ZoneOf(bookmark) == zone)"
+            <MudDropContainer T="Bookmark" @ref="_bookmarkContainer" ItemDraggingClass="hp-dragging" Items="_bookmarks" ItemsSelector="@((bookmark, zone) => ZoneOf(bookmark) == zone)"
                               ItemDropped="OnBookmarkDroppedAsync" Class="d-flex flex-column gap-4">
                 <ChildContent>
                     @foreach (var category in _categories)
