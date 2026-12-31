@@ -1145,6 +1145,8 @@ A static form that comes back refused (setup, sign-up, invites, password reset, 
 `@attributes="@FormError.Attributes(_error, "field-id", hint: "hint-id")"` on each field that can be to blame, in place of
 `aria-describedby` and `autofocus`. That field takes focus when the page opens, is marked `aria-invalid`, and is
 described by the message. An error about no field ("Too many attempts") goes with the field marked `first`.
+On a page without a `first` field, put `@attributes="@_error.MessageAttributes()"` on the message, which then takes focus
+itself.
 
 ### Header
 
