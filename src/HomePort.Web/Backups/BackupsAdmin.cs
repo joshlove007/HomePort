@@ -109,7 +109,7 @@ internal static class BackupsAdmin
     {
         var db = services.GetRequiredService<HomePortDb>();
         var settings = await BackupSettings.ReadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
-        var deleted = BackupCatalog.Prune(db, settings.KeepLast);
+        var deleted = BackupCatalog.Prune(db, settings.KeepLast, services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime);
         if (deleted.Count > 0)
         {
             var detail = $"Kept the newest {settings.KeepLast}; deleted {string.Join(", ", deleted)}";

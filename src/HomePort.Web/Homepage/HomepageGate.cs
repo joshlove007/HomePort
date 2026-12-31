@@ -52,9 +52,10 @@ internal static class HomepageGate
         return await SettingsSnapshot.ReadAsync(db, async () =>
         {
             var item = await FindItemAsync(db, widget.Type, http.RequestAborted);
-            // Front door only: no homepage, so every item answers as switched off (its settings are kept).
-            if (item is not { Enabled: true } ||
-                await PortalMode.IsFrontDoorAsync(new SettingsStore(db, http.RequestServices.GetRequiredService<TimeProvider>()), http.RequestAborted))
+            // Front door only, or a homepage nobody uses: every item answers as switched off (its settings are kept).
+            var settings = new SettingsStore(db, http.RequestServices.GetRequiredService<TimeProvider>());
+            if (item is not { Enabled: true } || await PortalMode.IsFrontDoorAsync(settings, http.RequestAborted) ||
+                await HomepageTab.IsOffAsync(db, settings, http.RequestAborted))
             {
                 return (null, Disabled(widget.EnabledKey));
             }
