@@ -220,6 +220,19 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
         : names.Groups.FirstOrDefault(group => group.Id == id).Name is { } name ? name
         : string.Create(CultureInfo.InvariantCulture, $"Group {id}");
 
+    /// <summary>
+    /// The table's Who gets in: the group's name where a sign-in decides ("User"), with where that is when it isn't
+    /// everywhere, and "Anyone" where none does. The tooltip next to it (<see cref="Lines"/>) has the path rules.
+    /// </summary>
+    public static string WhoText(GatedApp app, GateNames names) => app.Mode switch
+    {
+        GateMode.Open => "Anyone",
+        GateMode.LanOnly => "Anyone at home",
+        GateMode.Lan => $"{GroupLabel(app.MinGroupId, names)}, from outside",
+        GateMode.Paths => $"{GroupLabel(app.MinGroupId, names)}, on those paths",
+        _ => GroupLabel(app.MinGroupId, names),
+    };
+
     /// <summary>"Admins only", "Admin → User", "any signed-in user except the Guest group": who a group threshold lets in.</summary>
     public static string Groups(int minGroupId, GateNames names) => minGroupId switch
     {

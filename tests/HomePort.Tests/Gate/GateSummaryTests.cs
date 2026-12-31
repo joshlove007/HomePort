@@ -196,6 +196,15 @@ public sealed class GateSummaryTests(GateSummaryFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.OK, asUser.StatusCode);
     }
 
+    [Theory]
+    [InlineData(GateMode.Gate, "User")]
+    [InlineData(GateMode.Lan, "User, from outside")]
+    [InlineData(GateMode.Paths, "User, on those paths")]
+    [InlineData(GateMode.LanOnly, "Anyone at home")]
+    [InlineData(GateMode.Open, "Anyone")]
+    public void The_table_names_a_group_only_where_a_sign_in_decides(GateMode mode, string who) =>
+        Assert.Equal(who, GateSummary.WhoText(new GatedApp { Host = "app.example.com", BackendUrl = "http://192.0.2.1/", Mode = mode, MinGroupId = GroupLevels.User }, new GateNames(Groups, new Dictionary<int, string>())));
+
     [Fact]
     public void The_form_summary_follows_unsaved_fields_and_says_what_it_leaves_out()
     {

@@ -28,10 +28,6 @@
   background: var(--mud-palette-surface);
 }
 
-.hp-gate-nowrap {
-  white-space: nowrap;
-}
-
 .hp-gate-tip {
   max-width: 360px;
   text-align: left;

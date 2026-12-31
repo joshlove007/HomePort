@@ -136,13 +136,16 @@
                                         </div>
                                     </TooltipContent>
                                 </MudTooltip>
-                                @if (context.Mode == GateMode.Open)
-                                {
-                                    <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">no sign-in</MudChip>
-                                }
                             </MudTd>
-                            <MudTd DataLabel="Who gets in" Class="hp-gate-nowrap">
-                                <MudTooltip Inline="true" Text="@GroupTip(context.MinGroupId)">@GateSummary.GroupLabel(context.MinGroupId, Names)</MudTooltip>
+                            <MudTd DataLabel="Who gets in">
+                                @if (context.Mode is GateMode.Open or GateMode.LanOnly)
+                                {
+                                    @GateSummary.WhoText(context, Names)
+                                }
+                                else
+                                {
+                                    <MudTooltip Inline="true" Text="@GroupTip(context.MinGroupId)">@GateSummary.WhoText(context, Names)</MudTooltip>
+                                }
                             </MudTd>
                             <MudTd DataLabel="Status">
                                 @if (!Config.Enabled && context.PathPrefix is not null)
