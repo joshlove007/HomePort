@@ -200,6 +200,7 @@ internal static partial class PendingRestore
                         // Noted as the one to keep only once the swap is done: until then it's an ordinary backup, and it
                         // stays one if the restore isn't applied.
                         var codesCleared = ClearSignIns(staged);
+                        KeepAddress(staged, liveExisted ? live : null);
                         var safetyCopy = liveExisted && new FileInfo(live).Length > 0
                             ? (await DatabaseBackups.CreateAsync(live, time, BackupNote.BeforeFailedRestore, CancellationToken.None)).Name
                             : null;
@@ -450,6 +451,53 @@ internal static partial class PendingRestore
         ClearTokenTrust(connection, objects);
         EndEndlessTokens(connection, objects);
         return ClearRecoveryCodes(connection, objects);
+    }
+
+    /// <summary>
+    /// This install keeps its own address settings, or the Compose values when it has none saved: the archive's may be
+    /// another server's, and would lock everyone out. A change still waiting to be confirmed isn't kept.
+    /// </summary>
+    internal static void KeepAddress(string stagedPath, string? livePath)
+    {
+        string? json = null;
+        if (livePath is not null && new FileInfo(livePath).Length > 0)
+        {
+            using var live = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = livePath, Pooling = false }.ToString());
+            live.Open();
+            using var read = live.CreateCommand();
+            read.CommandText = "SELECT Json FROM Settings WHERE Name = $name";
+            read.Parameters.AddWithValue("$name", Address.AddressSettings.Section);
+            try
+            {
+                json = read.ExecuteScalar() as string;
+            }
+            catch (SqliteException)
+            {
+                // A damaged database is what a restore is for: the Compose values then.
+            }
+        }
+
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = stagedPath, Pooling = false }.ToString());
+        connection.Open();
+        if (!SchemaObjects(connection).Any(o => o.Type == "table" && string.Equals(o.Name, "Settings", StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        using var write = connection.CreateCommand();
+        write.CommandText = "DELETE FROM Settings WHERE Name = $name COLLATE NOCASE";
+        write.Parameters.AddWithValue("$name", Address.AddressSettings.Section);
+        write.ExecuteNonQuery();
+        if (json is null || Address.AddressSettings.Parse(json) is not (var settings, true))
+        {
+            return;
+        }
+
+        settings.Undo();
+        write.CommandText = "INSERT INTO Settings (Name, Json, Updated) VALUES ($name, $json, $updated)";
+        write.Parameters.AddWithValue("$json", JsonSerializer.Serialize(settings, Json));
+        write.Parameters.AddWithValue("$updated", DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture));
+        write.ExecuteNonQuery();
     }
 
     /// <summary>

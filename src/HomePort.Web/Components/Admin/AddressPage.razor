@@ -1,0 +1,315 @@
+@page "/admin/address"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Address and network", Icon = Icons.Material.Filled.Lan, Group = "System", Order = 59)]
+@inherits AdminPage
+@implements IDisposable
+@using HomePort.Web.Address
+@using HomePort.Web.Admin
+@using HomePort.Web.Gate
+@using HomePort.Web.Hosting
+@inject HomePortOptions Options
+@inject AddressChanges Address
+@inject NavigationManager Navigation
+
+@* The settings that used to be Compose-only. A change is tried live and undoes itself after two minutes (AddressChanges);
+   confirming is a plain form post, so a real request through the proxy proves that the new values work. *@
+<PageTitle>Address and network · Admin · HomePort</PageTitle>
+
+<AdminPageShell Title="Address and network" Docs="deploy.md#address-and-network"
+                Description="Where people reach HomePort, which proxy it believes, and who else gets its cookies or may show it in a frame. A change undoes itself after two minutes unless you confirm that HomePort still works.">
+    @if (_settings is null)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else
+    {
+        <MudStack Spacing="4">
+            @if (_result is not null && !(_result == "yes" && _settings.Pending is not null))
+            {
+                <MudAlert Severity="@(_result == "yes" ? Severity.Success : Severity.Warning)" id="hp-address-result">@ResultWords(_result)</MudAlert>
+            }
+            @if (_settings.Pending is { } pending)
+            {
+                <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-address-pending">
+                    <div class="hp-settings-card-head">
+                        <MudText Typo="Typo.h6" HtmlTag="h2">Does HomePort still work?</MudText>
+                        <StatusBadge Status="AdminStatus.NeedsSetup" Label="@($"Undone in {Left(pending)}")" />
+                    </div>
+                    <MudText Class="hp-settings-card-help" role="status">
+                        The new settings are in use. Unless an Admin confirms them, HomePort goes back to the old ones by itself.
+                    </MudText>
+                    @if (OnNewAddress)
+                    {
+                        <form method="post" action="@AddressEndpoints.ConfirmPath" data-enhance="false">
+                            <AntiforgeryToken />
+                            <input type="hidden" name="@AddressEndpoints.IdField" value="@pending.Id" />
+                            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" id="hp-address-confirm">Keep the new settings</MudButton>
+                            <MudButton Variant="Variant.Outlined" Class="ml-2" Disabled="_busy" OnClick="() => UndoAsync(pending.Id)">Undo now</MudButton>
+                        </form>
+                    }
+                    else
+                    {
+                        <MudText Class="mb-3">Open HomePort at its new address, sign in there and confirm. If that doesn't work, wait or press Undo.</MudText>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@NewAddressPage" Target="_blank" rel="noopener" id="hp-address-open">Open @Options.Address.PortalHost</MudButton>
+                        <MudButton Variant="Variant.Outlined" Class="ml-2" Disabled="_busy" OnClick="() => UndoAsync(pending.Id)">Undo now</MudButton>
+                    }
+                </MudPaper>
+            }
+
+            <AddressField Label="Public address" FieldLabel="Address" Value="_publicUrl" Edited="Changed" Disabled="Locked" Error="@ErrorFor(AddressRules.PublicUrlField)"
+                          Placeholder="https://homepage.example.com" Help="The address people use. Sign-in links, emails and single sign-on use it.">
+                @if (MovesHost)
+                {
+                    <MudCheckBox T="bool" @bind-Value="_keepOldHost" @bind-Value:after="Changed" Color="Color.Primary" Disabled="Locked" Label="@($"Keep answering on {Options.Address.PortalHost} too")" />
+                }
+            </AddressField>
+            <AddressField Label="Trusted proxies" FieldLabel="Addresses or networks" Value="_networks" Many="true" Edited="Changed" Disabled="Locked" Error="@ErrorFor(AddressRules.NetworksField)"
+                          Placeholder="172.17.0.1" Help="Your reverse proxy's address. HomePort believes what it says about who is connecting, so list nothing else. Empty means only this machine.">
+                @if (Options.LastProxy is { } proxy)
+                {
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">HomePort was last reached through the trusted proxy @Plain(proxy).</MudText>
+                }
+                @if (Options.LastIgnoredProxy is { } ignored)
+                {
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">@Plain(ignored) sent proxy headers that HomePort ignored. Add it only if that's your proxy.</MudText>
+                }
+            </AddressField>
+            <AddressField Label="Sites that may show HomePort" FieldLabel="Site addresses" Value="_sites" Many="true" Edited="Changed" Disabled="Locked" Error="@ErrorFor(AddressRules.FrameSitesField)"
+                          Placeholder="https://dash.example.com" Help="Other sites that may show HomePort inside a frame, its sign-in page included. Empty means none. Open pages follow after a reload." />
+            <AddressField Label="Cookie domain" FieldLabel="Domain" Value="_cookieDomain" Edited="Changed" Disabled="Locked" Error="@ErrorFor(AddressRules.CookieDomainField)"
+                          Placeholder=".example.com" Help="Shares the Organizr-compatible, Jellyfin, Plex and Seerr sign-in cookies with apps under this domain. HomePort's own sign-in stays on its own address. Empty shares nothing." />
+            <AddressField Label="Additional names" FieldLabel="Host names" Value="_hosts" Many="true" Edited="Changed" Disabled="Locked" Error="@ErrorFor(AddressRules.HostsField)"
+                          Placeholder="homeport-test.example.com" Help="Other names HomePort answers on, besides the public address." />
+
+            @if (_settings.Pending is null && Dirty)
+            {
+                <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-address-apply">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Try the changes</MudText>
+                    @if (_check is null)
+                    {
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="ReviewAsync" id="hp-address-review">Check the changes</MudButton>
+                    }
+                    else if (_check.Errors.Count > 0)
+                    {
+                        <MudText role="alert">Fix the marked settings first.</MudText>
+                    }
+                    else
+                    {
+                        @foreach (var warning in _check.Warnings)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">@warning</MudAlert>
+                        }
+                        @if (_check.Notes.Count > 0)
+                        {
+                            <MudText Typo="Typo.body2">Good to know:</MudText>
+                            <ul class="hp-plain-list mb-3">
+                                @foreach (var note in _check.Notes)
+                                {
+                                    <li><MudText Typo="Typo.body2">@note</MudText></li>
+                                }
+                            </ul>
+                        }
+                        @if (_check.Warnings.Count > 0)
+                        {
+                            <MudCheckBox T="bool" @bind-Value="_accepted" Color="Color.Primary" Label="I understand, change it anyway" />
+                        }
+                        <StepUpField @ref="_stepUp" @bind-Code="_code" @bind-Ready="_ready" ConfirmLabel="Yes, try these settings" />
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="SaveAsync" id="hp-address-save"
+                                   Disabled="@(_busy || !_ready || (_check.Warnings.Count > 0 && !_accepted))">Try for two minutes</MudButton>
+                    }
+                    <MudButton Variant="Variant.Text" Class="@(_check is null ? "ml-2" : "ml-2 mt-3")" Disabled="_busy" OnClick="LoadAsync">Discard</MudButton>
+                </MudPaper>
+            }
+        </MudStack>
+    }
+</AdminPageShell>
+
+@code {
+    private AddressSettings? _settings;
+    private AddressField.State _publicUrl = new("", "", true);
+    private AddressField.State _networks = new("", "", true);
+    private AddressField.State _sites = new("", "", true);
+    private AddressField.State _cookieDomain = new("", "", true);
+    private AddressField.State _hosts = new("", "", true);
+    private AddressCheck? _check;
+    private StepUpField? _stepUp;
+    private string? _code;
+    private bool _ready;
+    private bool _accepted;
+    private bool _keepOldHost = true;
+    private bool _busy;
+    private string? _result;
+    private string? _waitingFor;
+    private ITimer? _clock;
+
+    private bool Locked => _busy || _settings?.Pending is not null;
+
+    private bool Dirty => _publicUrl.Dirty || _networks.Dirty || _sites.Dirty || _cookieDomain.Dirty || _hosts.Dirty;
+
+    private bool MovesHost => _publicUrl.Dirty && Options.Address.PortalHost is { } host &&
+        (!Uri.TryCreate(_publicUrl.Text.Trim(), UriKind.Absolute, out var url) || GateSettings.NormalizeHostName(url.IdnHost) != host);
+
+    private bool OnNewAddress => Options.Address.PortalHost is not { } host || GateSettings.NormalizeHostName(new Uri(Navigation.BaseUri).IdnHost) == host;
+
+    private string NewAddressPage => Options.PublicUrl!.TrimEnd('/') + AddressEndpoints.PagePath;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _result = System.Web.HttpUtility.ParseQueryString(new Uri(Navigation.Uri).Query)[AddressEndpoints.ResultParameter];
+        await base.OnInitializedAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await base.OnAfterRenderAsync(firstRender);
+        if (firstRender)
+        {
+            Address.Changed += OnChanged;
+            _clock = Time.CreateTimer(_ => _ = InvokeAsync(() =>
+            {
+                if (_settings?.Pending is not null)
+                {
+                    StateHasChanged();
+                }
+            }), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        }
+    }
+
+    private protected override async Task LoadAsync()
+    {
+        await Address.RefreshAsync();
+        await ReadSettingsAsync();
+    }
+
+    private async Task ReadSettingsAsync()
+    {
+        _settings = (await ReadAsync(db => AddressSettings.ReadAsync(db, CancellationToken.None))).Settings;
+        var (saved, compose) = (_settings.Saved, Options.Compose);
+        _publicUrl = Field(saved.PublicUrl, compose.PublicUrl);
+        _networks = Field(Lines(saved.TrustedProxyNetworks), Lines(compose.TrustedProxyNetworks));
+        _sites = Field(Lines(saved.FrameAncestors), Lines(compose.FrameAncestors));
+        _cookieDomain = Field(saved.CookieDomain, compose.CookieDomain);
+        _hosts = Field(Lines(saved.AdditionalHosts), Lines(compose.AdditionalHosts));
+        _waitingFor = _settings.Pending?.Id;
+        Changed();
+    }
+
+    // Confirmed, undone or changed elsewhere (another window, the timer, the admin command). What's being typed stays.
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        var now = (await ReadAsync(db => AddressSettings.ReadAsync(db, CancellationToken.None))).Settings;
+        if (now.Pending?.Id != _waitingFor || !Dirty)
+        {
+            await ReadSettingsAsync();
+        }
+
+        StateHasChanged();
+    });
+
+    private void Changed()
+    {
+        _check = null;
+        _accepted = false;
+        (_code, _ready) = (null, false);
+    }
+
+    private async Task ReviewAsync()
+    {
+        _result = null;
+        await using var scope = Scopes.CreateAsyncScope();
+        var session = await ReadAsync(async db => await db.Sessions.FindAsync(Caller.SessionId));
+        _check = await Address.CheckAsync(scope.ServiceProvider, Edit(), CurrentHost, session?.IpAddress, CancellationToken.None);
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            var code = _stepUp is null ? _code : await _stepUp.TakeCodeAsync();
+            var edit = Edit();
+            await ChangeInScopeAsync(
+                async (services, caller) => (await Address.SaveAsync(AdminCall.ForPage(services, caller), edit, CurrentHost, code, CancellationToken.None)).Error,
+                "The new settings are in use");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task UndoAsync(string id)
+    {
+        _busy = true;
+        _result = null;
+        try
+        {
+            await ChangeInScopeAsync(
+                (services, caller) => AddressChanges.UndoAsync(AdminCall.ForPage(services, caller), id, CancellationToken.None), "The old settings are back");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private string CurrentHost => new Uri(Navigation.BaseUri).IdnHost;
+
+    // Only what was changed here is sent; everything else keeps where it comes from.
+    private AddressEdit Edit()
+    {
+        var compose = new HashSet<string>(StringComparer.Ordinal);
+        var set = new AddressValues
+        {
+            PublicUrl = Typed(_publicUrl, AddressRules.PublicUrlField),
+            TrustedProxyNetworks = GetLines(Typed(_networks, AddressRules.NetworksField)),
+            FrameAncestors = GetLines(Typed(_sites, AddressRules.FrameSitesField)),
+            CookieDomain = Typed(_cookieDomain, AddressRules.CookieDomainField),
+            AdditionalHosts = GetLines(Typed(_hosts, AddressRules.HostsField)),
+        };
+        return new AddressEdit(set, compose, _keepOldHost, _accepted);
+
+        string? Typed(AddressField.State field, string name)
+        {
+            if (field.Dirty && field.UseCompose)
+            {
+                compose.Add(name);
+            }
+
+            return field.Dirty && !field.UseCompose ? field.Text : null;
+        }
+    }
+
+    private string? ErrorFor(string field) => _check?.Errors.GetValueOrDefault(field);
+
+    private string Left(PendingAddress pending)
+    {
+        var left = pending.Until - Time.GetUtcNow().UtcDateTime;
+        return left <= TimeSpan.Zero ? "a moment" : $"{(int)left.TotalMinutes}:{left.Seconds:00}";
+    }
+
+    private static AddressField.State Field(string? saved, string? compose) => new(saved ?? compose ?? "", compose ?? "", saved is null);
+
+    private static string? Lines(List<string>? values) => values is null ? null : string.Join('\n', values);
+
+    private static List<string>? GetLines(string? text) =>
+        text is null ? null : HomePort.Web.Gate.Proxy.GateRules.SplitList(text);
+
+    private static string Plain(System.Net.IPAddress address) => (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
+
+    private static string ResultWords(string result) => result switch
+    {
+        "yes" => "Confirmed. The new settings are kept.",
+        "host" => "That wasn't HomePort's new public address. Open it there and confirm again.",
+        "https" => "HomePort didn't see that request as https. Undo this change, then set the public address together with your proxy under Trusted proxies.",
+        "proxy" => "Your request came through a proxy that HomePort doesn't trust. Undo this change, then add the proxy's address under Trusted proxies.",
+        _ => "Too late: that change was already undone. Nothing is waiting any more.",
+    };
+
+    public void Dispose()
+    {
+        Address.Changed -= OnChanged;
+        _clock?.Dispose();
+    }
+}

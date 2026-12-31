@@ -126,13 +126,20 @@ internal static class SecurityHeaders
 
     internal static IApplicationBuilder UseHomePortSecurityHeaders(this IApplicationBuilder app, HomePortOptions options)
     {
-        var csp = BuildContentSecurityPolicy(options.FrameAncestors);
         var topLevelCsp = BuildContentSecurityPolicy([], topLevelOnly: true);
-        var credentialCsp = CredentialCsp(options.FrameAncestors);
-        var allowFramingElsewhere = options.FrameAncestors.Count > 0;
+        // Built now, so a Compose value that isn't an origin stops startup, and again when the sites change.
+        var built = Build(options.Address);
 
         return app.Use((context, next) =>
         {
+            var policies = Volatile.Read(ref built);
+            if (!ReferenceEquals(policies.Address, options.Address))
+            {
+                policies = Build(options.Address);
+                Volatile.Write(ref built, policies);
+            }
+
+            var (_, csp, credentialCsp, allowFramingElsewhere) = policies;
             var headers = context.Response.Headers;
             headers.ContentSecurityPolicy = csp;
             headers.XContentTypeOptions = "nosniff";
@@ -166,7 +173,12 @@ internal static class SecurityHeaders
             headers[TrustedTypesReportOnlyHeader] = TrustedTypesReportOnly;
             return next(context);
         });
+
+        static Policies Build(Address.AddressSnapshot address) =>
+            new(address, BuildContentSecurityPolicy(address.FrameAncestors), CredentialCsp(address.FrameAncestors), address.FrameAncestors.Count > 0);
     }
+
+    private sealed record Policies(Address.AddressSnapshot Address, string Csp, string CredentialCsp, bool AllowFramingElsewhere);
 
     public const string OriginAgentClusterHeader = "Origin-Agent-Cluster";
     public const string OpenerPolicyHeader = "Cross-Origin-Opener-Policy";

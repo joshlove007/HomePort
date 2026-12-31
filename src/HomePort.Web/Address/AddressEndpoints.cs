@@ -1,0 +1,192 @@
+using System.Globalization;
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.AdminApi;
+using HomePort.Web.Auth;
+using HomePort.Web.Gate;
+using HomePort.Web.Hosting;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Mvc;
+
+namespace HomePort.Web.Address;
+
+/// <summary>
+/// Confirming a change (a plain form post, so it's judged by a real request through the proxy) and the admin API's
+/// <c>/address</c>.
+/// </summary>
+internal static class AddressEndpoints
+{
+    public const string PagePath = "/admin/address";
+    public const string ConfirmPath = PagePath + "/confirm";
+    public const string IdField = "id";
+    public const string ResultParameter = "confirmed";
+
+    internal sealed record SettingView(object? Value, string Source, object? Compose);
+
+    internal sealed record PendingView(string Until, string? By);
+
+    internal sealed record AddressView(
+        SettingView PublicUrl, SettingView TrustedProxyNetworks, SettingView FrameAncestors, SettingView CookieDomain, SettingView AdditionalHosts, PendingView? Pending);
+
+    internal sealed class AddressBody
+    {
+        public string? PublicUrl { get; set; }
+        public List<string>? TrustedProxyNetworks { get; set; }
+        public List<string>? FrameAncestors { get; set; }
+        public string? CookieDomain { get; set; }
+        public List<string>? AdditionalHosts { get; set; }
+        public List<string>? UseCompose { get; set; }
+        public bool? KeepOldHost { get; set; }
+        public bool? AcceptWarnings { get; set; }
+    }
+
+    public static void AddHomePortAddress(this WebApplicationBuilder builder)
+    {
+        builder.Services.AddSingleton<AddressChanges>();
+        builder.Services.AddHostedService(services => services.GetRequiredService<AddressChanges>());
+    }
+
+    public static void MapAddressEndpoints(this IEndpointRouteBuilder app) =>
+        app.MapPost(ConfirmPath, ConfirmAsync).RequireGroup(GroupLevels.Admin);
+
+    public static void MapAddressAdminApi(this RouteGroupBuilder api)
+    {
+        var address = api.MapGroup("/address").WithTags("Address");
+        address.MapGet("", GetAsync)
+            .RequireAdminApi(AgentScopes.Read)
+            .WithName("address.get")
+            .WithSummary("Read HomePort's address and network settings, where each value comes from, and a change waiting to be confirmed")
+            .Produces<AddressView>();
+        address.MapPatch("", PatchAsync)
+            .RequireAdminApi(AgentScopes.ConfigApply, GroupLevels.Admin, AdminRisk.High)
+            .WithName("address.update")
+            .WithSummary("Change address and network settings; undone after 2 minutes unless an Admin confirms on the admin page")
+            .Accepts<AddressBody>("application/json")
+            .Produces<AddressView>()
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .ProducesValidationProblem(StatusCodes.Status422UnprocessableEntity);
+    }
+
+    private static async Task<IResult> ConfirmAsync(HttpContext http, IAntiforgery antiforgery, AddressChanges changes, HomePortDb db, HomePortOptions options)
+    {
+        if (!await antiforgery.IsRequestValidAsync(http))
+        {
+            return Results.BadRequest();
+        }
+
+        var id = (await http.Request.ReadFormAsync(http.RequestAborted))[IdField].ToString();
+        var (settings, _, _) = await AddressSettings.ReadAsync(db, http.RequestAborted);
+        var problem = settings.Pending is { } pending && pending.Id == id ? Problem(http, options, pending) : null;
+        if (problem is null)
+        {
+            var call = AdminCall.ForPage(http.RequestServices, CurrentUser.From(http));
+            var error = await AdminWrite.RunAsync(db, () => changes.ConfirmAsync(call, id, CancellationToken.None), CancellationToken.None);
+            problem = error is null ? "yes" : "expired";
+            if (error is null)
+            {
+                await changes.RefreshAsync(CancellationToken.None);
+            }
+        }
+
+        return Results.LocalRedirect($"{PagePath}?{ResultParameter}={problem}");
+    }
+
+    /// <summary>
+    /// Why this request doesn't prove that the new settings work, as the page's code for it, or null when it does: it has to
+    /// come to the public address, over https when that is https, with the proxy's headers believed.
+    /// </summary>
+    internal static string? Problem(HttpContext http, HomePortOptions options, PendingAddress pending)
+    {
+        var address = options.Address;
+        if (address.PortalHost is { } host && GateSettings.NormalizeHostName(http.Request.Host.Host) != host)
+        {
+            return "host";
+        }
+
+        if (!pending.ChecksConnection)
+        {
+            return null;
+        }
+
+        // A trusted proxy's X-Forwarded-Proto is used up by the middleware; what is left was ignored.
+        if (!TrustedProxy.IsDirectPeer(http) && UntrustedProxyWarning.HasForwardedHeaders(http.Request.Headers))
+        {
+            return "proxy";
+        }
+
+        return address.PublicUrl?.StartsWith("https:", StringComparison.OrdinalIgnoreCase) == true && !http.Request.IsHttps ? "https" : null;
+    }
+
+    private static async Task<IResult> GetAsync(AdminCall call, CancellationToken cancellationToken)
+    {
+        var view = await ViewAsync(call, cancellationToken);
+        return ETags.With(TypedResults.Ok(view), ETags.For(view));
+    }
+
+    private static async Task<IResult> PatchAsync(
+        AdminCall call, HttpRequest request, AddressChanges changes, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
+    {
+        var (body, sent, problem) = await ApiBody.ReadAsync<AddressBody>(request, cancellationToken);
+        if (body is null)
+        {
+            return problem!;
+        }
+
+        var compose = (body.UseCompose ?? []).Where(name => name is not null).ToHashSet(StringComparer.Ordinal);
+        if (compose.FirstOrDefault(name => !AddressRules.Fields.Contains(name) || sent.Contains(name)) is { } wrong)
+        {
+            return ApiBody.Invalid("useCompose lists settings to give back to Compose.", new Dictionary<string, string[]>
+            {
+                ["useCompose"] = [$"\"{wrong}\" isn't one of {string.Join(", ", AddressRules.Fields)}, or it's also set in this request."],
+            });
+        }
+
+        var edit = new AddressEdit(
+            new AddressValues
+            {
+                PublicUrl = body.PublicUrl,
+                TrustedProxyNetworks = body.TrustedProxyNetworks,
+                FrameAncestors = body.FrameAncestors,
+                CookieDomain = body.CookieDomain,
+                AdditionalHosts = body.AdditionalHosts,
+            },
+            compose, body.KeepOldHost ?? true, body.AcceptWarnings ?? false);
+        AddressCheck? check = null;
+        var error = await AdminWrite.RunAsync(call.Db, async () =>
+        {
+            if (ETags.Mismatch(ETags.For(await ViewAsync(call, cancellationToken)), ifMatch) is { } mismatch)
+            {
+                return mismatch;
+            }
+
+            (var refusal, check) = await changes.SaveAsync(call, edit, requestHost: null, code: null, cancellationToken);
+            return refusal;
+        }, cancellationToken);
+        if (error is not null)
+        {
+            return check is { Errors.Count: > 0 }
+                ? ApiBody.Invalid("Some address settings can't be used.", check.Errors.ToDictionary(e => e.Key, e => new[] { e.Value }))
+                : error.ToProblem();
+        }
+
+        // Committed: finish even when the caller has gone.
+        await changes.RefreshAsync(CancellationToken.None);
+        var view = await ViewAsync(call, CancellationToken.None);
+        return ETags.With(TypedResults.Ok(view), ETags.For(view));
+    }
+
+    private static async Task<AddressView> ViewAsync(AdminCall call, CancellationToken cancellationToken)
+    {
+        var compose = call.Services.GetRequiredService<HomePortOptions>().Compose;
+        var (settings, _, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
+        var saved = settings.Saved;
+        return new AddressView(
+            View(saved.PublicUrl, compose.PublicUrl), View(saved.TrustedProxyNetworks, compose.TrustedProxyNetworks), View(saved.FrameAncestors, compose.FrameAncestors),
+            View(saved.CookieDomain, compose.CookieDomain), View(saved.AdditionalHosts, compose.AdditionalHosts),
+            settings.Pending is { } pending ? new PendingView(pending.Until.ToString("O", CultureInfo.InvariantCulture), pending.By) : null);
+
+        static SettingView View(object? value, object? compose) => new(value ?? compose, value is null ? "compose" : "saved", compose);
+    }
+}

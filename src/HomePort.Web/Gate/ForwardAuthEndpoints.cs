@@ -200,7 +200,7 @@ internal static class ForwardAuthEndpoints
     /// </summary>
     private static async Task<IResult> AppCheckAsync(HttpContext http, GateRoute route, CancellationToken cancellationToken)
     {
-        var trusted = http.RequestServices.GetRequiredService<Hosting.HomePortOptions>().GetTrustedProxyNetworks();
+        var trusted = Hosting.TrustedProxy.Networks(http, http.RequestServices.GetRequiredService<Hosting.HomePortOptions>());
         var forwarded = ForwardedPath(http);
         var log = http.RequestServices.GetRequiredService<GateAccessLog>();
         string? signedIn = null;

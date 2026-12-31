@@ -138,6 +138,13 @@ internal static partial class AuditAlerts
                     "the gate) without anyone approving them. Revoke it on the API tokens page if this wasn't planned.",
                     entry.Time, "protection-off:admin-high:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
                 break;
+            case Address.AddressChanges.UpdateAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Address or network settings changed",
+                    $"{By(entry)} changed HomePort's address and network settings (public address, trusted proxies, frames, cookies or names). " +
+                    "The audit log says what. Change it back on Admin > Address and network if this wasn't planned.",
+                    entry.Time, "protection-off:address:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
             case Auth.StepUpAdmin.WeakenAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Confirming sensitive actions was loosened",
                     $"{By(entry)} changed how sensitive actions are confirmed, so they now ask for less than before. " +
