@@ -1,18 +1,17 @@
 using HomePort.Data;
+using HomePort.Web.Hosting;
 using HomePort.Web.SelfService;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Logbook;
 
 /// <summary>
-/// Deletes Logbook entries older than <see cref="LogbookSettings.RetentionDays"/> (docs/logbook-events.md §9), shortly
-/// after start and then daily.
+/// Deletes Logbook entries older than <see cref="LogbookSettings.RetentionDays"/> (docs/logbook-events.md §9),
+/// daily, once <see cref="CleanUpGuard"/> trusts the clock.
 /// </summary>
-internal sealed partial class LogbookRetention(IServiceScopeFactory scopes, TimeProvider time, ILogger<LogbookRetention> logger) : BackgroundService
+internal sealed partial class LogbookRetention(IServiceScopeFactory scopes, CleanUpGuard guard, TimeProvider time, ILogger<LogbookRetention> logger) : BackgroundService
 {
     private const int BatchSize = 1000;
-
-    private static readonly TimeSpan FirstRun = TimeSpan.FromMinutes(2);
 
     private static readonly TimeSpan Interval = TimeSpan.FromDays(1);
 
@@ -20,13 +19,16 @@ internal sealed partial class LogbookRetention(IServiceScopeFactory scopes, Time
     {
         try
         {
-            await Task.Delay(FirstRun, time, stoppingToken);
+            await Task.Delay(CleanUpGuard.FirstRun, time, stoppingToken);
             while (true)
             {
                 try
                 {
-                    await using var scope = scopes.CreateAsyncScope();
-                    await PruneAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), time, stoppingToken);
+                    if (await guard.MayDeleteAsync(stoppingToken))
+                    {
+                        await using var scope = scopes.CreateAsyncScope();
+                        await PruneAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), time, stoppingToken);
+                    }
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException && exception is not OutOfMemoryException)
                 {
