@@ -623,8 +623,8 @@ You confirm with:
 - a HomePort code if you have one (a recovery code works too, but not for new recovery codes), or single sign-on with a
   second step that counts;
 - else your password (HomePort's or the directory's) or a fresh sign-in at a provider that was linked before this session;
-- with none of these (you only ever signed in with Plex, say), a sign-in of the last 10 minutes does, but not where a
-  second step is needed. Otherwise HomePort refuses the change. Set up a HomePort code at Account › Security, or use the
+- with none of these (you only ever signed in with Plex, say), a sign-in of the last 10 minutes does on HomePort's pages, but not
+  where a second step is needed. Otherwise HomePort refuses the change. Set up a HomePort code at Account › Security, or use the
   [`admin` command](admin-cli.md) on the server.
 
 In the APIs a session's call sends `currentPassword` or `code` along when it has to confirm. A code works once.
