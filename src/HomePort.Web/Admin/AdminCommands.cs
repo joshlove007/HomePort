@@ -479,6 +479,11 @@ internal static class AdminCommands
 
     private static async Task<Outcome> SetPasswordAsync(IServiceProvider scope, HomePortDb db, User user, string? password)
     {
+        if (user.IsLocalAccount)
+        {
+            return Outcome.Refused($"{user.Username} is the Local account. Use admin local-account {user.Username} to give it a new password, authenticator and recovery codes.");
+        }
+
         if (PasswordProblem(password) is { } problem)
         {
             return Outcome.Refused(problem);

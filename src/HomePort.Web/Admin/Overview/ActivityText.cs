@@ -17,6 +17,7 @@ internal static partial class ActivityText
         ["signin.failed"] = "failed to sign in",
         [Auth.LocalAccount.UsedAction] = "signed in with the Local account",
         [Auth.LocalAccount.WrongCodeAction] = "typed the right password but a wrong code",
+        [Auth.LocalAccount.DeletedAction] = "deleted the Local account",
         [Auth.LocalAccount.RenewedAction] = "set up the Local account again",
         ["signin.blocked"] = "was locked out after failed sign-ins",
         ["signin.background"] = "changed the sign-in background",

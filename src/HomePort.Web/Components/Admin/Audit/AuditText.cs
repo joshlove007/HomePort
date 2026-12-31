@@ -59,6 +59,7 @@ internal static partial class AuditText
         ["signin.failed"] = "Sign-in failed",
         [Auth.LocalAccount.UsedAction] = "Signed in with the Local account",
         [Auth.LocalAccount.WrongCodeAction] = "Right Local account password, wrong code",
+        [Auth.LocalAccount.DeletedAction] = "Deleted the Local account",
         [Auth.LocalAccount.RenewedAction] = "Set up the Local account again",
         ["signin.blocked"] = "Sign-in locked out after failures",
         ["signin.oidc"] = "Signed in with single sign-on",

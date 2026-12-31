@@ -67,7 +67,25 @@
                         }
                     </MudText>
                     <MudButton Variant="Variant.Outlined" Class="mt-4" OnClick="Start">Set it up again</MudButton>
-                    <MudText Typo="Typo.caption" Class="d-block mt-2 mud-text-secondary">For a lost phone or password: a new password, authenticator and recovery codes. To remove the account, delete it on the Users page.</MudText>
+                    <MudText Typo="Typo.caption" Class="d-block mt-2 mud-text-secondary">For a lost phone or password: a new password, authenticator and recovery codes.</MudText>
+                </MudCardContent>
+            </MudCard>
+            <MudCard Outlined="true" Class="mt-4">
+                <MudCardContent>
+                    @if (!_deleting)
+                    {
+                        <MudText Typo="Typo.body2" Class="mb-3">Without it, nobody gets in when single sign-on doesn't work.</MudText>
+                        <MudButton Variant="Variant.Outlined" Color="Color.Error" OnClick="() => _deleting = true">Delete it</MudButton>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.body2" Class="mb-2">This deletes @account.Username for good. Confirm it's you.</MudText>
+                        <StepUpField AllowWithoutFactor="true" @ref="_deleteField" @bind-Ready="_deleteReady" ConfirmLabel="Yes, delete the Local account" />
+                        <div class="d-flex gap-2 mt-3">
+                            <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="DeleteAsync" Disabled="@(_busy || !_deleteReady)">Delete the Local account</MudButton>
+                            <MudButton OnClick="() => _deleting = false" Disabled="_busy">Cancel</MudButton>
+                        </div>
+                    }
                 </MudCardContent>
             </MudCard>
         }
@@ -127,6 +145,9 @@
     private string? _code;
     private StepUpField? _field;
     private bool _confirmReady;
+    private bool _deleting;
+    private StepUpField? _deleteField;
+    private bool _deleteReady;
 
     private bool CanSave => !_busy && _confirmReady && !string.IsNullOrWhiteSpace(_username) && _password.Length >= PasswordDialog.MinimumLength && _password == _again && !string.IsNullOrWhiteSpace(_code);
 
@@ -181,6 +202,23 @@
             else
             {
                 _code = null;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        _busy = true;
+        try
+        {
+            var confirm = _deleteField is null ? null : await _deleteField.TakeCodeAsync();
+            if (await ChangeInScopeAsync((services, caller) => LocalAccount.DeleteAsync(AdminCall.ForPage(services, caller), confirm, CancellationToken.None), "Local account deleted") is null)
+            {
+                (_deleting, _deleteReady) = (false, false);
             }
         }
         finally
