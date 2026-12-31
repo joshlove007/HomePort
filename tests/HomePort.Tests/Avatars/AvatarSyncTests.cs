@@ -246,6 +246,22 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
         Assert.Equal(AvatarFixture.Jpeg, await File.ReadAllBytesAsync(_fixture.FileFor(await _fixture.ImageOfAsync(user.Id)), Cancel));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_provider_picture_at_gravatar_is_only_fetched_while_gravatar_is_on(bool on)
+    {
+        var user = await _fixture.AddUserAsync(on ? "gravatar.claim.on" : "gravatar.claim.off");
+        await _fixture.SaveAsync(AvatarSettings.Section, new AvatarSettings { Gravatar = on });
+        _fixture.Http.Requests.Clear();
+        _fixture.Http.Respond = _ => AvatarHttpTests.Image(AvatarFixture.Jpeg);
+
+        await _fixture.SignedInAsync(user, "oidc:authentik", new() { ["picture"] = "https://secure.gravatar.com/avatar/abc" });
+
+        Assert.Equal(on ? 1 : 0, _fixture.Http.Requests.Count);
+        Assert.Equal(on, AvatarFiles.IsSynced(await _fixture.ImageOfAsync(user.Id)));
+    }
+
     [Fact]
     public async Task Without_a_provider_picture_the_directory_photo_is_used_only_when_allowed()
     {
@@ -608,7 +624,11 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
         var user = await _fixture.AddUserAsync("refresh.nodirectory");
         _fixture.Ldap.People["refresh.nodirectory"] = new LdapPerson(null, null, AvatarFixture.Png);
 
-        Assert.Equal(0, await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshDirectoryPhotosAsync(Cancel)));
+        var refresh = await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshPhotosAsync(Cancel));
+
+        // Said, rather than "checked, 0 updated".
+        Assert.Equal((0, false), (refresh.Updated, refresh.Stopped));
+        Assert.Contains("no directory", refresh.NotRun, StringComparison.Ordinal);
         Assert.Null(await _fixture.ImageOfAsync(user.Id));
     }
 }

@@ -77,7 +77,7 @@ internal static class UserIdentity
     {
         IdentityField.DisplayName => "Display name",
         IdentityField.Username => "User name",
-        IdentityField.PrincipalName => "Principal name",
+        IdentityField.PrincipalName => "Long sign-in name",
         IdentityField.Email => "Email",
         _ => "Other email addresses",
     };

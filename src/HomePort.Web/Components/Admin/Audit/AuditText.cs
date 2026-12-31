@@ -263,6 +263,9 @@ internal static partial class AuditText
         ["delete"] = "Deleted a media request",
     };
 
+    /// <summary>Every action with words of its own here; the Overview has some for each of them too (<c>ActivityText</c>).</summary>
+    internal static IReadOnlyCollection<string> KnownActions => Phrases.Keys;
+
     public static AuditArea AreaOf(string action) => Areas.FirstOrDefault(a => action.StartsWith(a.Prefix, StringComparison.Ordinal)) ?? Other;
 
     /// <summary>"Changed homepage widget" for <c>homepage.update</c>; unknown keys read as "Area: verb words".</summary>
