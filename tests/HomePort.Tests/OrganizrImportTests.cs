@@ -385,7 +385,7 @@ public sealed class OrganizrImportTests
         var sections = second.Count("Settings sections");
         Assert.Equal((0, sections.Read), (sections.Created, sections.Updated));
         Assert.True(sections.Read > 10);
-        Assert.DoesNotContain(second.Warnings, w => w.Message.Contains("is replaced by", StringComparison.Ordinal));
+        Assert.DoesNotContain(second.Warnings, w => w.Message.Contains("instead of", StringComparison.Ordinal));
         await factory.UpdateAsync(async db =>
         {
             Assert.Equal(3, await db.Users.CountAsync(Cancel));
@@ -639,65 +639,489 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
-    public async Task Replacing_someone_elses_account_ends_its_sessions_sso_links_and_secrets()
+    public async Task HomePort_accounts_with_an_organizr_users_id_are_never_touched()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await SeedOwnAdminAsync(factory);
+        var before = await factory.QueryAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == 1, Cancel));
+
+        // The command line has no signed-in admin, so this has to hold without one.
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { IncludeSessions = true });
+
+        var imported = 0;
+        await factory.UpdateAsync(async db =>
+        {
+            var own = await db.Users.AsNoTracking().SingleAsync(u => u.Id == 1, Cancel);
+            Assert.Equal(System.Text.Json.JsonSerializer.Serialize(before), System.Text.Json.JsonSerializer.Serialize(own));
+            Assert.True(await db.Sessions.AnyAsync(s => s.Id == "own-session" && !s.Revoked, Cancel));
+            Assert.Equal("entra", (await db.ExternalLogins.SingleAsync(l => l.UserId == 1, Cancel)).Provider);
+            Assert.Equal(1, (await db.SpeedtestResults.SingleAsync(Cancel)).UserId);
+
+            var admin = await db.Users.SingleAsync(u => u.Username == "admin", Cancel);
+            imported = admin.Id;
+            // Past every id Organizr uses, and past those HomePort ever used.
+            Assert.True(admin.Id > 3);
+            Assert.Equal(OrganizrFixture.BcryptHash, admin.PasswordHash);
+            Assert.Equal(GroupLevels.Admin, admin.GroupId);
+            Assert.Equal("1", (await db.ExternalLogins.SingleAsync(l => l.UserId == admin.Id && l.Provider == OrganizrImport.ImportProvenanceProvider, Cancel)).Subject);
+            Assert.Equal(["alice", "carol"], await db.Users.Where(u => u.Id == 2 || u.Id == 3).OrderBy(u => u.Id).Select(u => u.Username).ToListAsync(Cancel));
+            admin.Disabled = true;
+            await db.SaveChangesAsync(Cancel);
+        });
+        Assert.Equal("own-totp", await SecretAsync(factory, "users.1.totpSecret"));
+        Assert.Contains(report.Warnings, w => w.Message == $"User 'admin' gets id {imported} instead of 1, because HomePort account 'local-admin' has that id. 'local-admin' stays as it is.");
+
+        // Importing again finds the same person under their new id.
+        var again = await RunAsync(factory, organizr, apply: true);
+        Assert.Equal((0, 3), (again.Count("Users").Created, again.Count("Users").Updated));
+        Assert.DoesNotContain(again.Warnings, w => w.Message.Contains("instead of 1", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.Equal(4, await db.Users.CountAsync(Cancel));
+            Assert.True((await db.Users.SingleAsync(u => u.Id == imported, Cancel)).Disabled);
+        });
+        Assert.Equal("own-totp", await SecretAsync(factory, "users.1.totpSecret"));
+    }
+
+    [Fact]
+    public async Task What_comes_with_a_user_follows_the_new_id_and_a_second_import_adds_nothing()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'authType' => 'both'", "'authType' => 'external'");
+        organizr.Execute("CREATE TABLE chatroom (id INTEGER PRIMARY KEY, username TEXT, gravatar TEXT, uid TEXT, date DATETIME, ip TEXT, message TEXT)");
+        organizr.Execute("INSERT INTO chatroom VALUES (7, 'alice', NULL, 'u1', '2026-02-01 10:00:00', '198.51.100.8', 'Hi')");
+        await factory.UpdateAsync(async db =>
+        {
+            db.Users.Add(new User { Id = 2, Username = "local-user", GroupId = GroupLevels.User, Created = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await SetSecretAsync(factory, "users.2.plexToken", "own-plex");
+
+        var ids = new List<int>();
+        var totals = new List<(int Users, int Links, int Chats, int Tabs, int Bookmarks, int Categories, int Secrets)>();
+        for (var run = 0; run < 2; run++)
+        {
+            await RunAsync(factory, organizr, apply: true);
+            await factory.UpdateAsync(async db =>
+            {
+                var alice = await db.Users.SingleAsync(u => u.Username == "alice", Cancel);
+                ids.Add(alice.Id);
+                Assert.Equal((GroupLevels.User, DirectoryIdentity.Provider, "images/avatars/abc123.png"), (alice.GroupId, alice.AuthSource, alice.Image));
+                Assert.Equal([DirectoryIdentity.Provider, OrganizrImport.ImportProvenanceProvider],
+                    await db.ExternalLogins.Where(l => l.UserId == alice.Id).Select(l => l.Provider).OrderBy(p => p).ToListAsync(Cancel));
+                Assert.Equal(alice.Id, (await db.ChatMessages.SingleAsync(Cancel)).UserId);
+                Assert.False(await db.ExternalLogins.AnyAsync(l => l.UserId == 2, Cancel));
+                totals.Add((await db.Users.CountAsync(Cancel), await db.ExternalLogins.CountAsync(Cancel), await db.ChatMessages.CountAsync(Cancel), await db.Tabs.CountAsync(Cancel),
+                    await db.Bookmarks.CountAsync(Cancel), await db.BookmarkCategories.CountAsync(Cancel), await db.Secrets.CountAsync(Cancel)));
+            });
+        }
+
+        Assert.NotEqual(2, ids[0]);
+        Assert.Equal(ids[0], ids[1]);
+        Assert.Equal(totals[0], totals[1]);
+        Assert.Equal("fake-user-plex-token", await SecretAsync(factory, $"users.{ids[0]}.plexToken"));
+        Assert.Equal("FAKETOTPSECRET", await SecretAsync(factory, $"users.{ids[0]}.totpSecret"));
+        Assert.Equal("own-plex", await SecretAsync(factory, "users.2.plexToken"));
+        Assert.Null(await SecretAsync(factory, "users.2.totpSecret"));
+    }
+
+    [Fact]
+    public async Task A_homeport_admin_with_the_same_name_as_organizrs_keeps_the_account()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await SeedOwnAdminAsync(factory, "Admin");
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { ActorUserId = 1, ActorUsername = "Admin" });
+
+        Assert.Contains(report.Warnings, w => w.Message == "Skipped user 'admin': HomePort account 1 already has that name, and stays as it is.");
+        await factory.UpdateAsync(async db =>
+        {
+            var own = await db.Users.SingleAsync(u => u.Id == 1, Cancel);
+            Assert.Equal("Admin", own.Username);
+            Assert.True(LocalPasswords.Verify(own, "Own-admin-pass-1", out _));
+            Assert.False(await db.ExternalLogins.AnyAsync(l => l.UserId == 1 && l.Provider == OrganizrImport.ImportProvenanceProvider, Cancel));
+        });
+        Assert.Equal("own-totp", await SecretAsync(factory, "users.1.totpSecret"));
+    }
+
+    [Fact]
+    public async Task An_organizr_user_doesnt_take_the_sign_in_address_of_a_homeport_account()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await SeedOwnAdminAsync(factory);
+        await factory.UpdateAsync(db => db.Users.Where(u => u.Id == 1).ExecuteDeleteAsync(Cancel));
+        await factory.UpdateAsync(async db =>
+        {
+            db.Users.Add(new User { Id = 500, Username = "local-admin", Email = "Admin@example.test", PrincipalName = "carol", GroupId = GroupLevels.Admin, Created = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        // Two accounts with one address would sign in neither by it, and "carol" would sign in someone else.
+        Assert.Contains(report.Warnings, w => w.Message == "User 'admin' is imported without an email address: HomePort account 500 already has it.");
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("Skipped user 'carol': HomePort account 500", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db => Assert.Null((await db.Users.SingleAsync(u => u.Username == "admin", Cancel)).Email));
+    }
+
+    [Fact]
+    public async Task The_imported_admin_who_runs_it_again_keeps_the_password_and_two_factor_set_in_homeport()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        await factory.UpdateAsync(async db =>
+        {
+            var admin = await db.Users.SingleAsync(u => u.Id == 1, Cancel);
+            admin.PasswordHash = LocalPasswords.Hash(admin, "Own-admin-pass-1");
+            await db.SaveChangesAsync(Cancel);
+        });
+        await SetSecretAsync(factory, "users.1.totpSecret", "own-totp");
+        organizr.Execute("UPDATE users SET group_id = 0 WHERE id = 2");
+        organizr.Execute("UPDATE users SET group_id = 4 WHERE id = 1");
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { ActorUserId = 1, ActorUsername = "admin" });
+
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("User 'admin' is the account running this import, so it stays as it is", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db =>
+        {
+            var admin = await db.Users.SingleAsync(u => u.Id == 1, Cancel);
+            Assert.True(LocalPasswords.Verify(admin, "Own-admin-pass-1", out _));
+            Assert.Equal(GroupLevels.Admin, admin.GroupId);
+            Assert.Equal(GroupLevels.Admin, (await db.Users.SingleAsync(u => u.Id == 2, Cancel)).GroupId);
+        });
+        Assert.Equal("own-totp", await SecretAsync(factory, "users.1.totpSecret"));
+    }
+
+    [Fact]
+    public async Task A_homeport_admin_still_signs_in_after_importing_directory_only_sign_in()
+    {
+        var directory = new FakeLdapGateway();
+        directory.Accounts["admin"] = "Dir-pass-1";
+        using var factory = new HomePortFactory { ConfigureServices = s => s.AddSingleton<LdapGateway>(directory) };
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'authType' => 'both'", "'authType' => 'external'");
+        await factory.UpdateAsync(async db =>
+        {
+            foreach (var (id, name, group) in new[] { (1, "local-admin", GroupLevels.Admin), (60, "local-user", GroupLevels.User) })
+            {
+                var user = new User { Id = id, Username = name, GroupId = group, Created = DateTime.UtcNow };
+                user.PasswordHash = LocalPasswords.Hash(user, "Own-admin-pass-1");
+                db.Users.Add(user);
+            }
+
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { ActorUserId = 1, ActorUsername = "local-admin" });
+        using var own = await SigninFixture.CompatLoginAsync(factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "local-admin"), ("password", "Own-admin-pass-1"));
+        using var user = await SigninFixture.CompatLoginAsync(factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "local-user"), ("password", "Own-admin-pass-1"));
+
+        Assert.Equal(HttpStatusCode.OK, own.StatusCode);
+        // Organizr's rule still goes for everyone who isn't an Admin.
+        Assert.Equal(HttpStatusCode.Unauthorized, user.StatusCode);
+        Assert.Contains(report.Warnings, w => w.Message.Contains("'local-admin' becomes a local account", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_import_after_which_its_own_admin_couldnt_sign_in_is_refused()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'authType' => 'both'", "'authType' => 'external'");
+        await factory.UpdateAsync(async db =>
+        {
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(LdapSettings.Section,
+                new LdapSettings { Enabled = true, Mode = LdapSettings.External, Hosts = ["ldaps://dc-own.example.test"] }, Cancel);
+            db.Users.Add(new User { Id = 1, Username = "local-admin", GroupId = GroupLevels.Admin, AuthSource = DirectoryIdentity.Provider, Created = DateTime.UtcNow });
+            db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = DirectoryIdentity.Issuer(["ldaps://dc-own.example.test"], false, string.Empty), Subject = "local-admin", UserId = 1, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+        var options = new ImportOptions { ActorUserId = 1, ActorUsername = "local-admin" };
+
+        var dryRun = await RunAsync(factory, organizr, apply: false, options);
+        var error = await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: true, options));
+
+        Assert.Contains("you couldn't sign in with your own account", error.Message, StringComparison.Ordinal);
+        Assert.Contains(dryRun.Warnings, w => w.Message.StartsWith("Applying would fail: After this import you", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db => Assert.Equal("local-admin", (await db.Users.SingleAsync(Cancel)).Username));
+    }
+
+    [Fact]
+    public async Task An_imported_person_never_gets_a_deleted_accounts_id_or_what_still_names_it()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await SeedOwnAdminAsync(factory);
+        await factory.UpdateAsync(async db =>
+        {
+            db.Users.AddRange(new User { Id = 2, Username = "dana", GroupId = GroupLevels.User, Created = DateTime.UtcNow }, new User { Id = 3, Username = "eve", GroupId = GroupLevels.User, Created = DateTime.UtcNow });
+            db.GatedApps.Add(new GatedApp { Host = "vault.example.test", BackendUrl = "http://192.0.2.1", MinGroupId = GroupLevels.Admin, AllowedUserIds = [2] });
+            await db.SaveChangesAsync(Cancel);
+            // As a version that didn't tidy up left it.
+            await db.Users.Where(u => u.Id == 2).ExecuteDeleteAsync(Cancel);
+        });
+
+        var report = await RunAsync(factory, organizr, apply: true);
+        await RunAsync(factory, organizr, apply: true);
+
+        await factory.UpdateAsync(async db =>
+        {
+            var alice = await db.Users.SingleAsync(u => u.Username == "alice", Cancel);
+            Assert.True(alice.Id > 3);
+            Assert.DoesNotContain(alice.Id, (await db.GatedApps.SingleAsync(Cancel)).AllowedUserIds);
+            Assert.Equal(5, await db.Users.CountAsync(Cancel));
+        });
+        Assert.Contains(report.Warnings, w => w.Message.Contains("User 'alice' gets id", StringComparison.Ordinal) && w.Message.Contains("because a deleted HomePort account may have had that id", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_imported_group_doesnt_get_what_a_deleted_group_of_that_level_was_allowed()
     {
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
         await factory.UpdateAsync(async db =>
         {
-            db.Users.Add(new User { Id = 1, Username = "local-admin", GroupId = GroupLevels.User, Created = DateTime.UtcNow, Disabled = true, LastLogin = DateTime.UtcNow, DisplayName = "Old Owner", PrincipalName = "old.owner@example.test", OtherEmails = "old.alias@example.test", DonorId = "old-owners-donor-id" });
-            db.Sessions.Add(new Session { Id = "old-session", UserId = 1, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
-            db.ExternalLogins.Add(new ExternalLogin { Provider = "entra", Issuer = "https://issuer.example.test", Subject = "old-person", UserId = 1, Linked = DateTime.UtcNow });
-            db.SpeedtestResults.Add(new SpeedtestResult { UserId = 1, Username = "local-admin", Time = DateTime.UtcNow, DownloadMbps = 1 });
+            db.GatedApps.Add(new GatedApp { Host = "vault.example.test", BackendUrl = "http://192.0.2.1", MinGroupId = GroupLevels.Admin, AllowedGroupIds = [5, GroupLevels.CoAdmin] });
             await db.SaveChangesAsync(Cancel);
         });
-        await using (var scope = factory.Services.CreateAsyncScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync("users.1.plexToken", "old-person-token", Cancel);
-        }
 
         var report = await RunAsync(factory, organizr, apply: true);
 
-        await factory.UpdateAsync(async db =>
-        {
-            Assert.Equal("admin", (await db.Users.SingleAsync(u => u.Id == 1, Cancel)).Username);
-            var admin = await db.Users.SingleAsync(u => u.Id == 1, Cancel);
-            Assert.Equal(GroupLevels.Admin, admin.GroupId);
-            Assert.False(admin.Disabled);
-            Assert.Null(admin.LastLogin);
-            // The old owner's name and sign-in aliases don't carry over either.
-            Assert.Null(admin.DisplayName);
-            Assert.Null(admin.PrincipalName);
-            Assert.Null(admin.OtherEmails);
-            Assert.Null(admin.DonorId);
-            admin.DisplayName = "Kept By The Same Person";
-            admin.DonorId = "same-persons-donor-id";
-            admin.OtherEmails = "same.person@example.test";
-            Assert.Equal(OrganizrImport.ImportedAuthSource, admin.AuthSource);
-            (await db.Users.SingleAsync(u => u.Id == 3, Cancel)).Disabled = true;
-            await db.SaveChangesAsync(Cancel);
-            Assert.Empty(await db.Sessions.Where(s => s.UserId == 1).ToListAsync(Cancel));
-            Assert.Empty(await db.ExternalLogins.Where(l => l.Provider == "entra").ToListAsync(Cancel));
-            Assert.Empty(await db.Secrets.Where(s => s.Name.StartsWith("users.1.")).ToListAsync(Cancel));
-            // The old owner's speed test results stay, detached from the account.
-            Assert.Null((await db.SpeedtestResults.SingleAsync(r => r.Username == "local-admin", Cancel)).UserId);
-            db.SpeedtestResults.Add(new SpeedtestResult { UserId = 1, Username = "admin", Time = DateTime.UtcNow, DownloadMbps = 2 });
-            await db.SaveChangesAsync(Cancel);
-        });
-        Assert.Contains(report.Warnings, w => w.Message.StartsWith("HomePort account 'local-admin' (id 1) is replaced by Organizr's user 'admin'; its 1 session(s), 1 SSO link(s) and 1 stored secret(s) were removed", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db => Assert.Equal([GroupLevels.CoAdmin], (await db.GatedApps.SingleAsync(Cancel)).AllowedGroupIds));
+        Assert.Contains(report.Warnings, w => w.Message.Contains("'Family'", StringComparison.Ordinal) && w.Message.Contains("vault.example.test", StringComparison.Ordinal));
+    }
 
-        // The same import again is the same people: nothing to revoke, and their speed test results stay theirs.
-        var again = await RunAsync(factory, organizr, apply: true);
-        Assert.DoesNotContain(again.Warnings, w => w.Message.Contains("is replaced by", StringComparison.Ordinal));
+    [Theory]
+    [InlineData("'oidcEntraEnabled' => true", "'oidcEntraEnabled' => false")]
+    [InlineData("'oidcEntraEnabled' => true", "'oidcEntraEnabled' => true, 'oidcEnabled' => true, 'oidcEntraTenantId' => 'other.example.test', 'oidcEntraClientId' => 'theirs'")]
+    [InlineData("'oidcEntraEnabled' => true", "'oidcEntraEnabled' => true, 'oidcEnabled' => true, 'oidcEntraTenantId' => 'own.example.test', 'oidcEntraClientId' => 'ours', 'oidcEntraClientSecretExpires' => '2020-01-01'")]
+    public async Task Single_sign_on_set_up_in_homeport_keeps_working(string from, string to)
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig(from, to);
+        await SeedSsoAdminAsync(factory);
+        var before = await SectionAsync(factory, "oidc.entra");
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { ActorUserId = 1, ActorUsername = "sso-admin" });
+
+        Assert.True((bool)(await SectionAsync(factory, "oidc"))["enabled"]!);
+        Assert.True(JsonNode.DeepEquals(before, await SectionAsync(factory, "oidc.entra")));
+        Assert.Equal("own-secret", await SecretAsync(factory, "oidc.entra.clientSecret"));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("oidc.entra: kept as set up in HomePort", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_provider_homeport_turned_off_doesnt_count_as_an_admins_way_in()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.Execute("UPDATE users SET group_id = 4 WHERE id = 1");
+        await SeedSsoAdminAsync(factory, enabled: false);
+
+        var dryRun = await RunAsync(factory, organizr, apply: false);
+        var error = await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: true));
+
+        Assert.Contains(dryRun.Warnings, w => w.Message.StartsWith("Applying would fail: After this import no account in the Admin group could sign in", StringComparison.Ordinal));
+        Assert.Contains("Admin group", error.Message, StringComparison.Ordinal);
+        await factory.UpdateAsync(async db => Assert.Equal("sso-admin", (await db.Users.SingleAsync(Cancel)).Username));
+    }
+
+    [Fact]
+    public async Task A_directory_set_up_in_homeport_stays_on_when_organizr_had_none()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'authType' => 'both'", "'authType' => 'internal'");
+        await SeedOwnAdminAsync(factory);
+        await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(LdapSettings.Section,
+            new LdapSettings { Enabled = true, Mode = LdapSettings.Both, Hosts = ["ldaps://dc-own.example.test"] }, Cancel));
+        await SetSecretAsync(factory, "ldap.bindPassword", "own-bind");
+        var before = await SectionAsync(factory, "ldap");
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.True(JsonNode.DeepEquals(before, await SectionAsync(factory, "ldap")));
+        Assert.Equal("own-bind", await SecretAsync(factory, "ldap.bindPassword"));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: kept as set up in HomePort", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db => Assert.False(await db.ExternalLogins.AnyAsync(l => l.Provider == DirectoryIdentity.Provider, Cancel)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Importing_again_leaves_an_admins_password_and_two_factor_alone(bool withTwoFactor)
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.Execute("UPDATE users SET group_id = 1 WHERE id = 2");
+        await RunAsync(factory, organizr, apply: true);
         await factory.UpdateAsync(async db =>
         {
-            Assert.True((await db.Users.SingleAsync(u => u.Id == 3, Cancel)).Disabled);
-            Assert.Equal(1, (await db.SpeedtestResults.SingleAsync(r => r.Username == "admin", Cancel)).UserId);
-            var same = await db.Users.SingleAsync(u => u.Id == 1, Cancel);
-            Assert.Equal("Kept By The Same Person", same.DisplayName);
-            Assert.Equal("same.person@example.test", same.OtherEmails);
-            Assert.Equal("same-persons-donor-id", same.DonorId);
+            foreach (var user in await db.Users.Where(u => u.Id < 3).ToListAsync(Cancel))
+            {
+                user.PasswordHash = LocalPasswords.Hash(user, "New-pass-word-1");
+                user.PasswordFromDirectory = false;
+            }
+
+            await db.SaveChangesAsync(Cancel);
         });
+        if (withTwoFactor)
+        {
+            await SetSecretAsync(factory, "users.1.totpSecret", "own-totp");
+            await SetSecretAsync(factory, "users.2.totpSecret", "own-totp");
+        }
+        else
+        {
+            await factory.UpdateAsync(db => db.Secrets.Where(s => s.Name == "users.2.totpSecret").ExecuteDeleteAsync(Cancel));
+        }
+
+        // No actor, as from the command line.
+        var check = await RunAsync(factory, organizr, apply: false);
+        await RunAsync(factory, organizr, apply: true);
+
+        await factory.UpdateAsync(async db =>
+        {
+            foreach (var user in await db.Users.Where(u => u.Id < 3).ToListAsync(Cancel))
+            {
+                Assert.True(LocalPasswords.Verify(user, "New-pass-word-1", out _));
+                Assert.False(user.PasswordFromDirectory);
+            }
+        });
+        Assert.Equal(withTwoFactor ? "own-totp" : null, await SecretAsync(factory, "users.1.totpSecret"));
+        Assert.Equal(withTwoFactor ? "own-totp" : null, await SecretAsync(factory, "users.2.totpSecret"));
+        Assert.Contains(check.Warnings, w => w.Message.StartsWith("Admin 'admin' keeps the " + (withTwoFactor ? "password and two-factor sign-in" : "password") + " they have in HomePort", StringComparison.Ordinal));
+        Assert.Contains(check.Warnings, w => w.Message.StartsWith("Co-Admin 'alice' keeps the password and two-factor sign-in they have in HomePort", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_untouched_admin_still_follows_organizr_and_nothing_is_reported()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        var changed = OrganizrFixture.BcryptHash[..^1] + "9";
+        organizr.Execute($"UPDATE users SET password = '{changed}' WHERE id = 1");
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        await factory.UpdateAsync(async db => Assert.Equal(changed, (await db.Users.SingleAsync(u => u.Id == 1, Cancel)).PasswordHash));
+        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("they have in HomePort", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_check_counts_accounts_whose_password_stops_working()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'authType' => 'both'", "'authType' => 'external'");
+        await SeedOwnAdminAsync(factory);
+        await factory.UpdateAsync(async db =>
+        {
+            db.Users.AddRange(
+                new User { Id = 60, Username = "frank", GroupId = GroupLevels.User, PasswordHash = "x", Created = DateTime.UtcNow },
+                new User { Id = 61, Username = "gina", GroupId = GroupLevels.CoAdmin, PasswordHash = "x", Created = DateTime.UtcNow },
+                new User { Id = 62, Username = "hugo", GroupId = GroupLevels.User, PasswordHash = "x", DirectorySignInDisabled = true, Created = DateTime.UtcNow },
+                new User { Id = 63, Username = "ivy", GroupId = GroupLevels.User, Created = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var check = await RunAsync(factory, organizr, apply: false);
+
+        Assert.Contains(check.Warnings, w => w.Message.StartsWith("2 other HomePort accounts can't sign in with their HomePort password after this import, because sign-in uses the directory only: 'frank', 'gina'.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_provider_that_only_works_after_the_import_isnt_an_admins_way_in_yet()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.Execute("UPDATE users SET group_id = 4 WHERE id = 1");
+        organizr.EditConfig("'oidcEntraEnabled' => true", "'oidcEntraEnabled' => true, 'oidcEnabled' => true, 'oidcEntraTenantId' => 'own.example.test', 'oidcEntraClientId' => 'ours'");
+        await SeedSsoAdminAsync(factory);
+        await factory.UpdateAsync(db => db.Secrets.ExecuteDeleteAsync(Cancel));
+
+        await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: true));
+    }
+
+    [Fact]
+    public async Task The_same_directory_keeps_the_bind_password_homeport_uses()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        await SetSecretAsync(factory, "ldap.bindPassword", "own-bind");
+        await SeedDirectoryAdminAsync(factory);
+        organizr.Execute("UPDATE users SET group_id = 4 WHERE id = 1");
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { ActorUserId = 500, ActorUsername = "dir-admin" });
+
+        Assert.Equal("own-bind", await SecretAsync(factory, "ldap.bindPassword"));
+        Assert.Contains(report.Warnings, w => w.Message.Contains("secret ldap.bindPassword stays as it is", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_directory_sign_in_the_import_changes_isnt_counted_as_an_admins_way_in()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        await SeedDirectoryAdminAsync(factory);
+        organizr.EditConfig("'authType' => 'both'", "'authType' => 'both', 'ldapBindUsername' => 'someone-else'");
+        var options = new ImportOptions { ActorUserId = 500, ActorUsername = "dir-admin" };
+
+        var check = await RunAsync(factory, organizr, apply: false, options);
+        var error = await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: true, options));
+
+        Assert.Contains(check.Warnings, w => w.Message.StartsWith("Applying would fail: After this import you", StringComparison.Ordinal));
+        Assert.Contains("Choose Make local", error.Message, StringComparison.Ordinal);
+    }
+
+    // An Admin who signs in through the directory HomePort uses now, and in no other way.
+    private static Task SeedDirectoryAdminAsync(HomePortFactory factory) => factory.UpdateAsync(async db =>
+    {
+        db.Users.Add(new User { Id = 500, Username = "dir-admin", GroupId = GroupLevels.Admin, AuthSource = DirectoryIdentity.Provider, Created = DateTime.UtcNow });
+        db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = DirectoryIdentity.Issuer(["ldap://dc1.example.test, ldaps://dc2.example.test"], false, string.Empty), Subject = "dir-admin", UserId = 500, Linked = DateTime.UtcNow });
+        await db.SaveChangesAsync(Cancel);
+    });
+
+    private static async Task SeedSsoAdminAsync(HomePortFactory factory, bool enabled = true)
+    {
+        await factory.UpdateAsync(async db =>
+        {
+            db.Users.Add(new User { Id = 1, Username = "sso-admin", GroupId = GroupLevels.Admin, Created = DateTime.UtcNow });
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "entra", Issuer = "https://login.microsoftonline.com/own.example.test/v2.0", Subject = "owner", UserId = 1, Linked = DateTime.UtcNow });
+            db.Settings.Add(new SettingsSection { Name = "oidc", Json = $$"""{"enabled":{{(enabled ? "true" : "false")}}}""", Updated = DateTime.UtcNow });
+            db.Settings.Add(new SettingsSection { Name = "oidc.entra", Json = """{"enabled":true,"tenantId":"own.example.test","clientId":"ours","clientAuth":"secret"}""", Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await SetSecretAsync(factory, "oidc.entra.clientSecret", "own-secret");
+    }
+
+    private static async Task SeedOwnAdminAsync(HomePortFactory factory, string username = "local-admin")
+    {
+        await factory.UpdateAsync(async db =>
+        {
+            var own = new User { Id = 1, Username = username, Email = "owner@example.test", GroupId = GroupLevels.Admin, Created = DateTime.UtcNow, LastLogin = DateTime.UtcNow, DisplayName = "Owner", PrincipalName = "owner.principal@example.test", OtherEmails = "owner.alias@example.test", DonorId = "owners-donor-id", TotpRecoveryCodes = "AB", TotpLastStep = 5 };
+            own.PasswordHash = LocalPasswords.Hash(own, "Own-admin-pass-1");
+            db.Users.Add(own);
+            db.Sessions.Add(new Session { Id = "own-session", UserId = 1, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "entra", Issuer = "https://issuer.example.test", Subject = "owner", UserId = 1, Linked = DateTime.UtcNow });
+            db.SpeedtestResults.Add(new SpeedtestResult { UserId = 1, Username = username, Time = DateTime.UtcNow, DownloadMbps = 1 });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await SetSecretAsync(factory, "users.1.totpSecret", "own-totp");
+    }
+
+    private static async Task SetSecretAsync(HomePortFactory factory, string name, string value)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(name, value, Cancel);
     }
 
     [Fact]
@@ -715,7 +1139,7 @@ public sealed class OrganizrImportTests
 
         await factory.UpdateAsync(async db =>
         {
-            Assert.Equal("alice@example.test", (await db.Users.SingleAsync(u => u.Id == 2, Cancel)).Email);
+            Assert.Equal("alice@example.test", (await db.Users.SingleAsync(u => u.Username == "alice", Cancel)).Email);
             Assert.Equal("admin@example.test\nalice@example.test", (await db.Users.SingleAsync(u => u.Id == 500, Cancel)).OtherEmails);
         });
     }
@@ -744,8 +1168,9 @@ public sealed class OrganizrImportTests
 
         await factory.UpdateAsync(async db =>
         {
-            Assert.Equal("alice", (await db.Users.SingleAsync(u => u.Id == 2, Cancel)).Username);
-            Assert.False(await db.SpeedtestResults.AnyAsync(r => r.UserId == 2, Cancel));
+            var alice = await db.Users.SingleAsync(u => u.Username == "alice", Cancel);
+            Assert.NotEqual(2, alice.Id);
+            Assert.False(await db.SpeedtestResults.AnyAsync(r => r.UserId == alice.Id, Cancel));
             Assert.Equal(2, await db.SpeedtestResults.CountAsync(Cancel));
         });
     }
@@ -870,7 +1295,7 @@ public sealed class OrganizrImportTests
         Assert.Equal(0, report.Count("Users").Skipped);
         await factory.UpdateAsync(async db =>
         {
-            Assert.Equal("änne", (await db.Users.SingleAsync(u => u.Id == 4, Cancel)).Username);
+            Assert.Equal(1, await db.Users.CountAsync(u => u.Username == "änne", Cancel));
             Assert.Equal(2, await db.Users.CountAsync(u => u.Username == "Änne" || u.Username == "änne", Cancel));
         });
     }
@@ -898,12 +1323,15 @@ public sealed class OrganizrImportTests
         using var organizr = new OrganizrFixture();
         await RunAsync(factory, organizr, apply: true);
         organizr.EditConfig("'ldapBindPassword' =>", "'ldapBindPasswordGone' =>");
+        organizr.EditConfig("'sonarrToken' =>", "'sonarrTokenGone' =>");
 
         await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
-        Assert.Equal(OrganizrFixture.BindPassword, await SecretAsync(factory, "ldap.bindPassword"));
+        Assert.Equal("fake-sonarr-token", await SecretAsync(factory, "homepage.sonarr.token"));
 
         await RunAsync(factory, organizr, apply: true);
-        Assert.Null(await SecretAsync(factory, "ldap.bindPassword"));
+        Assert.Null(await SecretAsync(factory, "homepage.sonarr.token"));
+        // HomePort signs people in with this one.
+        Assert.Equal(OrganizrFixture.BindPassword, await SecretAsync(factory, "ldap.bindPassword"));
     }
 
     [Fact]
@@ -990,7 +1418,7 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
-    public async Task Ids_imported_from_another_organizr_install_belong_to_someone_else()
+    public async Task People_imported_from_another_organizr_install_are_kept()
     {
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
@@ -1002,14 +1430,19 @@ public sealed class OrganizrImportTests
             await db.SaveChangesAsync(Cancel);
         });
         organizr.EditConfig("'uuid' => '11111111-2222-3333-4444-555555555555'", "'uuid' => '99999999-8888-7777-6666-555555555555'");
+        organizr.Execute("UPDATE users SET username = 'dave', email = 'dave@example.test' WHERE id = 3");
 
         var report = await RunAsync(factory, organizr, apply: true);
 
-        Assert.Contains(report.Warnings, w => w.Message.StartsWith("HomePort account 'alice' (id 2) is replaced by Organizr's user 'alice'", StringComparison.Ordinal));
+        // Only the install's own record says who is who: the same name isn't proof, and neither is the same id.
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("Skipped user 'alice': HomePort account 2 already has that name", StringComparison.Ordinal));
         await factory.UpdateAsync(async db =>
         {
-            Assert.Empty(await db.Sessions.ToListAsync(Cancel));
-            Assert.Equal("99999999-8888-7777-6666-555555555555", (await db.ExternalLogins.SingleAsync(l => l.UserId == 2 && l.Provider == OrganizrImport.ImportProvenanceProvider, Cancel)).Issuer);
+            Assert.True(await db.Sessions.AnyAsync(s => s.Id == "alice-session" && !s.Revoked, Cancel));
+            Assert.Equal("carol", (await db.Users.SingleAsync(u => u.Id == 3, Cancel)).Username);
+            var dave = await db.Users.SingleAsync(u => u.Username == "dave", Cancel);
+            Assert.Equal(("99999999-8888-7777-6666-555555555555", "3"),
+                await db.ExternalLogins.Where(l => l.UserId == dave.Id).Select(l => new ValueTuple<string, string>(l.Issuer, l.Subject)).SingleAsync(Cancel));
         });
     }
 
@@ -1252,48 +1685,6 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
-    public async Task Replacing_an_account_voids_the_old_owners_pending_two_factor_challenge()
-    {
-        using var factory = new HomePortFactory();
-        using var organizr = new OrganizrFixture();
-        await factory.UpdateAsync(async db =>
-        {
-            var old = new User { Id = 2, Username = "old-owner", GroupId = GroupLevels.User, Created = DateTime.UtcNow, TotpRecoveryCodes = HomePort.Web.Auth.Totp.HashRecoveryCodes(["qqqqq-rrrrr"]), TotpLastStep = 5 };
-            old.PasswordHash = HomePort.Web.Auth.LocalPasswords.Hash(old, "Old-owner-pass-1");
-            db.Users.Add(old);
-            await db.SaveChangesAsync(Cancel);
-        });
-        await using (var scope = factory.Services.CreateAsyncScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(HomePort.Web.Auth.PasswordSignIn.TotpSecretName(2), HomePort.Web.Auth.Totp.NewSecret(), Cancel);
-        }
-
-        using var client = factory.AnonymousClient();
-        var ip = SigninFixture.NewIp();
-        using var step1 = await SigninFixture.PostSignInPageAsync(client, ip, string.Empty, "signin", ("Username", "old-owner"), ("Password", "Old-owner-pass-1"));
-        var html = await step1.Content.ReadAsStringAsync(Cancel);
-        var stampBefore = string.Empty;
-        await factory.UpdateAsync(async db => stampBefore = (await db.Users.SingleAsync(u => u.Id == 2, Cancel)).SecurityStamp);
-
-        // Organizr's alice now owns row 2.
-        await RunAsync(factory, organizr, apply: true);
-        var pendingKey = System.Text.RegularExpressions.Regex.Match(html, "name=\"PendingKey\" value=\"([^\"]+)\"").Groups[1].Value;
-        using var step2 = await SigninFixture.PostFormAsync(client, ip, new Uri("/signin", UriKind.Relative), html, "signin-2fa", ("PendingKey", pendingKey), ("Code", "qqqqq-rrrrr"));
-
-        Assert.NotEmpty(pendingKey);
-        Assert.Contains("That took too long. Please sign in again.", await step2.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
-        Assert.Null(SigninFixture.FindCookie(step2, HomePort.Web.Auth.AuthSetup.CookieName));
-        await factory.UpdateAsync(async db =>
-        {
-            var row = await db.Users.SingleAsync(u => u.Id == 2, Cancel);
-            Assert.Equal("alice", row.Username);
-            Assert.NotEqual(stampBefore, row.SecurityStamp);
-            Assert.Null(row.TotpRecoveryCodes);
-            Assert.Null(row.TotpLastStep);
-        });
-    }
-
-    [Fact]
     public async Task Re_importing_with_another_server_string_moves_each_users_one_directory_link()
     {
         using var factory = new HomePortFactory();
@@ -1332,7 +1723,7 @@ public sealed class OrganizrImportTests
 
         var report = await RunAsync(factory, organizr, apply: true);
 
-        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("is replaced by", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("instead of", StringComparison.Ordinal));
         await factory.UpdateAsync(async db =>
         {
             var carol = await db.Users.SingleAsync(u => u.Id == 3, Cancel);
@@ -1372,7 +1763,7 @@ public sealed class OrganizrImportTests
 
         var report = await RunAsync(factory, organizr, apply: true);
 
-        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("is replaced by", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("instead of", StringComparison.Ordinal));
         Assert.DoesNotContain(report.Warnings, w => w.Message.StartsWith("Skipped user", StringComparison.Ordinal));
         await factory.UpdateAsync(async db =>
         {
@@ -1432,24 +1823,6 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
-    public async Task A_row_given_to_someone_else_loses_the_old_accounts_local_only_flag()
-    {
-        using var factory = new HomePortFactory();
-        using var organizr = new OrganizrFixture();
-        await factory.UpdateAsync(async db =>
-        {
-            db.Users.Add(new User { Id = 3, Username = "someone-else", AuthSource = UserRules.LocalSource, DirectorySignInDisabled = true, Created = DateTime.UtcNow });
-            await db.SaveChangesAsync(Cancel);
-        });
-
-        await RunAsync(factory, organizr, apply: true);
-
-        var user = await factory.QueryAsync(db => db.Users.SingleAsync(u => u.Id == 3, Cancel));
-        Assert.Equal("carol", user.Username);
-        Assert.False(user.DirectorySignInDisabled);
-    }
-
-    [Fact]
     public async Task Re_importing_after_a_rename_in_homeport_keeps_the_same_account_and_its_access()
     {
         using var factory = new HomePortFactory();
@@ -1478,7 +1851,7 @@ public sealed class OrganizrImportTests
 
         var report = await RunAsync(factory, organizr, apply: true);
 
-        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("is replaced by", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("instead of", StringComparison.Ordinal));
         await factory.UpdateAsync(async db =>
         {
             var account = await db.Users.SingleAsync(u => u.Id == 3, Cancel);
@@ -1503,15 +1876,17 @@ public sealed class OrganizrImportTests
         });
 
         await RunAsync(factory, organizr, apply: true);
-        await SeedDirectoryLinksAsync(factory, [1, 2]);
+        var ids = new Dictionary<string, int>();
+        await factory.UpdateAsync(async db => ids = await db.Users.ToDictionaryAsync(u => u.Username, u => u.Id, Cancel));
+        await SeedDirectoryLinksAsync(factory, [ids["admin"], ids["alice"]]);
         var report = await RunAsync(factory, organizr, apply: true);
 
         Assert.DoesNotContain(report.Warnings, w => w.Message.StartsWith("User 'carol' isn't linked to the directory", StringComparison.Ordinal));
         await factory.UpdateAsync(async db =>
         {
             var links = await db.ExternalLogins.Where(l => l.Provider == DirectoryIdentity.Provider).OrderBy(l => l.UserId).Select(l => new { l.UserId, l.Subject }).ToListAsync(Cancel);
-            Assert.Equal([(1, "admin"), (2, "alice"), (50, "carol")], links.Select(l => (l.UserId, l.Subject)));
-            Assert.Equal(OrganizrImport.ImportedAuthSource, (await db.Users.SingleAsync(u => u.Id == 3, Cancel)).AuthSource);
+            Assert.Equal([(50, "carol"), (ids["admin"], "admin"), (ids["alice"], "alice")], links.Select(l => (l.UserId, l.Subject)));
+            Assert.Equal(OrganizrImport.ImportedAuthSource, (await db.Users.SingleAsync(u => u.Username == "carol", Cancel)).AuthSource);
         });
     }
 

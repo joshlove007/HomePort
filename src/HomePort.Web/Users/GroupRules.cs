@@ -56,6 +56,26 @@ internal static class GroupRules
         group.IsDefault = true;
     }
 
+    /// <summary>
+    /// Takes a deleted group out of every app's "Also allow these groups": a group's id is its level, so a later group of
+    /// that level would otherwise get in.
+    /// </summary>
+    public static async Task ForgetInAppsAsync(HomePortDb db, TimeProvider time, int groupId, CancellationToken cancellationToken)
+    {
+        var apps = (await db.GatedApps.ToListAsync(cancellationToken)).Where(a => a.AllowedGroupIds.Contains(groupId)).ToList();
+        if (apps.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var app in apps)
+        {
+            app.AllowedGroupIds = [.. app.AllowedGroupIds.Where(id => id != groupId)];
+        }
+
+        await Gate.Proxy.GateConfig.PublishAsync(new SettingsStore(db, time), cancellationToken);
+    }
+
     public static async Task<AdminError?> CheckDeleteAsync(HomePortDb db, Group group, CancellationToken cancellationToken)
     {
         var conflict = StatusCodes.Status409Conflict;

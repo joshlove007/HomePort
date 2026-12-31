@@ -88,7 +88,8 @@ public sealed partial class OrganizrImport
         var count = run.Report.Count("Chat messages");
         count.Read = rows.Count;
         run.Report.Mappings.Add(new("chatroom", "Chat messages (ids kept, addresses dropped)"));
-        var imported = await db.Users.Where(u => run.ImportedUserIds.Contains(u.Id)).Select(u => new { u.Id, u.Username }).ToListAsync(cancellationToken);
+        var people = run.People.Values.ToList();
+        var imported = await db.Users.Where(u => people.Contains(u.Id)).Select(u => new { u.Id, u.Username }).ToListAsync(cancellationToken);
         var byName = imported.GroupBy(u => FoldAscii(u.Username)).ToDictionary(g => g.Key, g => g.First().Id, StringComparer.Ordinal);
         var existing = (await db.ChatMessages.Select(m => m.Id).ToListAsync(cancellationToken)).ToHashSet();
         foreach (var row in rows)
@@ -122,7 +123,7 @@ public sealed partial class OrganizrImport
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    /// <summary>Chat messages and invites of an account whose id now belongs to someone else stay, but no longer point at it.</summary>
+    /// <summary>Chat messages and invites left by a deleted account stay, but don't become those of a new account with its id.</summary>
     private async Task DetachPluginRowsAsync(int userId, CancellationToken cancellationToken)
     {
         await db.ChatMessages.Where(m => m.UserId == userId).ExecuteUpdateAsync(s => s.SetProperty(m => m.UserId, (int?)null), cancellationToken);

@@ -96,6 +96,7 @@ public sealed partial class OrganizrImport
             run.Report.Warn(rtorrentNote);
         }
         await MapMailAsync(run, sections, cancellationToken);
+        await KeepSignInMethodsAsync(run, sections, cancellationToken);
         WarnAboutWeakSettings(run, sections);
         ReportIgnoredSettings(run);
 
@@ -176,13 +177,12 @@ public sealed partial class OrganizrImport
             run.Report.Warn($"signin: {signin["maxLoginAttempts"]} failed sign-ins are allowed before a lockout; HomePort suggests 5.");
         }
 
-        if (sections["oidc"]["linkExistingUsers"]!.GetValue<bool>())
+        if (sections.TryGetValue("oidc", out var oidc) && oidc["linkExistingUsers"]!.GetValue<bool>())
         {
             run.Report.Info("oidc: HomePort links an SSO sign-in to an existing account by email only the first time, and never automatically for admins.");
         }
 
-        var entra = sections["oidc.entra"];
-        if (entra["enabled"]!.GetValue<bool>() &&
+        if (sections.TryGetValue("oidc.entra", out var entra) && entra["enabled"]!.GetValue<bool>() &&
             DateTime.TryParse(entra["clientSecretExpires"]?.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var expires) &&
             expires < run.Now.AddDays(30))
         {
@@ -259,10 +259,10 @@ public sealed partial class OrganizrImport
             var value = run.Config.Text(rule.Key);
             if (run.HeldSecrets.Contains(rule.Name))
             {
-                // Its address kept HomePort's saved value, so Organizr's credential (or its absence) belongs elsewhere.
-                if (!run.Options.SkipSecrets)
+                // HomePort's settings for it stay, so Organizr's credential (or its absence) belongs elsewhere or may be old.
+                if (!run.Options.SkipSecrets && (string.IsNullOrEmpty(value) ? null : Reveal(run, rule.Key, value)) != await secrets.GetAsync(rule.Name, cancellationToken))
                 {
-                    run.Report.Warn($"{rule.Key} wasn't imported and secret {rule.Name} stays as it is: HomePort kept the saved address it's sent to.");
+                    run.Report.Warn($"{rule.Key} wasn't imported and secret {rule.Name} stays as it is: HomePort kept its own settings for it.");
                 }
             }
             else if (!string.IsNullOrEmpty(value))
