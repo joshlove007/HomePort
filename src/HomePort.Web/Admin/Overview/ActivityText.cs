@@ -39,7 +39,7 @@ internal static partial class ActivityText
         ["stepup.confirm"] = "confirmed it was them with single sign-on",
         ["certificate.install"] = "added a certificate",
         ["certificate.renew"] = "renewed a certificate",
-        ["certificate.chain"] = "added a certificate's intermediates",
+        ["certificate.chain"] = "changed a certificate's intermediates",
         ["certificate.request"] = "made a certificate signing request",
         ["certificate.request-cancel"] = "cancelled a certificate signing request",
         ["certificate.request-expired"] = "deleted a signing request that ran out",

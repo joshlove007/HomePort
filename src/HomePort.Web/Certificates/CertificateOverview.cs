@@ -23,11 +23,17 @@ internal sealed record CertificateStatus(
 {
     /// <summary>The certificate that's used: the current one, or the previous one when that can't be.</summary>
     public bool UsesPrevious { get; init; }
+
+    /// <summary>The current certificate's key is here but its public file isn't usable.</summary>
+    public bool OnlyChainLost { get; init; }
 }
 
 /// <summary>All of HomePort's certificates, and which of its names uses which and why.</summary>
 internal sealed record CertificateOverview(CertificateSettings Settings, IReadOnlyList<CertificateStatus> Certificates, IReadOnlyList<CertificateChoice> Names)
 {
+    /// <summary>Keys no certificate here uses, waiting to be deleted.</summary>
+    public IReadOnlyList<KeysAside> Aside { get; init; } = [];
+
     public static async Task<CertificateOverview> ReadAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         var settings = await services.GetRequiredService<SettingsStore>().GetAsync<CertificateSettings>(CertificateSettings.Section, cancellationToken);
@@ -52,9 +58,10 @@ internal sealed record CertificateOverview(CertificateSettings Settings, IReadOn
             return new CertificateStatus(item, current, previous, hasPendingKey, state, [.. choices.Where(c => c.Id == item.Id).Select(c => c.Name)])
             {
                 UsesPrevious = usesPrevious || (current is null && previous is not null),
+                OnlyChainLost = current is null && item.Current is { } lost && HasKey(files, lost.File),
             };
         }).ToList();
-        return new CertificateOverview(settings, rows, choices);
+        return new CertificateOverview(settings, rows, choices) { Aside = files.Aside() };
     }
 
     /// <summary>The names HomePort answers to that a certificate can have: its own, then those of the gate's apps.</summary>

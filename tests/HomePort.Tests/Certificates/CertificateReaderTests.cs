@@ -16,6 +16,25 @@ public sealed class CertificateReaderTests : IDisposable
     public void Dispose() => _made.Dispose();
 
     [Fact]
+    public void An_intermediate_counts_only_when_it_signed_the_certificate_before_it()
+    {
+        // The authority renewed "One" under the same name with a new key, and the file has the old one first.
+        using var two = MadeCertificates.Authority("CN=Example Two");
+        using var oldOne = MadeCertificates.Authority("CN=Example One", two);
+        using var one = MadeCertificates.Authority("CN=Example One", two);
+        using var leaf = _made.Leaf(["app.example.com"], signer: one);
+        Assert.True(CertificateReader.IsSignedBy(leaf, one));
+        Assert.False(CertificateReader.IsSignedBy(leaf, oldOne));
+
+        using var both = Read(oldOne, one, two).Certificate!;
+        Assert.Equal([leaf.Thumbprint, one.Thumbprint, two.Thumbprint], both.Chain.Select(c => c.Thumbprint));
+        Assert.Contains("didn't sign", Read(oldOne, two).Problem, StringComparison.Ordinal);
+
+        (ReadCertificate? Certificate, string? Problem) Read(params X509Certificate2[] intermediates) => CertificateReader.Read(
+            MadeCertificates.Bytes([leaf.ExportCertificatePem(), .. intermediates.Select(i => i.ExportCertificatePem()), MadeCertificates.KeyPem(leaf)]), null, null, DateTime.UtcNow);
+    }
+
+    [Fact]
     public void Pem_in_one_file_or_two_is_read_in_the_order_browsers_need_without_the_root()
     {
         using var leaf = _made.Leaf(["*.example.com", "example.com"]);

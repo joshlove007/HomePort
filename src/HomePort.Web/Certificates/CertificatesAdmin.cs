@@ -47,7 +47,7 @@ internal static class CertificatesAdmin
 
     /// <summary>
     /// Adds a certificate with its key, or with <paramref name="seen"/> puts it in the place of an existing one, which is
-    /// kept as the previous. The same certificate again, with intermediates HomePort didn't have, only adds those.
+    /// kept as the previous. The same certificate again with another chain only changes the chain.
     /// </summary>
     public static async Task<AdminError?> SaveAsync(AdminCall call, string? id, ReadCertificate certificate, string? seen, string? code, CancellationToken cancellationToken)
     {
@@ -66,9 +66,9 @@ internal static class CertificatesAdmin
 
         if (settings.Items.Find(other => other.Current?.Fingerprint == certificate.Facts.Fingerprint && Files(call).Check(other.Current) is not null) is { } same)
         {
-            if (same == item && await AddIntermediatesAsync(call, settings, item, certificate, cancellationToken) is { } added)
+            if (same == item && await UseChainAsync(call, settings, item, certificate, cancellationToken) is { } answer)
             {
-                return added.Error;
+                return answer.Error;
             }
 
             return new AdminError(StatusCodes.Status409Conflict, $"That certificate is here already, as \"{same.Id}\".", Code: "certificates.already-here");
@@ -118,7 +118,7 @@ internal static class CertificatesAdmin
             CryptographicOperations.ZeroMemory(pkcs8);
         }
 
-        Discard(settings, item.Pending?.File, call.Now);
+        settings.LetRequest(item.Pending, Files(call), call.Now);
         item.Pending = new CertificateRequested { File = file, Names = wanted, Csr = SigningRequest(key, wanted), Created = call.Now, Expires = call.Now + RequestLifetime };
         AdminAudit.Add(call, "certificate.request", $"Certificate '{item.Id}': made a signing request for {CertificateNames.Shorten(wanted, 10)}");
         await SaveAsync(call, settings, cancellationToken);
@@ -179,7 +179,7 @@ internal static class CertificatesAdmin
     }
 
     /// <summary>
-    /// Adds intermediates that were missing when the certificate was added (PEM or DER, no key). The certificate, its key
+    /// Adds intermediates that were missing when the certificate was added, or uses others (PEM or DER, no key). The certificate, its key
     /// and the previous one stay as they are.
     /// </summary>
     public static async Task<AdminError?> AddChainAsync(AdminCall call, string id, string seen, byte[] file, string? code, CancellationToken cancellationToken)
@@ -204,7 +204,7 @@ internal static class CertificatesAdmin
 
         try
         {
-            var (certificate, problem) = CertificateReader.ReadChain(file, files.ReadChain(current.File)[0], key, call.Now);
+            var (certificate, problem) = CertificateReader.ReadChain(file, files.ReadChain(current.File), key, call.Now);
             using (certificate)
             {
                 if (certificate is null)
@@ -212,8 +212,8 @@ internal static class CertificatesAdmin
                     return new AdminError(StatusCodes.Status422UnprocessableEntity, problem!, Code: "certificates.invalid-chain");
                 }
 
-                return await AddIntermediatesAsync(call, settings, item, certificate, cancellationToken) is { } added
-                    ? added.Error
+                return certificate.Chain.Count > 1 && await UseChainAsync(call, settings, item, certificate, cancellationToken) is { } answer
+                    ? answer.Error
                     : new AdminError(StatusCodes.Status422UnprocessableEntity,
                         "There's nothing in there that this certificate needs and HomePort doesn't have yet. Look for the intermediate from the authority that issued it.",
                         Code: "certificates.nothing-new");
@@ -234,7 +234,7 @@ internal static class CertificatesAdmin
                 return "certificates.request-not-found";
             }
 
-            Discard(settings, pending.File, call.Now);
+            settings.LetRequest(pending, Files(call), call.Now);
             item.Pending = null;
             if (item.Current is null && item.Previous is null)
             {
@@ -251,7 +251,7 @@ internal static class CertificatesAdmin
         {
             foreach (var file in item.Files())
             {
-                Discard(settings, file, call.Now);
+                settings.Let(file, call.Now);
             }
 
             Forget(settings, item);
@@ -268,7 +268,7 @@ internal static class CertificatesAdmin
                 return "certificates.no-previous";
             }
 
-            Discard(settings, previous.File, call.Now);
+            settings.Let(previous.File, call.Now);
             item.Previous = null;
             AdminAudit.Add(call, "certificate.drop-previous", $"Certificate '{id}': previous one and its key, {Describe(previous)}");
             return null;
@@ -349,18 +349,29 @@ internal static class CertificatesAdmin
         return null;
     }
 
-    // The certificate that's in use already, with a better chain than the stored one: only the chain changes. Null when it
-    // isn't better, so uploading just the certificate again can't lose the intermediates.
-    private static async Task<ChainAdded?> AddIntermediatesAsync(
+    // The certificate that's in use already, sent again: the last chain that leads to a trusted authority is used, longer or
+    // shorter (the longer one of two may go through an older root that expires first). One that doesn't lead there never
+    // takes the place of one that does. Null when it's exactly the stored chain.
+    private static async Task<ChainAnswer?> UseChainAsync(
         AdminCall call, CertificateSettings settings, StoredCertificate item, ReadCertificate certificate, CancellationToken cancellationToken)
     {
         var (files, current) = (Files(call), item.Current!);
         var here = files.ReadChain(current.File);
         var (isTrusted, wasTrusted) = (certificate.Facts.Trust == CertificateTrust.Public, current.Trust == CertificateTrust.Public);
-        var hasMore = certificate.Chain.Any(one => !here.Any(known => known.AsSpan().SequenceEqual(one.RawData)));
-        if ((wasTrusted && !isTrusted) || (!hasMore && isTrusted == wasTrusted))
+        var isSame = here.Count == certificate.Chain.Count && here.Zip(certificate.Chain).All(pair => pair.First.AsSpan().SequenceEqual(pair.Second.RawData));
+        if (isSame && (wasTrusted || !isTrusted))
         {
             return null;
+        }
+
+        if (!isTrusted && wasTrusted)
+        {
+            return Kept("HomePort kept the intermediates it has. With the ones you uploaded, the certificate doesn't lead to an authority HomePort trusts: one is missing, expired or the wrong one.");
+        }
+
+        if (!isTrusted && !certificate.Chain.Any(one => !here.Any(known => known.AsSpan().SequenceEqual(one.RawData))))
+        {
+            return Kept("HomePort kept the intermediates it has, because your upload has fewer of them. HomePort doesn't know this certificate's authority, so it can't tell whether the shorter chain is complete.");
         }
 
         try
@@ -369,16 +380,18 @@ internal static class CertificatesAdmin
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return new ChainAdded(CouldNotSave);
+            return new ChainAnswer(CouldNotSave);
         }
 
         current.Trust = certificate.Facts.Trust;
         AdminAudit.Add(call, "certificate.chain", string.Create(CultureInfo.InvariantCulture, $"Certificate '{item.Id}', intermediates: {certificate.Chain.Count - 1}: {Describe(current)}"));
         await SaveAsync(call, settings, cancellationToken);
-        return new ChainAdded(null);
+        return new ChainAnswer(null);
+
+        static ChainAnswer Kept(string why) => new(new AdminError(StatusCodes.Status409Conflict, why, Code: "certificates.chain-kept"));
     }
 
-    private sealed record ChainAdded(AdminError? Error);
+    private sealed record ChainAnswer(AdminError? Error);
 
     private static async Task<AdminError?> InstallAsync(
         AdminCall call, CertificateSettings settings, StoredCertificate item, ReadCertificate certificate, string file, byte[]? key, CancellationToken cancellationToken)
@@ -411,12 +424,12 @@ internal static class CertificatesAdmin
         // One without its key is no use to fall back to; then the one before it stays.
         if (before is not null && files.Check(before) is not null)
         {
-            Discard(settings, item.Previous?.File, call.Now);
+            settings.Let(item.Previous?.File, call.Now);
             item.Previous = before;
         }
         else
         {
-            Discard(settings, before?.File, call.Now);
+            settings.Let(before?.File, call.Now);
         }
 
         item.Current = facts;
@@ -497,14 +510,6 @@ internal static class CertificatesAdmin
         }
 
         settings.DefaultId = settings.DefaultId == item.Id ? null : settings.DefaultId;
-    }
-
-    private static void Discard(CertificateSettings settings, string? file, DateTime now)
-    {
-        if (file is not null)
-        {
-            settings.Discard[file] = now;
-        }
     }
 
     private static string SigningRequest(ECDsa key, List<string> names)

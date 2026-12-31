@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -24,6 +25,8 @@ internal sealed class CertificateFiles(HomePortOptions options, IDataProtectionP
     private const string KeySuffix = ".key";
     private const string ChainSuffix = ".pem";
     private const string TemporaryPrefix = ".new-";
+    private const string AsidePrefix = "aside-";
+    private const string AsideDate = "yyyy-MM-dd";
 
     public string Folder => Path.Combine(options.ResolvedDataPath, FolderName);
 
@@ -139,6 +142,64 @@ internal sealed class CertificateFiles(HomePortOptions options, IDataProtectionP
             ? Directory.EnumerateFiles(Folder).Select(Path.GetFileNameWithoutExtension).Where(IsFileName).OfType<string>().ToHashSet(StringComparer.Ordinal)
             : new HashSet<string>();
 
+    /// <summary>Whether there's a certificate for the key: a signing request's file has one from the moment it's answered.</summary>
+    public bool HasChain(string name) => IsFileName(name) && File.Exists(PathOf(name, ChainSuffix));
+
+    /// <summary>
+    /// Moves a key and its chain to a folder with today's date (<c>tls/aside-2026-12-31/</c>), where nothing uses them but
+    /// <see cref="BringBack"/> finds them. Throws when a file can't be moved.
+    /// </summary>
+    public bool SetAside(string name, DateTime now)
+    {
+        var folder = PrivateDirectory.Ensure(Path.Combine(Folder, AsidePrefix + now.ToString(AsideDate, CultureInfo.InvariantCulture))).FullName;
+        foreach (var path in new[] { PathOf(name, KeySuffix), PathOf(name, ChainSuffix) }.Where(File.Exists))
+        {
+            File.Move(path, Path.Combine(folder, Path.GetFileName(path)), overwrite: true);
+        }
+
+        return true;
+    }
+
+    /// <summary>Moves back what <see cref="SetAside"/> moved, for a key that's needed again. True when something came back.</summary>
+    public bool BringBack(string name)
+    {
+        var moved = false;
+        if (IsFileName(name))
+        {
+            foreach (var path in new[] { PathOf(name, KeySuffix), PathOf(name, ChainSuffix) }.Where(path => !File.Exists(path)))
+            {
+                if (AsideFolders().Select(aside => Path.Combine(aside.Path, Path.GetFileName(path))).FirstOrDefault(File.Exists) is { } from)
+                {
+                    File.Move(from, path);
+                    moved = true;
+                }
+            }
+        }
+
+        return moved;
+    }
+
+    /// <summary>The days something was moved aside, and how many keys are left of each.</summary>
+    public IReadOnlyList<KeysAside> Aside() =>
+        [.. AsideFolders().Select(aside => new KeysAside(aside.Day, Directory.EnumerateFiles(aside.Path, "*" + KeySuffix).Count())).Where(aside => aside.Count > 0)];
+
+    /// <summary>Deletes what was moved aside before <paramref name="day"/>.</summary>
+    public void DeleteAside(DateOnly day)
+    {
+        foreach (var aside in AsideFolders().Where(aside => aside.Day < day))
+        {
+            BackupFolders.TryDelete(aside.Path);
+        }
+    }
+
+    // The latest first.
+    private List<(DateOnly Day, string Path)> AsideFolders() =>
+        !Directory.Exists(Folder)
+            ? []
+            : [.. Directory.EnumerateDirectories(Folder, AsidePrefix + "*")
+                .Select(path => (IsDay: DateOnly.TryParseExact(Path.GetFileName(path)[AsidePrefix.Length..], AsideDate, CultureInfo.InvariantCulture, DateTimeStyles.None, out var day), day, path))
+                .Where(aside => aside.IsDay).Select(aside => (aside.day, aside.path)).OrderByDescending(aside => aside.day)];
+
     /// <summary>Deletes half-written files a crash left. Only while no change is running (inside a write transaction).</summary>
     public void DeleteHalfWritten()
     {
@@ -178,3 +239,6 @@ internal sealed class CertificateFiles(HomePortOptions options, IDataProtectionP
         }
     }
 }
+
+/// <summary>Keys no certificate knew, moved aside on <paramref name="Day"/> (<see cref="CertificateHousekeeping"/>).</summary>
+internal sealed record KeysAside(DateOnly Day, int Count);

@@ -18,7 +18,7 @@ public sealed class CertificatesAdminTests : IDisposable
 {
     private readonly MadeCertificates _made = new();
     private readonly TempDirectory _data = new();
-    private readonly ManualTimers _clock = new();
+    private readonly ManualTimers _clock = new() { StoppedAt = DateTimeOffset.UtcNow };
     private HomePortFactory _factory;
 
     public CertificatesAdminTests() => _factory = Start();
@@ -193,11 +193,43 @@ public sealed class CertificatesAdminTests : IDisposable
         Assert.Single(await _factory.AuditAsync("certificate.chain"));
         Assert.Single(await _factory.AuditAsync("certificate.renew"));
 
-        // Never back to a chain with less in it, nor onto another certificate.
-        Assert.Equal("certificates.already-here", (await UploadAsync("app", alone))?.Code);
+        // HomePort doesn't know this authority, so it keeps the longer chain and says why. Nor does it go onto another certificate.
+        var kept = await UploadAsync("app", alone);
+        Assert.Equal("certificates.chain-kept", kept?.Code);
+        Assert.Contains("can't tell", kept!.Message, StringComparison.Ordinal);
         Assert.Equal(2, Chain().Count);
-        Assert.Null(await AddAsync("other", _made.Leaf(["other.example.com"])));
+        Assert.Equal("certificates.already-here", (await UploadAsync("app", full))?.Code);
+        using var stranger = _made.Leaf(["other.example.com"]);
+        Assert.Null(await AddAsync("other", stranger));
         Assert.Equal("certificates.already-here", (await UploadAsync("other", full))?.Code);
+
+        IReadOnlyList<byte[]> Chain() => _factory.Services.GetRequiredService<CertificateFiles>().ReadChain(before.Current!.File);
+    }
+
+    [Fact]
+    public async Task The_last_chain_to_a_trusted_authority_is_used_even_a_shorter_one()
+    {
+        using var leaf = _made.Leaf(["app.example.com"]);
+        var full = MadeCertificates.Bytes(leaf.ExportCertificatePem(), _made.Intermediate.ExportCertificatePem(), MadeCertificates.KeyPem(leaf));
+        var alone = MadeCertificates.Bytes(leaf.ExportCertificatePem(), MadeCertificates.KeyPem(leaf));
+        Assert.Null(await UploadAsync("app", full, CertificateTrust.Public));
+        var before = (await SettingsAsync()).Items[0];
+
+        // Shorter and incomplete: refused, with the reason.
+        var kept = await UploadAsync("app", alone, CertificateTrust.Private);
+        Assert.Equal("certificates.chain-kept", kept?.Code);
+        Assert.Contains("doesn't lead to an authority", kept!.Message, StringComparison.Ordinal);
+        Assert.Equal(2, Chain().Count);
+
+        // Shorter and complete, then the longer one again: each is used as sent, and nothing else changes.
+        Assert.Null(await UploadAsync("app", alone, CertificateTrust.Public));
+        Assert.Equal([leaf.RawData], Chain());
+        Assert.Equal("certificates.already-here", (await UploadAsync("app", alone, CertificateTrust.Public))?.Code);
+        Assert.Null(await UploadAsync("app", full, CertificateTrust.Public));
+        Assert.Equal([leaf.RawData, _made.Intermediate.RawData], Chain());
+        var after = (await SettingsAsync()).Items[0];
+        Assert.Equal((before.Version(), CertificateTrust.Public), (after.Version(), after.Current!.Trust));
+        Assert.Equal(2, (await _factory.AuditAsync("certificate.chain")).Count);
 
         IReadOnlyList<byte[]> Chain() => _factory.Services.GetRequiredService<CertificateFiles>().ReadChain(before.Current!.File);
     }
@@ -396,9 +428,17 @@ public sealed class CertificatesAdminTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(TlsFolder, "readme.txt"), "not HomePort's", Ct);
 
         await CleanAsync();
-        Assert.Equal([.. known.Append(unknown + ".key").Order(StringComparer.Ordinal), "readme.txt"], Files());
-        await SettingsAsync(settings => settings.Discard[unknown] = _clock.GetUtcNow().UtcDateTime);
+        Assert.Equal([.. known, "readme.txt"], Files());
+        Assert.Equal(1, Assert.Single((await OverviewAsync()).Aside).Count);
+        var aside = Path.Combine(TlsFolder, _clock.GetUtcNow().ToString("'aside-'yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), unknown + ".key");
+        Assert.True(File.Exists(aside));
+        _clock.Advance(CertificateHousekeeping.UnknownFor);
         await CleanAsync();
+        Assert.True(File.Exists(aside));
+        _clock.Advance(TimeSpan.FromDays(1));
+        await CleanAsync();
+        Assert.False(File.Exists(aside));
+        Assert.Empty((await OverviewAsync()).Aside);
         Assert.Equal([.. known, "readme.txt"], Files());
 
         // A mark on a key that's in use never deletes it.
@@ -406,6 +446,82 @@ public sealed class CertificatesAdminTests : IDisposable
         await CleanAsync();
         Assert.Equal([.. known, "readme.txt"], Files());
         Assert.Empty((await SettingsAsync()).Discard);
+    }
+
+    [Theory]
+    [InlineData("expired")]
+    [InlineData("cancelled")]
+    [InlineData("replaced")]
+    [InlineData("discarded long ago")]
+    public async Task A_restore_never_costs_a_certificate_its_key_when_it_is_undone(string then)
+    {
+        Assert.Null(await ChangeAsync(call => CertificatesAdmin.RequestAsync(call, "app", "app.example.com", null, null, Ct)));
+        var csr = (await SettingsAsync()).Items[0].Pending!.Csr;
+        var backup = await JsonAsync();
+        Assert.Null(await ChangeAsync(call => CertificatesAdmin.AnswerAsync(call, "app", SeenOf("app"), Encoding.ASCII.GetBytes(_made.Answer(csr)), null, Ct)));
+        var latest = await JsonAsync();
+        var files = Files();
+
+        // An older backup, from while the request was waiting, comes back a good while later. Then it's undone.
+        _clock.Advance(TimeSpan.FromDays(40));
+        await JsonAsync(backup);
+        await SettingsAsync(settings =>
+        {
+            settings.Items[0].Pending!.Expires = then == "expired" ? _clock.GetUtcNow().UtcDateTime : _clock.GetUtcNow().UtcDateTime.AddDays(1);
+            if (then == "discarded long ago")
+            {
+                settings.Discard[settings.Items[0].Pending!.File] = _clock.GetUtcNow().UtcDateTime.AddDays(-20);
+                settings.Items.Clear();
+            }
+        });
+        if (then == "cancelled")
+        {
+            Assert.Null(await ChangeAsync(call => CertificatesAdmin.CancelRequestAsync(call, "app", SeenOf("app"), null, Ct)));
+        }
+        else if (then == "replaced")
+        {
+            Assert.Null(await ChangeAsync(call => CertificatesAdmin.RequestAsync(call, "app", "app.example.com", SeenOf("app"), null, Ct)));
+        }
+
+        await CleanAsync();
+        Assert.Empty(files.Intersect(Files()));
+        await JsonAsync(latest);
+        await CleanAsync();
+        Assert.Empty(files.Except(Files()));
+        Assert.NotNull(Assert.Single((await OverviewAsync()).Certificates).Current);
+
+        async Task<string> JsonAsync(string? json = null)
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            var row = await db.Settings.SingleAsync(s => s.Name == CertificateSettings.Section, Ct);
+            row.Json = json ?? row.Json;
+            await db.SaveChangesAsync(Ct);
+            return row.Json;
+        }
+    }
+
+    [Fact]
+    public async Task An_intermediate_that_continues_the_stored_chain_is_added_by_itself()
+    {
+        using var two = MadeCertificates.Authority("CN=Example Two");
+        using var one = MadeCertificates.Authority("CN=Example One", two);
+        using var oldOne = MadeCertificates.Authority("CN=Example One", two);
+        using var leaf = _made.Leaf(["app.example.com"], signer: one);
+        Assert.Null(await UploadAsync("app", MadeCertificates.Bytes(leaf.ExportCertificatePem(), one.ExportCertificatePem(), MadeCertificates.KeyPem(leaf))));
+        var file = (await SettingsAsync()).Items[0].Current!.File;
+
+        Assert.Null(await AddAsync(two));
+        Assert.Equal([leaf.RawData, one.RawData, two.RawData], _factory.Services.GetRequiredService<CertificateFiles>().ReadChain(file));
+
+        // The one from before the authority renewed it: right name, wrong key.
+        var refused = await AddAsync(oldOne);
+        Assert.Equal("certificates.invalid-chain", refused?.Code);
+        Assert.Contains("didn't sign", refused!.Message, StringComparison.Ordinal);
+        Assert.Equal(3, _factory.Services.GetRequiredService<CertificateFiles>().ReadChain(file).Count);
+
+        Task<AdminError?> AddAsync(X509Certificate2 intermediate) => ChangeAsync(call =>
+            CertificatesAdmin.AddChainAsync(call, "app", SeenOf("app"), MadeCertificates.Bytes(intermediate.ExportCertificatePem()), null, Ct));
     }
 
     [Fact]
@@ -493,17 +609,18 @@ public sealed class CertificatesAdminTests : IDisposable
 
         var archive = await ArchiveAsync();
 
-        // Added after the export: the restored database doesn't know it, but its key isn't thrown away with the restore.
+        // Added after the export: the restored database doesn't know it, but its key is only moved aside.
         using var later = _made.Leaf(["later.example.com"]);
         Assert.Null(await AddAsync("later", later));
-        var files = Files();
+        var files = Names();
         await RestoreAsync(archive);
 
-        Assert.Equal(files, Files());
+        Assert.Equal(files, Names());
         var row = Assert.Single((await OverviewAsync()).Certificates);
         Assert.Equal(("app", CertificateState.Ok), (row.Item.Id, row.State));
         await CleanAsync();
-        Assert.Equal(files, Files());
+        Assert.Equal(files, Names());
+        Assert.Equal(2, Files().Count);
         Assert.False(Directory.EnumerateDirectories(Path.Combine(_data.Path, BackupFolders.PreviousFolderName), CertificateFiles.FolderName, SearchOption.AllDirectories).Any());
 
         // On a new server the keys aren't there: the certificate is known but has to be added again, which works.
@@ -515,6 +632,8 @@ public sealed class CertificatesAdminTests : IDisposable
         row = Assert.Single((await OverviewAsync()).Certificates);
         Assert.Equal(CertificateState.Ok, row.State);
         Assert.Null(row.Item.Previous);
+
+        List<string> Names() => [.. Directory.EnumerateFiles(TlsFolder, "*", SearchOption.AllDirectories).Select(Path.GetFileName).OfType<string>().Order(StringComparer.Ordinal)];
     }
 
     private HomePortFactory Start() => new()
@@ -572,10 +691,13 @@ public sealed class CertificatesAdminTests : IDisposable
         }
     }
 
-    private async Task<AdminError?> UploadAsync(string id, byte[] file)
+    private async Task<AdminError?> UploadAsync(string id, byte[] file, string? trust = null)
     {
         using var certificate = CertificateReader.Read(file, null, null, DateTime.UtcNow).Certificate;
-        return await ChangeAsync(call => CertificatesAdmin.SaveAsync(call, id, certificate!, SeenOf(id), null, Ct));
+        // As if this system knew the authority: a test can't put its own root in the system's list.
+        certificate!.Facts.Trust = trust ?? certificate.Facts.Trust;
+        var seen = ReadSettings().Find(id)?.Version();
+        return await ChangeAsync(call => CertificatesAdmin.SaveAsync(call, id, certificate, seen, null, Ct));
     }
 
     /// <summary>What a page that was just loaded shows.</summary>

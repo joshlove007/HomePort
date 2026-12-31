@@ -156,7 +156,7 @@ internal static partial class AuditText
         ["gate.import"] = "Imported gate rules",
         ["certificate.install"] = "Added a certificate",
         ["certificate.renew"] = "Renewed a certificate",
-        ["certificate.chain"] = "Added a certificate's intermediates",
+        ["certificate.chain"] = "Changed a certificate's intermediates",
         ["certificate.request"] = "Made a certificate signing request",
         ["certificate.request-cancel"] = "Cancelled a certificate signing request",
         ["certificate.request-expired"] = "A certificate signing request ran out",

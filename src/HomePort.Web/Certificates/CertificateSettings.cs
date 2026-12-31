@@ -18,10 +18,31 @@ internal sealed class CertificateSettings
     public string? DefaultId { get; set; }
 
     /// <summary>
-    /// Key files no certificate uses any more, and when they're deleted (<see cref="CertificateHousekeeping"/>). In the
-    /// same save as the change that let go of them, so a crash in between can't leave a removed key behind for good.
+    /// Key files a change let go of, and when, for <see cref="CertificateHousekeeping"/> to delete. In the same save as that
+    /// change, so a crash in between can't leave a removed key behind for good.
     /// </summary>
     public Dictionary<string, DateTime> Discard { get; set; } = [];
+
+    public void Let(string? file, DateTime now)
+    {
+        if (file is not null)
+        {
+            Discard[file] = now;
+        }
+    }
+
+    /// <summary>
+    /// As <see cref="Let"/>, for a signing request's key. One that has a certificate was answered after this database was
+    /// saved (it's an older backup), so undoing the restore needs it: that key is only moved aside, like any the database
+    /// doesn't know.
+    /// </summary>
+    public void LetRequest(CertificateRequested? request, CertificateFiles files, DateTime now)
+    {
+        if (request is not null && !files.HasChain(request.File))
+        {
+            Let(request.File, now);
+        }
+    }
 
     /// <summary>Stands for the choices as they are, for a save that refuses to undo someone else's (<see cref="StoredCertificate.Version"/>).</summary>
     public string ChoicesVersion() =>

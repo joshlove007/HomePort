@@ -11,8 +11,10 @@ namespace HomePort.Web.Certificates;
 /// callers run it), at every start and once an hour, so one a crash or a locked file left behind goes too. Signing
 /// requests that waited too long go the same way.
 /// <para>
-/// Files the database doesn't know at all are kept for <see cref="UnknownFor"/> first: after restoring an older backup,
-/// the certificates added since are among them, and undoing the restore needs them back.
+/// A key the database doesn't know is never deleted right away: after restoring an older backup, the certificates added
+/// since are among those, and undoing the restore needs them back. It's moved to a folder with the date, comes back by
+/// itself when the database knows it again, and is deleted after <see cref="UnknownFor"/>. That date is in the file system
+/// because a restore can bring back a database with old ones.
 /// </para>
 /// </summary>
 internal sealed partial class CertificateHousekeeping(
@@ -21,6 +23,9 @@ internal sealed partial class CertificateHousekeeping(
     public static readonly TimeSpan Tick = TimeSpan.FromHours(1);
 
     public static readonly TimeSpan UnknownFor = TimeSpan.FromDays(30);
+
+    /// <summary>A change's clean-up runs right after it. A mark older than this may have come with a restored backup.</summary>
+    private static readonly TimeSpan FreshFor = TimeSpan.FromDays(1);
 
     /// <summary>One round. A failure is logged and tried again within the hour, never thrown: the change before it is saved.</summary>
     public async Task RunAsync(CancellationToken cancellationToken)
@@ -77,44 +82,75 @@ internal sealed partial class CertificateHousekeeping(
         {
             if (item.Pending is { } pending && pending.Expires <= now)
             {
-                settings.Discard[pending.File] = now;
+                settings.LetRequest(pending, files, now);
                 item.Pending = null;
                 if (item.Current is null && item.Previous is null)
                 {
                     settings.Items.Remove(item);
                 }
 
-                db.AuditLog.Add(new AuditEntry { Time = now, Action = "certificate.request-expired", Detail = $"Certificate '{item.Id}': the signing request waited too long; deleted its key" });
+                db.AuditLog.Add(new AuditEntry { Time = now, Action = "certificate.request-expired", Detail = $"Certificate '{item.Id}': the signing request waited too long, so HomePort dropped it" });
                 changed = true;
             }
         }
 
         files.DeleteHalfWritten();
         var needed = settings.Items.SelectMany(item => item.Files()).ToHashSet(StringComparer.Ordinal);
-        var here = files.List();
-        foreach (var file in here.Where(file => !needed.Contains(file)))
+        foreach (var file in needed.Where(file => Moves(() => files.BringBack(file))))
         {
-            changed |= settings.Discard.TryAdd(file, now + UnknownFor);
+            LogBack(logger, file);
         }
 
-        foreach (var (file, due) in settings.Discard.ToList())
+        var here = files.List();
+        foreach (var (file, since) in settings.Discard.ToList())
         {
-            if (needed.Contains(file) || !here.Contains(file) || (due <= now && files.Delete(file)))
+            if (needed.Contains(file) || !here.Contains(file) || now - since > FreshFor || files.Delete(file))
             {
                 settings.Discard.Remove(file);
                 changed = true;
             }
-            else if (due <= now)
+            else
             {
                 LogKeptFile(logger, file);
             }
         }
 
+        foreach (var file in files.List().Where(file => !needed.Contains(file) && !settings.Discard.ContainsKey(file)))
+        {
+            if (Moves(() => files.SetAside(file, now)))
+            {
+                LogAside(logger, file, UnknownFor.Days);
+            }
+        }
+
+        files.DeleteAside(DateOnly.FromDateTime(now - UnknownFor));
         return changed;
+    }
+
+    // One file that can't be moved doesn't hold up the rest.
+    private bool Moves(Func<bool> move)
+    {
+        try
+        {
+            return move();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            LogFailed(logger, exception.GetType().Name);
+            return false;
+        }
     }
 
     [LoggerMessage(EventId = 2610, Level = LogLevel.Warning, Message = "Cleaning up certificate files failed ({Reason}); trying again within the hour")]
     private static partial void LogFailed(ILogger logger, string reason);
+
+    [LoggerMessage(EventId = 2612, Level = LogLevel.Warning, Message =
+        "Moved a private key no certificate here uses, {File}, to today's aside- folder in the tls folder. That's normal after " +
+        "restoring a backup: undoing the restore brings it back. It's deleted after {Days} days")]
+    private static partial void LogAside(ILogger logger, string file, int days);
+
+    [LoggerMessage(EventId = 2613, Level = LogLevel.Information, Message = "A certificate uses the key {File} again, so it's back from its aside- folder")]
+    private static partial void LogBack(ILogger logger, string file);
 
     [LoggerMessage(EventId = 2611, Level = LogLevel.Warning, Message = "The files of a removed certificate, {File}, couldn't be deleted from the tls folder; trying again within the hour")]
     private static partial void LogKeptFile(ILogger logger, string file);

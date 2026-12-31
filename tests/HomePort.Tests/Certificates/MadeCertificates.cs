@@ -22,7 +22,7 @@ internal sealed class MadeCertificates : IDisposable
     public X509Certificate2 Intermediate { get; }
 
     /// <summary>A certificate for <paramref name="names"/> with its key, valid from yesterday.</summary>
-    public X509Certificate2 Leaf(string[] names, int days = 90, AsymmetricAlgorithm? key = null, string usage = "1.3.6.1.5.5.7.3.1", int startsIn = -1)
+    public X509Certificate2 Leaf(string[] names, int days = 90, AsymmetricAlgorithm? key = null, string usage = "1.3.6.1.5.5.7.3.1", int startsIn = -1, X509Certificate2? signer = null)
     {
         key ??= ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = key switch
@@ -32,7 +32,7 @@ internal sealed class MadeCertificates : IDisposable
             _ => throw new ArgumentException("RSA or ECDSA", nameof(key)),
         };
         Describe(request, names, usage);
-        using var signed = Sign(request, startsIn, days);
+        using var signed = Sign(request, startsIn, days, signer);
         return key is RSA own ? signed.CopyWithPrivateKey(own) : signed.CopyWithPrivateKey((ECDsa)key);
     }
 
@@ -101,8 +101,22 @@ internal sealed class MadeCertificates : IDisposable
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid(usage)], false));
     }
 
-    private X509Certificate2 Sign(CertificateRequest request, int startsIn, int days) =>
-        request.Create(Intermediate.SubjectName, X509SignatureGenerator.CreateForECDsa(_middleKey), DateTimeOffset.UtcNow.AddDays(startsIn), DateTimeOffset.UtcNow.AddDays(days), Serial());
+    /// <summary>One more intermediate with a key of its own, signed by <paramref name="signer"/> (or by some authority that isn't here).</summary>
+    public static X509Certificate2 Authority(string name, X509Certificate2? signer = null)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var signerKey = signer?.GetECDsaPrivateKey() ?? ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var signed = Authority(name, key).Create(signer?.SubjectName ?? new X500DistinguishedName("CN=Example Far Away"),
+            X509SignatureGenerator.CreateForECDsa(signerKey), DateTimeOffset.UtcNow.AddYears(-1), DateTimeOffset.UtcNow.AddYears(1), Serial());
+        return signed.CopyWithPrivateKey(key);
+    }
+
+    private X509Certificate2 Sign(CertificateRequest request, int startsIn, int days, X509Certificate2? signer = null)
+    {
+        using var key = signer?.GetECDsaPrivateKey();
+        return request.Create((signer ?? Intermediate).SubjectName, X509SignatureGenerator.CreateForECDsa(key ?? _middleKey),
+            DateTimeOffset.UtcNow.AddDays(startsIn), DateTimeOffset.UtcNow.AddDays(days), Serial());
+    }
 
     private static byte[] Serial() => RandomNumberGenerator.GetBytes(12);
 }

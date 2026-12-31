@@ -21,10 +21,16 @@ HomePort uses the password once and doesn't keep it. Before it saves anything it
 certificate, that the certificate is valid today, meant for websites and has host names in it, and that the key is one
 browsers accept: RSA from 2048 to 8192 bits, or ECDSA P-256, P-384 or P-521. A file can be 64 KB at most.
 
-A root certificate in the file is left out: devices use their own copy. A **self-signed** certificate, or one from a
+Every intermediate must really have signed the one before it, not just have the right name. A root certificate in the file
+is left out: devices use their own copy. A **self-signed** certificate, or one from a
 **private authority**, is fine, but every device has to trust it first, and the page says so. The same warning shows for a
 public certificate whose intermediates are missing: **Add intermediates** in its menu takes them (often `chain.pem`), with
-no key, and keeps the certificate as it is. Uploading the same certificate again with its full chain does that too.
+no key, and keeps the certificate as it is. One that continues the chain HomePort has can be added by itself. Uploading the same certificate again with its full chain does that too.
+
+The last chain that leads to an authority HomePort trusts is the one it uses, longer or shorter: some authorities offer
+two, and the longer one may go through an older root that expires first. A chain that doesn't lead there never replaces
+one that does. For an authority HomePort doesn't know it can't tell whether a chain is complete, so there one with
+nothing new in it is refused. The page says when it kept the chain it had, and why.
 
 One upload can have one key or file with a password, and HomePort reads one upload at a time, because opening a password
 is slow on purpose.
@@ -89,8 +95,9 @@ holds what you see on the page.
 ## After a restore
 
 - **On the same server** the keys are still in `tls/`, so certificates the restored database knows work as before.
-  Certificates added since the backup aren't on the page any more. HomePort keeps their files for 30 days in case you undo
-  the restore, then deletes them.
+  Certificates added since the backup aren't on the page any more. HomePort moves their keys to a folder with the date,
+  `tls/aside-2026-12-31/`, and the page says so. If you undo the restore they come back by themselves. After 30 days they're
+  deleted.
 - **On a new server** the page lists the certificates as *Needs its certificate again*. Use **Replace** or **New signing
   request** for each one.
 

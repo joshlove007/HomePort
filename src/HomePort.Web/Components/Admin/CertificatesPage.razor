@@ -43,6 +43,15 @@
             <MudAlert Severity="Severity.Warning" Class="mb-4" role="alert" ShowCloseIcon="true" CloseIconClicked="() => _notice = null">@_notice</MudAlert>
         }
 
+        @foreach (var aside in _overview?.Aside ?? [])
+        {
+            <MudAlert Severity="Severity.Info" Class="mb-4">
+                On @Day(aside.Day) HomePort moved @(aside.Count == 1 ? "a private key" : $"{aside.Count} private keys") that no certificate
+                here uses to a separate folder. That's normal after restoring a backup: if you undo the restore, HomePort puts
+                them back by itself. It deletes them after @Day(aside.Day.AddDays(CertificateHousekeeping.UnknownFor.Days)).
+            </MudAlert>
+        }
+
         @if (_panel != Panel.None)
         {
             <MudPaper Outlined="true" Class="pa-4 mb-4" id="hp-certificate-form">
@@ -461,7 +470,7 @@
                     {
                         await ChangeAsync((call, code) => chain
                             ? CertificatesAdmin.AddChainAsync(call, id!, seen!, answer, code, CancellationToken.None)
-                            : CertificatesAdmin.AnswerAsync(call, id!, seen!, answer, code, CancellationToken.None), chain ? "Intermediates added" : "Certificate added");
+                            : CertificatesAdmin.AnswerAsync(call, id!, seen!, answer, code, CancellationToken.None), chain ? "Intermediates saved" : "Certificate added");
                     }
 
                     break;
@@ -641,11 +650,17 @@
         _ => "Needs its certificate again",
     };
 
+    private static string Day(DateOnly day) => day.ToString("d MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+
     private static IEnumerable<string> Notes(CertificateStatus row)
     {
         if (row.UsesPrevious)
         {
             yield return "The current certificate can't be used, so this is the previous one. Use Replace or New signing request in its menu.";
+        }
+        else if (row.OnlyChainLost)
+        {
+            yield return "HomePort still has its private key, but the file with the public certificate is missing or damaged. Put that file back from a copy of the data folder, or use Replace or New signing request in its menu.";
         }
         else if (row.State == CertificateState.NeedsCertificate)
         {

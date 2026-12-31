@@ -82,6 +82,9 @@ internal static class CertificateReader
     private const string TooBig = "That file is larger than 64 KB, which is more than a certificate or key needs.";
     private const string Unreadable = "That file can't be read as a certificate. Upload PEM (.pem, .crt, .cer, .key) or PFX (.pfx, .p12).";
     private const string OnlyOnePassphrase = "There's more than one key or file with a passphrase. Upload one certificate with its own key.";
+    private const string WrongIssuer =
+        "An intermediate in there has the right name, but it didn't sign the certificate it should have. The authority may have renewed it: download the intermediates that belong to this certificate.";
+
     private const string WrongKeyType = "HomePort needs an RSA or ECDSA (P-256, P-384 or P-521) key: browsers don't accept others.";
 
     /// <summary>A certificate with its key, from one file or a certificate file and a key file.</summary>
@@ -159,7 +162,7 @@ internal static class CertificateReader
     /// The certificate HomePort has already (<paramref name="certificate"/>, DER), with the intermediates in
     /// <paramref name="file"/>. The file may have the certificate in it too, but no key.
     /// </summary>
-    public static (ReadCertificate? Certificate, string? Problem) ReadChain(byte[] file, byte[] certificate, byte[] key, DateTime now)
+    public static (ReadCertificate? Certificate, string? Problem) ReadChain(byte[] file, IReadOnlyList<byte[]> stored, byte[] key, DateTime now)
     {
         if (file.Length > MaxFileBytes)
         {
@@ -169,7 +172,8 @@ internal static class CertificateReader
         var found = new Found();
         try
         {
-            if ((found.AddCertificate(certificate) ?? Collect(file, null, found)) is { } problem)
+            found.AddStored(stored.Skip(1));
+            if ((found.AddCertificate(stored[0]) ?? Collect(file, null, found)) is { } problem)
             {
                 return (null, problem);
             }
@@ -271,9 +275,25 @@ internal static class CertificateReader
             return (null, $"That certificate isn't valid until {Day(facts.NotBefore)}.");
         }
 
-        var chain = InOrder(leaf, found.Certificates);
+        if (InOrder(leaf, found.Certificates, [], now) is not { } chain)
+        {
+            return (null, WrongIssuer);
+        }
+
         facts.Trust = TrustOf(leaf, chain.Skip(1));
-        found.Certificates.RemoveAll(chain.Contains);
+        if (facts.Trust != CertificateTrust.Public && found.Stored.Count > 0)
+        {
+            // The upload alone doesn't get there: the intermediates HomePort has already may be the rest of the way.
+            if (InOrder(leaf, found.Certificates, found.Stored, now) is not { } longer)
+            {
+                return (null, WrongIssuer);
+            }
+
+            chain = longer;
+            facts.Trust = TrustOf(leaf, chain.Skip(1));
+        }
+
+        found.Release(chain);
         return (new ReadCertificate(chain, keepKey ? found.TakeKey() : null, facts), null);
     }
 
@@ -545,25 +565,91 @@ internal static class CertificateReader
         }
     }
 
-    // The leaf, then each one's issuer as far as the upload has them. A root isn't sent: devices use their own copy.
-    private static List<X509Certificate2> InOrder(X509Certificate2 leaf, IEnumerable<X509Certificate2> all)
+    // The leaf, then each one's issuer as far as the upload has them, then as far as stored has them. A root isn't sent:
+    // devices use their own copy. Authorities renew an intermediate under the same name, so a name isn't enough: only one
+    // that really signed the certificate before it counts. Null when the upload has the name but not the signer.
+    private static List<X509Certificate2>? InOrder(X509Certificate2 leaf, IReadOnlyList<X509Certificate2> uploaded, IReadOnlyList<X509Certificate2> stored, DateTime now)
     {
-        var left = all.Where(c => c != leaf && !IsSelfIssued(c)).ToList();
         var chain = new List<X509Certificate2> { leaf };
-        while (!IsSelfIssued(chain[^1]) && left.Find(c => c.SubjectName.RawData.AsSpan().SequenceEqual(chain[^1].IssuerName.RawData)) is { } issuer)
+        while (!IsSelfIssued(chain[^1]))
         {
-            chain.Add(issuer);
-            left.Remove(issuer);
+            var last = chain[^1];
+            var named = Named(uploaded);
+            if (named.Count == 0)
+            {
+                if (Signer(Named(stored)) is not { } known)
+                {
+                    return chain;
+                }
+
+                chain.Add(known);
+            }
+            else if (Signer(named) is { } issuer)
+            {
+                chain.Add(issuer);
+            }
+            else
+            {
+                return null;
+            }
+
+            List<X509Certificate2> Named(IEnumerable<X509Certificate2> all) =>
+                [.. all.Where(c => !IsSelfIssued(c) && !chain.Exists(used => IsSame(used, c)) && c.SubjectName.RawData.AsSpan().SequenceEqual(last.IssuerName.RawData))];
+
+            // One that's valid now goes first: the same key can have an old and a new certificate.
+            X509Certificate2? Signer(List<X509Certificate2> candidates) =>
+                candidates.OrderByDescending(c => c.NotBefore.ToUniversalTime() <= now && now < c.NotAfter.ToUniversalTime()).FirstOrDefault(c => IsSignedBy(last, c));
         }
 
         return chain;
     }
 
+    private static bool IsSame(X509Certificate2 one, X509Certificate2 other) => one.RawData.AsSpan().SequenceEqual(other.RawData);
+
+    /// <summary>Whether <paramref name="issuer"/>'s key made the signature on <paramref name="certificate"/>. False for kinds of signature browsers don't take.</summary>
+    internal static bool IsSignedBy(X509Certificate2 certificate, X509Certificate2 issuer)
+    {
+        try
+        {
+            var parts = new AsnReader(certificate.RawData, AsnEncodingRules.DER).ReadSequence();
+            var signed = parts.ReadEncodedValue().Span;
+            var kind = parts.ReadSequence().ReadObjectIdentifier();
+            var signature = parts.ReadBitString(out _);
+            var (isRsa, hash) = kind switch
+            {
+                "1.2.840.113549.1.1.11" => (true, HashAlgorithmName.SHA256),
+                "1.2.840.113549.1.1.12" => (true, HashAlgorithmName.SHA384),
+                "1.2.840.113549.1.1.13" => (true, HashAlgorithmName.SHA512),
+                "1.2.840.10045.4.3.2" => (false, HashAlgorithmName.SHA256),
+                "1.2.840.10045.4.3.3" => (false, HashAlgorithmName.SHA384),
+                "1.2.840.10045.4.3.4" => (false, HashAlgorithmName.SHA512),
+                _ => default,
+            };
+            if (hash.Name is null)
+            {
+                return false;
+            }
+
+            if (isRsa)
+            {
+                using var rsa = issuer.GetRSAPublicKey();
+                return rsa is { KeySize: <= MaxRsaBits } && rsa.VerifyData(signed, signature, hash, RSASignaturePadding.Pkcs1);
+            }
+
+            using var ecdsa = issuer.GetECDsaPublicKey();
+            return ecdsa is not null && ecdsa.VerifyData(signed, signature, hash, DSASignatureFormat.Rfc3279DerSequence);
+        }
+        catch (Exception exception) when (IsBadInput(exception))
+        {
+            return false;
+        }
+    }
+
     private static bool IsSelfIssued(X509Certificate2 certificate) =>
         certificate.SubjectName.RawData.AsSpan().SequenceEqual(certificate.IssuerName.RawData);
 
-    // Against this system's own list of authorities, without fetching anything: a missing intermediate counts as not trusted,
-    // which is how a browser may see it too.
+    // Against this system's own list of authorities, without fetching anything. A missing intermediate counts as not trusted,
+    // which is how a browser may see it too, also when this system happens to know the missing one.
     private static string TrustOf(X509Certificate2 leaf, IEnumerable<X509Certificate2> intermediates)
     {
         if (IsSelfIssued(leaf))
@@ -575,14 +661,15 @@ internal static class CertificateReader
         chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
         chain.ChainPolicy.DisableCertificateDownloads = true;
         chain.ChainPolicy.ApplicationPolicy.Add(new Oid(CustomCertificateAuthority.ServerAuthenticationOid));
-        foreach (var intermediate in intermediates)
-        {
-            chain.ChainPolicy.ExtraStore.Add(intermediate);
-        }
+        var sent = intermediates.ToArray();
+        chain.ChainPolicy.ExtraStore.AddRange(sent);
 
         try
         {
-            return chain.Build(leaf) ? CertificateTrust.Public : CertificateTrust.Private;
+            // All but the first (the certificate) and the last (the authority's root) must be in the upload.
+            return chain.Build(leaf) && chain.ChainElements.Skip(1).SkipLast(1).All(element => sent.Any(one => IsSame(one, element.Certificate)))
+                ? CertificateTrust.Public
+                : CertificateTrust.Private;
         }
         finally
         {
@@ -636,6 +723,9 @@ internal static class CertificateReader
     {
         public List<X509Certificate2> Certificates { get; } = [];
 
+        /// <summary>Intermediates HomePort has already, for what the upload doesn't have.</summary>
+        public List<X509Certificate2> Stored { get; } = [];
+
         public byte[]? Key { get; private set; }
 
         private byte[]? _opened;
@@ -672,6 +762,15 @@ internal static class CertificateReader
             return null;
         }
 
+        public void AddStored(IEnumerable<byte[]> intermediates) => Stored.AddRange(intermediates.Select(der => X509CertificateLoader.LoadCertificate(der)));
+
+        /// <summary>The caller has <paramref name="chain"/> from here on; the rest goes with this.</summary>
+        public void Release(List<X509Certificate2> chain)
+        {
+            Certificates.RemoveAll(c => chain.Exists(used => ReferenceEquals(used, c)));
+            Stored.RemoveAll(c => chain.Exists(used => ReferenceEquals(used, c)));
+        }
+
         public string? AddKey(byte[] pkcs8)
         {
             if (Key is null)
@@ -696,6 +795,7 @@ internal static class CertificateReader
         {
             CryptographicOperations.ZeroMemory(Key);
             Certificates.ForEach(certificate => certificate.Dispose());
+            Stored.ForEach(certificate => certificate.Dispose());
         }
     }
 }
