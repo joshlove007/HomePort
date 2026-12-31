@@ -1,4 +1,5 @@
 using System.Globalization;
+using HomePort.Web.Hosting;
 
 namespace HomePort.Web.SecurityAlerts;
 
@@ -34,24 +35,27 @@ internal sealed class SecurityAlertThrottle
     /// Whether <paramref name="alert"/> goes out now. When it doesn't, it's counted (and its accounts or addresses
     /// named) for its key's summary. Alerts to send first come back in <paramref name="extra"/>: a summary due from an
     /// earlier window of the same key, or the prompt note that failed sign-ins went over <see cref="FailureCap"/>.
+    /// Windows follow the alerts' own times, except those later than the clock (<paramref name="now"/>): one that opened
+    /// while the clock ran ahead holds nothing back.
     /// </summary>
-    public bool TryPass(SecurityAlert alert, out IReadOnlyList<SecurityAlert> extra)
+    public bool TryPass(SecurityAlert alert, DateTime now, out IReadOnlyList<SecurityAlert> extra)
     {
         extra = [];
+        var at = ClockAhead.IsAhead(alert.Time, now) ? now : alert.Time;
         lock (_lock)
         {
-            var open = _slots.TryGetValue(alert.ThrottleKey, out var slot) && alert.Time - slot.Start < Window;
+            var open = _slots.TryGetValue(alert.ThrottleKey, out var slot) && IsOpen(slot.Start, at, now);
             if (!open && alert.Event == SecurityEvent.FailedSignIns && alert.ThrottleKey != ManyFailuresKey && !alert.Privileged)
             {
-                if (alert.Time - _failuresStart >= Window)
+                if (!IsOpen(_failuresStart, at, now))
                 {
-                    _failuresStart = alert.Time;
+                    _failuresStart = at;
                     _failuresPassed = 0;
                 }
 
                 if (_failuresPassed >= FailureCap)
                 {
-                    extra = HoldAsMany(alert);
+                    extra = HoldAsMany(alert, at, now);
                     return false;
                 }
 
@@ -64,7 +68,7 @@ internal sealed class SecurityAlertThrottle
                 return false;
             }
 
-            if (slot is not null && Summary(slot, alert.Time) is { } ended)
+            if (slot is not null && Summary(slot, at) is { } ended)
             {
                 extra = [ended];
             }
@@ -73,24 +77,26 @@ internal sealed class SecurityAlertThrottle
                 _slots.Remove(_slots.MinBy(pair => pair.Value.Start).Key);
             }
 
-            _slots[alert.ThrottleKey] = new Slot(alert);
+            _slots[alert.ThrottleKey] = new Slot(alert, at);
             return true;
         }
     }
 
+    private static bool IsOpen(DateTime start, DateTime at, DateTime now) => at - start < Window && !ClockAhead.IsAhead(start, now);
+
     // Over the cap: the first one in a window goes out at once as a note naming it (it opens the "many" key), later
     // ones are counted and named under that key for its summary. Returns what to send now, the previous window's
     // summary of the key first when it ended without one going out yet.
-    private List<SecurityAlert> HoldAsMany(SecurityAlert alert)
+    private List<SecurityAlert> HoldAsMany(SecurityAlert alert, DateTime at, DateTime now)
     {
-        if (_slots.TryGetValue(ManyFailuresKey, out var many) && alert.Time - many.Start < Window)
+        if (_slots.TryGetValue(ManyFailuresKey, out var many) && IsOpen(many.Start, at, now))
         {
             many.Hold(alert);
             return [];
         }
 
         var send = new List<SecurityAlert>();
-        if (many is not null && Summary(many, alert.Time) is { } ended)
+        if (many is not null && Summary(many, at) is { } ended)
         {
             send.Add(ended);
         }
@@ -99,22 +105,25 @@ internal sealed class SecurityAlertThrottle
         var note = new SecurityAlert(SecurityEvent.FailedSignIns, "Failed sign-ins for more accounts or addresses",
             $"Failed sign-ins went over the limit for more accounts or addresses than HomePort alerts on one by one, starting with {who}. " +
             $"Any more in the next {((int)Window.TotalMinutes).ToString(CultureInfo.InvariantCulture)} minutes follow in one summary that names them.",
-            alert.Time, ManyFailuresKey, alert.Account, alert.Address) { Subjects = alert.Subjects };
-        _slots[ManyFailuresKey] = new Slot(note);
+            at, ManyFailuresKey, alert.Account, alert.Address) { Subjects = alert.Subjects };
+        _slots[ManyFailuresKey] = new Slot(note, at);
         send.Add(note);
         return send;
     }
 
-    /// <summary>Ends the windows that are over by <paramref name="now"/> and returns a summary for each that held alerts back.</summary>
-    public List<SecurityAlert> Due(DateTime now)
+    /// <summary>
+    /// Ends the windows that are over by <paramref name="by"/> (behind the clock, <paramref name="now"/>, while catching up)
+    /// and those from a clock that ran ahead. Returns a summary for each that held alerts back.
+    /// </summary>
+    public List<SecurityAlert> Due(DateTime by, DateTime now)
     {
         var due = new List<SecurityAlert>();
         lock (_lock)
         {
-            foreach (var (key, slot) in _slots.Where(pair => now - pair.Value.Start >= Window).ToList())
+            foreach (var (key, slot) in _slots.Where(pair => !IsOpen(pair.Value.Start, by, now)).ToList())
             {
                 _slots.Remove(key);
-                if (Summary(slot, now) is { } summary)
+                if (Summary(slot, by) is { } summary)
                 {
                     due.Add(summary);
                 }
@@ -147,11 +156,11 @@ internal sealed class SecurityAlertThrottle
         };
     }
 
-    private sealed class Slot(SecurityAlert first)
+    private sealed class Slot(SecurityAlert first, DateTime start)
     {
         public SecurityAlert First { get; } = first;
 
-        public DateTime Start { get; } = first.Time;
+        public DateTime Start { get; } = start;
 
         public int HeldBack { get; private set; }
 

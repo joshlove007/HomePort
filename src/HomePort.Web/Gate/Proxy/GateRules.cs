@@ -80,20 +80,20 @@ internal static class GateRules
     /// <summary>
     /// Whether <paramref name="path"/> is under one of the protected <paramref name="prefixes"/>, by whole segments and
     /// ignoring case. A path a backend might read differently than HomePort does (an encoded slash, a backslash, an empty
-    /// segment, a <c>;</c> parameter, trailing dots or spaces) counts as protected, so tricks can't reach a protected
+    /// segment, a <c>;</c> parameter, a control character, trailing dots or spaces) counts as protected, so tricks can't reach a protected
     /// page through an open one.
     /// </summary>
     public static bool IsProtectedPath(PathString path, IReadOnlyList<string> prefixes)
     {
         var value = path.HasValue ? path.Value! : "/";
-        if (value.Contains('%') || value.Contains('\\') || value.Contains("//", StringComparison.Ordinal) || value.Contains(';'))
+        if (value.Contains('%') || value.Contains('\\') || value.Contains("//", StringComparison.Ordinal) || value.Contains(';') || value.Any(char.IsControl))
         {
             return true;
         }
 
         var segments = Segments(value);
         // Also catches "." and ".." segments.
-        if (segments.Any(segment => segment.EndsWith('.') || segment.EndsWith(' ')))
+        if (segments.Any(segment => segment.EndsWith('.') || char.IsWhiteSpace(segment[^1])))
         {
             return true;
         }

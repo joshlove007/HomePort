@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.RegularExpressions;
 using HomePort.Web.Components.Layout;
+using OwnWaters.UI.SignIn;
 
 namespace HomePort.Web.Auth.Oidc;
 
@@ -95,7 +96,7 @@ internal static partial class OidcErrors
         {
             var encoder = HtmlEncoder.Default;
             var root = http.Request.PathBase;
-            var themeChoice = SignInChrome.ThemeFrom(http.Request);
+            var themeChoice = ThemeCookie.Chosen(http.Request);
             // A local link is relative to HomePort's path base; the page that continues elsewhere links there as it is.
             var linkHref = link?.StartsWith('/') == true ? root + link : link;
             var button = linkHref is null ? string.Empty : $"<a class=\"hp-button hp-signin-continue\" href=\"{encoder.Encode(linkHref)}\">{encoder.Encode(linkText!)}</a>";
@@ -106,9 +107,9 @@ internal static partial class OidcErrors
             var background = http.RequestServices.GetRequiredService<SigninBackground>();
             var settings = await background.GetSettingsAsync(http.RequestAborted);
             var photo = background.UrlFor(settings) is { } url
-                ? (Class: " hp-signin-photo",
-                   Style: string.Create(CultureInfo.InvariantCulture, $" style=\"--hp-signin-dim: {settings.EffectiveDim / 100.0:0.00};\""),
-                   Backdrop: $"<div class=\"hp-signin-backdrop\" style=\"background-image: url('{encoder.Encode(root + url)}')\" aria-hidden=\"true\"></div>")
+                ? (Class: " ow-signin-photo",
+                   Style: string.Create(CultureInfo.InvariantCulture, $" style=\"--ow-signin-dim: {settings.EffectiveDim / 100.0:0.00};\""),
+                   Backdrop: $"<div class=\"ow-signin-backdrop\" style=\"background-image: url('{encoder.Encode(root + url)}')\" aria-hidden=\"true\"></div>")
                 : (Class: string.Empty, Style: string.Empty, Backdrop: string.Empty);
             var html = $"""
                 <!DOCTYPE html>
@@ -119,15 +120,14 @@ internal static partial class OidcErrors
                 <meta name="color-scheme" content="light dark" />
                 <title>{encoder.Encode(title)} · HomePort</title>{refresh}
                 <link rel="icon" type="image/svg+xml" href="{encoder.Encode(root + "/homeport-logo.svg")}" />
-                <link rel="stylesheet" href="{encoder.Encode(root + "/app.css")}" />
-                <link rel="stylesheet" href="{encoder.Encode(root + "/signin.css")}" />
+                {HomePortSignIn.Stylesheets(root)}
                 </head>
                 <body>
-                <div class="hp-signin-page{photo.Class}"{theme}{photo.Style}>
+                <div class="ow-signin-page{photo.Class}"{theme}{photo.Style} data-ow-theme-cookie="{ThemeCookie.Name}">
                 {photo.Backdrop}
-                <main class="hp-signin-main">
-                {SignInChrome.Brand(root + "/homeport-logo.svg")}
-                <section class="hp-card hp-signin">
+                <main class="ow-signin-main">
+                {HomePortSignIn.Brand(root + "/homeport-logo.svg")}
+                <section class="ow-signin-card hp-signin">
                 <h1>{encoder.Encode(heading)}</h1>
                 <p class="{(Failed ? "hp-signin-error" : "hp-signin-intro")}" role="{(Failed ? "alert" : "status")}">{encoder.Encode(message)}</p>
                 {button}
@@ -136,6 +136,7 @@ internal static partial class OidcErrors
                 {SignInChrome.ThemeSwitcher(themeChoice)}
                 </main>
                 </div>
+                <script src="{encoder.Encode(root + "/_content/OwnWaters.UI/ownwaters-signin.js")}"></script>
                 <script src="{encoder.Encode(root + "/signin.js")}"></script>{confirmed}
                 </body>
                 </html>

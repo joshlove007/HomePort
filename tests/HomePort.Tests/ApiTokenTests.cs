@@ -453,6 +453,19 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task A_later_use_overwrites_a_last_use_from_a_clock_that_ran_ahead()
+    {
+        var (token, id, _) = await CreateAsync(ApiTokenScopes.ConfigRead);
+        await _factory.UpdateAsync(db => db.ApiTokens.Where(t => t.Id == id).ExecuteUpdateAsync(t => t.SetProperty(x => x.LastUsed, DateTime.UtcNow.AddDays(40)), Cancel));
+
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(HttpMethod.Get, "/api/v2/config", token));
+        await _factory.Services.GetRequiredService<ApiTokenUsage>().FlushAsync(Cancel);
+
+        var used = await _factory.QueryAsync(db => db.ApiTokens.Where(t => t.Id == id).Select(t => t.LastUsed).SingleAsync(Cancel));
+        Assert.InRange(used!.Value, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(1));
+    }
+
+    [Fact]
     public async Task With_no_tokens_the_page_says_so_without_an_empty_table()
     {
         using var factory = new HomePortFactory();

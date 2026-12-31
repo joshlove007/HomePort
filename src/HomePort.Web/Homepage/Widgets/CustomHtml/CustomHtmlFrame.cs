@@ -181,7 +181,7 @@ internal static partial class CustomHtmlFrame
         }
 
         Headers(http, SizerContentSecurityPolicy(FrameAncestors(http)));
-        return Results.Content(SizerDocument(settings, SignInChrome.ThemeFrom(http.Request)), "text/html; charset=utf-8");
+        return Results.Content(SizerDocument(settings, ThemeCookie.Chosen(http.Request)), "text/html; charset=utf-8");
     }
 
     /// <summary>What a block shows with its saved settings, whether it's switched on or not, for the settings page.</summary>
@@ -201,7 +201,7 @@ internal static partial class CustomHtmlFrame
     private static IResult Serve(HttpContext http, CustomHtmlSettings settings)
     {
         Headers(http, ContentSecurityPolicy(settings.AllowScripts, FrameAncestors(http)));
-        return Results.Content(Document(settings, SignInChrome.ThemeFrom(http.Request)), "text/html; charset=utf-8");
+        return Results.Content(Document(settings, ThemeCookie.Chosen(http.Request)), "text/html; charset=utf-8");
     }
 
     // An empty document, sandboxed like the real one, so a refusal can't be used to show anything either.

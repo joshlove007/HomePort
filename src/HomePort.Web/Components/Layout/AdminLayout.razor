@@ -18,7 +18,7 @@
 {
     return;
 }
-<MudThemeProvider @ref="_themeProvider" Theme="HomePortTheme.Theme" IsDarkMode="_isDarkMode" ObserveSystemDarkModeChange="false" />
+<MudThemeProvider @ref="_themeProvider" Theme="OwnWatersTheme.Theme" IsDarkMode="_isDarkMode" ObserveSystemDarkModeChange="false" />
 @((MarkupString)ThemeStyle)
 <MudPopoverProvider />
 <MudDialogProvider CloseOnEscapeKey="true" />
@@ -136,7 +136,7 @@
 
     // Until the live connection knows the system setting, the dark colors follow it in CSS so nothing flashes.
     private string ThemeStyle => FollowsSystem
-        ? _systemKnown ? string.Empty : $"<style>{HomePortTheme.SystemDarkCss}</style>"
+        ? _systemKnown ? string.Empty : $"<style>{OwnWatersTheme.SystemDarkCss}</style>"
         : $"<style>:root {{ color-scheme: {Theme}; }}</style>";
 
     protected override async Task OnInitializedAsync()

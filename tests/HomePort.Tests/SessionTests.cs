@@ -145,6 +145,13 @@ public sealed class SessionTests : IClassFixture<HomePortFactory>
         await touches.FlushAsync(ct);
 
         Assert.True(await LastSeenAsync() > stale.AddMinutes(5));
+
+        // A time from a clock that ran ahead doesn't stay either.
+        stale = DateTime.UtcNow.AddDays(40);
+        await MakeStaleAsync();
+        Assert.True(await revalidation.IsStillValidAsync(Sessions.CreatePrincipal(user.Id, user.Username, GroupLevels.Admin, sessionId), ct));
+        await touches.FlushAsync(ct);
+        Assert.InRange(await LastSeenAsync(), DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(1));
     }
 
     private static Task<HttpResponseMessage> GetAdminAsync(HttpClient client) =>

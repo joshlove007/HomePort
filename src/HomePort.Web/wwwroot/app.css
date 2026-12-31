@@ -1,156 +1,87 @@
-/* HomePort palette, shared by the static portal pages and the MudBlazor admin pages (HomePortTheme.cs uses the same
-   values). Light by default, dark when the system asks for it, or whatever the homeport_theme cookie says (rendered as
-   data-theme on .hp-portal, and set on <html> by js/header.js when changed). */
+/* HomePort's look, shared by the static portal pages and the MudBlazor admin pages (whose theme is the library's
+   OwnWatersTheme, with the same values). Light by default, dark when the system asks for it, or whatever the
+   homeport_theme cookie says (rendered as data-theme on .hp-portal, and set on <html> by js/header.js when changed). */
 
-/* Inter (SIL OFL 1.1, fonts/LICENSE-Inter.txt), self-hosted: one variable file for every weight. */
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 100 900;
-  font-display: swap;
-  src: url("fonts/InterVariable.woff2") format("woff2");
+/* The colours, font, corners and motion come from the shared library (_content/OwnWaters.UI/ownwaters.css, loaded first) as
+   --ow-* variables. HomePort's own CSS uses them under the --hp-* names below, which stay. */
+:root {
+  --hp-blue: var(--ow-blue);
+  --hp-teal: var(--ow-teal);
+  --hp-navy: var(--ow-navy);
+  --hp-gradient: var(--ow-gradient);
+  --hp-action-gradient: var(--ow-action-gradient);
+  --hp-font: var(--ow-font);
+  --hp-font-mono: var(--ow-font-mono);
+  --hp-heading-font: var(--ow-heading-font);
+  --hp-radius: var(--ow-radius);
+  /* The header contract (docs/development.md, "Header"): the admin app bar matches it. */
+  --hp-header-height: var(--ow-header-height);
+  --hp-ease: var(--ow-ease);
+  --hp-motion-fast: var(--ow-motion-fast);
+  --hp-motion-medium: var(--ow-motion-medium);
+  --hp-motion-slow: var(--ow-motion-slow);
 }
 
+/* What differs between light and dark, named again wherever data-theme sets a theme of its own: a variable that points to
+   another is worked out where it's set, not where it's used. */
+:root,
+[data-theme] {
+  --hp-bg: var(--ow-bg);
+  --hp-surface: var(--ow-surface);
+  --hp-text: var(--ow-text);
+  --hp-muted: var(--ow-muted);
+  --hp-border: var(--ow-border);
+  --hp-header-bg: var(--ow-header-bg);
+  --hp-header-text: var(--ow-header-text);
+  --hp-header-border: var(--ow-header-border);
+  --hp-hover: var(--ow-hover);
+  --hp-selected-bg: var(--ow-selected-bg);
+  --hp-selected-text: var(--ow-selected-text);
+  --hp-focus: var(--ow-focus);
+  --hp-input-border: var(--ow-input-border);
+  --hp-shadow: var(--ow-shadow);
+  --hp-ok: var(--ow-ok);
+  --hp-ok-bg: var(--ow-ok-bg);
+  --hp-warn: var(--ow-warn);
+  --hp-warn-bg: var(--ow-warn-bg);
+  --hp-error: var(--ow-error);
+  --hp-error-bg: var(--ow-error-bg);
+  --hp-info: var(--ow-info);
+  --hp-info-bg: var(--ow-info-bg);
+}
+
+/* HomePort's own, in the same four places as the library's: the shade at the edge of a list that scrolls on (the
+   launcher), and the optional tile behind app logos (Icon backgrounds: subtle), light here and a step above the surface
+   in dark. The admin icon picker and lists always use the tile, with font glyphs in --hp-icon-tile-glyph. */
 :root {
-  --hp-blue: #2563eb;
-  --hp-teal: #0d9488;
-  --hp-navy: #0f172a;
-  --hp-gradient: linear-gradient(135deg, var(--hp-blue), var(--hp-teal));
-  /* Buttons use a slightly deeper teal so white labels keep WCAG AA contrast (4.5:1) across the whole gradient. */
-  --hp-action-gradient: linear-gradient(135deg, var(--hp-blue), #0f766e);
-  --hp-font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
-  --hp-font-mono: ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Consolas, monospace;
-  --hp-heading-font: var(--hp-font);
-  /* Corners (docs/branding/tokens.md): cards, menus and dialogs 12px; inputs, buttons and menu items 8px. */
-  --hp-radius: 12px;
-
-  /* The header contract (docs/development.md, "Header"): the admin app bar matches these. */
-  --hp-header-height: 64px;
-
-  --hp-bg: #f6f8fb;
-  --hp-surface: #ffffff;
-  --hp-text: #0f172a;
-  --hp-muted: #475569;
-  --hp-border: #e2e8f0;
-  --hp-header-bg: #ffffff;
-  --hp-header-text: #0f172a;
-  --hp-header-border: #e2e8f0;
-  /* Hover, the selected tab (a brand-tinted pill) and keyboard focus, in menus and the launcher. The focus ring is the
-     primary colour; a field's outline (--hp-input-border) is 3:1 on the surface and the page. */
-  --hp-hover: rgba(15, 23, 42, .06);
-  --hp-selected-bg: rgba(37, 99, 235, .12);
-  --hp-selected-text: #1d4ed8;
-  --hp-focus: #1d4ed8;
-  --hp-input-border: #7b8794;
-  --hp-shadow: 0 12px 32px rgba(15, 23, 42, .18), 0 2px 6px rgba(15, 23, 42, .08);
-  /* The shade at the edge of a list that scrolls on (the launcher). */
   --hp-scroll-shadow: rgba(15, 23, 42, .16);
-  /* The optional tile behind app logos (Icon backgrounds: subtle): light here, a step above the surface in dark. The
-     admin icon picker and lists always use it, with font glyphs in --hp-icon-tile-glyph. */
   --hp-icon-tile: #f1f5f9;
   --hp-icon-tile-border: #e2e8f0;
   --hp-icon-tile-glyph: #0f172a;
-  /* Status colours (docs/development.md, "Status colours"): text on --hp-surface, --hp-bg or its own -bg is 4.5:1 or more. */
-  --hp-ok: #15803d;
-  --hp-ok-bg: #f0fdf4;
-  --hp-warn: #b45309;
-  --hp-warn-bg: #fffbeb;
-  --hp-error: #b91c1c;
-  --hp-error-bg: #fef2f2;
-  --hp-info: #1d4ed8;
-  --hp-info-bg: #eff6ff;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --hp-bg: #0b1220;
-    --hp-surface: #111a2e;
-    --hp-text: #e2e8f0;
-    --hp-muted: #94a3b8;
-    --hp-border: #1e293b;
-    --hp-header-bg: #0b1220;
-    --hp-header-text: #e2e8f0;
-    --hp-header-border: #1e293b;
-    --hp-hover: rgba(226, 232, 240, .08);
-    --hp-selected-bg: rgba(96, 165, 250, .18);
-    --hp-selected-text: #bfdbfe;
-    --hp-focus: #60a5fa;
-    --hp-input-border: #64748b;
-    --hp-shadow: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);
     --hp-scroll-shadow: rgba(0, 0, 0, .6);
     --hp-icon-tile: #1c2740;
     --hp-icon-tile-border: transparent;
     --hp-icon-tile-glyph: #e2e8f0;
-    --hp-ok: #4ade80;
-    --hp-ok-bg: #0f2a1f;
-    --hp-warn: #fbbf24;
-    --hp-warn-bg: #2e2410;
-    --hp-error: #fca5a5;
-    --hp-error-bg: #3b1a20;
-    --hp-info: #93c5fd;
-    --hp-info-bg: #13254a;
   }
 }
 
 /* A light/dark choice (theme cookie) overrides the system setting. */
 [data-theme="light"] {
-  color-scheme: light;
-  --hp-bg: #f6f8fb;
-  --hp-surface: #ffffff;
-  --hp-text: #0f172a;
-  --hp-muted: #475569;
-  --hp-border: #e2e8f0;
-  --hp-header-bg: #ffffff;
-  --hp-header-text: #0f172a;
-  --hp-header-border: #e2e8f0;
-  --hp-hover: rgba(15, 23, 42, .06);
-  --hp-selected-bg: rgba(37, 99, 235, .12);
-  --hp-selected-text: #1d4ed8;
-  --hp-focus: #1d4ed8;
-  --hp-input-border: #7b8794;
-  --hp-shadow: 0 12px 32px rgba(15, 23, 42, .18), 0 2px 6px rgba(15, 23, 42, .08);
   --hp-scroll-shadow: rgba(15, 23, 42, .16);
   --hp-icon-tile: #f1f5f9;
   --hp-icon-tile-border: #e2e8f0;
   --hp-icon-tile-glyph: #0f172a;
-  --hp-ok: #15803d;
-  --hp-ok-bg: #f0fdf4;
-  --hp-warn: #b45309;
-  --hp-warn-bg: #fffbeb;
-  --hp-error: #b91c1c;
-  --hp-error-bg: #fef2f2;
-  --hp-info: #1d4ed8;
-  --hp-info-bg: #eff6ff;
 }
 
 [data-theme="dark"] {
-  color-scheme: dark;
-  --hp-bg: #0b1220;
-  --hp-surface: #111a2e;
-  --hp-text: #e2e8f0;
-  --hp-muted: #94a3b8;
-  --hp-border: #1e293b;
-  --hp-header-bg: #0b1220;
-  --hp-header-text: #e2e8f0;
-  --hp-header-border: #1e293b;
-  --hp-hover: rgba(226, 232, 240, .08);
-  --hp-selected-bg: rgba(96, 165, 250, .18);
-  --hp-selected-text: #bfdbfe;
-  --hp-focus: #60a5fa;
-  --hp-input-border: #64748b;
-  --hp-shadow: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);
   --hp-scroll-shadow: rgba(0, 0, 0, .6);
   --hp-icon-tile: #1c2740;
   --hp-icon-tile-border: transparent;
   --hp-icon-tile-glyph: #e2e8f0;
-  --hp-ok: #4ade80;
-  --hp-ok-bg: #0f2a1f;
-  --hp-warn: #fbbf24;
-  --hp-warn-bg: #2e2410;
-  --hp-error: #fca5a5;
-  --hp-error-bg: #3b1a20;
-  --hp-info: #93c5fd;
-  --hp-info-bg: #13254a;
 }
 
 /* MudBlazor's dialogs sit outside .hp-admin (which carries the admin's choice), so the icon picker in the tab editor
@@ -159,28 +90,28 @@
   --hp-icon-tile: #f1f5f9;
   --hp-icon-tile-border: #e2e8f0;
   --hp-icon-tile-glyph: #0f172a;
-  --hp-ok: #15803d;
-  --hp-ok-bg: #f0fdf4;
-  --hp-warn: #b45309;
-  --hp-warn-bg: #fffbeb;
-  --hp-error: #b91c1c;
-  --hp-error-bg: #fef2f2;
-  --hp-info: #1d4ed8;
-  --hp-info-bg: #eff6ff;
+  --ow-ok: #15803d;
+  --ow-ok-bg: #f0fdf4;
+  --ow-warn: #b45309;
+  --ow-warn-bg: #fffbeb;
+  --ow-error: #b91c1c;
+  --ow-error-bg: #fef2f2;
+  --ow-info: #1d4ed8;
+  --ow-info-bg: #eff6ff;
 }
 
 :root:has(.hp-admin[data-theme="dark"]) {
   --hp-icon-tile: #1c2740;
   --hp-icon-tile-border: transparent;
   --hp-icon-tile-glyph: #e2e8f0;
-  --hp-ok: #4ade80;
-  --hp-ok-bg: #0f2a1f;
-  --hp-warn: #fbbf24;
-  --hp-warn-bg: #2e2410;
-  --hp-error: #fca5a5;
-  --hp-error-bg: #3b1a20;
-  --hp-info: #93c5fd;
-  --hp-info-bg: #13254a;
+  --ow-ok: #4ade80;
+  --ow-ok-bg: #0f2a1f;
+  --ow-warn: #fbbf24;
+  --ow-warn-bg: #2e2410;
+  --ow-error: #fca5a5;
+  --ow-error-bg: #3b1a20;
+  --ow-info: #93c5fd;
+  --ow-info-bg: #13254a;
 }
 
 html, body {
@@ -2408,42 +2339,8 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   }
 }
 
-/* Empty states (Components/Layout/EmptyState.razor): a 48px muted icon, one sentence, optionally the primary action. */
-.hp-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 32px 16px;
-  text-align: center;
-}
-
-.hp-empty-icon {
-  display: block;
-  width: 48px;
-  height: 48px;
-  color: var(--hp-muted);
-}
-
-.hp-empty-text {
-  max-width: 36rem;
-  margin: 0;
-  color: var(--hp-muted);
-  font-size: .9375rem;
-  line-height: 1.5;
-}
-
-.hp-empty-action {
-  margin-top: 4px;
-}
-
-/* Motion: short and decelerating, from where things come from, and only when the system doesn't ask for less. */
-:root {
-  --hp-ease: cubic-bezier(.2, 0, 0, 1);
-  --hp-motion-fast: 120ms;
-  --hp-motion-medium: 160ms;
-  --hp-motion-slow: 200ms;
-}
+/* Motion (the --hp-ease and --hp-motion-* variables above): short and decelerating, from where things come from, and only
+   when the system doesn't ask for less. */
 
 @keyframes hp-scale-in {
   from {
