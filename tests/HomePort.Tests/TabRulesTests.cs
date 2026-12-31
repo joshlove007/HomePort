@@ -1,5 +1,7 @@
 using HomePort.Data;
+using HomePort.Web.Auth;
 using HomePort.Web.Tabs;
+using Microsoft.AspNetCore.Http;
 
 namespace HomePort.Tests;
 
@@ -53,6 +55,43 @@ public sealed class TabRulesTests
         Assert.Same(first, TabVisibility.DefaultTab([first, NewTab(name: "second")]));
         Assert.Null(TabVisibility.DefaultTab([]));
     }
+
+    [Theory]
+    [InlineData("/api/v2/status", true)]
+    [InlineData("api/v2/status", true)]
+    [InlineData("../API/v2/status", true)]
+    [InlineData("/x/../api/v2/status", true)]
+    [InlineData("/%61pi/v2/status", true)]
+    [InlineData("\\api\\v2", true)]
+    [InlineData("https:/api/v2/status", true)]
+    [InlineData("https:api/v2/status", true)]
+    [InlineData("https://portal.example.test:8443/api/v2/status?x=1", true)]
+    [InlineData("HTTPS:\\\\Portal.Example.test:8443\\api\\v2", true)]
+    [InlineData("https:////portal.example.test:8443/api", true)]
+    [InlineData("//portal.example.test:8443/x/%2e%2e/api/v2", true)]
+    [InlineData("https://someone@portal.example.test:8443/api/v2", true)]
+    [InlineData("https://home.example.test/api/v2", true)]
+    [InlineData("https://portal.example.test:8989/api/v3", false)]
+    [InlineData("https://app.example.test/api/docs", false)]
+    [InlineData("https://portal.example.test:8443/sonarr/api", false)]
+    [InlineData("https://portal.example.test:8443", false)]
+    [InlineData("/homepage?next=/api/v2", false)]
+    [InlineData("/apis/", false)]
+    public void Homeports_own_api_isnt_a_page_for_a_tab(string url, bool own)
+    {
+        var request = new DefaultHttpContext().Request;
+        request.Host = new HostString("portal.example.test", 8443);
+
+        Assert.Equal(own, ReturnUrls.OpensOwnApi(request, "https://home.example.test", url));
+    }
+
+    [Theory]
+    [InlineData("/api/v2/status", TabRules.ApiMessage)]
+    [InlineData("/{username}/../api/v2", TabRules.ApiMessage)]
+    [InlineData("https://{username}.example.test/api", null)]
+    [InlineData("/sonarr", null)]
+    public void An_api_path_isnt_saved_as_a_tab(string url, string? message) =>
+        Assert.Equal(message, TabRules.CheckUrls(new Tab { Name = "t", Type = TabType.NewWindow, Url = url })?.Message);
 
     [Fact]
     public void Url_variables_are_filled_in_from_the_caller()

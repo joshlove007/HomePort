@@ -32,14 +32,13 @@ internal static partial class OidcEndpoints
                 return Results.NotFound();
             }
 
-            // An Admin's link was confirmed on the page that sent them here (OidcLinkTickets). A provider that can't be
-            // reached gives the ticket back, so trying again doesn't need another confirmation.
+            // The page that sent them here made a ticket, for an Admin after confirming (OidcLinkTickets). A provider that
+            // can't be reached gives it back, so trying again doesn't need another confirmation.
             var caller = CurrentUser.From(http);
             var cache = http.RequestServices.GetRequiredService<IMemoryCache>();
-            var needsTicket = await OidcLinkTickets.NeededAsync(http.RequestServices, caller, http.RequestAborted);
-            if (needsTicket && !OidcLinkTickets.Take(cache, ticket, caller.SessionId, provider))
+            if (!OidcLinkTickets.Take(cache, ticket, caller.SessionId, provider))
             {
-                return OidcErrors.Page(http, "Linking a sign-in to an admin account needs a confirmation. Go back to Admin > Single sign-on and use Link my account there.");
+                return OidcErrors.Page(http, "Linking a sign-in starts on HomePort's own page, and each start works once. Go back to Admin > Single sign-on and use Link my account there.");
             }
 
             try
@@ -48,10 +47,7 @@ internal static partial class OidcEndpoints
             }
             catch (Exception exception) when (IsProviderFailure(exception))
             {
-                if (needsTicket)
-                {
-                    OidcLinkTickets.GiveBack(cache, ticket);
-                }
+                OidcLinkTickets.GiveBack(cache, ticket);
 
                 // "Try again" asks for this same link (with its ticket), not a sign-in.
                 LogStartFailed(Logger(http), exception, provider);
