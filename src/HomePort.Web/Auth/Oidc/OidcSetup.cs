@@ -16,6 +16,7 @@ internal static class OidcSetup
         builder.Services.AddSingleton(new OidcReturnUrls());
         builder.Services.AddSingleton<OidcRecheckAttempts>(_ => new OidcRecheckAttempts());
         builder.Services.AddSingleton<OidcLogoutReplay>(services => new OidcLogoutReplay(services.GetRequiredService<TimeProvider>()));
+        builder.Services.AddSingleton<OidcSignInTimes>();
         builder.Services.AddSingleton<OidcRecentLogouts>(services => new OidcRecentLogouts(services.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton<OidcLogoutLimiter>(services => new OidcLogoutLimiter(services.GetRequiredService<TimeProvider>()));
         builder.Services.AddOidcHttp();

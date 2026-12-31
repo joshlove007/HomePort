@@ -78,7 +78,7 @@ internal static class SignInProof
         "Otherwise set up two-factor sign-in under Account > Security within 10 minutes. The admin command on the server works too.";
 
     /// <summary>As <see cref="NothingYet"/>, while HomePort follows SHIP: a password or a new code doesn't help then.</summary>
-    public const string NeedsShip = "HomePort follows SHIP now, so confirm it's you with SHIP: sign out, choose \"Sign in with SHIP\" and come back here.";
+    public const string NeedsShip = "HomePort follows SHIP now, so confirm it's you with SHIP: sign out, choose \"Sign in with SHIP\" and come back here. When SHIP is down, use the Local account at " + LocalAccount.SignInPath + ".";
 
     // The provider a remembered password has.
     private const string ByPassword = "password";
