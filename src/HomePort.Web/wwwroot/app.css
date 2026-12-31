@@ -403,7 +403,8 @@ h1:focus {
 .hp-dock-summary-narrow,
 .hp-dock-more-narrow,
 .hp-dock-inline-too:not(.hp-dock-shown),
-.hp-dock-link.hp-dock-overflow {
+.hp-dock-link.hp-dock-overflow,
+.hp-dock-plain .hp-dock-section-icon {
   display: none;
 }
 

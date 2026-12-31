@@ -139,8 +139,9 @@
     nav.querySelectorAll('.hp-dock-link').forEach(a => sizes?.observe(a));
   };
 
-  // Inline links that don't fit beside the header's buttons move under More, last first. More is marked when the open
-  // section is there. It always starts from every link shown, so measuring again changes nothing until a width has.
+  // When the inline links don't fit beside the header's buttons, their icons go first, all at once: an icon never costs a
+  // section its place. Then links move under More, last first, and More is marked when the open section is there. It
+  // always starts from every link shown with its icon, so measuring again changes nothing until a width has.
   const fit = () => {
     if (!nav || nav.hidden) {
       return;
@@ -157,6 +158,10 @@
       listed[i]?.classList.remove('hp-dock-shown');
     });
     more?.classList.add('hp-dock-more-narrow');
+    strip?.classList.remove('hp-dock-plain');
+    if (strip && strip.scrollWidth > strip.clientWidth) {
+      strip.classList.add('hp-dock-plain');
+    }
     for (let i = inline.length - 1; i >= 0 && strip && strip.scrollWidth > strip.clientWidth; i--) {
       inline[i].classList.add('hp-dock-overflow');
       listed[i]?.classList.add('hp-dock-shown');

@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const source = readFileSync(process.env.DOCK_UI_JS, 'utf8');
 
 // Just enough of a page to lay out the header: each link is 80px wide, and More takes 60px of the room when it shows.
-const setup = (count, room, current) => {
+const setup = (count, room, current, icon = 0) => {
   const page = { room, link: 80, watched: [] };
   class Element {
     children = [];
@@ -39,13 +39,16 @@ const setup = (count, room, current) => {
     all(name) { return this.children.flatMap(child => [...(child.classList.contains(name) ? [child] : []), ...child.all(name)]); }
     querySelector(selector) { return this.all(selector.slice(1))[0] ?? null; }
     querySelectorAll(selector) { return this.all(selector.slice(1)); }
-    get scrollWidth() { return this.children.filter(child => !child.classList.contains('hp-dock-overflow')).length * page.link; }
+    get scrollWidth() { return this.children.filter(child => !child.classList.contains('hp-dock-overflow')).length * (page.link + (this.classList.contains('hp-dock-plain') ? 0 : icon)); }
     get clientWidth() { return Math.min(this.scrollWidth, page.room - (nav.querySelector('.hp-dock-more').classList.contains('hp-dock-more-narrow') ? 0 : 60)); }
   }
   const nav = new Element();
   const pane = new Element();
   const sections = Array.from({ length: count }, (_, i) => ({ id: `s${i}`, label: `Section ${i}`, path: `/${i}` }));
   pane.dataset = { tab: 'Rigging', dockOrigin: 'https://rigging.example.test', dockGrants: 'sections', dockSections: JSON.stringify(sections) };
+  if (icon) {
+    pane.dataset.dockIcons = JSON.stringify(Object.fromEntries(sections.map(({ id }) => [id, `/images/tabs/${id}.svg`])));
+  }
   const window = new EventTarget();
   const document = new EventTarget();
   let fontsReady;
@@ -75,6 +78,8 @@ const setup = (count, room, current) => {
   return {
     inline, under, more, document, summary,
     links: () => nav.all('hp-dock-link'),
+    icons: () => !nav.all('hp-dock-strip')[0].classList.contains('hp-dock-plain'),
+    menuIcons: () => nav.all('hp-dock-menu')[0].all('hp-dock-section-icon').length,
     marked: () => summary().hasAttribute('aria-current'),
     watched: () => page.watched,
     textSize: link => { page.link = link; page.resized(); },
@@ -112,6 +117,22 @@ test('they are measured again once the font has loaded', async () => {
   await h.loadFonts(300);
   assert.equal(h.inline().length, 3);
   assert.equal(h.more(), true);
+});
+
+test('icons never cost a section its place: they go first, all at once', () => {
+  // Eight links: 832px with icons (104 each), 640px without.
+  const h = setup(8, 832, undefined, 24);
+  const states = [[832, true, 8], [831, false, 8], [640, false, 8], [639, false, 7], [640, false, 8], [831, false, 8], [832, true, 8]];
+  for (const [width, icons, count] of states) {
+    h.resize(width);
+    // Twice, as the observer does once more after its own change: nothing may flip back.
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual([h.icons(), h.inline().length, h.more()], [icons, count, count < 8], `at ${width}px`);
+      h.textSize(80);
+    }
+  }
+  h.resize(300);
+  assert.equal(h.menuIcons(), 8);
 });
 
 test('they are measured again when the text size changes and the window doesn\'t', () => {
