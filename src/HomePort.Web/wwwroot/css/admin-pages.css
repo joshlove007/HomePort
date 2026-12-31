@@ -852,3 +852,22 @@ body:has(.mud-dialog, .hp-gate-drawer) .mud-snackbar-location-bottom-center:has(
   font-size: .875rem;
   line-height: 1.4;
 }
+
+/* Forward auth: the configuration to paste into a proxy. It scrolls by itself, so the page never does sideways. */
+.hp-proxy-snippet {
+    max-height: 28rem;
+    overflow: auto;
+    margin: 0 0 .75rem;
+    padding: .75rem 1rem;
+    border: 1px solid var(--hp-border);
+    border-radius: 8px;
+    background: var(--hp-bg);
+    font-family: var(--hp-font-mono);
+    font-size: .8125rem;
+    line-height: 1.5;
+    white-space: pre;
+}
+
+.hp-proxy-snippet code { padding: 0; background: none; font: inherit; }
+
+.hp-proxy-snippet-notes { margin: .25rem 0 0; padding-left: 1.25rem; list-style: disc; }
