@@ -173,13 +173,22 @@ HomePort notices within seconds. If `ASPNETCORE_URLS` limits the http port, that
 
 Try this on the HTTPS page before the container gets an address of its own, and again after. Fill in the server's own addresses,
 all of them if it has more than one network interface, and choose **Check now**. HomePort opens a connection to the enabled
-apps of the gate, the homepage's widgets and calendar feeds, the directory, single sign-on, mail, the plugins and the security alerts,
+apps of the gate, the widgets and calendar feeds that are on, the directory, single sign-on, mail, the plugins and the security alerts,
 and closes it again. It shows:
 
 - what can't be reached now, and why;
 - what is **on this server**, by address or by a name that leads there. That's what stops when both share a network
   interface;
-- whether each of those also answers at Docker's gateway, and the `extra_hosts` lines for the names.
+- whether each of those also answers at Docker's gateway, and the `extra_hosts` lines for the names that do.
+
+**Docker's gateway** is the server, as seen from HomePort's Docker network. A container with an address of its own often has no
+route that names it, because its default route goes to your router. HomePort then assumes the first address of the Docker network, says so, and only
+suggests it when something of yours on the server really answers there. An answer at a port that routers use too, such as 443,
+doesn't count for that. If HomePort can't tell, look it up on the server:
+
+```bash
+docker network inspect homeport --format '{{(index .IPAM.Config 0).Gateway}}'
+```
 
 An app that answers here can still refuse HomePort for another reason, such as its certificate: the check only connects.
 It doesn't look at apps that people's browsers open directly, such as tabs that aren't in the gate, or at sites on the internet

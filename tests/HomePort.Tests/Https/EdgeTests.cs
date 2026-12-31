@@ -51,7 +51,7 @@ public sealed class EdgeTests : IAsyncDisposable
             Settings =
             [
                 ("environment", "Production"), ("urls", "http://127.0.0.1:0;http://127.0.0.2:0"), ("HomePort:PublicUrl", "https://" + Portal),
-                ("HomePort:TrustedProxyNetworks:0", "10.250.80.1/32"), ("HomePort:UnknownHosts", "Allow"),
+                ("HomePort:TrustedProxyNetworks:0", "10.250.80.1/32"), ("HomePort:UnknownHosts", "Allow"), ("HomePort:GateAccessLog", "true"),
             ],
         };
         _factory.UseKestrel();
@@ -724,6 +724,8 @@ public sealed class EdgeTests : IAsyncDisposable
             await db.SaveChangesAsync(Ct);
         });
         await _factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+        await using var log = new StringWriter();
+        _factory.Services.GetRequiredService<GateAccessLog>().Output = log;
         await StartAsync();
         using var client = Client(out _);
         foreach (var (peer, told) in new[] { ("203.0.113.7", "203.0.113.7"), ("192.168.1.50", "192.168.1.50"), ("192.168.1.1", EdgeRequests.NobodysAddress.ToString()) })
@@ -736,6 +738,17 @@ public sealed class EdgeTests : IAsyncDisposable
         }
 
         Assert.False(SetupOptions.IsLocal(EdgeRequests.NobodysAddress));
+
+        // The gate's log says who connected instead, as somebody else than the visitor.
+        for (var until = Environment.TickCount64 + (long)Guard.TotalMilliseconds; log.ToString().Count(c => c == '\n') < 3 && Environment.TickCount64 < until;)
+        {
+            await Task.Delay(20, Ct);
+        }
+
+        Assert.Equal(
+            [("203.0.113.7", null, null), ("192.168.1.50", null, null), (null, "192.168.1.1", "Gateway")],
+            log.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => JsonElement.Parse(line)).Select(line => (
+                line.GetProperty("client").GetString(), line.TryGetProperty("passedOnBy", out var by) ? by.GetString() : null, line.TryGetProperty("clientUnknown", out var why) ? why.GetString() : null)));
     }
 
     [Fact]

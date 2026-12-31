@@ -13,7 +13,7 @@
                     @result.Problem
                     @if (Gateway is not null && result.ThroughDocker is { } through)
                     {
-                        @(through ? $"It also answers at {Gateway}." : $"It doesn't answer at {Gateway}, so that way round won't do for this one.")
+                        @(through ? $"It also answers at {Gateway}." : $"It doesn't answer at {Gateway}, so that way round doesn't work for this one.")
                     }
                 </MudText>
             </li>

@@ -231,13 +231,34 @@
                                     {
                                         <MudText Typo="Typo.body2" Class="mt-3">
                                             With an address of its own on the same network interface as the server's, HomePort can't reach these any more. On another
-                                            interface it can. If your server has only one, use Docker's gateway @(report.Gateway is { } gateway ? $"({gateway}) " : null)instead of the server's address.
+                                            interface it can. If your server has only one, use the gateway of HomePort's Docker network instead of the server's address.
+                                        </MudText>
+                                        <MudText Typo="Typo.body2" Class="mt-2" id="hp-https-gateway">
+                                            @if (report.Gateway is { } gateway)
+                                            {
+                                                <strong>@($"Docker's gateway: {gateway}")</strong>
+                                                @(report.Assumed
+                                                    ? ", assumed. It's the network's first address, where Docker usually puts it, and something on your server answers there."
+                                                    : ". Something on your server answers there.")
+                                            }
+                                            else
+                                            {
+                                                <strong>HomePort can't tell which address is Docker's gateway.</strong>
+                                                @(report.Tried.Count > 0 ? $" It tried {string.Join(" and ", report.Tried)}, and nothing there shows that it's your server." : null)
+                                                <text> On the server, <code>docker network inspect</code> with the network's name shows it as "Gateway".</text>
+                                            }
                                         </MudText>
                                         @if (report.ExtraHosts.Count > 0)
                                         {
                                             <MudText Typo="Typo.body2" Class="mt-2">For the names, add this to HomePort in Compose:</MudText>
                                             <pre class="hp-certificate-pem" tabindex="0">extra_hosts:
 @string.Join('\n', report.ExtraHosts.Select(line => "  - " + line))</pre>
+                                        }
+                                        @foreach (var (host, missing) in report.Partly)
+                                        {
+                                            <MudText Typo="Typo.body2" Class="mt-2">
+                                                <strong>@host</strong> isn't in a line for Compose, because it doesn't answer at @report.Gateway at port @string.Join(", ", missing), which HomePort also uses.
+                                            </MudText>
                                         }
                                     }
                                 }
@@ -388,7 +409,7 @@
                 outgoing = await OutgoingCheck.ListAsync(scope.ServiceProvider, gone);
             }
 
-            (_report, _checkedServer) = (await Outgoing.RunAsync(outgoing, server, gone), server.Count > 0);
+            (_report, _checkedServer) = (await Outgoing.RunAsync(outgoing, server, _saved?.Bound, gone), server.Count > 0);
         }
         catch (OperationCanceledException) when (gone.IsCancellationRequested)
         {
