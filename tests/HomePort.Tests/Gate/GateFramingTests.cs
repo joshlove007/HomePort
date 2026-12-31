@@ -42,6 +42,15 @@ public sealed class GateFramingRewriteTests
     [InlineData(GateFraming.AllowHomePort, null, "default-src 'self'; frame-ancestors 'self' https://a.example, frame-ancestors https://a.example https://b.example",
         $"default-src 'self'; frame-ancestors {P} https://a.example")]
     [InlineData(GateFraming.AppDecides, "DENY", "frame-ancestors 'none'", "frame-ancestors 'none'")]
+    // The app's word stands whatever it is; only an answer that says nothing a browser listens to gets HomePort's.
+    [InlineData(GateFraming.AppOrHomePort, null, null, $"frame-ancestors 'self' {P}")]
+    [InlineData(GateFraming.AppOrHomePort, null, "default-src 'self'", $"default-src 'self'; frame-ancestors 'self' {P}")]
+    [InlineData(GateFraming.AppOrHomePort, "DENY", null, null)]
+    [InlineData(GateFraming.AppOrHomePort, "sameorigin", "default-src 'self'", "default-src 'self'")]
+    [InlineData(GateFraming.AppOrHomePort, "ALLOW-FROM https://x.example", null, $"frame-ancestors {P}")]
+    [InlineData(GateFraming.AppOrHomePort, null, "frame-ancestors 'none'", "frame-ancestors 'none'")]
+    [InlineData(GateFraming.AppOrHomePort, null, "default-src 'self', frame-ancestors https://a.example", "default-src 'self', frame-ancestors https://a.example")]
+    [InlineData(GateFraming.AppOrHomePort, null, "frame-ancestors *", "frame-ancestors *")]
     public void Framing_headers_are_rewritten_as_the_table_says(GateFraming framing, string? xfo, string? csp, string? expected)
     {
         var headers = Headers(xfo, csp);
@@ -92,6 +101,18 @@ public sealed class GateFramingRewriteTests
         Assert.Equal(FramingOutcome.Unreadable, GateFramingRewrite.Apply(headers, GateFraming.OnlyHomePort, P, ["https://dash.example.com"]));
 
         Assert.Equal([Unreadable, added], headers.ContentSecurityPolicy.ToArray());
+    }
+
+    [Theory]
+    [InlineData(null, 2)]
+    [InlineData("DENY", 1)]
+    public void An_app_that_decides_with_a_policy_the_gate_cannot_read_is_never_left_open(string? xfo, int policies)
+    {
+        var headers = Headers(xfo, "default-src 'self'; bad@directive x");
+
+        GateFramingRewrite.Apply(headers, GateFraming.AppOrHomePort, P, []);
+
+        Assert.Equal(policies, headers.ContentSecurityPolicy.Count);
     }
 
     [Fact]

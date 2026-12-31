@@ -36,14 +36,8 @@
                         }
                     </MoreChoices>
                 </TabOpensChoice>
-                <DockSection Tab="Tab" IsAdmin="IsAdmin" Detect="true" Show="DockedAnswer" Detected="DockDetected" DockedChanged="docked => _docked = docked"
-                             Changed="StateHasChanged" Saved="DockSavedAsync" />
-                @if (_submitted && NotPairedYet)
-                {
-                    <MudAlert Severity="Severity.Warning" Dense="true" role="alert">
-                        Docking happens when you pair with @_dockFound!.Name above. To add it as an ordinary tab instead, pick another answer.
-                    </MudAlert>
-                }
+                <DockSection @ref="_dockSection" Tab="Tab" IsAdmin="IsAdmin" Detect="true" Show="DockedAnswer" Detected="DockDetected" DockedChanged="docked => _docked = docked"
+                             Changed="StateHasChanged" Saved="DockSavedAsync" ActionChanged="action => _dockAction = action" Fixed="ChooseDocked" />
 
                 <section aria-labelledby="tab-basics">
                     <h3 id="tab-basics" class="hp-dialog-section-title">Basics</h3>
@@ -53,38 +47,57 @@
                                           Variant="Variant.Outlined" Margin="Margin.Dense" AutoFocus="true" OnBlur="NameLeft"
                                           Error="NameError is not null" ErrorText="@NameError" />
                         </MudItem>
-                        <MudItem xs="12">
-                            <MudTextField T="string" Value="Tab.Url" ValueChanged="SetUrl" Immediate="true" Label="Address" Variant="Variant.Outlined" Margin="Margin.Dense"
-                                          Placeholder="https://" OnBlur="() => Left(nameof(Tab.Url))" Error="UrlError is not null" ErrorText="@UrlError" ReadOnly="ManagedAddress || _docked"
-                                          HelperText="@AddressHelp" />
-                            @if (MixedContent)
-                            {
-                                <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mt-1">
-                                    HomePort is on https, so browsers will block this http:// address inside it as mixed content. Use the app's https address, or open it in a new window.
-                                </MudAlert>
-                            }
-                            @if (CanCheckFrame && !DockedAnswer)
-                            {
-                                <div class="hp-frame-check">
-                                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Filled.FactCheck"
-                                               Disabled="_checking" OnClick="CheckFrameAsync">
-                                        @(_checking ? "Checking…" : "Check if this app can be shown inside HomePort")
-                                    </MudButton>
-                                    @if (_frame is { } frame)
+                        @if (Tab.Type == TabType.Internal)
+                        {
+                            <MudItem xs="12">
+                                <MudSelect T="string" Value="@(HomePortPages.Of(Tab)?.Path ?? Tab.Url)" ValueChanged="SetPage" Label="Page" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                           ToStringFunc="PageName" Error="UrlError is not null" ErrorText="@UrlError" HelperText="@(HomePortPages.Of(Tab)?.Hint ?? "Which page the tab shows")">
+                                    @foreach (var choice in HomePortPages.All)
                                     {
-                                        <MudAlert Severity="FrameSeverity(frame.Verdict)" Variant="Variant.Text" Dense="true" Class="mt-1" role="status">
-                                            @frame.Message
-                                            @if (frame.SuggestNewWindow)
-                                            {
-                                                <div class="mt-1">
-                                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="OpenInNewWindow">Open it in a new window instead</MudButton>
-                                                </div>
-                                            }
-                                        </MudAlert>
+                                        <MudSelectItem Value="@choice.Path">@choice.Name</MudSelectItem>
                                     }
-                                </div>
-                            }
-                        </MudItem>
+                                    @if (HomePortPages.Of(Tab) is null && !string.IsNullOrWhiteSpace(Tab.Url))
+                                    {
+                                        <MudSelectItem Value="@Tab.Url">@PageName(Tab.Url)</MudSelectItem>
+                                    }
+                                </MudSelect>
+                            </MudItem>
+                        }
+                        else
+                        {
+                            <MudItem xs="12">
+                                <MudTextField T="string" Value="Tab.Url" ValueChanged="SetUrl" Immediate="true" Label="Address" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                              Placeholder="https://" OnBlur="() => Left(nameof(Tab.Url))" Error="UrlError is not null" ErrorText="@UrlError" ReadOnly="ManagedAddress || _docked"
+                                              HelperText="@AddressHelp" />
+                                @if (MixedContent)
+                                {
+                                    <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mt-1">
+                                        HomePort is on https, so browsers will block this http:// address inside it as mixed content. Use the app's https address, or open it in a new window.
+                                    </MudAlert>
+                                }
+                                @if (CanCheckFrame && !DockedAnswer)
+                                {
+                                    <div class="hp-frame-check">
+                                        <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Filled.FactCheck"
+                                                   Disabled="_checking" OnClick="CheckFrameAsync">
+                                            @(_checking ? "Checking…" : "Check if this app can be shown inside HomePort")
+                                        </MudButton>
+                                        @if (_frame is { } frame)
+                                        {
+                                            <MudAlert Severity="FrameSeverity(frame.Verdict)" Variant="Variant.Text" Dense="true" Class="mt-1" role="status">
+                                                @frame.Message
+                                                @if (frame.SuggestNewWindow)
+                                                {
+                                                    <div class="mt-1">
+                                                        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="OpenInNewWindow">Open it in a new window instead</MudButton>
+                                                    </div>
+                                                }
+                                            </MudAlert>
+                                        }
+                                    </div>
+                                }
+                            </MudItem>
+                        }
                         <MudItem xs="12" sm="6">
                             <MudSelect T="int" @bind-Value="Tab.CategoryId" Label="Category" Variant="Variant.Outlined" Margin="Margin.Dense">
                                 @if (!Categories.Any(c => c.CategoryId == 0))
@@ -275,8 +288,24 @@
         }
         else
         {
+            @* What the main button waits for: the field it's about may be scrolled out of sight. *@
+            <div class="hp-dialog-missing">
+                <span id="tab-missing" role="status">@Missing</span>
+                @if (NotPairedYet && _dockAction?.Failed is { } failed)
+                {
+                    <span class="mud-error-text" role="alert">@failed</span>
+                }
+            </div>
             <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
-            <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_saving" OnClick="SaveAsync">@(IsNew ? "Add tab" : "Save")</MudButton>
+            @if (NotPairedYet)
+            {
+                @* Docking is what adds (or changes) the tab then, so the main button does that. *@
+                <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_dockAction?.Ready != true" OnClick="DockAsync" aria-describedby="tab-missing">@(_dockAction?.Label ?? $"Dock {_dockFound!.Name}")</MudButton>
+            }
+            else
+            {
+                <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_saving" OnClick="SaveAsync">@(IsNew ? "Add tab" : "Save")</MudButton>
+            }
         }
     </DialogActions>
 </MudDialog>
@@ -339,11 +368,53 @@
     // "Docked" is picked but not paired: saving would make an ordinary tab with frame settings the editor isn't showing.
     private bool NotPairedYet => !_docked && _dockChosen && _dockFound is not null;
 
+    private DockSection? _dockSection;
+    private DockSection.DockAction? _dockAction;
+
+    // What docking still needs, and once the button was pressed, what the form lacks.
+    private string? Missing => NotPairedYet && _dockAction?.Missing is { } missing ? missing
+        : _submitted && FormError is { } error ? $"First: {char.ToLowerInvariant(error[0])}{error[1..]}."
+        : null;
+
+    // The app's address while the answer is "a HomePort page", for when another answer is picked after all.
+    private string? _appUrl;
+
     private void OpensChanged()
     {
+        if (Tab.Type == TabType.Internal && HomePortPages.All.All(page => page.Path != Tab.Url))
+        {
+            (_appUrl, Tab.Url) = (Tab.Url, null);
+        }
+        else if (Tab.Type != TabType.Internal)
+        {
+            LeavePage();
+        }
+
         _frame = null;
         _dockChosen = false;
     }
+
+    private void LeavePage()
+    {
+        HomePortPages.Leave(Tab);
+        if (HomePortPages.All.Any(page => page.Path == Tab.Url) || (string.IsNullOrWhiteSpace(Tab.Url) && _appUrl is not null))
+        {
+            Tab.Url = _appUrl;
+        }
+
+        _appUrl = null;
+    }
+
+    private void SetPage(string? path)
+    {
+        if (HomePortPages.All.FirstOrDefault(page => page.Path == path) is { } page)
+        {
+            HomePortPages.Choose(Tab, page);
+        }
+    }
+
+    private static string PageName(string? path) =>
+        string.IsNullOrWhiteSpace(path) ? string.Empty : HomePortPages.All.FirstOrDefault(page => page.Path == path)?.Name ?? $"{path} (not a page HomePort has)";
 
     private void ChooseDocked()
     {
@@ -385,8 +456,7 @@
     private bool ManagedAddress => OwnAddress && (_done || (_managed is not null && _managed.TabId == Tab.Id));
 
     private string AddressHelp =>
-        Tab.Type == TabType.Internal ? "The HomePort page, for example /bookmarks"
-        : ManagedAddress ? "The address HomePort gave this app; where it really runs is under Address and HomePort bar"
+        ManagedAddress ? "The address HomePort gave this app; where it really runs is under Address and HomePort bar"
         : OwnAddress && IsAdmin ? "Where the app runs now, such as http://192.168.1.10:8096: on Save it gets an address of its own"
         : "Can use {username}, {email}, {group} and {domain}";
 
@@ -413,7 +483,9 @@
 
     private string? NameError => Shows(nameof(Tab.Name)) && string.IsNullOrWhiteSpace(Tab.Name) ? "Give the tab a name" : null;
 
-    private string? UrlError => Shows(nameof(Tab.Url)) && TabRules.CheckUrls(Tab) is not null
+    private string? UrlError => Tab.Type == TabType.Internal && string.IsNullOrWhiteSpace(Tab.Url) && HomePortPages.Of(Tab) is null
+        ? Shows(nameof(Tab.Url)) ? "Choose a page" : null
+        : Shows(nameof(Tab.Url)) && TabRules.CheckUrls(Tab) is not null
         ? string.IsNullOrWhiteSpace(Tab.Url) && string.IsNullOrWhiteSpace(Tab.LocalUrl) ? "Add the app's address"
             : TabRules.UrlProblem(Tab.Url)
         : null;
@@ -421,6 +493,8 @@
     private string? LocalUrlError => Shows(nameof(Tab.LocalUrl)) && Tab.Type != TabType.Internal ? TabRules.UrlProblem(Tab.LocalUrl) : null;
 
     private string? IconError => _submitted && TabRules.CheckImage(Tab.Image) is not null ? "Choose an icon" : null;
+
+    private string? FormError => NameError ?? UrlError ?? LocalUrlError ?? IconError;
 
     private bool CanCheckFrame => Tab.Type == TabType.Iframe && FrameCheck.IsCheckableUrl(Tab.Url, out _);
 
@@ -628,12 +702,20 @@
             Tab.Id, Tab.Url, new Uri(Navigation.BaseUri), _frame.Verdict, CancellationToken.None);
     }
 
-    private async Task SaveAsync()
+    // Its messages show from now on; false when something has to be filled in first.
+    private bool Submit()
     {
         _submitted = true;
         // Its message has to be seen.
         _advancedOpen |= LocalUrlError is not null;
-        if (NameError is not null || UrlError is not null || LocalUrlError is not null || IconError is not null || NotPairedYet)
+        return FormError is null;
+    }
+
+    private Task DockAsync() => Submit() && _dockSection is { } dock ? dock.DockAsync() : Task.CompletedTask;
+
+    private async Task SaveAsync()
+    {
+        if (!Submit() || NotPairedYet)
         {
             return;
         }

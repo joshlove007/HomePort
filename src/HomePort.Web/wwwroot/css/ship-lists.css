@@ -75,6 +75,21 @@
   overflow-wrap: anywhere;
 }
 
+.hp-ship-open {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  justify-content: flex-start;
+  text-align: start;
+  cursor: pointer;
+}
+
+.hp-ship-open:hover {
+  text-decoration: underline;
+}
+
 .hp-ship-name small {
   display: block;
   color: var(--mud-palette-text-secondary);

@@ -1065,7 +1065,7 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
 - **Reported paths are public** (§9). They go into the address bar, the browser's history, the window title and links
   people copy, so the app strips secrets before it reports one; HomePort stores and logs none of them.
 - **Surfaces** (§8.3; `DockSurfaces`, `Components/Portal/DockSurfaceFrame.razor`). `DockGrants.Surfaces` lists the
-  three HomePort has a place for; pairing asks for the ticked ones (`surfaces=`), grants what comes back, and runs the
+  ones HomePort has a place for; pairing asks for the ticked ones (`surfaces=`), grants what comes back, and runs the
   framing check on each one's page, leaving out any that fail (`DockApp.Surfaces`). `DockSurfaces.FindAsync` finds
   the surface for a caller's group: an enabled tab they can see, docked with the `surfaces` capability and that surface
   granted. Account › Security shows `account.security` instead of "Managed by your directory", Account › Profile shows
@@ -1079,7 +1079,7 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   `same-origin-allow-popups`, as the portal does. So the card doesn't pop in after the page, an account page stays
   hidden until it says hello (plus 100 ms to draw), at most 0.8 s (`app.css`); past that the card shows a placeholder.
   `DockSurfaces.Subject` validates the manifest-declared `container`, `project` and `hostname` kinds; `admin.user`
-  implicitly takes `user`. The frame carries the kind separately and `dock-host.js` rechecks it before `dock:context`.
+  always takes `user` and `admin.group` always takes `group`, and no other surface takes those (`DockSurface.OwnSubject`). The frame carries the kind separately and `dock-host.js` rechecks it before `dock:context`.
   New subject kinds on a known surface need pairing again. The Rigging wiring UI itself is not implemented.
 - **Browser badges** (§8.5; `DockedTab.BadgesUrl`, `js/dock-ui.js`). The browser reads at most once a minute while
   a visible menu entry exists and no frame has welcomed; it never reads from the host server. The portal widens
@@ -1123,11 +1123,16 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
 ### SHIP's pages while HomePort follows it
 
 `ShipDock.FindAsync` (`Dock/ShipDock.cs`) is the one place that knows where SHIP's pages are: null while the mode is off,
-else links and the `admin.user` card for the caller. The addresses come from the manifest's `manage` object
+else links and the `admin.user` and `admin.group` cards for the caller. The addresses come from the manifest's `manage` object
 (`DockManage`, Dock protocol §11.5). For a docked SHIP that's the approved snapshot, and nothing for somebody who can't
 open its tab. Otherwise `ShipManifests` gives what it knows at once and asks SHIP behind the page when that's older than
 10 minutes. It keeps the last good answer when SHIP doesn't give a new one. A page SHIP doesn't offer is null, so leave its
 button out.
+
+Admin pages that aren't about SHIP's directory use `DockManageLinks.FindAsync`: one link for each docked app that has the
+page, so nothing there is about SHIP alone. The user editor has "Manage in <tab>" (`user`) and Admin › Tabs has "Connect
+an app to <tab>" (`apps/connect`). A manifest whose `manage` isn't an object or has more than 8 entries is refused; a bad
+entry is only left out. A stored snapshot with a wrong `manage` still counts, since apps docked before 1.4 could have one.
 
 - Mark a link to SHIP with `data-hp-ship="<id>"` and its row with `data-hp-ship-row="<id>"`. `ShipChecking` on the page
   (with `js/ship-lists.js`) then remembers the place in the list and reads SHIP again when somebody comes back (`ShipCheck`: quiet, one round at a time).

@@ -67,6 +67,11 @@
                     <DockSurfaceFrame View="surface" Title="@($"{surface.TabName}: {_form.Username}")" Subject="@_subject" />
                 </section>
             }
+            @foreach (var manage in _manage)
+            {
+                @* A window of its own, so what's typed here isn't lost. *@
+                <div><MudLink Href="@manage.Link.Href" Target="_blank" rel="noopener">Manage in @manage.TabName</MudLink></div>
+            }
         </MudStack>
     </DialogContent>
     <DialogActions>
@@ -127,6 +132,7 @@
     // A docked app's admin.user surface, and the account it's about (its objectGUID); both or nothing.
     private DockSurfaceView? _surface;
     private string? _subject;
+    private IReadOnlyList<DockManageLink> _manage = [];
     private IReadOnlyList<SkippedValue> _skipped = [];
     private bool _saving;
     private StepUpField? _field;
@@ -172,8 +178,8 @@
         await using var scope = Scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         _skipped = await SkippedValues.ForAsync(db, Form.Id, CancellationToken.None);
-        // Following SHIP, its card has a dialog of its own (ShipPersonDialog).
-        if (AuthenticationState is null || LevelFromShip)
+        // Following SHIP, its card has a dialog of its own (ShipPersonDialog), and a local account is nobody in SHIP.
+        if (AuthenticationState is null || LevelFromShip || await Auth.ShipDirectory.ShipMode.AddressAsync(db, CancellationToken.None) is not null)
         {
             return;
         }
@@ -184,6 +190,7 @@
         {
             var caller = CurrentUser.From((await AuthenticationState).User);
             _surface = await DockSurfaces.FindAsync(db, settings, caller.GroupId, "admin.user", CancellationToken.None, scope.ServiceProvider);
+            _manage = await DockManageLinks.FindAsync(scope.ServiceProvider, caller, app => DockManage.Path(app.Manage.User, DirectoryObjectId!.Value, app.Origin), null, CancellationToken.None);
         }
     }
 
