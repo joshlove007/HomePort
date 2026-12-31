@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using HomePort.Data;
+using HomePort.Import;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Backups;
@@ -201,6 +202,21 @@ internal static partial class ShipSwitch
             return steps.Find(s => s.Todo is not null) is { } open ? new(StatusCodes.Status409Conflict, $"{open.Title}: {open.Todo}") : null;
         }
 
+        // Said before anybody confirms and a backup is made. It's what the lock below decides that counts.
+        string dataPath;
+        await using (var scope = scopes.CreateAsyncScope())
+        {
+            dataPath = scope.ServiceProvider.GetRequiredService<Hosting.HomePortOptions>().ResolvedDataPath;
+        }
+
+        using (var free = HoldImports(dataPath))
+        {
+            if (free is null)
+            {
+                return ImportRunning;
+            }
+        }
+
         // Confirmed before the backup: that can take a while, and a code typed by hand doesn't last.
         if (await AdminPage.RunAsCallerAsync(scopes, caller, time, async (services, admin) =>
                 await CheckAsync(services, admin) ??
@@ -284,6 +300,13 @@ internal static partial class ShipSwitch
             return null;
         });
 
+        // An import could still bring accounts and sessions in after this ended the old ones.
+        using var imports = HoldImports(dataPath);
+        if (imports is null)
+        {
+            return ImportRunning;
+        }
+
         try
         {
             return await StartAsync();
@@ -293,6 +316,22 @@ internal static partial class ShipSwitch
             await using var scope = scopes.CreateAsyncScope();
             LogNotStarted(scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ShipSwitch)), exception);
             return new(StatusCodes.Status500InternalServerError, "HomePort couldn't bring everybody up to date, so it still doesn't follow SHIP and nothing changed. HomePort's log says more.");
+        }
+    }
+
+    private static readonly AdminError ImportRunning =
+        new(StatusCodes.Status409Conflict, "An import from Organizr is running, so nothing changed. Try again when it has finished.");
+
+    /// <summary>Keeps imports, from the page and from the command, from running until it's disposed. Null when one runs now.</summary>
+    private static FileStream? HoldImports(string dataPath)
+    {
+        try
+        {
+            return OrganizrImport.AcquireLock(dataPath);
+        }
+        catch (ImportException)
+        {
+            return null;
         }
     }
 

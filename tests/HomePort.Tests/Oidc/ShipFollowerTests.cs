@@ -815,6 +815,47 @@ public sealed class ShipFollowerTests : IDisposable
     }
 
     [Fact]
+    public async Task It_cant_be_turned_on_while_an_import_runs()
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        await ReadyAsync(boss);
+        var dataPath = _test.App.Services.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>().ResolvedDataPath;
+
+        using (HomePort.Import.OrganizrImport.AcquireLock(dataPath))
+        {
+            var error = await TurnOnAsync(boss, ready: true);
+            Assert.Contains("An import from Organizr is running", error!.Message, StringComparison.Ordinal);
+            Assert.False(await _test.WithDbAsync(db => ShipMode.IsOnAsync(db, Ct)));
+        }
+
+        Assert.Null(await TurnOnAsync(boss, ready: true));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_import_that_began_just_before_it_was_turned_on_saves_nothing(bool turnedOn)
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        await ReadyAsync(boss);
+        using var organizr = new OrganizrFixture();
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        // Past the first check, which says no before anything is read.
+        var importer = HomePort.Web.Import.ImportRunner.Create(scope.ServiceProvider);
+        if (turnedOn)
+        {
+            Assert.Null(await TurnOnAsync(boss, ready: true));
+        }
+
+        var before = await _test.WithDbAsync(db => db.Users.CountAsync(Ct));
+        var dataPath = scope.ServiceProvider.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>().ResolvedDataPath;
+        var error = await Record.ExceptionAsync(() => importer.ApplyAsync(organizr.DatabasePath, organizr.ConfigPath, dataPath, new HomePort.Import.ImportOptions { IncludeSessions = true }, Ct));
+
+        Assert.Equal(turnedOn, error is HomePort.Import.ImportException { Message: ShipMode.NoImport });
+        Assert.Equal(turnedOn, before == await _test.WithDbAsync(db => db.Users.CountAsync(Ct)));
+    }
+
+    [Fact]
     public async Task An_admin_locked_in_ship_is_told_and_has_to_say_they_know()
     {
         var alex = Ship.Person("alex");
