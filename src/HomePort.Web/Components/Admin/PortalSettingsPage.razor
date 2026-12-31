@@ -250,13 +250,12 @@
         }
     }
 
-    // Only these change; the rest of the section (sandbox, iframe permissions, Organizr's other keys) is kept. The
-    // controls are off while it saves: the reload after saving replaces the form, so nothing edited meanwhile is lost.
+    // The controls are off while it saves: the reload after saving replaces the form, so nothing edited meanwhile is lost.
     private async Task<bool> SaveMenuAsync()
     {
         var edited = FormSnapshot.Copy(_settings!);
         _invalidSources = [];
-        var extra = edited.ExtraFrameSources(_invalidSources);
+        edited.ExtraFrameSources(_invalidSources);
         if (edited.LimitsFrameSources && _invalidSources.Count > 0)
         {
             return false;
@@ -265,39 +264,12 @@
         _busy = true;
         try
         {
-            return await ChangeInScopeAsync(async (services, caller) =>
-            {
-                var store = services.GetRequiredService<SettingsStore>();
-                var stored = await store.GetAsync<Dictionary<string, System.Text.Json.Nodes.JsonNode?>>(PortalSettings.Section);
-                var before = await store.GetAsync<PortalSettings>(PortalSettings.Section);
-                stored["navigationStyle"] = PortalNavigation.Resolve(edited.NavigationStyle, null);
-                stored["unsortedTabs"] = edited.UnsortedAtBottom ? "bottom" : "top";
-                stored["expandCategoriesByDefault"] = edited.ExpandCategoriesByDefault;
-                stored["autoCollapseCategories"] = edited.AutoCollapseCategories;
-                stored["iconBackgrounds"] = edited.SubtleIconTiles ? "subtle" : "none";
-                stored["sectionIcons"] = edited.SectionIcons;
-                var frameSources = edited.LimitsFrameSources ? PortalSettings.TabFrameSources : PortalSettings.AnyFrameSources;
-                stored["frameSources"] = frameSources;
-                stored["frameSourcesList"] = string.Join('\n', extra);
-                AdminAudit.Add(services.GetRequiredService<HomePortDb>(), caller, Time, "config.update",
-                    "Portal menu: navigationStyle, unsortedTabs, expandCategoriesByDefault, autoCollapseCategories, iconBackgrounds, sectionIcons, " +
-                    FrameSourcesAudit(before, frameSources, extra));
-                await store.SaveAsync(PortalSettings.Section, stored);
-                return null;
-            }, "Portal settings saved") is null;
+            return await ChangeInScopeAsync((services, caller) =>
+                PortalSettingsAdmin.SaveAsync(AdminCall.ForPage(services, caller), edited, CancellationToken.None), "Portal settings saved") is null;
         }
         finally
         {
             _busy = false;
         }
-    }
-
-    /// <summary>The frame sources part of the audit entry: what the setting went from and to, and the list when it changed.</summary>
-    internal static string FrameSourcesAudit(PortalSettings before, string frameSources, IReadOnlyList<string> extra)
-    {
-        var old = before.LimitsFrameSources ? PortalSettings.TabFrameSources : PortalSettings.AnyFrameSources;
-        var listChanged = !before.ExtraFrameSources().SequenceEqual(extra, StringComparer.OrdinalIgnoreCase);
-        return (old == frameSources ? "frameSources" : $"frameSources ({old} -> {frameSources})") +
-            (listChanged ? $", frameSourcesList ({extra.Count} site(s))" : string.Empty);
     }
 }

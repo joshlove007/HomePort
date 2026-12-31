@@ -179,11 +179,14 @@
     /// message instead of ending the page's connection. The change's transaction isn't committed when it throws, so the
     /// lists go back to what is saved, as after a refusal.
     /// </summary>
-    private async Task<AdminError?> TryChangeAsync(Func<HomePortDb, CurrentUser, Task<AdminError?>> change, string success)
+    private Task<AdminError?> TryChangeAsync(Func<HomePortDb, CurrentUser, Task<AdminError?>> change, string success) =>
+        TryChangeInScopeAsync((services, caller) => change(services.GetRequiredService<HomePortDb>(), caller), success);
+
+    private async Task<AdminError?> TryChangeInScopeAsync(Func<IServiceProvider, CurrentUser, Task<AdminError?>> change, string success)
     {
         try
         {
-            return await ChangeAsync(change, success);
+            return await ChangeInScopeAsync(change, success);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -295,17 +298,8 @@
 
     // ---- Settings and the tab --------------------------------------------------------------------------------
 
-    private Task SaveSettingsAsync() => TryChangeAsync(async (db, caller) =>
-    {
-        if (await BookmarkRules.SaveSettingsAsync(new SettingsStore(db, Time), _pluginEnabled, _header, _showTitle, CancellationToken.None) is { } error)
-        {
-            return error;
-        }
-
-        AdminAudit.Add(db, caller, Time, "bookmarks.settings", $"Bookmarks plugin: enabled {_pluginEnabled}");
-        await db.SaveChangesAsync();
-        return null;
-    }, "Bookmark settings saved");
+    private Task SaveSettingsAsync() => TryChangeInScopeAsync((services, caller) =>
+        BookmarkRules.SaveSettingsAsync(AdminCall.ForPage(services, caller), _pluginEnabled, _header, _showTitle, CancellationToken.None), "Bookmark settings saved");
 
     private Task CreateTabAsync() => TryChangeAsync(async (db, caller) =>
     {

@@ -12,10 +12,10 @@ as it is for Organizr's scripts and apps.
 
 This page covers the foundation (authentication, scopes, errors, concurrency, the setup token, tokens, the overview and
 diagnostics), [tabs, categories and groups](#tabs-categories-and-groups), [people](#people-and-groups), the
-[homepage](#homepage), [announcements](#announcements), the [gate](#gate), and [plans](#plans), which an Admin
+[homepage](#homepage), [announcements](#announcements), [settings by area](#settings), the [gate](#gate), and [plans](#plans), which an Admin
 [approves](#approving-an-agents-plan). [Items by your own id, and Rigging's status
 token](#items-by-your-own-id-and-riggings-status-token) are agreed but not built yet.
-More (settings, ...) are listed in the OpenAPI document as they're added.
+More are listed in the OpenAPI document as they're added.
 
 ## Agents
 
@@ -217,6 +217,7 @@ Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail
 | `not-found`, `*.not-found` | 404 | No such route or resource. |
 | `conflict` | 409 | The change clashes with what's there (a name already taken, say). |
 | `precondition-failed` | 412 | [`If-Match`](#etags) doesn't match: read again. |
+| `precondition-required` | 428 | The change needs [`If-Match`](#etags), and it was missing or `*`. |
 | `request.too-large` | 413 | The body is too large. |
 | `request.media-type` | 415 | The body isn't marked as JSON: send `Content-Type: application/json`. |
 | `validation`, `*.invalid-<field>` | 422 | A value isn't valid. |
@@ -228,7 +229,8 @@ Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail
 Every single resource answers with an `ETag`. Send it back in `If-Match` with `PUT`, `PATCH` or `DELETE`; if the
 resource changed meanwhile, the answer is `412` with code `precondition-failed`, and the current ETag in the `ETag`
 header and the body's `etag`. Read it again, check your change still makes sense, and retry with the new ETag.
-`If-Match` is optional (a missing or empty one means "no check"), but agents should always send it.
+`If-Match` is optional (a missing or empty one means "no check"), but agents should always send it. Where it's required
+([settings](#settings), for example), the answer without it is `428`.
 
 ```bash
 # A GET that prints only the headers (the API answers GET, not HEAD).
@@ -387,6 +389,35 @@ The settings on [Address and network](deploy.md#address-and-network).
 
 A change is undone after two minutes (five once the new address is reached) unless an Admin confirms it on the page; a token can't confirm. While one waits,
 another change is refused (409 `address.pending`).
+
+## Settings
+
+The settings of some admin pages, one area each. A change is checked, saved and audited by the same code as on the page.
+
+| Route | Who changes it | Fields |
+| --- | --- | --- |
+| `/settings/portal` | Co-Admins | `navigationStyle` (`sidebar`, `launcher`), `unsortedTabs` (`top`, `bottom`), `expandCategoriesByDefault`, `autoCollapseCategories`, `iconBackgrounds` (`none`, `subtle`), `sectionIcons`, and `frameSources` (`any`, `tabs`) with `frameSourcesList` (a list of origins) |
+| `/settings/bookmarks` | Co-Admins | `enabled`, `header` (empty for "Bookmarks", at most 100 characters), `showHeader` |
+| `/settings/speedtest` | Co-Admins | `enabled`, `menuGroupId` (the lowest group that may run it) |
+| `/settings/chat` | Co-Admins; `groupId` Admins only | `enabled`, `groupId` (the lowest group that may chat, signed in only), `messageLoadLimit` (1 to 500), `retentionDays` (0 to 3650, 0 keeps messages) |
+| `/settings/profile-pictures` | Admins | `sync`, `overwrite`, `fromDirectory`, `cronEnabled`, `cronSchedule` (five fields, the server's time) |
+
+- `GET` (`read`) answers every field, with an `ETag`.
+- `PATCH` (`config:apply`) changes only the fields you send, and answers all of them with the new `ETag`.
+  - **`If-Match` is required:** without it, or with `*`, it's `428` `precondition-required`. An old one is `412`.
+  - It's all or nothing: an unknown field or one wrong value is `422`, and nothing is saved. `errors` names the field when
+    a value isn't allowed.
+  - Sending what's already there changes nothing and isn't audited.
+- **High risk:** changing `frameSources` or `frameSourcesList` needs `admin:high` from a token (`403` `auth.high-risk`).
+- A token limited to one [owner](#owners) can read these but not change them (`403` `owner.not-yours`).
+- Settings that can't be read are never overwritten: `409` `settings.unreadable`.
+- Not here: the portal's mode ([`PUT /portal/mode`](#portal-mode)). [Plans](#plans) have no step for settings.
+
+```bash
+url=https://homeport.example.com/api/admin/v1/settings/chat
+etag=$(hp_curl -s -D - -o /dev/null "$url" | sed -n 's/^etag: //Ip' | tr -d '\r')
+hp_curl -X PATCH -H "If-Match: $etag" -H 'Content-Type: application/json' -d '{"retentionDays": 30}' "$url"
+```
 
 ## Tokens
 

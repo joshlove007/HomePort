@@ -339,6 +339,19 @@ internal static partial class BookmarkRules
         return ([tab], true, null);
     }
 
+    /// <summary>What the Bookmarks page and <c>PATCH /settings/bookmarks</c> save, with its audit entry.</summary>
+    public static async Task<AdminError?> SaveSettingsAsync(AdminCall call, bool pluginEnabled, string? header, bool showTitle, CancellationToken cancellationToken)
+    {
+        if (await SaveSettingsAsync(call.Services.GetRequiredService<SettingsStore>(), pluginEnabled, header, showTitle, cancellationToken) is { } error)
+        {
+            return error;
+        }
+
+        AdminAudit.Add(call, "bookmarks.settings", $"Bookmarks plugin: enabled {pluginEnabled}");
+        await call.Db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
     /// <summary>
     /// Saves the plugin switch and the widget's title into the <c>bookmarks</c> section, keeping every other value in it
     /// (the refresh interval, anything a newer version added) as it is.
@@ -348,7 +361,7 @@ internal static partial class BookmarkRules
         header = string.IsNullOrWhiteSpace(header) ? null : header.Trim();
         if (header?.Length > HeaderLimit || header?.Any(char.IsControl) == true)
         {
-            return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Use a title of at most {HeaderLimit} characters.");
+            return AdminApi.ApiBody.FieldError("header", $"Use a title of at most {HeaderLimit} characters.");
         }
 
         Dictionary<string, JsonNode?> section;

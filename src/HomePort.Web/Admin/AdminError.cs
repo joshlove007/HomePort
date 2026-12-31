@@ -19,7 +19,8 @@ internal sealed record AdminError(int Status, string Message, object? Data = nul
         var code = Code ?? AdminApi.AdminProblem.CodeFor(Status);
         return Data is AdminApi.ETags.CurrentETag current
             ? AdminApi.ETags.With(AdminApi.AdminProblem.Result(Status, code, Message, extra: new Dictionary<string, object?> { ["etag"] = current.Value }), current.Value)
-            : AdminApi.AdminProblem.Result(Status, code, Message);
+            : AdminApi.AdminProblem.Result(Status, code, Message,
+                Data is AdminApi.ApiBody.InvalidField field ? new Dictionary<string, string[]> { [field.Name] = [Message] } : null);
     }
 
     public static AdminError NotSupplied(string what) => new(StatusCodes.Status422UnprocessableEntity, $"{what} was not supplied");
