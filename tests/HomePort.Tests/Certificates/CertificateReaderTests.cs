@@ -15,6 +15,30 @@ public sealed class CertificateReaderTests : IDisposable
 
     public void Dispose() => _made.Dispose();
 
+    [Theory]
+    [InlineData(true, "SHA256")]
+    [InlineData(true, "SHA384")]
+    [InlineData(true, "SHA512")]
+    [InlineData(false, "SHA256")]
+    [InlineData(false, "SHA384")]
+    [InlineData(false, "SHA512")]
+    public void A_signature_is_checked_with_the_key_that_made_it(bool isRsa, string hash)
+    {
+        using var signed = Authority(new HashAlgorithmName(hash));
+        using var other = Authority(new HashAlgorithmName(hash));
+        Assert.True(CertificateReader.IsSignedBy(signed, signed));
+        Assert.False(CertificateReader.IsSignedBy(signed, other));
+        Assert.False(CertificateReader.IsSignedBy(signed, _made.Intermediate));
+
+        X509Certificate2 Authority(HashAlgorithmName with)
+        {
+            using var rsa = RSA.Create(2048);
+            using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+            var request = isRsa ? new CertificateRequest("CN=Example Root", rsa, with, RSASignaturePadding.Pkcs1) : new CertificateRequest("CN=Example Root", ecdsa, with);
+            return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        }
+    }
+
     [Fact]
     public void An_intermediate_counts_only_when_it_signed_the_certificate_before_it()
     {
