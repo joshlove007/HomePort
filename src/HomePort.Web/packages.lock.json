@@ -220,6 +220,12 @@
       "homeport.integrations": {
         "type": "Project"
       },
+      "ownwaters.ui": {
+        "type": "Project",
+        "dependencies": {
+          "MudBlazor": "[9.16.0, )"
+        }
+      },
       "Microsoft.EntityFrameworkCore.Sqlite": {
         "type": "CentralTransitive",
         "requested": "[11.0.1, )",

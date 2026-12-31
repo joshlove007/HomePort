@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using HomePort.Data;
 
 namespace HomePort.Web.Plugins.Speedtest;
@@ -15,6 +16,10 @@ internal sealed class SpeedtestSettings
 
     /// <summary>Least privileged group that may run the test (callers with group id &lt;= this).</summary>
     public int MenuGroupId { get; set; } = GroupLevels.CoAdmin;
+
+    /// <summary>What a newer version wrote, kept when this section is saved again.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Other { get; set; }
 
     /// <summary>
     /// The saved settings. A section that can't be read counts as never saved, so the test stays off and the pages that

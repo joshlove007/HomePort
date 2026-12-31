@@ -12,6 +12,9 @@ public sealed class AppAddressRequest
     /// <summary>Path mode: "I trust this app with my HomePort session", once per app.</summary>
     public bool ConfirmTrust { get; set; }
 
+    /// <summary>"Use HomePort's address instead" was pressed: the path is the last resort, shown only once asked for.</summary>
+    public bool UsePath { get; set; }
+
     /// <summary>Path mode: the app gets paths without its prefix.</summary>
     public bool StripPrefix { get; set; }
 
@@ -92,6 +95,9 @@ public sealed record AppAddressPlan
 
     /// <summary>Path mode without the app's confirmation yet.</summary>
     public bool NeedsTrust { get; init; }
+
+    /// <summary>Nothing wrong yet: the tab's address hasn't been filled in, so there's nothing to say about where the app runs.</summary>
+    public bool NeedsAddress { get; init; }
 
     public bool GateOn { get; init; }
 
@@ -218,6 +224,11 @@ internal static class AppAddresses
                           "(with a base path only if the app has one). The tab then opens the app's start page on its new address.",
                 NeedsBackend = true,
             };
+        }
+
+        if (fromTab && (string.IsNullOrWhiteSpace(tabAddress) || !Tabs.TabUrls.IsAddress(tabAddress)))
+        {
+            return plan with { Problem = "Fill in the app's address first, such as http://192.168.1.10:8096.", NeedsAddress = true };
         }
 
         var backendText = string.IsNullOrWhiteSpace(request.Backend) ? existing?.BackendUrl ?? tabAddress : request.Backend.Trim();
@@ -433,7 +444,9 @@ internal static class AppAddresses
         if (plan.NeedsTrust)
         {
             return (null, new AdminError(StatusCodes.Status422UnprocessableEntity,
-                "This app can't have an address of its own yet, so it would share HomePort's address. Choose \"Use HomePort's address instead\" and confirm it. " + plan.NoSubdomains));
+                request.UsePath
+                    ? $"Tick the box that says you trust {tab.Name}: on HomePort's own address its pages run as part of HomePort."
+                    : "This app can't have an address of its own yet, so it would share HomePort's address. Choose \"Use HomePort's address instead\" and confirm it. " + plan.NoSubdomains));
         }
 
         var options = services.GetRequiredService<HomePortOptions>();

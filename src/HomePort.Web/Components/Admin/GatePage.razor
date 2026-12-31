@@ -101,6 +101,10 @@
                             }
                         </MudAlert>
                     }
+                    else if (Config.LoadProblem is { } problem)
+                    {
+                        <MudAlert Severity="Severity.Error" Dense="true" Class="mb-2">@problem</MudAlert>
+                    }
                     <MudTable T="GatedApp" Items="_apps" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm" Class="hp-access-table hp-gate-table">
                         <HeaderContent>
                             <MudTh>Web address</MudTh>
@@ -377,6 +381,8 @@
         return Health.Status(app.Id) switch
         {
             null => null,
+            // The note above the table has the whole sentence.
+            { Problem: { } problem } when problem == Config.LoadProblem => (AdminStatus.Problem, "nobody gets in"),
             { Up: true } status => (AdminStatus.Ok, status.StatusCode?.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             { } status => (AdminStatus.Problem, status.Problem),
         };

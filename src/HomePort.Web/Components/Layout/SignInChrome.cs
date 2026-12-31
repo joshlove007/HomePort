@@ -1,4 +1,5 @@
 using System.Text.Encodings.Web;
+using OwnWaters.UI.Theme;
 
 namespace HomePort.Web.Components.Layout;
 
@@ -8,13 +9,11 @@ namespace HomePort.Web.Components.Layout;
 /// </summary>
 internal static class SignInChrome
 {
-    /// <summary>The visitor's light/dark choice, shared with the portal: "light", "dark", or absent to follow the system.</summary>
-    public const string ThemeCookie = "homeport_theme";
-
     public const string Tagline = "Every SHIP has a HomePort.";
 
+    /// <summary>The visitor's light/dark choice, shared with the portal: "light", "dark", or null to follow the system.</summary>
     public static string? ThemeFrom(HttpRequest request) =>
-        request.Cookies[ThemeCookie] is "light" or "dark" ? request.Cookies[ThemeCookie] : null;
+        ThemeChoice.From(request, ThemeCookie.Name) is not ThemeChoice.System and var choice ? choice : null;
 
     /// <summary>
     /// "System · Light · Dark", a small row of text buttons under the card, so the page stays the brand and one box with

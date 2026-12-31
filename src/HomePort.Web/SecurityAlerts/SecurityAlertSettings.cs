@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using HomePort.Data;
 
 namespace HomePort.Web.SecurityAlerts;
@@ -61,6 +63,10 @@ internal sealed class SecurityAlertSettings
 
     public NtfyChannel Ntfy { get; set; } = new();
 
+    /// <summary>What a newer version wrote, kept when this section is saved again.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Other { get; set; }
+
     public bool AnyChannel => Email.Enabled || Webhook.Enabled || Ntfy.Enabled;
 
     public bool IsOn(SecurityEvent kind) => kind switch
@@ -91,6 +97,10 @@ internal sealed class SecurityAlertSettings
 
         /// <summary>Admins who get the email; only accounts still in the Admin group with an address receive it.</summary>
         public IReadOnlyCollection<int> UserIds { get; set; } = [];
+
+        /// <summary>What a newer version wrote, kept when this section is saved again.</summary>
+        [JsonExtensionData]
+        public Dictionary<string, JsonElement>? Other { get; set; }
     }
 
     internal sealed class WebhookChannel
@@ -102,6 +112,10 @@ internal sealed class SecurityAlertSettings
 
         /// <summary>Private (LAN) addresses are refused unless this is on; loopback, link-local and metadata never work.</summary>
         public bool AllowLan { get; set; }
+
+        /// <summary>What a newer version wrote, kept when this section is saved again.</summary>
+        [JsonExtensionData]
+        public Dictionary<string, JsonElement>? Other { get; set; }
     }
 
     internal sealed class NtfyChannel
@@ -111,5 +125,9 @@ internal sealed class SecurityAlertSettings
         public string Server { get; set; } = "https://ntfy.sh";
 
         public bool AllowLan { get; set; }
+
+        /// <summary>What a newer version wrote, kept when this section is saved again.</summary>
+        [JsonExtensionData]
+        public Dictionary<string, JsonElement>? Other { get; set; }
     }
 }

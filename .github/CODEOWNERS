@@ -2,3 +2,6 @@
 # approval check runs the pull request's own copy on review events), so a pull request must not be able to change
 # them without the owner's approval.
 /.github/ @joshlove007
+# Code from another repository: which commit of the shared library HomePort is built with, and where it comes from.
+/external/ @joshlove007
+/.gitmodules @joshlove007

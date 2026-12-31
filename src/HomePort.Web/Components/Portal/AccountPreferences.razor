@@ -82,13 +82,13 @@
 
     private string _choice = string.Empty;
     private string _siteDefault = PortalNavigation.Sidebar;
-    private string _theme = HeaderTheme.System;
+    private string _theme = ThemeChoice.System;
 
     private static readonly (string Value, string Label, string Icon)[] Themes =
     [
-        (HeaderTheme.System, "System", Icons.Material.Outlined.SettingsBrightness),
-        (HeaderTheme.Light, "Light", Icons.Material.Outlined.LightMode),
-        (HeaderTheme.Dark, "Dark", Icons.Material.Outlined.DarkMode),
+        (ThemeChoice.System, "System", Icons.Material.Outlined.SettingsBrightness),
+        (ThemeChoice.Light, "Light", Icons.Material.Outlined.LightMode),
+        (ThemeChoice.Dark, "Dark", Icons.Material.Outlined.DarkMode),
     ];
 
     private IEnumerable<(string Value, string Label)> Choices =>
@@ -100,7 +100,7 @@
 
     protected override async Task OnInitializedAsync()
     {
-        _theme = HeaderTheme.From(HttpContext);
+        _theme = ThemeCookie.From(HttpContext);
         var portal = await Settings.GetAsync<PortalSettings>(PortalSettings.Section, HttpContext.RequestAborted);
         _frontDoor = portal.IsFrontDoor;
         _siteDefault = PortalNavigation.Resolve(portal.NavigationStyle, null);
