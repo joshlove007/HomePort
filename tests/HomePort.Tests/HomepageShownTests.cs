@@ -89,6 +89,95 @@ public sealed class HomepageShownTests : IDisposable
     }
 
     [Fact]
+    public async Task An_install_that_doesnt_use_the_homepage_isnt_asked_about_it_and_its_widgets_ask_nothing()
+    {
+        await AddPiholeAsync();
+        await AddTabsAsync(new Tab { Name = "Dashboard", Type = TabType.Internal, Url = "/homepage", Enabled = true, IsDefault = true, GroupId = GroupLevels.User, Order = 1 });
+        var admin = await _factory.AddUserAsync("off-admin", GroupLevels.Admin);
+        var coAdmin = await _factory.AddUserAsync("off-coadmin", GroupLevels.CoAdmin);
+        using var client = await _factory.SignedInClientAsync(admin);
+        Health.Loaded(Pihole, ok: false, await PrintAsync(Pihole));
+        Assert.Equal(1, await FailingMetricAsync());
+
+        Assert.Equal(401, (await TurnOffAsync(coAdmin)).Error!.Status);
+        Assert.Contains((await OverviewAsync(admin)).Setup, step => step.Key == SetupChoices.Homepage);
+        var (tabs, error) = await TurnOffAsync(admin);
+
+        Assert.Null(error);
+        Assert.False(Assert.Single(await _factory.QueryAsync(db => db.Tabs.ToListAsync(Ct))).Enabled);
+        Assert.True(Assert.Single(await _factory.QueryAsync(db => db.HomepageItems.ToListAsync(Ct))).Enabled);
+        var overview = await OverviewAsync(admin);
+        Assert.DoesNotContain(overview.Setup, step => step.Href == "/admin/homepage");
+        Assert.DoesNotContain(overview.Health, row => row.Label == "Homepage widgets");
+        Assert.Equal(0, await FailingMetricAsync());
+        var page = await PageAsync(client, "/admin/homepage");
+        Assert.Contains("Use the homepage again", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("nobody can see", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("nobody can see", await PageAsync(client, "/admin/homepage/pihole"), StringComparison.Ordinal);
+        Assert.Contains("module is not enabled", await PageAsync(client, "/api/v2/homepage/pihole/stats"), StringComparison.Ordinal);
+        Assert.Equal(1, await _factory.QueryAsync(db => db.AuditLog.CountAsync(entry => entry.Action == "config.update" && entry.Detail == "Homepage: turned off", Ct)));
+
+        // Undo: as it was, the tab's own settings included.
+        Assert.Null(await _factory.QueryAsync(db => HomepageTab.UndoTurnOffAsync(db, Caller(admin), TimeProvider.System, tabs, Ct)));
+        var tab = Assert.Single(await _factory.QueryAsync(db => db.Tabs.ToListAsync(Ct)));
+        Assert.Equal((true, true, GroupLevels.User), (tab.Enabled, tab.IsDefault, tab.GroupId));
+        Assert.Contains((await OverviewAsync(admin)).Setup, step => step.Href == "/admin/homepage");
+    }
+
+    [Fact]
+    public async Task A_homepage_tab_added_anywhere_or_the_button_on_its_page_uses_the_homepage_again()
+    {
+        await AddPiholeAsync();
+        var admin = await _factory.AddUserAsync("again-admin", GroupLevels.Admin);
+        Assert.Null((await TurnOffAsync(admin)).Error);
+        Assert.True(await OffAsync());
+
+        await AddTabsAsync(new Tab { Name = "Start", Type = TabType.Internal, Url = "/homepage", Enabled = true, GroupId = GroupLevels.User });
+        Assert.False(await OffAsync());
+        Assert.True((await OverviewAsync(admin)).Setup.Single(step => step.Href == "/admin/homepage").Done);
+
+        await _factory.UpdateAsync(db => db.Tabs.ExecuteDeleteAsync(Ct));
+        Assert.True(await OffAsync());
+        Assert.Null(await ShowAsync(admin));
+        await _factory.UpdateAsync(db => db.Tabs.ExecuteDeleteAsync(Ct));
+        Assert.False(await OffAsync());
+    }
+
+    [Fact]
+    public async Task Only_optional_steps_can_be_hidden_by_admins_and_shown_again()
+    {
+        var admin = await _factory.AddUserAsync("hide-admin", GroupLevels.Admin);
+        var coAdmin = await _factory.AddUserAsync("hide-coadmin", GroupLevels.CoAdmin);
+        using var client = await _factory.SignedInClientAsync(admin);
+        using var coClient = await _factory.SignedInClientAsync(coAdmin);
+        var before = await OverviewAsync(admin);
+        Assert.Equal([SetupChoices.Homepage, SetupChoices.Import, SetupChoices.Gate], before.Setup.Select(step => step.Key).OfType<string>());
+        Assert.Contains("I don&#x27;t use the homepage", await PageAsync(client, "/admin"), StringComparison.Ordinal);
+        Assert.DoesNotContain("hp-checklist-hide", await PageAsync(coClient, "/admin"), StringComparison.Ordinal);
+
+        Assert.NotNull(await HideAsync(coAdmin, SetupChoices.Gate));
+        Assert.NotNull(await HideAsync(admin, "two-factor"));
+        Assert.Null(await HideAsync(admin, SetupChoices.Gate));
+        Assert.Null(await HideAsync(admin, SetupChoices.Import));
+
+        var hidden = await OverviewAsync(admin);
+        Assert.Equal((before.Setup.Count - 2, 2), (hidden.Setup.Count, hidden.HiddenSteps));
+        Assert.Contains("Show 2 hidden steps", await PageAsync(client, "/admin"), StringComparison.Ordinal);
+        Assert.Null(await _factory.QueryAsync(db => SetupChoices.ShowAllAsync(db, Caller(admin), TimeProvider.System, Ct)));
+        Assert.Equal(before.Setup.Count, (await OverviewAsync(admin)).Setup.Count);
+    }
+
+    private static CurrentUser Caller(User user) => new(user.Id, user.Username, user.GroupId, null);
+
+    private Task<(IReadOnlyList<int> Tabs, HomePort.Web.Admin.AdminError? Error)> TurnOffAsync(User user) =>
+        _factory.QueryAsync(db => HomepageTab.TurnOffAsync(db, Caller(user), TimeProvider.System, Ct));
+
+    private Task<HomePort.Web.Admin.AdminError?> HideAsync(User user, string step) =>
+        _factory.QueryAsync(db => SetupChoices.SetAsync(db, Caller(user), TimeProvider.System, step, hidden: true, Ct));
+
+    private Task<bool> OffAsync() => _factory.QueryAsync(db => HomepageTab.IsOffAsync(db, new SettingsStore(db, TimeProvider.System), Ct));
+
+    [Fact]
     public async Task Front_door_only_offers_no_homepage_tab()
     {
         await _factory.UpdateAsync(db => PortalMode.SaveAsync(new SettingsStore(db, TimeProvider.System), PortalMode.FrontDoor, Ct));

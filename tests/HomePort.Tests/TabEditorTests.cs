@@ -60,10 +60,18 @@ public sealed class TabEditorTests : IClassFixture<HomePortFactory>
     {
         var (homepage, adminPage) = (HomePortPages.All[0], HomePortPages.All.Single(page => page.Kind == TabKind.AdminSettings));
         var tab = new Tab { Name = string.Empty, Type = TabType.Internal };
-        HomePortPages.Choose(tab, adminPage);
+        var byPage = HomePortPages.Choose(tab, adminPage);
+        Assert.True(byPage);
         Assert.Equal(GroupLevels.Admin, tab.GroupId);
-        HomePortPages.Choose(tab, homepage);
+        Assert.False(HomePortPages.Choose(tab, homepage, byPage));
         Assert.Equal(GroupLevels.User, tab.GroupId);
+
+        // Admins picked by hand, before the Admin page.
+        tab.GroupId = GroupLevels.Admin;
+        byPage = HomePortPages.Choose(tab, adminPage);
+        Assert.False(byPage);
+        HomePortPages.Choose(tab, homepage, byPage);
+        Assert.Equal(GroupLevels.Admin, tab.GroupId);
 
         tab.GroupId = GroupLevels.CoAdmin;
         HomePortPages.Choose(tab, adminPage);

@@ -319,6 +319,7 @@ When you come back, HomePort asks SHIP again at once and once more after about 1
 for that long. You only see **Checking with SHIP** when SHIP takes longer than a second to answer. A newer SHIP that may tell HomePort about changes (**News
 of changes** when you dock it) makes HomePort ask right after something was saved there. While SHIP can't be reached the
 lists stay as they were, and HomePort tries again after longer and longer waits, or when an admin comes back to the page.
+The reason is above the list until a read works again (on a phone, **More** shows all of it).
 
 Who sees what:
 

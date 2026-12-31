@@ -61,6 +61,11 @@ internal static class HomePortMetrics
         var update = services.GetRequiredService<UpdateCheck>().Notice;
         var prints = await services.GetRequiredService<WidgetPrints>().ReadAllAsync(db, cancellationToken);
         var widgetsOn = await db.HomepageItems.AsNoTracking().Where(item => item.Enabled).Select(item => item.Type).Distinct().ToListAsync(cancellationToken);
+        if (await HomepageTab.IsOffAsync(db, services.GetRequiredService<SettingsStore>(), cancellationToken))
+        {
+            widgetsOn.Clear();
+        }
+
         var loads = services.GetRequiredService<WidgetHealth>().Snapshot();
         using var process = Process.GetCurrentProcess();
 

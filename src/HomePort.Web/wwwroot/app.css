@@ -2224,6 +2224,13 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   margin: 2rem;
 }
 
+.hp-internal-page > h1,
+.hp-bookmarks-page > .hp-card > h1 {
+  margin: 0 0 .5rem;
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+
 .hp-muted {
   color: var(--hp-muted);
 }

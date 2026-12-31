@@ -5,6 +5,7 @@
 @inherits AdminPage
 @using System.Globalization
 @using HomePort.Web.Admin.Overview
+@using HomePort.Web.Homepage
 
 <PageTitle>Overview · Admin · HomePort</PageTitle>
 
@@ -71,9 +72,20 @@ else
                                     </span>
                                     <MudIcon Icon="@Icons.Material.Filled.ChevronRight" Size="Size.Small" Class="hp-checklist-go" aria-hidden="true" />
                                 </a>
+                                @if (Overview.IsAdmin && step is { Done: false, Key: { } key })
+                                {
+                                    <MudButton Size="Size.Small" Class="hp-checklist-hide" Disabled="_busy" OnClick="() => HideAsync(key)"
+                                               aria-label="@(key == SetupChoices.Homepage ? null : $"Not for me: {step.Title}")">
+                                        @(key == SetupChoices.Homepage ? "I don't use the homepage" : "Not for me")
+                                    </MudButton>
+                                }
                             </li>
                         }
                     </ul>
+                    @if (Overview.IsAdmin && Overview.HiddenSteps > 0)
+                    {
+                        <MudButton Size="Size.Small" Class="mt-2" Disabled="_busy" OnClick="ShowHiddenAsync">@(Overview.HiddenSteps == 1 ? "Show 1 hidden step" : $"Show {Overview.HiddenSteps} hidden steps")</MudButton>
+                    }
                 </section>
             }
 
@@ -122,7 +134,7 @@ else
                         <span class="hp-overview-count">Setup complete</span>
                     }
                 </div>
-                <dl class="hp-health">
+                <dl class="hp-health-list">
                     @foreach (var row in Overview.Health)
                     {
                         <div class="@($"hp-health-row hp-health-{row.Level.ToString().ToLowerInvariant()}")">
@@ -192,6 +204,7 @@ else
 
     private bool _loading;
     private bool _ended;
+    private bool _busy;
     private int _pendingPlans;
     private IReadOnlyList<AdminNavItem> _links = [];
 
@@ -243,6 +256,66 @@ else
             .OfType<AdminNavItem>()
             .Where(item => caller.Meets(item.MaxLevel)),
     ];
+
+    // The step goes from the list at once, for the whole install; the message takes it back.
+    private async Task HideAsync(string step)
+    {
+        IReadOnlyList<int> tabs = [];
+        var homepage = step == SetupChoices.Homepage;
+        await SaveAsync(
+            async (db, caller) =>
+            {
+                if (!homepage)
+                {
+                    return await SetupChoices.SetAsync(db, caller, Time, step, hidden: true, CancellationToken.None);
+                }
+
+                (tabs, var error) = await HomepageTab.TurnOffAsync(db, caller, Time, CancellationToken.None);
+                return error;
+            },
+            () => homepage && tabs.Count > 0 ? "The homepage is off, and its tab is out of the menu" : homepage ? "The homepage is off" : "Step hidden",
+            () => SaveAsync(
+                (db, caller) => homepage
+                    ? HomepageTab.UndoTurnOffAsync(db, caller, Time, tabs, CancellationToken.None)
+                    : SetupChoices.SetAsync(db, caller, Time, step, hidden: false, CancellationToken.None),
+                () => homepage ? "The homepage is as it was" : "Step shown again"));
+    }
+
+    private Task ShowHiddenAsync() =>
+        SaveAsync((db, caller) => SetupChoices.ShowAllAsync(db, caller, Time, CancellationToken.None), () => "All steps shown again");
+
+    private async Task SaveAsync(Func<HomePortDb, CurrentUser, Task<HomePort.Web.Admin.AdminError?>> change, Func<string> done, Func<Task>? undo = null)
+    {
+        _busy = true;
+        try
+        {
+            var error = await RunAsCallerAsync(Scopes, Caller, Time, (services, caller) => change(services.GetRequiredService<HomePortDb>(), caller));
+            if (error is not null)
+            {
+                await ShowRefusalAsync(error);
+                return;
+            }
+
+            Snackbar.Add(done(), Severity.Success, options =>
+            {
+                if (undo is not null)
+                {
+                    options.Action = "Undo";
+                    options.VisibleStateDuration = 10_000;
+                    options.OnClick = _ => InvokeAsync(undo);
+                }
+            });
+            Changes.Raise(this);
+            // The button that was pressed is gone; the keyboard goes on from the top of the page.
+            Focus.Move("#hp-admin-main");
+            await RefreshAsync();
+        }
+        finally
+        {
+            _busy = false;
+            StateHasChanged();
+        }
+    }
 
     private Task RefreshAsync()
     {

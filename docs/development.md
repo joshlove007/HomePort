@@ -542,6 +542,10 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   failure with a 4xx, as the Plex, Emby and Jellyfin compat reads do with 401 "API error" and 422 "connection error":
   they call `UpstreamReads.Failed(http)`, which gate refusals with the same statuses never do). Facts only admins may see (database, backups,
   two-factor sign-in of admins, the importer) are left out for co-admins.
+  The checklist's optional steps can be hidden ("Not for me"). "Keep a backup" can't: it's done when the newest
+  copy in `backups/` is at most 30 days old, or with automatic backups on at most two rounds old (2 days or 2 weeks), so
+  a schedule that fails shows. For an hour after the backup settings were saved the first copy may still be on its way.
+  Times in the future (the clock ran ahead) don't count, here, for the schedule and for the retention.
 - Admin pages don't use `<HeadContent>`: the live HeadOutlet rebuilds it when it starts, dropping its styles for a
   moment, so the admin stylesheets and scripts are in `App.razor`'s static head. A page that needs its own stylesheet
   links it in its body (as the users, single sign-on and audit pages do with `css/admin-access.css`).
@@ -551,7 +555,7 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   live (one timer per `BrowserZone`). `Focusable="false"` keeps a time out of the Tab order (screen readers still get
   the full time): Backups does that, so its rows aren't a string of stops that do nothing.
 - **Keyboard.** Escape closes every admin dialog (`MudDialogProvider CloseOnEscapeKey` in AdminLayout; closing counts
-  as Cancel). A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
+  as Cancel). A dialog with fields implements `IUnsavedEdits` (`UnsavedDialogs.cs`), so closing it with edits asks first; Escape inside a field counts what was just typed there (`admin-focus.js`). A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
   `wwwroot/js/admin-focus.js`): `Focus.Open("#form-id")` when it opens (the first field gets focus, the button that
   opened it is remembered, even if it disables itself), `Focus.Move("#button-id")` for the next step of the same flow
   (a new token's Copy button), and `Focus.Return()` on Cancel, Done or Save (back to that button). The moves run after
@@ -1784,6 +1788,10 @@ How it fits together:
   group id is at most `RequiredGroupId` (998 any signed-in user, 999 everyone) and `MissingSettingAsync` returns null.
   Without an enabled homepage tab nobody sees any of it (`Homepage/HomepageTab.cs`): *Admin > Portal > Homepage*, the
   settings page of a widget that's on and the Overview say so, and the first two offer to add the tab or turn it on.
+  An Admin who doesn't want it says "I don't use the homepage" on the Overview: its tabs go off, nothing asks about it
+  any more, and `HomepageGate` answers for its widgets as if they were off, so no app is asked. The choice is the
+  `overview` settings section (`Admin/Overview/SetupChoices.cs`, which also holds the hidden import and gate steps) and
+  counts only while no tab shows the homepage. *Admin > Portal > Homepage* has the way back.
   Cards are in ascending `Order`, ties by id. Widgets that are switched on but can't show (`MissingSettingAsync` says
   so) get no card at all: Co-Admins and up see one compact **"needs setup" strip** above the cards instead, "2 widgets
   need setup: Plex, Bookmarks" with each name linking to its `SettingsPage` (or `/admin/homepage`; the reason, "<Title>

@@ -40,6 +40,7 @@ public sealed class ChatTests : IClassFixture<HomePortFactory>
         Assert.Equal(HttpStatusCode.BadRequest, noHeader.StatusCode);
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         Assert.Contains($"href=\"{ChatPage.Path}\"", portal, StringComparison.Ordinal);
+        Assert.Contains("<h1 id=\"hp-chat-title\">Chat</h1>", portal, StringComparison.Ordinal);
         // The page keeps only as many messages as the history shows (chat.js trims to it).
         Assert.Contains("data-limit=\"200\"", portal, StringComparison.Ordinal);
         Assert.DoesNotContain($"href=\"{ChatPage.Path}\"", userPortal, StringComparison.Ordinal);
