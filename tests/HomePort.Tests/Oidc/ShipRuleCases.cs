@@ -10,6 +10,9 @@ internal sealed record ShipRuleCase(ShipLevelLink[] Links, ShipPlanAccount[] Acc
 {
     public required FakeShipFeed Ship { get; init; }
 
+    /// <summary>What happens in SHIP once HomePort has read it.</summary>
+    public Action? Then { get; init; }
+
     public void Dispose() => Ship.Dispose();
 }
 
@@ -23,6 +26,81 @@ internal static class ShipRuleCases
     public static TheoryData<string> Names => [.. All.Keys];
 
     public static ShipRuleCase Get(string name) => All[name](new FakeShipFeed());
+
+    /// <summary>The cases where it matters what HomePort knew before: <see cref="ShipRuleCase.Then"/> happens in SHIP after the first read.</summary>
+    public static TheoryData<string> LaterNames => [.. Later.Keys];
+
+    public static ShipRuleCase GetLater(string name, FakeShipFeed ship) => Later[name](ship);
+
+    // "Admins" has "Night" inside. Alex is an Admin only through Night, Robin and Sam directly.
+    private static readonly Dictionary<string, Func<FakeShipFeed, ShipRuleCase>> Later = new(StringComparer.Ordinal)
+    {
+        ["a group inside was taken out"] = ship => Nested(ship, (night, _) => ship.Drop(night), alex: null, sam: GroupLevels.Admin),
+        ["a group inside is no longer shared"] = ship => Nested(ship, (night, _) =>
+        {
+            ship.Reasons[night] = "out-of-scope";
+            ship.Drop(night);
+        }, alex: null, sam: GroupLevels.Admin),
+        ["a group inside is just missing"] = ship => Nested(ship, (night, _) => Vanish(ship, night), alex: GroupLevels.Admin, sam: GroupLevels.Admin),
+        ["a group inside is just missing, and somebody was taken out of the group itself"] = ship => Nested(ship, (night, sam) =>
+        {
+            Vanish(ship, night);
+            ship.Leave("Admins", sam);
+        }, alex: GroupLevels.Admin, sam: null),
+        ["a group inside was taken out, and somebody left the group itself"] = ship => Nested(ship, (night, sam) =>
+        {
+            ship.Drop(night);
+            ship.Leave("Admins", sam);
+        }, alex: null, sam: null),
+        ["the level's own group is just missing"] = ship =>
+        {
+            var rule = Nested(ship, (_, _) => { }, alex: GroupLevels.Admin, sam: GroupLevels.Admin);
+            return rule with
+            {
+                Then = () =>
+                {
+                    rule.Then!();
+                    Vanish(ship, rule.Links[0].ShipGroupId);
+                },
+            };
+        },
+    };
+
+    // Without a word: only a full answer shows it, and nobody says why.
+    private static void Vanish(FakeShipFeed ship, Guid group)
+    {
+        ship.Drop(group);
+        ship.ForgetCursors();
+    }
+
+    private static ShipRuleCase Nested(FakeShipFeed ship, Action<Guid, Guid> then, int? alex, int? sam)
+    {
+        Guid[] people = [ship.Person("alex"), ship.Person("sam"), ship.Person("robin"), ship.Person("off")];
+        var night = ship.Group("Night", [people[0], people[3]]);
+        var admins = ship.Group("Admins", [people[1], people[2]], [night]);
+        return new ShipRuleCase(
+            [new() { GroupId = GroupLevels.Admin, ShipGroupId = admins }],
+            [
+                Account(1, "alex", GroupLevels.Admin, people[0]), Account(2, "sam", GroupLevels.Admin, people[1]), Account(3, "robin", GroupLevels.Admin, people[2]),
+                Account(4, "off", GroupLevels.Admin, people[3]),
+            ],
+            new Dictionary<int, ShipRuleExpected>
+            {
+                [1] = new(alex, people[0]),
+                [2] = new(sam, people[1]),
+                [3] = new(GroupLevels.Admin, people[2]),
+                // Disabled in SHIP at the same moment: that counts, whatever is missing.
+                [4] = new(null, people[3]),
+            })
+        {
+            Ship = ship,
+            Then = () =>
+            {
+                ship.Items.Single(i => (string)i["id"]! == people[3].ToString())["enabled"] = false;
+                then(night, people[1]);
+            },
+        };
+    }
 
     private static readonly Dictionary<string, Func<FakeShipFeed, ShipRuleCase>> All = new(Mixes(), StringComparer.Ordinal)
     {
