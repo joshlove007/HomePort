@@ -289,7 +289,7 @@ public sealed partial class TwoFactorSetupTests : IDisposable
     [GeneratedRegex("name=\"__RequestVerificationToken\"[^>]* value=\"([^\"]+)\"")]
     private static partial Regex FormKey();
 
-    [GeneratedRegex("hp-account-key\">([A-Z2-7]+)<")]
+    [GeneratedRegex("hp-account-key\"[^>]*>([A-Z2-7]+)<")]
     private static partial Regex Key();
 
     [GeneratedRegex("name=\"EnrollToken\" value=\"([^\"]+)\"")]
