@@ -10,6 +10,9 @@ public sealed class AccessibilityScriptTests
     [Fact]
     public Task Copy_buttons_copy_with_and_without_the_clipboard_api() => RunAsync("copy.test.mjs");
 
+    [Fact]
+    public Task Escape_in_a_dialogs_field_hands_on_what_was_typed_first() => RunAsync("dialog-escape.test.mjs");
+
     private static async Task RunAsync(string tests)
     {
         var node = Environment.GetEnvironmentVariable("HOMEPORT_NODE") is { Length: > 0 } configured && File.Exists(configured)

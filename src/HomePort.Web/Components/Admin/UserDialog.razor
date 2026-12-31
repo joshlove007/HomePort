@@ -4,6 +4,7 @@
 @using HomePort.Web.Users.Identity
 @inject IServiceScopeFactory Scopes
 
+@implements IUnsavedEdits
 <MudDialog>
     <DialogContent>
         <MudStack Spacing="3">
@@ -148,6 +149,10 @@
     // The account as it was opened, for NeedsProof.
     private User _before = new() { Username = string.Empty };
 
+    private readonly FormSnapshot _opened = new(emptyIsNull: true);
+
+    public bool HasUnsavedEdits => _opened.IsDirty(_form);
+
     private bool Promoting => _form.GroupId <= GroupLevels.CoAdmin && (IsNew || _form.GroupId < Form.GroupId);
     private List<string> _managedLabels = [];
 
@@ -169,6 +174,7 @@
             Disabled = Form.Disabled,
         };
         _before = new User { Username = Form.Username, Email = Form.Email, PrincipalName = Form.PrincipalName, OtherEmails = Form.OtherEmails, GroupId = Form.GroupId };
+        _opened.Take(_form);
         _managedLabels = [.. Managed.Values.Distinct()];
     }
 

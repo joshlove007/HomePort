@@ -38,6 +38,7 @@ public sealed class BookmarksPagesTests : IDisposable
         await SaveSettingsAsync(new { pluginEnabled = true });
         var html = await user.GetStringAsync(new Uri("/tab/Links", UriKind.Relative), Cancel);
         Assert.Contains("css/bookmarks", html, StringComparison.Ordinal);
+        Assert.Contains("<h1 class=\"hp-visually-hidden\">Bookmarks</h1>", html, StringComparison.Ordinal);
         BookmarksCompatTests.AssertPage(html[html.IndexOf("hp-bookmarks-page", StringComparison.Ordinal)..]);
     }
 

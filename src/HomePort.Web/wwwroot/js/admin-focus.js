@@ -78,6 +78,29 @@
     },
   };
 
+  // Most fields hand on what was typed when they're left, and some wait for a pause. Escape closes a dialog from inside
+  // the field, so the server would compare the form without the last edit and drop it unasked (UnsavedDialogs.cs). The
+  // field is left and entered again first, as Cancel does: the server gets the text before the key.
+  let typing = null;
+
+  document.addEventListener('input', event => {
+    typing = event.target;
+  }, true);
+
+  document.addEventListener('focusout', event => {
+    if (event.target === typing) {
+      typing = null;
+    }
+  }, true);
+
+  document.addEventListener('keydown', event => {
+    const field = event.target;
+    if (event.key === 'Escape' && !event.isComposing && field === typing && field.closest('.mud-dialog')) {
+      field.blur();
+      field.focus({ preventScroll: true });
+    }
+  }, true);
+
   // Blazor's error bar (#blazor-error-ui): the page is broken and its live connection may be gone, so this has to work in
   // the browser alone. An open dialog can't close any more, but still keeps Tab inside and, being modal, hides the bar
   // from screen readers. So focus goes to the bar, and back again if someone closes it to copy what they typed. Not to
