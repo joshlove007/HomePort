@@ -123,7 +123,7 @@ public sealed class ImportEntryPointTests : IClassFixture<HomePortFactory>
     [InlineData("https://example.test/a.png", "https://example.test/a.png")]
     public void Avatar_references_from_the_importer_become_image_routes(string stored, string? url)
     {
-        Assert.Equal(url, PortalMenu.AvatarUrl(stored));
+        Assert.Equal(url, PortalMenu.AvatarUrl(stored, gravatar: false));
     }
 
     private Task SetAsync(Action<HomePortDb> change) => _factory.UpdateAsync(async db =>

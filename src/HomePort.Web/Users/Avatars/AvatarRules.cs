@@ -38,8 +38,17 @@ internal static class AvatarRules
                groupImages.Any(image => !string.IsNullOrWhiteSpace(image) && string.Equals(current, image.Trim(), StringComparison.Ordinal));
     }
 
-    public static bool IsGravatar(string reference) =>
-        Uri.TryCreate(reference, UriKind.Absolute, out var uri) &&
-        (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) &&
-        (uri.Host.Equals("gravatar.com", StringComparison.OrdinalIgnoreCase) || uri.Host.EndsWith(".gravatar.com", StringComparison.OrdinalIgnoreCase));
+    public static bool IsGravatar(string reference)
+    {
+        reference = reference.Trim();
+        // A browser completes //host with the page's own scheme.
+        if (!Uri.TryCreate(reference.StartsWith("//", StringComparison.Ordinal) ? "https:" + reference : reference, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            return false;
+        }
+
+        var host = uri.Host.TrimEnd('.');
+        return host.Equals("gravatar.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".gravatar.com", StringComparison.OrdinalIgnoreCase);
+    }
 }

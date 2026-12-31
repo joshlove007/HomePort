@@ -224,6 +224,10 @@ internal sealed record OidcConfig(OidcSettings Global, IReadOnlyDictionary<strin
         return new OidcConfig(global, providers);
     }
 
+    /// <summary>The same with one provider's settings replaced.</summary>
+    public OidcConfig With(string providerId, OidcProviderSettings provider) =>
+        this with { Providers = new Dictionary<string, OidcProviderSettings>(Providers) { [providerId] = provider } };
+
     public OidcProviderSettings GetProvider(string providerId) =>
         Providers.TryGetValue(providerId, out var provider) ? provider : new OidcProviderSettings();
 

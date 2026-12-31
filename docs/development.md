@@ -1328,6 +1328,9 @@ exactly) so moving between the portal and admin feels like one app.
   `upload-`, which is how sync tells them apart); admins set the rules on `/admin/profiles` (Profile pictures). While sync is on, an
   account SSO creates starts without a picture rather than with the bare `picture` URL, so a later sign-in with a
   changed URL still retries; with sync off it keeps the URL.
+  Gravatar has a switch (`AvatarSettings.Gravatar`): off on a new install, on where it was never saved
+  (`HomePort.Data/NewInstallDefaults.cs`). Never send `users.Image` out as it is: go through `PortalMenu.AvatarUrl` or
+  `Users/Avatars/Gravatar.cs`, which leave a Gravatar address out while it's off.
 
 ### Status colours
 

@@ -33,7 +33,8 @@ public sealed class OrganizrImportTests
             Assert.Empty(await db.Users.ToListAsync(Cancel));
             Assert.Empty(await db.Tabs.ToListAsync(Cancel));
             Assert.Empty(await db.Secrets.ToListAsync(Cancel));
-            Assert.Equal([TabSandboxMigration.Marker], await db.Settings.Select(setting => setting.Name).ToListAsync(Cancel));
+            // What the first start writes, nothing from the import.
+            Assert.Equal([NewInstallDefaults.AvatarsSection, TabSandboxMigration.Marker], await db.Settings.Select(setting => setting.Name).ToListAsync(Cancel));
             Assert.Empty(await db.AuditLog.ToListAsync(Cancel));
         });
         Assert.False(Directory.Exists(Path.Combine(factory.DataPath, "images")));
