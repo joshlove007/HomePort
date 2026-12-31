@@ -220,6 +220,8 @@ follows. It's off until an Admin turns it on, and nothing changes before that. Y
 
 ### Turn it on
 
+![The checklist before HomePort follows SHIP](screenshots/admin-ship-checklist-light.png)
+
 The page shows what's left to do, with a button for each step:
 
 1. **Sign in with SHIP.** Set up SHIP sign-in (above).
