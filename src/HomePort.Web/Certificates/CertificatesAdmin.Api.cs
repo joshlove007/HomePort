@@ -120,7 +120,7 @@ internal static partial class CertificatesAdmin
         if (CertificateReader.ReadPem(pem) is not { } sent)
         {
             return (null, Unprocessable("certificates.invalid-chain",
-                $"chain has to be PEM with only certificates in it, {CertificateReader.MaxCertificates} at most: the certificate first, then each one's issuer."));
+                $"chain has to be PEM with only certificates in it, {CertificateReader.MaxCertificates} at most and each one once: the certificate first, then each one's issuer."));
         }
 
         if (closed is not null)

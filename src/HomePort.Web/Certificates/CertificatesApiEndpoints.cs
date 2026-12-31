@@ -203,6 +203,6 @@ internal static class CertificatesApiEndpoints
             row.State, InUse: false, row.UsedFor,
             previous is null ? null : new VersionView(previous.Names, previous.Issuer, previous.NotBefore, previous.NotAfter, previous.Fingerprint),
             row.HasPendingKey ? new PendingView(item.Pending!.Id, item.Pending.Names, item.Pending.Created, item.Pending.Expires) : null,
-            item.LastRefusal);
+            row.HasPendingKey ? item.LastRefusal : null);
     }
 }

@@ -1060,6 +1060,10 @@ request's key and exactly its names, that it's valid now, that each certificate 
 nothing in the chain is unrelated or there twice, and that it leads to an authority HomePort trusts. If a check fails,
 nothing changes.
 
+"Exactly its names" covers everything the certificate is for: with an IP or email address in it as well, it's
+`certificates.names-mismatch`. A root at the end of the chain is fine, but HomePort leaves it out of what it stores and
+compares, because devices use their own copy.
+
 `200`, with the certificate's `ETag` in the header:
 
 ```json
@@ -1074,7 +1078,7 @@ nothing changes.
 | Sent again | Answer |
 | --- | --- |
 | Exactly the stored chain | `200`, and nothing changes. No checks run again, so a late retry also gets `200` after the certificate has expired. |
-| The same certificate with another chain, while it's the current one | Every check of the first `PUT`. Passed: `200`, stored as sent, longer or shorter, and the `ETag` changes. Failed: its `422`, and nothing changes. |
+| The same certificate with another chain, while it's the current one | Every check of the first `PUT`. Passed: `200`, stored as sent (without a root at the end), longer or shorter, and the `ETag` changes. Failed: its `422`, and nothing changes. |
 | The same certificate with another chain, once it's the previous one | `409` `certificates.request-used` |
 | Another certificate, also for the same CSR | `409` `certificates.request-used` |
 
@@ -1101,6 +1105,8 @@ nothing changes.
 - `fingerprint` is the SHA-256 of the certificate's DER.
 - `previous`, `pending` and `lastRefusal` are `null` when there is none. When there is a `previous`, all its fields are
   there, its `fingerprint` always.
+- `lastRefusal` is about the request in `pending`: why its latest chain was refused. It's `null` again once that request
+  is answered, replaced or gone.
 - `inUse` means HTTPS is listening and at least one address uses it. While HomePort doesn't listen on HTTPS itself, it's
   always `false`.
 

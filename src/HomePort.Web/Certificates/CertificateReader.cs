@@ -62,6 +62,9 @@ internal static class CertificateReader
     private const string NotInOrder = "Each certificate in the chain has to be signed by the next one, with nothing else in between.";
     private const string PssOid = "1.2.840.113549.1.1.10";
     private const string EcOid = "1.2.840.10045.2.1";
+
+    /// <summary>A host name among the subject alternative names (dNSName, RFC 5280).</summary>
+    private static readonly Asn1Tag DnsName = new(TagClass.ContextSpecific, 2);
     private const string AnyUsageOid = "2.5.29.37.0";
 
     // The curves browsers accept.
@@ -300,7 +303,7 @@ internal static class CertificateReader
 
     /// <summary>
     /// The certificates in a chain sent through the API, in its order, without a root at the end (devices use their own
-    /// copy). Null when it isn't PEM with only certificates in it.
+    /// copy). Null when it isn't PEM with only certificates in it, each of them once.
     /// </summary>
     public static List<byte[]>? ReadPem(string pem)
     {
@@ -323,6 +326,12 @@ internal static class CertificateReader
 
             // One that's cut off or damaged is skipped above, which would leave a hole nobody hears about.
             if (chain.Count == 0 || pem.AsSpan().Count("-----BEGIN ") != chain.Count)
+            {
+                return null;
+            }
+
+            // Before the root goes, or a second one would pass as the root's own signer.
+            if (chain.Select(Convert.ToHexString).Distinct(StringComparer.Ordinal).Count() != chain.Count)
             {
                 return null;
             }
@@ -375,14 +384,14 @@ internal static class CertificateReader
                     : ("certificates.key-mismatch", "That certificate wasn't made from this request's CSR.");
             }
 
+            if (HasOtherNames(leaf) || !facts.Names.ToHashSet(StringComparer.Ordinal).SetEquals(names))
+            {
+                return ("certificates.names-mismatch", "The certificate's names aren't exactly the ones this request asked for.");
+            }
+
             if (Unfit(leaf, facts) is { } unfit)
             {
                 return ("certificates.invalid-chain", unfit);
-            }
-
-            if (!facts.Names.ToHashSet(StringComparer.Ordinal).SetEquals(names))
-            {
-                return ("certificates.names-mismatch", "The certificate's names aren't exactly the ones this request asked for.");
             }
 
             if (now < facts.NotBefore || facts.NotAfter <= now)
@@ -875,6 +884,31 @@ internal static class CertificateReader
     private static List<string> NamesOf(X509Certificate2 certificate) =>
         [.. certificate.Extensions.OfType<X509SubjectAlternativeNameExtension>().SelectMany(names => names.EnumerateDnsNames())
             .Select(CertificateNames.Normalize).OfType<string>().Distinct(StringComparer.Ordinal).Take(MaxNames + 1)];
+
+    // Anything NamesOf leaves out: an IP or email address, or a host name that isn't a valid one.
+    private static bool HasOtherNames(X509Certificate2 certificate)
+    {
+        foreach (var extension in certificate.Extensions.OfType<X509SubjectAlternativeNameExtension>())
+        {
+            var entries = new AsnReader(extension.RawData, AsnEncodingRules.BER).ReadSequence();
+            while (entries.HasData)
+            {
+                if (!entries.PeekTag().HasSameClassAndValue(DnsName))
+                {
+                    return true;
+                }
+
+                entries.ReadEncodedValue();
+            }
+
+            if (extension.EnumerateDnsNames().Any(name => CertificateNames.Normalize(name) is null))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     // Null for a key browsers don't accept.
     private static string? KeyTypeOf(X509Certificate2 certificate)

@@ -37,13 +37,13 @@ internal sealed class MadeCertificates : IDisposable
     }
 
     /// <summary>What an authority sends back for a signing request, PEM, with the intermediate.</summary>
-    public string Answer(string csr, string[]? names = null, int startsIn = -1, int days = 90)
+    public string Answer(string csr, string[]? names = null, int startsIn = -1, int days = 90, Action<SubjectAlternativeNameBuilder>? more = null)
     {
         var request = CertificateRequest.LoadSigningRequestPem(csr, HashAlgorithmName.SHA256, CertificateRequestLoadOptions.UnsafeLoadCertificateExtensions);
         if (names is not null)
         {
             request.CertificateExtensions.Clear();
-            Describe(request, names, "1.3.6.1.5.5.7.3.1");
+            Describe(request, names, "1.3.6.1.5.5.7.3.1", more);
         }
 
         using var signed = Sign(request, startsIn, days);
@@ -98,9 +98,9 @@ internal sealed class MadeCertificates : IDisposable
         return request;
     }
 
-    private static void Describe(CertificateRequest request, string[] names, string usage)
+    private static void Describe(CertificateRequest request, string[] names, string usage, Action<SubjectAlternativeNameBuilder>? more = null)
     {
-        if (names.Length > 0)
+        if (names.Length > 0 || more is not null)
         {
             var alternatives = new SubjectAlternativeNameBuilder();
             foreach (var name in names)
@@ -108,6 +108,7 @@ internal sealed class MadeCertificates : IDisposable
                 alternatives.AddDnsName(name);
             }
 
+            more?.Invoke(alternatives);
             request.CertificateExtensions.Add(alternatives.Build());
         }
 

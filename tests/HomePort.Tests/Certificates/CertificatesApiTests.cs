@@ -141,6 +141,11 @@ public sealed class CertificatesApiTests : IDisposable
             (other.ExportCertificatePem() + "\n" + middle, "certificates.key-mismatch"),
             (_made.Answer(asked.Text("csr"), ["example.com"]), "certificates.names-mismatch"),
             (_made.Answer(asked.Text("csr"), [.. Names, "www.example.com"]), "certificates.names-mismatch"),
+            (_made.Answer(asked.Text("csr"), Names, more: san => san.AddIpAddress(IPAddress.Parse("192.0.2.7"))), "certificates.names-mismatch"),
+            (_made.Answer(asked.Text("csr"), [], more: san => san.AddIpAddress(IPAddress.Parse("192.0.2.7"))), "certificates.names-mismatch"),
+            (_made.Answer(asked.Text("csr"), Names, more: san => san.AddEmailAddress("someone@example.com")), "certificates.names-mismatch"),
+            (_made.Answer(asked.Text("csr"), [.. Names, "a.*.example.com"]), "certificates.names-mismatch"),
+            (good + _made.Root.ExportCertificatePem() + "\n" + _made.Root.ExportCertificatePem(), "certificates.invalid-chain"),
             (_made.Answer(asked.Text("csr"), startsIn: -9, days: -1), "certificates.not-valid-now"),
             (_made.Answer(asked.Text("csr"), startsIn: 2), "certificates.not-valid-now"),
             (leaf, "certificates.not-trusted"),
@@ -260,6 +265,49 @@ public sealed class CertificatesApiTests : IDisposable
         }
 
         Assert.Equal((HttpStatusCode.NotFound, "certificates.request-not-found"), Of(await SendAsync(renewed, chain)));
+    }
+
+    [Fact]
+    public async Task A_refusal_goes_with_its_request()
+    {
+        var asked = await AskAsync();
+        await SendAsync(asked, _made.Answer(asked.Text("csr")));
+        var renewal = await AskAsync();
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(renewal, "x")).Status);
+        Assert.Equal(JsonValueKind.Object, (await GetAsync()).Body.GetProperty("lastRefusal").ValueKind);
+
+        // The moment it runs out, and after the clean-up.
+        _clock.Advance(TimeSpan.FromDays(7));
+        _token = null;
+        for (var i = 0; i < 2; i++)
+        {
+            var now = await GetAsync();
+            Assert.Equal(("ok", JsonValueKind.Null, JsonValueKind.Null),
+                (now.Text("state"), now.Body.GetProperty("pending").ValueKind, now.Body.GetProperty("lastRefusal").ValueKind));
+            await _factory.Services.GetRequiredService<CertificateHousekeeping>().RunAsync(Ct);
+        }
+
+        await _factory.UpdateAsync(async db =>
+            Assert.DoesNotContain("invalid-chain", (await db.Settings.SingleAsync(s => s.Name == CertificateSettings.Section, Ct)).Json, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Everyone_who_asks_at_once_hears_that_certificates_can_be_kept()
+    {
+        var files = _factory.Services.GetRequiredService<CertificateFiles>();
+        using var stop = new CancellationTokenSource();
+        var cleaning = Task.Run(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                files.DeleteHalfWritten();
+            }
+        }, Ct);
+        var answers = await Task.WhenAll(Enumerable.Range(0, 40).Select(_ => Task.Run(files.CanWrite, Ct)));
+        await stop.CancelAsync();
+        await cleaning;
+        Assert.All(answers, Assert.True);
+        Assert.Empty(Directory.EnumerateFiles(TlsFolder, "probe-*"));
     }
 
     [Fact]
