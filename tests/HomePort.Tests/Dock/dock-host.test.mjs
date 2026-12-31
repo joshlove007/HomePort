@@ -591,8 +591,8 @@ test('a surface frame gets its own welcome, only theme and surfaces, then its co
   assert.equal(sent(pane).length, 0);
 });
 
-test('only admin.user gets a subject, and only a well-formed objectGUID', () => {
-  for (const [name, subject, expected] of [['admin.user', GUID, GUID], ['admin.user', 'Not-A-Guid', undefined], ['account.profile', GUID, undefined]]) {
+test('only admin.user and admin.group get a subject, and only a well-formed objectGUID', () => {
+  for (const [name, subject, expected] of [['admin.user', GUID, GUID], ['admin.user', 'Not-A-Guid', undefined], ['admin.group', GUID, GUID], ['admin.group', 'Family', undefined], ['account.profile', GUID, undefined]]) {
     const surface = new FakeSurface(name, 'theme surfaces', subject);
     const host = page(surface);
     host.receive(surfaceHello(), { source: surface.frame.contentWindow });

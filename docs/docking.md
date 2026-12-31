@@ -4,7 +4,7 @@ Some apps can **dock** into HomePort: they open in a tab like any other app, but
 first. The app's pages show up in HomePort's top bar, HomePort's light or dark mode applies inside it, the address bar
 follows the page you're on, the app can flag its tab ("Recovery not set up"), and Ctrl+K searches the app too.
 
-Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md), which lives in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock). HomePort speaks wire version 1 and implements document revision 1.2.1. From 1.3.0 it does the required host rules: it tells an app which tab it's in, marks links that open the app outside its tab (`dock_standalone=1`), and keeps the frame clear once the app has connected. It also shows the icons an app gives its sections. It doesn't do two optional parts yet: passkeys inside the frame, and choosing in-tab sign-in from the app's `fullApp` report. See [How far HomePort and the app are kept apart](#how-far-homeport-and-the-app-are-kept-apart).
+Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md), which lives in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock). HomePort speaks wire version 1 and implements document revision 1.2.1. From 1.3.0 it does the required host rules: it tells an app which tab it's in, marks links that open the app outside its tab (`dock_standalone=1`), and keeps the frame clear once the app has connected. It also shows the icons an app gives its sections. From 1.4.0 it shows an app's group card and links to the app's own pages for managing people, groups and connected apps. It doesn't do two optional parts yet: passkeys inside the frame, and choosing in-tab sign-in from the app's `fullApp` report. See [How far HomePort and the app are kept apart](#how-far-homeport-and-the-app-are-kept-apart).
 
 ## Before you start
 
@@ -110,6 +110,8 @@ has a place for gets its own box; tick the ones you want:
   manage it explicitly; that page doesn't show the app's card at the same time.
 - **User editor card** in **Admin › Users**, when you edit someone with an Active Directory account. HomePort tells the
   app which person that is (their directory object ID), and the app decides what you may do there.
+- **Group editor card** in **Admin › Groups**, for the groups under "Groups in SHIP" while HomePort takes its people from
+  SHIP. Press a group's name to open it. HomePort tells the app which group that is (its directory object ID).
 - **Wiring card** (`rigging.wire`, Rigging's) in the **Add tab** dialog of **Admin › Tabs**, for Admins: a **Rig it
   with …** button opens the app's form in place, and HomePort tells it the host name of the address being added.
 
@@ -120,6 +122,25 @@ DNS or certificate status UI for Rigging yet.
 A card shows only to people who can open the app's tab, inside a HomePort card with HomePort's heading and "From SHIP".
 It's the app's own page in a frame, sized to fit, with HomePort's theme. If the app doesn't connect, the card gives way
 to a link to its tab. The app's admin approves each card too, and a card whose page doesn't allow HomePort is left out.
+
+## Links to the app's own pages
+
+An app can say where its pages for managing things are (SHIP does since 1.5.5). HomePort links to them from its admin
+pages, for people who can open the app's tab:
+
+- **Manage in SHIP** when you edit someone with an Active Directory account in **Admin › Users**. It opens in a new
+  browser tab, so what you've typed stays.
+- **Connect an app to SHIP** in **Admin › Tabs**, where SHIP sets up signing in to another app with it.
+- While HomePort takes its people from SHIP, the buttons for people and groups in **Admin › Users** and
+  **Admin › Groups**. Only people who are admins in SHIP get SHIP's links then.
+
+They're only links, always to the app's own address. The app decides who may do what there, and nothing changes by
+opening one. The app can't make anyone an Admin in HomePort.
+
+A tab you docked earlier keeps working as it is. To get what's new, open it in **Admin › Tabs** and press **Check for
+updates**. New links alone come with **Use the new manifest**. When the app also asks for more than before, such as the
+group editor card, it's **Approve again**, and both admins confirm. If nothing changed in the app but there's something
+you haven't allowed, HomePort lists it there; **Change what it may do** lets you allow it.
 
 ## Account status
 
@@ -150,8 +171,8 @@ HomePort page, read HomePort's pages, or see your HomePort sign-in (unless you a
 only write text into its own tab: its sections, title, badge and search results. HomePort never sends it your other
 tabs or anything you type, except search text when you granted **Search** and what you've
 typed on an admin page for a card that takes it (a host name, container or project). What it does share, when you
-granted it: the directory object ID of the person open in **Admin › Users**, to the user editor card, and, from your
-browser, the object IDs on that page for **Account status**. HomePort can't read the app's pages either.
+granted it: the directory object ID of the person open in **Admin › Users**, to the user editor card, that of a group you open in **Admin › Groups**, to the group editor card, that of the
+person or group whose link to the app you open, and, from your browser, the object IDs on that page for **Account status**. HomePort can't read the app's pages either.
 
 Unless the app's admin allows passwords inside HomePort (next), the app's sign-in and password pages open in their own
 window, at the app's own address, and a card shows a button that opens them.

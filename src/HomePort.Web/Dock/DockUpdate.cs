@@ -67,6 +67,7 @@ internal sealed class DockUpdate(DockManifest old, DockManifest fresh)
             Compare(changes, "Page for a group", old.Manage.Group, fresh.Manage.Group);
             Compare(changes, "Page for a new person", old.Manage.NewUser, fresh.Manage.NewUser);
             Compare(changes, "Page for a new group", old.Manage.NewGroup, fresh.Manage.NewGroup);
+            Compare(changes, "Page for connecting an app", old.Manage.ConnectApp, fresh.Manage.ConnectApp);
             if (old.HostGateAllowed != fresh.HostGateAllowed)
             {
                 changes.Add(fresh.HostGateAllowed ? "The app now allows gated docking." : "The app no longer allows gated docking.");
@@ -85,6 +86,21 @@ internal sealed class DockUpdate(DockManifest old, DockManifest fresh)
 
             return changes;
         }
+    }
+
+    /// <summary>
+    /// What the app offers that the tab isn't allowed, by name. An approval can be older than HomePort's own support for
+    /// something, and then nothing in the manifest changes to say so.
+    /// </summary>
+    public static IReadOnlyList<string> NotAllowed(DockApp dock, DockManifest manifest, bool status)
+    {
+        var capabilities = DockRules.Tokens(dock.Grants);
+        var surfaces = DockRules.Tokens(dock.Surfaces);
+        return
+        [
+            .. DockGrants.Capabilities.Where(c => c.Token != "surfaces" && (c.Token != "status" || status) && manifest.Capabilities.Contains(c.Token) && !capabilities.Contains(c.Token)).Select(c => c.Label),
+            .. DockGrants.Surfaces.Where(c => manifest.Capabilities.Contains("surfaces") && manifest.Surfaces.Any(s => s.Name == c.Token) && !surfaces.Contains(c.Token)).Select(c => c.Label),
+        ];
     }
 
     private static void Compare(List<string> changes, string what, string? before, string? after)
