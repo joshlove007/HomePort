@@ -52,6 +52,26 @@ internal static class SigninSettingsAdmin
         static bool Open(LdapSettings ldap) => ldap.IsConfigured && (!ldap.VerifyCertificate || (!ldap.UseStartTls && !ldap.Endpoints().UseSsl));
     }
 
+    /// <summary>
+    /// Whether another directory decides whose password counts with <paramref name="after"/>: other servers, port or base DN,
+    /// other names sent to it, or one that starts to check passwords.
+    /// </summary>
+    internal static bool ChangesWhoSignsIn(LdapSettings before, LdapSettings after) =>
+        after.UsedForSignIn && (!before.UsedForSignIn || PasswordSignIn.DirectoryIssuer(before) != PasswordSignIn.DirectoryIssuer(after) ||
+            before.UserPrefix != after.UserPrefix || before.UserSuffix != after.UserSuffix);
+
+    /// <summary>What the page asks before it saves <paramref name="form"/>, or null (<see cref="DirectoryGroups.DirectoryGroupsAdmin.GivesAdminRightsAsync"/>).</summary>
+    public static async Task<string?> QuestionAsync(IServiceScopeFactory scopes, LdapSettings form, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var stored = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        var after = Copy(form);
+        // The mapping has a page of its own; the save keeps what that saved.
+        after.Groups = stored.Groups;
+        return await DirectoryGroups.DirectoryGroupsAdmin.GivesAdminRightsAsync(db, stored, after, cancellationToken);
+    }
+
     internal static AdminError NoAdminLeft(string message) => new(StatusCodes.Status409Conflict, message, Code: "signin.no-admin-left");
 
     private static async Task<AdminError?> SaveFormAsync(

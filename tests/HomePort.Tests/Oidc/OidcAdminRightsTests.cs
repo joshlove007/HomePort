@@ -151,6 +151,50 @@ public sealed class OidcAdminRightsTests
         Assert.Null(Ask(With([]), With(friends)));
     }
 
+    [Theory]
+    [InlineData("/guests/admins")]
+    [InlineData("guests/admins")]
+    [InlineData("DOMAIN\\admins")]
+    [InlineData("admins@example.com")]
+    [InlineData("/guests/DOMAIN\\admins@example.com")]
+    public void Taking_away_a_more_specific_name_asks_in_every_mode(string specific)
+    {
+        foreach (var mode in new[] { OidcSettings.ModeHighest, OidcSettings.ModeLowest, OidcSettings.ModeFirst })
+        {
+            OidcConfig With(Dictionary<string, int> mappings) =>
+                Config((shared, _) => (shared.GroupMappings, shared.GroupMappingMode, shared.UpdateGroupsOnLogin) = (mappings, mode, true));
+            var both = With(new() { [specific] = GroupLevels.User, ["admins"] = GroupLevels.Admin });
+            var one = With(new() { ["admins"] = GroupLevels.Admin });
+
+            Assert.Contains("everyone in \"admins\" becomes an Admin", Ask(both, one), StringComparison.Ordinal);
+            Assert.Null(Ask(one, both));
+            Assert.Null(Ask(both, both));
+        }
+    }
+
+    [Fact]
+    public void Names_that_only_meet_in_one_value_are_compared_too()
+    {
+        // DOMAIN\admins@example.com is looked up as admins@example.com before DOMAIN\admins.
+        OidcConfig With(Dictionary<string, int> mappings) => Config((shared, _) => (shared.GroupMappings, shared.GroupMappingMode) = (mappings, OidcSettings.ModeHighest));
+        Dictionary<string, int> one = new() { ["DOMAIN\\admins"] = GroupLevels.Admin };
+
+        Assert.NotNull(Ask(With(new(one) { ["admins@example.com"] = GroupLevels.User }), With(one)));
+    }
+
+    [Fact]
+    public void With_too_many_names_to_compare_every_admin_mapping_asks()
+    {
+        Dictionary<string, int> many = new() { ["admins"] = GroupLevels.Admin };
+        for (var i = 0; i < 30; i++)
+        {
+            (many[$"/p{i}/admins"], many[$"D{i}\\admins"], many[$"admins@{i}.example.com"]) = (GroupLevels.User, GroupLevels.User, GroupLevels.User);
+        }
+
+        var config = Config((shared, _) => shared.GroupMappings = many);
+        Assert.NotNull(Ask(config, config));
+    }
+
     [Fact]
     public void Letting_a_provider_link_admins_by_itself_asks()
     {

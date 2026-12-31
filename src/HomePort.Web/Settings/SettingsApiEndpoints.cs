@@ -207,7 +207,8 @@ internal static partial class SettingsApiEndpoints
             .ProducesValidationProblem(StatusCodes.Status422UnprocessableEntity);
 
     private static async Task<IResult> PatchAsync<T, TBody>(AdminCall call, HttpRequest request, string? ifMatch, string area,
-        Func<AdminCall, CancellationToken, Task<T>> read, Save<T, TBody> save, Rules rules, CancellationToken cancellationToken)
+        Func<AdminCall, CancellationToken, Task<T>> read, Save<T, TBody> save, Rules rules, CancellationToken cancellationToken,
+        Func<TBody, HashSet<string>, CancellationToken, Task>? prepare = null)
         where T : class
         where TBody : class, T
     {
@@ -277,6 +278,11 @@ internal static partial class SettingsApiEndpoints
         AdminError? error;
         try
         {
+            if (prepare is not null)
+            {
+                await prepare(body, sent, cancellationToken);
+            }
+
             if (body is IConfirmed proof && !call.IsToken)
             {
                 // The save itself says whether it asks, so it asks for the same as the page. Only then is a password or a code
@@ -299,7 +305,8 @@ internal static partial class SettingsApiEndpoints
 
         if (error is null && rules.Saved is { } saved)
         {
-            await saved(call, cancellationToken);
+            // It's committed: a caller that hangs up now mustn't leave HomePort working with the old settings.
+            await saved(call, CancellationToken.None);
         }
 
         // Without read, only what the token sent itself: no other settings, and no ETag, which is made of them.

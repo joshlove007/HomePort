@@ -202,10 +202,27 @@ internal static class SignInMethods
             ? new(new Dictionary<string, SecretFiles.Read>(StringComparer.Ordinal) { [providerId] = read }, unknownCounts: true)
             : SecretFiles.UnknownCount;
 
-    private static async Task<SecretFiles.Read?> ReadFileAsync(SecretStore secrets, string providerId, OidcProviderSettings provider, CancellationToken cancellationToken) =>
-        SecretFileReference(provider) is { } reference
-            ? new(reference, await secrets.ResolveAsync(OidcProviderSettings.SecretName(providerId), reference, cancellationToken) is { Length: > 0 })
-            : null;
+    /// <summary>For the whole look at a secret file: its links, opening it and reading it. A network folder can hang at each.</summary>
+    private static readonly TimeSpan FileLimit = TimeSpan.FromSeconds(10);
+
+    private static async Task<SecretFiles.Read?> ReadFileAsync(SecretStore secrets, string providerId, OidcProviderSettings provider, CancellationToken cancellationToken)
+    {
+        if (SecretFileReference(provider) is not { } reference)
+        {
+            return null;
+        }
+
+        try
+        {
+            // On a thread of its own, since following links can't be cancelled. A file reference never goes to the database.
+            var read = Task.Run(() => secrets.ResolveAsync(OidcProviderSettings.SecretName(providerId), reference, cancellationToken), cancellationToken);
+            return new(reference, await read.WaitAsync(FileLimit, cancellationToken) is { Length: > 0 });
+        }
+        catch (TimeoutException)
+        {
+            return new(reference, false);
+        }
+    }
 
     /// <summary>
     /// Runs <paramref name="save"/>, a change to how people sign in, and refuses it when no active Admin could sign in after

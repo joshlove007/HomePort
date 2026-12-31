@@ -25,7 +25,7 @@ public sealed partial class SettingsApiTests
         """;
 
     private const string DirectorySetUp = """
-        {"hosts":["ldaps://dc.example.com"],"useSsl":true,"baseDn":"dc=example,dc=com","bindUsername":"lookup","bindPassword":"made-up","enabled":true,"mode":"both"}
+        {"hosts":["ldaps://dc.example.com"],"useSsl":true,"baseDn":"dc=example,dc=com","bindUsername":"lookup","bindPassword":"made-up","enabled":true,"mode":"both","changesWhoSignsIn":true}
         """;
 
     private static readonly string[] SignInScopes = [AgentScopes.Read, AgentScopes.SigninWrite, AgentScopes.SecretsWrite];
@@ -50,7 +50,7 @@ public sealed partial class SettingsApiTests
         Assert.Equal(response.Headers.ETag!.ToString(), newTag);
         Assert.Equal(expected, after.GetProperty(field).ToString());
         var sent = JsonElement.Parse(body).EnumerateObject().Select(f => f.Name).ToHashSet();
-        Assert.All(before.EnumerateObject().Where(f => !sent.Contains(f.Name) && !f.Name.EndsWith("Set", StringComparison.Ordinal)),
+        Assert.All(before.EnumerateObject().Where(f => !sent.Contains(f.Name) && !f.Name.EndsWith("Set", StringComparison.Ordinal) && f.Name != "trustProviderTwoFactor"),
             f => Assert.Equal(f.Value.ToString(), after.GetProperty(f.Name).ToString()));
 
         // The token and the fields' names, never a value; everything else it wrote says it came from the API too.
@@ -272,7 +272,7 @@ public sealed partial class SettingsApiTests
             ("directory-groups", """{"mappings":{"Staff":0}}""", "\"Staff\""),
             ("directory-groups", """{"defaultGroupId":1}""", "no mapping matches"),
             // The mapping was there already, and counts now.
-            ("directory", """{"enabled":true}""", "\"Staff\""),
+            ("directory", """{"enabled":true,"changesWhoSignsIn":true}""", "\"Staff\""),
         })
         {
             await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """{"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com"}""");
@@ -305,7 +305,7 @@ public sealed partial class SettingsApiTests
         foreach (var body in new[]
         {
             """{"verifyCertificate":false,"bindPassword":"made-up"}""",
-            """{"useSsl":false,"hosts":["ldap://dc.example.com"],"bindPassword":"made-up"}""",
+            """{"useSsl":false,"hosts":["ldap://dc.example.com"],"bindPassword":"made-up","changesWhoSignsIn":true,"giveAdminRights":true}""",
         })
         {
             using var weaker = await PatchAsync("directory", token, body, etag);
@@ -313,15 +313,15 @@ public sealed partial class SettingsApiTests
         }
 
         // Another server: the stored password stays with the old one, so it's sent again in the same change.
-        using var kept = await PatchAsync("directory", token, """{"hosts":["ldaps://other.example.com"]}""", etag);
+        using var kept = await PatchAsync("directory", token, """{"hosts":["ldaps://other.example.com"],"changesWhoSignsIn":true,"giveAdminRights":true}""", etag);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, kept.StatusCode);
-        using var moved = await PatchAsync("directory", token, """{"hosts":["ldaps://other.example.com"],"bindPassword":"another"}""", etag);
+        using var moved = await PatchAsync("directory", token, """{"hosts":["ldaps://other.example.com"],"bindPassword":"another","changesWhoSignsIn":true,"giveAdminRights":true}""", etag);
         Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
         Assert.Equal("another", await SecretAsync(LdapSettings.BindPasswordSecret));
 
         // One a person saved without TLS doesn't start to check passwords because of a token.
         await SaveRawAsync(LdapSettings.Section, """{"hosts":["dc.example.com"],"mode":"both"}""");
-        using var on = await PatchAsync("directory", token, """{"enabled":true}""", (await GetAsync("directory", token)).ETag);
+        using var on = await PatchAsync("directory", token, """{"enabled":true,"changesWhoSignsIn":true}""", (await GetAsync("directory", token)).ETag);
         await AssertRefusedAsync(on, HttpStatusCode.Forbidden, "auth.not-for-tokens");
     }
 
@@ -339,6 +339,146 @@ public sealed partial class SettingsApiTests
         using var refused = await PatchAsync(Generic, token, body, (await GetAsync(Generic, token)).ETag);
 
         await AssertRefusedAsync(refused, HttpStatusCode.Forbidden, "auth.not-for-tokens");
+    }
+
+    [Fact]
+    public async Task Another_directory_has_to_be_meant_twice()
+    {
+        await SaveRawAsync(LdapSettings.Section, """{"enabled":true,"mode":"both","hosts":["ldaps://dc.example.com"],"useSsl":true,"baseDn":"dc=example,dc=com"}""");
+        var (token, _, _) = await SignInTokenAsync(high: true);
+        var (_, etag) = await GetAsync("directory", token);
+
+        foreach (var body in new[]
+        {
+            """{"hosts":["ldaps://other.example.com"]}""", """{"hosts":["ldaps://dc.example.com:3269"]}""", """{"hosts":["ldaps://dc.example.com","ldaps://other.example.com"]}""",
+            """{"baseDn":"ou=other,dc=example,dc=com"}""", """{"userPrefix":"OTHER\\"}""", """{"userSuffix":"@other.example.com"}""",
+        })
+        {
+            using var unasked = await PatchAsync("directory", token, body, etag);
+            await AssertRefusedAsync(unasked, HttpStatusCode.Conflict, "signin.changes-who-signs-in");
+            using var half = await PatchAsync("directory", token, body[..^1] + ""","changesWhoSignsIn":true}""", etag);
+            Assert.Contains("Admins and Co-Admins", (await AssertRefusedAsync(half, HttpStatusCode.Conflict, "signin.gives-admin-rights")).GetProperty("title").GetString(), StringComparison.Ordinal);
+        }
+
+        Assert.Equal(etag, (await GetAsync("directory", token)).ETag);
+        using var other = await PatchAsync("directory", token, """{"bindUsername":"lookup"}""", etag);
+        Assert.Equal(HttpStatusCode.OK, other.StatusCode);
+        using var meant = await PatchAsync("directory", token, """{"baseDn":"ou=other,dc=example,dc=com","changesWhoSignsIn":true,"giveAdminRights":true}""", other.Headers.ETag!.ToString());
+        Assert.Equal(HttpStatusCode.OK, meant.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_page_asks_the_same_about_another_directory()
+    {
+        await SaveRawAsync(LdapSettings.Section, """{"enabled":true,"mode":"both","hosts":["ldaps://dc.example.com"],"useSsl":true,"groups":{"enabled":true,"mappings":{"Bosses":0}}}""");
+        var scopes = _factory.Services.GetRequiredService<IServiceScopeFactory>();
+        // The page's form may hold an older mapping: the stored one counts.
+        LdapSettings Form(string host) => new() { Enabled = true, Mode = LdapSettings.Both, Hosts = [host], UseSsl = true };
+
+        Assert.Null(await SigninSettingsAdmin.QuestionAsync(scopes, Form("ldaps://dc.example.com"), Cancel));
+        var question = await SigninSettingsAdmin.QuestionAsync(scopes, Form("ldaps://other.example.com"), Cancel);
+        Assert.Contains("decides whose password counts, for Admins and Co-Admins", question, StringComparison.Ordinal);
+        Assert.Contains("\"Bosses\" becomes an Admin", question, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_directory_that_starts_to_check_passwords_asks_about_the_admins_in_it()
+    {
+        await SaveRawAsync(LdapSettings.Section, """{"mode":"both","hosts":["ldaps://dc.example.com"],"useSsl":true}""");
+        var admin = await _factory.AddUserAsync("directory-admin", GroupLevels.Admin);
+        await _factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == admin.Id, Cancel)).AuthSource = DirectoryIdentity.Provider;
+            await db.SaveChangesAsync(Cancel);
+        });
+        var (token, _, _) = await SignInTokenAsync(high: true);
+
+        using var refused = await PatchAsync("directory", token, """{"enabled":true,"changesWhoSignsIn":true}""", (await GetAsync("directory", token)).ETag);
+
+        await AssertRefusedAsync(refused, HttpStatusCode.Conflict, "signin.gives-admin-rights");
+    }
+
+    [Theory]
+    [InlineData("""{"mappings":{"Bosses":4}}""")]
+    [InlineData("""{"mappings":{"Bosses":1}}""")]
+    [InlineData("""{"mappings":{"Staff":4}}""")]
+    [InlineData("""{"mappings":{"Bosses":0},"denyWhenNoMatch":true}""")]
+    [InlineData("""{"mappings":{"nobody":4},"denyWhenNoMatch":true}""")]
+    [InlineData("""{"mappings":{"Bosses":0}}""", true)]
+    public async Task Taking_directory_admins_their_rights_needs_admin_high(string body, bool deny = false)
+    {
+        await SaveRawAsync(LdapSettings.Section,
+            $$$"""{"hosts":["ldaps://dc.example.com"],"groups":{"enabled":true,"defaultGroupId":4,"denyWhenNoMatch":{{{(deny ? "true" : "false")}}},"mappings":{"Bosses":0,"Staff":4} } }""");
+        var (low, _, _) = await SignInTokenAsync(high: false);
+        var (_, etag) = await GetAsync("directory-groups", low);
+
+        using var refused = await PatchAsync("directory-groups", low, body, etag);
+        await AssertRefusedAsync(refused, HttpStatusCode.Forbidden, "auth.high-risk");
+        Assert.Equal(etag, (await GetAsync("directory-groups", low)).ETag);
+
+        using var allowed = await PatchAsync("directory-groups", (await SignInTokenAsync(high: true)).Token, body[..^1] + ""","giveAdminRights":true}""", etag);
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(true, HttpStatusCode.Forbidden)]
+    [InlineData(false, HttpStatusCode.OK)]
+    public async Task An_ordinary_mapping_needs_admin_high_once_a_directory_account_is_an_admin(bool any, HttpStatusCode expected)
+    {
+        await SaveRawAsync(LdapSettings.Section, """{"hosts":["ldaps://dc.example.com"],"groups":{"enabled":true}}""");
+        var user = await _factory.AddUserAsync("made-admin-by-hand", GroupLevels.Admin);
+        await _factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == user.Id, Cancel)).AuthSource = any ? DirectoryIdentity.Provider : "local";
+            await db.SaveChangesAsync(Cancel);
+        });
+        var (token, _, _) = await SignInTokenAsync(high: false);
+
+        using var response = await PatchAsync("directory-groups", token, """{"mappings":{"Everyone":4}}""", (await GetAsync("directory-groups", token)).ETag);
+
+        Assert.Equal(expected, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("""{"discoveryUrl":"https://other.example.net/"}""")]
+    [InlineData("""{"clientId":"other"}""")]
+    [InlineData("""{"tenantId":"other"}""")]
+    public async Task What_was_trusted_at_the_old_address_doesnt_move_along(string body)
+    {
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """
+            {"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com","trustProviderTwoFactor":true,"twoFactorAcr":"gold","linkAdmins":true,"trustUsernames":true,"pinnedKeys":["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]}
+            """);
+        await SaveRawAsync(OidcSettings.Section, """{"enabled":true}""");
+        var (token, _, _) = await SignInTokenAsync(high: true);
+        var (_, etag) = await GetAsync(Generic, token);
+
+        // Asking for it to stay on, or for the second step, doesn't help a token.
+        using var moved = await PatchAsync(Generic, token, body[..^1] + ""","linkAdmins":true,"trustProviderTwoFactor":true,"changesWhoSignsIn":true}""", etag);
+
+        Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+        var (view, _) = await GetAsync(Generic, token);
+        Assert.False(view.GetProperty("trustProviderTwoFactor").GetBoolean());
+        Assert.False(view.GetProperty("linkAdmins").GetBoolean());
+        Assert.False(view.GetProperty("trustUsernames").GetBoolean());
+        Assert.Equal(string.Empty, view.GetProperty("twoFactorAcr").GetString());
+        Assert.Equal(1, view.GetProperty("pinnedKeys").GetArrayLength());
+        Assert.Contains("trustProviderTwoFactor", Assert.Single(await _factory.AuditAsync(SignInChanges.ByTokenAction)).Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_token_never_brings_a_providers_second_step_along()
+    {
+        // On for a provider nobody set up, and for one a person switched off.
+        var (token, _, _) = await SignInTokenAsync(high: true);
+        using var fresh = await PatchAsync(Generic, token, ProviderSetUp, (await GetAsync(Generic, token)).ETag);
+        Assert.Equal(HttpStatusCode.OK, fresh.StatusCode);
+        Assert.False((await GetAsync(Generic, token)).View.GetProperty("trustProviderTwoFactor").GetBoolean());
+
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """{"clientId":"homeport","discoveryUrl":"https://id.example.com","trustProviderTwoFactor":true}""");
+        await SaveRawAsync(OidcSettings.Section, """{"enabled":true}""");
+        using var on = await PatchAsync(Generic, token, """{"enabled":true,"changesWhoSignsIn":true}""", (await GetAsync(Generic, token)).ETag);
+        Assert.Equal(HttpStatusCode.OK, on.StatusCode);
+        Assert.False((await GetAsync(Generic, token)).View.GetProperty("trustProviderTwoFactor").GetBoolean());
     }
 
     [Fact]

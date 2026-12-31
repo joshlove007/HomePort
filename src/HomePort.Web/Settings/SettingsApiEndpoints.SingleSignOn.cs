@@ -171,11 +171,18 @@ internal static partial class SettingsApiEndpoints
                 : Task.FromResult(NoProvider.ToProblem())), Area + "-provider", What, GroupLevels.Admin);
         DescribePatch<SingleSignOnProviderArea, SingleSignOnProviderChange>(settings.MapPatch($"/{Area}/{{provider}}",
             (string provider, AdminCall call, HttpRequest request, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken) =>
-                OidcPresets.Find(provider) is { } preset
-                    ? PatchAsync<SingleSignOnProviderArea, SingleSignOnProviderChange>(call, request, ifMatch, $"{Area}/{preset.Id}",
-                        (caller, cancel) => ReadProviderAsync(caller, preset, cancel),
-                        (caller, before, next, body, cancel) => SaveProviderAsync(caller, preset, before, next, body, cancel), rules, cancellationToken)
-                    : Task.FromResult(NoProvider.ToProblem())), Area + "-provider", What, rules.Write, GroupLevels.Admin);
+            {
+                if (OidcPresets.Find(provider) is not { } preset)
+                {
+                    return Task.FromResult(NoProvider.ToProblem());
+                }
+
+                var files = SecretFiles.UnknownCount;
+                return PatchAsync<SingleSignOnProviderArea, SingleSignOnProviderChange>(call, request, ifMatch, $"{Area}/{preset.Id}",
+                    (caller, cancel) => ReadProviderAsync(caller, preset, cancel),
+                    (caller, before, next, body, cancel) => SaveProviderAsync(caller, preset, before, next, body, files, cancel), rules, cancellationToken,
+                    async (body, sent, cancel) => files = await SecretFileAsync(call, preset, body, sent, cancel));
+            }), Area + "-provider", What, rules.Write, GroupLevels.Admin);
     }
 
     private static readonly AdminError NoProvider = new(StatusCodes.Status404NotFound, $"The providers are {string.Join(", ", OidcPresets.All.Select(preset => preset.Id))}.");
@@ -274,8 +281,24 @@ internal static partial class SettingsApiEndpoints
         };
     }
 
-    private static async Task<AdminError?> SaveProviderAsync(
-        AdminCall call, OidcPreset preset, SingleSignOnProviderArea before, SingleSignOnProviderArea next, SingleSignOnProviderChange body, CancellationToken cancellationToken)
+    /// <summary>
+    /// Whether the provider's secret file can be read, before the write lock: a slow folder would hold up every other
+    /// write. It only counts for the same reference, so a change in between is safe. A token never picks the file.
+    /// </summary>
+    private static async Task<SecretFiles> SecretFileAsync(
+        AdminCall call, OidcPreset preset, SingleSignOnProviderChange body, HashSet<string> sent, CancellationToken cancellationToken)
+    {
+        var provider = await Store(call).GetCheckedAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(preset.Id), cancellationToken);
+        if (!call.IsToken && sent.Contains(nameof(body.ClientSecretFile)))
+        {
+            provider.ClientSecretFile = body.ClientSecretFile?.Trim() ?? string.Empty;
+        }
+
+        return await SignInMethods.PrepareSaveAsync(call.Services.GetRequiredService<SecretStore>(), preset.Id, provider, cancellationToken);
+    }
+
+    private static async Task<AdminError?> SaveProviderAsync(AdminCall call, OidcPreset preset, SingleSignOnProviderArea before, SingleSignOnProviderArea next,
+        SingleSignOnProviderChange body, SecretFiles files, CancellationToken cancellationToken)
     {
         if (call.IsToken && (next.ClientSecretFile != before.ClientSecretFile || next.TrustProviderTwoFactor != before.TrustProviderTwoFactor || next.TwoFactorAcr != before.TwoFactorAcr))
         {
@@ -340,10 +363,19 @@ internal static partial class SettingsApiEndpoints
             return SignInChanges.PersonOnly("This provider's client secret is read from a file, so a person points it somewhere else, on its page.");
         }
 
-        var files = await SignInMethods.PrepareSaveAsync(call.Services.GetRequiredService<SecretStore>(), preset.Id, saved, cancellationToken);
+        OidcAdminRights.ForgetTrust(preset, stored, saved);
+        // It's on for a provider nobody set up yet. A token doesn't bring that along, nor by turning a provider on.
+        if (call.IsToken && ((saved.Enabled && !stored.Enabled) || !SameProvider(stored, saved)))
+        {
+            saved.TrustProviderTwoFactor = false;
+        }
+
         return await SaveSsoAsync(call, now => now.With(preset.Id, saved), body, files,
             () => OidcAdminActions.SaveProviderAsync(call, preset.Id, saved, body.ClientSecret ?? SecretStore.Masked, null, cancellationToken), cancellationToken);
     }
+
+    private static bool SameProvider(OidcProviderSettings a, OidcProviderSettings b) =>
+        (a.DiscoveryUrl.Trim(), a.TenantId.Trim(), a.ClientId.Trim()) == (b.DiscoveryUrl.Trim(), b.TenantId.Trim(), b.ClientId.Trim());
 
     /// <summary>What both single sign-on areas check around their save: what it does to who gets in, and what else needs it.</summary>
     private static async Task<AdminError?> SaveSsoAsync<TBody>(
@@ -352,11 +384,9 @@ internal static partial class SettingsApiEndpoints
     {
         var before = await OidcConfig.LoadAsync(Store(call), cancellationToken);
         var after = change(before);
-        if (!body.ChangesWhoSignsIn && OidcAdminRights.NewlyTrusted(before, after) is { Count: > 0 } trusted)
+        if (WhoSignsIn(call, OidcAdminRights.NewlyTrusted(before, after), body) is { } unasked)
         {
-            return HighRiskSignIn(call) ?? new AdminError(StatusCodes.Status409Conflict,
-                (call.Allows(AgentScopes.Read) ? $"This changes who says who somebody is at sign-in: {string.Join(", ", trusted)}." : "This changes who says who somebody is at sign-in.") +
-                " Send changesWhoSignsIn: true with the change if that's meant.", Code: "signin.changes-who-signs-in");
+            return unasked;
         }
 
         if (AdminRights(call, await OidcAdminRights.QuestionAsync(call.Db, Store(call), change, cancellationToken), body) is { } rights)

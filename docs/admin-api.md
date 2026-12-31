@@ -461,14 +461,18 @@ token needs **`signin:write`** instead of `config:apply`.
   (`403` `auth.owner-second-step`).
 - **High risk:** everything the page confirms with you needs `admin:high` from a token, so it lasts 24 hours at most.
   That's how HomePort's owner chose it for now, instead of a plan that waits for approval. `signin:write` alone is enough
-  for what the sign-in page says, the automatic redirect, a directory group mapping that makes nobody an Admin and lets
-  nobody new in, and recovery changes that let nobody do more. A signed-in person confirms with `currentPassword` or
+  for what the sign-in page says, the automatic redirect, a directory group mapping that makes nobody an Admin, lets
+  nobody new in and takes no Admin's rights or anybody's sign-in, and recovery changes that let nobody do more. A signed-in person confirms with `currentPassword` or
   `code`.
 - **Admin rights:** a change that may give people admin rights is `409` `signin.gives-admin-rights` and says who gets them,
-  where the page asks "Give admin rights?" and when the directory itself changes under such a mapping. Send
-  `"giveAdminRights": true` if it's meant.
+  where the page asks "Give admin rights?". Send `"giveAdminRights": true` if it's meant.
 - **Who signs in:** a new provider, turning one on, or another address, tenant or client for it is `409`
-  `signin.changes-who-signs-in`. Send `"changesWhoSignsIn": true` if it's meant.
+  `signin.changes-who-signs-in`. So is a directory that starts to check passwords, or one in use that gets other servers, another
+  port, `baseDn`, `userPrefix` or `userSuffix`. Send `"changesWhoSignsIn": true` if it's meant. Moving a directory in use needs
+  `giveAdminRights` as well: it decides whose password counts for Admins too.
+- **Trust stays with the old address:** when a provider's address, tenant or client changes, `trustProviderTwoFactor`,
+  `linkAdmins` and `trustUsernames` go off and `twoFactorAcr` is emptied. `pinnedKeys` stay. `trustProviderTwoFactor` is also off
+  after a token sets up a provider or turns one on. A person turns it on again.
 - **A way in stays:** `409` `signin.no-admin-left` when no Admin could sign in any more, `signin.redirect-depends` when the
   sign-in page goes straight to a provider nobody could use then, and `signin.ship-depends` when HomePort takes its people
   from SHIP and they couldn't sign in with it.

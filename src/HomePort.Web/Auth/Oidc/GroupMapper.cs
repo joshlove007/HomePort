@@ -20,31 +20,41 @@ internal static class GroupMapper
             return null;
         }
 
+        var table = Table(mappings);
+        return Pick(groups.Select(group => Find(table, group)?.Id), mode);
+    }
+
+    /// <summary>The mappings as they're looked up: trimmed, without case, the first of two spellings.</summary>
+    internal static Dictionary<string, int> Table(IReadOnlyDictionary<string, int> mappings)
+    {
         var table = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, id) in mappings)
         {
             table.TryAdd(key.Trim(), id);
         }
 
-        var matched = new List<int>();
-        foreach (var group in groups)
+        return table;
+    }
+
+    /// <summary>The mapping that counts for one group value, or null.</summary>
+    internal static (string Key, int Id)? Find(Dictionary<string, int> table, string group)
+    {
+        foreach (var variant in Variants(group))
         {
-            foreach (var variant in Variants(group))
+            if (table.TryGetValue(variant, out var id))
             {
-                if (table.TryGetValue(variant, out var id))
-                {
-                    matched.Add(id);
-                    break;
-                }
+                return (variant, id);
             }
         }
 
-        if (matched.Count == 0)
-        {
-            return null;
-        }
+        return null;
+    }
 
-        return mode switch
+    /// <summary>Which of somebody's mapped groups counts, in the order the provider lists them; null is one no mapping matches.</summary>
+    internal static int? Pick(IEnumerable<int?> mapped, string mode)
+    {
+        var matched = mapped.OfType<int>().ToList();
+        return matched.Count == 0 ? null : mode switch
         {
             OidcSettings.ModeHighest => matched.Min(),
             OidcSettings.ModeLowest => matched.Max(),

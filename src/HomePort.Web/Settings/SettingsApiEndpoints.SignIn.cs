@@ -122,10 +122,13 @@ internal static partial class SettingsApiEndpoints
         bool GiveAdminRights { get; }
     }
 
-    internal sealed class DirectoryChange : DirectoryArea, IConfirmed, IGivesAdminRights
+    internal sealed class DirectoryChange : DirectoryArea, IConfirmed, IGivesAdminRights, IChangesWhoSignsIn
     {
         /// <summary>Write-only; empty removes it. Needs <c>secrets:write</c>. Send it again when the servers change.</summary>
         public string? BindPassword { get; set; }
+
+        /// <summary>Confirms that the change may decide who signs in; without it, using the directory for passwords or pointing it somewhere else is refused.</summary>
+        public bool ChangesWhoSignsIn { get; set; }
 
         /// <summary>Confirms that the change may give people admin rights; without it, such a change is refused with who gets them.</summary>
         public bool GiveAdminRights { get; set; }
@@ -249,6 +252,13 @@ internal static partial class SettingsApiEndpoints
             : HighRiskSignIn(call) ?? new AdminError(StatusCodes.Status409Conflict,
                 (call.Allows(AgentScopes.Read) ? question.TrimEnd('.') + "." : "This gives people admin rights.") + " Send giveAdminRights: true with the change if that's meant.",
                 Code: "signin.gives-admin-rights");
+
+    /// <summary>The same for a change to who says who somebody is: <paramref name="names"/>, where a sign-in is checked.</summary>
+    private static AdminError? WhoSignsIn(AdminCall call, List<string> names, IChangesWhoSignsIn body) =>
+        names.Count == 0 || body.ChangesWhoSignsIn ? null
+            : HighRiskSignIn(call) ?? new AdminError(StatusCodes.Status409Conflict,
+                (call.Allows(AgentScopes.Read) ? $"This changes who says who somebody is at sign-in: {string.Join(", ", names)}." : "This changes who says who somebody is at sign-in.") +
+                " Send changesWhoSignsIn: true with the change if that's meant.", Code: "signin.changes-who-signs-in");
 
     private static AdminError? HighRiskSignIn(AdminCall call) =>
         call.HighRisk("Changing how people sign in", "This change to how people sign in is High risk: it needs a token with admin:high, or a person.");
@@ -391,9 +401,10 @@ internal static partial class SettingsApiEndpoints
         ldap.BaseDn = next.BaseDn ?? string.Empty;
         ldap.DirectoryType = next.DirectoryType!;
         ldap.VerifyCertificate = next.VerifyCertificate;
-        if (AdminRights(call, DirectoryGroupsAdmin.GivesAdminRights(stored, ldap), body) is { } rights)
+        if ((WhoSignsIn(call, SigninSettingsAdmin.ChangesWhoSignsIn(stored, ldap) ? ["the directory"] : [], body)
+            ?? AdminRights(call, await DirectoryGroupsAdmin.GivesAdminRightsAsync(call.Db, stored, ldap, cancellationToken), body)) is { } unasked)
         {
-            return rights;
+            return unasked;
         }
 
         var signin = await store.GetCheckedAsync<SigninSettings>(SigninSettings.Section, cancellationToken);

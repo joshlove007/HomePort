@@ -37,8 +37,7 @@ internal static class OidcAdminRights
     /// <summary>Who gets admin rights under <paramref name="after"/> but not under <paramref name="before"/>, over every provider that's on; null when nobody does.</summary>
     public static string? Question(OidcConfig before, OidcConfig after, IReadOnlyList<Group> groups)
     {
-        var had = Grants(before, groups);
-        var gained = Grants(after, groups).Select(grant => grant.Without(had)).Where(grant => grant.Existing || grant.New).ToList();
+        var gained = Gains(before, after, groups);
         var linked = LinksAdmins(before);
         var links = LinksAdmins(after).Where(l => !linked.Contains(l)).Select(l => l.Name).Distinct(StringComparer.Ordinal).ToList();
         if (gained.Count == 0 && links.Count == 0)
@@ -74,69 +73,131 @@ internal static class OidcAdminRights
         return $"With these settings, {Join(parts, "and")}.{others} Admins control all of HomePort and Co-Admins most of it: only confirm if you trust them with that.";
     }
 
-    /// <summary>One way to admin rights: a provider's group, or no group for whoever no mapping matches.</summary>
-    /// <param name="Source">The provider, where it's found and the claim: the same group name elsewhere is other people.</param>
-    /// <param name="KeptOut">The mapped groups whose members don't get them this way, because that mapping gives them less.</param>
+    /// <summary>People who get admin rights they didn't have before.</summary>
+    /// <param name="Group">Their mapped group, or null for whoever no mapping matches.</param>
     /// <param name="Existing">Accounts that are there already get them too.</param>
     /// <param name="New">New accounts get them.</param>
-    private sealed record Grant(string Source, HashSet<string> KeptOut, string? Group, int Level, bool Existing, bool New)
+    private sealed record Gain(string? Group, int Level, bool Existing, bool New);
+
+    /// <summary>What a provider makes of somebody's groups, as sign-in does.</summary>
+    private sealed record Rules(string Where, string Claim, Dictionary<string, int> Table, string Mode, bool Updates, bool Creates, Func<int?, int> Level)
     {
-        /// <summary>What's left of this when <paramref name="had"/> was already so.</summary>
-        public Grant Without(List<Grant> had)
-        {
-            // One that kept people out who aren't kept out any more was for fewer people.
-            var same = had.Where(g => g.Source == Source && string.Equals(g.Group, Group, StringComparison.OrdinalIgnoreCase) && g.Level <= Level &&
-                g.KeptOut.IsSubsetOf(KeptOut)).ToList();
-            return this with { Existing = Existing && !same.Exists(g => g.Existing), New = New && !same.Exists(g => g.New) };
-        }
+        public static Rules Of(OidcPreset preset, OidcProviderSettings provider, OidcSettings shared, IReadOnlyList<Group> groups) => new(
+            Place(preset, provider), preset.GroupClaimFor(provider, shared),
+            // The provider's own mappings, else the shared ones. SHIP only sends groups when they're asked for.
+            preset.Id == OidcPresets.Ship && !preset.ScopesFor(provider).Contains("groups") ? []
+                : GroupMapper.Table(provider.GroupMappings is { Count: > 0 } own ? own : shared.GroupMappings ?? []),
+            shared.GroupMappingMode, provider.ShouldUpdateGroups(shared), shared.AutoCreateUsers,
+            mapped => GroupMappingRows.GroupSignInGives(mapped, shared.DefaultGroupId, groups));
+
+        /// <summary>The level an account that's there gets, or null when it keeps its own.</summary>
+        public int? ForExisting(int? mapped) => Updates && mapped is not null ? Level(mapped) : null;
+
+        /// <summary>The level a new account starts at, or null when nobody gets one.</summary>
+        public int? ForNew(int? mapped) => Creates ? Level(mapped) : null;
     }
 
-    private static List<Grant> Grants(OidcConfig config, IReadOnlyList<Group> groups)
+    /// <summary>
+    /// Compares what everybody would become before and after, with sign-in's own mapping. One or two groups are enough to
+    /// show any gain: the one that decides afterwards, and one that kept somebody out before.
+    /// </summary>
+    private static List<Gain> Gains(OidcConfig before, OidcConfig after, IReadOnlyList<Group> groups)
     {
-        var grants = new List<Grant>();
-        foreach (var (preset, provider) in config.UsableProviders())
+        var gains = new List<Gain>();
+        foreach (var (preset, provider) in after.UsableProviders())
         {
-            var shared = config.Global;
-            var place = Place(preset, provider);
-            var claim = preset.GroupClaimFor(provider, shared);
-            // As sign-in takes them: the provider's own, else the shared ones, and the first of two spellings.
-            var mappings = (provider.GroupMappings is { Count: > 0 } own ? own : shared.GroupMappings ?? [])
-                .GroupBy(m => m.Key.Trim(), StringComparer.OrdinalIgnoreCase)
-                .Select((same, at) => (Group: same.Key, Id: same.First().Value, At: at, Level: GroupMappingRows.GroupSignInGives(same.First().Value, shared.DefaultGroupId, groups))).ToList();
-            // SHIP only sends groups when they're asked for.
-            if (preset.Id == OidcPresets.Ship && !preset.ScopesFor(provider).Contains("groups"))
-            {
-                mappings = [];
-            }
+            var next = Rules.Of(preset, provider, after.Global, groups);
+            // Another address is other people. So are the same group names in another claim, whose groups there can be anything.
+            var old = before.IsUsable(preset.Id) ? Rules.Of(preset, before.GetProvider(preset.Id), before.Global, groups) : null;
+            old = old?.Where == next.Where ? old : null;
+            var sameClaim = old is not null && string.Equals(old.Claim, next.Claim, StringComparison.Ordinal);
+            var worstNew = old is null || !old.Creates ? (int?)null : old.Table.Values.Select(id => old.Level(id)).Append(old.Level(null)).Max();
 
-            foreach (var mapping in mappings)
+            var values = Values(next.Table.Keys.Concat(sameClaim ? old!.Table.Keys : []));
+            var known = values is not null;
+            var each = (values ?? [.. next.Table.Keys])
+                .Select(value => (Is: GroupMapper.Find(next.Table, value), Was: sameClaim ? GroupMapper.Find(old!.Table, value)?.Id : null))
+                .Select(v => (v.Is?.Key, Is: v.Is?.Id, v.Was)).Distinct().ToList();
+            var others = each.Select(v => (v.Is, v.Was)).Distinct().ToList();
+
+            // Nobody's groups, then each one alone, and with another before or after it.
+            Compare(null, null, null);
+            foreach (var one in each)
             {
-                // Who else is in another mapped group, as GroupMapper.Map decides: the largest id, the smallest, or the first
-                // one the provider lists, which can be either.
-                var less = KeptOut(mapping.Level, other => shared.GroupMappingMode switch
+                Compare(one.Key, one.Is, one.Was);
+                if (one.Is is not { } decides || !Privileged(next.Level(decides)))
                 {
-                    OidcSettings.ModeLowest => other > mapping.Id,
-                    OidcSettings.ModeHighest => other < mapping.Id,
-                    _ => true,
-                });
-                Add(new($"{place}\n{claim}", less, mapping.Group, mapping.Level, provider.ShouldUpdateGroups(shared), shared.AutoCreateUsers));
+                    continue;
+                }
+
+                foreach (var other in others)
+                {
+                    foreach (var (first, second) in new[] { ((one.Is, one.Was), other), (other, (one.Is, one.Was)) })
+                    {
+                        if (GroupMapper.Pick([first.Item1, second.Item1], next.Mode) == decides)
+                        {
+                            Compare(one.Key, decides, old is null ? null : GroupMapper.Pick([first.Item2, second.Item2], old.Mode));
+                        }
+                    }
+                }
             }
 
-            var rest = GroupMappingRows.GroupSignInGives(null, shared.DefaultGroupId, groups);
-            Add(new(place, KeptOut(rest, _ => true), null, rest, Existing: false, shared.AutoCreateUsers));
-
-            HashSet<string> KeptOut(int level, Func<int, bool> wins) =>
-                mappings.Where(m => m.Level > level && wins(m.Id)).Select(m => $"{claim}\n{m.Group}").ToHashSet(StringComparer.OrdinalIgnoreCase);
+            void Compare(string? group, int? mapped, int? was)
+            {
+                var hadExisting = known && sameClaim ? old!.ForExisting(was) : null;
+                var hadNew = known && sameClaim ? old!.ForNew(was) : known ? worstNew : null;
+                var (existing, fresh) = (Gained(next.ForExisting(mapped), hadExisting), Gained(next.ForNew(mapped), hadNew));
+                if (existing || fresh)
+                {
+                    gains.Add(new(mapped is null ? null : group, next.Level(mapped), existing, fresh));
+                }
+            }
         }
 
-        return grants;
+        // One line for a group, whichever way its people get there.
+        return [.. gains.GroupBy(gain => (Group: gain.Group?.ToUpperInvariant(), gain.Level))
+            .Select(same => same.First() with { Existing = same.Any(gain => gain.Existing), New = same.Any(gain => gain.New) })];
 
-        void Add(Grant grant)
+        static bool Privileged(int level) => GroupLevels.Allows(level, GroupLevels.CoAdmin);
+
+        static bool Gained(int? now, int? had) => now is { } level && Privileged(level) && !(had <= level);
+    }
+
+    /// <summary>More than this many ways to write the mapped groups aren't compared: every mapping to admin rights is asked about then.</summary>
+    private const int MaxValues = 5000;
+
+    /// <summary>
+    /// Every kind of group value that <paramref name="keys"/> tell apart, or null when that's too many. A provider may send one
+    /// group as <c>/guests/admins</c>, <c>DOMAIN\admins</c> or <c>admins@example.com</c>, and the most specific mapping counts
+    /// (<see cref="GroupMapper.Variants"/>). So the parts around the same name are combined in every way.
+    /// </summary>
+    private static List<string>? Values(IEnumerable<string> keys)
+    {
+        var all = keys.Where(key => key.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var values = new HashSet<string>(all, StringComparer.OrdinalIgnoreCase);
+        foreach (var same in all.Select(Parts).GroupBy(parts => parts.Name, StringComparer.OrdinalIgnoreCase))
         {
-            if (GroupLevels.Allows(grant.Level, GroupLevels.CoAdmin))
+            var (paths, domains, ends) = (Ways(same.Select(p => p.Path)), Ways(same.Select(p => p.Domain)), Ways(same.Select(p => p.End)));
+            if (values.Count + ((long)paths.Count * domains.Count * ends.Count) > MaxValues)
             {
-                grants.Add(grant);
+                return null;
             }
+
+            values.UnionWith(from path in paths from domain in domains from end in ends select path + domain + same.Key + end);
+        }
+
+        return [.. values];
+
+        static List<string> Ways(IEnumerable<string> parts) => [.. parts.Append(string.Empty).Distinct(StringComparer.OrdinalIgnoreCase)];
+
+        static (string Path, string Domain, string Name, string End) Parts(string key)
+        {
+            var name = key.LastIndexOf('/') + 1;
+            var (path, rest) = (key[..name], key[name..]);
+            var domain = rest.LastIndexOf('\\') + 1;
+            var (prefix, tail) = (rest[..domain], rest[domain..]);
+            var at = tail.IndexOf('@', StringComparison.Ordinal);
+            return at < 0 ? (path, prefix, tail, string.Empty) : (path, prefix, tail[..at], tail[at..]);
         }
     }
 
@@ -177,16 +238,38 @@ internal static class OidcAdminRights
         }
 
         return names;
+    }
 
-        static (string?, string, string) Target(OidcPreset preset, OidcProviderSettings provider) =>
-            (preset.DiscoveryUrlFor(provider), provider.TenantId.Trim(), provider.ClientId.Trim());
+    private static (string?, string, string) Target(OidcPreset preset, OidcProviderSettings provider) =>
+        (preset.DiscoveryUrlFor(provider), provider.TenantId.Trim(), provider.ClientId.Trim());
+
+    /// <summary>
+    /// Takes back from <paramref name="next"/> what was trusted at the address, tenant or client of <paramref name="stored"/> when
+    /// it leads somewhere else now: its second step counting, linking Admins, and linking by unverified names. What one save
+    /// turns on anew stays on. The old <c>acr</c> value goes too, except SHIP's own word. Pinned keys stay: they only refuse.
+    /// </summary>
+    public static void ForgetTrust(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings next)
+    {
+        // Nobody could sign in with half a provider, so that's still being set up.
+        if (Target(preset, stored) == Target(preset, next) || preset.DiscoveryUrlFor(stored) is null || stored.ClientId.Trim().Length == 0)
+        {
+            return;
+        }
+
+        next.TrustProviderTwoFactor &= !stored.TrustProviderTwoFactor;
+        next.LinkAdmins &= !stored.LinkAdmins;
+        next.TrustUsernames &= !stored.TrustUsernames;
+        if (next.TwoFactorAcr == stored.TwoFactorAcr && !(preset.Id == OidcPresets.Ship && next.TwoFactorAcr == ShipMode.SecondStepAcr))
+        {
+            next.TwoFactorAcr = string.Empty;
+        }
     }
 
     private static string Place(OidcPreset preset, OidcProviderSettings provider) => $"{preset.Id}\n{provider.DiscoveryUrl.Trim()}\n{provider.TenantId.Trim()}";
 
-    private static string? Names(IEnumerable<Grant> grants)
+    private static string? Names(IEnumerable<Gain> gains)
     {
-        var names = grants.Select(g => g.Group!).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).Select(name => $"\"{name}\"").ToList();
+        var names = gains.Select(g => g.Group!).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).Select(name => $"\"{name}\"").ToList();
         return names.Count == 0 ? null : Join(names, "or");
     }
 
