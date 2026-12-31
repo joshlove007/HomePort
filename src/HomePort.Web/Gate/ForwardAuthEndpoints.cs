@@ -161,8 +161,9 @@ internal static class ForwardAuthEndpoints
 
         var threshold = await ThresholdAsync(http, query["group"].FirstOrDefault(), GroupLevels.AnySignedIn, cancellationToken);
         // As with app=: the Organizr cookie doesn't count on another site's request. Without the app's name (no proxy said
-        // it), only pages on the cookie's own domain are the app's.
-        var appHost = new HostString(Hosting.TrustedProxy.ForwardedHost(http) ?? string.Empty).Host;
+        // it), the app is on the cookie's own domain or, when only HomePort's host has the cookie, there on another port.
+        var appHost = Hosting.TrustedProxy.ForwardedHost(http) is { } forwarded ? new HostString(forwarded).Host
+            : Uri.TryCreate(SignInLinks.PortalBase(http), UriKind.Absolute, out var portal) ? portal.IdnHost : string.Empty;
         var crossSite = GateRules.IsCrossSite(http.Request, appHost, http.RequestServices.GetRequiredService<GateConfig>().SharedCookieDomain);
         var caller = await ForwardAuthCaller.ResolveAsync(http, allowApiKey: false, allowCompatCookie: !crossSite, cancellationToken);
         if (GroupLevels.Allows(caller.GroupId, threshold))

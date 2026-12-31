@@ -33,18 +33,24 @@ internal static partial class PageConnectionOrigin
         return Task.CompletedTask;
     });
 
+    /// <summary>
+    /// The part of the scheme that has to match: an http page on an https request doesn't. An https page on a request that
+    /// looks like http is fine, because a proxy may not say that the browser used https.
+    /// </summary>
+    internal static bool IsHttpPageOnHttps(HttpRequest request, Uri page) => request.IsHttps && page.Scheme == Uri.UriSchemeHttp;
+
     private static bool IsOwn(HttpContext http, string origin, string fetchSite) =>
         origin.Length > 0 ? IsOwnAddress(http, origin) : fetchSite is "" or "same-origin" or "none";
 
     /// <summary>
     /// Whether <paramref name="origin"/> is the address this request came to: its <c>Host</c> with the port (so every name
     /// HomePort answers to counts, each for itself), the host a trusted proxy names, or <c>PublicUrl</c>, for a proxy that
-    /// passes the host on without its port. The scheme isn't compared: a proxy may not say that the browser used https.
+    /// passes the host on without its port. Of the scheme only <see cref="IsHttpPageOnHttps"/> counts.
     /// <c>PublicUrl</c> is read each time, so a changed address counts at once.
     /// </summary>
     private static bool IsOwnAddress(HttpContext http, string origin)
     {
-        if (!Uri.TryCreate(origin, UriKind.Absolute, out var page) || page.Scheme is not ("http" or "https"))
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var page) || page.Scheme is not ("http" or "https") || IsHttpPageOnHttps(http.Request, page))
         {
             return false;
         }
