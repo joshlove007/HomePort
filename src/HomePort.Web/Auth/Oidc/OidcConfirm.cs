@@ -178,7 +178,8 @@ internal static partial class OidcConfirm
         }
 
         // While HomePort follows SHIP, nobody else says who somebody is, also where a second step isn't asked for.
-        if (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken) && !await ShipDirectory.ShipMode.IsShipAsync(db, providerId, tokenIssuer, cancellationToken))
+        var following = await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken);
+        if (following && !await ShipDirectory.ShipMode.IsShipAsync(db, providerId, tokenIssuer, cancellationToken))
         {
             return Back(returnUrl, "unavailable");
         }
@@ -194,8 +195,9 @@ internal static partial class OidcConfirm
         var info = OidcSessionInfo.From(providerId, redeemed.IdClaims, OidcAssurance.ByProvider, null);
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         var started = DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs);
-        // A provider that reports auth_time must show the person signed in just now, not an older sign-in replayed.
-        if (info.AuthTime is { } authTime && authTime < (started - Skew).UtcDateTime)
+        // A provider that reports auth_time must show the person signed in just now, not an older sign-in replayed. SHIP always
+        // reports it, so the one HomePort follows has to; others may leave it out.
+        if (info.AuthTime is { } authTime ? authTime < (started - Skew).UtcDateTime : following)
         {
             return Back(returnUrl, "stale");
         }

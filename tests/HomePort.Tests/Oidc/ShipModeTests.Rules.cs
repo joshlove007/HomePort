@@ -145,6 +145,7 @@ public sealed partial class ShipModeTests
     [InlineData("password only")]
     [InlineData("somebody else")]
     [InlineData("an older sign-in")]
+    [InlineData("no sign-in time")]
     [InlineData("SHIP says no")]
     [InlineData("turned off meanwhile")]
     public async Task Without_ships_proof_for_the_same_person_the_code_is_still_needed(string answer)
@@ -162,6 +163,11 @@ public sealed partial class ShipModeTests
         if (answer != "password only")
         {
             _test.Idp.Claims["acr"] = "mfa";
+        }
+
+        if (answer != "no sign-in time")
+        {
+            _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().ToUnixTimeSeconds();
         }
 
         if (answer == "an older sign-in")
@@ -211,6 +217,57 @@ public sealed partial class ShipModeTests
         Assert.Equal("/signin", none.Headers.Location!.OriginalString);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task With_ship_down_the_button_says_whats_left_instead_of_going_there(bool hangs)
+    {
+        using var client = _test.Client();
+        await AtTheCodeAsync(client);
+        (_test.Idp.DiscoveryDown, _test.Idp.DiscoveryHangs) = (!hangs, hangs);
+
+        using var response = await client.GetAsync(new Uri(OidcShipStep.Path, UriKind.Relative), Ct);
+
+        await SaysWhatsLeftAsync(response, "SHIP can't be reached", "Back to the code");
+    }
+
+    [Theory]
+    [InlineData("down", "SHIP can't be reached", "Back to the code")]
+    [InlineData("unknown", "Check that you chose your own account", "Back to the code")]
+    [InlineData("late", "longer than 10 minutes", "Sign in again")]
+    public async Task Whatever_goes_wrong_on_the_way_back_says_whats_left(string problem, string says, string button)
+    {
+        using var client = _test.Client();
+        await AtTheCodeAsync(client);
+        var authorize = await AskShipInsteadAsync(client);
+        _test.Idp.Claims = FakeIdp.Person(Guid.NewGuid().ToString(), "nobody", null);
+        _test.Idp.Claims["acr"] = "mfa";
+        _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().ToUnixTimeSeconds();
+        if (problem == "down")
+        {
+            _test.Idp.TokenError = (HttpStatusCode.ServiceUnavailable, "{}");
+        }
+
+        if (problem == "late")
+        {
+            _test.Time.Advance(TimeSpan.FromMinutes(11));
+        }
+
+        using var response = await BackAsync(client, authorize);
+
+        await SaysWhatsLeftAsync(response, says, button);
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+    }
+
+    private static async Task SaysWhatsLeftAsync(HttpResponseMessage response, string says, string button)
+    {
+        Assert.Null(response.Headers.Location);
+        var page = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Contains(says, page, StringComparison.Ordinal);
+        Assert.Contains("recovery codes", page, StringComparison.Ordinal);
+        Assert.Contains(button, page, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Going_through_ship_gives_no_new_tries_for_wrong_codes()
     {
@@ -223,6 +280,7 @@ public sealed partial class ShipModeTests
 
         var authorize = await AskShipInsteadAsync(client);
         _test.Idp.Claims["acr"] = "mfa";
+        _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().ToUnixTimeSeconds();
         using (await BackAsync(client, authorize))
         {
         }
@@ -354,7 +412,13 @@ public sealed partial class ShipModeTests
         using var denied = await DeniedAsync(client, await StartConfirmAsync(), reason);
         Assert.Contains(result, denied.Headers.Location!.OriginalString, StringComparison.Ordinal);
 
+        // SHIP always says when they signed in, so an answer that doesn't confirms nothing.
         _test.Idp.Claims["acr"] = "mfa";
+        using var undated = await BackAsync(client, await StartConfirmAsync());
+        Assert.Contains("confirm=stale", undated.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        Assert.Null(await _test.WithDbAsync(db => db.Sessions.Select(s => s.ConfirmedProvider).SingleAsync(Ct)));
+
+        _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().ToUnixTimeSeconds();
         using var done = await BackAsync(client, await StartConfirmAsync());
         Assert.Equal(OidcPresets.Ship, await _test.WithDbAsync(db => db.Sessions.Select(s => s.ConfirmedProvider).SingleAsync(Ct)));
     }

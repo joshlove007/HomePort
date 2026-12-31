@@ -118,6 +118,11 @@ internal static partial class OidcFlow
         catch (OidcSignInException exception)
         {
             LogSignInFailed(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcFlow)), providerId, exception.Message);
+            if (OidcShipStep.Answered(http) is { } asked)
+            {
+                return OidcShipStep.Failed(http, asked, exception);
+            }
+
             return OidcErrors.Page(http, exception.Message);
         }
     }
@@ -135,6 +140,11 @@ internal static partial class OidcFlow
         var expired = stateMatches && pending!.IsExpired(Now(http));
         var use = stateMatches && !expired ? pending!.TryConsume(http) : StateUse.AlreadyUsed;
         var firstUse = use == StateUse.Consumed;
+        if (stateMatches && pending!.SecondStepFor is not null)
+        {
+            // Whatever goes wrong from here on ends on the page that says what's left.
+            OidcShipStep.Answer(http, pending);
+        }
 
         // A re-check of a signed-in session (prompt=none) that this browser started: its own rules, errors included.
         if (firstUse && pending!.Recheck is not null)
@@ -158,7 +168,7 @@ internal static partial class OidcFlow
         {
             if (firstUse && pending!.SecondStepFor is not null)
             {
-                return OidcShipStep.Refused(http, providerId, query["error_description"]);
+                return OidcShipStep.Refused(http, pending, query["error_description"]);
             }
 
             if (firstUse && pending is { Retried: true } && query["error"] == "access_denied" &&
@@ -266,7 +276,7 @@ internal static partial class OidcFlow
         if (pending.SecondStepFor is not null && !following)
         {
             // Turned off meanwhile: before anything is linked or made for whoever this is.
-            return OidcShipStep.Refused(http, providerId, null);
+            return OidcShipStep.Refused(http, pending, null);
         }
 
         var user = following
@@ -284,7 +294,7 @@ internal static partial class OidcFlow
             !await OidcShipStep.IsProvedAsync(db, pending, secondStepFor, user, provider, redeemed, cancellationToken))
         {
             await AuditAsync(db, now, secondStepFor, null, "signin.oidc-refused", $"{providerId} didn't confirm a second step for this account, asked in place of the HomePort code", cancellationToken);
-            return OidcShipStep.Refused(http, providerId, null);
+            return OidcShipStep.Refused(http, pending, null);
         }
 
         var stamp = user?.SecurityStamp;

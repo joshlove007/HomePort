@@ -15,7 +15,14 @@ internal static partial class OidcShipStep
     /// <summary>Under the sign-in page, where the cookie that names the waiting code step is sent.</summary>
     public const string Path = "/signin/ship-second-step";
 
+    // SHIP down shouldn't keep somebody waiting for the page that says what else there is.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
+
+    private static readonly object AnswerKey = new();
+
     private const string CodePage = AuthSetup.SignInPath + "?" + OidcTwoStep.QueryFlag + "=1";
+
+    private const string Unreachable = "SHIP can't be reached right now.";
 
     private const string CantAsk = "This SHIP can't be asked for a second step. Updating SHIP can fix that.";
 
@@ -46,19 +53,20 @@ internal static partial class OidcShipStep
         try
         {
             await ShipMode.UseSecondStepAcrAsync(db, providerId, provider, cancellationToken);
-            async Task<string?> AcrAsync(bool fresh) => OidcAssurance.RetryAcr(provider,
-                await services.GetRequiredService<OidcHttp>().GetDiscoveryAsync(preset.DiscoveryUrlFor(provider) ?? string.Empty, fresh, cancellationToken));
-            // Fresh when it can't: SHIP may have been updated since because of this.
-            return (await AcrAsync(fresh: false) ?? await AcrAsync(fresh: true)) is { } acr
+            // Read again now: the sign-in a moment ago saved it, but SHIP may be down since, or updated because of this.
+            using var patience = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            patience.CancelAfter(Patience);
+            var discovery = await services.GetRequiredService<OidcHttp>().GetDiscoveryAsync(preset.DiscoveryUrlFor(provider) ?? string.Empty, fresh: true, patience.Token);
+            return OidcAssurance.RetryAcr(provider, discovery) is { } acr
                 ? Results.Redirect(await OidcFlow.StartAsync(http, preset, provider, entry.ReturnUrl, linkUserId: null,
                     new OidcStartOptions(Prompt: "login", AcrValues: acr, Retried: true, MaxAge: 0, SecondStepFor: entry.UserId, SecondStepKey: key)))
-                : Page(http, CantAsk);
+                : Page(http, CantAsk, key);
         }
         catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidOperationException or UriFormatException or OidcSignInException
-            or OidcConfigurationException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+            or OidcConfigurationException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
             LogFailed(Logger(http), providerId, exception.Message);
-            return Page(http, "SHIP can't be reached right now.");
+            return Page(http, Unreachable, key);
         }
     }
 
@@ -72,22 +80,38 @@ internal static partial class OidcShipStep
         }
 
         await ShipMode.UseSecondStepAcrAsync(db, pending.Provider, provider, cancellationToken);
-        // As for confirming a sensitive action (OidcConfirm): a sign-in SHIP dates before this began isn't an answer to it.
+        // This stands in for the HomePort code, so it has to be certain that they signed in just now: asked with max_age, SHIP
+        // always says when (auth_time), and an answer that doesn't, or dates it before this began, isn't good enough.
         var signedInAt = OidcSessionInfo.From(pending.Provider, redeemed.IdClaims, null, null).AuthTime;
         return OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr) &&
-            (signedInAt is null || signedInAt >= (DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs) - OidcConfirm.Skew).UtcDateTime);
+            signedInAt >= (DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs) - OidcConfirm.Skew).UtcDateTime;
     }
 
     /// <summary>SHIP said no, with its own <paramref name="reason"/> when it gave one, or its answer didn't prove it.</summary>
-    public static IResult Refused(HttpContext http, string providerId, string? reason)
+    public static IResult Refused(HttpContext http, OidcPending pending, string? reason)
     {
-        LogFailed(Logger(http), providerId, "no second step was confirmed for the person who was asked for their HomePort code");
-        return Page(http, "SHIP didn't confirm a second step for the account you're signing in to." + (string.IsNullOrWhiteSpace(reason) ? null : $" SHIP says: \"{reason.Trim()}\""));
+        LogFailed(Logger(http), pending.Provider, "no second step was confirmed for the person who was asked for their HomePort code");
+        return Page(http, "SHIP didn't confirm a second step for the account you're signing in to." + (string.IsNullOrWhiteSpace(reason) ? null : $" SHIP says: \"{reason.Trim()}\""), pending.SecondStepKey);
     }
 
-    private static IResult Page(HttpContext http, string what) => OidcErrors.Page(http,
-        what + " You can still enter one of your HomePort recovery codes in place of the code, or ask another Admin to help. If you run this HomePort, the Local account gets you in too.",
-        retry: CodePage, retryText: "Back to the code");
+    /// <summary>Remembers for this request that it's the answer to <paramref name="pending"/>, for <see cref="Failed"/>.</summary>
+    public static void Answer(HttpContext http, OidcPending pending) => http.Items[AnswerKey] = pending;
+
+    public static OidcPending? Answered(HttpContext http) => http.Items[AnswerKey] as OidcPending;
+
+    /// <summary>The answer couldn't be used: SHIP went down, it came too late, or it's about somebody HomePort doesn't let in.</summary>
+    public static IResult Failed(HttpContext http, OidcPending pending, OidcSignInException exception) => Page(http,
+        exception is OidcProviderUnreachableException ? Unreachable : $"The sign-in at SHIP didn't work here: \"{exception.Message}\" Check that you chose your own account there.",
+        pending.SecondStepKey);
+
+    // Back to the code while it still waits; after that, signing in starts over.
+    private static IResult Page(HttpContext http, string what, string? key)
+    {
+        var waits = http.RequestServices.GetRequiredService<TwoFactorPending>().Get(key) is not null;
+        return OidcErrors.Page(http,
+            what + " You can still enter one of your HomePort recovery codes in place of the code, or ask another Admin to help. If you run this HomePort, the Local account gets you in too.",
+            retry: waits ? CodePage : null, retryText: waits ? "Back to the code" : "Sign in again");
+    }
 
     private static ILogger Logger(HttpContext http) => http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcShipStep));
 
