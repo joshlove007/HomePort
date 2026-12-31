@@ -40,7 +40,7 @@ internal sealed record ShipUndoRow(int UserId, string Name, string What, bool Ch
 }
 
 /// <summary>Turning "Users and groups from SHIP" on and off, and approving what waits. Only ever an Admin's own click.</summary>
-internal static class ShipSwitch
+internal static partial class ShipSwitch
 {
     public const string OnAction = "oidc.ship-on";
     public const string OffAction = "oidc.ship-off";
@@ -162,7 +162,9 @@ internal static class ShipSwitch
             backup = file!.Name;
         }
 
-        return await AdminPage.RunAsCallerAsync(scopes, caller, time, async (services, admin) =>
+        // One write: the mode, the copy and everybody's level, so nobody signs in by the new rules with an old level. If any
+        // of it fails, nothing happened.
+        async Task<AdminError?> StartAsync() => await AdminPage.RunAsCallerAsync(scopes, caller, time, async (services, admin) =>
         {
             if (await CheckAsync(services, admin) is { } changed)
             {
@@ -181,10 +183,11 @@ internal static class ShipSwitch
 
             await db.SaveChangesAsync(cancellationToken);
             await ShipCopy.ClearAsync(db, cancellationToken);
-            await ShipCopy.StoreAsync(db, snapshot, now, cancellationToken);
+            var copy = await ShipCopy.CompareAsync(db, snapshot, now, cancellationToken);
+            await ShipCopy.WriteAsync(db, copy, cancellationToken);
             var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
             (settings.On, settings.Issuer) = (true, issuer);
-            await ShipCopy.RememberNestedAsync(db, settings, await ShipCopy.ReadAsync(db, cancellationToken), cancellationToken);
+            ShipCopy.RememberNested(settings, copy.Groups!);
             await store.SaveAsync(ShipDirectorySettings.Section, settings, cancellationToken);
             await store.SaveAsync(ShipDirectoryState.Section, new ShipDirectoryState { Issuer = issuer, Cursor = snapshot.Cursor, CursorAt = now, SnapshotAt = now }, cancellationToken);
             try
@@ -200,6 +203,17 @@ internal static class ShipSwitch
             await db.SaveChangesAsync(cancellationToken);
             return null;
         });
+
+        try
+        {
+            return await StartAsync();
+        }
+        catch (Exception exception) when (exception is DbUpdateException or Microsoft.Data.Sqlite.SqliteException or InvalidOperationException)
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            LogNotStarted(scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ShipSwitch)), exception);
+            return new(StatusCodes.Status500InternalServerError, "HomePort couldn't bring everybody up to date, so it still doesn't follow SHIP and nothing changed. HomePort's log says more.");
+        }
     }
 
     /// <summary>Says yes to losses and matches that wait. Each only as it was on the page.</summary>
@@ -421,4 +435,7 @@ internal static class ShipSwitch
         await UserRules.RevokeSessionsAsync(db, user.Id, now, cancellationToken);
         await db.Entry(user).ReloadAsync(cancellationToken);
     }
+
+    [LoggerMessage(EventId = 784, Level = LogLevel.Error, Message = "SHIP directory: couldn't start following SHIP")]
+    private static partial void LogNotStarted(ILogger logger, Exception exception);
 }

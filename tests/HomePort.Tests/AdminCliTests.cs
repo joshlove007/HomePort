@@ -328,7 +328,7 @@ public sealed class AdminCliTests : IDisposable
         Assert.False(File.Exists(tokenFile));
         Assert.Contains("Created the Admin account root", output, StringComparison.Ordinal);
         Assert.Contains("Next steps:", output, StringComparison.Ordinal);
-        Assert.Contains("Moving from Organizr? Its import keeps Organizr's user ids", output, StringComparison.Ordinal);
+        Assert.Contains("Moving from Organizr? Its import leaves this account as it is", output, StringComparison.Ordinal);
         // The password form, even with single sign-on set to redirect automatically.
         Assert.Contains("/signin?local=1", output, StringComparison.Ordinal);
         Assert.DoesNotContain("already", output, StringComparison.Ordinal);

@@ -333,8 +333,9 @@ internal static class UserRules
     }
 
     /// <summary>
-    /// Removes the user's sessions, SSO links and per-user secrets (two-factor, Plex token), then the user. Their speed
-    /// test results stay (admins see them) but are detached, so a later account with the same id doesn't inherit them.
+    /// Removes the user's sessions, SSO links and per-user secrets (two-factor, Plex token), takes them out of every app's
+    /// "Also allow these users", then removes the user. Their speed test results stay (admins see them) but are
+    /// detached, so a later account with the same id doesn't inherit them.
     /// </summary>
     public static async Task DeleteAsync(HomePortDb db, User user, CancellationToken cancellationToken)
     {
@@ -345,6 +346,11 @@ internal static class UserRules
         await db.SpeedtestResults.Where(r => r.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(r => r.UserId, (int?)null), cancellationToken);
         await db.ChatMessages.Where(m => m.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(m => m.UserId, (int?)null), cancellationToken);
         await db.Invites.Where(i => i.CreatedByUserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(i => i.CreatedByUserId, (int?)null), cancellationToken);
+        foreach (var app in (await db.GatedApps.ToListAsync(cancellationToken)).Where(a => a.AllowedUserIds.Contains(user.Id)))
+        {
+            app.AllowedUserIds = [.. app.AllowedUserIds.Where(id => id != user.Id)];
+        }
+
         db.Users.Remove(user);
         await db.SaveChangesAsync(cancellationToken);
     }

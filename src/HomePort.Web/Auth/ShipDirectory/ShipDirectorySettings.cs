@@ -55,6 +55,17 @@ internal sealed class ShipDirectoryState
     /// back, so approving some never lets the rest through by itself.
     /// </summary>
     public List<ShipHeldLoss> Held { get; set; } = [];
+
+    /// <summary>The levels an Admin has already been told about, because a group is missing from SHIP's answer.</summary>
+    public List<ShipFrozenLevel> Frozen { get; set; } = [];
+}
+
+/// <summary>A HomePort level and the groups SHIP no longer lists that gave it.</summary>
+internal sealed class ShipFrozenLevel
+{
+    public int GroupId { get; set; }
+
+    public List<Guid> Missing { get; set; } = [];
 }
 
 /// <summary>An account that would lose access (<see cref="After"/> is null) or a better level.</summary>

@@ -14,7 +14,7 @@ This page covers the foundation (authentication, scopes, errors, concurrency, th
 diagnostics), [tabs, categories and groups](#tabs-categories-and-groups), [people](#people-and-groups), the
 [homepage](#homepage), [announcements](#announcements), the [gate](#gate), and [plans](#plans), which an Admin
 [approves](#approving-an-agents-plan). [Items by your own id, and Rigging's status
-token](#items-by-your-own-id-and-riggings-status-token) and [certificates](#certificates) are agreed but not built yet.
+token](#items-by-your-own-id-and-riggings-status-token) are agreed but not built yet.
 More (settings, ...) are listed in the OpenAPI document as they're added.
 
 ## Agents
@@ -74,6 +74,8 @@ users of the machine could read it. The examples below write this as `hp_curl`:
 | `gate:read`, `gate:write` | The built-in gate: its apps, health, settings and import ([below](#gate)). Changing who gets in is High risk. |
 | `secrets:write` | Set secret values directly. They can never be read back. |
 | `backups` | Backups and exports. |
+| `certificates:read` | HomePort's [certificates](#certificates): names, dates, issuer and state, never a private key. `read` doesn't include it. |
+| `certificates:write` | Get certificates for HomePort and remove its own. Only for Rigging's service token, and only an Admin on the API tokens page gives it, confirming it's them. |
 | `logbook:write` | Sending [Logbook events](logbook-events.md): only Rigging's or SHIP's service token, on its own, and only on the Logbook routes (a year at most). |
 | `admin:high` | High-risk changes without a plan approval. See [below](#adminhigh). |
 
@@ -706,6 +708,7 @@ plans*.
 
 > **Agreed, not built yet.** None of the calls, fields, scopes and codes in this section work in this version. It's the
 > contract Rigging builds against, from [#276](https://github.com/joshlove007/HomePort/issues/276) section 8.
+> Only [`GET /gate/capabilities`](#what-this-homeport-can-do) works already, with just the `certificates` family.
 > Everything else on this page stays as it is, except where
 > [What changes for today's calls](#what-changes-for-todays-calls) says so.
 
@@ -995,10 +998,9 @@ Later, not settled in detail: `PUT /gate/apps/owned`, your whole list of apps in
 
 ## Certificates
 
-> **Agreed, not built yet.** None of the calls, scopes and codes in this section work in this version. It's contract C26,
-> which Rigging builds against, from [#261](https://github.com/joshlove007/HomePort/issues/261). Rigging
-> [agreed](https://github.com/joshlove007/HomePort/issues/261#issuecomment-8247189696) and the Suite
-> [signed it off](https://github.com/joshlove007/HomePort/issues/261#issuecomment-8247216025).
+This is contract C26, which Rigging builds against ([#261](https://github.com/joshlove007/HomePort/issues/261)). **HomePort
+keeps these certificates but doesn't use them yet:** it can't answer on HTTPS itself, so `inUse` is always `false`. The code
+`certificates.last-one` and the alerts `certificate.unusable` and `certificate.expiring` come with HTTPS.
 
 For a tool that gets certificates for HomePort, such as Rigging. **HomePort makes the private key and never gives it out.**
 The tool asks for a signing request (CSR), has it signed, and sends back the certificate with its chain. All of that is
@@ -1072,6 +1074,10 @@ request's key and exactly its names, that it's valid now, that each certificate 
 nothing in the chain is unrelated or there twice, and that it leads to an authority HomePort trusts. If a check fails,
 nothing changes.
 
+"Exactly its names" covers everything the certificate is for: with an IP or email address in it as well, it's
+`certificates.names-mismatch`. A root at the end of the chain is fine, but HomePort leaves it out of what it stores and
+compares, because devices use their own copy.
+
 `200`, with the certificate's `ETag` in the header:
 
 ```json
@@ -1086,7 +1092,7 @@ nothing changes.
 | Sent again | Answer |
 | --- | --- |
 | Exactly the stored chain | `200`, and nothing changes. No checks run again, so a late retry also gets `200` after the certificate has expired. |
-| The same certificate with another chain, while it's the current one | Every check of the first `PUT`. Passed: `200`, stored as sent, longer or shorter, and the `ETag` changes. Failed: its `422`, and nothing changes. |
+| The same certificate with another chain, while it's the current one | Every check of the first `PUT`. Passed: `200`, stored as sent (without a root at the end), longer or shorter, and the `ETag` changes. Failed: its `422`, and nothing changes. |
 | The same certificate with another chain, once it's the previous one | `409` `certificates.request-used` |
 | Another certificate, also for the same CSR | `409` `certificates.request-used` |
 
@@ -1113,6 +1119,8 @@ nothing changes.
 - `fingerprint` is the SHA-256 of the certificate's DER.
 - `previous`, `pending` and `lastRefusal` are `null` when there is none. When there is a `previous`, all its fields are
   there, its `fingerprint` always.
+- `lastRefusal` is about the request in `pending`: why its latest chain was refused. It's `null` again once that request
+  is answered, replaced or gone.
 - `inUse` means HTTPS is listening and at least one address uses it. While HomePort doesn't listen on HTTPS itself, it's
   always `false`.
 
@@ -1186,8 +1194,9 @@ Admin's choice stays stored, so it wins again by itself once its certificate is 
 
 ### Alerts for certificates
 
-They come from the audit log: `certificate.install` (a new id or new names, always an alert), `certificate.renew` (a
-routine renewal, which an Admin can quiet), `certificate.unusable` and `certificate.expiring`.
+They come from the audit log: `certificate.install` (a new id or new names, always an alert) and `certificate.renew` (a
+routine renewal, which an Admin can switch off on *Security alerts*). `certificate.unusable` and `certificate.expiring` come
+later, with HTTPS.
 
 ### What this HomePort can do with certificates
 

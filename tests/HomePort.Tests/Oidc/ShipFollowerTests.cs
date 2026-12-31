@@ -61,7 +61,7 @@ public sealed class ShipFollowerTests : IDisposable
             var store = new SettingsStore(db, _test.Time);
             await store.SaveAsync(ShipDirectorySettings.Section, new ShipDirectorySettings { On = true, Issuer = FakeIdp.Issuer, Links = [.. rules.Links] }, Ct);
             await store.SaveAsync(ShipDirectoryState.Section, new ShipDirectoryState { Issuer = FakeIdp.Issuer }, Ct);
-            await ShipCopy.StoreAsync(db, rules.Ship.Snapshot(), Now, Ct);
+            await ShipCopy.WriteAsync(db, await ShipCopy.CompareAsync(db, rules.Ship.Snapshot(), Now, Ct), Ct);
             return await db.SaveChangesAsync(Ct);
         });
 
@@ -164,7 +164,12 @@ public sealed class ShipFollowerTests : IDisposable
         var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
         await AccountAsync("alex", GroupLevels.User, alex);
         // Somebody else's link to the same person, and an Admin nobody in SHIP matches.
-        await AccountAsync("alex.old", GroupLevels.User, alex);
+        var old = await _test.AddUserAsync("alex.old", GroupLevels.User);
+        await _test.WithDbAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = OidcPresets.Ship, Issuer = FakeIdp.Issuer, Subject = alex.ToString(), UserId = old.Id, Linked = Now });
+            return await db.SaveChangesAsync(Ct);
+        });
         await _test.AddUserAsync("other", GroupLevels.Admin);
         await ReadyAsync(boss);
 
@@ -178,6 +183,84 @@ public sealed class ShipFollowerTests : IDisposable
         Assert.Null(admins.Todo);
         Assert.StartsWith("other: loses access", Assert.Single(admins.Who), StringComparison.Ordinal);
         Assert.Contains("sorting out", (await TurnOnAsync(boss, ready: true))!.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Turning_it_on_applies_everybody_before_the_first_sign_in()
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var outside = Ship.Person("outside");
+        await AccountAsync("outside", GroupLevels.Admin, outside);
+        var lower = Family("lower");
+        var second = await AccountAsync("lower", GroupLevels.CoAdmin, lower);
+
+        Assert.Null(await TurnOnAsync(boss));
+        // SHIP can't be asked, so only what turning it on did counts.
+        Ship.Instead = _ => new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable);
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
+
+        Assert.Null(await SignInAsync(outside, "outside"));
+        Assert.Equal((second.Id, GroupLevels.User), await SignInAsync(lower, "lower"));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task Turning_it_on_that_stops_halfway_changes_nothing(int after)
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        for (var i = 0; i < 4; i++)
+        {
+            await AccountAsync($"person{i}", GroupLevels.CoAdmin, Family($"person{i}"));
+        }
+
+        await ReadyAsync(boss);
+        var before = await UsersAsync();
+        var changed = 0;
+        _test.Saves.Before = data => data.Context!.ChangeTracker.Entries<User>().Any(e => e.Property(u => u.GroupId).IsModified) && ++changed > after
+            ? throw new InvalidOperationException("The disk is full.") : Task.CompletedTask;
+
+        var error = await TurnOnAsync(boss, ready: true);
+        _test.Saves.Before = null;
+
+        Assert.Contains("nothing changed", error!.Message, StringComparison.Ordinal);
+        Assert.True(changed > after);
+        Assert.Equal(before, await UsersAsync());
+        Assert.False(await _test.WithDbAsync(async db => await db.ShipPeople.AnyAsync(Ct) || await db.ShipAccounts.AnyAsync(Ct) ||
+            (await new SettingsStore(db, _test.Time).GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, Ct)).On));
+    }
+
+    [Fact]
+    public async Task Signing_in_applies_what_a_read_stored_but_couldnt_apply()
+    {
+        var (_, users) = await FamilyOfAsync(6);
+        var (gone, account) = users[0];
+        Members(_familyGroup, users.Skip(1).Select(u => u.Id));
+        // The copy is stored, then changing the account fails.
+        _test.Saves.Before = data => data.Context!.ChangeTracker.Entries<User>().Any(e => e.State == EntityState.Modified)
+            ? throw new InvalidOperationException("The disk is full.") : Task.CompletedTask;
+        Assert.False(await _test.App.Services.GetRequiredService<ShipSync>().ReadAsync(TimeSpan.Zero, Ct));
+        Assert.Null(await SignInAsync(gone, "person1"));
+        Assert.False(await _test.WithDbAsync(db => db.Users.Where(u => u.Id == account.Id).Select(u => u.Disabled).SingleAsync(Ct)));
+        _test.Saves.Before = null;
+
+        Assert.Null(await SignInAsync(gone, "person1"));
+
+        Assert.True(await _test.WithDbAsync(db => db.Users.Where(u => u.Id == account.Id).Select(u => u.Disabled).SingleAsync(Ct)));
+        Assert.Equal((users[1].User.Id, GroupLevels.User), await SignInAsync(users[1].Id, "person2"));
+    }
+
+    [Fact]
+    public async Task Whoever_waits_for_an_admin_keeps_signing_in_unless_ship_disabled_them()
+    {
+        var (_, users) = await FamilyOfAsync(6);
+        Item(users[0].Id)["enabled"] = false;
+        Members(_familyGroup, []);
+
+        Assert.True(await _test.App.Services.GetRequiredService<ShipSync>().ReadAsync(TimeSpan.Zero, Ct));
+
+        Assert.Null(await SignInAsync(users[0].Id, "person1"));
+        Assert.Equal((users[1].User.Id, GroupLevels.User), await SignInAsync(users[1].Id, "person2"));
     }
 
     [Fact]
@@ -405,6 +488,18 @@ public sealed class ShipFollowerTests : IDisposable
         _family.Add(id);
         return id;
     }
+
+    private async Task<(int, int)?> SignInAsync(Guid id, string username)
+    {
+        _test.Idp.Claims = FakeIdp.Person(id.ToString(), username, null);
+        _test.SignIns.Clear();
+        using var client = _test.Client();
+        using var response = await _test.SignInAsync(client, OidcPresets.Ship);
+        return _test.SignIns.SingleOrDefault() is { } signIn ? (signIn.User.Id, signIn.User.GroupId) : null;
+    }
+
+    private Task<List<string>> UsersAsync() => _test.WithDbAsync(db =>
+        db.Users.AsNoTracking().OrderBy(u => u.Id).Select(u => $"{u.Id} {u.Username} {u.GroupId} {u.Disabled} {u.Email} {u.DisplayName}").ToListAsync(Ct));
 
     private Task<User> AccountAsync(string name, int level, Guid shipId, string? email = null) => _test.AddUserAsync(name, level, email, u => u.DirectoryObjectId = shipId);
 

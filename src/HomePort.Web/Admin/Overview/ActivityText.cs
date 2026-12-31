@@ -42,6 +42,7 @@ internal static partial class ActivityText
         ["oidc.ship-off"] = "turned off users and groups from SHIP",
         ["oidc.ship-held"] = "is waiting: many people would lose access because of SHIP",
         ["oidc.ship-approved"] = "approved changes from SHIP",
+        ["oidc.ship-frozen"] = "found a group missing from SHIP's answer",
         ["oidc.ship-levels"] = "changed which SHIP groups give a level",
         ["oidc.admin-groups"] = "let single sign-on make Admins or Co-Admins",
         ["oidc.link-start"] = "confirmed linking a single sign-on account to an admin",

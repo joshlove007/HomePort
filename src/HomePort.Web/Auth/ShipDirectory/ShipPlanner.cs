@@ -27,7 +27,6 @@ internal static class ShipPlanner
         }
 
         levels.Reverse();
-        int[] frozen = [.. levels.Where(l => l.Frozen).Select(l => l.GroupId)];
         var directory = new Accounts(accounts, snapshot);
         var sameName = snapshot.People.Values.Where(p => !p.Removed).GroupBy(p => UserIdentity.Key(p.Username)).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
 
@@ -46,7 +45,7 @@ internal static class ShipPlanner
             var match = directory.Match(person, nameUsedTwice);
             if (match is { ById: true, Problem: { } unclear })
             {
-                rows.AddRange(match.Accounts.Where(a => handled.Add(a.Id)).Select(a => Unclear(person, a, directory, Target, unclear, frozen)));
+                rows.AddRange(match.Accounts.Where(a => handled.Add(a.Id)).Select(a => Unclear(person, a, directory, Target, unclear, Frozen(Accounts.Ids(a)))));
                 continue;
             }
 
@@ -62,20 +61,23 @@ internal static class ShipPlanner
             }
             else if (match.Accounts.Count == 0)
             {
-                rows.AddRange(NewPerson(person, target, frozen, directory));
+                rows.AddRange(NewPerson(person, target, Frozen([person.Id]), directory));
             }
             else
             {
-                rows.Add(Known(person, match, target, frozen));
+                rows.Add(Known(person, match, target, Frozen([.. Accounts.Ids(match.Accounts[0]).Append(person.Id)])));
             }
         }
+
+        // The levels a person could seem to lose only because SHIP didn't list a group they were in.
+        int[] Frozen(IReadOnlyCollection<Guid> ids) => [.. levels.Where(l => l.FrozenFor(ids)).Select(l => l.GroupId)];
 
         int? Target(ShipPerson person) => person.Enabled && levelOf.TryGetValue(person.Id, out var level) ? level : null;
 
         foreach (var account in accounts.Where(a => !a.Disabled && !a.IsLocal && !handled.Contains(a.Id)).OrderBy(a => a.Username, StringComparer.OrdinalIgnoreCase))
         {
             var row = new ShipPlanRow(ShipOutcome.LosesAccess, account.Username, account.Id, null, account.GroupId, null) { Detail = "No one in SHIP matches this account. It would be disabled, not deleted." };
-            rows.Add(Keep(row, frozen));
+            rows.Add(Keep(row, Frozen(Accounts.Ids(account))));
         }
 
         return Finish(rows, levels, accounts) with { UnknownIds = directory.UnknownIds };
@@ -121,8 +123,8 @@ internal static class ShipPlanner
         }
 
         // SHIP leaves a group it stops listing out of its parent as well, so only what was saved tells. A group that's
-        // still listed but no longer inside was taken out on purpose.
-        foreach (var gone in known.Values.Where(n => !snapshot.Groups.ContainsKey(n.Id)))
+        // still listed but no longer inside was taken out on purpose, and so was one SHIP says is gone.
+        foreach (var gone in known.Values.Where(n => !snapshot.Groups.ContainsKey(n.Id) && snapshot.Missing.GetValueOrDefault(n.Id) is not { TakenOut: true }))
         {
             missing.TryAdd(gone.Id, gone);
         }
@@ -132,7 +134,36 @@ internal static class ShipPlanner
             people.Count(id => snapshot.People[id].Enabled), nested)
         {
             Everyone = snapshot.People.Values.Count(p => p.Enabled),
+            HadItThroughMissing = Behind(snapshot, found is null ? [link.ShipGroupId] : missing.Keys),
         }, people);
+    }
+
+    /// <summary>Everybody who was in these missing groups, also through groups inside them. Null when one of them was never seen from the inside.</summary>
+    private static HashSet<Guid>? Behind(ShipSnapshot snapshot, IEnumerable<Guid> missing)
+    {
+        var people = new HashSet<Guid>();
+        var seen = new HashSet<Guid>();
+        var open = new Stack<Guid>(missing);
+        while (open.TryPop(out var id))
+        {
+            if (!seen.Add(id))
+            {
+                continue;
+            }
+
+            if ((snapshot.Missing.GetValueOrDefault(id)?.Group ?? snapshot.Groups.GetValueOrDefault(id)) is not { } group)
+            {
+                return null;
+            }
+
+            people.UnionWith(group.Members);
+            foreach (var inside in group.MemberGroups)
+            {
+                open.Push(inside);
+            }
+        }
+
+        return people;
     }
 
     private static IEnumerable<ShipPlanRow> NewPerson(ShipPerson person, int? target, int[] frozen, Accounts directory)
@@ -312,6 +343,9 @@ internal static class ShipPlanner
 
         /// <summary>Whether it signs in at today's SHIP as somebody who isn't in the answer. Unlike the other ids, that one was SHIP's own.</summary>
         public bool HasUnlistedLink(ShipPlanAccount account) => !account.ShipIds.All(_snapshot.People.ContainsKey);
+
+        /// <summary>Every SHIP id the account is tied to, whether SHIP lists that person or not.</summary>
+        public static IReadOnlyCollection<Guid> Ids(ShipPlanAccount account) => [.. AllIds(account)];
 
         private static IEnumerable<Guid> AllIds(ShipPlanAccount account) =>
             account.ShipIds.Concat(account.OldShipIds).Concat(account.DirectoryId is { } id ? [id] : []).Distinct();

@@ -89,6 +89,14 @@ internal sealed record ShipLevelState(int GroupId, Guid ShipGroupId, string? Nam
     /// <summary>Whether people could seem to lose this level only because SHIP didn't list a group.</summary>
     public bool Frozen => GroupMissing || MissingInside.Count > 0;
 
+    /// <summary>
+    /// Who had the level through a missing group, so only they keep it. Null when that isn't known: then anybody could have.
+    /// </summary>
+    public IReadOnlySet<Guid>? HadItThroughMissing { get; init; }
+
+    /// <summary>Whether somebody with one of these SHIP ids could seem to lose the level only because a group is missing. Without any id nobody can say.</summary>
+    public bool FrozenFor(IReadOnlyCollection<Guid> ids) => Frozen && (HadItThroughMissing is null || ids.Count == 0 || ids.Any(HadItThroughMissing.Contains));
+
     /// <summary>How many active people SHIP lists in all.</summary>
     public int Everyone { get; init; }
 

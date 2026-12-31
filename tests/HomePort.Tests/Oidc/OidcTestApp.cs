@@ -143,7 +143,12 @@ internal sealed class ShiftedTime : TimeProvider
 {
     public TimeSpan Offset { get; set; }
 
-    public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Offset;
+    /// <summary>Somebody setting the clock: no time passes.</summary>
+    public TimeSpan ClockSet { get; set; }
+
+    public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Offset + ClockSet;
+
+    public override long GetTimestamp() => base.GetTimestamp() + (long)(Offset.TotalSeconds * TimestampFrequency);
 }
 
 /// <summary>Lets a test act at the moment the app saves, for example to fail it or to race it.</summary>

@@ -102,6 +102,7 @@ internal static partial class AuditText
         ["oidc.ship-off"] = "Turned off users and groups from SHIP",
         ["oidc.ship-held"] = "Changes from SHIP are waiting for an Admin",
         ["oidc.ship-approved"] = "Approved changes from SHIP",
+        ["oidc.ship-frozen"] = "A group is missing from SHIP's answer",
         ["oidc.ship-levels"] = "Changed which SHIP groups give a level",
         ["oidc.admin-groups"] = "Let single sign-on make Admins or Co-Admins",
         ["oidc.link-start"] = "Confirmed linking a single sign-on account to an admin",

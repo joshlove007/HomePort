@@ -91,6 +91,13 @@ internal sealed class FakeShipFeed : HttpMessageHandler
         }
     }
 
+    /// <summary>Takes somebody out of one group.</summary>
+    public void Leave(string group, Guid person)
+    {
+        var item = Items.Single(i => i.GetValueOrDefault("name") as string == group);
+        item["members"] = ((Guid[])item["members"]!).Where(m => m != person).ToArray();
+    }
+
     /// <summary>The feed as HomePort reads it, without the HTTP part.</summary>
     public ShipSnapshot Snapshot()
     {

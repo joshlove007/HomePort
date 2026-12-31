@@ -22,10 +22,10 @@ internal sealed record ShipSyncStatus
 
 /// <summary>
 /// Keeps HomePort's copy of SHIP up to date while HomePort follows it: once a minute what changed, and everybody at the
-/// start, once a day and when SHIP asks for it. One read at a time. While SHIP can't be read, the last good copy stays.
-/// Off, it reads nothing.
+/// start, once a day and when SHIP asks for it. One read at a time, shared by everybody who's waiting for one. While SHIP
+/// can't be read, the last good copy stays. Then the accounts follow (<see cref="ShipFollower"/>). Off, it reads nothing.
 /// </summary>
-internal sealed partial class ShipSync(IServiceScopeFactory scopes, TimeProvider time, ILogger<ShipSync> logger) : IDisposable
+internal sealed partial class ShipSync : IDisposable
 {
     public static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);
     public static readonly TimeSpan SnapshotEvery = TimeSpan.FromDays(1);
@@ -33,16 +33,37 @@ internal sealed partial class ShipSync(IServiceScopeFactory scopes, TimeProvider
 
     public const string FailedAction = "oidc.ship-read-failed";
     public const string WorksAction = "oidc.ship-read-works";
+    public const string FrozenAction = "oidc.ship-frozen";
 
     private static readonly TimeSpan LongestWait = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan CursorEvery = TimeSpan.FromHours(1);
 
-    private readonly SemaphoreSlim _one = new(1, 1);
-    private DateTimeOffset _next = DateTimeOffset.MinValue;
+    private readonly IServiceScopeFactory _scopes;
+    private readonly TimeProvider _time;
+    private readonly ILogger<ShipSync> _logger;
+    private readonly CancellationTokenSource _stop;
+
+    // For the read under way and for what the last one left behind.
+    private readonly Lock _gate = new();
+    private Reading? _reading;
+
+    // Waits are measured, not read off the clock: somebody may set that back.
+    private long? _next;
+    private long? _notBefore;
+    private long? _lastGood;
+    private long? _failingSince;
     private int _failures;
     private bool _readSinceStart;
     private bool _alerted;
-    private string? _cursor;
+
+    // Where SHIP's next changes start, as long as the saved cursor is still the one it came after.
+    private (string? Saved, string Now)? _cursor;
+
+    public ShipSync(IServiceScopeFactory scopes, TimeProvider time, IHostApplicationLifetime lifetime, ILogger<ShipSync> logger)
+    {
+        (_scopes, _time, _logger) = (scopes, time, logger);
+        _stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
+    }
 
     public ShipSyncStatus Status { get; private set; } = new();
 
@@ -53,56 +74,126 @@ internal sealed partial class ShipSync(IServiceScopeFactory scopes, TimeProvider
     }
 
     /// <summary>Whether the next read is due: a minute after one that worked, later after one that didn't.</summary>
-    public bool IsDue => time.GetUtcNow() >= _next;
+    public bool IsDue => IsPast(_next);
 
     /// <summary>
     /// Reads SHIP now, unless the last good read is younger than <paramref name="freshFor"/>. True when the copy is up to
     /// date afterwards, false when SHIP couldn't be read (<see cref="Status"/> says why) or HomePort doesn't follow it.
+    /// Whoever asks while a read is under way gets its result. <paramref name="cancellationToken"/> only ends the waiting.
+    /// While SHIP can't be read, only <see cref="TimeSpan.Zero"/> (somebody asked for it) tries again before it's due.
     /// </summary>
     public async Task<bool> ReadAsync(TimeSpan freshFor, CancellationToken cancellationToken)
     {
-        await _one.WaitAsync(cancellationToken);
+        var asked = _time.GetTimestamp();
+        while (true)
+        {
+            var on = await IsOnAsync(cancellationToken);
+            Reading reading;
+            lock (_gate)
+            {
+                if (!on)
+                {
+                    if (_reading is null)
+                    {
+                        Forget();
+                    }
+
+                    return false;
+                }
+
+                if (_reading is null)
+                {
+                    if (Status.Failure is null && _lastGood is { } last && _time.GetElapsedTime(last) < freshFor)
+                    {
+                        return true;
+                    }
+
+                    if (!IsPast(_notBefore) || (Status.Failure is not null && freshFor > TimeSpan.Zero && !IsDue))
+                    {
+                        return false;
+                    }
+
+                    _reading = Start();
+                }
+
+                reading = _reading;
+            }
+
+            if (!await reading.Task.WaitAsync(cancellationToken))
+            {
+                return false;
+            }
+
+            // One that was already under way can have missed what somebody who asks for "now" wants to see.
+            if (freshFor > TimeSpan.Zero || reading.Started >= asked)
+            {
+                return true;
+            }
+        }
+    }
+
+    private sealed record Reading(long Started, Task<bool> Task);
+
+    // Belongs to nobody who asked for it: when one of them goes away, the others still wait.
+    private Reading Start()
+    {
+        using (ExecutionContext.SuppressFlow())
+        {
+            return new Reading(_time.GetTimestamp(), Task.Run(RunAsync));
+        }
+    }
+
+    private async Task<bool> RunAsync()
+    {
+        var stopping = _stop.Token;
+        var due = IsDue;
         try
         {
-            if (!await IsOnAsync(cancellationToken))
+            switch (await ReadAndStoreAsync(stopping))
             {
-                Forget();
-                return false;
+                case Stored.Yes:
+                    // Apart from storing: the copy is complete and checked by now, and what follows from it has its own limits.
+                    await ShipFollower.FollowAsync(_scopes, _time, stopping);
+                    await WorkedAsync(stopping);
+                    return true;
+                case Stored.Off:
+                    Forget();
+                    return false;
+                default:
+                    // Somebody turned it off and on meanwhile. The next look reads again.
+                    _next = null;
+                    return false;
             }
-
-            if (Status is { Failure: null, LastGood: { } last } && time.GetUtcNow() - last < freshFor)
-            {
-                return true;
-            }
-
-            try
-            {
-                await ReadAndStoreAsync(cancellationToken);
-                await FollowAsync(cancellationToken);
-                await WorkedAsync(cancellationToken);
-                return true;
-            }
-            catch (ShipFeedException exception)
-            {
-                await FailedAsync(exception, cancellationToken);
-                return false;
-            }
+        }
+        catch (ShipFeedException exception)
+        {
+            await FailedAsync(exception, due, stopping);
+            return false;
+        }
+        catch (Exception exception) when (!stopping.IsCancellationRequested)
+        {
+            LogNotStored(_logger, exception);
+            await FailedAsync(new ShipFeedException(ShipFeedFailure.NotStored, "HomePort read SHIP but couldn't save what it got, or couldn't bring its accounts up to date. It tries again by itself. HomePort's log says more."), due, stopping);
+            return false;
         }
         finally
         {
-            _one.Release();
+            lock (_gate)
+            {
+                _reading = null;
+            }
         }
     }
 
     private async Task<bool> IsOnAsync(CancellationToken cancellationToken)
     {
-        await using var scope = scopes.CreateAsyncScope();
+        await using var scope = _scopes.CreateAsyncScope();
         return (await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken)).On;
     }
 
-    private async Task ReadAndStoreAsync(CancellationToken cancellationToken)
+    private async Task<Stored> ReadAndStoreAsync(CancellationToken cancellationToken)
     {
-        await using var scope = scopes.CreateAsyncScope();
+        await using var scope = _scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();
         var (target, missing) = await ShipFeedTarget.FindAsync(services, cancellationToken);
@@ -113,21 +204,23 @@ internal sealed partial class ShipSync(IServiceScopeFactory scopes, TimeProvider
 
         var state = await services.GetRequiredService<SettingsStore>().GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, cancellationToken);
         var feed = services.GetRequiredService<ShipFeed>();
-        var cursor = _cursor ?? state.Cursor;
-        if (_readSinceStart && cursor is not null && state.Issuer == target.Issuer && state.SnapshotAt is { } full && Now - full < SnapshotEvery &&
+        var cursor = _cursor is { } known && known.Saved == state.Cursor ? known.Now : state.Cursor;
+        // One from the future: the clock was set back since.
+        if (_readSinceStart && cursor is not null && state.Issuer == target.Issuer && state.SnapshotAt is { } full && Now - full < SnapshotEvery && full <= Now &&
             !await ShipCopy.NeedsSnapshotAsync(db, cancellationToken))
         {
             try
             {
                 var changes = await feed.ReadChangesAsync(target, cursor, cancellationToken);
-                if (await StoreAsync(target, changes.Cursor, changes.Items.Count > 0, null, copy => ShipCopy.StoreAsync(copy, changes, Now, cancellationToken), cancellationToken))
+                if (await ShipCopy.CompareAsync(db, changes, Now, cancellationToken) is { } change)
                 {
-                    return;
+                    return await StoreAsync(target, state, changes.Cursor, null, change, cancellationToken);
                 }
             }
-            catch (ShipFeedException exception) when (exception.Failure == ShipFeedFailure.Resync)
+            catch (ShipFeedException exception) when (exception.Failure is ShipFeedFailure.Resync or ShipFeedFailure.BadAnswer)
             {
-                // SHIP can't go on from there. Below, everybody is read again.
+                // SHIP can't go on from there, or its answer is no use, and asking for the same again wouldn't help.
+                // Below, everybody is read again.
             }
         }
 
@@ -138,141 +231,184 @@ internal sealed partial class ShipSync(IServiceScopeFactory scopes, TimeProvider
                 "This SHIP is too old for HomePort to follow. It can leave people out without saying so. Update SHIP. Until then nobody's access changes.");
         }
 
-        await StoreAsync(target, snapshot.Cursor!, true, Now, async copy =>
-        {
-            await ShipCopy.StoreAsync(copy, snapshot, Now, cancellationToken);
-            return true;
-        }, cancellationToken);
-        _readSinceStart = true;
+        var stored = await StoreAsync(target, state, snapshot.Cursor!, Now, await ShipCopy.CompareAsync(db, snapshot, Now, cancellationToken), cancellationToken);
+        _readSinceStart |= stored == Stored.Yes;
+        return stored;
     }
 
-    // The copy, its cursor and the groups inside each level's group in one write. False when the copy couldn't take it.
-    private async Task<bool> StoreAsync(ShipFeedTarget target, string cursor, bool changed, DateTime? snapshotAt, Func<HomePortDb, Task<bool>> store, CancellationToken cancellationToken)
+    private enum Stored
     {
-        await using var scope = scopes.CreateAsyncScope();
+        Yes,
+
+        /// <summary>HomePort doesn't follow SHIP any more: the copy is gone, and mustn't come back.</summary>
+        Off,
+
+        /// <summary>The copy isn't the one the answer was compared with.</summary>
+        Moved,
+    }
+
+    // The copy, its cursor and the groups inside each level's group in one write. Only then does the cursor move on.
+    private async Task<Stored> StoreAsync(ShipFeedTarget target, ShipDirectoryState before, string cursor, DateTime? snapshotAt, ShipCopyChange change, CancellationToken cancellationToken)
+    {
+        if (!change.Any && snapshotAt is null && before.CursorAt is { } saved && Now - saved < CursorEvery && saved <= Now)
+        {
+            _cursor = (before.Cursor, cursor);
+            return Stored.Yes;
+        }
+
+        await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
-        var state = await settings.GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, cancellationToken);
-        if (!changed && state.CursorAt is { } saved && Now - saved < CursorEvery)
-        {
-            _cursor = cursor;
-            return true;
-        }
-
-        var taken = false;
+        var stored = Stored.Moved;
         await AdminWrite.RunAsync(db, async () =>
         {
-            // Turned off meanwhile: the copy is gone, and mustn't come back.
             var links = await settings.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
-            if (!links.On)
+            var state = await settings.GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, cancellationToken);
+            if (!links.On || (state.Issuer, state.Cursor, state.SnapshotAt) != (before.Issuer, before.Cursor, before.SnapshotAt))
             {
-                taken = true;
+                stored = links.On ? Stored.Moved : Stored.Off;
                 return AdminError.NotAuthorized;
             }
 
-            if (!await store(db))
+            await ShipCopy.WriteAsync(db, change, cancellationToken);
+            if (change.Groups is { } groups)
             {
-                return AdminError.NotAuthorized;
-            }
-
-            if (changed && await ShipCopy.RememberNestedAsync(db, links, await ShipCopy.ReadAsync(db, cancellationToken), cancellationToken))
-            {
-                await settings.SaveAsync(ShipDirectorySettings.Section, links, cancellationToken);
-            }
-
-            var next = await settings.GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, cancellationToken);
-            (next.Issuer, next.Cursor, next.CursorAt, next.SnapshotAt) = (target.Issuer, cursor, Now, snapshotAt ?? next.SnapshotAt);
-            await settings.SaveAsync(ShipDirectoryState.Section, next, cancellationToken);
-            taken = true;
-            return null;
-        }, cancellationToken);
-        if (taken)
-        {
-            _cursor = cursor;
-        }
-
-        return taken;
-    }
-
-    // Apart from storing: the copy is complete and checked by now, and what follows from it still has to pass the limits.
-    private async Task FollowAsync(CancellationToken cancellationToken)
-    {
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
-        try
-        {
-            await AdminWrite.RunAsync(db, async () =>
-            {
-                if (!(await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken)).On)
+                if (ShipCopy.RememberNested(links, groups))
                 {
-                    return AdminError.NotAuthorized;
+                    await settings.SaveAsync(ShipDirectorySettings.Section, links, cancellationToken);
                 }
 
-                await ShipFollower.ApplyAsync(db, store, Now, ShipApproval.None, cancellationToken);
-                return null;
-            }, cancellationToken);
-        }
-        catch (Exception exception) when (exception is DbUpdateException or InvalidOperationException)
+                await ShipCopy.ForgetGroupsAsync(db, links, groups, cancellationToken);
+                await NoteFrozenAsync(db, links, groups, state, cancellationToken);
+            }
+
+            (state.Issuer, state.Cursor, state.CursorAt, state.SnapshotAt) = (target.Issuer, cursor, Now, snapshotAt ?? state.SnapshotAt);
+            await settings.SaveAsync(ShipDirectoryState.Section, state, cancellationToken);
+            stored = Stored.Yes;
+            return null;
+        }, cancellationToken);
+        if (stored == Stored.Yes)
         {
-            LogNotApplied(logger, exception);
-            throw new ShipFeedException(ShipFeedFailure.BadAnswer, "HomePort read SHIP but couldn't bring its accounts up to date. The log says more.");
+            _cursor = (cursor, cursor);
         }
+
+        return stored;
+    }
+
+    // One entry, and so one alert, when a level stops following SHIP for some people, or because of another group.
+    private async Task NoteFrozenAsync(HomePortDb db, ShipDirectorySettings links, ShipSnapshot groups, ShipDirectoryState state, CancellationToken cancellationToken)
+    {
+        var frozen = new List<ShipFrozenLevel>();
+        foreach (var link in links.Links)
+        {
+            var (level, _) = ShipPlanner.Resolve(groups, link);
+            if (!level.Frozen)
+            {
+                continue;
+            }
+
+            List<ShipNestedGroup> missing = level.GroupMissing ? [new() { Id = link.ShipGroupId, Name = link.Name }] : [.. level.MissingInside];
+            frozen.Add(new ShipFrozenLevel { GroupId = link.GroupId, Missing = [.. missing.Select(g => g.Id).Order()] });
+            var known = state.Frozen.Find(f => f.GroupId == link.GroupId)?.Missing ?? [];
+            if (missing.TrueForAll(g => known.Contains(g.Id)))
+            {
+                continue;
+            }
+
+            var name = await db.Groups.Where(g => g.Id == link.GroupId).Select(g => g.Name).FirstOrDefaultAsync(cancellationToken) ?? "?";
+            var shown = string.Join(", ", missing.Take(5).Select(g => g.Name is null ? "a group without a name" : $"'{g.Name}'"));
+            db.AuditLog.Add(new AuditEntry
+            {
+                Time = Now,
+                Action = FrozenAction,
+                Detail = $"Level '{name}': SHIP no longer lists {shown}{(missing.Count > 5 ? " and more" : null)}",
+            });
+        }
+
+        state.Frozen = frozen;
+        await db.SaveChangesAsync(cancellationToken);
     }
 
     private async Task WorkedAsync(CancellationToken cancellationToken)
     {
-        (_failures, _next) = (0, time.GetUtcNow() + Interval);
-        Status = new ShipSyncStatus { LastGood = time.GetUtcNow() };
-        if (_alerted)
+        (_failures, _next, _notBefore, _lastGood, _failingSince) = (0, After(Interval), null, _time.GetTimestamp(), null);
+        Status = new ShipSyncStatus { LastGood = _time.GetUtcNow() };
+        if (_alerted && await AuditAsync(WorksAction, "SHIP can be read again", cancellationToken))
         {
             _alerted = false;
-            await AuditAsync(WorksAction, "SHIP can be read again", cancellationToken);
         }
     }
 
-    private async Task FailedAsync(ShipFeedException exception, CancellationToken cancellationToken)
+    private async Task FailedAsync(ShipFeedException exception, bool due, CancellationToken cancellationToken)
     {
-        var now = time.GetUtcNow();
-        _failures++;
-        // Trouble that passes by itself is tried again soon, with growing waits; a setting that's wrong isn't.
-        var wait = exception.Failure switch
+        var retry = exception.RetryAfter is { } asked ? asked < LongestWait ? asked : LongestWait : TimeSpan.Zero;
+        _notBefore = retry > TimeSpan.Zero ? After(retry) : null;
+        // One somebody asked for in between doesn't put off the next regular one.
+        if (due)
         {
-            ShipFeedFailure.Unreachable or ShipFeedFailure.Busy or ShipFeedFailure.Resync => Interval * Math.Pow(2, Math.Min(_failures - 1, 4)),
-            ShipFeedFailure.GroupUnresolved => Interval,
-            _ => Interval * 5,
-        };
-        wait = exception.RetryAfter > wait ? exception.RetryAfter.Value : wait;
-        _next = now + (wait < LongestWait ? wait : LongestWait);
-        Status = Status with { FailingSince = Status.FailingSince ?? now, Failure = exception.Failure, Problem = exception.Message };
-        if (!_alerted && now - Status.FailingSince >= AlertAfter)
+            _failures++;
+            // Trouble that passes by itself is tried again soon, with growing waits; a setting that's wrong isn't.
+            var wait = exception.Failure switch
+            {
+                ShipFeedFailure.Unreachable or ShipFeedFailure.Busy or ShipFeedFailure.Resync or ShipFeedFailure.NotStored => Interval * Math.Pow(2, Math.Min(_failures - 1, 4)),
+                ShipFeedFailure.GroupUnresolved => Interval,
+                _ => Interval * 5,
+            };
+            wait = retry > wait ? retry : wait;
+            _next = After(wait < LongestWait ? wait : LongestWait);
+        }
+        else if (_notBefore > _next)
         {
-            _alerted = true;
-            await AuditAsync(FailedAction, exception.Message, cancellationToken);
+            _next = _notBefore;
+        }
+
+        var since = _failingSince ??= _time.GetTimestamp();
+        Status = Status with { FailingSince = Status.FailingSince ?? _time.GetUtcNow(), Failure = exception.Failure, Problem = exception.Message };
+        if (!_alerted && _time.GetElapsedTime(since) >= AlertAfter)
+        {
+            _alerted = await AuditAsync(FailedAction, exception.Message, cancellationToken);
         }
     }
 
-    private async Task AuditAsync(string action, string detail, CancellationToken cancellationToken)
+    // False when it couldn't be written: then the next read tries again.
+    private async Task<bool> AuditAsync(string action, string detail, CancellationToken cancellationToken)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-        db.AuditLog.Add(new AuditEntry { Time = Now, Action = action, Detail = detail });
-        await db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            db.AuditLog.Add(new AuditEntry { Time = Now, Action = action, Detail = detail });
+            await db.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogNotStored(_logger, exception);
+            return false;
+        }
     }
 
     // Off: the next time it's on starts from scratch.
     private void Forget()
     {
         (_cursor, _readSinceStart, _failures, _alerted, Status) = (null, false, 0, false, new());
-        _next = time.GetUtcNow() + Interval;
+        (_next, _notBefore, _lastGood, _failingSince) = (After(Interval), null, null, null);
     }
 
-    private DateTime Now => time.GetUtcNow().UtcDateTime;
+    private bool IsPast(long? moment) => moment is not { } at || _time.GetTimestamp() >= at;
 
-    [LoggerMessage(EventId = 784, Level = LogLevel.Error, Message = "SHIP directory: couldn't bring the accounts up to date")]
-    private static partial void LogNotApplied(ILogger logger, Exception exception);
+    private long After(TimeSpan wait) => _time.GetTimestamp() + (long)(wait.TotalSeconds * _time.TimestampFrequency);
 
-    public void Dispose() => _one.Dispose();
+    private DateTime Now => _time.GetUtcNow().UtcDateTime;
+
+    [LoggerMessage(EventId = 785, Level = LogLevel.Error, Message = "SHIP directory: couldn't save what was read")]
+    private static partial void LogNotStored(ILogger logger, Exception exception);
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _stop.Dispose();
+    }
 }
 
 /// <summary>Has <see cref="ShipSync"/> read SHIP whenever that's due.</summary>

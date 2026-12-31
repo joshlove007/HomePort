@@ -17,7 +17,14 @@ internal sealed record ShipApproval(IReadOnlyCollection<ShipHeldLoss> Losses, IR
 }
 
 /// <summary>What following SHIP comes to right now. <paramref name="Held"/> and <paramref name="Matches"/> wait for an Admin.</summary>
-internal sealed record ShipFollowing(ShipPlan Plan, IReadOnlyList<ShipPlanRow> Held, IReadOnlyList<ShipPlanRow> Matches);
+internal sealed record ShipFollowing(ShipPlan Plan, IReadOnlyList<ShipPlanRow> Held, IReadOnlyList<ShipPlanRow> Matches)
+{
+    /// <summary>The rows that change something and wait for nobody.</summary>
+    public IReadOnlyList<ShipPlanRow> Work { get; init; } = [];
+
+    /// <summary>Whether <see cref="Held"/> isn't what was noted last time.</summary>
+    public bool HeldChanged { get; init; }
+}
 
 /// <summary>
 /// Makes HomePort's accounts what SHIP says, from the copy. Losing access or a level has limits: too many at once look
@@ -33,6 +40,34 @@ internal static class ShipFollower
     public const int FreeLosses = 2;
 
     private const string Source = "SHIP";
+
+    /// <summary>
+    /// Brings the accounts up to date with the copy, if HomePort follows SHIP and there's anything to do. That's looked at
+    /// before the write lock is taken, and worked out again under it.
+    /// </summary>
+    public static async Task FollowAsync(IServiceScopeFactory scopes, TimeProvider time, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        async Task<bool> IsOnAsync() => (await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken)).On;
+        var now = time.GetUtcNow().UtcDateTime;
+        if (!await IsOnAsync() || await LookAsync(db, store, now, ShipApproval.None, cancellationToken) is { Work.Count: 0, HeldChanged: false })
+        {
+            return;
+        }
+
+        await AdminWrite.RunAsync(db, async () =>
+        {
+            if (!await IsOnAsync())
+            {
+                return AdminError.NotAuthorized;
+            }
+
+            await ApplyAsync(db, store, now, ShipApproval.None, cancellationToken);
+            return null;
+        }, cancellationToken);
+    }
 
     /// <summary>Works out what would happen and what waits, without changing anything.</summary>
     public static async Task<ShipFollowing> LookAsync(HomePortDb db, SettingsStore store, DateTime now, ShipApproval approval, CancellationToken cancellationToken)
@@ -58,19 +93,69 @@ internal static class ShipFollower
             losses.Count >= active ||
             // Somebody SHIP names must stay an Admin, or only the Local account could run HomePort.
             (local.Accounts.Any(a => a is { Disabled: false, IsLocal: false, GroupId: GroupLevels.Admin }) && !plan.Rows.Any(r => r.IsWorkingAdmin && Applies(r, approval))));
-        return new ShipFollowing(plan,
-            [.. losses.Where(r => tooMany || state.Held.Any(h => h.UserId == r.AccountId))],
-            [.. plan.Rows.Where(r => r.NeedsTick && !Applies(r, approval))]);
+        List<ShipPlanRow> held = [.. losses.Where(r => tooMany || state.Held.Any(h => h.UserId == r.AccountId))];
+        List<ShipPlanRow> matches = [.. plan.Rows.Where(r => r.NeedsTick && !Applies(r, approval))];
+        return new ShipFollowing(plan, held, matches)
+        {
+            Work = await WorkAsync(db, plan.Rows.Except(held).Except(matches), copy, cancellationToken),
+            HeldChanged = !AsNoted(held).SequenceEqual(state.Held),
+        };
     }
+
+    private static async Task<List<ShipPlanRow>> WorkAsync(HomePortDb db, IEnumerable<ShipPlanRow> rows, ShipSnapshot copy, CancellationToken cancellationToken)
+    {
+        var users = await db.Users.AsNoTracking().Where(u => !u.IsLocalAccount)
+            .Select(u => new { u.Id, u.Username, u.DisplayName, u.Email, u.GroupId, u.Disabled }).ToDictionaryAsync(u => u.Id, cancellationToken);
+        var followed = await db.ShipAccounts.AsNoTracking().ToDictionaryAsync(a => a.UserId, cancellationToken);
+        var removed = await db.ShipPeople.AsNoTracking().Where(p => p.RemovedReason != null).ToDictionaryAsync(p => p.Id, p => p.RemovedReason, cancellationToken);
+        return [.. rows.Where(row =>
+        {
+            if (row.Outcome == ShipOutcome.NewAccount)
+            {
+                return true;
+            }
+
+            if (row.AccountId is not { } id || !users.TryGetValue(id, out var user))
+            {
+                return false;
+            }
+
+            var person = row.ShipId is { } ship ? copy.People.GetValueOrDefault(ship) : null;
+            if (followed.GetValueOrDefault(id) is not { } known)
+            {
+                return row.IsMatched || row.IsLoss;
+            }
+
+            if (row.IsMatched && known.ShipId != row.ShipId)
+            {
+                return true;
+            }
+
+            if (row.After is null)
+            {
+                return !user.Disabled || (known.BlockedReason is not null && row.IsMatched && known.BlockedReason != ReasonFor(known, person?.Enabled, person is null, removed.GetValueOrDefault(row.ShipId!.Value)));
+            }
+
+            return row.Outcome == ShipOutcome.GetsAccessBack || (!user.Disabled && (row.After != user.GroupId || (row.IsMatched && person is not null && (
+                (!row.NameTaken && user.Username != person.Username) ||
+                IdentityValues.CleanDisplayName(person.DisplayName) != user.DisplayName ||
+                (string.IsNullOrWhiteSpace(person.Email) ? null : person.Email.Trim()) != user.Email))));
+        })];
+    }
+
+    private static string ReasonFor(ShipAccount followed, bool? enabled, bool nobody, string? removed) =>
+        nobody ? followed.ShipId is null ? ShipReasons.Unmatched : ShipReasons.Missing
+        : removed ?? (enabled == true ? ShipReasons.NoGroup : ShipReasons.Disabled);
+
+    private static List<ShipHeldLoss> AsNoted(IEnumerable<ShipPlanRow> held) => [.. held.Select(r => new ShipHeldLoss(r.AccountId!.Value, r.After)).OrderBy(h => h.UserId)];
 
     /// <summary>Brings the accounts up to date and returns what waits.</summary>
     public static async Task<ShipFollowing> ApplyAsync(HomePortDb db, SettingsStore store, DateTime now, ShipApproval approval, CancellationToken cancellationToken)
     {
         var following = await LookAsync(db, store, now, approval, cancellationToken);
-        var waits = following.Held.Concat(following.Matches).ToHashSet();
         var people = await db.ShipPeople.AsNoTracking().ToDictionaryAsync(p => p.Id, cancellationToken);
         var approved = approval.Losses.Select(l => l.UserId).ToHashSet();
-        foreach (var row in following.Plan.Rows.Where(r => !waits.Contains(r)))
+        foreach (var row in following.Work)
         {
             if (row.Outcome == ShipOutcome.NewAccount)
             {
@@ -118,8 +203,7 @@ internal static class ShipFollower
 
         if (row.After is null)
         {
-            var reason = person is null ? (followed.ShipId is null ? ShipReasons.Unmatched : ShipReasons.Missing)
-                : person.RemovedReason ?? (person.Enabled ? ShipReasons.NoGroup : ShipReasons.Disabled);
+            var reason = ReasonFor(followed, person?.Enabled, person is null, person?.RemovedReason);
             if (!user.Disabled)
             {
                 (user.Disabled, followed.BlockedReason) = (true, reason);
@@ -256,7 +340,7 @@ internal static class ShipFollower
     private static async Task NoteHeldAsync(HomePortDb db, SettingsStore store, IReadOnlyList<ShipPlanRow> held, DateTime now, CancellationToken cancellationToken)
     {
         var state = await store.GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, cancellationToken);
-        List<ShipHeldLoss> next = [.. held.Select(r => new ShipHeldLoss(r.AccountId!.Value, r.After)).OrderBy(h => h.UserId)];
+        var next = AsNoted(held);
         if (next.SequenceEqual(state.Held))
         {
             return;

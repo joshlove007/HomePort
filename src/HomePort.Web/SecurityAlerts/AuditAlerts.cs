@@ -85,6 +85,13 @@ internal static partial class AuditAlerts
                     entry.Time, "ship-directory:failed", entry.Username)
                 { Always = true });
                 break;
+            case Auth.ShipDirectory.ShipSync.FrozenAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "A HomePort level doesn't follow SHIP completely",
+                    $"{entry.Detail}. Whoever had the level through that keeps it for now, because it may be a mistake in SHIP. If it was taken out on purpose, " +
+                    "say so on Admin > Single sign-on > Users and groups from SHIP.",
+                    entry.Time, "ship-directory:frozen:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
             case Auth.LocalAccount.UsedAction:
                 // Every time: it's for emergencies, so nobody should be surprised to hear about it.
                 scan.Raise(new SecurityAlert(SecurityEvent.NewDevice, "The Local account signed in",
@@ -175,6 +182,18 @@ internal static partial class AuditAlerts
                     $"API token {entry.Via?.Split(':')[^1]} changed Rigging's apps or tabs without approval; the audit log lists each " +
                     "change. If this wasn't planned, turn off \"Apply without approval\" or revoke the token on the API tokens page.",
                     entry.Time, "trusted-change:" + entry.Via, entry.Username));
+                break;
+            case "certificate.install":
+                scan.Raise(new SecurityAlert(SecurityEvent.Certificate, "HomePort got a certificate for new names",
+                    $"{CertificateBy(entry)} added a certificate to HomePort, or replaced one with one for other names. Check it on Admin > Gate > " +
+                    "Certificates if this wasn't planned; the audit log has its names and fingerprint.",
+                    entry.Time, "certificate:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
+            case "certificate.renew":
+                scan.Raise(new SecurityAlert(SecurityEvent.Certificate, "A HomePort certificate was renewed",
+                    $"{CertificateBy(entry)} replaced one of HomePort's certificates with a new one for the same names. The audit log has its fingerprint.",
+                    entry.Time, "certificate:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
                 break;
             case SecurityAlertsAdmin.SourceOffAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An app's alerts were switched off",
@@ -274,6 +293,10 @@ internal static partial class AuditAlerts
                 break;
         }
     }
+
+    // Only Rigging's token can do this through the API; the token's own name is text someone typed.
+    private static string CertificateBy(AuditEntry entry) =>
+        entry.Via?.StartsWith("api:", StringComparison.Ordinal) == true ? $"Rigging (API token {entry.Via["api:".Length..]})" : By(entry);
 
     /// <summary>How long failed sign-ins count for, as the settings say.</summary>
     public static TimeSpan FailureWindow(SecurityAlertSettings settings) => TimeSpan.FromMinutes(Math.Clamp(settings.FailedSignInMinutes, 1, 24 * 60));

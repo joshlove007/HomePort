@@ -358,7 +358,7 @@ public sealed class ShipModeTests : IDisposable
         await StartAsync();
         await _test.WithDbAsync(async db =>
         {
-            db.ShipAccounts.Add(new ShipAccount { UserId = alex.Id, ShipId = id, BlockedReason = ShipReasons.Disabled });
+            (await db.ShipAccounts.SingleAsync(a => a.UserId == alex.Id, Ct)).BlockedReason = ShipReasons.Disabled;
             return await db.SaveChangesAsync(Ct);
         });
         using var client = await _test.SignedInClientAsync(root);
@@ -429,7 +429,7 @@ public sealed class ShipModeTests : IDisposable
             await db.ShipAccounts.ExecuteDeleteAsync(Ct);
             await db.ExternalLogins.ExecuteDeleteAsync(Ct);
             await db.Users.ExecuteDeleteAsync(Ct);
-            await ShipCopy.StoreAsync(db, rule.Ship.Snapshot(), DateTime.UtcNow, Ct);
+            await ShipCopy.WriteAsync(db, await ShipCopy.CompareAsync(db, rule.Ship.Snapshot(), DateTime.UtcNow, Ct), Ct);
             return true;
         });
         var ids = new Dictionary<int, int>();
