@@ -91,6 +91,8 @@
     {
         var query = QueryHelpers.ParseQuery(new Uri(Navigation.Uri).Query);
         _failure = query.TryGetValue(OidcConfirm.ResultParameter, out var result) ? Words(result.ToString()) : null;
+        // Not ready while loading, whatever an earlier field on the page said.
+        await TellReadyAsync();
         await LoadAsync();
     }
 
@@ -102,6 +104,22 @@
         _confirmed = false;
         await LoadAsync();
         StateHasChanged();
+    }
+
+    /// <summary>
+    /// The code typed, for the server, once: a code works once, so the field starts again (no code, no tick) and looks
+    /// at the person again, since a sign-in may have stopped counting.
+    /// </summary>
+    public async Task<string?> TakeCodeAsync()
+    {
+        var code = Code;
+        Code = null;
+        _confirmed = false;
+        _failure = null;
+        await CodeChanged.InvokeAsync(null);
+        await LoadAsync();
+        StateHasChanged();
+        return code;
     }
 
     private async Task LoadAsync()

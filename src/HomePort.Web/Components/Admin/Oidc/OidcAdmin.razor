@@ -2,6 +2,7 @@
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @attribute [AdminNav("Single sign-on", Icon = Icons.Material.Filled.Key, Group = "Sign-in", Order = 31)]
+@using System.Text.Json
 @inject IServiceScopeFactory Scopes
 @inject ISnackbar Snackbar
 @inject IDialogService Dialogs
@@ -123,7 +124,7 @@ else
     {
         <MudPaper Outlined="true" Class="pa-4 mb-4">
             <MudText Typo="Typo.body2" Class="mb-2">A linked sign-in can confirm sensitive actions for your admin account, so confirm it's you before linking it.</MudText>
-            <StepUpField AllowWithoutFactor="true" @key="_linkAttempt" @bind-Code="_linkCode" @bind-Ready="_linkReady" ConfirmLabel="Yes, link this sign-in" />
+            <StepUpField AllowWithoutFactor="true" @ref="_linkField" @bind-Ready="_linkReady" ConfirmLabel="Yes, link this sign-in" />
             <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2" Disabled="!_linkReady" OnClick="() => Link(linking)">Link my account</MudButton>
             <MudButton Variant="Variant.Text" Class="mt-2 ml-2" OnClick="() => _linking = null">Cancel</MudButton>
         </MudPaper>
@@ -159,14 +160,14 @@ else
         </ul>
     }
 
-    @if (_isAdmin && _saved.IsDirty(Snapshot))
+    @if (NeedsConfirmation)
     {
         <MudPaper Outlined="true" Class="pa-4 mt-4">
             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Changing who may sign in or which group they get needs a second factor.</MudText>
-            <StepUpField AllowWithoutFactor="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change single sign-on" />
+            <StepUpField AllowWithoutFactor="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change single sign-on" />
         </MudPaper>
     }
-    <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
+    <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" CanSave="@(!NeedsConfirmation || _confirmReady)" OnSave="SaveAsync" OnDiscard="LoadAsync" />
 }
 </AdminPageShell>
 </BrowserZone>
@@ -183,22 +184,12 @@ else
     private List<ExternalLogin> _myLinks = [];
     private CurrentUser _caller = CurrentUser.Guest;
     private bool _isAdmin;
-    private string? _code;
+    private OidcSettings? _stored;
+    private StepUpField? _field;
     private bool _confirmReady;
     private string? _linking;
     private bool _linkReady;
-    private string? _linkCode;
-    private int _linkAttempt;
-    private int _attempt;
-
-    // A code works once, so every save starts the field again.
-    private string? TakeCode()
-    {
-        var code = _code;
-        _code = null;
-        _attempt++;
-        return code;
-    }
+    private StepUpField? _linkField;
     private OidcPreset? _ship;
     private string _layout = SigninSettings.LayoutSsoFirst;
     private bool _busy;
@@ -206,6 +197,17 @@ else
 
     // What the unsaved-changes bar compares; Discard reads the saved settings again.
     private object Snapshot => new { _settings, _mappingRows };
+
+    // The server asks an Admin to confirm only a change to who may sign in or which group they get.
+    private bool NeedsConfirmation => _isAdmin && _saved.IsDirty(Snapshot) && ChangesPrivilege(_stored!, _settings!, _mappingRows);
+
+    /// <summary>Whether an Admin saving the form would change who may sign in or which group they get, as the server sees it.</summary>
+    internal static bool ChangesPrivilege(OidcSettings stored, OidcSettings settings, IReadOnlyList<GroupMappingRow> rows)
+    {
+        // A copy, so the form isn't changed under the person; rows that don't build can't be saved at all.
+        var submitted = JsonSerializer.Deserialize<OidcSettings>(JsonSerializer.Serialize(settings))!;
+        return PrepareSave(submitted, rows, isAdmin: true) is null && OidcAdminActions.PrivilegeChanged(stored, submitted);
+    }
 
     // TODO: switch to the shared GroupLabels helper (Components/Admin/GroupLabels.cs) once it lands.
     private string GroupName(int id) => _groups.FirstOrDefault(g => g.Id == id)?.Name ?? "a group that no longer exists";
@@ -293,6 +295,7 @@ else
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         _config = await OidcConfig.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None);
         _settings = _config.Global;
+        _stored = await ReadStoredAsync();
         _mappingRows = GroupMappingRows.From(_settings.GroupMappings);
         _expiry = OidcExpiry.All(_config, Certificates.Current, Time.GetUtcNow().UtcDateTime);
         _groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
@@ -304,6 +307,12 @@ else
         _ship = ShipSignIn.Find(_config, await ShipSignIn.AddressesAsync(db, store, CancellationToken.None));
         _layout = (await store.GetAsync<SigninSettings>(SigninSettings.Section)).Layout;
         _saved.Take(Snapshot);
+    }
+
+    private async Task<OidcSettings> ReadStoredAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcSettings>(OidcSettings.Section);
     }
 
     private RenderFragment ShipCard() => __builder =>
@@ -348,15 +357,25 @@ else
         _busy = true;
         try
         {
-            if (await OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, new Confirmation(TakeCode()), CancellationToken.None) is { } refused)
+            var code = NeedsConfirmation && _field is not null ? await _field.TakeCodeAsync() : null;
+            if (await OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, _stored, new Confirmation(code), CancellationToken.None) is { } refused)
             {
+                // Keep what was typed: a wrong code or a change made elsewhere shouldn't cost the edits. Compare with the
+                // settings as they're stored now, so the confirmation shows when the server will ask for it.
                 Snackbar.Add(refused, Severity.Error);
-            }
-            else
-            {
-                Snackbar.Add("Saved", Severity.Success);
+                if (refused == OidcAdminActions.NotAllowed)
+                {
+                    await LoadAsync();
+                }
+                else
+                {
+                    _stored = await ReadStoredAsync();
+                }
+
+                return;
             }
 
+            Snackbar.Add("Saved", Severity.Success);
             await LoadAsync();
         }
         finally
@@ -369,9 +388,7 @@ else
     private async Task Link(string providerId)
     {
         var asked = _linking is not null;
-        var code = _linkCode;
-        _linkCode = null;
-        _linkAttempt++;
+        var code = asked && _linkField is not null ? await _linkField.TakeCodeAsync() : null;
         var (url, refused) = await OidcLinkTickets.StartAsync(Scopes, _caller, providerId, code, "/admin/oidc", CancellationToken.None);
         if (url is not null)
         {

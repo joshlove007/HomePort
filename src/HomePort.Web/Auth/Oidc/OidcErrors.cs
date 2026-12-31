@@ -65,8 +65,9 @@ internal static partial class OidcErrors
     /// Organizr's answer to a failed callback: an HTML page with status 200, the message and a link back. It looks like
     /// the sign-in page (Components/Layout/SignInLayout.razor): same theme cookie, background and card.
     /// </summary>
-    public static IResult Page(HttpContext http, string message) =>
-        new ChromePage("Sign-in failed", "Sign-in didn't work", message, AuthSetup.SignInPath, "Try again", null);
+    /// <remarks>"Try again" goes to the sign-in page, or to <paramref name="retry"/> (a path on HomePort) when that's the step to repeat.</remarks>
+    public static IResult Page(HttpContext http, string message, string? retry = null) =>
+        new ChromePage("Sign-in failed", "Sign-in didn't work", message, retry ?? AuthSetup.SignInPath, "Try again", null);
 
     /// <summary>
     /// A page in the sign-in page's look that goes on to <paramref name="url"/> by itself (a meta refresh, so it works

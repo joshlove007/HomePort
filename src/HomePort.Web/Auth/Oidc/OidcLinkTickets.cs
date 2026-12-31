@@ -24,7 +24,15 @@ internal static class OidcLinkTickets
 
     private static readonly TimeSpan Life = TimeSpan.FromMinutes(5);
 
-    private sealed record Ticket(string SessionId, string Provider);
+    // Used flips once, so two requests racing on one ticket can't both get through; GiveBack flips it back.
+    private sealed record Ticket(string SessionId, string Provider)
+    {
+        private int _used;
+
+        public bool TryUse() => Interlocked.Exchange(ref _used, 1) == 0;
+
+        public void Release() => Volatile.Write(ref _used, 0);
+    }
 
     /// <summary>The link URL to go to, or why not.</summary>
     public static async Task<(string? Url, string? Refused)> StartAsync(
@@ -51,8 +59,7 @@ internal static class OidcLinkTickets
             return (null, refused.Message);
         }
 
-        var ticket = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-        services.GetRequiredService<IMemoryCache>().Set(Key(ticket), new Ticket(caller.SessionId, providerId), Life);
+        var ticket = Issue(services.GetRequiredService<IMemoryCache>(), caller.SessionId, providerId);
         AdminAudit.Add(call, AuditAction, providerId);
         await call.Db.SaveChangesAsync(cancellationToken);
         return (QueryHelpers.AddQueryString(url, Parameter, ticket), null);
@@ -62,16 +69,29 @@ internal static class OidcLinkTickets
     public static async Task<bool> NeededAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken) =>
         GroupLevels.Allows(caller.GroupId, GroupLevels.CoAdmin) && (await StepUp.SettingsAsync(services, cancellationToken)).Required;
 
-    /// <summary>Uses up <paramref name="ticket"/>; true when it was made for this session and provider.</summary>
-    public static bool Take(IMemoryCache cache, string? ticket, string? sessionId, string providerId)
+    /// <summary>A new ticket for this session and provider.</summary>
+    internal static string Issue(IMemoryCache cache, string sessionId, string providerId)
     {
-        if (string.IsNullOrEmpty(ticket) || sessionId is null || !cache.TryGetValue(Key(ticket), out Ticket? found))
-        {
-            return false;
-        }
+        var ticket = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        cache.Set(Key(ticket), new Ticket(sessionId, providerId), Life);
+        return ticket;
+    }
 
-        cache.Remove(Key(ticket));
-        return found!.SessionId == sessionId && found.Provider == providerId;
+    /// <summary>Uses up <paramref name="ticket"/>; true when it was made for this session and provider, for one caller only.</summary>
+    public static bool Take(IMemoryCache cache, string? ticket, string? sessionId, string providerId) =>
+        !string.IsNullOrEmpty(ticket) && sessionId is not null && cache.TryGetValue(Key(ticket), out Ticket? found) &&
+        found!.SessionId == sessionId && found.Provider == providerId && found.TryUse();
+
+    /// <summary>
+    /// Makes a taken <paramref name="ticket"/> usable again, until it would have run out anyway: the provider couldn't be
+    /// reached, so the person tries again without confirming again.
+    /// </summary>
+    public static void GiveBack(IMemoryCache cache, string? ticket)
+    {
+        if (!string.IsNullOrEmpty(ticket) && cache.TryGetValue(Key(ticket), out Ticket? found))
+        {
+            found!.Release();
+        }
     }
 
     private static string Key(string ticket) => "oidc-link-ticket:" + ticket;

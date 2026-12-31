@@ -11,7 +11,7 @@
         </span>
         <span class="hp-unsaved-actions">
             <MudButton Variant="Variant.Text" OnClick="OnDiscard" Disabled="Busy" Class="hp-unsaved-discard">Discard</MudButton>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="OnSave" Disabled="Busy" Class="hp-unsaved-save">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="OnSave" Disabled="@(Busy || !CanSave)" Class="hp-unsaved-save">
                 @(Busy ? "Saving…" : "Save")
             </MudButton>
         </span>
@@ -37,6 +37,10 @@
     /// <summary>A save is running: both buttons wait.</summary>
     [Parameter]
     public bool Busy { get; set; }
+
+    /// <summary>Whether Save may be used: false while the page waits for something first, such as a confirmation.</summary>
+    [Parameter]
+    public bool CanSave { get; set; } = true;
 
     [Parameter]
     public EventCallback OnSave { get; set; }
