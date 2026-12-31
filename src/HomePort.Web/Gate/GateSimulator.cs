@@ -45,6 +45,12 @@ internal static class GateSimulator
             return new GateTrial(false, "Refused (403): local network only", reasons);
         }
 
+        if (GatePaths.Refuses(route, config.Enabled ? path.Value : Target(address).Split('?')[0]))
+        {
+            reasons.Add("The path has a \"..\" part, which could lead out of the app's own folder on its server.");
+            return new GateTrial(false, config.Enabled ? "Refused (400): not a path of this app" : "Refused (403): not a path of this app", reasons);
+        }
+
         if (route.Maintenance && config.Enabled)
         {
             reasons.Add("The app is in maintenance, which everyone sees.");

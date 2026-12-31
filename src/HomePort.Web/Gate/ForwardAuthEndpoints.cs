@@ -160,6 +160,11 @@ internal static class ForwardAuthEndpoints
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
+        if (LeavesFolder(http, route: null))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
         var threshold = await ThresholdAsync(http, query["group"].FirstOrDefault(), GroupLevels.AnySignedIn, cancellationToken);
         // As with app=: the Organizr cookie doesn't count on another site's request. Without the app's name (no proxy said
         // it), the app is on the cookie's own domain or, when only HomePort's host has the cookie, there on another port.
@@ -222,7 +227,7 @@ internal static class ForwardAuthEndpoints
 
         var access = forwarded is { } path ? GatePathRules.Access(route, path) : GatePathRules.UnknownPathAccess(route);
         var lan = (access.LanOnly || access.Need == GateNeed.SignInUnlessLan) && GateRules.IsLan(route, http, trusted);
-        if (access.Refuses(lan))
+        if (access.Refuses(lan) || LeavesFolder(http, route))
         {
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
@@ -255,6 +260,23 @@ internal static class ForwardAuthEndpoints
         }
 
         return Results.StatusCode(StatusCodes.Status200OK);
+    }
+
+    /// <summary>
+    /// Whether the page, in whichever header it came, may lead out of the app's folder on its server, where the gate's rule
+    /// (<see cref="GatePaths"/>) holds: for a <paramref name="route"/> that is a folder, and for any app whose proxy says
+    /// <c>folder=1</c>. So does a page that can't be relied on (<see cref="PagePath"/>), or none from such a proxy.
+    /// </summary>
+    private static bool LeavesFolder(HttpContext http, GateRoute? route)
+    {
+        var told = http.Request.Query["folder"].ToString() == "1";
+        if (!told && (route is null || !GatePaths.HasFolder(route)))
+        {
+            return false;
+        }
+
+        List<string?> pages = [.. http.Request.Headers["X-Forwarded-Uri"], .. http.Request.Headers["X-Original-URI"]];
+        return (told && pages.Count == 0) || pages.Any(page => PagePath(page) is null || GatePaths.MayClimb(page!.Split('?')[0]));
     }
 
     /// <summary>
@@ -296,7 +318,7 @@ internal static class ForwardAuthEndpoints
         var end = uri.IndexOf('?');
         var raw = end < 0 ? uri : uri[..end];
         var path = Uri.UnescapeDataString(raw.Replace("%2F", "%252F", StringComparison.OrdinalIgnoreCase));
-        // Kestrel refuses a path with a control character, so the gate never sees one; here it means "not known". The
+        // A path with a control character can be read in more than one way, so here it means "not known" too. The
         // proxy hands the app the path as the browser sent it, so dot segments aren't resolved for it either: /admin/../api
         // may well be under /admin for the app.
         if (path.Any(char.IsControl) || path.Split('/').Any(segment => segment is "." or ".."))

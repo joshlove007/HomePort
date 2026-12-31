@@ -549,6 +549,8 @@ public sealed class GateRulesTests
     [InlineData("/admin\\x", true)]
     [InlineData("/admin;a=b", true)]
     [InlineData("/admin. ", true)]
+    [InlineData("/a\tb", true)]
+    [InlineData("/a%09b", true)]
     [InlineData("/settings/a", true)]
     public void Path_prefixes_match_whole_segments_and_anything_ambiguous_is_protected(string path, bool expected) =>
         Assert.Equal(expected, GateRules.IsProtectedPath(new PathString(path), ["/admin", "/settings/"]));
