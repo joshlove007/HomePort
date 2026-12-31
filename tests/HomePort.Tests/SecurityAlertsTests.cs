@@ -1806,12 +1806,12 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     {
         await UseSettingsAsync();
         var admin = await SignedInAdminAsync("alerts-tls-admin", GroupLevels.Admin);
-        Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { Url = "https://jf-tls.example.test" }, string.Empty, Ct));
+        Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { Url = "https://jf-tls.example.test" }, string.Empty, Confirmed.Settings(Scopes, admin), Ct));
         _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
         await ScanAsync();
 
-        Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { Url = "http://jf-tls.example.test" }, string.Empty, Ct));
-        Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { Url = "https://jf-tls.example.test" }, string.Empty, Ct));
+        Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { Url = "http://jf-tls.example.test" }, string.Empty, Confirmed.Settings(Scopes, admin), Ct));
+        Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { Url = "https://jf-tls.example.test" }, string.Empty, Confirmed.Settings(Scopes, admin), Ct));
 
         var alert = Assert.Single(await ScanAsync());
         Assert.Equal("Jellyfin sign-on: TLS check weakened", alert.Title);

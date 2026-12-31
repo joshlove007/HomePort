@@ -73,6 +73,38 @@ public sealed class ImportEntryPointTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task The_wizard_imports_once_the_admin_confirmed_its_them_and_asks_again_after_that()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        var admin = await factory.AddUserAsync("import-confirming", GroupLevels.Admin);
+        using var client = await factory.SignedInClientAsync(admin);
+        var session = await factory.QueryAsync(db => db.Sessions.Where(s => s.UserId == admin.Id).Select(s => s.Id).SingleAsync(TestContext.Current.CancellationToken));
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, session);
+        var people = await factory.QueryAsync(db => db.Users.CountAsync(TestContext.Current.CancellationToken));
+        Task<(ImportReport? Report, string? Error, HomePort.Web.Admin.AdminError? Refused)> ApplyAsync(string database) => ImportRunner.ApplyAsync(
+            factory.Services.GetRequiredService<IServiceScopeFactory>(), caller, TimeProvider.System, null, database, organizr.ConfigPath, factory.DataPath,
+            new ImportOptions(), TestContext.Current.CancellationToken);
+
+        var (report, _, refused) = await ApplyAsync(organizr.DatabasePath);
+        Assert.Null(report);
+        Assert.Equal("stepup.needs-2fa", refused?.Code);
+        Assert.Equal(people, await factory.QueryAsync(db => db.Users.CountAsync(TestContext.Current.CancellationToken)));
+
+        // One that stopped doesn't cost another password.
+        Confirmed.Again(factory.Services, caller);
+        (_, var error, refused) = await ApplyAsync(organizr.DatabasePath + ".missing");
+        Assert.NotNull(error);
+        Assert.Null(refused);
+
+        (report, error, refused) = await ApplyAsync(organizr.DatabasePath);
+        Assert.Null(refused);
+        Assert.Null(error);
+        Assert.True(report!.Applied);
+        Assert.Equal("stepup.needs-2fa", (await ApplyAsync(organizr.DatabasePath)).Refused?.Code);
+    }
+
+    [Fact]
     public void Imported_accounts_can_get_a_password_reset()
     {
         Assert.True(UserRules.HasHomePortPassword(new User { Username = "a", AuthSource = UserRules.LocalSource }));
