@@ -32,6 +32,7 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
 {
     public const int MaxQueued = 10_000;
     private const int BatchSize = 1_000;
+    private static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(1);
     public const string Guest = "guest";
 
     private const string LoggedItem = "homeport:gate-access-logged";
@@ -191,17 +192,15 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
         {
             while (await reader.WaitToReadAsync(stoppingToken))
             {
-                // A batch at a time, so a queue that never empties still gets flushed and its drops reported.
-                var output = Output;
-                for (var written = 0; written < BatchSize && reader.TryRead(out var entry); written++)
+                try
                 {
-                    await output.WriteLineAsync(Format(entry).AsMemory(), stoppingToken);
+                    await WriteBatchAsync(reader, stoppingToken);
                 }
-
-                await output.FlushAsync(stoppingToken);
-                if (Interlocked.Exchange(ref _dropped, 0) is > 0 and var dropped)
+                catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
-                    LogDropped(logger, dropped);
+                    // Standard output is gone or full. Lines queue up meanwhile, and what doesn't fit is counted as dropped.
+                    LogWriteFailed(logger, exception.GetType().Name);
+                    await Task.Delay(RetryAfter, time, stoppingToken);
                 }
             }
         }
@@ -211,10 +210,29 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
         }
     }
 
+    private async Task WriteBatchAsync(ChannelReader<GateAccessEntry> reader, CancellationToken stoppingToken)
+    {
+        // A batch at a time, so a queue that never empties still gets flushed and its drops reported.
+        var output = Output;
+        for (var written = 0; written < BatchSize && reader.TryRead(out var entry); written++)
+        {
+            await output.WriteLineAsync(Format(entry).AsMemory(), stoppingToken);
+        }
+
+        await output.FlushAsync(stoppingToken);
+        if (Interlocked.Exchange(ref _dropped, 0) is > 0 and var dropped)
+        {
+            LogDropped(logger, dropped);
+        }
+    }
+
     private static string Cut(string value, int max) => value.Length <= max ? value : value[..max];
 
     [LoggerMessage(EventId = 920, Level = LogLevel.Warning, Message = "The gate's access log dropped {Count} line(s): standard output couldn't keep up")]
     private static partial void LogDropped(ILogger logger, long count);
+
+    [LoggerMessage(EventId = 915, Level = LogLevel.Warning, Message = "The gate's access log couldn't write to standard output ({Reason}); trying again in a minute")]
+    private static partial void LogWriteFailed(ILogger logger, string reason);
 
     /// <summary>A request being measured: the original response body, the counter in its place, when it started.</summary>
     internal sealed record Measure(IHttpResponseBodyFeature Body, CountingBody Counter, DateTimeOffset Started, long Timestamp);
