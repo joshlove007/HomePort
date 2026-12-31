@@ -32,7 +32,7 @@ internal static class DockChanged
         if (await ShipMode.AddressAsync(db, cancellationToken) is { } issuer && Uri.TryCreate(issuer, UriKind.Absolute, out var ship) && DockRules.Origin(ship) == hint?.App)
         {
             // Not waited for: how long it takes says nothing to the caller either. The scheduled read makes up for a failed one.
-            _ = refresh.RequestAsync().ContinueWith(t => t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            _ = refresh.RequestAsync(person: false).ContinueWith(t => t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         }
 
         return Results.NoContent();

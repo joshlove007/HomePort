@@ -14,6 +14,7 @@ internal sealed class ShipRefresh(ShipSync sync, TimeProvider time)
     private Task<bool> _last = Task.FromResult(true);
     private Task<bool>? _waiting;
     private long? _started;
+    private bool _person;
 
     /// <summary>After every read, whatever it found.</summary>
     public event Action? Updated;
@@ -21,11 +22,15 @@ internal sealed class ShipRefresh(ShipSync sync, TimeProvider time)
     /// <summary>What to fix when SHIP can't be read, or null.</summary>
     public string? Problem => sync.Status.Problem;
 
-    /// <summary>True when HomePort is up to date with SHIP afterwards.</summary>
-    public Task<bool> RequestAsync()
+    /// <summary>
+    /// True when HomePort is up to date with SHIP afterwards. While SHIP can't be read, only a <paramref name="person"/> who
+    /// just came back tries again before that's due. Anything else waits its turn, so the growing waits hold.
+    /// </summary>
+    public Task<bool> RequestAsync(bool person)
     {
         lock (_lock)
         {
+            _person |= person;
             return _waiting ??= _last = RunAsync(_last);
         }
     }
@@ -40,14 +45,15 @@ internal sealed class ShipRefresh(ShipSync sync, TimeProvider time)
             await Task.Delay(wait, time);
         }
 
+        bool person;
         lock (_lock)
         {
-            _waiting = null;
-            _started = time.GetTimestamp();
+            (_waiting, _started) = (null, time.GetTimestamp());
+            (person, _person) = (_person, false);
         }
 
-        // SHIP asked for some rest.
-        if (sync.Status.Failure == ShipFeedFailure.Busy && !sync.IsDue)
+        // One that said it's busy asked for some rest, so then nobody goes first.
+        if (sync.Status.Failure is { } failure && !sync.IsDue && (!person || failure == ShipFeedFailure.Busy))
         {
             return false;
         }

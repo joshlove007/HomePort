@@ -297,17 +297,31 @@ do there happens in SHIP:
   card right on the page. The menu has the same. This needs SHIP docked with its **User editor card**.
 - **Edit**, **Add user**, a group's **Edit and members** and **Add group in SHIP** open SHIP's own page in its tab, with
   a way back to the same place in the list. When SHIP isn't docked they open SHIP's address in a new window.
-- People in SHIP who have no HomePort account are listed below the accounts.
+- People in SHIP who have no HomePort account are listed below the accounts, and SHIP's groups with their members below
+  HomePort's own.
 - Everybody's own **Account** page shows SHIP's profile and password cards, always with a link to SHIP's own page. When
   SHIP's admin hasn't allowed **Account and password pages** in HomePort, passwords are changed in SHIP's own window.
 
 When you come back, HomePort asks SHIP again at once and once more after about 10 seconds, because SHIP keeps an answer
 for that long. The page says **Checking with SHIP** until then. A newer SHIP that may tell HomePort about changes (**News
-of changes** when you dock it) makes HomePort ask right after something was saved there.
+of changes** when you dock it) makes HomePort ask right after something was saved there. While SHIP can't be reached the
+lists stay as they were, and HomePort tries again after longer and longer waits, or when an admin comes back to the page.
 
-The buttons are for people SHIP called an admin at their latest sign-in with SHIP. If you just became one, or HomePort
-was just switched to SHIP, sign in with SHIP again. That only decides which buttons show: SHIP checks everybody itself.
-An older SHIP says less about its pages, and HomePort then leaves those buttons out. If SHIP was docked before it had
+Who sees what:
+
+| | People without an account, SHIP's groups and members | SHIP's buttons |
+| --- | --- | --- |
+| HomePort Admin | Yes | When SHIP calls them an admin |
+| Co-Admin whom SHIP calls an admin | Yes | Yes |
+| Any other Co-Admin | No, only HomePort's own accounts and groups | No |
+
+SHIP says who its admins are when they sign in, and only the SHIP that HomePort follows counts. If you just became one, or
+HomePort was just switched to SHIP, sign in with SHIP again. Somebody who stops being one in SHIP keeps this view until
+HomePort checks their sign-in again or they sign in again. They can't change anything with it: SHIP checks everybody
+itself.
+
+When SHIP is docked, its buttons are only for people who can open its tab. When it isn't, the buttons can take a moment to
+appear after HomePort has started, because the page doesn't wait for SHIP. An older SHIP says less about its pages, and HomePort then leaves those buttons out. If SHIP was docked before it had
 these pages, open its tab in **Admin > Tabs** and press **Check for updates**.
 
 ### The Local account

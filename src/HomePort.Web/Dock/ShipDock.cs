@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.ShipDirectory;
@@ -68,8 +67,9 @@ public sealed record ShipDock
 
     /// <summary>
     /// SHIP as somebody in <paramref name="group"/> can reach it, or null while HomePort doesn't follow it. A docked SHIP is
-    /// what was agreed when it was docked; any other one is asked where its pages are when <paramref name="ask"/> names
-    /// HomePort's own address.
+    /// what was agreed when it was docked, and its pages are only for people who can open its tab (protocol §11.5). One that
+    /// isn't docked is asked where its pages are when <paramref name="ask"/> names HomePort's own address; that's never
+    /// waited for (<see cref="ShipManifests"/>).
     /// </summary>
     public static async Task<ShipDock?> FindAsync(IServiceProvider services, int group, Uri? ask, CancellationToken cancellationToken)
     {
@@ -83,8 +83,8 @@ public sealed record ShipDock
         var settings = services.GetRequiredService<SettingsStore>();
         var apps = (await DockApps.LoadAsync(settings, cancellationToken)).Apps.Where(a => a.Value.Origin == origin).ToDictionary();
         var ids = apps.Keys.ToList();
-        var tabs = await db.Tabs.AsNoTracking().Where(t => t.Enabled && ids.Contains(t.Id)).ToListAsync(cancellationToken);
-        foreach (var tab in TabVisibility.Visible(tabs, group).Where(t => DockApps.Applies(t, apps[t.Id])))
+        var docked = (await db.Tabs.AsNoTracking().Where(t => ids.Contains(t.Id)).ToListAsync(cancellationToken)).Where(t => DockApps.Applies(t, apps[t.Id])).ToList();
+        foreach (var tab in TabVisibility.Visible(docked.Where(t => t.Enabled), group))
         {
             if (DockManifest.FromSnapshot(apps[tab.Id].Manifest, origin) is { } snapshot && await DockGate.CurrentAsync(services, apps[tab.Id], cancellationToken) is null)
             {
@@ -102,40 +102,82 @@ public sealed record ShipDock
         return new ShipDock
         {
             Origin = origin,
-            Manifest = ask is null ? null : await services.GetRequiredService<ShipManifests>().GetAsync(new Uri(origin), ask, cancellationToken),
+            Manifest = ask is null || docked.Count > 0 ? null : services.GetRequiredService<ShipManifests>().Get(new Uri(origin), ask),
         };
     }
 }
 
-/// <summary>What a SHIP that isn't docked says about its pages. Kept for a while, so opening a list doesn't wait for SHIP each time.</summary>
-internal sealed class ShipManifests(DockFetch fetch, TimeProvider time)
+/// <summary>
+/// What a SHIP that isn't docked says about its pages. Nobody waits for it: a page gets what HomePort knows already, and
+/// when that's old SHIP is asked behind it. A SHIP that doesn't answer keeps the pages it had.
+/// </summary>
+internal sealed partial class ShipManifests(DockFetch fetch, TimeProvider time, ILogger<ShipManifests> logger)
 {
     private static readonly TimeSpan Keep = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan KeepFailure = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(3);
 
-    private readonly ConcurrentDictionary<string, (DockManifest? Manifest, DateTimeOffset Until)> _known = new(StringComparer.Ordinal);
+    private readonly Lock _lock = new();
+    private readonly Dictionary<string, Known> _known = new(StringComparer.Ordinal);
 
-    public async Task<DockManifest?> GetAsync(Uri ship, Uri host, CancellationToken cancellationToken)
+    private sealed record Known(DockManifest? Manifest, long? Asked, TimeSpan For, bool Asking);
+
+    /// <summary>SHIP's pages are somewhere else than HomePort knew.</summary>
+    public event Action? Updated;
+
+    public DockManifest? Get(Uri ship, Uri host)
     {
         var origin = DockRules.Origin(ship);
-        if (_known.TryGetValue(origin, out var known) && time.GetUtcNow() < known.Until)
+        lock (_lock)
         {
+            var known = _known.GetValueOrDefault(origin) ?? new Known(null, null, TimeSpan.Zero, false);
+            if (!known.Asking && (known.Asked is not { } asked || time.GetElapsedTime(asked) >= known.For))
+            {
+                _known[origin] = known with { Asking = true };
+                using (ExecutionContext.SuppressFlow())
+                {
+                    _ = Task.Run(() => AskAsync(origin, ship, host));
+                }
+            }
+
             return known.Manifest;
         }
+    }
 
+    /// <summary>Whether HomePort learned about SHIP's pages since <paramref name="shown"/> was found.</summary>
+    public bool IsNewer(ShipDock shown)
+    {
+        lock (_lock)
+        {
+            return shown.TabName is null && _known.GetValueOrDefault(shown.Origin)?.Manifest is { } manifest && manifest.Manage != shown.Manifest?.Manage;
+        }
+    }
+
+    private async Task AskAsync(string origin, Uri ship, Uri host)
+    {
         DockManifest? manifest = null;
-        using var patience = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        patience.CancelAfter(Patience);
         try
         {
-            manifest = (await fetch.ManifestAsync(ship, host, patience.Token)).Value;
+            manifest = (await fetch.ManifestAsync(ship, host, CancellationToken.None)).Value;
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception exception)
         {
+            LogNotAsked(logger, exception);
         }
 
-        _known[origin] = (manifest, time.GetUtcNow() + (manifest is null ? KeepFailure : Keep));
-        return manifest;
+        bool moved;
+        lock (_lock)
+        {
+            var before = _known[origin].Manifest;
+            moved = manifest is not null && manifest.Manage != before?.Manage;
+            _known[origin] = new Known(manifest ?? before, time.GetTimestamp(), manifest is null ? KeepFailure : Keep, false);
+        }
+
+        if (moved)
+        {
+            Updated?.Invoke();
+        }
     }
+
+    [LoggerMessage(EventId = 786, Level = LogLevel.Warning, Message = "SHIP directory: couldn't ask SHIP where its pages are")]
+    private static partial void LogNotAsked(ILogger logger, Exception exception);
 }

@@ -255,7 +255,7 @@ internal static partial class OidcFlow
             db, settings, providerId, name, accountIdentity, redeemed.MappedGroup, updateGroups: false, provider.LinkAdmins, now, accountsLogger, cancellationToken);
         if (following)
         {
-            await ShipRoles.RememberAsync(db, user!.Id, claims, cancellationToken);
+            await services.GetRequiredService<ShipRoles>().RememberAsync(user!.Id, identity.Issuer, claims, cancellationToken);
         }
 
         var stamp = user?.SecurityStamp;

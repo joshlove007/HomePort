@@ -239,7 +239,7 @@ internal static partial class OidcRecheck
 
         if (await ShipDirectory.ShipMode.IsShipAsync(db, providerId, redeemed.Identity.Issuer, cancellationToken))
         {
-            await ShipDirectory.ShipRoles.RememberAsync(db, userId, redeemed.Claims, cancellationToken);
+            await services.GetRequiredService<ShipDirectory.ShipRoles>().RememberAsync(userId, redeemed.Identity.Issuer, redeemed.Claims, cancellationToken);
         }
 
         await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s

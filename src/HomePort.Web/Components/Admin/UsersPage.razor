@@ -13,6 +13,7 @@
 @using HomePort.Web.Hosting
 @using Microsoft.EntityFrameworkCore
 @inject NavigationManager Navigation
+@inject ShipRoles Roles
 
 <PageTitle>Users · Admin · HomePort</PageTitle>
 @* In the body: a page's HeadContent would replace the layout's (only one shows). *@
@@ -39,15 +40,15 @@
     {
         <MudLink Href="@ShipMode.PagePath">Settings</MudLink><text> · </text>
     }
-    <ShipHint Ship="_ship" KnownAdmin="_knownShipAdmin" CallerIsAdmin="CallerIsAdmin" />
+    <ShipHint Ship="_ship" KnownAdmin="_access.KnownAdmin" CallerIsAdmin="CallerIsAdmin" />
 </InShip>
 @if (_shipProblem is not null)
 {
     <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true" Class="mb-4">@_shipProblem</MudAlert>
 }
-@if (_following)
+@if (_access.SeesDirectory)
 {
-    <ShipChecking @ref="_checking" List="users" Search="@_search" Group="_groupFilter" Returned="ReturnTo" Reload="ReloadIfAdminAsync" />
+    <ShipChecking @ref="_checking" List="users" Ship="_ship" Asks="_shipAdmin" Search="@_search" Group="_groupFilter" Returned="ReturnTo" Reload="ReloadIfAdminAsync" />
 }
 
 <div class="hp-access-filters">
@@ -304,8 +305,8 @@
     // SHIP's own pages and card, for people SHIP called an admin. SHIP checks them again whatever shows here.
     private const int MostShown = 50;
     private ShipDock? _ship;
-    private bool? _knownShipAdmin;
-    private bool _shipAdmin => _knownShipAdmin == true;
+    private ShipAccess _access = ShipAccess.None;
+    private bool _shipAdmin => _access.SeesButtons;
     private List<ShipPersonRow> _withoutAccount = [];
     private ShipChecking? _checking;
 
@@ -313,7 +314,7 @@
     private DockStatusSource? _status;
     private bool _objectGuids;
 
-    private string? StatusId(UserRow row) => _following ? row.Ship?.Id.ToString("D") : StatusId(row.User);
+    private string? StatusId(UserRow row) => _access.SeesDirectory ? row.Ship?.Id.ToString("D") : StatusId(row.User);
 
     private string? StatusId(User user) =>
         _objectGuids && user.DirectoryObjectId is { } id && id != Guid.Empty ? id.ToString("D") : null;
@@ -401,21 +402,27 @@
         })];
     }
 
-    // Who each account is in SHIP, by the id SHIP has for them. Someone who is gone there has no page to open.
+    // Who each account is in SHIP, by the id SHIP has for them. Someone who is gone there has no page to open. SHIP's list
+    // is only read for whoever may see it (ShipAccess).
     private async Task<Dictionary<int, ShipPersonRow>> LoadShipAsync(IServiceProvider services, List<User> users)
     {
         if (!_following)
         {
-            (_ship, _knownShipAdmin, _withoutAccount) = (null, null, []);
+            (_ship, _access, _withoutAccount) = (null, ShipAccess.None, []);
             return [];
         }
 
-        _ship = await ShipDock.FindAsync(services, Caller.GroupId, new Uri(Navigation.BaseUri), CancellationToken.None);
-        var (known, people, ids) = await ReadAsync(async db => (
-            await ShipRoles.IsAdminAsync(db, Caller.Id, CancellationToken.None),
+        _access = await ReadAsync(db => Roles.AccessAsync(db, Caller.Id, CancellationToken.None));
+        _ship = await ShipDock.FindAsync(services, Caller.GroupId, _shipAdmin ? new Uri(Navigation.BaseUri) : null, CancellationToken.None);
+        if (!_access.SeesDirectory)
+        {
+            _withoutAccount = [];
+            return [];
+        }
+
+        var (people, ids) = await ReadAsync(async db => (
             await db.ShipPeople.AsNoTracking().Where(p => p.RemovedReason == null).OrderBy(p => p.Username).ToListAsync(),
             await db.ShipAccounts.AsNoTracking().Where(a => a.ShipId != null).ToDictionaryAsync(a => a.UserId, a => a.ShipId!.Value)));
-        _knownShipAdmin = known;
         var byId = people.ToDictionary(p => p.Id);
         var ship = new Dictionary<int, ShipPersonRow>();
         foreach (var user in users.Where(u => !u.IsLocalAccount))
@@ -460,6 +467,7 @@
         await dialog.Result;
         if (_checking is not null)
         {
+            await _checking.FocusAsync(row.Ship.Id.ToString("D"));
             await _checking.CheckAsync();
         }
     }

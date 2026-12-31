@@ -11,6 +11,7 @@
 @using HomePort.Web.Users
 @using Microsoft.EntityFrameworkCore
 @inject NavigationManager Navigation
+@inject ShipRoles Roles
 
 <PageTitle>Groups · Admin · HomePort</PageTitle>
 
@@ -34,11 +35,11 @@
     {
         <MudLink Href="@ShipMode.PagePath">Settings</MudLink><text> · </text>
     }
-    <ShipHint Ship="_ship" KnownAdmin="_knownShipAdmin" CallerIsAdmin="Caller.GroupId == GroupLevels.Admin" />
+    <ShipHint Ship="_ship" KnownAdmin="_access.KnownAdmin" CallerIsAdmin="Caller.GroupId == GroupLevels.Admin" />
 </InShip>
-@if (_shipAddress is not null)
+@if (_access.SeesDirectory)
 {
-    <ShipChecking List="groups" Reload="ReloadIfAdminAsync" />
+    <ShipChecking List="groups" Ship="_ship" Asks="_access.SeesButtons" Reload="ReloadIfAdminAsync" />
 }
 
 @if (_groups is null)
@@ -117,7 +118,7 @@ else
         }
     </div>
 }
-@if (_shipAddress is not null)
+@if (_access.SeesDirectory)
 {
     <section class="hp-ship-section" aria-labelledby="ship-groups">
         <h2 id="ship-groups">Groups in SHIP</h2>
@@ -137,7 +138,7 @@ else
                         {
                             <span class="hp-chip hp-chip-primary">Gives @level</span>
                         }
-                        @if (_knownShipAdmin == true && _ship?.Group(group.Id, "groups") is { } edit)
+                        @if (_access.SeesButtons && _ship?.Group(group.Id, "groups") is { } edit)
                         {
                             <MudButton Variant="Variant.Text" Size="Size.Small" Href="@edit.Href" Target="@edit.Target" Rel="@edit.Rel" data-hp-ship="@group.Id" data-enhance-nav="false"
                                        aria-label="@($"Edit {group.Name} and its members in SHIP")">Edit and members</MudButton>
@@ -150,7 +151,7 @@ else
                 }
             </ul>
         }
-        @if (_knownShipAdmin == true && _ship?.NewGroup("groups") is { } add)
+        @if (_access.SeesButtons && _ship?.NewGroup("groups") is { } add)
         {
             <MudButton Class="mt-3" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" Href="@add.Href" Target="@add.Target" Rel="@add.Rel" data-hp-ship="" data-enhance-nav="false">Add group in SHIP</MudButton>
         }
@@ -172,7 +173,7 @@ else
     // Only while HomePort follows SHIP.
     private string? _shipAddress;
     private ShipDock? _ship;
-    private bool? _knownShipAdmin;
+    private ShipAccess _access = ShipAccess.None;
     private List<ShipGroupView> _shipGroups = [];
 
     private protected override async Task LoadAsync()
@@ -186,17 +187,23 @@ else
         _shipAddress = await ReadAsync(db => ShipMode.AddressAsync(db, CancellationToken.None));
         if (_shipAddress is null)
         {
-            (_ship, _knownShipAdmin, _shipGroups) = (null, null, []);
+            (_ship, _access, _shipGroups) = (null, ShipAccess.None, []);
             return;
         }
 
+        _access = await ReadAsync(db => Roles.AccessAsync(db, Caller.Id, CancellationToken.None));
         await using var scope = Scopes.CreateAsyncScope();
-        _ship = await ShipDock.FindAsync(scope.ServiceProvider, Caller.GroupId, new Uri(Navigation.BaseUri), CancellationToken.None);
-        var (known, copy, links) = await ReadAsync(async db => (
-            await ShipRoles.IsAdminAsync(db, Caller.Id, CancellationToken.None),
+        _ship = await ShipDock.FindAsync(scope.ServiceProvider, Caller.GroupId, _access.SeesButtons ? new Uri(Navigation.BaseUri) : null, CancellationToken.None);
+        // SHIP's groups are only read for whoever may see them (ShipAccess).
+        if (!_access.SeesDirectory)
+        {
+            _shipGroups = [];
+            return;
+        }
+
+        var (copy, links) = await ReadAsync(async db => (
             await ShipCopy.ReadAsync(db, CancellationToken.None),
             (await new SettingsStore(db, Time).GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section)).Links));
-        _knownShipAdmin = known;
         // SHIP's helper groups have no name, and people don't know them.
         _shipGroups = [.. copy.Groups.Values.Where(g => !g.Hidden && !string.IsNullOrWhiteSpace(g.Name)).OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).Select(g =>
         {

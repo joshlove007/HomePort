@@ -2,10 +2,12 @@
 @using HomePort.Web.Dock
 @inject IJSRuntime JS
 @inject ShipRefresh Refresh
+@inject ShipManifests Manifests
 @inject TimeProvider Time
 
 @* A list with people or groups from SHIP: asks SHIP again when somebody comes back to it, and once more when SHIP's own
-   copy (kept for 10 seconds) is out of date, and says so until then. Put it on the page only while HomePort follows SHIP. *@
+   copy (kept for 10 seconds) is out of date, and says so until then. The list also loads again after any other read of
+   SHIP. Put it on the page only for somebody who sees SHIP's people there (ShipAccess). *@
 <link rel="stylesheet" href="@Assets["css/ship-lists.css"]" />
 <div class="hp-ship-checking" role="status">
     @if (_checking)
@@ -38,6 +40,14 @@
     [Parameter]
     public EventCallback<(string? Search, int? Group)> Returned { get; set; }
 
+    /// <summary>SHIP as the list shows it now.</summary>
+    [Parameter]
+    public ShipDock? Ship { get; set; }
+
+    /// <summary>Whether this person sees SHIP's buttons. Nobody else makes HomePort read SHIP.</summary>
+    [Parameter, EditorRequired]
+    public bool Asks { get; set; }
+
     /// <summary>HomePort's copy of SHIP may be newer than the list.</summary>
     [Parameter, EditorRequired]
     public Func<Task> Reload { get; set; } = default!;
@@ -52,7 +62,11 @@
     private string? _problem;
     private int _round;
 
-    protected override void OnInitialized() => Refresh.Updated += OnUpdated;
+    protected override void OnInitialized()
+    {
+        Refresh.Updated += OnUpdated;
+        Manifests.Updated += OnUpdated;
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -60,6 +74,12 @@
         {
             if (firstRender)
             {
+                // SHIP may have said where its pages are after the list was read, before anybody listened.
+                if (Ship is not null && Manifests.IsNewer(Ship))
+                {
+                    OnUpdated();
+                }
+
                 _self = DotNetObjectReference.Create(this);
                 _module = await JS.InvokeAsync<IJSObjectReference>("import", _closed.Token, $"./{Assets["js/ship-lists.js"]}");
                 _script = await _module.InvokeAsync<IJSObjectReference>("start", _closed.Token, List, _self);
@@ -104,23 +124,44 @@
         return Task.CompletedTask;
     }
 
+    /// <summary>Back to somebody's row after a dialog about them has closed.</summary>
+    public async Task FocusAsync(string person)
+    {
+        try
+        {
+            if (_script is not null)
+            {
+                await _script.InvokeVoidAsync("focus", _closed.Token, person);
+            }
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException or ObjectDisposedException)
+        {
+            // Focus is a nicety.
+        }
+    }
+
     /// <summary>Asks SHIP now and once more after <see cref="Again"/>. Asked again meanwhile, the wait starts over.</summary>
     public async Task CheckAsync()
     {
+        if (!Asks)
+        {
+            return;
+        }
+
         var round = ++_round;
         (_checking, _problem) = (true, null);
         StateHasChanged();
         string? problem = null;
         try
         {
-            await Refresh.RequestAsync().WaitAsync(_closed.Token);
+            await Refresh.RequestAsync(person: true).WaitAsync(_closed.Token);
             await Task.Delay(Again, Time, _closed.Token);
             if (round != _round)
             {
                 return;
             }
 
-            problem = await Refresh.RequestAsync().WaitAsync(_closed.Token) ? null : Refresh.Problem;
+            problem = await Refresh.RequestAsync(person: false).WaitAsync(_closed.Token) ? null : Refresh.Problem;
         }
         catch (OperationCanceledException) when (_closed.IsCancellationRequested)
         {
@@ -150,6 +191,7 @@
     public async ValueTask DisposeAsync()
     {
         Refresh.Updated -= OnUpdated;
+        Manifests.Updated -= OnUpdated;
         await _closed.CancelAsync();
         try
         {

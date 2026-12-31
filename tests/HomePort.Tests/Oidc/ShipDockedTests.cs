@@ -79,6 +79,7 @@ public sealed class ShipDockedTests : IAsyncLifetime
     {
         await FollowAsync();
         using var client = await ShipAdminAsync();
+        await PagesKnownAsync();
 
         var users = await GetAsync(client, "/admin/users");
 
@@ -97,6 +98,10 @@ public sealed class ShipDockedTests : IAsyncLifetime
         if (docked)
         {
             await DockAsync(OnlyPerson);
+        }
+        else
+        {
+            await PagesKnownAsync();
         }
 
         using var client = await ShipAdminAsync();
@@ -239,8 +244,8 @@ public sealed class ShipDockedTests : IAsyncLifetime
         }
 
         Assert.Contains("Add user", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
-        Assert.False(await _test.WithDbAsync(db => db.Settings.AnyAsync(s => s.Name == ShipRoles.Section, Ct)));
-        Assert.False(await _test.App.Services.GetRequiredService<ShipRefresh>().RequestAsync());
+        Assert.False(await _test.WithDbAsync(db => db.Settings.AnyAsync(s => s.Name == ShipRoleSettings.Section, Ct)));
+        Assert.False(await _test.App.Services.GetRequiredService<ShipRefresh>().RequestAsync(person: true));
         Assert.Equal(asked, Feed.Requests.Count);
         Assert.Empty(_ship.Requests);
     }
@@ -261,10 +266,10 @@ public sealed class ShipDockedTests : IAsyncLifetime
             return null;
         };
 
-        var first = refresh.RequestAsync();
+        var first = refresh.RequestAsync(person: true);
         await reading.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         // Changed after the first read started, so only the one after it is sure to see it.
-        var later = Enumerable.Range(0, 20).Select(_ => refresh.RequestAsync()).ToList();
+        var later = Enumerable.Range(0, 20).Select(i => refresh.RequestAsync(person: i % 2 == 0)).ToList();
         goOn.Set();
 
         Assert.True(await first);
@@ -282,8 +287,9 @@ public sealed class ShipDockedTests : IAsyncLifetime
     public async Task News_of_a_change_only_makes_homeport_read_the_ship_it_follows(bool on, string? app, string? site, int status, bool reads)
     {
         await FollowAsync();
+        await DockAsync(AllPages);
+        using var client = await ShipAdminAsync();
         await SetAsync(on);
-        using var client = await _test.SignedInClientAsync(_alexHere);
         var refresh = _test.App.Services.GetRequiredService<ShipRefresh>();
         var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         refresh.Updated += read.SetResult;
@@ -304,6 +310,215 @@ public sealed class ShipDockedTests : IAsyncLifetime
         }
 
         Assert.Equal(reads, Feed.Requests.Count > before);
+    }
+
+    [Fact]
+    public async Task While_ship_is_down_only_a_person_tries_before_the_next_read_is_due()
+    {
+        await FollowAsync();
+        var refresh = _test.App.Services.GetRequiredService<ShipRefresh>();
+        Feed.Instead = _ => new HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError);
+        Assert.False(await refresh.RequestAsync(person: true));
+        var asked = Feed.Requests.Count;
+
+        Assert.False(await refresh.RequestAsync(person: false));
+        Assert.Equal(asked, Feed.Requests.Count);
+
+        // Somebody who comes back while a hint waits for its turn isn't left out with it.
+        var hint = refresh.RequestAsync(person: false);
+        Assert.False(await refresh.RequestAsync(person: true));
+        Assert.False(await hint);
+        Assert.True(Feed.Requests.Count > asked);
+
+        asked = Feed.Requests.Count;
+        _test.Time.Offset += TimeSpan.FromHours(1);
+        Assert.False(await refresh.RequestAsync(person: false));
+        Assert.True(Feed.Requests.Count > asked);
+    }
+
+    /// <summary>SHIP's people without an account, and its groups with their members, by who asks.</summary>
+    [Theory]
+    [InlineData(GroupLevels.Admin, "admin", true, true)]
+    [InlineData(GroupLevels.Admin, "helpdesk", true, false)]
+    [InlineData(GroupLevels.Admin, null, true, false)]
+    [InlineData(GroupLevels.CoAdmin, "admin", true, true)]
+    [InlineData(GroupLevels.CoAdmin, "helpdesk", false, false)]
+    [InlineData(GroupLevels.CoAdmin, null, false, false)]
+    public async Task Ships_directory_is_for_admins_and_for_co_admins_ship_calls_an_admin(int level, string? role, bool sees, bool buttons)
+    {
+        await FollowAsync();
+        await DockAsync(AllPages);
+        using var client = await SignInAsync(role is null ? [] : [role], level);
+
+        var users = await GetAsync(client, "/admin/users");
+        var groups = await GetAsync(client, "/admin/groups");
+
+        Assert.Contains("robin", users, StringComparison.Ordinal);
+        Assert.Contains("People, their names and their level come from SHIP", users, StringComparison.Ordinal);
+        foreach (var mark in new[] { "not-here", "ship-without-account", "css/ship-lists", $"data-hp-ship-row=\"{_robin}\"" })
+        {
+            Assert.Equal(sees, users.Contains(mark, StringComparison.Ordinal));
+        }
+
+        foreach (var mark in new[] { "Family", "2 people", "Groups in SHIP", _family.ToString() })
+        {
+            Assert.Equal(sees, groups.Contains(mark, StringComparison.Ordinal));
+        }
+
+        Assert.Equal(buttons, users.Contains("Edit robin in SHIP", StringComparison.Ordinal));
+        Assert.Equal(buttons, groups.Contains("Edit and members", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(GroupLevels.CoAdmin, false)]
+    [InlineData(GroupLevels.Admin, true)]
+    public async Task Before_ship_said_who_somebody_is_only_an_admin_sees_its_directory(int level, bool sees)
+    {
+        await FollowAsync();
+        await DockAsync(AllPages);
+        await LevelAsync(level);
+        using var client = await _test.SignedInClientAsync(_alexHere);
+
+        Assert.Equal(sees, (await GetAsync(client, "/admin/users")).Contains("not-here", StringComparison.Ordinal));
+        Assert.Equal(sees, (await GetAsync(client, "/admin/groups")).Contains("Family", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Lower_levels_get_neither_list()
+    {
+        await FollowAsync();
+        using var client = await SignInAsync(["admin"], GroupLevels.User);
+
+        foreach (var page in new[] { "/admin/users", "/admin/groups" })
+        {
+            using var response = await client.GetAsync(new Uri(page, UriKind.Relative), Ct);
+            Assert.NotEqual(System.Net.HttpStatusCode.OK, response.StatusCode);
+            Assert.DoesNotContain("not-here", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
+
+        Assert.Equal(ShipAccess.None, await AccessAsync());
+    }
+
+    [Fact]
+    public async Task A_role_that_cant_be_saved_never_stops_a_sign_in()
+    {
+        await FollowAsync();
+        await DockAsync(AllPages);
+        await LevelAsync(GroupLevels.CoAdmin);
+        using (await SignInAsync(["admin"], GroupLevels.CoAdmin))
+        {
+            Assert.True((await AccessAsync()).SeesButtons);
+        }
+
+        // What was saved before says admin, and SHIP doesn't any more: that mustn't go on counting.
+        _test.Saves.Before = data => data.Context!.ChangeTracker.Entries<SettingsSection>().Any(e => e.Entity.Name == ShipRoleSettings.Section)
+            ? throw new Microsoft.Data.Sqlite.SqliteException("database is locked", 5)
+            : Task.CompletedTask;
+        using var client = await SignInAsync([], GroupLevels.CoAdmin);
+
+        var users = await GetAsync(client, "/admin/users");
+        Assert.DoesNotContain("Edit robin in SHIP", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("not-here", users, StringComparison.Ordinal);
+
+        _test.Saves.Before = null;
+        using var again = await SignInAsync(["admin"], GroupLevels.CoAdmin);
+        Assert.Contains("Edit robin in SHIP", await GetAsync(again, "/admin/users"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task What_another_ship_said_doesnt_count()
+    {
+        await FollowAsync();
+        using var client = await SignInAsync(["admin"], GroupLevels.CoAdmin);
+        Assert.Equal(new ShipAccess(true, true), await AccessAsync());
+
+        await SetAsync(on: true, "https://other.example.test");
+        Assert.Equal(new ShipAccess(null, false), await AccessAsync());
+
+        // Its first answer takes the place of all the old ones.
+        using var claims = System.Text.Json.JsonDocument.Parse("""{"ship_roles":["admin"]}""");
+        var robin = await _test.WithDbAsync(db => db.Users.Where(u => u.Username == "robin").Select(u => u.Id).SingleAsync(Ct));
+        await _test.App.Services.GetRequiredService<ShipRoles>().RememberAsync(robin, "https://other.example.test", claims.RootElement, Ct);
+        var saved = await _test.WithDbAsync(db => new SettingsStore(db, _test.Time).GetAsync<ShipRoleSettings>(ShipRoleSettings.Section, Ct));
+        Assert.Equal("https://other.example.test", saved.Issuer);
+        Assert.Equal([robin], saved.Admins.Keys);
+
+        await SetAsync(on: true);
+        Assert.Null((await AccessAsync()).KnownAdmin);
+    }
+
+    [Theory]
+    [InlineData(Docking.AdminsOnly)]
+    [InlineData(Docking.Off)]
+    [InlineData(Docking.Paused)]
+    public async Task A_docked_tab_somebody_cant_open_gives_no_buttons_and_isnt_asked_around(Docking docking)
+    {
+        await FollowAsync();
+        await DockAsync(AllPages, docking);
+        using var client = await SignInAsync(["admin"], GroupLevels.CoAdmin);
+        await GetAsync(client, "/admin/users");
+
+        var users = await GetAsync(client, "/admin/users");
+
+        Assert.Contains("not-here", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit robin in SHIP", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit and members", await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
+        Assert.Empty(_ship.Requests);
+        // Their own pages there are still theirs.
+        Assert.Contains($"{FakeIdp.Issuer}/me?dock_standalone=1", await GetAsync(client, "/account"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Nobody_waits_for_a_ship_that_hangs_and_its_pages_stay_known()
+    {
+        await FollowAsync();
+        using var client = await ShipAdminAsync();
+        var hang = new HangingShip();
+        _test.DockApp = hang;
+
+        // Nothing known yet: the list comes without buttons while SHIP is asked behind it.
+        Assert.DoesNotContain("Edit robin in SHIP", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
+        await hang.Asked.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var manifests = _test.App.Services.GetRequiredService<ShipManifests>();
+        var learned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        manifests.Updated += () => learned.TrySetResult();
+        var shown = new ShipDock { Origin = FakeIdp.Issuer };
+        Assert.False(manifests.IsNewer(shown));
+        hang.Answer.SetResult(Manifest(AllPages));
+        await learned.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        Assert.True(manifests.IsNewer(shown));
+        Assert.Contains("Edit robin in SHIP", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
+
+        // Much later it hangs again, and then fails. What it said before still holds, and it isn't asked for each page.
+        hang.Reset();
+        _test.Time.Offset += TimeSpan.FromMinutes(11);
+        Assert.Contains("Edit robin in SHIP", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
+        await hang.Asked.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        Assert.Contains("Edit robin in SHIP", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
+        Assert.Equal(1, hang.Count);
+        hang.Answer.SetResult("not json");
+        Assert.Contains("Edit robin in SHIP", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
+    }
+
+    // Answers with a manifest once the test says which.
+    private sealed class HangingShip : HttpMessageHandler
+    {
+        private int _count;
+
+        public int Count => _count;
+
+        public TaskCompletionSource Asked { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource<string> Answer { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Reset() => (Asked, Answer, _count) = (new(TaskCreationOptions.RunContinuationsAsynchronously), new(TaskCreationOptions.RunContinuationsAsynchronously), 0);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _count);
+            Asked.TrySetResult();
+            return new(System.Net.HttpStatusCode.OK) { Content = new StringContent(await Answer.Task.WaitAsync(cancellationToken), System.Text.Encoding.UTF8, "application/json") };
+        }
     }
 
     [Fact]
@@ -334,14 +549,28 @@ public sealed class ShipDockedTests : IAsyncLifetime
         return node.ToJsonString();
     }
 
-    private Task<bool> DockAsync(string? manage, string surfaces = "account.profile account.security admin.user", string origin = FakeIdp.Issuer) => _test.WithDbAsync(async db =>
+    /// <summary>How SHIP is docked. By default everybody signed in can open its tab, and it may tell about changes.</summary>
+    public enum Docking
+    {
+        Granted,
+        None,
+        WithoutChanges,
+        AdminsOnly,
+        Off,
+        Paused,
+    }
+
+    private Task<bool> DockAsync(string? manage, Docking docking) =>
+        docking == Docking.None ? Task.FromResult(false) : DockAsync(manage, "account.profile account.security admin.user", FakeIdp.Issuer, docking);
+
+    private Task<bool> DockAsync(string? manage, string surfaces = "account.profile account.security admin.user", string origin = FakeIdp.Issuer, Docking docking = Docking.Granted) => _test.WithDbAsync(async db =>
     {
         db.Tabs.RemoveRange(db.Tabs.Where(t => t.Name == "SHIP"));
-        var tab = new Tab { Name = "SHIP", Url = origin + "/", Image = "dashboard-icons::ship", Enabled = true, GroupId = GroupLevels.User, Type = TabType.Iframe };
+        var tab = new Tab { Name = "SHIP", Url = origin + "/", Image = "dashboard-icons::ship", Enabled = docking != Docking.Off, GroupId = docking == Docking.AdminsOnly ? GroupLevels.Admin : GroupLevels.User, Type = TabType.Iframe };
         db.Tabs.Add(tab);
         await db.SaveChangesAsync(Ct);
         var apps = new DockApps();
-        apps.Apps[tab.Id] = new DockApp { Origin = origin, Manifest = Manifest(manage), Grants = "theme navigate surfaces", Surfaces = surfaces };
+        apps.Apps[tab.Id] = new DockApp { Origin = origin, Manifest = Manifest(manage), Grants = "theme navigate surfaces" + (docking == Docking.WithoutChanges ? null : " changes"), Surfaces = surfaces, GatedChanged = docking == Docking.Paused };
         await new SettingsStore(db, TimeProvider.System).SaveAsync(DockApps.Section, apps, Ct);
         return true;
     });
@@ -352,17 +581,33 @@ public sealed class ShipDockedTests : IAsyncLifetime
         Assert.True(await _test.App.Services.GetRequiredService<ShipSync>().ReadAsync(TimeSpan.Zero, Ct));
     }
 
-    private Task<bool> SetAsync(bool on) => _test.WithDbAsync(async db =>
+    // A SHIP that isn't docked is asked behind the page, so the first page can be without its buttons.
+    private async Task PagesKnownAsync()
     {
-        await new SettingsStore(db, _test.Time).SaveAsync(ShipDirectorySettings.Section, new ShipDirectorySettings { On = on, Issuer = FakeIdp.Issuer }, Ct);
+        var manifests = _test.App.Services.GetRequiredService<ShipManifests>();
+        for (var i = 0; manifests.Get(new Uri(FakeIdp.Issuer), new Uri("https://home.example.test/")) is null; i++)
+        {
+            Assert.True(i < 600, "SHIP was never asked");
+            await Task.Delay(50, Ct);
+        }
+    }
+
+    private Task<ShipAccess> AccessAsync() => _test.WithDbAsync(db => _test.App.Services.GetRequiredService<ShipRoles>().AccessAsync(db, _alexHere.Id, Ct));
+
+    private Task<int> LevelAsync(int level) => _test.WithDbAsync(db => db.Users.Where(u => u.Id == _alexHere.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.GroupId, level), Ct));
+
+    private Task<bool> SetAsync(bool on, string issuer = FakeIdp.Issuer) => _test.WithDbAsync(async db =>
+    {
+        await new SettingsStore(db, _test.Time).SaveAsync(ShipDirectorySettings.Section, new ShipDirectorySettings { On = on, Issuer = issuer }, Ct);
         return true;
     });
 
     private Task<HttpClient> ShipAdminAsync() => SignInAsync(["admin"]);
 
-    // Alex, a HomePort Admin, through SHIP's own sign-in.
-    private async Task<HttpClient> SignInAsync(string[] shipRoles)
+    // Alex, a HomePort Admin unless said otherwise, through SHIP's own sign-in.
+    private async Task<HttpClient> SignInAsync(string[] shipRoles, int level = GroupLevels.Admin)
     {
+        await LevelAsync(level);
         _test.Idp.Claims = FakeIdp.Person(_alex.ToString(), "alex", null);
         _test.Idp.Claims["ship_roles"] = shipRoles;
         _test.SignIns.Clear();
