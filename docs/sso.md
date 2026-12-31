@@ -315,7 +315,7 @@ do there happens in SHIP:
   SHIP's admin hasn't allowed **Account and password pages** in HomePort, passwords are changed in SHIP's own window.
 
 When you come back, HomePort asks SHIP again at once and once more after about 10 seconds, because SHIP keeps an answer
-for that long. The page says **Checking with SHIP** until then. A newer SHIP that may tell HomePort about changes (**News
+for that long. You only see **Checking with SHIP** when SHIP takes longer than a second to answer. A newer SHIP that may tell HomePort about changes (**News
 of changes** when you dock it) makes HomePort ask right after something was saved there. While SHIP can't be reached the
 lists stay as they were, and HomePort tries again after longer and longer waits, or when an admin comes back to the page.
 
