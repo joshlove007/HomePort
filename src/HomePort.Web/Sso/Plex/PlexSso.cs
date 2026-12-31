@@ -199,7 +199,7 @@ internal static class PlexSso
     /// <summary>Where plex.tv sends the browser back to: <c>PublicUrl</c> when set, else the address this request came to.</summary>
     public static string CallbackUrl(HttpContext http)
     {
-        var publicUrl = http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl;
+        var publicUrl = http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http);
         var root = string.IsNullOrWhiteSpace(publicUrl)
             ? $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}"
             : publicUrl.Trim().TrimEnd('/');

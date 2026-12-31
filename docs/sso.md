@@ -290,9 +290,10 @@ authenticator app. Keep the recovery codes and the address somewhere you can rea
 - Every sign-in sends a security alert, whatever the alert switches say. So does a right password with a wrong code.
 - Each address gets 10 tries in 15 minutes. The account itself is never locked, since anyone could then shut it out;
   tries only get a few seconds slower while they keep failing. Too many wrong codes after the right password do pause
-  it, for up to 15 minutes, but that takes knowing the password.
-- Nobody can disable, lock or demote it, link it to anything, or turn off its two-factor sign-in. An Admin can delete it
-  on the Users page, where it's marked **Local account**.
+  it, for up to 15 minutes, but that takes knowing the password. Setting it up again ends that pause.
+- Nobody can disable, lock or demote it, link it to anything, or turn off its two-factor sign-in. Its user name and
+  password can't be changed on the Users page or through the API. An Admin can set it up again or delete it on its own
+  page, after confirming it's them, and both send a security alert.
 - Lost the phone or the password? **Set it up again** on the same page, or run
   [`admin local-account`](admin-cli.md#commands) on the server when nobody can sign in.
 

@@ -23,6 +23,7 @@ internal sealed class LocalSignInLimits(TimeProvider time)
     private readonly Dictionary<string, List<DateTimeOffset>> _tries = new(StringComparer.Ordinal);
     private readonly List<DateTimeOffset> _failures = [];
     private readonly List<DateTimeOffset> _codes = [];
+    private string? _codesFor;
     private readonly Lock _lock = new();
 
     /// <summary>Counts a try from <paramref name="ip"/> before it's checked, so tries at the same moment count too. Null when there were too many, else how long to wait first.</summary>
@@ -56,12 +57,21 @@ internal sealed class LocalSignInLimits(TimeProvider time)
         }
     }
 
-    /// <summary>Counts a code tried after the right password; false when there were too many.</summary>
-    public bool TryCode()
+    /// <summary>
+    /// Counts a code tried after the right password; false when there were too many. Setting the account up again changes
+    /// its <paramref name="stamp"/> (also from the command line, another process), and tries against the old one are over.
+    /// </summary>
+    public bool TryCode(string stamp)
     {
         var now = time.GetUtcNow();
         lock (_lock)
         {
+            if (_codesFor != stamp)
+            {
+                _codes.Clear();
+                _codesFor = stamp;
+            }
+
             Trim(_codes, now);
             if (_codes.Count >= WrongCodes)
             {
@@ -140,7 +150,7 @@ internal sealed class LocalSignIn(HomePortDb db, PasswordSignIn signIn, LocalSig
             return await FailAsync(user, ip, cancellationToken);
         }
 
-        if (!limits.TryCode() || !await signIn.HasTwoFactorAsync(user, cancellationToken) || !await signIn.UseCodeAsync(user, code, stamp, cancellationToken))
+        if (!limits.TryCode(stamp) || !await signIn.HasTwoFactorAsync(user, cancellationToken) || !await signIn.UseCodeAsync(user, code, stamp, cancellationToken))
         {
             Audit(user, LocalAccount.WrongCodeAction, ip);
             return await FailAsync(user, ip, cancellationToken);

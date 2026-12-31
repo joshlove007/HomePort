@@ -34,11 +34,6 @@ internal static class ShipAccountSignIn
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var person = await db.ShipPeople.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id, cancellationToken)
             ?? throw new OidcSignInException("SHIP hasn't told HomePort about you yet. Try again in a minute, or ask an admin.");
-        if (person.RemovedReason is not null || !person.Enabled)
-        {
-            throw new OidcSignInException("SHIP gives you no access to HomePort. Ask an admin.");
-        }
-
         if (person.Locked)
         {
             throw new OidcSignInException("Your account is locked in SHIP. Try again when that has ended, or ask an admin.");
@@ -51,6 +46,13 @@ internal static class ShipAccountSignIn
         if (user.IsLocalAccount)
         {
             throw new OidcSignInException(LocalAccount.NoOtherSignIn);
+        }
+
+        // Somebody whose loss waits for an Admin keeps their access until then: SHIP did just sign them in.
+        if ((person.RemovedReason is not null || !person.Enabled) &&
+            (await services.GetRequiredService<SettingsStore>().GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, cancellationToken)).Held.All(h => h.UserId != user.Id))
+        {
+            throw new OidcSignInException("SHIP gives you no access to HomePort. Ask an admin.");
         }
 
         if (user.Disabled)

@@ -571,6 +571,19 @@
                             {
                                 <span class="mud-text-secondary">@step.Todo</span>
                             }
+                            @if (step.Who.Count > 0)
+                            {
+                                <ul class="hp-access-links">
+                                    @foreach (var who in step.Who.Take(20))
+                                    {
+                                        <li>@who</li>
+                                    }
+                                    @if (step.Who.Count > 20)
+                                    {
+                                        <li>And @(step.Who.Count - 20) more, in the list below.</li>
+                                    }
+                                </ul>
+                            }
                         </div>
                         @if (step.Todo is not null)
                         {
@@ -605,7 +618,7 @@
         ShipStepKind.LocalAccount => LinkButton("Make it", LocalAccountPage.Path),
         ShipStepKind.Read when _setupProblem is null => @<MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="ReadShipAsync" Disabled="_busy">Read SHIP</MudButton>,
         ShipStepKind.Levels when _snapshot is not null => LinkButton("Choose", Path + "#levels"),
-        ShipStepKind.Sort or ShipStepKind.Ticks when _plan is not null => LinkButton("Show", Path + "#people"),
+        ShipStepKind.Sort or ShipStepKind.Ticks or ShipStepKind.Admins when _plan is not null => LinkButton("Show", Path + "#people"),
         _ => null,
     };
 

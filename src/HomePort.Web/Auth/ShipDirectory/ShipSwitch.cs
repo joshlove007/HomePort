@@ -19,11 +19,16 @@ internal enum ShipStepKind
     LocalAccount,
     Sort,
     Ticks,
+    Admins,
     You,
 }
 
 /// <summary>One thing that must be right before HomePort can follow SHIP. <paramref name="Todo"/> is null when it is.</summary>
-internal sealed record ShipStep(ShipStepKind Kind, string Title, string? Todo);
+internal sealed record ShipStep(ShipStepKind Kind, string Title, string? Todo)
+{
+    /// <summary>The people it's about, each with what's wrong and what to do.</summary>
+    public IReadOnlyList<string> Who { get; init; } = [];
+}
 
 /// <summary>What the steps are judged on: the page's own state, or the one read again when turning it on.</summary>
 internal sealed record ShipReadiness(string? SetupProblem, string? ReadProblem, ShipSnapshot? Snapshot, bool LevelsSaved, bool HasLocalAccount, ShipPlan? Plan, IReadOnlySet<int> Ticks, int? CallerId, bool CallerIsLocal);
@@ -46,9 +51,12 @@ internal static class ShipSwitch
     public static List<ShipStep> Steps(ShipReadiness ready)
     {
         var plan = ready.Plan;
-        var admin = plan is { HasAdmin: true } && plan.Levels.Any(l => l.GroupId == GroupLevels.Admin);
-        var sorting = plan?.Rows.Count(r => r.NeedsSorting || r.Outcome == ShipOutcome.CantTell) ?? 0;
-        var ticks = plan?.Rows.Count(r => r.NeedsTick && !ready.Ticks.Contains(r.AccountId!.Value)) ?? 0;
+        var admin = plan?.Rows.Any(r => r.IsWorkingAdmin && (!r.NeedsTick || ready.Ticks.Contains(r.AccountId!.Value))) == true;
+        var sort = plan?.Rows.Where(r => r.NeedsSorting || r.Outcome == ShipOutcome.CantTell).ToList() ?? [];
+        var sorting = sort.Count;
+        var unticked = plan?.Rows.Where(r => r.NeedsTick && !ready.Ticks.Contains(r.AccountId!.Value)).ToList() ?? [];
+        var ticks = unticked.Count;
+        var leaving = plan?.Rows.Where(r => r.IsLoss && r.Before == GroupLevels.Admin).ToList() ?? [];
         var you = plan?.Rows.FirstOrDefault(r => r.AccountId == ready.CallerId);
         const string first = "First finish the steps above.";
         return
@@ -62,13 +70,23 @@ internal static class ShipSwitch
                 plan is null ? first
                 : plan.Levels.All(l => l.GroupId != GroupLevels.Admin) ? "Pick the SHIP group for Admins."
                 : plan.Levels.Any(l => l.Frozen) ? "A group is missing from SHIP's answer."
-                : !admin ? "Nobody in SHIP would be an Admin. Pick a group with someone in it."
                 : !ready.LevelsSaved ? "Save the levels." : null),
             new(ShipStepKind.LocalAccount, "A way in when SHIP is down", ready.HasLocalAccount ? null : "Make the Local account."),
             new(ShipStepKind.Sort, "Everybody is clear",
-                plan is null ? first : sorting > 0 ? $"{sorting} {(sorting == 1 ? "person needs" : "people need")} sorting out." : null),
+                plan is null ? first : sorting > 0 ? $"{sorting} {(sorting == 1 ? "person needs" : "people need")} sorting out." : null)
+            {
+                Who = [.. sort.Select(r => $"{r.Name}: {r.Detail}{(r.Ambiguous ? " Until that's fixed, SHIP signs them in to no account." : null)}")],
+            },
             new(ShipStepKind.Ticks, "Admins matched by user name are checked",
-                plan is null ? first : ticks > 0 ? $"Tick {(ticks == 1 ? "the one Admin or Co-Admin" : $"the {ticks} Admins and Co-Admins")} you know to be the same person." : null),
+                plan is null ? first : ticks > 0 ? $"Tick {(ticks == 1 ? "the one Admin or Co-Admin" : $"the {ticks} Admins and Co-Admins")} you know to be the same person." : null)
+            {
+                Who = [.. unticked.Select(r => $"{r.Name} is {r.DisplayName ?? r.ShipName} in SHIP")],
+            },
+            new(ShipStepKind.Admins, leaving.Count == 0 ? "An Admin gets in with SHIP" : "An Admin gets in with SHIP, and these stop being one",
+                plan is null ? first : !admin ? "Nobody in SHIP would be an Admin. Put somebody in the Admins' group in SHIP, or pick another group." : null)
+            {
+                Who = [.. leaving.Select(r => $"{r.Name}: {(r.After is null ? "loses access" : "gets a lower level")}{(r.Detail is null ? null : $". {r.Detail}")}")],
+            },
             new(ShipStepKind.You, "You stay an Admin",
                 ready.CallerIsLocal ? null : plan is null ? first
                 : you?.After != GroupLevels.Admin ? "Your own account wouldn't be an Admin any more. Put yourself in the Admins' group in SHIP first." : null),

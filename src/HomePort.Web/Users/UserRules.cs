@@ -133,6 +133,12 @@ internal static class UserRules
             return AdminError.OverLimit(UsernameLimit);
         }
 
+        // Under another name nobody would find the way in when they need it.
+        if (await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId && u.IsLocalAccount, cancellationToken) is { } local && local.Username != username)
+        {
+            return LocalAccount.OnItsPage;
+        }
+
         if (await ManagedChangeAsync(db, userId, IdentityField.Username, username, u => u.Username, cancellationToken) is { } readOnly)
         {
             return readOnly;
@@ -225,7 +231,7 @@ internal static class UserRules
 
         if (target.IsLocalAccount)
         {
-            return new AdminError(StatusCodes.Status409Conflict, "The Local account is always an Admin. Delete it if you don't want it any more.");
+            return new AdminError(StatusCodes.Status409Conflict, "The Local account is always an Admin. Delete it on Admin > Single sign-on > Local account if you don't want it any more.");
         }
 
         if (await ShipMode.IsOnAsync(db, cancellationToken))
@@ -297,15 +303,20 @@ internal static class UserRules
 
         if (target.IsLocalAccount)
         {
-            return new AdminError(StatusCodes.Status409Conflict, "The Local account is for emergencies, so it can't be disabled or locked. Delete it if you don't want it any more.");
+            return new AdminError(StatusCodes.Status409Conflict, "The Local account is for emergencies, so it can't be disabled or locked. Delete it on Admin > Single sign-on > Local account if you don't want it any more.");
         }
 
         return CheckCanManage(caller, target)
             ?? (await IsLastAdminAsync(db, target, cancellationToken) ? new AdminError(StatusCodes.Status409Conflict, "Cannot disable or lock the last admin") : null);
     }
 
-    public static async Task<AdminError?> CheckDeleteAsync(HomePortDb db, CurrentUser caller, User target, CancellationToken cancellationToken)
+    public static async Task<AdminError?> CheckDeleteAsync(HomePortDb db, CurrentUser caller, User target, CancellationToken cancellationToken, bool onItsPage = false)
     {
+        if (target.IsLocalAccount && !onItsPage)
+        {
+            return LocalAccount.OnItsPage;
+        }
+
         if (caller.Id == target.Id)
         {
             return new AdminError(StatusCodes.Status409Conflict, "Cannot delete your own user");

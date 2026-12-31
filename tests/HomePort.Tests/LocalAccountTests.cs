@@ -154,8 +154,12 @@ public sealed class LocalAccountTests : IDisposable
                 db, OidcPresets.Ship, "SHIP", new OidcIdentity("https://ship.example.com", "someone", "someone", null, null, []), user.Id, DateTime.UtcNow, Ct));
             UserRules.NoteIdentifierChange(caller, target);
             Assert.False(target.IdentifiersTrusted);
-            // Deleting it is an Admin's own choice.
-            Assert.Null(await UserRules.CheckDeleteAsync(db, caller, target, Ct));
+            // Its password, name and end are only on its own page, which asks who's there and raises an alert.
+            Assert.Equal(LocalAccount.OnItsPage, await UserRules.CheckDeleteAsync(db, caller, target, Ct));
+            Assert.Equal(LocalAccount.OnItsPage, await UserFormSave.DeleteAsync(db, caller, user.Id, TimeProvider.System, Ct));
+            Assert.Equal(LocalAccount.OnItsPage, await UserFormSave.SetPasswordAsync(db, caller, user.Id, "Another-horse-2", TimeProvider.System, Ct));
+            Assert.Equal(LocalAccount.OnItsPage, await UserRules.CheckUsernameAsync(db, "hidden", user.Id, Ct));
+            Assert.Null(await UserRules.CheckUsernameAsync(db, Name, user.Id, Ct));
             return true;
         });
         await CountsAsync(user.Id, sessions: 0, links: 0);
@@ -252,11 +256,59 @@ public sealed class LocalAccountTests : IDisposable
     {
         var clock = new Clock();
         var limits = new LocalSignInLimits(clock);
-        Assert.All(Enumerable.Range(0, LocalSignInLimits.WrongCodes), _ => Assert.True(limits.TryCode()));
-        Assert.False(limits.TryCode());
+        Assert.All(Enumerable.Range(0, LocalSignInLimits.WrongCodes), _ => Assert.True(limits.TryCode("one")));
+        Assert.False(limits.TryCode("one"));
+        // Set up again.
+        Assert.True(limits.TryCode("two"));
+        Assert.All(Enumerable.Range(1, LocalSignInLimits.WrongCodes - 1), _ => Assert.True(limits.TryCode("two")));
+        Assert.False(limits.TryCode("two"));
 
         clock.Now += LocalSignInLimits.Window;
-        Assert.True(limits.TryCode());
+        Assert.True(limits.TryCode("two"));
+    }
+
+    [Fact]
+    public async Task Set_up_again_it_works_at_once_after_somebody_used_up_the_codes()
+    {
+        await CreateAsync();
+        using var client = _fixture.Factory.AnonymousClient();
+        for (var i = 0; i < LocalSignInLimits.WrongCodes; i++)
+        {
+            using var wrong = await SignInAsync(client, SigninFixture.NewIp(), Name, Password, "000000x");
+        }
+
+        var (codes, _) = await CreateAgainAsync("Another-horse-2");
+        using var response = await SignInAsync(client, SigninFixture.NewIp(), Name, "Another-horse-2", codes![0]);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Only_an_admin_who_confirms_deletes_it_and_other_routes_refuse()
+    {
+        var (user, _) = await CreateAsync();
+        var root = await _fixture.AddUserAsync("root", null, GroupLevels.Admin);
+        var helper = await _fixture.AddUserAsync("helper", null, GroupLevels.CoAdmin);
+        using var api = await _fixture.Factory.SignedInClientAsync(root);
+        var path = $"/api/v2/users/{user.Id}";
+        (await CompatCalls.DeleteAsync(api, path)).AssertError(HttpStatusCode.Conflict, LocalAccount.OnItsPage.Message);
+        (await CompatCalls.PutAsync(api, path, new { password = "Another-horse-2" })).AssertError(HttpStatusCode.Conflict, LocalAccount.OnItsPage.Message);
+
+        // This Admin has a second factor, so it's asked for.
+        var secret = Totp.NewSecret();
+        await _fixture.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(root.Id), secret, Ct);
+            return true;
+        });
+        Assert.NotNull(await DeleteAsync(root));
+        Assert.NotNull(await DeleteAsync(root, "000000"));
+        Assert.NotNull(await DeleteAsync(helper));
+        Assert.Equal(user.Id, (await LocalAsync()).Id);
+
+        Assert.Null(await DeleteAsync(root, Totp.Code(secret, Totp.StepAt(DateTimeOffset.UtcNow))));
+        Assert.False(await _fixture.WithScopeAsync(services => services.GetRequiredService<HomePortDb>().Users.AnyAsync(u => u.IsLocalAccount, Ct)));
+        Assert.True(await _fixture.WithScopeAsync(services => services.GetRequiredService<HomePortDb>().AuditLog.AnyAsync(a => a.Action == LocalAccount.DeletedAction, Ct)));
     }
 
     [Fact]
@@ -311,6 +363,10 @@ public sealed class LocalAccountTests : IDisposable
             await AdminWrite.RunAsync(services.GetRequiredService<HomePortDb>(), async () => (result = await save(services)).Error, Ct);
             return result;
         });
+
+    private Task<AdminError?> DeleteAsync(User caller, string? code = null) =>
+        _fixture.WithScopeAsync(services => AdminWrite.RunAsync(services.GetRequiredService<HomePortDb>(),
+            () => LocalAccount.DeleteAsync(AdminCall.ForPage(services, new CurrentUser(caller.Id, caller.Username, caller.GroupId, null)), code, Ct), Ct));
 
     private Task<bool> CountsAsync(int userId, int sessions, int links) =>
         _fixture.WithScopeAsync(async services =>

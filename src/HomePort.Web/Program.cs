@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Address;
 using HomePort.Web.Admin;
 using HomePort.Web.Admin.Audit;
 using HomePort.Web.AdminApi;
@@ -77,12 +78,15 @@ builder.AddHomePortHealth();
 builder.AddHomePortApiTokens();
 builder.AddHomePortAdminApi();
 builder.AddHomePortBackups();
+builder.AddHomePortAddress();
 
 var app = builder.Build();
 
 // Before anything opens the database: a restore staged on the admin page swaps it in here.
 await app.ApplyPendingRestoreAsync();
 await app.MigrateHomePortDataAsync();
+// Before the first request: the address settings saved on the admin page, over the Compose values.
+await AddressSettings.LoadAsync(app.Services, options, CancellationToken.None);
 // While the audit entries that show where old password hashes came from are still there (auth-and-sso.md §9 item 20).
 await HomePort.Web.Auth.DirectoryPasswordCopy.RecordAllAsync(app.Services, CancellationToken.None);
 
@@ -90,6 +94,7 @@ app.UseHomePortHosting(options);
 app.UseGate();
 app.UseForwardAuth();
 app.UseHomePortAdminApi();
+app.UseAddressChanges();
 app.UsePageConnectionOrigin();
 app.UseAuthentication();
 app.UseOidcRecheck();
@@ -117,6 +122,7 @@ app.MapGateEndpoints();
 app.MapSpeedtestEndpoints();
 app.MapPluginEndpoints();
 app.MapBackupEndpoints();
+app.MapAddressEndpoints();
 app.MapHomepageEndpoints();
 app.MapAnnouncementEndpoints();
 app.MapPwaEndpoints();

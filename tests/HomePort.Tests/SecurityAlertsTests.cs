@@ -207,6 +207,12 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         await AuditAsync(LocalAccount.WrongCodeAction, "ip=203.0.113.20", local);
         Assert.Contains("knows the Local account's password", Assert.Single(await ScanAsync()).Title, StringComparison.Ordinal);
+
+        await UseSettingsAsync(s => (s.NewDevice, s.ProtectionOff) = (false, false));
+        await AuditAsync(LocalAccount.DeletedAction, $"User {local.Id} 'alerts-local-account'", local);
+        var deleted = Assert.Single(await ScanAsync());
+        Assert.Equal("The Local account was deleted", deleted.Title);
+        Assert.Contains("alerts-local-account", deleted.Text, StringComparison.Ordinal);
     }
 
     [Fact]

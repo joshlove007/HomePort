@@ -254,7 +254,7 @@ internal static class UserFormSave
             return new AdminError(StatusCodes.Status409Conflict, "This account has no HomePort password to reset");
         }
 
-        if ((UserRules.CheckCanManage(caller, user) ?? UserRules.CheckPassword(password)) is { } error)
+        if ((UserRules.CheckCanManage(caller, user) ?? (user.IsLocalAccount ? Auth.LocalAccount.OnItsPage : UserRules.CheckPassword(password))) is { } error)
         {
             return error;
         }

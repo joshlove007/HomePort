@@ -28,6 +28,13 @@ internal static class LocalAccount
     /// <summary>It got a new password, authenticator and recovery codes. Raises an alert.</summary>
     public const string RenewedAction = "user.local-account";
 
+    /// <summary>An Admin deleted it. Raises an alert.</summary>
+    public const string DeletedAction = "user.local-account-delete";
+
+    /// <summary>Its password and user name only change on its own page, which asks who's there and raises an alert.</summary>
+    public static readonly AdminError OnItsPage = new(StatusCodes.Status409Conflict,
+        "This is the Local account, the emergency way in. Change or delete it on Admin > Single sign-on > Local account.");
+
     public const string KeepsTwoFactor =
         "The Local account always needs two-factor sign-in. To replace its authenticator, set it up again on Admin > Single sign-on > Local account.";
 
@@ -130,6 +137,35 @@ internal static class LocalAccount
         }
 
         return (recoveryCodes, null);
+    }
+
+    /// <summary>Deletes it, with everything that's only its own, once the Admin confirmed it's them. Runs in the caller's write transaction.</summary>
+    public static async Task<AdminError?> DeleteAsync(AdminCall call, string? confirm, CancellationToken cancellationToken)
+    {
+        if (call.Caller.GroupId != GroupLevels.Admin || call.IsToken || call.Caller.IsScopedToken)
+        {
+            return OnlyAdmins;
+        }
+
+        if (await FindAsync(call.Db, cancellationToken) is not { } user)
+        {
+            return null;
+        }
+
+        if (await UserRules.CheckDeleteAsync(call.Db, call.Caller, user, cancellationToken, onItsPage: true) is { } refused)
+        {
+            return refused;
+        }
+
+        if (await new Confirmation(confirm).RequireAsync(call, "local-account-code", cancellationToken) is { } unconfirmed)
+        {
+            return unconfirmed;
+        }
+
+        await UserRules.DeleteAsync(call.Db, user, cancellationToken);
+        AdminAudit.Add(call, DeletedAction, AdminAudit.Describe("User", user.Id, user.Username));
+        await call.Db.SaveChangesAsync(cancellationToken);
+        return null;
     }
 
     private static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message);

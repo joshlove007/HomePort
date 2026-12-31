@@ -158,6 +158,29 @@ public sealed class ShipFollowerTests : IDisposable
     }
 
     [Fact]
+    public async Task The_checklist_names_who_has_to_be_sorted_out_and_which_admins_go()
+    {
+        var alex = Family("alex");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        await AccountAsync("alex", GroupLevels.User, alex);
+        // Somebody else's link to the same person, and an Admin nobody in SHIP matches.
+        await AccountAsync("alex.old", GroupLevels.User, alex);
+        await _test.AddUserAsync("other", GroupLevels.Admin);
+        await ReadyAsync(boss);
+
+        var steps = ShipSwitch.Steps(new ShipReadiness(null, null, Ship.Snapshot(), true, true, await PlanAsync(), new HashSet<int>(), boss.Id, false));
+
+        var sort = steps.Single(s => s.Kind == ShipStepKind.Sort);
+        Assert.NotNull(sort.Todo);
+        Assert.Contains(sort.Who, w => w.StartsWith("alex: ", StringComparison.Ordinal));
+        Assert.Contains(sort.Who, w => w.StartsWith("alex.old: ", StringComparison.Ordinal));
+        var admins = steps.Single(s => s.Kind == ShipStepKind.Admins);
+        Assert.Null(admins.Todo);
+        Assert.StartsWith("other: loses access", Assert.Single(admins.Who), StringComparison.Ordinal);
+        Assert.Contains("sorting out", (await TurnOnAsync(boss, ready: true))!.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task One_or_two_losses_happen_by_themselves_and_access_comes_back()
     {
         var alex = Family("alex");

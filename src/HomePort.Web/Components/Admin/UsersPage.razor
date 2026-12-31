@@ -275,7 +275,7 @@
                 // Stricter than editing: a co-admin can't sign out admins, co-admins or themselves here (see SessionConsole.CheckCanRevoke).
                 CanSignOut: SessionConsole.CheckCanRevoke(Caller, user) is null,
                 CallerIsAdmin,
-                HasPassword: UserRules.HasHomePortPassword(user) && (!_following || user.IsLocalAccount),
+                HasPassword: UserRules.HasHomePortPassword(user) && !_following && !user.IsLocalAccount,
                 HasTwoFactor: _twoFactor.Contains(user.Id) && !user.IsLocalAccount,
                 CanLinkDirectory: _directoryReady && !_following && !directoryLinked && !user.IsLocalAccount,
                 CanMakeLocal: !_following && (user.AuthSource == DirectoryIdentity.Provider || links.Any(l => l.Provider == DirectoryIdentity.Provider)),

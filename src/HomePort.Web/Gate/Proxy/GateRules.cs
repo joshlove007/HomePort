@@ -216,6 +216,7 @@ internal static class GateRules
     /// is fine. Otherwise IPv4 shorter than /8 and IPv6 shorter than /16 cover a big part of the internet, and a public
     /// network wider than /16 (IPv6: /32) is someone else's: anyone in it would get in as if they were at home.
     /// </summary>
+    /// <remarks>An IPv6 network around <c>::ffff:0:0/96</c> holds every IPv4 address too, since those arrive in that form.</remarks>
     public static string? TooWide(string entry)
     {
         var (networks, invalid) = ParseNetworks([entry]);
@@ -231,7 +232,7 @@ internal static class GateRules
         }
 
         var ipv4 = network.BaseAddress.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork;
-        if (network.PrefixLength < (ipv4 ? 8 : 16))
+        if (network.PrefixLength < (ipv4 ? 8 : 16) || (!ipv4 && network.Contains(IPAddress.Any.MapToIPv6())))
         {
             return $"{entry.Trim()} covers a large part of the internet, not a home network. LAN lists are for your own networks, such as 192.168.1.0/24.";
         }

@@ -57,7 +57,7 @@ internal static class ShipFollower
             recent + losses.Count > Math.Max(FreeLosses, active / 5) ||
             losses.Count >= active ||
             // Somebody SHIP names must stay an Admin, or only the Local account could run HomePort.
-            (local.Accounts.Any(a => a is { Disabled: false, IsLocal: false, GroupId: GroupLevels.Admin }) && !plan.Rows.Any(r => r.After == GroupLevels.Admin && Applies(r, approval))));
+            (local.Accounts.Any(a => a is { Disabled: false, IsLocal: false, GroupId: GroupLevels.Admin }) && !plan.Rows.Any(r => r.IsWorkingAdmin && Applies(r, approval))));
         return new ShipFollowing(plan,
             [.. losses.Where(r => tooMany || state.Held.Any(h => h.UserId == r.AccountId))],
             [.. plan.Rows.Where(r => r.NeedsTick && !Applies(r, approval))]);

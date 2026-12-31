@@ -115,7 +115,7 @@ internal static class BarApps
         {
             // Path mode: the app shares HomePort's origin, so only a same-origin request may ask (no CORS).
             var path = http.Request.Query["path"].ToString();
-            if (!SameOrigin(http, origin, options.PublicUrl) ||
+            if (!SameOrigin(http, origin, options.Address.PublicUrlFor(http)) ||
                 gate.Routes.FirstOrDefault(route => route.InjectBar && string.Equals(route.PathPrefix, path, StringComparison.OrdinalIgnoreCase)) is not { } pathRoute)
             {
                 response.StatusCode = StatusCodes.Status403Forbidden;
@@ -127,7 +127,7 @@ internal static class BarApps
         }
 
         var host = GateSettings.NormalizeHostName(http.Request.Query["host"].ToString());
-        if (AllowedOrigin(origin, gate, options.PublicUrl) is not { } allowed || allowed.Host != host)
+        if (AllowedOrigin(origin, gate, options.Address.PublicUrlFor(http)) is not { } allowed || allowed.Host != host)
         {
             response.StatusCode = StatusCodes.Status403Forbidden;
             return null;

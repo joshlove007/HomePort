@@ -68,6 +68,9 @@ internal sealed record ShipPlanRow(ShipOutcome Outcome, string Name, int? Accoun
     /// <summary>Whether an Admin has something to sort out before following could start.</summary>
     public bool NeedsSorting => Outcome == ShipOutcome.Conflict || ((NameTaken || Ambiguous) && After is not null);
 
+    /// <summary>An Admin who can sign in with SHIP, once ticked if <see cref="NeedsTick"/>. One with something to sort out can't.</summary>
+    public bool IsWorkingAdmin => After == HomePort.Data.GroupLevels.Admin && ShipId is not null && !NeedsSorting;
+
     public string? Detail { get; init; }
 
     /// <summary>The name SHIP shows for them.</summary>
