@@ -8,6 +8,7 @@ using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.Arr;
 using HomePort.Web.Homepage.Widgets.Trakt;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.PvrCalendars;
@@ -261,7 +262,7 @@ public sealed class TraktWidgetTests : IDisposable
         await SetUpAsync(access: null);
         using var admin = await _app.UserAsync(GroupLevels.Admin);
 
-        using var start = await admin.GetAsync(new Uri("/api/v2/oauth/trakt", UriKind.Relative), Cancel);
+        using var start = await admin.GetAsync(await StartUriAsync(_app.Factory), Cancel);
         var location = start.Headers.Location!;
         var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(location.Query);
         using var back = await admin.GetAsync(new Uri($"/api/v2/oauth/trakt?code=good-code&state={Uri.EscapeDataString(query["state"]!)}", UriKind.Relative), Cancel);
@@ -291,7 +292,7 @@ public sealed class TraktWidgetTests : IDisposable
         using var client = _app.Factory.CreateClient(new() { AllowAutoRedirect = false, HandleCookies = false });
         using var signIn = await client.GetAsync(new Uri($"/test/signin?user={admin.Id}", UriKind.Relative), Cancel);
         var session = string.Join("; ", signIn.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0]));
-        using var start = await SendAsync(client, "/api/v2/oauth/trakt", session);
+        using var start = await SendAsync(client, (await StartUriAsync(_app.Factory)).OriginalString, session);
         var link = start.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("homeport_trakt_link=", StringComparison.Ordinal)).Split(';')[0];
         var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(start.Headers.Location!.Query)["state"].ToString();
         var callback = $"/api/v2/oauth/trakt?code=good-code&state={Uri.EscapeDataString(state)}";
@@ -315,6 +316,36 @@ public sealed class TraktWidgetTests : IDisposable
         return client.SendAsync(request, Cancel);
     }
 
+    // Where the settings page's Connect button goes, for the Admin added last.
+    private static async Task<Uri> StartUriAsync(HomePortFactory factory)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var admin = await scope.ServiceProvider.GetRequiredService<HomePortDb>().Users.Where(u => u.GroupId == GroupLevels.Admin).MaxAsync(u => u.Id, Cancel);
+        return new("/" + TraktOAuth.StartPath(factory.Services.GetRequiredService<IMemoryCache>(), admin), UriKind.Relative);
+    }
+
+    [Fact]
+    public async Task Connecting_starts_from_the_settings_page_and_each_start_works_once()
+    {
+        await SetUpAsync(access: null);
+        using var other = await _app.UserAsync(GroupLevels.Admin);
+        using var admin = await _app.UserAsync(GroupLevels.Admin);
+        var link = await StartUriAsync(_app.Factory);
+
+        using var bare = await admin.GetAsync(new Uri("/api/v2/oauth/trakt", UriKind.Relative), Cancel);
+        using var notTheirs = await other.GetAsync(link, Cancel);
+        using var started = await admin.GetAsync(link, Cancel);
+        using var again = await admin.GetAsync(link, Cancel);
+
+        foreach (var refused in new[] { bare, notTheirs, again })
+        {
+            Assert.Equal("/admin/homepage/trakt?trakt=expired", refused.Headers.Location!.OriginalString);
+            Assert.False(refused.Headers.TryGetValues("Set-Cookie", out var cookies) && cookies.Any(c => c.StartsWith("homeport_trakt_link=", StringComparison.Ordinal)));
+        }
+
+        Assert.Equal("trakt.tv", started.Headers.Location!.Host);
+    }
+
     [Fact]
     public async Task A_link_needs_its_own_state_an_admin_and_a_saved_app()
     {
@@ -324,7 +355,7 @@ public sealed class TraktWidgetTests : IDisposable
 
         using var noApp = await admin.GetAsync(new Uri("/api/v2/oauth/trakt", UriKind.Relative), Cancel);
         await _app.SetSecretAsync(TraktSettings.ClientSecretSecret, ClientSecret);
-        (await admin.GetAsync(new Uri("/api/v2/oauth/trakt", UriKind.Relative), Cancel)).Dispose();
+        (await admin.GetAsync(await StartUriAsync(_app.Factory), Cancel)).Dispose();
         using var forged = await admin.GetAsync(new Uri("/api/v2/oauth/trakt?code=good-code&state=forged", UriKind.Relative), Cancel);
         using var denied = await coAdmin.GetAsync(new Uri("/api/v2/oauth/trakt", UriKind.Relative), Cancel);
 
@@ -423,12 +454,13 @@ public sealed class TraktWidgetTests : IDisposable
 
         using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync(CompatCalls.Unique("traktpub"), GroupLevels.Admin));
 
-        using var elsewhere = await admin.GetAsync(new Uri("/api/v2/oauth/trakt", UriKind.Relative), Cancel);
-        using var onPublic = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/v2/oauth/trakt", UriKind.Relative));
+        var link = await StartUriAsync(factory);
+        using var elsewhere = await admin.GetAsync(link, Cancel);
+        using var onPublic = new HttpRequestMessage(HttpMethod.Get, new Uri(elsewhere.Headers.Location!.PathAndQuery, UriKind.Relative));
         onPublic.Headers.Host = "portal.example.test";
         using var started = await admin.SendAsync(onPublic, Cancel);
 
-        Assert.Equal("http://portal.example.test/api/v2/oauth/trakt?onpublic=1", elsewhere.Headers.Location!.OriginalString);
+        Assert.Equal("http://portal.example.test" + link.OriginalString.Replace("?", "?onpublic=1&", StringComparison.Ordinal), elsewhere.Headers.Location!.OriginalString);
         Assert.False(elsewhere.Headers.TryGetValues("Set-Cookie", out var cookies) && cookies.Any(c => c.StartsWith("homeport_trakt_link=", StringComparison.Ordinal)));
         Assert.Equal("https://trakt.tv/oauth/authorize", started.Headers.Location!.GetLeftPart(UriPartial.Path));
         Assert.Contains(started.Headers.GetValues("Set-Cookie"), c => c.StartsWith("homeport_trakt_link=", StringComparison.Ordinal));
@@ -447,10 +479,11 @@ public sealed class TraktWidgetTests : IDisposable
         using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync(CompatCalls.Unique("traktproxy"), GroupLevels.Admin));
 
         // Every request arrives as localhost, as behind a proxy that rewrites Host: following the redirect lands here again.
-        using var first = await admin.GetAsync(new Uri("/api/v2/oauth/trakt", UriKind.Relative), Cancel);
+        var link = await StartUriAsync(factory);
+        using var first = await admin.GetAsync(link, Cancel);
         using var second = await admin.GetAsync(new Uri(first.Headers.Location!.PathAndQuery, UriKind.Relative), Cancel);
 
-        Assert.Equal("http://portal.example.test/api/v2/oauth/trakt?onpublic=1", first.Headers.Location!.OriginalString);
+        Assert.Equal("http://portal.example.test" + link.OriginalString.Replace("?", "?onpublic=1&", StringComparison.Ordinal), first.Headers.Location!.OriginalString);
         Assert.Equal("https://trakt.tv/oauth/authorize", second.Headers.Location!.GetLeftPart(UriPartial.Path));
         Assert.Contains(second.Headers.GetValues("Set-Cookie"), c => c.StartsWith("homeport_trakt_link=", StringComparison.Ordinal));
     }
@@ -464,12 +497,12 @@ public sealed class TraktWidgetTests : IDisposable
         using var onPublic = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/v2/oauth/trakt", UriKind.Relative));
         onPublic.Headers.Host = "portal.example.test";
         using var signIn = await guest.SendAsync(onPublic, Cancel);
-        using var redirected = await guest.GetAsync(new Uri("/api/v2/oauth/trakt?onpublic=1", UriKind.Relative), Cancel);
+        using var redirected = await guest.GetAsync(new Uri("/api/v2/oauth/trakt?onpublic=1&ticket=abc", UriKind.Relative), Cancel);
         var elsewhere = await CompatCalls.GetAsync(guest, "/api/v2/oauth/trakt");
 
         const string SignIn = "/signin?rd=%2Fapi%2Fv2%2Foauth%2Ftrakt";
         Assert.Equal((HttpStatusCode.Redirect, SignIn), (signIn.StatusCode, signIn.Headers.Location!.OriginalString));
-        Assert.Equal(SignIn, redirected.Headers.Location!.OriginalString);
+        Assert.Equal(SignIn + "%3Fticket%3Dabc", redirected.Headers.Location!.OriginalString);
         Assert.Equal(HttpStatusCode.Unauthorized, elsewhere.Status);
     }
 

@@ -77,6 +77,14 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     [InlineData("/tabs/1?view=full", "/tabs/1?view=full")]
     [InlineData("https://sonarr.example.com/calendar?week=2", "/signin/continue?rd=https%3A%2F%2Fsonarr.example.com%2Fcalendar%3Fweek%3D2")]
     [InlineData("https://example.com.evil.example/", "/")]
+    // HomePort's own addresses that can redirect to another host: the browser would block that redirect of the form post.
+    [InlineData("/gate/handshake?app=1&state=x", "/signin/continue?rd=%2Fgate%2Fhandshake%3Fapp%3D1%26state%3Dx")]
+    [InlineData("/tab/Notes?at=%2Fx", "/signin/continue?rd=%2Ftab%2FNotes%3Fat%3D%252Fx")]
+    [InlineData("/tabs", "/tabs")]
+    [InlineData("https://localhost/tabs/1?view=full", "/tabs/1?view=full")]
+    [InlineData("https://localhost/tab/Notes", "/signin/continue?rd=%2Ftab%2FNotes")]
+    [InlineData("/api/v2/status", "/")]
+    [InlineData("https://localhost/api/v2/status", "/")]
     public async Task Return_urls_only_go_to_homeport_or_configured_hosts(string rd, string expected)
     {
         await UseSettingsAsync(s => s.ReturnHosts = ["*.example.com"]);
@@ -134,6 +142,130 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         Assert.Equal("/", Target(refused));
         Assert.Equal(HttpStatusCode.Redirect, local.StatusCode);
         Assert.Equal("/tabs/2", Target(local));
+    }
+
+    [Fact]
+    public async Task A_two_factor_code_goes_on_to_a_gated_app_through_the_landing_page()
+    {
+        await UseSettingsAsync();
+        await AddTwoFactorUserAsync("totp-gated", Totp.NewSecret(), ["abcde-fghjk"]);
+        using var client = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+        var rd = "?rd=" + Uri.EscapeDataString("/gate/handshake?app=1&state=x");
+
+        using var password = await SigninFixture.PostSignInPageAsync(client, ip, rd, "signin", ("Username", "totp-gated"), ("Password", "Correct-horse-1"));
+        var html = await password.Content.ReadAsStringAsync(Cancel);
+        using var code = await SigninFixture.PostFormAsync(client, ip, new Uri("/signin" + rd, UriKind.Relative), html, "signin-2fa",
+            ("PendingKey", PendingKey().Match(html).Groups[1].Value), ("Code", "abcde-fghjk"));
+
+        Assert.Equal(HttpStatusCode.Redirect, code.StatusCode);
+        Assert.Equal("/signin/continue?rd=%2Fgate%2Fhandshake%3Fapp%3D1%26state%3Dx", Target(code));
+    }
+
+    [Fact]
+    public async Task A_homeport_address_that_may_leave_gets_the_landing_page_too()
+    {
+        await UseSettingsAsync();
+        using var client = _fixture.Factory.AnonymousClient();
+
+        using var response = await client.GetAsync(new Uri("/signin/continue?rd=" + Uri.EscapeDataString("/gate/handshake?app=1&state=x"), UriKind.Relative), Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("content=\"0;url=/gate/handshake?app=1&amp;state=x\"", await response.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/gate/handshake?app=1&state=x")]
+    [InlineData("/GATE/Handshake?app=1&state=x")]
+    [InlineData("/gate/jellyfin?app=1&state=x")]
+    [InlineData("/tab/Notes?at=%2Fx")]
+    [InlineData("/tab/100%25%20fun")]
+    [InlineData("/tab/AC%2FDC%20Live")]
+    [InlineData("/oidc/entra/confirm")]
+    [InlineData("/api/v2/oidc/entra/authorize?rd=%2F")]
+    [InlineData("/api/v2/oauth/trakt")]
+    [InlineData("https://localhost/tab/Notes")]
+    [InlineData("https://LOCALHOST/gate/handshake?app=1")]
+    [InlineData("https://sonarr.example.com/api/v2/status")]
+    public Task Landing_page_for_addresses_that_leave_homeport(string rd) => CheckLandingPageAsync(rd, null);
+
+    [Theory]
+    [InlineData("/", "/")]
+    [InlineData("/tabs/2?x=1", "/tabs/2?x=1")]
+    [InlineData("/admin/users", "/admin/users")]
+    [InlineData("/gate", "/gate")]
+    [InlineData("/gate/other", "/gate/other")]
+    [InlineData("/gate/handshake/more", "/gate/handshake/more")]
+    [InlineData("/gate/handshake/", "/gate/handshake/")]
+    [InlineData("/gate%2Fhandshake", "/gate%2Fhandshake")]
+    [InlineData("/oidc/entra/link?rd=%2Faccount", "/oidc/entra/link?rd=%2Faccount")]
+    [InlineData("/tab/a%2F%2E%2E%2F..%2Fapi%2Fv2%2Fstatus", "/")]
+    [InlineData("/tab/a%2F%252E%252E%2F..%2Fapi%2Fv2%2Fstatus", "/")]
+    [InlineData("/gate\\handshake", null)]
+    [InlineData("/x/../gate/handshake", null)]
+    [InlineData("/oidc/entra/other", "/oidc/entra/other")]
+    [InlineData("https://localhost/tabs/2", "/tabs/2")]
+    [InlineData("http://localhost/tabs/2", "/tabs/2")]
+    [InlineData("/api", "/")]
+    [InlineData("/api?v1/status", "/")]
+    [InlineData("/api/v2/status", "/")]
+    [InlineData("/API/V2/status", "/")]
+    [InlineData("/%61pi/v2/status", "/")]
+    [InlineData("/%2561pi/v2/status", "/")]
+    [InlineData("/gate/../api/v2/status", "/")]
+    [InlineData("/gate/%2e%2e/api/v2/status", "/")]
+    [InlineData("/gate/handshake/../../api/v2/status", "/")]
+    [InlineData("/gate/..%2Fapi%2Fv2%2Fstatus", "/")]
+    [InlineData("/gate/..%5Capi/v2/status", "/")]
+    [InlineData("/gate\\..\\api\\v2\\status", "/")]
+    [InlineData("/tab/../api/v2/status", "/")]
+    [InlineData("/tab/%2e%2e/api/v2/status", "/")]
+    [InlineData("/tab/..%2F..%2Fapi/v2/status", "/")]
+    [InlineData("/x//..//../api/v2/status", "/")]
+    [InlineData("/x%2Fy/../api/v2/status", "/")]
+    [InlineData("/api/v2/status/..%2F..%2F..%2Ftabs", "/")]
+    [InlineData("/api/v2/oidc/entra/authorize/../../../status", "/")]
+    [InlineData("/api/v2/oidc/entra/callback", "/")]
+    [InlineData("/admin/audit/export", "/")]
+    [InlineData("https://localhost/api/v2/status", "/")]
+    [InlineData("http://localhost/api/v2/status", "/")]
+    [InlineData("https://LOCALHOST:443/x/../api/v2/status", "/")]
+    [InlineData("https://localhost:8443/api/v2/status", "/")]
+    public Task No_landing_page_for_addresses_that_stay_on_homeport(string rd, string? expected) => CheckLandingPageAsync(rd, expected ?? rd);
+
+    [Theory]
+    [InlineData("/admin/plans/1", "/admin/plans/1?confirm=unavailable")]
+    [InlineData("/api/v2/status", "/?confirm=unavailable")]
+    public async Task A_confirmation_returns_to_a_page(string rd, string expected)
+    {
+        await UseSettingsAsync();
+        var name = "confirm-" + Guid.NewGuid().ToString("N")[..8];
+        await _fixture.AddUserAsync(name, "Correct-horse-1");
+        using var client = _fixture.Factory.AnonymousClient();
+        using var signIn = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), string.Empty, "signin", ("Username", name), ("Password", "Correct-horse-1"));
+
+        using var response = await client.GetAsync(new Uri("/oidc/entra/confirm?rd=" + Uri.EscapeDataString(rd), UriKind.Relative), Cancel);
+
+        Assert.Equal(expected, Target(response));
+    }
+
+    private async Task CheckLandingPageAsync(string rd, string? redirect)
+    {
+        await UseSettingsAsync(s => s.ReturnHosts = ["*.example.com"]);
+        using var client = _fixture.Factory.AnonymousClient();
+
+        using var response = await client.GetAsync(new Uri("/signin/continue?rd=" + Uri.EscapeDataString(rd), UriKind.Relative), Cancel);
+
+        if (redirect is null)
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Contains("http-equiv=\"refresh\"", await response.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+            return;
+        }
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        // As the browser would resolve it, dot segments and backslashes included.
+        Assert.Equal(new Uri(new Uri("https://localhost"), redirect).PathAndQuery, new Uri(new Uri("https://localhost"), response.Headers.Location!).PathAndQuery);
     }
 
     [Fact]

@@ -60,7 +60,7 @@ sign-in that returns to a HomePort path (`?rd=/plex/web/`) goes through `/sso/pl
 the script hands over the new token, or removes one it stored for an earlier person (whose `mpt` may be long gone),
 before Plex Web loads, and then goes on to that path. With Plex SSO off the portal script only removes what it stored.
 A HomePort that never had Plex SSO configured never stored a token, so its sign-ins go straight on. It
-only ever continues to a path on HomePort (anything else goes to `/`); the sign-in flows check the return URL as before.
+only ever continues to a page on HomePort (anything else, the API included, goes to `/`); the sign-in flows check the return URL as before.
 Every return goes through it, `/signin/continue` included (that page redirects local targets without rendering);
 only a redirect to exactly `/sso/plex/continue` is left as it is.
 
@@ -350,7 +350,7 @@ Anything that could later stand in for a HomePort code asks for the same check:
   the group mappings. A save that changes none of these (only the auto-redirect, say) leaves them as they're saved now,
   so a page opened before someone else's change doesn't undo it.
 - **A directory group mapping** that changes who becomes an Admin or Co-Admin (after the "Give admin rights?" question).
-- **Linking a sign-in to an Admin or Co-Admin account.** The page checks it and gives the link a one-time ticket for this
+- **Linking a sign-in to an Admin or Co-Admin account.** The page checks it. Every link carries a one-time ticket for this
   session and provider, good for 5 minutes. If the provider can't be reached, the ticket isn't used up: **Try again**
   on the error page repeats the link. Someone with nothing to confirm with yet (no code, no single sign-on that could
   count) links without one.

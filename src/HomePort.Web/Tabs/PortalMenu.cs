@@ -199,9 +199,13 @@ internal sealed class PortalMenu
         var variables = TabUrlContext.For(http, user, groupName);
         var docks = await Dock.DockApps.LoadAsync(settingsStore, cancellationToken);
 
+        var publicUrl = http.RequestServices.GetRequiredService<Hosting.HomePortOptions>().PublicUrl;
+
+        // HomePort's own API isn't a page to show or go to.
         var visible = TabVisibility.Visible(tabs, caller.GroupId)
             .Select(tab => ToMenuTab(tab, variables))
             .OfType<MenuTab>()
+            .Where(tab => tab.Url is null || !Auth.ReturnUrls.OpensOwnApi(http.Request, publicUrl, tab.Url))
             // A tab that opens a docked app in a window of its own (its docked tab is another one) leaves HomePort like any other link.
             .Select(tab => tab.Kind == TabKind.NewWindow ? tab with { Url = docks.Outside(tab.Url) } : tab)
             .ToList();
