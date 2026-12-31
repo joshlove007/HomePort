@@ -13,7 +13,7 @@ using Microsoft.Extensions.Options;
 
 namespace HomePort.Tests;
 
-/// <summary>HomePort with a shared cookie domain and an https public URL, as Josh runs it, for <see cref="SessionCookieTests"/>.</summary>
+/// <summary>HomePort with a shared cookie domain and an https public URL, as the owner runs it, for <see cref="SessionCookieTests"/>.</summary>
 public sealed class SharedDomainFixture : IDisposable
 {
     public const string PortalHost = "portal.example.test";

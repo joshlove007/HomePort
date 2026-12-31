@@ -323,7 +323,7 @@ The Organizr forward-auth endpoint as docs/spec/api/auth.md describes it, so an 
   HomePort's sign-in page, `<HomePort>/signin?rd=<original URL>`, which brings people back after signing in. The original
   URL comes from a trusted proxy's forwarded headers and is only included for protected hosts.
 
-### Josh's organizr-gate
+### The owner's organizr-gate
 
 The nginx gate in front of the NAS apps (docs/spec/compatibility.md §A item 11) works against HomePort without changes
 to its config:

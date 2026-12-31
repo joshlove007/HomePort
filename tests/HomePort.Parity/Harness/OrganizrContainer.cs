@@ -5,7 +5,7 @@ namespace HomePort.Parity;
 
 public enum OrganizrBaseline
 {
-    /// <summary>Josh's fork at the commit the spec pins: the reference for MVP behaviour.</summary>
+    /// <summary>The owner's fork at the commit the spec pins: the reference for MVP behaviour.</summary>
     Fork,
 
     /// <summary>The official image, for upstream-only behaviour.</summary>
@@ -23,7 +23,7 @@ public sealed class OrganizrContainer : IAsyncDisposable
     public const string ForkImage = "homeport-parity/organizr-fork:2853c13";
     public const string UpstreamImageVariable = "HOMEPORT_PARITY_UPSTREAM_IMAGE";
 
-    /// <summary>Josh's dev container. The harness must never talk to it.</summary>
+    /// <summary>The owner's dev container. The harness must never talk to it.</summary>
     public const int ReservedPort = 8091;
 
     // Where the fork image keeps the fork's tree; it replaces the web root before install.
@@ -59,7 +59,7 @@ public sealed class OrganizrContainer : IAsyncDisposable
             var port = ParsePort(await Docker.RunAsync(["port", container.Name, "80/tcp"], cancellationToken));
             if (port == ReservedPort)
             {
-                throw new InvalidOperationException($"Docker assigned port {ReservedPort}, which is reserved for Josh's dev container.");
+                throw new InvalidOperationException($"Docker assigned port {ReservedPort}, which is reserved for the owner's dev container.");
             }
 
             container.BaseAddress = new Uri($"http://127.0.0.1:{port}/");

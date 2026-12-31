@@ -23,7 +23,7 @@
 (() => {
   'use strict';
 
-  // The greeting: "Good afternoon, Josh" and today's date, in the visitor's local time and language.
+  // The greeting: "Good afternoon, Alex" and today's date, in the visitor's local time and language.
   document.querySelectorAll('[data-hp-greeting]:not([data-hp-ready])').forEach(heading => {
     heading.setAttribute('data-hp-ready', '');
     const now = new Date();

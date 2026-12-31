@@ -196,11 +196,11 @@ sign-on: that mode checks the directory and nothing else, so neither `admin set-
    Placing the file by hand works too, as long as uid 1654 can read the file and write the folder:
 
    ```bash
-   sudo mkdir -p /volume1/docker/homeport/config/certs
-   sudo cp /path/to/directory-root-ca.pem /volume1/docker/homeport/config/certs/ldap-ca.pem
-   sudo chown -R 1654:1654 /volume1/docker/homeport/config/certs
-   sudo chmod 700 /volume1/docker/homeport/config/certs
-   sudo chmod 600 /volume1/docker/homeport/config/certs/ldap-ca.pem
+   sudo mkdir -p /path/to/homeport/config/certs
+   sudo cp /path/to/directory-root-ca.pem /path/to/homeport/config/certs/ldap-ca.pem
+   sudo chown -R 1654:1654 /path/to/homeport/config/certs
+   sudo chmod 700 /path/to/homeport/config/certs
+   sudo chmod 600 /path/to/homeport/config/certs/ldap-ca.pem
    ```
 2. The server name has to be one the certificate names. If Organizr's host field holds an IP address, in `external`
    mode change `authBackendHost` in **your copy** of `config.php` to the directory server's name before importing
@@ -307,7 +307,7 @@ briefly), run the dry run, read it, then `--apply`. A re-import updates by Organ
 also puts back Organizr's password hash and two-factor secret for imported accounts, so **repeat
 [First admin sign-in](#6-first-admin-sign-in)** afterwards and sign in again in a fresh private window.
 
-Then delete the copies (`/volume1/docker/homeport/import` in deploy.md) and take the `/import` mount out.
+Then delete the copies (`/path/to/homeport/import` in deploy.md) and take the `/import` mount out.
 
 ## 9. Switch
 

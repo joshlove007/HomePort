@@ -30,7 +30,7 @@ public sealed class LogbookPairingTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task Only_a_rigging_or_ship_service_token_on_its_own_gets_logbook_write()
     {
-        var owner = await _factory.AddUserAsync("josh-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
+        var owner = await _factory.AddUserAsync("alex-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
 
         Assert.Equal("token.invalid-ownerscope", (await CreateAsync(owner, "external", AgentScopes.LogbookWrite)).Error?.Code);
         Assert.Equal("token.invalid-scopes", (await CreateAsync(owner, "rigging", AgentScopes.LogbookWrite, AgentScopes.Read)).Error?.Code);
@@ -103,7 +103,7 @@ public sealed class LogbookPairingTests : IClassFixture<HomePortFactory>
     public async Task Only_a_logbook_token_gets_in_and_only_with_json()
     {
         var (_, token, _) = await TokenAsync("rigging");
-        var owner = await _factory.AddUserAsync("josh-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
+        var owner = await _factory.AddUserAsync("alex-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
         var reader = (await CreateAsync(owner, "rigging", AgentScopes.Read)).Created!.Token;
         using var client = _factory.CreateClient();
         var body = Registration(NewSource("rigging").Source, NewKey());
@@ -217,7 +217,7 @@ public sealed class LogbookPairingTests : IClassFixture<HomePortFactory>
 
     private async Task<(User Owner, string Token, int Id)> TokenAsync(string owns)
     {
-        var owner = await _factory.AddUserAsync("josh-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
+        var owner = await _factory.AddUserAsync("alex-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
         var (created, error) = await CreateAsync(owner, owns, AgentScopes.LogbookWrite);
         Assert.Null(error);
         return (owner, created!.Token, created.Id);

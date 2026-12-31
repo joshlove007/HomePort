@@ -123,7 +123,7 @@ public sealed class TokenUpdateTests(HomePortFactory factory) : IClassFixture<Ho
         await using var scope = factory.Services.CreateAsyncScope();
         var raised = new List<SecurityAlert>();
         var scan = new ScanContext(scope.ServiceProvider.GetRequiredService<HomePortDb>(), new SecurityAlertSettings(), new FailedSignInCounter(), raised.Add, new SecurityAlertState());
-        await AuditAlerts.ClassifyAsync(scan, new AuditEntry { Action = ApiTokensAdmin.WidenedAction, Detail = "API token 123 'token-chosen secret'", Username = "josh", Time = DateTime.UtcNow }, Cancel);
+        await AuditAlerts.ClassifyAsync(scan, new AuditEntry { Action = ApiTokensAdmin.WidenedAction, Detail = "API token 123 'token-chosen secret'", Username = "alex", Time = DateTime.UtcNow }, Cancel);
         var alert = Assert.Single(raised);
         Assert.Equal(SecurityEvent.ProtectionOff, alert.Event);
         Assert.True(alert.Always);

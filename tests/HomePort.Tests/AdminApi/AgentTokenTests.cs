@@ -26,7 +26,7 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
     }
 
     private static ApiTokensAdmin.TokenRequest Agent(int days, params string[] scopes) =>
-        new(null, days, scopes) { Kind = ApiToken.KindAgent, AgentName = "Claude Code on josh-pc" };
+        new(null, days, scopes) { Kind = ApiToken.KindAgent, AgentName = "Claude Code on my-pc" };
 
     [Fact]
     public void Ticking_admin_high_on_the_form_shows_one_day_and_unticking_it_gives_the_days_back()
@@ -45,14 +45,14 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task An_agent_token_is_named_for_its_admin_and_kept_narrow_and_short()
     {
-        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var owner = await _factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
 
         var (created, error) = await CreateAsync(owner, Agent(ApiTokensAdmin.AgentDefaultDays, AgentScopes.Read, AgentScopes.ConfigPlan));
 
         Assert.Null(error);
-        Assert.Equal($"Claude Code on josh-pc for {owner.Username}", created!.Name);
+        Assert.Equal($"Claude Code on my-pc for {owner.Username}", created!.Name);
         var row = await _factory.QueryAsync(db => db.ApiTokens.SingleAsync(t => t.Id == created.Id, Cancel));
-        Assert.Equal((ApiToken.KindAgent, "Claude Code on josh-pc", "read config:plan"), (row.Kind, row.AgentName, row.Scopes));
+        Assert.Equal((ApiToken.KindAgent, "Claude Code on my-pc", "read config:plan"), (row.Kind, row.AgentName, row.Scopes));
         Assert.InRange(row.Expires - row.Created, TimeSpan.FromDays(7) - TimeSpan.FromMinutes(1), TimeSpan.FromDays(7));
         var audit = (await _factory.AuditAsync("apitoken.create")).Single(a => a.Detail!.StartsWith($"API token {created.Id} ", StringComparison.Ordinal));
         Assert.Equal("ui", audit.Via);
@@ -67,7 +67,7 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task Admin_high_needs_a_fresh_two_factor_code_and_ends_within_a_day()
     {
-        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var owner = await _factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
         var high = Agent(1, AgentScopes.Users, AgentScopes.AdminHigh);
 
         // Without two-factor sign-in there's no code to confirm with.
@@ -106,7 +106,7 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task Extending_pushes_the_end_out_for_the_owner_only_and_never_past_the_kinds_life()
     {
-        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var owner = await _factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
         var other = await _factory.AddUserAsync(Unique("anna"), GroupLevels.Admin);
         var (created, _) = await CreateAsync(owner, Agent(2, AgentScopes.Read));
 
@@ -131,7 +131,7 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task Extending_admin_high_needs_a_fresh_two_factor_code()
     {
-        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var owner = await _factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
         var secret = Totp.NewSecret();
         await using (var scope = _factory.Services.CreateAsyncScope())
         {
@@ -160,7 +160,7 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task Create_token_prints_only_the_token_defaults_to_plan_only_and_audits_the_command_line()
     {
-        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var owner = await _factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
         var command = AdminCommands.Parse(["create-token", "--for", owner.Username, "--agent", "Claude Code on nas", "--days", "1"]);
         Assert.NotNull(command);
 
@@ -181,8 +181,8 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
         // A refusal goes to standard error: a script saving standard output never saves it as a token.
         Assert.Empty(refused.ToString());
         Assert.Null(AdminCommands.Parse(["create-token", "--agent", "x"]));
-        Assert.Null(AdminCommands.Parse(["create-token", "--for", "josh", "--agent", "x", "--name", "y"]));
-        Assert.Null(AdminCommands.Parse(["create-token", "--for", "josh", "--service", "Rigging on nas"]));
+        Assert.Null(AdminCommands.Parse(["create-token", "--for", "alex", "--agent", "x", "--name", "y"]));
+        Assert.Null(AdminCommands.Parse(["create-token", "--for", "alex", "--service", "Rigging on nas"]));
 
         using var serviceOutput = new StringWriter();
         var service = AdminCommands.Parse(["create-token", "--for", owner.Username, "--service", "Rigging on nas", "--owns", "rigging"])!;
@@ -195,7 +195,7 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task Create_token_writes_a_file_only_its_owner_can_read()
     {
-        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var owner = await _factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
         using var folder = new TempDirectory();
         var path = Path.Combine(folder.Path, "token");
         var command = AdminCommands.Parse(["create-token", "--for", owner.Username, "--name", "nas script", "--scopes", "read", "--out", path])!;
@@ -217,7 +217,7 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
         Assert.Equal(token, (await File.ReadAllTextAsync(path, Cancel)).Trim());
 
         // A path that isn't one is refused before any token is made, so none is left working that nobody has.
-        var other = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var other = await _factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
         foreach (var bad in new[] { "", "bad\0name" })
         {
             var badOut = AdminCommands.Parse(["create-token", "--for", other.Username, "--name", "nas script", "--scopes", "read", "--out", bad])!;
@@ -230,7 +230,7 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task The_page_wrappers_keep_working_for_script_tokens()
     {
-        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var owner = await _factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
         await using var scope = _factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var caller = new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null);

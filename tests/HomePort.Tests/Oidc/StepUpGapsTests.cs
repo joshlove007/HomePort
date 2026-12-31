@@ -78,7 +78,7 @@ public sealed class StepUpGapsTests : IDisposable
     public async Task Linking_a_sign_in_to_an_admin_needs_a_ticket_that_works_once_for_that_session()
     {
         await _test.ConfigureAsync();
-        var admin = await _test.AddUserAsync("josh", GroupLevels.Admin);
+        var admin = await _test.AddUserAsync("alex", GroupLevels.Admin);
         using var client = await _test.SignedInClientAsync(admin);
         var caller = await CallerAsync(admin);
 
@@ -134,7 +134,7 @@ public sealed class StepUpGapsTests : IDisposable
     public async Task A_link_that_cant_reach_the_provider_keeps_its_ticket_and_try_again_repeats_it()
     {
         await _test.ConfigureAsync();
-        var admin = await _test.AddUserAsync("josh", GroupLevels.Admin);
+        var admin = await _test.AddUserAsync("alex", GroupLevels.Admin);
         using var client = await _test.SignedInClientAsync(admin);
         var (url, _) = await OidcLinkTickets.StartAsync(_test.Scopes, await CallerAsync(admin), "keycloak", null, "/admin/oidc", Ct);
         var link = new Uri(url!.TrimStart('/'), UriKind.Relative);
@@ -301,7 +301,7 @@ public sealed class StepUpGapsTests : IDisposable
 
     private async Task<(User Admin, CurrentUser Caller)> AdminAsync()
     {
-        var admin = await _test.AddUserAsync("josh", GroupLevels.Admin);
+        var admin = await _test.AddUserAsync("alex", GroupLevels.Admin);
         using var client = await _test.SignedInClientAsync(admin);
         return (admin, await CallerAsync(admin));
     }
