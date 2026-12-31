@@ -6,8 +6,8 @@ import vm from 'node:vm';
 const source = readFileSync(process.env.DOCK_UI_JS, 'utf8');
 
 // Just enough of a page to lay out the header: each link is 80px wide, and More takes 60px of the room when it shows.
-const setup = (count, room, current, icon = 0) => {
-  const page = { room, link: 80, watched: [] };
+const setup = (count, room, current, icon = 0, inManifest = count) => {
+  const page = { room, link: 80, watched: [], timers: new Map() };
   class Element {
     children = [];
     open = false;
@@ -55,7 +55,7 @@ const setup = (count, room, current, icon = 0) => {
   const nav = new Element();
   const pane = new Element();
   const sections = Array.from({ length: count }, (_, i) => ({ id: `s${i}`, label: `Section ${i}`, path: `/${i}` }));
-  pane.dataset = { tab: 'Rigging', dockOrigin: 'https://rigging.example.test', dockGrants: 'sections', dockSections: JSON.stringify(sections) };
+  pane.dataset = { tab: 'Rigging', dockOrigin: 'https://rigging.example.test', dockGrants: 'sections', dockSections: JSON.stringify(sections.slice(0, inManifest)) };
   if (icon) {
     pane.dataset.dockIcons = JSON.stringify(Object.fromEntries(sections.map(({ id }) => [id, `/images/tabs/${id}.svg`])));
   }
@@ -75,7 +75,7 @@ const setup = (count, room, current, icon = 0) => {
     observe(element) { page.watched.push(element); }
     disconnect() { page.watched = []; }
   };
-  vm.runInNewContext(source, { window, document, Element, Event, CustomEvent, URL, AbortController, console, setTimeout: () => 0, clearTimeout() {}, setInterval() {}, fetch: async () => { throw new Error('offline'); } });
+  vm.runInNewContext(source, { window, document, Element, Event, CustomEvent, URL, AbortController, console, setTimeout: (run, ms) => { const id = page.timers.size + 1; page.timers.set(id, { run, ms }); return id; }, clearTimeout: id => page.timers.get(id) && (page.timers.get(id).run = null), setInterval() {}, fetch: async () => { throw new Error('offline'); } });
   document.dispatchEvent(new Event('hp:tabshown'));
   if (current !== undefined) {
     nav.all('hp-dock-link')[current].setAttribute('aria-current', 'page');
@@ -96,6 +96,14 @@ const setup = (count, room, current, icon = 0) => {
       window.HomePortDock.state = () => ({ welcomed: true, granted: ['sections'], location: null });
       document.dispatchEvent(new CustomEvent('hp:dock', { detail: { pane, kind: 'sections', items, current: now } }));
     },
+    // A new page document: its hello, or (false) a frame that was emptied or never said hello.
+    reset: (welcomed = true) => {
+      window.HomePortDock.state = () => ({ welcomed, granted: welcomed ? ['sections'] : [], location: null });
+      ['reset', ...(welcomed ? ['ready'] : [])].forEach(kind => document.dispatchEvent(new CustomEvent('hp:dock', { detail: { pane, kind } })));
+    },
+    waiting: () => [...page.timers.values()].filter(timer => timer.run && timer.ms === 4000).length,
+    wait: () => page.timers.forEach(timer => { if (timer.run && timer.ms === 4000) { const run = timer.run; timer.run = null; run(); } }),
+    bar: nav,
     sections,
     icons: () => !nav.all('hp-dock-strip')[0].classList.contains('hp-dock-plain'),
     menuIcons: () => nav.all('hp-dock-menu')[0].all('hp-dock-section-icon').length,
@@ -223,15 +231,15 @@ test('opening one from More leaves the focus on More, also after the answer', ()
   assert.equal(h.marked(), true);
 });
 
-test('other sections of the same app: the focus finds the same section again, or the nearest place', () => {
+test('other sections of the same app: the focus finds the same section again, or stays on the bar', () => {
   const h = setup(5, 1000);
   h.links()[2].focus();
   h.send([{ id: 'new', label: 'New', path: '/new' }, ...h.sections], 's2');
   assert.equal(h.document.activeElement.textContent, 'Section 2');
   assert.ok(h.links().includes(h.document.activeElement));
-  // It's gone, and there's no More: the last link, as when More goes away.
+  // It's gone: the bar, never another section, which Enter would open.
   h.send(h.sections.slice(0, 2), 's0');
-  assert.equal(h.document.activeElement, h.links()[1]);
+  assert.equal(h.document.activeElement, h.bar);
 });
 
 test('an open More menu stays open, with the focus where it was', () => {
@@ -249,4 +257,65 @@ test('an answer never takes the focus from somewhere else', () => {
   h.document.activeElement = elsewhere;
   h.send(h.sections.slice(1), 's1');
   assert.equal(h.document.activeElement, elsewhere);
+});
+
+// SHIP's manifest is the first kind: every section has "requires", so none is in it before the app's own list.
+for (const inManifest of [0, 3]) {
+  test(`a new page document keeps the focus on its section, with ${inManifest} of 5 sections in the manifest`, () => {
+    const h = setup(5, 1000, undefined, 0, inManifest);
+    h.send(h.sections, 's0');
+    const link = h.links()[4];
+    link.focus();
+    h.click(link);
+    h.reset();
+    assert.equal(h.document.activeElement, link);
+    assert.equal(h.inline().length, 5);
+    h.send(h.sections, 's4');
+    assert.equal(h.document.activeElement, link);
+    assert.ok(link.hasAttribute('aria-current'));
+    assert.equal(h.waiting(), 0);
+  });
+
+  test(`an app that never sends its sections doesn't keep the old ones, with ${inManifest} of 5 in the manifest`, () => {
+    const h = setup(5, 1000, undefined, 0, inManifest);
+    h.send(h.sections, 's0');
+    h.reset();
+    // Another page before the answer doesn't start the wait again.
+    h.reset();
+    assert.equal(h.waiting(), 1);
+    h.wait();
+    assert.equal(h.links().length, inManifest);
+  });
+}
+
+test('the last page\'s sections go at once when the frame is emptied or doesn\'t say hello', () => {
+  const h = setup(5, 1000, undefined, 0, 0);
+  h.send(h.sections, 's0');
+  h.reset();
+  h.reset(false);
+  assert.equal(h.links().length, 0);
+  assert.equal(h.waiting(), 0);
+});
+
+test('a new page with other sections: the place stays on the bar, not on another section', () => {
+  const h = setup(5, 1000, undefined, 0, 3);
+  h.send(h.sections, 's0');
+  h.links()[4].focus();
+  h.reset();
+  h.send(h.sections.slice(0, 3), 's0');
+  assert.equal(h.document.activeElement, h.bar);
+});
+
+test('the same section at another address keeps the focus, also when another has its old one', () => {
+  const h = setup(3, 1000);
+  h.links()[1].focus();
+  h.send([{ id: 'other', label: 'Other', path: '/1' }, h.sections[0], { ...h.sections[1], path: '/moved' }, h.sections[2]], 's1');
+  assert.equal(h.document.activeElement.textContent, 'Section 1');
+});
+
+test('the same address under another id keeps the focus too', () => {
+  const h = setup(3, 1000);
+  h.links()[1].focus();
+  h.send([h.sections[0], { ...h.sections[1], id: 'renamed' }], 'renamed');
+  assert.equal(h.document.activeElement, h.links()[1]);
 });
