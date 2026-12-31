@@ -8,7 +8,8 @@ namespace HomePort.Web.Dock;
 /// <summary>
 /// <c>dock:changed</c> (protocol 1.5 §8.2): a docked app says somebody or a group changed there, and js/dock-host.js passes
 /// on which app that was. Anybody signed in could call this without a frame, so it's only a reason for HomePort to read
-/// SHIP itself. What the hint named never gets here, and the answer is always the same.
+/// SHIP itself, and only from somebody who sees SHIP's buttons and can open its tab, while that tab may say so
+/// (<c>changes</c>). What the hint named never gets here, and the answer is always the same.
 /// </summary>
 internal static class DockChanged
 {
@@ -22,14 +23,16 @@ internal static class DockChanged
         return app;
     }
 
-    private static async Task<IResult> ChangedAsync(HttpContext http, Hint? hint, HomePortDb db, ShipRefresh refresh, CancellationToken cancellationToken)
+    private static async Task<IResult> ChangedAsync(HttpContext http, Hint? hint, HomePortDb db, ShipRoles roles, ShipRefresh refresh, CancellationToken cancellationToken)
     {
         if (!CompatFormKey.IsSameOrigin(http.Request))
         {
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
-        if (await ShipMode.AddressAsync(db, cancellationToken) is { } issuer && Uri.TryCreate(issuer, UriKind.Absolute, out var ship) && DockRules.Origin(ship) == hint?.App)
+        var caller = CurrentUser.From(http);
+        if (hint?.App is { } app && (await roles.AccessAsync(db, caller.Id, cancellationToken)).SeesButtons &&
+            await ShipDock.FindAsync(http.RequestServices, caller.GroupId, null, cancellationToken) is { TellsChanges: true } ship && ship.Origin == app)
         {
             // Not waited for: how long it takes says nothing to the caller either. The scheduled read makes up for a failed one.
             _ = refresh.RequestAsync(person: false).ContinueWith(t => t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);

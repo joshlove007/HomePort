@@ -1117,7 +1117,8 @@ button out.
   most one read every 2 seconds, and a request made during a read gets another read after it. While SHIP is failing, only
   `person: true` (somebody came back to the page) tries before the next read is due.
 - `dock:changed` (§8.2, the `changes` capability) makes the same request: `js/dock-host.js` checks the message and posts
-  only the app's origin to `DockChanged.Path`. The kind and id never leave the browser, since a read covers everybody.
+  only the app's origin to `DockChanged.Path`. The kind and id never leave the browser, since a read covers everybody. The
+  server checks again that the tab has `changes` and that the caller can open it and sees SHIP's buttons.
 - `ShipRoles` remembers who the followed SHIP called an admin (`ship_roles`) at their latest sign-in. Ask
   `ShipRoles.AccessAsync` before you read SHIP's people or groups for a page: `SeesDirectory` is for Admins and for
   Co-Admins whom SHIP calls an admin, `SeesButtons` for SHIP's admins. Never use it to allow a change. A role that can't be

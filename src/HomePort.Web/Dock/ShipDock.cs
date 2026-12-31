@@ -43,6 +43,9 @@ public sealed record ShipDock
     /// <summary>The tab was docked with a SHIP from before it said where its pages for people are.</summary>
     public bool NeedsUpdate { get; init; }
 
+    /// <summary>An Admin lets the docked SHIP say that something changed there (<c>changes</c>).</summary>
+    public bool TellsChanges { get; init; }
+
     public ShipLink? User(Guid? id, string back) => id is { } person ? Page(DockManage.Path(Manifest?.Manage.User, person, Origin), back) : null;
 
     public ShipLink? Group(Guid id, string back) => Page(DockManage.Path(Manifest?.Manage.Group, id, Origin), back);
@@ -95,6 +98,7 @@ public sealed record ShipDock
                     Manifest = snapshot,
                     UserCard = await DockSurfaces.FindAsync(db, settings, group, "admin.user", cancellationToken, services, origin),
                     NeedsUpdate = snapshot.Manage == new DockManage(),
+                    TellsChanges = new DockedTab(apps[tab.Id], snapshot).Grants.Contains("changes"),
                 };
             }
         }

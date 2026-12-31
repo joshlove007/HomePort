@@ -312,6 +312,37 @@ public sealed class ShipDockedTests : IAsyncLifetime
         Assert.Equal(reads, Feed.Requests.Count > before);
     }
 
+    [Theory]
+    [InlineData(GroupLevels.Admin, "admin", Docking.Granted, true)]
+    [InlineData(GroupLevels.CoAdmin, "admin", Docking.Granted, true)]
+    [InlineData(GroupLevels.Admin, "helpdesk", Docking.Granted, false)]
+    [InlineData(GroupLevels.CoAdmin, null, Docking.Granted, false)]
+    [InlineData(GroupLevels.User, "admin", Docking.Granted, false)]
+    [InlineData(GroupLevels.Admin, "admin", Docking.None, false)]
+    [InlineData(GroupLevels.Admin, "admin", Docking.WithoutChanges, false)]
+    [InlineData(GroupLevels.CoAdmin, "admin", Docking.AdminsOnly, false)]
+    [InlineData(GroupLevels.Admin, "admin", Docking.Off, false)]
+    public async Task News_of_a_change_counts_only_from_somebody_with_ships_buttons_and_a_tab_that_may_send_it(int level, string? role, Docking docking, bool reads)
+    {
+        await FollowAsync();
+        await DockAsync(AllPages, docking);
+        using var client = await SignInAsync(role is null ? [] : [role], level);
+        var refresh = _test.App.Services.GetRequiredService<ShipRefresh>();
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        refresh.Updated += () => read.TrySetResult();
+        var before = Feed.Requests.Count;
+
+        using var response = await client.PostAsJsonAsync(DockChanged.Path, new { app = FakeIdp.Issuer }, Ct);
+
+        Assert.Equal(System.Net.HttpStatusCode.NoContent, response.StatusCode);
+        if (reads)
+        {
+            await read.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        }
+
+        Assert.Equal(reads, Feed.Requests.Count > before);
+    }
+
     [Fact]
     public async Task While_ship_is_down_only_a_person_tries_before_the_next_read_is_due()
     {
