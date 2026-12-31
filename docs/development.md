@@ -533,8 +533,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   the safe zone, and a 180px `apple-touch-icon`), and a service worker that only keeps versioned static files; see
   [Installable app](#installable-app).
 - The sign-in pages (`/signin` with its two-factor step, `/signin/continue`, `/sso/plex/continue`) use
-  `Components/Layout/SignInLayout.razor`: no header or menu, the brand above one card and a small "Light · Dark · Auto"
-  row of text buttons under it (the same `homeport_theme` cookie; Auto deletes it), styles in `wwwroot/signin.css` and behavior in `wwwroot/signin.js`. The single sign-on
+  `Components/Layout/SignInLayout.razor`: no header or menu, the brand above one card and a small "System · Light · Dark"
+  row of text buttons under it (the same `homeport_theme` cookie; System deletes it), styles in `wwwroot/signin.css` and behavior in `wwwroot/signin.js`. The single sign-on
   error page (`Auth/Oidc/OidcErrors.cs`) builds the same markup through `SignInChrome`. Each step has exactly one filled
   (`hp-button`) action; everything else is outlined (`hp-signin-secondary`) or a link. Admins can upload a background
   photo on `/admin/signin` (JPEG, PNG or WebP up to 8 MB, checked with `ImageCheck`); it's kept in

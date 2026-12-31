@@ -2,12 +2,17 @@
 
 **Version 1.1**, agreed 2026-12-21; 1.1 (2026-12-22) adds the notes from applying it in both apps (end of the file).
 
-HomePort and SHIP are separate apps that should look like siblings. This file is the one list of colours, shapes and
-type they share. It is meant to be copied unchanged into SHIP at the same path, `docs/branding/tokens.md`. Neither
-app depends on the other's copy at build time.
+HomePort, SHIP and Rigging are separate apps that should look like siblings. This file is the one list of colours,
+shapes and type they share:
 
-To change a value once both copies exist: change it in both in the same week, bump the version above, and say why in
-the commit.
+- **HomePort** owns it, at `docs/branding/tokens.md`.
+- **SHIP** keeps an identical copy at the same path.
+- **Rigging** has no copy. It links to HomePort's.
+
+No app depends on another's copy at build time.
+
+To change a value: change it in HomePort's file and SHIP's copy in the same week, bump the version above, and say why
+in the commit.
 
 How to read the tables:
 

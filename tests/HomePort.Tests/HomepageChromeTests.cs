@@ -257,6 +257,14 @@ public sealed class HomepageChromeTests
     }
 
     [Fact]
+    public void Hidden_table_headings_stay_inside_their_table_on_every_admin_page()
+    {
+        var css = File.ReadAllText(Path.Combine(WebRoot(), "css", "admin.css")).ReplaceLineEndings("\n");
+
+        Assert.Contains("position: relative", Block(css, "\n.mud-table-container {"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Widget_status_text_uses_the_status_colours()
     {
         var root = Path.Combine(WebRoot(), "..");
