@@ -226,6 +226,47 @@ public sealed class GateSummaryTests(GateSummaryFixture fixture) : IClassFixture
         }
     }
 
+    [Theory]
+    [InlineData(new int[0], "Admin and 3 more", null)]
+    [InlineData(new[] { 7 }, "Admin and 2 more", "bob is blocked")]
+    [InlineData(new[] { 7, 8 }, "Admin and carol", "alice and bob are blocked")]
+    [InlineData(new[] { 7, 8, 9 }, "Admin", "alice, bob and carol are blocked")]
+    // Blocked, but not on this app's list.
+    [InlineData(new[] { 10 }, "Admin and 3 more", null)]
+    public void Somebody_blocked_isnt_listed_as_getting_in(int[] blocked, string who, string? note)
+    {
+        var app = new GatedApp { Host = "app.example.com", BackendUrl = "http://192.0.2.1/", MinGroupId = GroupLevels.Admin, AllowedUserIds = [7, 8, 9] };
+        var names = new GateNames(Groups, new Dictionary<int, string> { [7] = "bob", [8] = "alice", [9] = "carol", [10] = "dave" }) { Blocked = blocked.ToHashSet() };
+
+        Assert.Equal(who, GateSummary.WhoText(app, names));
+        Assert.Equal(note, GateSummary.BlockedText(app, names));
+        Assert.Equal(!blocked.Contains(7), GateSummary.For(app, [], names).Text.Contains("bob", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task The_gate_page_leaves_out_whoever_cant_sign_in(bool disabled, bool locked)
+    {
+        using var factory = new HomePortFactory();
+        var admin = await factory.AddUserAsync("ann", GroupLevels.Admin);
+        var bob = await factory.AddUserAsync("bob", GroupLevels.User);
+        await factory.UpdateAsync(async db =>
+        {
+            var user = await db.Users.FindAsync([bob.Id], TestContext.Current.CancellationToken);
+            (user!.Disabled, user.Locked) = (disabled, locked);
+            db.GatedApps.Add(new GatedApp { Host = "app.example.com", BackendUrl = "http://192.0.2.1/", MinGroupId = GroupLevels.Admin, AllowedUserIds = [bob.Id] });
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        });
+        using var client = await factory.SignedInClientAsync(admin);
+
+        var html = await client.GetStringAsync(new Uri("/admin/gate", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Contains("app.example.com", html, StringComparison.Ordinal);
+        Assert.Equal(!disabled && !locked, html.Contains("Admin and bob", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void The_form_summary_follows_unsaved_fields_and_says_what_it_leaves_out()
     {

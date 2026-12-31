@@ -28,7 +28,14 @@ internal sealed record GateSummaryPart(IReadOnlyList<string> Paths, GateWho Lan,
 internal sealed record GateSummaryLine(string Label, string Text);
 
 /// <summary>The names the summary uses for group levels and user ids.</summary>
-internal sealed record GateNames(IReadOnlyList<(int Id, string Name)> Groups, IReadOnlyDictionary<int, string> Users);
+internal sealed record GateNames(IReadOnlyList<(int Id, string Name)> Groups, IReadOnlyDictionary<int, string> Users)
+{
+    /// <summary>
+    /// People who can't sign in now. Set, the summary leaves them out of who gets in; <see cref="GateSummary.BlockedText"/>
+    /// names them. The editor and the import describe the settings themselves and don't set it.
+    /// </summary>
+    public IReadOnlySet<int> Blocked { get; init; } = new HashSet<int>();
+}
 
 /// <summary>
 /// Who gets into a gated app, in words, for Admin > Gate: "On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere:
@@ -249,7 +256,16 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
     public static IReadOnlyList<string> AllowedToo(GatedApp app, GateNames names) =>
         [.. UserNames(app.AllowedUserIds, names), .. GroupNames(app.MinGroupId, app.AllowedGroupIds, names).Select(name => $"the {name} group")];
 
+    /// <summary>"bob is blocked", "bob and carol are blocked": who the allow list names but can't sign in, or null.</summary>
+    public static string? BlockedText(GatedApp app, GateNames names) =>
+        NamesOf(app.AllowedUserIds.Where(names.Blocked.Contains), names) is { Count: > 0 } blocked
+            ? $"{Sentence(blocked)} {(blocked.Count == 1 ? "is" : "are")} blocked"
+            : null;
+
     private static List<string> UserNames(IEnumerable<int> users, GateNames names) =>
+        NamesOf(users.Where(id => !names.Blocked.Contains(id)), names);
+
+    private static List<string> NamesOf(IEnumerable<int> users, GateNames names) =>
         users.Distinct().Select(id => names.Users.GetValueOrDefault(id)).OfType<string>().Order(StringComparer.OrdinalIgnoreCase).ToList();
 
     // Not the ones the threshold already covers, nor ones that no longer exist.

@@ -225,6 +225,8 @@
     private HashSet<string> _readableSecrets = [];
     private Dictionary<int, string> _users = [];
 
+    // Accounts that can't sign in now, so they don't get in either.
+    private HashSet<int> _blocked = [];
 
     private GateAppForm? _form;
     private bool _busy;
@@ -240,7 +242,7 @@
     // The app panel holds edits that leaving the page would lose (the unsaved-changes bar asks then too).
     private bool _editorDirty;
 
-    private GateNames Names => new(_groups, _users);
+    private GateNames Names => new(_groups, _users) { Blocked = _blocked };
 
     /// <summary>The import preview: the real import, in a transaction that is always rolled back.</summary>
     private async Task<GateImportPlan?> PreviewImportAsync(string text)
@@ -299,15 +301,16 @@
     private protected override async Task LoadAsync()
     {
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
-        (_apps, _groups, _users, _framedTabs, var gate) = await ReadAsync(async db =>
+        (_apps, _groups, _users, _blocked, _framedTabs, var gate) = await ReadAsync(async db =>
         {
             var apps = await db.GatedApps.AsNoTracking().OrderBy(a => a.Host).ThenBy(a => a.PathPrefix).ToListAsync();
             var groups = (await db.Groups.AsNoTracking().OrderBy(g => g.Id).Select(g => new { g.Id, g.Name }).ToListAsync())
                 .Select(g => (g.Id, g.Name)).ToList();
             var users = (await db.Users.AsNoTracking().Select(u => new { u.Id, u.Username }).ToListAsync())
                 .OrderBy(u => u.Username, StringComparer.OrdinalIgnoreCase).ToDictionary(u => u.Id, u => u.Username);
+            var blocked = (await db.Users.AsNoTracking().Where(u => u.Disabled || u.Locked).Select(u => u.Id).ToListAsync()).ToHashSet();
             var framedTabs = await db.Tabs.AsNoTracking().Where(t => t.Type == TabType.Iframe).ToListAsync();
-            return (apps, groups, users, framedTabs, await new SettingsStore(db, Time).GetAsync<GateSettings>(GateSettings.Section));
+            return (apps, groups, users, blocked, framedTabs, await new SettingsStore(db, Time).GetAsync<GateSettings>(GateSettings.Section));
         });
 
         await using (var scope = Scopes.CreateAsyncScope())
@@ -339,7 +342,8 @@
 
     // Everyone in the allow lists by name: the table only counts them when there are several.
     private string WhoTip(GatedApp app) =>
-        GroupTip(app.MinGroupId) + (GateSummary.AllowedToo(app, Names) is { Count: > 0 } also ? $". Also allowed: {string.Join(", ", also)}" : string.Empty);
+        GroupTip(app.MinGroupId) + (GateSummary.AllowedToo(app, Names) is { Count: > 0 } also ? $". Also allowed: {string.Join(", ", also)}" : string.Empty) +
+        (GateSummary.BlockedText(app, Names) is { } blocked ? $". {blocked}" : string.Empty);
 
     private static string GroupTip(int id) =>
         id == GroupLevels.AnySignedIn ? "Group 998: any signed-in user except the Guest group" : $"Group {id.ToString(System.Globalization.CultureInfo.InvariantCulture)} and every group with a lower number";

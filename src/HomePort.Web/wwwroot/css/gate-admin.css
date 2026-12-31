@@ -272,6 +272,11 @@
   }
 }
 
+/* A user name can be a long email address. */
+.hp-gate-table .mud-table-cell[data-label="Who gets in"] {
+  overflow-wrap: anywhere;
+}
+
 /* The list of apps: the sentences about sign-in need room, and a long address can break. */
 @media (min-width: 600px) {
   .hp-gate-table .mud-table-root .mud-table-row .mud-table-cell {
