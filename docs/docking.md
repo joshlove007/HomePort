@@ -4,7 +4,7 @@ Some apps can **dock** into HomePort: they open in a tab like any other app, but
 first. The app's pages show up in HomePort's top bar, HomePort's light or dark mode applies inside it, the address bar
 follows the page you're on, the app can flag its tab ("Recovery not set up"), and Ctrl+K searches the app too.
 
-Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md), which lives in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock). HomePort speaks wire version 1 and implements document revision 1.2.1; see [How far HomePort and the app are kept apart](#how-far-homeport-and-the-app-are-kept-apart).
+Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md), which lives in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock). HomePort speaks wire version 1 and implements document revision 1.2.1, plus everything in 1.3.0 but section icons; see [How far HomePort and the app are kept apart](#how-far-homeport-and-the-app-are-kept-apart).
 
 ## Before you start
 
@@ -77,7 +77,8 @@ side.
 - **Its page's title** after its name in the top bar ("SHIP › Ann Lee") and in the window title, unless it's just the
   highlighted section.
 - **Its page in the address bar**: `/#SHIP/people`. Refresh, Back, Forward and bookmarks keep it, and
-  `/tab/SHIP?at=/people` works too (it survives signing in first). Open in a new window opens that same page.
+  `/tab/SHIP?at=/people` works too (it survives signing in first). Open in a new window opens that same page,
+  and tells the app to stay there (`dock_standalone=1`) even if it normally sends people to its HomePort tab.
 - **HomePort's light or dark mode, and its accent colour**, inside it, changing when HomePort's does. HomePort keeps
   the tab covered for a moment while it opens, so the wrong colours never flash, and once the app has connected the
   "Not loading?" bar never shows for it.

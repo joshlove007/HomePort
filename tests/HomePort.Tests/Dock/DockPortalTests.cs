@@ -95,6 +95,32 @@ public sealed partial class DockPortalTests : IClassFixture<HomePortFactory>
         Assert.Equal(string.Empty, Attribute(pane, "data-dock-grants"));
         Assert.Equal(string.Empty, Attribute(Frame(pane), "src"));
         Assert.Contains("Open in a new window", pane, StringComparison.Ordinal);
+        Assert.Contains("href=\"https://ship.example.test/people?dock_standalone=1\"", pane, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Links_that_open_a_docked_app_outside_its_tab_say_so_and_other_tabs_links_dont()
+    {
+        var docked = await DockedTabAsync("https://ship.example.test/");
+        var ordinary = await DockedTabAsync("https://elsewhere.example.test/");
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("dock-out-" + Guid.NewGuid().ToString("N")[..6], GroupLevels.User));
+
+        var dockedPane = await PaneAsync(docked, "?at=%2Fpeople%3Fq%3Dann");
+        var ordinaryPane = await PaneAsync(ordinary);
+        var page = await client.GetStringAsync(new Uri($"/tab/{Uri.EscapeDataString(docked)}", UriKind.Relative), Ct);
+
+        Assert.All(NewWindowLinks(dockedPane, "data-hp-pane-newwindow"), href => Assert.Equal("https://ship.example.test/people?q=ann&amp;dock_standalone=1", href));
+        Assert.All(NewWindowLinks(ordinaryPane, "data-hp-pane-newwindow"), href => Assert.Equal("https://elsewhere.example.test/", href));
+        Assert.Equal(["https://ship.example.test/?dock_standalone=1"], NewWindowLinks(page, "data-hp-tab-newwindow"));
+        // Never the frame itself: in its tab the app isn't standalone.
+        Assert.DoesNotContain("dock_standalone", Frame(dockedPane), StringComparison.Ordinal);
+    }
+
+    private static List<string> NewWindowLinks(string html, string marker)
+    {
+        var links = Regex.Matches(html, "<a [^>]*>").Select(m => m.Value).Where(a => a.Contains(marker, StringComparison.Ordinal)).Select(a => Attribute(a, "href")).ToList();
+        Assert.NotEmpty(links);
+        return links;
     }
 
     [Fact]
@@ -207,7 +233,7 @@ public sealed partial class DockPortalTests : IClassFixture<HomePortFactory>
 
         var html = await client.GetStringAsync(new Uri($"/tab/{Uri.EscapeDataString(name)}?at=%2Fpeople", UriKind.Relative), Ct);
 
-        Assert.Contains("href=\"https://ship.example.test/people\" target=\"_blank\"", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"https://ship.example.test/people?dock_standalone=1\" target=\"_blank\"", html, StringComparison.Ordinal);
     }
 
     [GeneratedRegex("<section class=\"hp-pane\"[^>]*>[\\s\\S]*?<iframe[^>]*>[\\s\\S]*?</section>", RegexOptions.None)]

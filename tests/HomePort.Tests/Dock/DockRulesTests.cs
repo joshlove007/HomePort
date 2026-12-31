@@ -57,6 +57,15 @@ public sealed class DockRulesTests
     }
 
     [Theory]
+    [InlineData("https://ship.example.test/", "https://ship.example.test/?dock_standalone=1")]
+    [InlineData("https://ship.example.test/people?q=ann", "https://ship.example.test/people?q=ann&dock_standalone=1")]
+    [InlineData("https://ship.example.test/people?#top", "https://ship.example.test/people?&dock_standalone=1#top")]
+    [InlineData("https://ship.example.test/#a?b", "https://ship.example.test/?dock_standalone=1#a?b")]
+    [InlineData("https://ship.example.test/?dock_standalone=1", "https://ship.example.test/?dock_standalone=1")]
+    [InlineData("https://ship.example.test/?q=dock_standalone=1", "https://ship.example.test/?q=dock_standalone=1&dock_standalone=1")]
+    public void An_address_opened_outside_the_tab_says_so_once(string url, string expected) => Assert.Equal(expected, DockRules.Standalone(url));
+
+    [Theory]
     [InlineData("theme", true)]
     [InlineData("io.github.ship", true)]
     [InlineData("Theme", false)]

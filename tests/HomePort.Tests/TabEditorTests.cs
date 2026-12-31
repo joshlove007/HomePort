@@ -84,6 +84,15 @@ public sealed class TabEditorTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public void A_docked_tabs_open_link_tells_the_app_its_outside_its_tab()
+    {
+        var tab = new Tab { Name = "SHIP", Type = TabType.Iframe, Url = "https://ship.example.test/", Enabled = true };
+
+        Assert.Equal("https://ship.example.test/?dock_standalone=1", HomePort.Web.Components.Admin.TabsPage.OpenHref(tab, GroupLevels.Admin, docked: true));
+        Assert.Equal("https://ship.example.test/", HomePort.Web.Components.Admin.TabsPage.OpenHref(tab, GroupLevels.Admin));
+    }
+
+    [Fact]
     public void An_internal_tab_the_caller_cant_open_in_the_portal_has_no_open_link()
     {
         var guestsOnly = new Tab { Name = "Guests", Type = TabType.Internal, Url = "/homepage", Enabled = true, GroupId = GroupLevels.Guest, GroupIdMax = GroupLevels.Guest };

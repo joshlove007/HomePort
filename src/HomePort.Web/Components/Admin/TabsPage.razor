@@ -143,7 +143,7 @@ else
                             <MudMenu Icon="@Icons.Material.Filled.MoreVert" AriaLabel="@($"More for {context.Name}")" Dense="true"
                                      AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
                                 <MudMenuItem Icon="@Icons.Material.Filled.Edit" OnClick="() => EditAsync(context)">Edit</MudMenuItem>
-                                @if (OpenHref(context, Caller.GroupId) is { } href)
+                                @if (OpenHref(context, Caller.GroupId, _docked.Contains(context.Id)) is { } href)
                                 {
                                     <MudMenuItem Icon="@Icons.Material.Filled.OpenInNew" Href="@href" Target="_blank">Open in a new window</MudMenuItem>
                                 }
@@ -320,9 +320,10 @@ else
     /// <summary>
     /// Where "Open in a new window" goes: an iframe or new-window tab's http(s) address or site path; an internal page
     /// through the portal (<c>/tab/&lt;name&gt;</c>), only when it's on and the caller sees it there. Never anything else,
-    /// and nothing for the settings tab: that's the admin area, already open.
+    /// and nothing for the settings tab: that's the admin area, already open. A <paramref name="docked"/> tab's app is told
+    /// it's outside its tab (<see cref="HomePort.Web.Dock.DockRules.Standalone"/>).
     /// </summary>
-    internal static string? OpenHref(Tab tab, int callerGroupId)
+    internal static string? OpenHref(Tab tab, int callerGroupId, bool docked = false)
     {
         var kind = Kind(tab);
         if (kind == TabKind.AdminSettings)
@@ -337,7 +338,7 @@ else
 
         var url = string.IsNullOrWhiteSpace(tab.Url) ? tab.LocalUrl : tab.Url;
         return url is null || url.Contains('{', StringComparison.Ordinal) ? null
-            : FrameCheck.IsCheckableUrl(url, out var uri) ? uri.AbsoluteUri
+            : FrameCheck.IsCheckableUrl(url, out var uri) ? docked ? HomePort.Web.Dock.DockRules.Standalone(uri.AbsoluteUri) : uri.AbsoluteUri
             : url.StartsWith('/') && !url.StartsWith("//", StringComparison.Ordinal) ? url
             : null;
     }
