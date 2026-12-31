@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Hosting;
 using HomePort.Web.Plugins;
 using HomePort.Web.Users.Identity;
 
@@ -36,7 +37,7 @@ internal sealed partial class AvatarRefreshService(
                     await attributes.BackfillMissingAsync(stoppingToken);
                     idsChecked = true;
                 }
-                if (time.GetUtcNow() - lastSweep >= SweepInterval)
+                if (ClockAhead.HasPassed(SweepInterval, lastSweep, time.GetUtcNow()))
                 {
                     lastSweep = time.GetUtcNow();
                     await SweepAsync(stoppingToken);

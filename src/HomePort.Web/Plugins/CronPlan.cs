@@ -1,3 +1,4 @@
+using HomePort.Web.Hosting;
 using HomePort.Web.Users.Avatars;
 
 namespace HomePort.Web.Plugins;
@@ -14,6 +15,9 @@ internal sealed class CronPlan
     private CronExpression? _cron;
     private DateTimeOffset? _pending;
 
+    // When _pending was worked out: from a clock that ran ahead, it may be far off.
+    private DateTimeOffset _asOf;
+
     /// <summary>True when a run should start now.</summary>
     public bool IsDue(bool enabled, string? schedule, DateTimeOffset now, TimeZoneInfo zone)
     {
@@ -23,14 +27,14 @@ internal sealed class CronPlan
             return false;
         }
 
-        if (_pending is null || _schedule != schedule)
+        if (_pending is null || _schedule != schedule || ClockAhead.IsAhead(_asOf, now))
         {
-            (_schedule, _cron, _pending) = (schedule, cron, cron.Next(now, zone));
+            (_schedule, _cron, _pending, _asOf) = (schedule, cron, cron.Next(now, zone), now);
         }
 
         if (_pending is { } due && due <= now)
         {
-            _pending = cron.Next(now, zone);
+            (_pending, _asOf) = (cron.Next(now, zone), now);
             return true;
         }
 
@@ -41,7 +45,7 @@ internal sealed class CronPlan
     {
         if (_cron is not null)
         {
-            _pending = _cron.Next(now, zone);
+            (_pending, _asOf) = (_cron.Next(now, zone), now);
         }
     }
 

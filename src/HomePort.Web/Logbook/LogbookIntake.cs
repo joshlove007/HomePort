@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Hosting;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Logbook;
@@ -52,7 +53,7 @@ internal static class LogbookIntake
         {
             await db.LogbookHeartbeats.Where(h => h.Source == e.Source && h.Until < received).ExecuteDeleteAsync(cancellationToken);
             db.LogbookHeartbeats.Add(new LogbookHeartbeat { Source = e.Source, EventId = e.Id, Until = e.Time + FutureSkew });
-            source.LastHeard = source.LastHeard is { } last && last > received ? last : received;
+            source.LastHeard = source.LastHeard is { } last && last > received && !ClockAhead.IsAhead(last, received) ? last : received;
             source.Queued = e.Queued;
             if (source.SilentSince is not null)
             {
