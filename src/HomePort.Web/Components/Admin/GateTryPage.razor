@@ -51,6 +51,16 @@ else
                     <li>@reason</li>
                 }
             </ul>
+            @if (trial.Headers.Count > 0)
+            {
+                <MudText Typo="Typo.subtitle2" HtmlTag="h2" Class="mt-4">Header rules</MudText>
+                <ul class="mt-1 hp-gate-trial-headers">
+                    @foreach (var header in trial.Headers)
+                    {
+                        <li>@header</li>
+                    }
+                </ul>
+            }
         }
     </div>
 }
