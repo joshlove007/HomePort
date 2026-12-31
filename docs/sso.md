@@ -302,7 +302,8 @@ do there happens in SHIP:
   SHIP's admin hasn't allowed **Account and password pages** in HomePort, passwords are changed in SHIP's own window.
 
 When you come back, HomePort asks SHIP again at once and once more after about 10 seconds, because SHIP keeps an answer
-for that long. The page says **Checking with SHIP** until then.
+for that long. The page says **Checking with SHIP** until then. A newer SHIP that may tell HomePort about changes (**News
+of changes** when you dock it) makes HomePort ask right after something was saved there.
 
 The buttons are for people SHIP called an admin at their latest sign-in with SHIP. If you just became one, or HomePort
 was just switched to SHIP, sign in with SHIP again. That only decides which buttons show: SHIP checks everybody itself.

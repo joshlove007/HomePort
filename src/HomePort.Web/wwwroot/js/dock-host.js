@@ -20,12 +20,12 @@
   }
 
   const VERSIONS = [1];
-  const CAPABILITIES = ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts'];
-  // What applies in a surface frame (§8.3): its own messages, and the theme.
-  const SURFACE_CAPABILITIES = ['theme', 'surfaces'];
+  const CAPABILITIES = ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts', 'changes'];
+  // What applies in a surface frame (§8.3): its own messages, the theme and dock:changed.
+  const SURFACE_CAPABILITIES = ['theme', 'surfaces', 'changes'];
   const NEEDS = {
     'dock:location': 'navigate', 'dock:sections': 'sections', 'dock:badge': 'badge', 'dock:results': 'search', 'dock:shortcut': 'shortcuts',
-    'dock:resize': 'surfaces', 'dock:open': 'surfaces',
+    'dock:resize': 'surfaces', 'dock:open': 'surfaces', 'dock:changed': 'changes',
   };
   const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   const SURFACE_MAX_HEIGHT = 4000;
@@ -124,6 +124,7 @@
         navigateRate: bucket(4, 4),
         searchRate: bucket(4, 4),
         resizeRate: bucket(10, 10),
+        changedRate: bucket(2, 2),
         location: null,
         // The last sections and badge, for scripts that start after the app sent them (dock-ui.js).
         sections: null,
@@ -361,6 +362,17 @@
       const back = pane.dataset.dockBack ? `&back=${encodeURIComponent(pane.dataset.dockBack)}` : '';
       window.location.assign(`/tab/${encodeURIComponent(pane.dataset.tab)}?at=${encodeURIComponent(path)}${back}`);
     },
+    // A hint that a person or group changed (§8.2). The fields are strict here, unlike everywhere else, and go no further:
+    // HomePort's server only hears which app it was, and reads that app itself.
+    'dock:changed': (pane, data, s) => {
+      if (Object.keys(data).length !== 4 || (data.kind !== 'user' && data.kind !== 'group') || typeof data.id !== 'string' || !GUID.test(data.id) ||
+          !take(s.changedRate)) {
+        return;
+      }
+      fetch('/api/dock/changed', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app: s.origin }),
+      }).catch(() => {});
+    },
     'dock:shortcut': (pane, data, s) => {
       // Only while that frame has focus: an app in the background can't open the palette.
       if (data.name === 'search' && document.activeElement === frameOf(pane) && take(s.shortcutRate)) {
@@ -396,8 +408,8 @@
       return;
     }
     const needs = NEEDS[data.type];
-    // Surface messages come only from surface frames, and a surface frame sends nothing else (§8.3).
-    if (!needs || !s.welcomed || data.dock !== s.version || !s.granted.includes(needs) || (needs === 'surfaces') !== isSurface(pane)) {
+    // Surface messages come only from surface frames, and a surface frame sends nothing else (§8.3) but dock:changed.
+    if (!needs || !s.welcomed || data.dock !== s.version || !s.granted.includes(needs) || (needs !== 'changes' && (needs === 'surfaces') !== isSurface(pane))) {
       return;
     }
     handlers[data.type](pane, data, s);

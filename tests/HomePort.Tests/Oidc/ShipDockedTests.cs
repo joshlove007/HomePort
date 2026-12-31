@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Tests.Dock;
@@ -269,6 +270,53 @@ public sealed class ShipDockedTests : IAsyncLifetime
         Assert.True(await first);
         Assert.All(await Task.WhenAll(later), Assert.True);
         Assert.Equal(2, updates);
+    }
+
+    [Theory]
+    [InlineData(true, FakeIdp.Issuer, null, 204, true)]
+    [InlineData(true, "https://other.example.test", null, 204, false)]
+    [InlineData(true, null, null, 204, false)]
+    [InlineData(false, FakeIdp.Issuer, null, 204, false)]
+    [InlineData(true, FakeIdp.Issuer, "cross-site", 403, false)]
+    [InlineData(true, FakeIdp.Issuer, "same-site", 403, false)]
+    public async Task News_of_a_change_only_makes_homeport_read_the_ship_it_follows(bool on, string? app, string? site, int status, bool reads)
+    {
+        await FollowAsync();
+        await SetAsync(on);
+        using var client = await _test.SignedInClientAsync(_alexHere);
+        var refresh = _test.App.Services.GetRequiredService<ShipRefresh>();
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        refresh.Updated += read.SetResult;
+        var before = Feed.Requests.Count;
+        using var request = new HttpRequestMessage(HttpMethod.Post, DockChanged.Path) { Content = JsonContent.Create(new { app, id = _robin }) };
+        if (site is not null)
+        {
+            request.Headers.Add("Sec-Fetch-Site", site);
+        }
+
+        using var response = await client.SendAsync(request, Ct);
+
+        Assert.Equal(status, (int)response.StatusCode);
+        Assert.Empty(await response.Content.ReadAsStringAsync(Ct));
+        if (reads)
+        {
+            await read.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        }
+
+        Assert.Equal(reads, Feed.Requests.Count > before);
+    }
+
+    [Fact]
+    public async Task News_of_a_change_from_somebody_signed_out_is_refused()
+    {
+        await FollowAsync();
+        using var client = _test.Client();
+        var before = Feed.Requests.Count;
+
+        using var response = await client.PostAsJsonAsync(DockChanged.Path, new { app = FakeIdp.Issuer }, Ct);
+
+        Assert.False(response.IsSuccessStatusCode);
+        Assert.Equal(before, Feed.Requests.Count);
     }
 
     private static string Manifest(string? manage)

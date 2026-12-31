@@ -1113,6 +1113,8 @@ and keeps the answer 10 minutes. A page SHIP doesn't offer is null, so leave its
   (with `js/ship-lists.js`) then remembers the place in the list and reads SHIP again when somebody comes back.
 - Read SHIP because of something a person did only through `ShipRefresh.RequestAsync()`. It merges requests into at most
   one read every 2 seconds, and a request made during a read gets another read after it.
+- `dock:changed` (§8.2, the `changes` capability) makes the same request: `js/dock-host.js` checks the message and posts
+  only the app's origin to `DockChanged.Path`. The kind and id never leave the browser, since a read covers everybody.
 - `ShipRoles` remembers who SHIP called an admin (`ship_roles`) at their latest sign-in. It only hides buttons. Never
   use it to allow anything.
 
