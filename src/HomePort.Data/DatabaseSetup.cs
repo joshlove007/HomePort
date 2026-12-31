@@ -12,8 +12,6 @@ public static partial class DatabaseSetup
     public const string DatabaseFileName = "homeport.db";
     public const string BackupFolderName = "backups";
 
-    private const int SqliteReadOnly = 8;
-
     private static readonly SemaphoreSlim BackupNaming = new(1, 1);
     private static readonly string[] TemporaryFiles = ["", "-journal", "-wal", "-shm"];
 
@@ -57,10 +55,10 @@ public static partial class DatabaseSetup
         {
             // Not saved with whatever is saved next.
             db.ChangeTracker.Clear();
-            // Without any keys, HomePort would later miss that a new account's name is taken. Read-only, there are no new ones.
-            var readOnly = (exception as SqliteException ?? exception.InnerException as SqliteException)?.SqliteErrorCode == SqliteReadOnly;
-            if (!readOnly && !await db.UserIdentifiers.AnyAsync(cancellationToken))
+            // Without any keys, HomePort would miss that a new account's name is taken.
+            if (!await db.UserIdentifiers.AnyAsync(cancellationToken))
             {
+                LogNoIdentifiers(logger, exception);
                 throw;
             }
 
@@ -221,6 +219,9 @@ public static partial class DatabaseSetup
 
     [LoggerMessage(EventId = 104, Level = LogLevel.Warning, Message = "Couldn't update the account identifiers for sign-in, so HomePort starts with the ones it has and tries again at the next start. Check that the data folder can be written to and has space left")]
     private static partial void LogIdentifiersNotFilled(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 105, Level = LogLevel.Critical, Message = "HomePort can't start: it couldn't save the account identifiers it needs for sign-in, and there are none yet. Check that the database file and the data folder can be written to and have space left, then start HomePort again")]
+    private static partial void LogNoIdentifiers(ILogger logger, Exception exception);
 
     [LoggerMessage(EventId = 103, Level = LogLevel.Information, Message = "Indexed {Count} account identifier(s) for sign-in and collision checks")]
     private static partial void LogIdentifiersFilled(ILogger logger, int count);

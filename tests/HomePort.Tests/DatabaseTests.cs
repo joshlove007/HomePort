@@ -486,12 +486,12 @@ public sealed class DatabaseTests
     }
 
     [Theory]
-    [InlineData(true, true, true)]
-    [InlineData(true, false, true)]
-    [InlineData(false, true, true)]
-    // Any other failure with no keys at all stops the start: a taken name would go unnoticed later.
-    [InlineData(false, false, false)]
-    public async Task HomePort_starts_when_the_account_identifiers_cant_be_written(bool readOnly, bool hasKeys, bool starts)
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    // Without any keys a taken name would go unnoticed later.
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task HomePort_only_starts_with_account_identifiers_it_cant_update_when_it_has_some(bool readOnly, bool hasKeys)
     {
         var cancel = TestContext.Current.CancellationToken;
         using var temp = new TempDirectory();
@@ -520,9 +520,10 @@ public sealed class DatabaseTests
             builder.Logging.AddProvider(logs);
             builder.AddHomePortData(temp.Path);
             using var app = builder.Build();
-            if (!starts)
+            if (!hasKeys)
             {
                 await Assert.ThrowsAsync<DbUpdateException>(() => app.MigrateHomePortDataAsync(cancel));
+                Assert.Contains(logs.Entries, entry => entry.Level == LogLevel.Critical && entry.Message.Contains("Check that the database file and the data folder can be written to", StringComparison.Ordinal));
                 return;
             }
 
@@ -536,7 +537,7 @@ public sealed class DatabaseTests
         }
 
         await using var after = Open();
-        Assert.Equal(hasKeys ? 1 : 0, await after.UserIdentifiers.CountAsync(cancel));
+        Assert.Equal(1, await after.UserIdentifiers.CountAsync(cancel));
         Assert.Equal("Zo\u00eb", (await HomePort.Web.Users.Identity.UserIdentity.FindForSignInAsync(after, "Zo\u00eb", cancel))?.Username);
 
         HomePortDb Open() => new(new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={file};Pooling=False").Options);
