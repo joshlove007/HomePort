@@ -244,6 +244,11 @@ internal static class OidcAdminActions
                 return AdminOnly;
             }
 
+            if (link.UserId == caller.Id && GroupLevels.Allows(group, GroupLevels.CoAdmin) && await LastWayToConfirmAsync(services, caller, link.Provider, cancellationToken) is { } name)
+            {
+                return $"This is your last way to confirm sensitive actions. Sign out and back in with {name} first, then remove it.";
+            }
+
             if (link.UserId == caller.Id &&
                 !await SignInMethods.HasAnyAsync(services, link.User!, [link.Id], files, cancellationToken))
             {
@@ -258,6 +263,18 @@ internal static class OidcAdminActions
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken));
+    }
+
+    /// <summary>
+    /// The provider's name when removing the caller's link to it would leave them nothing to confirm sensitive actions
+    /// with (<see cref="Confirmation"/> then stops asking) and its sign-in doesn't count for this session right now.
+    /// </summary>
+    private static async Task<string?> LastWayToConfirmAsync(IServiceProvider services, CurrentUser caller, string providerId, CancellationToken cancellationToken)
+    {
+        var status = await StepUp.StatusAsync(services, caller, cancellationToken);
+        return status.Required && !status.HasCode && status.Counting is null && status.CanConfirm.Count > 0 && status.CanConfirm.All(p => p.Id == providerId)
+            ? status.CanConfirm[0].Name
+            : null;
     }
 
     private static async Task<bool> IsAdminAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>

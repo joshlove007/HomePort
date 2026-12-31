@@ -85,7 +85,7 @@ internal static class UserFormSave
             }
         }
 
-        return await FreshCode.RequireAsync(call, form.ConfirmCode, "promote-code", cancellationToken);
+        return await new Confirmation(form.ConfirmCode).RequireAsync(call, "promote-code", cancellationToken);
     }
 
     /// <summary>

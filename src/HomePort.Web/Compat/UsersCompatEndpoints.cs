@@ -217,7 +217,8 @@ internal static class UsersCompatEndpoints
                 return error;
             }
 
-            if (await Users.UserFormSave.PromotionNeedsPageAsync(services, user.GroupId, groupId, cancellationToken))
+            if (caller.SessionId is not null && !caller.IsScopedToken &&
+                await Users.UserFormSave.PromotionNeedsPageAsync(services, user.GroupId, groupId, cancellationToken))
             {
                 return new AdminError(StatusCodes.Status403Forbidden, Users.UserFormSave.PromoteOnUsersPage);
             }

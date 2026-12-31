@@ -48,7 +48,7 @@ internal static class DirectoryGroupsAdmin
                 return ConfirmAdmin;
             }
 
-            if (await FreshCode.RequireAsync(AdminCall.ForPage(services, caller), code, "directory-groups-code", cancellationToken) is { } refused)
+            if (await new Confirmation(code).RequireAsync(AdminCall.ForPage(services, caller), "directory-groups-code", cancellationToken) is { } refused)
             {
                 return refused;
             }

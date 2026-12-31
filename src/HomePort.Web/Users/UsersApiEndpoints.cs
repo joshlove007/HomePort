@@ -324,17 +324,18 @@ internal static class UsersApiEndpoints
         return error?.ToProblem() ?? TypedResults.NoContent();
     }
 
+    /// <summary>A person making someone an Admin or Co-Admin through the API: they confirm on the Users page instead.</summary>
+    private static async Task<AdminError?> SessionPromotionAsync(AdminCall call, int fromGroupId, int groupId, CancellationToken cancellationToken) =>
+        !call.IsToken && call.Via.Kind == AdminVia.Api && await UserFormSave.PromotionNeedsPageAsync(call.Services, fromGroupId, groupId, cancellationToken)
+            ? new AdminError(StatusCodes.Status403Forbidden, UserFormSave.PromoteOnUsersPage, Code: "auth.confirm-on-page")
+            : null;
+
     /// <summary>
     /// High-risk parts of a change to <paramref name="user"/> that <paramref name="form"/> makes, for a token: anything about an
     /// Admin or Co-Admin, making one, letting a locked or disabled account sign in again, and renaming an account or changing
     /// its email addresses. Directory sign-in and the apps behind HomePort go by the user name, and password recovery sends to
     /// the primary and other addresses, so either is as good as taking the account over.
     /// </summary>
-    private static async Task<AdminError?> SessionPromotionAsync(AdminCall call, int fromGroupId, int groupId, CancellationToken cancellationToken) =>
-        !call.IsToken && call.Via.Kind == AdminVia.Api && await UserFormSave.PromotionNeedsPageAsync(call.Services, fromGroupId, groupId, cancellationToken)
-            ? new AdminError(StatusCodes.Status403Forbidden, UserFormSave.PromoteOnUsersPage, Code: "auth.confirm-on-page")
-            : null;
-
     private static AdminError? HighRiskChange(AdminCall call, User user, UserForm form) =>
         user.GroupId <= GroupLevels.CoAdmin ? call.HighRisk("Changing an Admin's or Co-Admin's account", HighRefusal)
         : form.GroupId <= GroupLevels.CoAdmin ? call.HighRisk("Making someone an Admin or Co-Admin", HighRefusal)

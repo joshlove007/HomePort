@@ -110,7 +110,11 @@ internal static class FreshCode
 /// <summary>
 /// What someone typed to confirm a change that takes several saves (setting up SHIP saves its provider and the global
 /// settings). The first save checks it with <see cref="FreshCode.RequireAsync"/>; once that passed the later ones do too,
-/// since a code works only once and the first save itself stops single sign-on counting for this session.
+/// since a code works only once and the first save itself stops single sign-on counting for this session. Someone with
+/// nothing to confirm with yet (no HomePort code, no single sign-on that could count) isn't stopped: they couldn't get
+/// one first without these very changes, and whoever holds their session could set up a code anyway. Each such change
+/// is recorded and raises a security alert. Removing the last thing they could confirm with is itself confirmed
+/// (<see cref="Oidc.OidcAdminActions.RemoveLinkAsync"/>), so a stolen session can't get here by taking it away.
 /// </summary>
 internal sealed class Confirmation(string? code)
 {
@@ -123,7 +127,10 @@ internal sealed class Confirmation(string? code)
             return null;
         }
 
-        var refused = await FreshCode.RequireAsync(call, code, purpose, cancellationToken);
+        var status = await StepUp.StatusAsync(call.Services, call.Caller, cancellationToken);
+        var refused = !status.HasCode && status.CanConfirm.Count == 0 && !call.IsToken
+            ? null
+            : await FreshCode.RequireAsync(call, code, purpose, cancellationToken);
         _passed = refused is null;
         return refused;
     }

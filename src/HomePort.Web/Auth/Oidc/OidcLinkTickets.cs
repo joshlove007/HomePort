@@ -30,17 +30,17 @@ internal static class OidcLinkTickets
     public static async Task<(string? Url, string? Refused)> StartAsync(
         IServiceScopeFactory scopes, CurrentUser caller, string providerId, string? code, string returnPath, CancellationToken cancellationToken)
     {
-        if (caller.SessionId is null)
-        {
-            return (null, OidcAdminActions.NotAllowed);
-        }
-
         var url = QueryHelpers.AddQueryString($"/oidc/{providerId}/link", "rd", returnPath);
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         if (!await NeededAsync(services, caller, cancellationToken))
         {
             return (url, null);
+        }
+
+        if (caller.SessionId is null)
+        {
+            return (null, OidcAdminActions.NotAllowed);
         }
 
         var call = AdminCall.ForPage(services, caller);

@@ -73,7 +73,7 @@ internal static partial class AuditAlerts
                 break;
             case "user.2fa.on" when IsPrivileged(scan, UserIdIn(entry.Detail) ?? entry.UserId):
                 // A new code can confirm sensitive actions, so whoever holds an admin's session could set one up.
-                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Two-factor sign-in set up for admin {Name(entry.Username ?? "someone")}",
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Two-factor sign-in set up for admin {Name(DescribedAccount(entry.Detail)?.Name ?? entry.Username ?? "someone")}",
                     $"{By(entry)} set up a HomePort two-factor code. It can now confirm sensitive actions. If that wasn't them, " +
                     "reset their two-factor sign-in on Admin > Users and end their sessions.",
                     entry.Time, "protection-off:2fa-on:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)

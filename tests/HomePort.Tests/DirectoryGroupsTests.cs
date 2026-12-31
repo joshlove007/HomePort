@@ -547,9 +547,8 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
             DirectoryGroupsAdmin.SaveAsync(s, caller, TimeProvider.System, submitted, confirmed, null, Cancel));
 
         Assert.Same(DirectoryGroupsAdmin.ConfirmAdmin, await SaveAsync(confirmed: false));
-        // The Admin also confirms it's them (issue #257); this one has nothing to confirm with.
-        Assert.Equal("stepup.needs-2fa", (await SaveAsync(confirmed: true))?.Code);
-        await WithoutSecondFactorAsync(async () => Assert.Null(await SaveAsync(confirmed: true)));
+        // The Admin also confirms it's them (issue #257); this one has nothing to confirm with yet, so it goes through.
+        Assert.Null(await SaveAsync(confirmed: true));
         // Saving it again unchanged asks nothing new.
         Assert.Null(await SaveAsync(confirmed: false));
         var saved = await fixture.WithScopeAsync(s => s.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, Cancel));

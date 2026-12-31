@@ -123,7 +123,7 @@ else
     {
         <MudPaper Outlined="true" Class="pa-4 mb-4">
             <MudText Typo="Typo.body2" Class="mb-2">A linked sign-in can confirm sensitive actions for your admin account, so confirm it's you before linking it.</MudText>
-            <StepUpField @key="_attempt" @bind-Code="_code" @bind-Ready="_linkReady" ConfirmLabel="Yes, link this sign-in" />
+            <StepUpField AllowWithoutFactor="true" @key="_linkAttempt" @bind-Code="_linkCode" @bind-Ready="_linkReady" ConfirmLabel="Yes, link this sign-in" />
             <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2" Disabled="!_linkReady" OnClick="() => Link(linking)">Link my account</MudButton>
             <MudButton Variant="Variant.Text" Class="mt-2 ml-2" OnClick="() => _linking = null">Cancel</MudButton>
         </MudPaper>
@@ -163,7 +163,7 @@ else
     {
         <MudPaper Outlined="true" Class="pa-4 mt-4">
             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Changing who may sign in or which group they get needs a second factor.</MudText>
-            <StepUpField @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change single sign-on" />
+            <StepUpField AllowWithoutFactor="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change single sign-on" />
         </MudPaper>
     }
     <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
@@ -187,6 +187,8 @@ else
     private bool _confirmReady;
     private string? _linking;
     private bool _linkReady;
+    private string? _linkCode;
+    private int _linkAttempt;
     private int _attempt;
 
     // A code works once, so every save starts the field again.
@@ -367,7 +369,10 @@ else
     private async Task Link(string providerId)
     {
         var asked = _linking is not null;
-        var (url, refused) = await OidcLinkTickets.StartAsync(Scopes, _caller, providerId, TakeCode(), "/admin/oidc", CancellationToken.None);
+        var code = _linkCode;
+        _linkCode = null;
+        _linkAttempt++;
+        var (url, refused) = await OidcLinkTickets.StartAsync(Scopes, _caller, providerId, code, "/admin/oidc", CancellationToken.None);
         if (url is not null)
         {
             Navigation.NavigateTo(url, forceLoad: true);

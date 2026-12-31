@@ -34,7 +34,14 @@
                 <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.VerifiedUser" Class="mr-2 mt-1"
                            OnClick="() => ConfirmWith(provider.Id)">Confirm with @provider.Name</MudButton>
             }
-            if (!status.HasCode && status.CanConfirm.Count == 0)
+            if (!status.HasCode && status.CanConfirm.Count == 0 && AllowWithoutFactor)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true">
+                    You don't have a second factor yet, so this goes ahead and raises a security alert. Turn on two-factor sign-in at
+                    <MudLink Href="account/security">Account › Security</MudLink> to protect changes like this.
+                </MudAlert>
+            }
+            else if (!status.HasCode && status.CanConfirm.Count == 0)
             {
                 <MudAlert Severity="Severity.Warning" Dense="true">
                     Confirm it's you first: turn on two-factor sign-in at <MudLink Href="account/security">Account › Security</MudLink>,
@@ -62,6 +69,13 @@
 
     [Parameter]
     public string ConfirmLabel { get; set; } = "Yes, go ahead";
+
+    /// <summary>
+    /// The action lets someone with nothing to confirm with through (<see cref="Confirmation"/>), so the field is ready
+    /// then and says so.
+    /// </summary>
+    [Parameter]
+    public bool AllowWithoutFactor { get; set; }
 
     [Parameter]
     public string? Class { get; set; }
@@ -117,6 +131,7 @@
             null => false,
             { Required: false } or { Counting: not null } => _confirmed,
             { HasCode: true } => !string.IsNullOrWhiteSpace(Code),
+            { CanConfirm.Count: 0 } => AllowWithoutFactor,
             _ => false,
         };
         if (ready == Ready)

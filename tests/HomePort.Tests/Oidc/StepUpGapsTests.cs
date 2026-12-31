@@ -33,9 +33,10 @@ public sealed class StepUpGapsTests : IDisposable
 
         // Saving it unchanged asks for nothing.
         Assert.Null(await SaveProviderAsync(caller, stored, null));
+        // With nothing to confirm with yet it goes through (recorded, so it raises an alert); with a code it's asked for.
+        stored.Name = "Before a code";
+        Assert.Null(await SaveProviderAsync(caller, stored, null));
         stored.ClientId = "someone-elses-client";
-        Assert.Equal(FreshCode.NothingToConfirmWith, await SaveProviderAsync(caller, stored, null));
-
         await GiveCodeAsync(admin);
         Assert.StartsWith("That code didn't work", await SaveProviderAsync(caller, stored, null), StringComparison.Ordinal);
         Assert.Null(await SaveProviderAsync(caller, stored, Code()));
@@ -159,6 +160,31 @@ public sealed class StepUpGapsTests : IDisposable
         Assert.Equal("keycloak", (await StepUp.ConfirmBeforeCodeAsync(scope.ServiceProvider, admin.Id, GroupLevels.Admin, session, Ct))?.Id);
         Assert.Null(await StepUp.ConfirmBeforeCodeAsync(scope.ServiceProvider, admin.Id, GroupLevels.User, session, Ct));
         Assert.Null(await StepUp.ConfirmBeforeCodeAsync(scope.ServiceProvider, admin.Id, GroupLevels.Admin, null, Ct));
+    }
+
+    [Fact]
+    public async Task Removing_your_last_way_to_confirm_needs_that_sign_in_to_count()
+    {
+        await _test.ConfigureAsync();
+        var admin = await _test.AddUserAsync("alice", GroupLevels.Admin, "alice@example.test");
+        var link = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "sub-alice", UserId = admin.Id, Linked = DateTime.UtcNow.AddDays(-1) };
+        await _test.WithDbAsync(async db =>
+        {
+            db.ExternalLogins.Add(link);
+            return await db.SaveChangesAsync(Ct);
+        });
+        await _test.WithDbAsync(db => db.Settings.ExecuteUpdateAsync(s => s.SetProperty(x => x.Updated, DateTime.UtcNow.AddDays(-1)), Ct));
+        _test.Idp.Claims["amr"] = new[] { "pwd", "mfa" };
+        using var client = _test.Client();
+        using (var signedIn = await _test.SignInAsync(client))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        }
+
+        var caller = await CallerAsync(admin);
+        _test.Time.Offset = TimeSpan.FromHours(2);
+        Assert.StartsWith("This is your last way to confirm", await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, link.Id, Ct), StringComparison.Ordinal);
+        Assert.True(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(l => l.Id == link.Id, Ct)));
     }
 
     private async Task<(User Admin, CurrentUser Caller)> AdminAsync()

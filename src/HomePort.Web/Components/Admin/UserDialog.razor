@@ -50,7 +50,7 @@
             </MudSelect>
             @if (Promoting)
             {
-                <StepUpField @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, give them admin rights" />
+                <StepUpField AllowWithoutFactor="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, give them admin rights" />
             }
             @if (!IsNew)
             {
