@@ -28,7 +28,7 @@ internal static partial class OidcConfirm
     public const string AuditAction = "stepup.confirm";
 
     // As the ID token checks allow.
-    private static readonly TimeSpan Skew = TimeSpan.FromMinutes(2);
+    internal static readonly TimeSpan Skew = TimeSpan.FromMinutes(2);
 
     public static string Url(string providerId, string returnUrl) =>
         QueryHelpers.AddQueryString($"oidc/{providerId}/confirm", "rd", returnUrl);
@@ -55,6 +55,7 @@ internal static partial class OidcConfirm
         "mfa" => "Your provider didn't confirm a second step. Turn on two-step verification there, or use a HomePort code.",
         "account" => "That was a different account from the one you signed in to HomePort with, or it was linked after you signed in.",
         "stale" => "Your provider didn't ask you to sign in again. Try once more.",
+        "clock" => "Your provider's sign-in time is ahead of HomePort's clock, so HomePort can't tell whether you signed in just now. Ask an Admin to check the clock on both servers.",
         "cancelled" => "Confirming was cancelled.",
         "unavailable" => "That sign-in can't confirm this.",
         "expired" => "Confirming took longer than 10 minutes. Try again.",
@@ -178,7 +179,8 @@ internal static partial class OidcConfirm
         }
 
         // While HomePort follows SHIP, nobody else says who somebody is, also where a second step isn't asked for.
-        if (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken) && !await ShipDirectory.ShipMode.IsShipAsync(db, providerId, tokenIssuer, cancellationToken))
+        var following = await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken);
+        if (following && !await ShipDirectory.ShipMode.IsShipAsync(db, providerId, tokenIssuer, cancellationToken))
         {
             return Back(returnUrl, "unavailable");
         }
@@ -191,13 +193,16 @@ internal static partial class OidcConfirm
             return Back(returnUrl, "account");
         }
 
-        var info = OidcSessionInfo.From(providerId, redeemed.IdClaims, OidcAssurance.ByProvider, null);
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var info = OidcSessionInfo.From(providerId, redeemed.IdClaims, OidcAssurance.ByProvider, null, now.UtcDateTime);
         var started = DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs);
-        // A provider that reports auth_time must show the person signed in just now, not an older sign-in replayed.
-        if (info.AuthTime is { } authTime && authTime < (started - Skew).UtcDateTime)
+        // Before anything is refused for its time, so the Admin hears why.
+        await services.GetRequiredService<OidcSignInTimes>().NoteAsync(OidcPresets.Find(providerId)!, provider, info, confirming: true, cancellationToken);
+        // A provider that reports auth_time must show the person signed in just now, not an older sign-in replayed. SHIP always
+        // reports it, so the one HomePort follows has to; others may leave it out.
+        if (info.AuthTime is { } authTime ? authTime < (started - Skew).UtcDateTime : following)
         {
-            return Back(returnUrl, "stale");
+            return Back(returnUrl, info.AuthTimeAhead ? "clock" : "stale");
         }
 
         var logouts = services.GetRequiredService<OidcRecentLogouts>();
@@ -211,7 +216,6 @@ internal static partial class OidcConfirm
             SignInProof.Remember(services, sessionId, stamp, providerId, issuer);
         }
 
-        await services.GetRequiredService<OidcSignInTimes>().NoteAsync(OidcPresets.Find(providerId)!, provider, said: info.AuthTime is not null, confirming: true, cancellationToken);
         var confirmedAt = info.AuthTime is { } at && at < now.UtcDateTime ? at : now.UtcDateTime;
         // A session that signed in there now belongs to the provider session just used, so its logout ends this one too.
         var sid = session.Method == info.Method ? info.Sid : null;
@@ -228,7 +232,7 @@ internal static partial class OidcConfirm
             UserId = userId,
             Username = caller.Username,
             Action = AuditAction,
-            Detail = $"Confirmed it's them with {providerId}{(sensitive ? null : " to change how they sign in")}{(info.AuthTime is null ? " (it didn't say when they signed in there)" : null)}",
+            Detail = $"Confirmed it's them with {providerId}{(sensitive ? null : " to change how they sign in")}{(info.AuthTimeAhead ? $" ({OidcSignInTimes.AheadNote})" : info.AuthTime is null ? " (it didn't say when they signed in there)" : null)}",
             SessionId = sessionId,
         });
         await db.SaveChangesAsync(cancellationToken);

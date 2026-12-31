@@ -30,20 +30,31 @@ else if (_provider is not null)
         <MudAlert Severity="Severity.Info" Class="mb-4">Only Admins can change which identity providers HomePort trusts. This is a read-only view.</MudAlert>
     }
 
-    @if (_isAdmin && _timeMissing)
+    @if (_isAdmin && _timeProblem is { } time)
     {
         <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4" id="hp-provider-no-time">
-            This provider doesn't say when people signed in, so HomePort can't tell whether a confirmation is fresh.
-            @if (_preset.IsEntra)
+            @if (time.Ahead)
             {
-                <text>In Microsoft Entra, open HomePort's app registration, choose Token configuration, Add optional claim, ID, and tick <code>auth_time</code>.</text>
+                <text>This provider's sign-in times are ahead of HomePort's clock, so HomePort can't tell whether a confirmation is fresh. Check the clock on both servers. This note goes away once the times are right.</text>
+            }
+            else if (_preset.Id == "google")
+            {
+                <text>HomePort can't get the time people signed in from Google, so a confirmation there may go through without a new password. Confirming with a HomePort code is the surer way.</text>
             }
             else
             {
-                <text>Have it put <code>auth_time</code> in its ID tokens.</text>
+                <text>This provider doesn't say when people signed in, so HomePort can't tell whether a confirmation is fresh.</text>
+                @if (_preset.IsEntra)
+                {
+                    <text> In Microsoft Entra, open HomePort's app registration, choose Token configuration, Add optional claim, ID, tick <code>auth_time</code> and choose Add.</text>
+                }
+                else
+                {
+                    <text> If it can, have it put <code>auth_time</code> in its ID tokens.</text>
+                }
+                <text> This note goes away at the next sign-in or confirmation that has it.</text>
             }
-            This note goes away at the next sign-in or confirmation that has it.
-            <MudLink Href="@AdminPageShell.DocsUrl("sso.md#when-a-provider-doesnt-say-when-people-signed-in")" Target="_blank" rel="noopener">Read more<span class="hp-visually-hidden"> (opens in a new window)</span></MudLink>
+            @(" ")<MudLink Href="@AdminPageShell.DocsUrl("sso.md#when-a-provider-doesnt-say-when-people-signed-in")" Target="_blank" rel="noopener">Read more<span class="hp-visually-hidden"> (opens in a new window)</span></MudLink>
         </MudAlert>
     }
 
@@ -260,7 +271,7 @@ else if (_provider is not null)
     private List<LinkRow> _links = [];
     private CurrentUser _caller = CurrentUser.Guest;
     private bool _isAdmin;
-    private bool _timeMissing;
+    private OidcSignInTimeProblem? _timeProblem;
     private (int Status, string Message)? _testResult;
     private string? _brokenSave;
     private bool _busy;
@@ -314,7 +325,6 @@ else if (_provider is not null)
         _isAdmin = await OidcAdminActions.IsAdminAsync(Scopes, _caller, CancellationToken.None);
         await using var scope = Scopes.CreateAsyncScope();
         _provider = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
-        _timeMissing = await OidcSignInTimes.IsMissingAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), _preset, _provider, CancellationToken.None);
         _stored = FormSnapshot.Copy(_provider);
         if (!_preset.IsEntra && _provider.UsesCertificate)
         {
@@ -327,6 +337,10 @@ else if (_provider is not null)
         var global = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcSettings>(OidcSettings.Section);
         (_mappingMode, _ssoEnabled, _globalMappings) = (global.GroupMappingMode, global.Enabled, global.GroupMappings ?? []);
         _global = global;
+        // Switched off, nobody can confirm there, so the note could never go away.
+        _timeProblem = _provider.Enabled && _ssoEnabled
+            ? await OidcSignInTimes.ProblemAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), _preset, _provider, CancellationToken.None)
+            : null;
         _scopes = string.Join(",", _provider.Scopes);
         _secretExpires = _provider.ClientSecretExpiryDate?.ToDateTime(TimeOnly.MinValue);
         _hasStoredSecret = await scope.ServiceProvider.GetRequiredService<SecretStore>().ExistsAsync(OidcProviderSettings.SecretName(_preset.Id));

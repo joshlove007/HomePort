@@ -12,24 +12,33 @@ namespace HomePort.Web.Auth.Oidc;
 /// </summary>
 internal sealed record OidcSessionInfo(
     string ProviderId, string? Amr, string? Acr, DateTime? AuthTime, string? Sid, string? SecondFactor, string? IdTokenHint,
-    DateTime? PasswordExpires = null, bool PasswordNeverExpires = false)
+    DateTime? PasswordExpires = null, bool PasswordNeverExpires = false, bool AuthTimeAhead = false)
 {
     private const int MaxClaimLength = 200;
 
-    /// <summary>Read from the ID token's own claims (never userinfo's).</summary>
-    public static OidcSessionInfo From(string providerId, JsonElement idClaims, string? secondFactor, string? protectedIdToken)
+    /// <summary>How far ahead of HomePort's clock <c>auth_time</c> may be (SHIP's docs/suite/sign-in-profile.md).</summary>
+    private static readonly TimeSpan MaxAhead = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Read from the ID token's own claims (never userinfo's). An <c>auth_time</c> in the future counts as none: with the
+    /// provider's clock ahead, an old sign-in would look new. <see cref="AuthTimeAhead"/> says that's why it's missing.
+    /// </summary>
+    public static OidcSessionInfo From(string providerId, JsonElement idClaims, string? secondFactor, string? protectedIdToken, DateTime now)
     {
         var amr = OidcAssurance.Amr(idClaims);
+        var signedIn = Time(idClaims, "auth_time");
+        var ahead = signedIn > now + MaxAhead;
         return new(
             providerId,
             Cut(amr.Count == 0 ? null : string.Join(' ', amr)),
             Cut(OidcHttp.StringOf(idClaims, "acr")),
-            Time(idClaims, "auth_time"),
+            ahead ? null : signedIn,
             StoredSid(OidcHttp.StringOf(idClaims, "sid")),
             secondFactor,
             protectedIdToken,
             Time(idClaims, "ship_pwd_expires_at"),
-            OidcHttp.StringOf(idClaims, "ship_pwd_expires_at") == "never");
+            OidcHttp.StringOf(idClaims, "ship_pwd_expires_at") == "never",
+            ahead);
     }
 
     // Seconds since 1970, as JWT times are, or an ISO 8601 text.
