@@ -50,7 +50,7 @@
                     <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Gate</MudText></MudCardHeader>
                     <MudCardContent>
                         <MudSwitch T="bool" @bind-Value="_settings.ProxyEnabled" Color="Color.Primary" Disabled="!_isAdmin" Label="Proxy the hosts below" />
-                        <MudTextField T="string" Immediate="true" Label="LAN networks" @bind-Value="_settings.Lan" Lines="2" Disabled="!_isAdmin"
+                        <MudTextField T="string" Immediate="true" Label="LAN networks" @ref="_lanField" @bind-Value="_settings.Lan" Lines="2" Disabled="!_isAdmin"
                         HelperText="CIDRs that LAN and LAN-only apps and paths let in without signing in, for example 192.168.0.0/24. An app can list its own instead." />
                         @if (_isAdmin)
                         {
@@ -70,7 +70,7 @@
                                 }
                                 else
                                 {
-                                    <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" OnClick="() => _settings.Lan = mine.AddTo(_settings.Lan)">Add my current network (@mine.Network)</MudButton>
+                                    <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" OnClick="() => AddNetworkAsync(mine)">Add my current network (@mine.Network)</MudButton>
                                     <MudText Typo="Typo.body2" Class="mud-text-secondary">@mine.Text Everyone on it gets into LAN apps without signing in.</MudText>
                                 }
                             </div>
@@ -231,6 +231,15 @@
     /// <summary>The network the request for this page came from; its live connection doesn't have one.</summary>
     [PersistentState]
     public HomeNetwork? MyNetwork { get; set; }
+
+    private MudTextField<string>? _lanField;
+
+    // The button goes once the network is listed, so the keyboard moves on to the field it filled in.
+    private async Task AddNetworkAsync(HomeNetwork mine)
+    {
+        _settings.Lan = mine.AddTo(_settings.Lan);
+        await _lanField!.FocusAsync();
+    }
 
     protected override async Task OnInitializedAsync()
     {

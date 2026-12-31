@@ -218,13 +218,13 @@ public sealed partial class AdminConfirmTests : IDisposable
         Assert.Contains("send your password as currentPassword", body, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Put, Path, new { lanNetworks = added, currentPassword = "wrong" })).Status);
         // A wider one counts as new.
-        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Put, Path, new { lanNetworks = new[] { "192.168.0.0/16" } })).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Put, Path, new { lanNetworks = (string[])["192.168.0.0/16"] })).Status);
         Assert.Equal(before, await StateAsync());
 
         (status, body) = await SendAsync(client, HttpMethod.Put, Path, new { lanNetworks = added, currentPassword = Password });
         Assert.True(status == HttpStatusCode.OK, body);
         // Taking networks away only tightens access.
-        (status, body) = await SendAsync(client, HttpMethod.Put, Path, new { lanNetworks = new[] { "10.1.0.0/24" } });
+        (status, body) = await SendAsync(client, HttpMethod.Put, Path, new { lanNetworks = (string[])["10.1.0.0/24"] });
         Assert.True(status == HttpStatusCode.OK, body);
     }
 
