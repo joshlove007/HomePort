@@ -92,13 +92,13 @@ internal static partial class OidcShipStep
     }
 
     /// <summary>SHIP said no, with its own <paramref name="reason"/> when it gave one, or its answer didn't prove it.</summary>
-    /// <param name="clock">Its answer was good but for a sign-in time in the future.</param>
+    /// <param name="clock">Its answer was good, but its clock and HomePort's don't agree.</param>
     public static IResult Refused(HttpContext http, OidcPending pending, string? reason, bool clock = false)
     {
         LogFailed(Logger(http), pending.Provider, "no second step was confirmed for the person who was asked for their HomePort code");
         if (clock)
         {
-            return Page(http, "SHIP's sign-in time is ahead of HomePort's clock, so HomePort can't tell whether you signed in just now. Ask an Admin to check the clock on both servers.", pending.SecondStepKey);
+            return Page(http, "SHIP's clock and HomePort's don't agree, so HomePort can't tell whether you signed in just now. Ask an Admin to check the clock on both servers.", pending.SecondStepKey);
         }
 
         return Page(http, "SHIP didn't confirm a second step for the account you're signing in to." + (string.IsNullOrWhiteSpace(reason) ? null : $" SHIP says: \"{reason.Trim()}\""), pending.SecondStepKey);

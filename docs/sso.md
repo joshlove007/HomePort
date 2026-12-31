@@ -565,11 +565,14 @@ confirmation still counts (not while HomePort follows SHIP), but HomePort can't 
 - **Another provider:** if it can, have it put `auth_time` in its ID tokens. SHIP always does.
 
 When the time is there but more than 60 seconds ahead of HomePort's clock, the page says that instead, and so does the
-audit log. Check the clock on both servers: HomePort can't know which one is wrong. While HomePort follows SHIP, nobody
-can confirm with SHIP, or use its second step in place of a HomePort code, until that's put right.
+audit log. The same when a confirmation was refused because the provider's clock is more than 2 minutes behind (not for
+Entra, which can date its tokens five minutes back). Check the clock on both servers: HomePort can't know which one is
+wrong. A provider that's behind can't confirm anything until that's put right. While HomePort follows SHIP, that goes for
+a SHIP that's ahead too, and for its second step in place of a HomePort code.
 
-The note goes away at the next sign-in or confirmation with a time that's right, and when you set the provider up with
-another address or client id. It isn't shown while the provider is switched off.
+The note about a missing time goes away at the next sign-in or confirmation that has it, the one about the clocks only
+at the next confirmation that works. Both go when you set the provider up with another address or client id, and neither
+is shown while the provider is switched off.
 
 ### What else asks for it
 

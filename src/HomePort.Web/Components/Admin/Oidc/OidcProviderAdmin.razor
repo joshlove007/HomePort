@@ -30,12 +30,16 @@ else if (_provider is not null)
         <MudAlert Severity="Severity.Info" Class="mb-4">Only Admins can change which identity providers HomePort trusts. This is a read-only view.</MudAlert>
     }
 
-    @if (_isAdmin && _timeProblem is { } time)
+    @if (_isAdmin && _timeFault is { } fault)
     {
         <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4" id="hp-provider-no-time">
-            @if (time.Ahead)
+            @if (fault == OidcTimeFault.ClockAhead)
             {
-                <text>This provider's sign-in times are ahead of HomePort's clock, so HomePort can't tell whether a confirmation is fresh. Check the clock on both servers. This note goes away once the times are right.</text>
+                <text>This provider's sign-in times are ahead of HomePort's clock, so HomePort can't tell whether a confirmation is fresh. Check the clock on both servers. This note goes away at the next confirmation that works.</text>
+            }
+            else if (fault == OidcTimeFault.ClockBehind)
+            {
+                <text>This provider's clock is behind HomePort's, so HomePort can't tell whether a confirmation is fresh. Check the clock on both servers. This note goes away at the next confirmation that works.</text>
             }
             else if (_preset.Id == "google")
             {
@@ -271,7 +275,7 @@ else if (_provider is not null)
     private List<LinkRow> _links = [];
     private CurrentUser _caller = CurrentUser.Guest;
     private bool _isAdmin;
-    private OidcSignInTimeProblem? _timeProblem;
+    private OidcTimeFault? _timeFault;
     private (int Status, string Message)? _testResult;
     private string? _brokenSave;
     private bool _busy;
@@ -338,8 +342,8 @@ else if (_provider is not null)
         (_mappingMode, _ssoEnabled, _globalMappings) = (global.GroupMappingMode, global.Enabled, global.GroupMappings ?? []);
         _global = global;
         // Switched off, nobody can confirm there, so the note could never go away.
-        _timeProblem = _provider.Enabled && _ssoEnabled
-            ? await OidcSignInTimes.ProblemAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), _preset, _provider, CancellationToken.None)
+        _timeFault = _provider.Enabled && _ssoEnabled
+            ? await OidcSignInTimes.FaultAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), _preset, _provider, CancellationToken.None)
             : null;
         _scopes = string.Join(",", _provider.Scopes);
         _secretExpires = _provider.ClientSecretExpiryDate?.ToDateTime(TimeOnly.MinValue);

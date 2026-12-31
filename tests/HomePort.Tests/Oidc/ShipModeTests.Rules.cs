@@ -147,6 +147,7 @@ public sealed partial class ShipModeTests
     [InlineData("an older sign-in")]
     [InlineData("no sign-in time")]
     [InlineData("a sign-in in the future")]
+    [InlineData("a clock that's behind")]
     [InlineData("SHIP says no")]
     [InlineData("turned off meanwhile")]
     public async Task Without_ships_proof_for_the_same_person_the_code_is_still_needed(string answer)
@@ -181,6 +182,12 @@ public sealed partial class ShipModeTests
             _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().AddSeconds(90).ToUnixTimeSeconds();
         }
 
+        if (answer == "a clock that's behind")
+        {
+            _test.Idp.Clock = TimeSpan.FromMinutes(-5);
+            _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().AddMinutes(-5).AddSeconds(-1).ToUnixTimeSeconds();
+        }
+
         if (answer == "turned off meanwhile")
         {
             await SetAsync(on: false);
@@ -195,10 +202,17 @@ public sealed partial class ShipModeTests
         var page = WebUtility.HtmlDecode(raw);
         Assert.Contains("recovery codes", page, StringComparison.Ordinal);
         Assert.Contains("the Local account", page, StringComparison.Ordinal);
-        var clock = answer == "a sign-in in the future";
+        OidcTimeFault? fault = answer switch
+        {
+            "a sign-in in the future" => OidcTimeFault.ClockAhead,
+            "a clock that's behind" => OidcTimeFault.ClockBehind,
+            _ => null,
+        };
+        var clock = fault is not null;
+        var note = OidcSignInTimes.AuditNote(fault) ?? "clock";
         Assert.Equal(clock, page.Contains("check the clock on both servers", StringComparison.Ordinal));
-        Assert.Equal(clock, await SaysClockAsync());
-        Assert.Equal(clock, await _test.WithDbAsync(db => db.AuditLog.AnyAsync(a => a.Action == "signin.oidc-refused" && a.Detail!.Contains(OidcSignInTimes.AheadNote), Ct)));
+        Assert.Equal(fault, await TimeFaultAsync());
+        Assert.Equal(clock, await _test.WithDbAsync(db => db.AuditLog.AnyAsync(a => a.Action == "signin.oidc-refused" && a.Detail!.Contains(note), Ct)));
         Assert.Equal(answer == "SHIP says no", page.Contains("SHIP says: \"Set up <two-step> first.\"", StringComparison.Ordinal));
         Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
         if (answer == "turned off meanwhile")
@@ -435,20 +449,57 @@ public sealed partial class ShipModeTests
         Assert.Null(await _test.WithDbAsync(db => db.Sessions.Select(s => s.ConfirmedProvider).SingleAsync(Ct)));
 
         Assert.Contains("clock on both servers", OidcConfirm.Words("clock"), StringComparison.Ordinal);
-        Assert.True(await SaysClockAsync());
+        Assert.Equal(OidcTimeFault.ClockAhead, await TimeFaultAsync());
+
+        // Somebody SHIP still remembers has a time that looks right, and a refused confirmation proves nothing either: the
+        // clock is still wrong, so the note stays.
+        _test.Idp.Clock = TimeSpan.FromSeconds(90);
+        _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().AddMinutes(-20).ToUnixTimeSeconds();
+        using var other = _test.Client();
+        using (await _test.SignInAsync(other, OidcPresets.Ship))
+        {
+        }
+
+        Assert.Equal(2, await _test.WithDbAsync(db => db.Sessions.CountAsync(Ct)));
+        Assert.Equal(OidcTimeFault.ClockAhead, await TimeFaultAsync());
+        using var stale = await BackAsync(client, await StartConfirmAsync());
+        Assert.Contains("confirm=stale", stale.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        Assert.Equal(OidcTimeFault.ClockAhead, await TimeFaultAsync());
+        _test.Idp.Claims.Remove("auth_time");
+        using var none = await BackAsync(client, await StartConfirmAsync());
+        Assert.Contains("confirm=stale", none.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        Assert.Equal(OidcTimeFault.ClockAhead, await TimeFaultAsync());
+        _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().AddSeconds(90).ToUnixTimeSeconds();
+        using var still = await BackAsync(client, await StartConfirmAsync());
+        Assert.Contains("confirm=clock", still.Headers.Location!.OriginalString, StringComparison.Ordinal);
+
+        // Behind: a new sign-in there looks old. An old one is still just old.
+        _test.Idp.Clock = TimeSpan.FromMinutes(-5);
+        _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().AddMinutes(-5).AddSeconds(-1).ToUnixTimeSeconds();
+        using var behind = await BackAsync(client, await StartConfirmAsync());
+        Assert.Contains("confirm=clock", behind.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        Assert.Equal(OidcTimeFault.ClockBehind, await TimeFaultAsync());
+        _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().AddMinutes(-25).ToUnixTimeSeconds();
+        using var old = await BackAsync(client, await StartConfirmAsync());
+        Assert.Contains("confirm=stale", old.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        Assert.Equal(OidcTimeFault.ClockBehind, await TimeFaultAsync());
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(s => s.ConfirmedProvider != null, Ct)));
+
+        _test.Idp.Clock = default;
 
         _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().AddSeconds(50).ToUnixTimeSeconds();
         using var done = await BackAsync(client, await StartConfirmAsync());
-        Assert.Equal(OidcPresets.Ship, await _test.WithDbAsync(db => db.Sessions.Select(s => s.ConfirmedProvider).SingleAsync(Ct)));
+        Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.ConfirmedProvider == OidcPresets.Ship, Ct)));
+        Assert.Null(await TimeFaultAsync());
     }
 
     // What an Admin sees on SHIP's page under Single sign-on.
-    private async Task<bool> SaysClockAsync()
+    private async Task<OidcTimeFault?> TimeFaultAsync()
     {
         await using var scope = _test.App.Services.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
         var provider = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(OidcPresets.Ship), Ct);
-        return await OidcSignInTimes.ProblemAsync(store, OidcPresets.Find(OidcPresets.Ship)!, provider, Ct) is { Ahead: true };
+        return await OidcSignInTimes.FaultAsync(store, OidcPresets.Find(OidcPresets.Ship)!, provider, Ct);
     }
 
     private static async Task<HttpResponseMessage> DeniedAsync(HttpClient client, Uri authorize, string? reason) =>

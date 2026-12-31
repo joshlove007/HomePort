@@ -12,8 +12,11 @@ namespace HomePort.Web.Auth.Oidc;
 /// </summary>
 internal sealed record OidcSessionInfo(
     string ProviderId, string? Amr, string? Acr, DateTime? AuthTime, string? Sid, string? SecondFactor, string? IdTokenHint,
-    DateTime? PasswordExpires = null, bool PasswordNeverExpires = false, bool AuthTimeAhead = false)
+    DateTime? PasswordExpires = null, bool PasswordNeverExpires = false, bool AuthTimeAhead = false, DateTime? Issued = null)
 {
+    /// <summary>What's wrong with the time in an answer that counts all the same.</summary>
+    public OidcTimeFault? TimeFault => AuthTimeAhead ? OidcTimeFault.ClockAhead : AuthTime is null ? OidcTimeFault.Missing : null;
+
     private const int MaxClaimLength = 200;
 
     /// <summary>How far ahead of HomePort's clock <c>auth_time</c> may be (SHIP's docs/suite/sign-in-profile.md).</summary>
@@ -38,7 +41,8 @@ internal sealed record OidcSessionInfo(
             protectedIdToken,
             Time(idClaims, "ship_pwd_expires_at"),
             OidcHttp.StringOf(idClaims, "ship_pwd_expires_at") == "never",
-            ahead);
+            ahead,
+            Time(idClaims, "iat"));
     }
 
     // Seconds since 1970, as JWT times are, or an ISO 8601 text.

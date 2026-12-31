@@ -264,9 +264,8 @@ public sealed class StepUpTests : IDisposable
         await using (var scope = _test.App.Services.CreateAsyncScope())
         {
             var settings = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(provider), Ct);
-            using var claims = System.Text.Json.JsonDocument.Parse("{}");
             await scope.ServiceProvider.GetRequiredService<OidcSignInTimes>().NoteAsync(
-                preset, settings, OidcSessionInfo.From(provider, claims.RootElement, null, null, DateTime.UtcNow), confirming: true, Ct);
+                preset, settings, OidcTimeFault.Missing, OidcAnswer.Confirmed, Ct);
         }
 
         var note = await TimeNoteAsync(provider);
@@ -288,7 +287,7 @@ public sealed class StepUpTests : IDisposable
         Assert.Equal("/admin/plans/pl_1", back.Headers.Location!.OriginalString);
         var confirmed = (await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).ConfirmedAt;
         Assert.InRange(confirmed!.Value, DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow.AddSeconds(5));
-        Assert.Contains(OidcSignInTimes.AheadNote, await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == OidcConfirm.AuditAction).Select(a => a.Detail).SingleAsync(Ct)), StringComparison.Ordinal);
+        Assert.Contains(OidcSignInTimes.AuditNote(OidcTimeFault.ClockAhead)!, await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == OidcConfirm.AuditAction).Select(a => a.Detail).SingleAsync(Ct)), StringComparison.Ordinal);
 
         var note = await TimeNoteAsync();
         Assert.Contains("ahead of HomePort's clock", note, StringComparison.Ordinal);
