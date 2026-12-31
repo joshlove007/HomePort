@@ -79,12 +79,12 @@ else
                         {
                             <div class="hp-pane-failed" role="alert"><div class="hp-pane-card hp-stack">
                                 <h2>@tab.Name is paused here</h2><p>@pause</p>
-                                <a class="hp-button" href="@start" target="_blank" rel="noopener" data-hp-pane-newwindow>Open in a new window</a>
+                                <a class="hp-button" href="@Dock.DockRules.Standalone(start!)" target="_blank" rel="noopener" data-hp-pane-newwindow>Open in a new window</a>
                             </div></div>
                         }
                         else
                         {
-                            <FramePaneStatus Tab="tab" Url="@start" CanEdit="canEdit" />
+                            <FramePaneStatus Tab="tab" Url="@(dock is null ? start : Dock.DockRules.Standalone(start!))" CanEdit="canEdit" />
                         }
                         break;
                     case TabKind.Homepage:

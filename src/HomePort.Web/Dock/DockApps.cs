@@ -78,6 +78,26 @@ public sealed class DockApps
         (await LoadAsync(settings, cancellationToken)).Apps.GetValueOrDefault(tabId);
 
     /// <summary>
+    /// <paramref name="url"/> for a link that leaves HomePort: with <see cref="DockRules.Standalone"/> when it opens a docked
+    /// app, else as it is. Any page of the app counts, not only the tab's: its origin and, when its manifest was found under
+    /// a path (<c>/ship/</c>), that path too, because another app may share the origin.
+    /// </summary>
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(url))]
+    internal string? Outside(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var address) && address.Scheme is ("http" or "https") && DockRules.Origin(address) is { } origin &&
+        Apps.Values.Any(app => app.Origin == origin && IsUnder(address, app.ManifestBase)) ? DockRules.Standalone(url!) : url;
+
+    // By whole segments: /ship and /ship/people are under /ship/, /shipping isn't.
+    private static bool IsUnder(Uri address, string? manifestBase) =>
+        !Uri.TryCreate(manifestBase, UriKind.Absolute, out var root) ||
+        $"{address.AbsolutePath}/".StartsWith($"{root.AbsolutePath.TrimEnd('/')}/", StringComparison.Ordinal);
+
+    /// <summary><see cref="Outside"/> for one link.</summary>
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(url))]
+    internal static async Task<string?> OutsideAsync(SettingsStore settings, string? url, CancellationToken cancellationToken) =>
+        url is null ? null : (await LoadAsync(settings, cancellationToken)).Outside(url);
+
+    /// <summary>
     /// Whether <paramref name="app"/> still applies to <paramref name="tab"/>: an iframe tab whose stored address has no
     /// URL variables and opens the entry's origin. Anything else (an address changed elsewhere, say) isn't docked, in
     /// the portal, the editor and the list alike.

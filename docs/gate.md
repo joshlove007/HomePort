@@ -261,7 +261,7 @@ rules run from top to bottom, up to 30 an app:
 - **Set** replaces the header, or adds it if it isn't there; **Add** keeps what's there and adds another; **Remove** takes
   it away.
 - **Add a common one** fills in HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, removing `Server`
-  or `X-Powered-By`, or an API key for the app.
+  or `X-Powered-By`, or an API key for the app. HomePort never adds a `Server` header of its own.
 - A value may use `{client-ip}`, `{host}` (the app's host) and `{scheme}` (`https` or `http`). There are no others.
   Values are one line of plain text.
 - Rules cover every answer of the app: pages, files, errors and redirects. HomePort's own pages on the app's host (sign-in, maintenance, "the app isn't
@@ -269,8 +269,10 @@ rules run from top to bottom, up to 30 an app:
 
 **Secret values.** Tick **Secret** for a key or password the app needs. It's stored encrypted and never shown again: not
 in the editor, the API, an export, a plan, the audit log or *Try a request*. Only headers to the app can be secret, one
-value a header, and placeholders aren't filled in. If the app's address or its certificate check changes, type the
-secret again, so it only ever goes to the app it was meant for. When some of the app opens without signing in, those
+value a header, and placeholders aren't filled in. The app only ever gets such a header from the rule, never the one a
+browser sent, and gets none while the rule has no value: when nobody typed it yet, or when HomePort can't read it any
+more, for example after a restore without the key ring. The editor then shows **Needs setup** on the rule. If the
+app's address or its certificate check changes, type the secret again, so it only ever goes to the app it was meant for. When some of the app opens without signing in, those
 visitors reach it with the secret too; the editor warns about that.
 
 **HSTS is hard to undo.** A browser that saw `Strict-Transport-Security` refuses plain http and any certificate problem on

@@ -8,7 +8,7 @@ internal static class MonitorrCard
     public const int MaxServices = 100;
 
     /// <summary>The card. A reading that failed is thrown, so the card shows "couldn't be reached" (502).</summary>
-    public static object Build(MonitorrReading reading, MonitorrSettings settings)
+    public static object Build(MonitorrReading reading, MonitorrSettings settings, Dock.DockApps docks)
     {
         if (reading.Outcome != UpstreamOutcome.Ok)
         {
@@ -25,7 +25,7 @@ internal static class MonitorrCard
             summary = Summary(reading.Services),
             empty = services.Count == 0,
             more = hidden > 0 ? $"and {hidden} more" : null,
-            services = services.Take(MaxServices).Select(Row).ToList(),
+            services = services.Take(MaxServices).Select(service => Row(service, docks)).ToList(),
         };
     }
 
@@ -41,7 +41,7 @@ internal static class MonitorrCard
         },
     };
 
-    private static object Row(MonitorrService service)
+    private static object Row(MonitorrService service, Dock.DockApps docks)
     {
         var name = string.IsNullOrWhiteSpace(service.Name) ? "(unnamed)" : service.Name;
         return new
@@ -55,7 +55,7 @@ internal static class MonitorrCard
                 _ => "!",
             },
             label = $"{name}: {StatusText(service.Status)}",
-            link = service.Link,
+            link = docks.Outside(service.Link),
             ping = service.PingMs is { } ms ? $"{ms} ms" : null,
             online = service.Status == "online",
             offline = service.Status == "offline",
