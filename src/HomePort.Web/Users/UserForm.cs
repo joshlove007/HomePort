@@ -228,6 +228,11 @@ internal static class UserFormSave
         {
             user.Disabled = form.Disabled;
             changed.Add("disabled");
+            // From now on it's an Admin's choice, so following SHIP never undoes it for an old reason of its own.
+            foreach (var followed in await db.ShipAccounts.Where(a => a.UserId == user.Id && a.BlockedReason != null).ToListAsync(cancellationToken))
+            {
+                followed.BlockedReason = null;
+            }
         }
 
         AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
@@ -247,6 +252,13 @@ internal static class UserFormSave
         if (user is null)
         {
             return new AdminError(StatusCodes.Status404NotFound, "User was not found");
+        }
+
+        // Their own takes their current password, which only the account page asks for.
+        if (caller.Id == id && caller.SessionId is not null)
+        {
+            return new AdminError(StatusCodes.Status409Conflict,
+                "Change your own password under Account > Security, with your current one. If you don't know it, ask another Admin or use \"admin set-password\" on the server.");
         }
 
         if (!UserRules.HasHomePortPassword(user))

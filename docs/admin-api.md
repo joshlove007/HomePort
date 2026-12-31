@@ -540,6 +540,10 @@ name (`"Power User"`). The `ETag` leaves out `lastLogin`.
   someone else to claim), setting a password, resetting two-factor sign-in, adding or renaming a group (forward auth
   sends the group's name), and making Co-Admin the group new accounts start in. Locking, disabling, changing someone's
   group below Co-Admin, display names, group images and signing out someone who isn't an Admin or Co-Admin are Normal.
+- **Passwords and two-factor sign-in**: a token can't set the password or reset the two-factor sign-in of its own owner,
+  or of any Admin or Co-Admin, whatever its scopes (`403`, `auth.not-for-tokens`): whoever holds it could sign in as
+  them. A signed-in person can't do either to their own account here (`409`): Account > Security asks for the current
+  password or a code first.
 - Every change is audited as on the pages (`user.create`, `user.update`, `user.password-reset`, `user.signout-all`,
   `user.2fa.reset`, `user.delete`, `group.*`) with the token in `Via`, so the security alerts for new Admins follow it.
 

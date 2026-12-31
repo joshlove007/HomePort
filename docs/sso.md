@@ -273,7 +273,10 @@ again, up to three times.
 - Only the SHIP at the saved address counts, compared exactly. A provider that's called SHIP but has another address
   signs nobody in, and neither does its second step count. Somebody signed in through another provider is signed out
   when HomePort would next ask that provider about them.
-- A second step done at SHIP is enough, so HomePort's own code isn't asked as well.
+- A second step done at SHIP is enough, so HomePort's own code isn't asked as well, whatever **Trust the provider's
+  two-factor** says. When somebody needs one and SHIP didn't ask for it, HomePort goes back to SHIP for it (if an acr
+  value is set). With that switch off, whoever has a HomePort code is asked for that instead.
+- When single sign-on or the SHIP provider is switched off, only the Local account gets in, and **Users** says so.
 - The commands go by the same rules: `list-admins` and `unlink` count SHIP as the way in, `link-oidc` refuses a second
   account for a person, and `create-admin` is refused. To get in without SHIP, use the Local account.
 - User name, display name, email address and level are read-only in HomePort, on its pages and in its APIs. Other email
@@ -456,9 +459,11 @@ Anything that could later stand in for a HomePort code asks for the same check:
 - **Making someone an Admin or Co-Admin** on the Users page (adding them as one, or moving them up). A session through
   the admin API or the Organizr-compatible API is refused for this and told to use the Users page; tokens still need
   [`admin:high`](admin-api.md#adminhigh).
-- **Setting up a HomePort two-factor code** as an Admin or Co-Admin while single sign-on could confirm for you: you
-  confirm with it first (**Confirm with {provider}** on Account › Security). With nothing to confirm with, you set one
-  up as before.
+- **Setting up a HomePort two-factor code**, for everyone: you confirm it's you first on Account › Security, whatever
+  **Confirm sensitive actions** says. With your password (HomePort's or the directory's) or a fresh sign-in at a provider
+  that was linked before this session (**Confirm with {provider}**). An Admin or Co-Admin whose single sign-on confirms
+  sensitive actions needs that, with its second step. Someone with neither a password nor a linked provider signs out and
+  in again and has 10 minutes. While HomePort follows SHIP, only SHIP counts here.
 
 These are recorded in the audit log. All but `oidc.global` also raise a security alert:
 

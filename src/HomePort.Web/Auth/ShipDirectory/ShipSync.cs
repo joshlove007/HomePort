@@ -23,7 +23,7 @@ internal sealed record ShipSyncStatus
 /// <summary>
 /// Keeps HomePort's copy of SHIP up to date while HomePort follows it: once a minute what changed, and everybody at the
 /// start, once a day and when SHIP asks for it. One read at a time, shared by everybody who's waiting for one. While SHIP
-/// can't be read, the last good copy stays. Off, it reads nothing.
+/// can't be read, the last good copy stays. Then the accounts follow (<see cref="ShipFollower"/>). Off, it reads nothing.
 /// </summary>
 internal sealed partial class ShipSync : IDisposable
 {
@@ -152,6 +152,8 @@ internal sealed partial class ShipSync : IDisposable
             switch (await ReadAndStoreAsync(stopping))
             {
                 case Stored.Yes:
+                    // Apart from storing: the copy is complete and checked by now, and what follows from it has its own limits.
+                    await ShipFollower.FollowAsync(_scopes, _time, stopping);
                     await WorkedAsync(stopping);
                     return true;
                 case Stored.Off:
@@ -171,7 +173,7 @@ internal sealed partial class ShipSync : IDisposable
         catch (Exception exception) when (!stopping.IsCancellationRequested)
         {
             LogNotStored(_logger, exception);
-            await FailedAsync(new ShipFeedException(ShipFeedFailure.NotStored, "HomePort read SHIP but couldn't save what it got. It tries again by itself. HomePort's log says more."), due, stopping);
+            await FailedAsync(new ShipFeedException(ShipFeedFailure.NotStored, "HomePort read SHIP but couldn't save what it got, or couldn't bring its accounts up to date. It tries again by itself. HomePort's log says more."), due, stopping);
             return false;
         }
         finally

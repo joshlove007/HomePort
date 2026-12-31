@@ -22,18 +22,22 @@
 <div class="hp-admin" data-theme="@(FollowsSystem ? null : Theme)">
     @* Portal links in the header are full page loads, not interactive navigation. *@
     <div class="hp-admin-header" data-enhance-nav="false">
-        <HomePortHeader Model="Header!">
-            <Leading>
-                <button type="button" class="hp-icon-button hp-admin-menu-button" @onclick="ToggleDrawer" aria-label="@Text["AdminMenu"]" title="@Text["AdminMenu"]" lang="@Text.LanguageAttribute"
-                        aria-expanded="@(_drawerOpen ? "true" : "false")">
-                    @HomePortHeader.Svg(Icons.Material.Filled.Menu)
-                </button>
-                <a href="/" class="hp-admin-portal-link" title="@Text["BackToPortal"]" lang="@Text.LanguageAttribute">
-                    @HomePortHeader.Svg(Icons.Material.Filled.ArrowBack)
-                    <span>@Text["Portal"]</span>
-                </a>
-            </Leading>
-        </HomePortHeader>
+        @* Not there yet while the layout still loads, or when the request was cancelled: Blazor renders it anyway. *@
+        @if (Header is not null)
+        {
+            <HomePortHeader Model="Header">
+                <Leading>
+                    <button type="button" class="hp-icon-button hp-admin-menu-button" @onclick="ToggleDrawer" aria-label="@Text["AdminMenu"]" title="@Text["AdminMenu"]" lang="@Text.LanguageAttribute"
+                            aria-expanded="@(_drawerOpen ? "true" : "false")">
+                        @HomePortHeader.Svg(Icons.Material.Filled.Menu)
+                    </button>
+                    <a href="/" class="hp-admin-portal-link" title="@Text["BackToPortal"]" lang="@Text.LanguageAttribute">
+                        @HomePortHeader.Svg(Icons.Material.Filled.ArrowBack)
+                        <span>@Text["Portal"]</span>
+                    </a>
+                </Leading>
+            </HomePortHeader>
+        }
     </div>
     <MudLayout>
         @* Always there from tablet width up; on a phone it slides over the content from the menu button. *@
