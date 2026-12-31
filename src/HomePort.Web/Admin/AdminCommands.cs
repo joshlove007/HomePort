@@ -50,6 +50,7 @@ internal static class AdminCommands
         ["create-token", .. var rest] when AdminTokenCommand.Parse(rest) is { } token => new("create-token", Token: token),
         ["setup-token"] => new("setup-token"),
         ["reset-address"] => new("reset-address"),
+        ["reset-https"] => new("reset-https"),
         ["approve-plan", var plan] when !plan.StartsWith('-') => new("approve-plan", Plan: plan),
         ["approve-plan", var plan, "--code", var code] when !plan.StartsWith('-') && code.Length > 0 => new("approve-plan", Plan: plan, Code: code),
         ["approve-plan", var plan, "--for", var user] when !plan.StartsWith('-') && !user.StartsWith('-') => new("approve-plan", User: user, Plan: plan),
@@ -113,6 +114,20 @@ internal static class AdminCommands
                     : "HomePort already uses the Compose values for its address and network.") + Environment.NewLine +
                 $"Public address: {(string.IsNullOrWhiteSpace(compose.PublicUrl) ? "none" : compose.PublicUrl)}" + Environment.NewLine +
                 $"Trusted proxies: {(compose.TrustedProxyNetworks is { Count: > 0 } networks ? string.Join(", ", networks) : "this machine only")}");
+            return 0;
+        }
+
+        if (command.Name == "reset-https")
+        {
+            var reset = false;
+            await InScopeAsync(services, (scope, db) => AdminWrite.RunAsync(db, async () =>
+            {
+                reset = await Https.HttpsAdmin.ResetAsync(AdminCall.ForCommandLine(scope), CancellationToken.None);
+                return null;
+            }, CancellationToken.None));
+            await output.WriteLineAsync(reset
+                ? "HomePort's own HTTPS is off, and its http port answers on every address again. A running HomePort picks this up within a few seconds."
+                : "HomePort's own HTTPS is already off, and its http port isn't closed on any address.");
             return 0;
         }
 

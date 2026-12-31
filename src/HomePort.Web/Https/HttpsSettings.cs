@@ -58,6 +58,9 @@ internal sealed class HttpsSettings
     [JsonIgnore]
     public string? LocalUrl => Local is { } address ? new UriBuilder(Uri.UriSchemeHttps, address.ToString(), Port).Uri.GetLeftPart(UriPartial.Authority) : null;
 
+    /// <summary>Stands for what's saved, for a page that mustn't undo a change it never showed.</summary>
+    public string Version() => $"{State}/{Port}/{RedirectPort}/{Address}/{LocalAddress}";
+
     /// <summary>The saved section, or null when it can't be read. Nothing is open then.</summary>
     public static HttpsSettings? Parse(string? json)
     {

@@ -5,6 +5,7 @@ using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.Net.Http.Headers;
 
 namespace HomePort.Web.Https;
 
@@ -19,6 +20,13 @@ internal static class EdgeRequests
     private const string LocalItem = "homeport:edge-local";
     private const string WhyItem = "homeport:edge-unknown-peer";
     private const string PeerItem = "homeport:edge-peer";
+
+    /// <summary>
+    /// What apps are told about a visitor HomePort doesn't know. Nothing, or the address of whatever hides them, is a private
+    /// address to the app, and some let those in without signing in. This one is nobody's: it belonged to a relay service that
+    /// was retired, and it isn't given out again (RFC 7526). Unlike the addresses for examples, software takes it for a public one.
+    /// </summary>
+    public static readonly IPAddress NobodysAddress = IPAddress.Parse("192.88.99.1");
 
     public static void UseEdgeRequests(this WebApplication app)
     {
@@ -36,7 +44,18 @@ internal static class EdgeRequests
                 return;
             }
 
+            var forwards = SaysItForwards(http.Request.Headers);
             StripForwarded(http.Request.Headers);
+            // Whatever answers, the last word before it goes out: an app's own header would have the browser insist on https too.
+            http.Response.OnStarting(() =>
+            {
+                if (!MaySendHsts(http))
+                {
+                    http.Response.Headers.Remove(HeaderNames.StrictTransportSecurity);
+                }
+
+                return Task.CompletedTask;
+            });
             if (!edge.TakeRequest())
             {
                 http.Response.Headers.RetryAfter = "10";
@@ -47,12 +66,18 @@ internal static class EdgeRequests
             var settings = listeners.Settings;
             var peer = http.Connection.RemoteIpAddress;
             var (client, why) = networks.Client(peer, settings.Bound, options.Address.Networks);
+            if (forwards && client is not null && SetupOptions.IsLocal(client))
+            {
+                networks.NoteForwarder(client);
+                (client, why) = (null, UnknownPeer.UnlistedProxy);
+            }
+
             http.Connection.RemoteIpAddress = client;
             (http.Items[PeerItem], http.Items[WhyItem]) = (peer, why);
             var host = GateSettings.NormalizeHostName(http.Request.Host.Host ?? string.Empty);
             if (edge.IsRedirect)
             {
-                visitors.Add(Describe(http));
+                Note();
                 await (names.IsServed(host)
                     ? AnswerAsync(http, StatusCodes.Status503ServiceUnavailable, "HomePort is testing https here. This port doesn't send anyone to it yet.\n")
                     : AnswerAsync(http, StatusCodes.Status404NotFound, "Not found\n"));
@@ -76,10 +101,25 @@ internal static class EdgeRequests
                 http.Items[LocalItem] = true;
             }
 
-            visitors.Add(Describe(http));
+            Note();
             await next(http);
+
+            // Not one that's still on its way while https is turned off.
+            void Note()
+            {
+                if (settings.State != HttpsState.Off)
+                {
+                    visitors.Add(Describe(http));
+                }
+            }
         });
     }
+
+    /// <summary>
+    /// The visitor's address for an app behind HomePort: as HomePort sees it, or <see cref="NobodysAddress"/> when it can't
+    /// know on its own https. Null only when the connection has none on the http port.
+    /// </summary>
+    public static IPAddress? ForApps(HttpContext http) => http.Connection.RemoteIpAddress is { } address ? HostNetworks.Plain(address) : Is(http) ? NobodysAddress : null;
 
     /// <summary>On the other door, the http port: notes who came, once it's known who a trusted proxy forwarded.</summary>
     public static void UseVisitorLog(this WebApplication app)
@@ -131,6 +171,9 @@ internal static class EdgeRequests
 
     private static string? Text(IPAddress? address) => address is null ? null : HostNetworks.Plain(address).ToString();
 
+    /// <summary>Whether whoever sent this says it's passing on someone else's request.</summary>
+    private static bool SaysItForwards(IHeaderDictionary headers) => headers.Keys.Any(name => IsForwarding(name) || name.Equals("Via", StringComparison.OrdinalIgnoreCase));
+
     internal static void StripForwarded(IHeaderDictionary headers)
     {
         foreach (var name in headers.Keys.Where(IsForwarding).ToList())
@@ -139,12 +182,17 @@ internal static class EdgeRequests
         }
     }
 
+    private static readonly HashSet<string> ForwardingNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Forwarded", "X-Real-IP", "X-Client-IP", "X-Cluster-Client-IP", "True-Client-IP", "CF-Connecting-IP",
+    };
+
     // The spelling with an underscore too: some apps read both as one.
     private static bool IsForwarding(string name)
     {
         var plain = name.Replace('_', '-');
         return plain.StartsWith("X-Forwarded", StringComparison.OrdinalIgnoreCase) || plain.StartsWith("X-Original-", StringComparison.OrdinalIgnoreCase) ||
-               plain.Equals("Forwarded", StringComparison.OrdinalIgnoreCase) || plain.Equals("X-Real-IP", StringComparison.OrdinalIgnoreCase);
+               ForwardingNames.Contains(plain);
     }
 
     private static async Task AnswerAsync(HttpContext http, int status, string text)

@@ -222,6 +222,7 @@ internal static partial class AuditText
         ["stepup.weaken"] = "Loosened how sensitive actions are confirmed",
         ["stepup.confirm"] = "Confirmed it's them with single sign-on",
         ["https.update"] = "Changed HomePort's own https",
+        ["https.reset"] = "Turned HomePort's own https off",
         ["address.update"] = "Changed address and network settings",
         ["address.confirm"] = "Confirmed the new address and network settings",
         ["address.undo"] = "Address and network change undone",

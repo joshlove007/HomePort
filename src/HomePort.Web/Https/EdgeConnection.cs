@@ -47,22 +47,29 @@ internal sealed class EdgeConnection(bool isRedirect, TimeProvider time)
 
 /// <summary>
 /// How many connections the outside ports take, before any TLS work: per address (an IPv6 /64 counts as one) and in all. An
-/// address that stands for many people (<see cref="HostNetworks"/>) only counts in all.
+/// address that stands for many people (<see cref="HostNetworks"/>) isn't limited by itself, but all of those together never
+/// take every place.
 /// </summary>
 internal sealed class EdgeLimits(HostNetworks networks, EdgeListeners listeners, HomePort.Web.Hosting.HomePortOptions options, TimeProvider time)
 {
     public const int PerAddress = 500;
     public const int Total = 4096;
 
+    /// <summary>For every visitor whose address is unknown, together.</summary>
+    public const int ForUnknown = Total * 3 / 4;
+
     /// <summary>Kept for people at home, so a flood from the internet doesn't keep the Admin out.</summary>
     public const int ForHome = 256;
+
+    // Stands for everybody whose address is unknown.
+    private static readonly IPAddress Unknown = IPAddress.None;
 
     private readonly Lock _lock = new();
     private readonly Dictionary<IPAddress, int> _open = [];
     private int _total;
 
     /// <summary>Tests make them small.</summary>
-    public (int PerAddress, int Total, int ForHome) Limits { get; set; } = (PerAddress, Total, ForHome);
+    public (int PerAddress, int Total, int ForUnknown, int ForHome) Limits { get; set; } = (PerAddress, Total, ForUnknown, ForHome);
 
     public async Task RunAsync(ConnectionContext connection, bool isRedirect, ConnectionDelegate next)
     {
@@ -74,7 +81,7 @@ internal sealed class EdgeLimits(HostNetworks networks, EdgeListeners listeners,
         }
 
         var (client, _) = networks.Client(peer?.Address, listeners.Settings.Bound, options.Address.Networks);
-        var key = client is null ? null : KeyOf(client);
+        var key = client is null ? Unknown : KeyOf(client);
         if (!Open(key, atHome: client is not null && SetupOptions.IsLocal(client)))
         {
             connection.Abort(new ConnectionAbortedException("Too many connections."));
@@ -106,32 +113,28 @@ internal sealed class EdgeLimits(HostNetworks networks, EdgeListeners listeners,
     internal static IPAddress KeyOf(IPAddress address) =>
         address.AddressFamily == AddressFamily.InterNetworkV6 ? HostNetworks.NetworkOf(address, 64).BaseAddress : address;
 
-    private bool Open(IPAddress? key, bool atHome)
+    private bool Open(IPAddress key, bool atHome)
     {
         lock (_lock)
         {
-            var mine = key is null ? 0 : _open.GetValueOrDefault(key);
-            if (_total >= Limits.Total + (atHome ? Limits.ForHome : 0) || mine >= Limits.PerAddress)
+            var mine = _open.GetValueOrDefault(key);
+            if (_total >= Limits.Total + (atHome ? Limits.ForHome : 0) || mine >= (key.Equals(Unknown) ? Limits.ForUnknown : Limits.PerAddress))
             {
                 return false;
             }
 
             _total++;
-            if (key is not null)
-            {
-                _open[key] = mine + 1;
-            }
-
+            _open[key] = mine + 1;
             return true;
         }
     }
 
-    private void Close(IPAddress? key)
+    private void Close(IPAddress key)
     {
         lock (_lock)
         {
             _total--;
-            if (key is not null && --_open[key] == 0)
+            if (--_open[key] == 0)
             {
                 _open.Remove(key);
             }

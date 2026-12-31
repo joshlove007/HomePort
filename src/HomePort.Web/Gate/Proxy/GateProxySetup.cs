@@ -25,6 +25,8 @@ internal static class GateProxySetup
         services.AddSingleton<UnknownHosts>();
         services.AddSingleton<GateAccessLog>();
         services.AddHostedService(provider => provider.GetRequiredService<GateAccessLog>());
+        services.AddSingleton<GateConnections>();
+        services.AddHostedService(provider => provider.GetRequiredService<GateConnections>());
         services.AddSingleton<GateHealth>();
         services.AddHostedService(provider => provider.GetRequiredService<GateHealth>());
         services.AddSingleton<WildcardProbes>();

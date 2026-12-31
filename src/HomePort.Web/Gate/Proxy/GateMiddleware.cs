@@ -20,6 +20,7 @@ internal static partial class GateMiddleware
     private const string IdentityItem = "homeport:gate-identity";
     private const string PrivateItem = "homeport:gate-private";
     private const string UserItem = "homeport:gate-user";
+    private const string DecidedItem = "homeport:gate-decided";
 
     // What HomePort's own middleware put on every response; the app's response brings its own.
     private static readonly string[] HomePortResponseHeaders =
@@ -33,9 +34,12 @@ internal static partial class GateMiddleware
         var options = app.Services.GetRequiredService<HomePortOptions>();
         var hosts = app.Services.GetRequiredService<UnknownHosts>();
         var accessLog = app.Services.GetRequiredService<GateAccessLog>();
+        var connections = app.Services.GetRequiredService<GateConnections>();
         app.Use(async (context, next) =>
         {
             await config.CheckExternalAsync(context.RequestServices, context.RequestAborted);
+            // Before the app and the person are looked up: a change from here on is looked at again (GateConnections).
+            var decided = connections.Now;
             // An app with a host of its own, or a path-mode app under its prefix on one of HomePort's own names: such a
             // request never reaches HomePort's own pages, so none of them is ever served under an app's prefix. Any other
             // name gets nothing of HomePort's (UnknownHosts).
@@ -57,6 +61,7 @@ internal static partial class GateMiddleware
                 return;
             }
 
+            context.Items[DecidedItem] = decided;
             var measure = accessLog.Start(context);
             var failed = true;
             try
@@ -293,7 +298,12 @@ internal static partial class GateMiddleware
             return;
         }
 
-        await next(http);
+        // Followed while it's open, so it ends when the person's access does.
+        var connections = services.GetRequiredService<GateConnections>();
+        using (connections.Open(http, route, caller, IsTold(http, route, caller), http.Items[DecidedItem] as GateMoment ?? connections.Now))
+        {
+            await next(http);
+        }
 
         if (http.GetForwarderErrorFeature() is { Exception: { } error } && IsTooLarge(error) && !http.Response.HasStarted)
         {
@@ -307,6 +317,16 @@ internal static partial class GateMiddleware
             await GatePages.UnavailableAsync(http);
         }
     }
+
+    /// <summary>
+    /// Whether the app is told who <paramref name="caller"/> is: in the <c>Remote-*</c> headers, or by the
+    /// Organizr-compatible token an app may be set to get. Open mode only routes. Header rules can't name anyone, and an
+    /// app's own sign-in (one HomePort's single sign-on got included) is the app's to end.
+    /// </summary>
+    private static bool IsTold(HttpContext http, GateRoute route, ForwardAuthIdentity caller) =>
+        (route.SendIdentityHeaders && Identity(http) is not null) ||
+        (route.PassPortalCookies && (route.Mode != Data.GateMode.Open || Identity(http) is not null) && caller.UserId is not null &&
+         http.Request.Cookies.Keys.Any(name => name.StartsWith(CompatKeys.CookiePrefix, StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>The gate's HomePort identity, including the host-only handshake when the app uses it.</summary>
     internal static Task<ForwardAuthIdentity> CallerAsync(HttpContext http, GateRoute route, CancellationToken cancellationToken) =>

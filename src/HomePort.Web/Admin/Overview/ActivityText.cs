@@ -43,6 +43,7 @@ internal static partial class ActivityText
         ["stepup.weaken"] = "loosened how sensitive actions are confirmed",
         ["stepup.confirm"] = "confirmed it was them with single sign-on",
         ["https.update"] = "changed HomePort's own https",
+        ["https.reset"] = "turned HomePort's own https off",
         ["address.update"] = "changed HomePort's address and network settings",
         ["address.confirm"] = "confirmed the new address and network settings",
         ["address.undo"] = "undid a change to the address and network settings",

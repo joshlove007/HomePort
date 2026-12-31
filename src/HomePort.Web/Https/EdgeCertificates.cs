@@ -23,6 +23,8 @@ internal sealed partial class EdgeCertificates(
     private volatile Loaded _loaded = new([], new Dictionary<string, ServedCertificate>(), new CertificateSettings());
     private readonly ConcurrentDictionary<string, (SslStreamCertificateContext Context, DateTime Made)> _madeUp = new(StringComparer.Ordinal);
 
+    private readonly ConcurrentDictionary<string, bool> _unusable = new(StringComparer.Ordinal);
+
     private sealed record Loaded(IReadOnlyList<ServableCertificate> Certificates, IReadOnlyDictionary<string, ServedCertificate> Open, CertificateSettings Settings);
 
     private static readonly CipherSuitesPolicy? Ciphers = OperatingSystem.IsLinux()
@@ -44,7 +46,6 @@ internal sealed partial class EdgeCertificates(
         var open = new Dictionary<string, ServedCertificate>(StringComparer.Ordinal);
         var servable = settings.Items.Select(item => new ServableCertificate(item.Id, item.ByHand, Open(item.Current), Open(item.Previous))).ToList();
         _loaded = new Loaded(servable, open, settings);
-        _madeUp.Clear();
         return settings.Items.TrueForAll(item => item.Current is null || open.ContainsKey(KeyOf(item.Current)));
 
         // One that's open already isn't read again, so a disk that fails for a moment doesn't take it away.
@@ -57,10 +58,16 @@ internal sealed partial class EdgeCertificates(
 
             if ((before.GetValueOrDefault(KeyOf(version)) ?? files.Open(version)) is not { } certificate)
             {
-                LogUnusable(logger, version.Fingerprint);
+                // It's tried again and again, but said once.
+                if (_unusable.TryAdd(KeyOf(version), true))
+                {
+                    LogUnusable(logger, version.Fingerprint);
+                }
+
                 return null;
             }
 
+            _unusable.TryRemove(KeyOf(version), out _);
             open[KeyOf(version)] = certificate;
             // Keeps the stored version's file and chain, by which it's found again.
             return new CertificateVersion
@@ -70,6 +77,9 @@ internal sealed partial class EdgeCertificates(
             };
         }
     }
+
+    /// <summary>Lets go of every key, for while https is off.</summary>
+    public void Forget() => _loaded = new([], new Dictionary<string, ServedCertificate>(), new CertificateSettings());
 
     /// <summary>The stored certificate for <paramref name="name"/> now, valid or not; null when none covers it.</summary>
     public ServedCertificate? For(string name)
@@ -117,8 +127,8 @@ internal sealed partial class EdgeCertificates(
         };
     }
 
-    // One per name, so a browser that was told to go on anyway isn't asked again right away. Only for known names, so there
-    // are never many.
+    // One per name and kept, so a browser that was told to go on anyway isn't asked again and a page doesn't lose its live
+    // connection. Only for known names, so there are never many.
     private SslStreamCertificateContext MakeUp(string name, HttpsSettings settings)
     {
         var now = time.GetUtcNow().UtcDateTime;

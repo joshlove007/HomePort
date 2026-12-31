@@ -31,10 +31,14 @@ internal sealed record EdgeStatus(bool Https, bool Redirect, string? Problem)
 /// </para>
 /// </summary>
 internal sealed partial class EdgeListeners(
-    EdgeEndpoints endpoints, EdgeCertificates certificates, CertificateHousekeeping housekeeping, HostNetworks networks, IServiceScopeFactory scopes, IServer server, IHostApplicationLifetime lifetime,
+    EdgeEndpoints endpoints, EdgeCertificates certificates, CertificateHousekeeping housekeeping, HostNetworks networks, OpenConnections connections, SeenVisitors visitors, IServiceScopeFactory scopes, IServer server, IHostApplicationLifetime lifetime,
     ILogger<EdgeListeners> logger) : BackgroundService, ITriedSetting
 {
     private static readonly TimeSpan LookEvery = TimeSpan.FromSeconds(30);
+
+    // After certificates couldn't be read: soon at first, since one that was removed may still be served.
+    private static readonly TimeSpan ReadAgain = TimeSpan.FromSeconds(2);
+    private const int ReadAgainTimes = 30;
 
     // Closing a port waits up to 5 seconds for its connections before Kestrel opens the next.
     private static readonly TimeSpan OpensWithin = TimeSpan.FromSeconds(10);
@@ -43,7 +47,11 @@ internal sealed partial class EdgeListeners(
     private readonly ConcurrentDictionary<int, TaskCompletionSource> _probes = new();
     private volatile HttpsSettings _settings = new();
     private volatile EdgeStatus _status = EdgeStatus.Closed;
-    private volatile bool _certificatesOwed = true;
+    // Counts the changes to the certificates, and which one was read (0: none yet) and tried last.
+    private int _certificates = 1;
+    private int _certificatesRead;
+    private int _certificatesTried;
+    private int _failedReads;
 
     public string Section => HttpsSettings.Section;
 
@@ -83,20 +91,32 @@ internal sealed partial class EdgeListeners(
     /// <summary>After a change to the certificates.</summary>
     public void CertificatesChanged()
     {
-        _certificatesOwed = true;
+        Interlocked.Increment(ref _certificates);
         Wake();
     }
 
     /// <summary>
     /// Whether HomePort's http port is closed on the address a connection came in on. Once an Admin chose an address for https,
-    /// that's the only thing there, also while https is off: the http port is for the proxy, on the other network.
+    /// that's the only thing there, also while https is off: the http port is for the proxy, on the other network. The network
+    /// card's other addresses, such as its IPv6 ones, lead to the same people and are closed too.
     /// </summary>
-    public bool IsClosed(EndPoint? local)
+    public bool IsClosed(EndPoint? local) => IsClosed(_settings, local);
+
+    private bool IsClosed(HttpsSettings settings, EndPoint? local)
     {
-        var settings = _settings;
-        return settings.Bound is { } bound && !bound.Equals(IPAddress.Loopback) && !bound.Equals(IPAddress.IPv6Loopback) && local is IPEndPoint at && HostNetworks.Plain(at.Address).Equals(HostNetworks.Plain(bound)) &&
-               (settings.State == HttpsState.Off || (at.Port != settings.Port && at.Port != settings.RedirectPort));
+        if (settings.Bound is not { } address || address.Equals(IPAddress.Loopback) || address.Equals(IPAddress.IPv6Loopback) || local is not IPEndPoint at)
+        {
+            return false;
+        }
+
+        var (bound, here) = (HostNetworks.Plain(address), HostNetworks.Plain(at.Address));
+        return here.Equals(bound)
+            ? settings.State == HttpsState.Off || (at.Port != settings.Port && at.Port != settings.RedirectPort)
+            : networks.Facts?.CardOf(bound).Contains(here) == true;
     }
+
+    /// <summary>Whoever confirms a change has to come in anew: a connection from before it would work either way.</summary>
+    public string? Problem(HttpContext http) => connections.IsNew(http) ? null : AddressEndpoints.OldConnection;
 
     /// <summary>The ports HomePort listens on besides these, which they can't use.</summary>
     public IReadOnlySet<int> OtherPorts { get; private set; } = new HashSet<int>();
@@ -136,7 +156,8 @@ internal sealed partial class EdgeListeners(
                     Report(_status with { Problem = "Something went wrong while opening the ports. HomePort tries again in a moment; its log says more." });
                 }
 
-                await _wake.WaitAsync(LookEvery, stoppingToken);
+                var readAgain = _settings.State != HttpsState.Off && _certificatesRead != Volatile.Read(ref _certificates) && _failedReads < ReadAgainTimes;
+                await _wake.WaitAsync(readAgain ? ReadAgain : LookEvery, stoppingToken);
             }
         }
         catch (OperationCanceledException)
@@ -153,14 +174,23 @@ internal sealed partial class EdgeListeners(
 
     private void Take(string? json)
     {
-        if (HttpsSettings.Parse(json) is { } settings)
+        if (HttpsSettings.Parse(json) is not { } settings)
         {
-            _settings = settings;
-            return;
+            LogUnreadable(logger);
+            settings = new HttpsSettings();
         }
 
-        LogUnreadable(logger);
-        _settings = new HttpsSettings();
+        var before = _settings;
+        _settings = settings;
+        if (settings.State == HttpsState.Off)
+        {
+            visitors.Clear();
+        }
+
+        if (settings.Version() != before.Version())
+        {
+            connections.Change(local => IsClosed(settings, local));
+        }
     }
 
     private void Wake()
@@ -187,22 +217,48 @@ internal sealed partial class EdgeListeners(
         endpoints.Keep(https, redirect);
         if (!on)
         {
-            _certificatesOwed = true;
+            certificates.Forget();
+            (_certificatesRead, _certificatesTried, _failedReads) = (0, 0, 0);
             Report(EdgeStatus.Closed);
             return;
         }
 
-        if (_certificatesOwed)
-        {
-            // Before it's read, so a change in between isn't lost. One that couldn't be opened is tried again at the next look.
-            _certificatesOwed = false;
-            _certificatesOwed = !await certificates.RefreshAsync(cancellationToken);
-        }
-
+        await ReadCertificatesAsync(cancellationToken);
         networks.Refresh();
         var (httpsOpen, httpsProblem) = await OpenAsync(EdgeEndpoints.Https, https!, settings, settings.Port, cancellationToken);
         var (redirectOpen, redirectProblem) = await OpenAsync(EdgeEndpoints.Redirect, redirect!, settings, settings.RedirectPort, cancellationToken);
         Report(new EdgeStatus(httpsOpen, redirectOpen, httpsProblem ?? redirectProblem));
+    }
+
+    // Up to the latest change before the read, so one in between isn't lost. What can't be read or opened is tried again.
+    private async Task ReadCertificatesAsync(CancellationToken cancellationToken)
+    {
+        var latest = Volatile.Read(ref _certificates);
+        if (_certificatesRead == latest)
+        {
+            return;
+        }
+
+        if (_certificatesTried != latest)
+        {
+            (_certificatesTried, _failedReads) = (latest, 0);
+        }
+
+        try
+        {
+            if (await certificates.RefreshAsync(cancellationToken))
+            {
+                (_certificatesRead, _failedReads) = (latest, 0);
+                return;
+            }
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException && _certificatesRead != 0)
+        {
+            // The ports are open already and stay so.
+            LogFailed(logger, exception.GetType().Name);
+        }
+
+        _failedReads++;
     }
 
     private async Task<(bool Open, string? Problem)> OpenAsync(string name, string url, HttpsSettings settings, int port, CancellationToken cancellationToken)
@@ -233,6 +289,11 @@ internal sealed partial class EdgeListeners(
             }
 
             await Task.Delay(100, cancellationToken);
+            if (_certificatesTried != Volatile.Read(ref _certificates))
+            {
+                // Not only after the wait for a port.
+                await ReadCertificatesAsync(cancellationToken);
+            }
         }
         while (Environment.TickCount64 < until);
 

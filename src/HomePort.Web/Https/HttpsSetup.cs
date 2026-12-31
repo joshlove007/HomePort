@@ -10,7 +10,7 @@ namespace HomePort.Web.Https;
 /// <summary>HomePort's own https (docs/https.md), off by default.</summary>
 internal static class HttpsSetup
 {
-    private static readonly TimeSpan HandshakeWithin = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan HandshakeWithin = TimeSpan.FromSeconds(5);
 
     public static void AddHomePortHttps(this WebApplicationBuilder builder)
     {
@@ -24,6 +24,7 @@ internal static class HttpsSetup
         builder.Services.AddSingleton<EdgeCertificates>();
         builder.Services.AddSingleton<EdgeLimits>();
         builder.Services.AddSingleton<SeenVisitors>();
+        builder.Services.AddSingleton<OpenConnections>();
         builder.Services.AddSingleton<EdgeListeners>();
         builder.Services.AddSingleton<ITriedSetting>(services => services.GetRequiredService<EdgeListeners>());
         builder.Services.AddHostedService(services => services.GetRequiredService<EdgeListeners>());
@@ -32,16 +33,7 @@ internal static class HttpsSetup
             var services = kestrel.ApplicationServices;
             // Every port, so the http one can be closed on the address that's only for https. Kestrel adds this before what an
             // endpoint brings itself.
-            kestrel.ConfigureEndpointDefaults(listen => listen.Use(next => connection =>
-            {
-                if (!services.GetRequiredService<EdgeListeners>().IsClosed(connection.LocalEndPoint))
-                {
-                    return next(connection);
-                }
-
-                connection.Abort();
-                return Task.CompletedTask;
-            }));
+            kestrel.ConfigureEndpointDefaults(listen => listen.Use(next => connection => services.GetRequiredService<OpenConnections>().RunAsync(connection, next)));
             if (kestrel.ConfigurationLoader is not { } loader)
             {
                 return;

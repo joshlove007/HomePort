@@ -103,11 +103,22 @@
                 @if (Dirty)
                 {
                     <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-https-save">
+                        @if (_saved.State != HttpsState.Off)
+                        {
+                            <MudText Typo="Typo.body2" Class="mb-3">
+                                Turning HTTPS off, or changing its port or address, undoes itself after two minutes unless you confirm that you can still open HomePort.
+                            </MudText>
+                        }
                         <StepUpField @key="_attempt" @ref="_stepUp" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" />
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="SaveAsync" Disabled="@(_busy || !_ready)">Save</MudButton>
                         <MudButton Variant="Variant.Text" Class="ml-2 mt-3" OnClick="LoadAsync" Disabled="_busy">Discard</MudButton>
                     </MudPaper>
                 }
+
+                <MudText Typo="Typo.body2" Class="mud-text-secondary" id="hp-https-way-back">
+                    Locked out after a change? Run <code>docker exec homeport dotnet HomePort.Web.dll admin reset-https</code> on the server. It turns this off and
+                    opens the http port on every address again.
+                </MudText>
 
                 <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-https-visitors">
                     <MudText Typo="Typo.h6" HtmlTag="h2" Class="hp-settings-card-title">Who HomePort sees</MudText>
@@ -120,9 +131,18 @@
                             <strong>You came in through @Door(you.Door)</strong>, and @Words(you).
                             @if (you.Door == VisitorDoor.Https && you.Why == UnknownPeer.Gateway)
                             {
-                                <span>If you're at home, your DNS there probably gives HomePort's name your public address, so you come back in through the
+                                <span> If you're at home, your DNS there probably gives HomePort's name your public address, so you come back in through the
                                 router. Let it answer HomePort's and your apps' names with HomePort's address at home.</span>
                             }
+                        </MudAlert>
+                    }
+                    @if (_latest.Where(seen => seen.Visitor.Why == UnknownPeer.UnlistedProxy).Select(seen => seen.Visitor.Peer).Distinct().ToList() is { Count: > 0 } proxies)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2" id="hp-https-proxies">
+                            <strong>@string.Join(", ", proxies)</strong> passes on other people's requests, like a reverse proxy or a tunnel, so HomePort can't tell who they are
+                            and nobody coming from there counts as at home. If that's yours, send it to HomePort's http port and add its address on
+                            <MudLink Href="@AddressEndpoints.PagePath">Address and network</MudLink> under Trusted proxies. If it isn't, find out what it is. HomePort
+                            forgets this an hour after the last such request.
                         </MudAlert>
                     }
                     @if (_saved.State != HttpsState.Off)
@@ -296,7 +316,7 @@
         try
         {
             var code = _stepUp is null ? null : await _stepUp.TakeCodeAsync();
-            var edit = new HttpsEdit(_state, _port, _redirectPort, _address, _address.Length == 0 ? _localAddress : null);
+            var edit = new HttpsEdit(_state, _port, _redirectPort, _address, _address.Length == 0 ? _localAddress : null, _saved!.Version());
             var host = new Uri(Navigation.BaseUri).IdnHost;
             if (await ChangeInScopeAsync((services, caller) => HttpsAdmin.SaveAsync(AdminCall.ForPage(services, caller), edit, host, code, CancellationToken.None), "HTTPS settings saved") is null)
             {
@@ -377,6 +397,7 @@
         UnknownPeer.ThisServer => $"HomePort sees this server itself ({visitor.Peer}), not you",
         UnknownPeer.Gateway => $"HomePort only sees a gateway ({visitor.Peer}), which hides your address. That's Docker or your router",
         UnknownPeer.ContainerNetwork => $"HomePort only sees an address in the container's own network ({visitor.Peer}), which hides yours",
+        UnknownPeer.UnlistedProxy => $"HomePort only sees {visitor.Peer}, which passes on other people's requests, so it can't tell who you are",
         UnknownPeer.CannotTell => $"HomePort can't tell whether {visitor.Peer} is your address, because it can't read this server's networks",
         _ => "HomePort sees no address at all",
     };
