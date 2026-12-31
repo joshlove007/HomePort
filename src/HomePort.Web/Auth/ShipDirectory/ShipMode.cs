@@ -90,15 +90,13 @@ internal static class ShipMode
             : provider.TrustProviderTwoFactor;
 
     /// <summary>The providers that point at the SHIP HomePort follows, the one people sign in through first. Empty while it's off.</summary>
-    public static async Task<IReadOnlyList<string>> ProviderIdsAsync(HomePortDb db, CancellationToken cancellationToken)
-    {
-        if (await AddressAsync(db, cancellationToken) is not { } address || !Uri.TryCreate(ShipSignIn.DiscoveryUrl(address), UriKind.Absolute, out var discovery))
-        {
-            return [];
-        }
+    public static async Task<IReadOnlyList<string>> ProviderIdsAsync(HomePortDb db, CancellationToken cancellationToken) =>
+        await AddressAsync(db, cancellationToken) is { } address ? await ProviderIdsAtAsync(db, address, cancellationToken) : [];
 
-        return ProvidersAt(await OidcConfig.LoadAsync(new SettingsStore(db, TimeProvider.System), cancellationToken), discovery);
-    }
+    /// <summary>The providers that point at the SHIP at <paramref name="address"/>, also before HomePort follows it.</summary>
+    public static async Task<IReadOnlyList<string>> ProviderIdsAtAsync(HomePortDb db, string address, CancellationToken cancellationToken) =>
+        Uri.TryCreate(ShipSignIn.DiscoveryUrl(address), UriKind.Absolute, out var discovery)
+            ? ProvidersAt(await OidcConfig.LoadAsync(new SettingsStore(db, TimeProvider.System), cancellationToken), discovery) : [];
 
     /// <summary>Why nobody could sign in with the SHIP at <paramref name="address"/>, or null: single sign-on or its provider is switched off.</summary>
     public static async Task<string?> SignInProblemAsync(HomePortDb db, string address, CancellationToken cancellationToken) =>

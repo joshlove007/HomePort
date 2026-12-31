@@ -20,6 +20,18 @@ internal sealed record ShipPlanAccount(
     /// <summary>It's disabled because SHIP gave it no access, not by an Admin's hand. It comes back when SHIP does.</summary>
     public bool BlockedByShip { get; init; }
 
+    /// <summary>Disabled while HomePort doesn't follow SHIP yet, whatever the reason. Then it only works again if an Admin says so.</summary>
+    public bool AsksBack { get; init; }
+
+    /// <summary>SHIP had added it, and nothing but "Put back as before" disabled it.</summary>
+    public bool OnlyPutBack { get; init; }
+
+    /// <summary>When somebody last signed in to it.</summary>
+    public DateTime? LastSignIn { get; init; }
+
+    /// <summary>HomePort followed SHIP before and nobody there was this account's, so somebody with its user name now is new.</summary>
+    public bool WasUnmatched { get; init; }
+
     /// <summary>Locked in HomePort, so nobody signs in to it until an Admin ends that.</summary>
     public bool Locked { get; init; }
 
@@ -57,10 +69,28 @@ internal sealed record ShipPlanRow(ShipOutcome Outcome, string Name, int? Accoun
     /// Matched by name only, and an Admin has to say that it's the same person: an Admin or Co-Admin (before the mode
     /// starts), or an account that was blocked, which may be somebody else's from before.
     /// </summary>
-    public bool NeedsTick => ByName && Outcome != ShipOutcome.Conflict && (IsOldAccount || (Before ?? BlockedLevel) <= HomePort.Data.GroupLevels.CoAdmin);
+    public bool NeedsTick => IsOldAccount || IsBlockedNow || (ByName && (Outcome != ShipOutcome.Conflict || NameTaken) && (Before ?? BlockedLevel) <= HomePort.Data.GroupLevels.CoAdmin);
 
-    /// <summary>A blocked account that somebody in SHIP would get by its user name alone. Without a tick it stays blocked.</summary>
-    public bool IsOldAccount => ByName && Outcome == ShipOutcome.GetsAccessBack;
+    /// <summary>
+    /// An account that wasn't anybody's in SHIP before, and somebody there has its user name now. Whatever SHIP says about
+    /// them, it isn't theirs and nobody gets in until an Admin ticks it.
+    /// </summary>
+    public bool IsOldAccount { get; init; }
+
+    /// <summary>Blocked before HomePort follows SHIP, and SHIP gives them access. Without a tick it stays blocked.</summary>
+    public bool IsBlockedNow { get; init; }
+
+    /// <summary>One of <see cref="IsBlockedNow"/> that surely is this person's, and that only "Put back as before" blocked.</summary>
+    public bool OnlyPutBack { get; init; }
+
+    /// <summary>One that has to be ticked before the mode starts. The others are fine without: they just stay blocked.</summary>
+    public bool MustTick => NeedsTick && !IsOldAccount && !IsBlockedNow;
+
+    /// <summary>What HomePort knows about the account and SHIP about the person, so an Admin can tell whether they're the same.</summary>
+    public string? Compare { get; init; }
+
+    /// <summary>An Admin disabled the account by hand, and only its user name is the same. It stays disabled, and nobody gets it.</summary>
+    public bool IsNobodys { get; init; }
 
     /// <summary>The level an account that gets its access back had before.</summary>
     public int? BlockedLevel { get; init; }
@@ -75,7 +105,7 @@ internal sealed record ShipPlanRow(ShipOutcome Outcome, string Name, int? Accoun
     public bool IsShutByShip { get; init; }
 
     /// <summary>Whether HomePort knows that the account is this person's.</summary>
-    public bool IsMatched => AccountId is not null && ShipId is not null && !Ambiguous && (Outcome != ShipOutcome.Conflict || NameTaken);
+    public bool IsMatched => AccountId is not null && ShipId is not null && !Ambiguous && !IsNobodys && (Outcome != ShipOutcome.Conflict || NameTaken);
 
     /// <summary>They keep the old user name, because somebody else has the new one or it's too long. It never decides their level.</summary>
     public bool NameTaken { get; init; }

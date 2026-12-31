@@ -230,15 +230,22 @@ The page shows what's left to do, with a button for each step:
    everybody or nearly everybody, as Domain Users does. Never use such a group for Admin or Co-Admin.
 4. **Make the Local account.** It's the way in when SHIP is down: it signs in at `/signin/local` with its own password
    and a code. SHIP never changes it.
-5. **Sort out who can't be matched,** and tick the Admins and Co-Admins that are only matched by user name.
+5. **Sort out who can't be matched,** and tick the Admins and Co-Admins that are only matched by user name. The page shows
+   what HomePort knows about the account and what SHIP knows about the person.
 6. **At least one Admin can sign in with SHIP.** Somebody who is locked or disabled doesn't count. The page names every
    Admin who would stop being one.
+
+Accounts that are blocked when you turn it on **stay blocked**, whatever blocked them. The page names the ones SHIP would
+let in, and you tick who may come back.
 
 **For you** on that page says whether you stay signed in and how you sign in next time. If you've never signed in with
 SHIP, **Link my account to SHIP** tries it out first.
 
 Then read through **What would change** and choose **Turn on**. HomePort makes a backup, reads SHIP once more and checks
 everything again. If anything is different from what you saw, or something goes wrong, nothing changes.
+
+Everybody who isn't signed in with SHIP has to sign in again. Only the Local account and the Admin who turns it on stay
+signed in, the Admin for a day at most.
 
 ### While it's on
 
@@ -262,9 +269,11 @@ The last Admin from SHIP never stops being one without an Admin's yes either. Ea
 - Everybody else who waits keeps what they have. That includes people SHIP **no longer shares** with HomePort, because one
   wrong choice in SHIP would otherwise shut everybody out. To shut somebody out at once, disable them in SHIP.
 
-**An account you disable by hand** stays disabled, whatever SHIP says. **A blocked account with the same user name as
-somebody in SHIP** may have been somebody else's, so an Admin has to say that it's the same person. Until then it stays
-blocked.
+**Somebody who was shut out and comes back** gets what SHIP gives them now, not what they had.
+
+**An account you disable by hand** stays disabled, whatever SHIP says. **An old account that was nobody's in SHIP** may
+have been somebody else's, so when somebody with the same user name appears there, an Admin has to say that it's the same
+person. Until then nobody gets in with it.
 
 ### Turn it off
 
@@ -274,7 +283,8 @@ HomePort manages its own people again, and HomePort passwords work again. Choose
 - **Put back as before.** Levels, names and accounts go back to what they were, and accounts that came from SHIP are
   disabled. The page lists all of it first. People SHIP disabled stay disabled unless you tick them.
 
-If you turn it on again, whoever was disabled only by turning it off gets back in when SHIP still gives them access.
+If you turn it on again, whoever was blocked only by "Put back as before" is listed separately, with one button that ticks
+them all.
 
 ### How it works
 

@@ -118,8 +118,8 @@ At the next start, before anything opens the database:
   removed, so everyone signs in again and nothing revoked since the export comes back. Its config plans and the
   admin API's stored idempotent answers go too: an old plan could otherwise be approved or applied again against a
   setup it wasn't made for. So do its `admin:high` API tokens, and "apply without approval" is turned off on every
-  token. One that never expires ends 90 days after the restore, so it can't come back for good. Other API tokens come back as they were at the export:
-  one revoked since then works again until it ends, so revoke it again on the API tokens page after a restore. HomePort's schema has no
+  token. One that never expires ends 90 days after the restore. What happens to the other tokens is
+  [below](#api-tokens-after-a-restore). HomePort's schema has no
   triggers and no views, so any trigger in the archive's database is dropped first (one could quietly skip those
   deletes) and any view refuses the archive (a `Sessions` view would be read in place of the table). Table names are
   matched without case, as SQLite resolves them, and the cleared tables are checked to be empty; if a trigger stays, a
@@ -171,9 +171,43 @@ isn't tried again later without a fresh safety copy). If even putting it back fa
 `restore-previous/<time>/`, HomePort stops instead of starting with an empty or incomplete database, and says which
 files are still there. Starting again retries the restore.
 
+### API tokens after a restore
+
+**On a server that was already in use,** a token from the archive keeps working only if it still worked here just before
+the restore. It then has at most the access it had just before: no scope it had lost, no wider networks and no later end
+date. Every other token from the archive comes back revoked:
+
+- one that was revoked since the export, or cleared from the list;
+- one whose person was deleted, locked or turned off, or isn't an Admin any more, also when the restore makes that
+  person an Admin again.
+
+Tokens made after the export aren't in the archive, so they're gone, and what uses them needs a new one. The page, the
+log and the audit entry name the tokens that came back revoked. HomePort compares tokens by their stored hash, never by
+their number, which can be used again.
+
+**When this server's database is damaged** and HomePort can't read what it needs to compare, the restore goes ahead and
+every token from the archive comes back revoked, with a warning that says so.
+
+**On a new server** HomePort can't know what was revoked after the export, so every token in the archive works again until
+it ends. After such a restore, look through the API tokens page and revoke what shouldn't work. A server counts as new
+only when all of this is true:
+
+- its database never had an API token, has no account in common with the archive and isn't damaged;
+- its `keys/` folder has none of the keys the archive's secrets were protected with;
+- the databases in `backups/` and `restore-previous/` don't show an earlier life either, and can be read.
+
+So moving a damaged `homeport.db` away and starting over doesn't bring revoked tokens back, as long as the rest of the
+data folder is still there. (An archive without the key ring and without a single stored secret can only be recognised by
+the databases in `backups/` and `restore-previous/`.) If you empty the whole folder first, nothing tells HomePort that the server isn't new, and
+**the archive's tokens work again**, revoked ones included.
+
+### Undoing a restore
+
 To undo a restore (the safety copy is a database, not an export, so the page can't stage it): stop HomePort, copy
 `backups/homeport-<time>.db` (the *before a restore* one) over `homeport.db` (removing any `homeport.db-wal` and
-`homeport.db-shm`), copy `images/` and `certs/` back from `restore-previous/<time>/` and start it.
+`homeport.db-shm`), copy `images/` and `certs/` back from `restore-previous/<time>/` and start it. HomePort doesn't
+check anything when you copy a database by hand, so then open the API tokens page and revoke again every token that was
+revoked since the restore: the old database doesn't know about it.
 
 ## Audit
 

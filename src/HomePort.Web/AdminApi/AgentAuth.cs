@@ -179,11 +179,15 @@ internal static class AgentAuth
         protected override Task HandleChallengeAsync(AuthenticationProperties properties)
         {
             Response.Headers.WWWAuthenticate = "Bearer";
-            return Context.Items.ContainsKey(RefusedItem)
-                ? AdminProblem.WriteAsync(Context, StatusCodes.Status401Unauthorized, "auth.token-refused",
-                    "The token was refused: it's unknown, ended, revoked, not allowed from this address, or its Admin can't sign in any more.")
-                : AdminProblem.WriteAsync(Context, StatusCodes.Status401Unauthorized, "auth.required",
-                    "Send an API token as Authorization: Bearer hp_..., or sign in as an Admin.");
+            var (code, message) = !Context.Items.ContainsKey(RefusedItem)
+                ? ("auth.required", "Send an API token as Authorization: Bearer hp_..., or sign in as an Admin.")
+                : ApiTokenAuth.EndedAs(Context) switch
+                {
+                    ApiTokenAuth.Ended.Revoked => ("auth.token-revoked", "The token was revoked."),
+                    ApiTokenAuth.Ended.Expired => ("auth.token-expired", "The token has expired."),
+                    _ => ("auth.token-refused", "The token was refused: it's unknown, not allowed from this address, its Admin can't sign in any more, or this address sent too many refused tokens."),
+                };
+            return AdminProblem.WriteAsync(Context, StatusCodes.Status401Unauthorized, code, message);
         }
 
         protected override async Task HandleForbiddenAsync(AuthenticationProperties properties)

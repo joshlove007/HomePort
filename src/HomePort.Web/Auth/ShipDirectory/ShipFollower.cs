@@ -94,8 +94,17 @@ internal static class ShipFollower
         var shut = local.Accounts.Where(a => a.BlockedByShip && waiting.Contains(a.Id)).Select(a => a.Id).ToHashSet();
         List<ShipPlanAccount> accounts = [.. local.Accounts.Select(a => shut.Contains(a.Id) ? a with { Disabled = false, BlockedByShip = false } : a)];
         var plan = ShipPlanner.Plan(copy, settings.Links, accounts);
+        // SHIP gives them something again. They have nothing now, so they get exactly that, and nothing waits any more.
+        var back = plan.Rows.Where(r => r.After is not null && r.AccountId is { } id && shut.Contains(id)).Select(r => r.AccountId!.Value).ToHashSet();
+        if (back.Count > 0)
+        {
+            accounts = [.. local.Accounts.Select(a => shut.Contains(a.Id) && !back.Contains(a.Id) ? a with { Disabled = false, BlockedByShip = false } : a)];
+            plan = ShipPlanner.Plan(copy, settings.Links, accounts);
+        }
 
         List<ShipPlanRow> matches = [.. plan.Rows.Where(r => !Applies(r, approval))];
+        // An old account that works again, while nobody said whose it is, is nobody's in SHIP like any other.
+        var unclaimed = matches.Where(r => r is { IsOldAccount: true, Before: not null }).Select(r => r with { Outcome = ShipOutcome.LosesAccess, ShipId = null, After = null });
         var losses = plan.Rows.Except(matches).Where(r => r.IsLoss && !approval.AllLosses && !approval.Matches.Contains(r.AccountId!.Value) &&
             !approval.Losses.Contains(new ShipHeldLoss(r.AccountId!.Value, r.After))).ToList();
         // Only the new ones count against the limits. What already waits is looked at one by one.
@@ -107,9 +116,7 @@ internal static class ShipFollower
         var kept = held.Where(r => !r.IsShutByShip).ToList();
         return new ShipFollowing(plan, held, matches)
         {
-            Work = await WorkAsync(db, plan.Rows.Except(kept).Except(matches)
-                // SHIP lets them in again, though with less: until an Admin says yes they have what they had.
-                .Concat(kept.Where(r => r.ShipId is not null && r.Outcome != ShipOutcome.LosesAccess && shut.Contains(r.AccountId!.Value)).Select(r => r with { Outcome = ShipOutcome.NoChange, After = r.Before })), copy, cancellationToken),
+            Work = await WorkAsync(db, plan.Rows.Except(kept).Except(matches).Concat(unclaimed), copy, cancellationToken),
             HeldChanged = !AsNoted(held).SequenceEqual(state.Held) || !Ids(matches).SequenceEqual(state.Matches),
         };
     }
