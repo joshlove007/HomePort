@@ -687,7 +687,7 @@ token ([api-tokens.md](api-tokens.md#example-rotating-the-entra-client-secret)).
 | No Admin can sign in after the import | Run `admin list-admins` and fix the account, see [First admin sign-in](#first-admin-sign-in). |
 | Container restarts, log mentions access to `/config` denied | `config` isn't owned by uid 1654: `sudo chown -R 1654:1654 /path/to/homeport/config`. |
 | `PublicUrl must be an absolute http(s) URL` | Fix `HOMEPORT_PUBLIC_URL` in `.env`. |
-| Admin pages load but buttons do nothing, or "reconnecting" | The reverse proxy rule lacks the WebSocket custom header. |
+| Admin pages load but buttons do nothing, or "reconnecting" | The reverse proxy rule lacks the WebSocket custom header. Or the log says "Refused a live page connection": HomePort was opened at an address it doesn't know as its own, so set `HOMEPORT_PUBLIC_URL` to it or have the proxy pass the browser's `Host` on with its port. |
 | Log says "Ignored X-Forwarded-* headers from ..." | The proxy's address isn't in the trusted network, see [step 4](#4-trusted-proxy-network). |
 | Entra says the redirect URI doesn't match | Register exactly the value the provider page shows; check `HOMEPORT_PUBLIC_URL`. |
 | Gate lets nobody in after the switch | `HOMEPORT_COOKIE_DOMAIN` isn't set, or the gate can't reach `http://homeport:8080` (network not attached). |

@@ -12,6 +12,11 @@ There are two endpoints:
 | `/auth/check?app=auto` | The same, by an app's rules on Admin > Gate: LAN modes, allow lists, path rules ([One app's rules](#one-apps-rules)) | As above; `403` also off the LAN for a LAN-only app or path |
 | `/api/v2/auth/N` | An existing Organizr gate, unchanged | `200` allowed, `401` anything else |
 
+**Prefer `app=` over a bare `group=`.** With it the app's own mode, allow lists, LAN networks and path rules decide, you
+change who gets in on Admin > Gate instead of in the proxy, and the check knows which app is asked for, so it can tell the
+app's own pages from another site's. `/auth/check?group=N` only knows the app when a trusted proxy names it in
+`X-Forwarded-Host`.
+
 Both accept any HTTP method, need no request body, never set a cookie and contact no other service (DNS only for
 host names an admin allowed in allow and deny lists). To have HomePort proxy the apps itself instead, see the [built-in gate](gate.md);
 what each way can do is in [Gate or any proxy?](gate.md#gate-or-any-proxy).
@@ -57,8 +62,8 @@ does. Blocked and disabled accounts have no valid session, so they only pass `99
 | Query | Meaning |
 | --- | --- |
 | `group` | The threshold above. Default `998`. With `app=auto`, only used when the app isn't found. |
-| `app` | `auto`, or an app's host: decide by that app's rules on Admin > Gate instead, see [One app's rules](#one-apps-rules). |
-| `rd` | Optional page to return to after signing in. Otherwise HomePort builds it from `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Uri` (or `X-Original-URI`), only when the request comes from a trusted proxy. Either way it must be on a protected host (or HomePort's public host); an `X-Forwarded-Host` that isn't one gives a link without `rd`. These endpoints are the only place HomePort reads `X-Forwarded-Host`. |
+| `app` | Recommended. `auto`, or an app's host: decide by that app's rules on Admin > Gate instead, see [One app's rules](#one-apps-rules). |
+| `rd` | Optional page to return to after signing in. Otherwise HomePort builds it from `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Uri` (or `X-Original-URI`), only when the request comes from a trusted proxy. Either way it must be on a protected host (or HomePort's public host); an `X-Forwarded-Host` that isn't one gives a link without `rd`. HomePort reads `X-Forwarded-Host` only here and to check where its own live connection comes from. |
 | `redirect=1` | Answer a `302` to the sign-in page instead of the `401`, for proxies that pass the check's answer to the browser (Traefik, Caddy). |
 | `maintenance=1` | With `app=`: while the app is in **Maintenance** on Admin > Gate, answer `503` with HomePort's maintenance page. Traefik and Caddy only: nginx would turn it into a `500`. Without it, maintenance is ignored here. |
 
@@ -273,8 +278,8 @@ doesn't proxy anything here.
 - **Who's signed in** goes in `Remote-User`, `Remote-Email`, `Remote-Groups` and `Remote-Name` only as the gate would
   send it: for someone allowed, not in **No sign-in** mode (unless a path rule asked them to sign in), and never with
   **Send who's signed in** off for the app.
-- **The caller** is read as on the other checks, except that the Organizr-compatible cookie doesn't count on a request
-  another site's page made (`Sec-Fetch-Site: cross-site`, or without that header another site's `Origin`), as in the gate. The app's **Host-only cookie** setting doesn't
+- **The caller** is read as on the other checks. The Organizr-compatible cookie doesn't count on a request
+  another site's page made (`Sec-Fetch-Site: cross-site`, or without that header another site's `Origin`), as in the gate and on `/auth/check?group=N`. The app's **Host-only cookie** setting doesn't
   apply: only HomePort's own gate can set a cookie on the app's host.
 
 The snippets above change in one place:
