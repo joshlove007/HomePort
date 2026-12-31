@@ -29,6 +29,21 @@ internal static class HealthChecksAdmin
     {
         var stored = await settings.GetAsync<HealthChecksSettings>(HealthChecksSettings.Section, cancellationToken);
         var (next, keys) = Effective(submitted, apiKeys, stored, caller);
+        if (ServerKeys.Problem(next.Url, keys) is { } unpaired)
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, unpaired);
+        }
+
+        if (ServerKeys.KeepsSome(keys))
+        {
+            var storedKeys = await secrets.GetAsync(HealthChecksSettings.ApiKeySecret, cancellationToken);
+            (keys, var problem) = Filled(stored, next, keys!, storedKeys, await secrets.VersionAsync(HealthChecksSettings.ApiKeySecret, cancellationToken));
+            if (keys is null)
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, problem);
+            }
+        }
+
         if (Validate(next, keys) is { } invalid)
         {
             return invalid;
@@ -57,6 +72,21 @@ internal static class HealthChecksAdmin
         {
             var (stored, storedKeys) = await HealthChecksFeed.ReadSavedAsync(services, cancellationToken);
             var (next, keys) = Effective(form, apiKeys, stored, caller);
+            if (ServerKeys.Problem(next.Url, keys) is { } unpaired)
+            {
+                return (false, unpaired);
+            }
+
+            if (ServerKeys.KeepsSome(keys))
+            {
+                var version = await services.GetRequiredService<SecretStore>().VersionAsync(HealthChecksSettings.ApiKeySecret, cancellationToken);
+                (keys, var problem) = Filled(stored, next, keys!, storedKeys, version);
+                if (keys is null)
+                {
+                    return (false, problem);
+                }
+            }
+
             if (Validate(next, keys) is { } invalid)
             {
                 return (false, invalid.Message);
@@ -128,10 +158,32 @@ internal static class HealthChecksAdmin
         if (!KeepsApiKeys(apiKeys) && apiKeys!.Length > 0 &&
             (apiKeys.Length > MaxApiKeyLength || HealthChecksSettings.SplitList(apiKeys).Count() < urls.Count || apiKeys.Any(char.IsControl)))
         {
-            return new AdminError(StatusCodes.Status422UnprocessableEntity, "Enter one API key per URL, separated by commas in the same order.");
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, urls.Count > 1 ? "Enter an API key for each server, or remove the server." : "Enter a valid API key.");
         }
 
         return Upstream.CheckRefresh(settings.RefreshMs);
+    }
+
+    /// <summary>The keys with the kept ones filled in (<see cref="ServerKeys"/>), or null and why not.</summary>
+    private static (string? Keys, string Problem) Filled(HealthChecksSettings saved, HealthChecksSettings next, string keys, string? stored, string? version) =>
+        KeysAtPlaces(saved.Url, stored) is not { } savedKeys ? (null, ReenterApiKey) : ServerKeys.Fill(keys, [.. HealthChecksSettings.SplitList(next.Url)], saved.Url, savedKeys, version,
+            CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (next.DisableCertCheck, next.UseCustomCertificate)), ReenterApiKey);
+
+    /// <summary>
+    /// The stored keys, each at its server's place in <paramref name="urls"/> as stored; a server without one has an empty place.
+    /// Null when the lists don't pair one to one (an import can leave that): then nobody can say whose key is whose.
+    /// </summary>
+    internal static IReadOnlyList<string?>? KeysAtPlaces(string urls, string? stored)
+    {
+        var places = urls.Split(',');
+        var keys = (stored ?? string.Empty).Split(',', StringSplitOptions.TrimEntries);
+        if (keys.Length == places.Count(url => !string.IsNullOrWhiteSpace(url)))
+        {
+            return ServerKeys.AtPlaces(urls, keys);
+        }
+
+        // Or with the same empty places as the URLs.
+        return keys.Length == places.Length && !keys.Where((key, i) => key.Length > 0 && string.IsNullOrWhiteSpace(places[i])).Any() ? keys : null;
     }
 
     internal static bool KeepsApiKeys(string? apiKeys) => SecretStore.KeepsStored(apiKeys);
