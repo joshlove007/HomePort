@@ -11,6 +11,25 @@ public sealed class BookmarkRulesTests
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
     [Fact]
+    public void A_second_drop_builds_on_the_first_before_it_is_saved()
+    {
+        List<BookmarkCategory> categories = [.. Enumerable.Range(1, 3).Select(id => new BookmarkCategory { Id = id, Name = $"c{id}", CategoryId = id })];
+        Assert.Equal([2, 3, 1], BookmarkRules.MoveInList(categories, 1, 2));
+        Assert.Equal([3, 1, 2], BookmarkRules.MoveInList(categories, 2, 2));
+        Assert.Null(BookmarkRules.MoveInList(categories, 9, 0));
+
+        List<Bookmark> bookmarks = [.. new[] { (1, 1), (4, 2), (2, 1), (3, 1) }.Select(b => new Bookmark { Id = b.Item1, Name = $"m{b.Item1}", Url = "https://x.test", CategoryId = b.Item2 })];
+        Assert.Equal([2, 3, 1], BookmarkRules.MoveInList(bookmarks, 1, 1, 2));
+        Assert.Equal([3, 1, 2], BookmarkRules.MoveInList(bookmarks, 2, 1, 2));
+        // Into another category, first or past its end, or back.
+        Assert.Equal([1, 4], BookmarkRules.MoveInList(bookmarks, 1, 2, 0));
+        Assert.Equal([1, 4, 3], BookmarkRules.MoveInList(bookmarks, 3, 2, 99));
+        Assert.Equal([1, 2], BookmarkRules.MoveInList(bookmarks, 1, 1, 0));
+        Assert.Equal([4, 3], bookmarks.Where(b => b.CategoryId == 2).Select(b => b.Id));
+        Assert.Null(BookmarkRules.MoveInList(bookmarks, 9, 1, 0));
+    }
+
+    [Fact]
     public void Colours_make_a_gradient_darker_left_and_lighter_right()
     {
         var colors = BookmarkColors.From("#123456", "#fff");

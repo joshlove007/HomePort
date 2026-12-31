@@ -164,6 +164,9 @@
     private MudDropContainer<Bookmark>? _bookmarkContainer;
     private List<BookmarkCategory> _categories = [];
     private List<Bookmark>? _bookmarks;
+    // As last read: a drop changes the lists above before it's saved.
+    private List<BookmarkCategory> _lastReadCategories = [];
+    private List<Bookmark> _lastReadBookmarks = [];
     private List<Group> _groups = [];
     private List<Tab> _tabs = [];
     private bool _pluginEnabled;
@@ -215,8 +218,17 @@
         (_pluginEnabled, _header, _showTitle) = typed;
     }
 
-    // Moving a row doesn't change the lists themselves, only where the containers show it.
     private protected override void ShowLastRead()
+    {
+        _categories.Clear();
+        _categories.AddRange(_lastReadCategories);
+        _bookmarks ??= [];
+        _bookmarks.Clear();
+        _bookmarks.AddRange(_lastReadBookmarks.Select(b => b.Copy()));
+        RefreshContainers();
+    }
+
+    private void RefreshContainers()
     {
         _categoryContainer?.Refresh();
         _bookmarkContainer?.Refresh();
@@ -253,22 +265,14 @@
 
     private async Task ReadPageAsync()
     {
-        List<BookmarkCategory> categories;
-        List<Bookmark> bookmarks;
         BookmarksSettings settings;
-        (categories, bookmarks, _groups, _tabs, settings) = await ReadAsync(async db => (
+        (_lastReadCategories, _lastReadBookmarks, _groups, _tabs, settings) = await ReadAsync(async db => (
             await db.BookmarkCategories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).ToListAsync(),
             await db.Bookmarks.AsNoTracking().OrderBy(b => b.Order).ThenBy(b => b.Id).ToListAsync(),
             await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
             await BookmarkRules.FindTabsAsync(db, CancellationToken.None),
             await BookmarksSettings.ReadAsync(new SettingsStore(db, Time), CancellationToken.None)));
         (_pluginEnabled, _header, _showTitle) = (settings.PluginEnabled, settings.Header, settings.ShowTitle);
-        // Refilled, not replaced: the drop containers' Refresh sorts the lists they were last given.
-        _categories.Clear();
-        _categories.AddRange(categories);
-        _bookmarks ??= [];
-        _bookmarks.Clear();
-        _bookmarks.AddRange(bookmarks);
         ShowLastRead();
     }
 
@@ -389,13 +393,12 @@
 
     private async Task OnCategoryDroppedAsync(MudItemDropInfo<BookmarkCategory> drop)
     {
-        if (drop.Item is null)
+        if (drop.Item is null || BookmarkRules.MoveInList(_categories, drop.Item.Id, drop.IndexInZone) is not { } order)
         {
             return;
         }
 
-        var order = _categories.Where(c => c.Id != drop.Item.Id).Select(c => c.Id).ToList();
-        order.Insert(Math.Clamp(drop.IndexInZone, 0, order.Count), drop.Item.Id);
+        RefreshContainers();
         await TryChangeAsync(async (db, caller) =>
         {
             await BookmarkRules.ReorderCategoriesAsync(db, order, CancellationToken.None);
@@ -530,10 +533,13 @@
             return;
         }
 
-        // The category's bookmarks as they are now, with the dropped one at its new place.
-        var inZone = _bookmarks.Where(b => b.CategoryId == categoryId && b.Id != drop.Item.Id).Select(b => b.Id).ToList();
-        inZone.Insert(Math.Clamp(drop.IndexInZone, 0, inZone.Count), drop.Item.Id);
         var bookmarkId = drop.Item.Id;
+        if (BookmarkRules.MoveInList(_bookmarks, bookmarkId, categoryId, drop.IndexInZone) is not { } inZone)
+        {
+            return;
+        }
+
+        RefreshContainers();
         await TryChangeAsync(async (db, caller) =>
         {
             if (await BookmarkRules.MoveAsync(db, bookmarkId, categoryId, inZone, CancellationToken.None) is { } error)

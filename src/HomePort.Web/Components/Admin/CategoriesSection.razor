@@ -235,7 +235,8 @@ else
             return Task.CompletedTask;
         }
 
-        _categories.Remove(drop.Item);
+        // By id: a reload during the drag makes new rows.
+        _categories.RemoveAll(c => c.Id == drop.Item.Id);
         _categories.Insert(Math.Clamp(drop.IndexInZone, 0, _categories.Count), drop.Item);
         return SaveOrderAsync();
     }

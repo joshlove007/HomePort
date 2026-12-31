@@ -76,7 +76,9 @@ public abstract class AdminPage : ComponentBase
 
     /// <summary>
     /// Puts rows moved on screen, but not saved, back where the last read had them, without reading anything. Lists are
-    /// refilled, not replaced: a drop container's Refresh sorts the list it was last given.
+    /// refilled, not replaced: a drop container's Refresh sorts the list it was last given. A row that can move between
+    /// zones comes back as a copy: when the drop ends, after this, the container forgets where the dropped one belongs in
+    /// the zone it came from and puts it last.
     /// </summary>
     private protected virtual void ShowLastRead()
     {

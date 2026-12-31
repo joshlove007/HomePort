@@ -140,6 +140,39 @@ internal static partial class BookmarkRules
         groupId is < 0 or > GroupLevels.Max ? AdminError.Invalid("group_id") : null;
 
     /// <summary>
+    /// A bookmark dropped on the admin page, in the page's own list: moved to <paramref name="index"/> among the
+    /// bookmarks of <paramref name="categoryId"/>, so a second drop builds on it before the first is saved. Found by id,
+    /// since a reload during the drag makes new rows. Returns that category's new order, or null when it's gone.
+    /// </summary>
+    public static List<int>? MoveInList(List<Bookmark> bookmarks, int bookmarkId, int categoryId, int index)
+    {
+        if (bookmarks.Find(b => b.Id == bookmarkId) is not { } moved)
+        {
+            return null;
+        }
+
+        bookmarks.Remove(moved);
+        moved.CategoryId = categoryId;
+        var others = bookmarks.Where(b => b.CategoryId == categoryId).ToList();
+        index = Math.Clamp(index, 0, others.Count);
+        bookmarks.Insert(index == others.Count ? bookmarks.Count : bookmarks.IndexOf(others[index]), moved);
+        return [.. bookmarks.Where(b => b.CategoryId == categoryId).Select(b => b.Id)];
+    }
+
+    /// <summary>The same for a dropped bookmark category. Returns the new order of all of them, or null when it's gone.</summary>
+    public static List<int>? MoveInList(List<BookmarkCategory> categories, int categoryRowId, int index)
+    {
+        if (categories.Find(c => c.Id == categoryRowId) is not { } moved)
+        {
+            return null;
+        }
+
+        categories.Remove(moved);
+        categories.Insert(Math.Clamp(index, 0, categories.Count), moved);
+        return [.. categories.Select(c => c.Id)];
+    }
+
+    /// <summary>
     /// Puts <paramref name="bookmarkId"/> in bookmark category <paramref name="categoryId"/> and numbers the bookmarks
     /// of that category 1, 2, 3... in the order given (drag and drop on the admin page).
     /// </summary>

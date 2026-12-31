@@ -261,8 +261,14 @@
             return;
         }
 
-        _shown.Remove(drop.Item);
-        _shown.Insert(Math.Clamp(drop.IndexInZone, 0, _shown.Count), drop.Item);
+        // Found by type: a reload during the drag makes new rows.
+        if (_shown.Find(row => row.Type == drop.Item.Type) is not { } moved)
+        {
+            return;
+        }
+
+        _shown.Remove(moved);
+        _shown.Insert(Math.Clamp(drop.IndexInZone, 0, _shown.Count), moved);
         // The widgets that are off keep their places after the ones on the homepage.
         // A row of several widgets moves them all, in their order.
         var order = _shown.Concat(_rows.Except(_shown)).SelectMany(r => r.Parts?.Select(part => part.Type) ?? [r.Type]).ToList();
