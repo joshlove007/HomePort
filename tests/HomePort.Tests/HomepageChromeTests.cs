@@ -330,6 +330,24 @@ public sealed class HomepageChromeTests
         return (.2126 * Channel(1)) + (.7152 * Channel(3)) + (.0722 * Channel(5));
     }
 
+    [Fact]
+    public void The_error_bar_lies_above_the_admin_menu_and_dialogs()
+    {
+        var css = File.ReadAllText(Path.Combine(WebRoot(), "app.css"));
+        var start = css.IndexOf("#blazor-error-ui {", StringComparison.Ordinal);
+
+        Assert.Contains("z-index: calc(var(--mud-zindex-tooltip, 1600) + 1);", css[start..css.IndexOf('}', start)], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_error_bar_is_announced_and_takes_the_keyboard()
+    {
+        Assert.Contains("id=\"blazor-error-ui\" role=\"alert\" tabindex=\"-1\"",
+            File.ReadAllText(Path.Combine(WebRoot(), "..", "Components", "Layout", "AdminLayout.razor")), StringComparison.Ordinal);
+        // What it does with it is in accessibility.test.mjs.
+        Assert.Contains("focus(bar)", File.ReadAllText(Path.Combine(WebRoot(), "js", "admin-focus.js")), StringComparison.Ordinal);
+    }
+
     private static string WebRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
