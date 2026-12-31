@@ -311,7 +311,7 @@ Provider notes:
 
 Some actions ask a signed-in Admin to confirm it's them, however old their session is: turning on
 [Apply without approval](admin-api.md#apply-without-approval), making or extending an
-[`admin:high`](admin-api.md#adminhigh) token, [approving a High-risk plan](admin-api.md#approving-an-agents-plan), and
+[`admin:high`](admin-api.md#adminhigh) token, letting a token [never expire](api-tokens.md#tokens-that-never-expire), [approving a High-risk plan](admin-api.md#approving-an-agents-plan), and
 loosening these settings, and the sign-in changes [below](#what-else-asks-for-it). **Admin > Sign-in > Confirming
 sensitive actions** (Admins only) sets how:
 

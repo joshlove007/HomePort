@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 using static HomePort.Tests.CompatCalls;
 
@@ -62,6 +63,7 @@ public sealed class TabsCompatTests : IClassFixture<HomePortFactory>
             .AssertError(HttpStatusCode.Conflict, $"Tab name: {taken.Name.ToUpperInvariant()} is already taken");
         (await PostAsync(client, "/api/v2/tabs", new { name = new string('n', 51), url = "https://x.test", image = "i" }))
             .AssertError(HttpStatusCode.Conflict, "String is over limit of: 50");
+        (await PostAsync(client, "/api/v2/tabs", new { name = Unique("t"), url = "plex local", image = "i" })).AssertError(HttpStatusCode.UnprocessableEntity, TabRules.AddressMessage);
         (await PostAsync(client, "/api/v2/tabs", new { name = Unique("t") })).AssertError(HttpStatusCode.UnprocessableEntity, "Tab url or url_local was not supplied");
         (await PostAsync(client, "/api/v2/tabs", new { name = Unique("t"), url_local = "http://x.lan" })).AssertError(HttpStatusCode.UnprocessableEntity, "Tab image was not supplied");
     }

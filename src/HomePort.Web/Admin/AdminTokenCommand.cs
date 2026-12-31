@@ -6,8 +6,8 @@ using HomePort.Web.ApiTokens;
 namespace HomePort.Web.Admin;
 
 /// <summary>
-/// <c>admin create-token --for &lt;admin&gt; (--agent &lt;what runs it&gt; | --name &lt;name&gt;) [--scopes a,b] [--days N]
-/// [--from &lt;networks&gt;] [--out &lt;file&gt;]</c>: an API token made on the server, for an agent that has a shell on the box.
+/// <c>admin create-token --for &lt;admin&gt; (--agent &lt;what runs it&gt; | --name &lt;name&gt;) [--scopes a,b]
+/// [--days N | --never-expires] [--from &lt;networks&gt;] [--out &lt;file&gt;]</c>: an API token made on the server, for an agent that has a shell on the box.
 /// The token goes only to standard output (alone on its line, nothing else there) or to <c>--out</c>, a file only its
 /// owner can read (mode 600); never to the log or the audit log. <c>admin:high</c> can't be made here: an Admin makes it
 /// on the API tokens page.
@@ -16,13 +16,14 @@ internal static class AdminTokenCommand
 {
     public const string Usage = """
           create-token --for <user> (--agent <what runs it> | --service <what runs it> --owns <owner> | --name <name>)
-                       [--scopes <a,b>] [--days <n>] [--from <networks>] [--out <file>]
+                       [--scopes <a,b>] [--days <n> | --never-expires] [--from <networks>] [--out <file>]
                                              Make an API token for an Admin: --agent for an AI agent ("Claude Code
                                              on nas"; admin API scopes, default read,config:plan so every change
                                              waits for an Admin's approval, 7 days, at most 30), --service for an
                                              integration that may only change its own items (--owns rigging, ship
                                              or external; default read,config:plan, 90 days), --name for a script
-                                             (--scopes required). Prints only the token, or writes it to --out
+                                             (--scopes required). --never-expires is for a --service
+                                             token with --from only. Prints only the token, or writes it to --out
                                              (mode 600)
         """;
 
@@ -33,6 +34,8 @@ internal static class AdminTokenCommand
 
         /// <summary>--owns: whose items a service token may change.</summary>
         public string? Owns { get; init; }
+
+        public bool NeverExpires { get; init; }
     }
 
     /// <summary>A service token's default scopes: it reads and proposes; a person approves.</summary>
@@ -44,8 +47,17 @@ internal static class AdminTokenCommand
     public static Options? Parse(IReadOnlyList<string> args)
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        var neverExpires = false;
         for (var i = 0; i < args.Count; i += 2)
         {
+            // The one option without a value.
+            if (args[i] == "--never-expires" && !neverExpires)
+            {
+                neverExpires = true;
+                i--;
+                continue;
+            }
+
             if (args[i] is not ("--for" or "--agent" or "--service" or "--owns" or "--name" or "--scopes" or "--days" or "--from" or "--out") || i + 1 >= args.Count ||
                 !values.TryAdd(args[i], args[i + 1]))
             {
@@ -64,6 +76,11 @@ internal static class AdminTokenCommand
             days = parsed;
         }
 
+        if (neverExpires && days is not null)
+        {
+            return null;
+        }
+
         // Exactly one of --agent, --service and --name says what the token is for; --owns goes with --service only.
         var kinds = KindOptions.Count(values.ContainsKey);
         if (!values.TryGetValue("--for", out var owner) || kinds != 1 || values.ContainsKey("--service") != values.ContainsKey("--owns"))
@@ -77,6 +94,7 @@ internal static class AdminTokenCommand
         {
             Service = values.GetValueOrDefault("--service"),
             Owns = values.GetValueOrDefault("--owns"),
+            NeverExpires = neverExpires,
         };
     }
 
@@ -112,6 +130,7 @@ internal static class AdminTokenCommand
                     OwnerScope = options.Owns,
                     AllowedNetworks = options.From,
                     ForUser = options.For,
+                    NeverExpires = options.NeverExpires,
                 }, CancellationToken.None);
             return error;
         }, CancellationToken.None));
@@ -121,7 +140,8 @@ internal static class AdminTokenCommand
             return await AdminCommands.RefuseAsync(services, command, Console.Error, error.Message);
         }
 
-        var ends = created!.Expires.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        var ends = created!.Expires == ApiToken.Never ? "which never expires"
+            : string.Create(CultureInfo.InvariantCulture, $"ending {created.Expires:yyyy-MM-dd HH:mm} UTC");
         if (options.Out is { } path)
         {
             try
@@ -139,12 +159,12 @@ internal static class AdminTokenCommand
                         : $"Couldn't write the token to that file ({exception.GetType().Name}); it was revoked again.");
             }
 
-            await output.WriteLineAsync($"Made API token {created.Id.ToString(CultureInfo.InvariantCulture)} '{created.Name}', ending {ends} UTC. It's in {path} (only you can read it).");
+            await output.WriteLineAsync($"Made API token {created.Id.ToString(CultureInfo.InvariantCulture)} '{created.Name}', {ends}. It's in {path} (only you can read it).");
             return 0;
         }
 
         // Standard output gets the token alone, so TOKEN=$(docker exec ...) works; the rest goes to standard error.
-        await Console.Error.WriteLineAsync($"Made API token {created.Id.ToString(CultureInfo.InvariantCulture)} '{created.Name}', ending {ends} UTC. It's shown once:");
+        await Console.Error.WriteLineAsync($"Made API token {created.Id.ToString(CultureInfo.InvariantCulture)} '{created.Name}', {ends}. It's shown once:");
         await output.WriteLineAsync(created.Token);
         return 0;
     }

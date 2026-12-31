@@ -86,6 +86,38 @@ public sealed class TabRulesTests
     public void Only_http_and_relative_urls_are_used(string url, string? expected) => Assert.Equal(expected, TabUrls.Safe(url));
 
     [Theory]
+    [InlineData("https://app.example.test/x", true)]
+    [InlineData(" http://192.168.1.10:8096 ", true)]
+    [InlineData("https://{domain}/{username}?g={group}", true)]
+    [InlineData("https://{username}.example.test/", true)]
+    [InlineData("http://[fe80::1]:8080/", true)]
+    [InlineData("https://user:pass@app.example.test/", true)]
+    [InlineData("//app.example.test/live", true)]
+    [InlineData("/sonarr/", true)]
+    [InlineData("plex local", false)]
+    [InlineData("plex", false)]
+    [InlineData("plex.example.test/web", false)]
+    [InlineData("192.168.1.10:8096", false)]
+    [InlineData("http://plex local/", false)]
+    [InlineData("https://", false)]
+    [InlineData("https:plex", false)]
+    [InlineData("{domain}/plex", false)]
+    [InlineData("javascript:alert(1)", false)]
+    public void Only_a_web_address_or_a_site_path_can_be_saved(string url, bool allowed)
+    {
+        Assert.Equal(allowed, TabUrls.IsAddress(url));
+        foreach (var type in new[] { TabType.Iframe, TabType.NewWindow })
+        {
+            Assert.Equal(allowed, TabRules.CheckUrls(new Tab { Name = "t", Type = type, Url = url }) is null);
+            Assert.Equal(allowed, TabRules.CheckUrls(new Tab { Name = "t", Type = type, Url = "https://app.example.test", LocalUrl = url }) is null);
+        }
+    }
+
+    [Fact]
+    public void A_homeport_page_keeps_its_organizr_address() =>
+        Assert.Null(TabRules.CheckUrls(new Tab { Name = "Home", Type = TabType.Internal, Url = "api/v2/page/homepage" }));
+
+    [Theory]
     [InlineData("plex", TabIcons.DashboardIconsBase + "plex.svg")]
     [InlineData("dashboard-icons::home-assistant", TabIcons.DashboardIconsBase + "home-assistant.svg")]
     [InlineData("plugins/images/tabs/sonarr.png", TabIcons.DashboardIconsBase + "sonarr.svg")]

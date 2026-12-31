@@ -241,7 +241,7 @@
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
             if (await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is not { } caller)
             {
-                Snackbar.Add(AdminError.NotAuthorized.Message, Severity.Error);
+                await ShowRefusalAsync(AdminError.NotAuthorized);
                 return null;
             }
 

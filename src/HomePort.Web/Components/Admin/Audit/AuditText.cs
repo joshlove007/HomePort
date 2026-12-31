@@ -198,6 +198,7 @@ internal static partial class AuditText
         ["apitoken.extend-high"] = "Extended a HIGH-RISK API token (admin:high)",
         ["apitoken.update"] = "Changed an API token's permissions or networks",
         ["apitoken.widened"] = "Widened an API token's access",
+        ["apitoken.never-expires"] = "Let an API token never expire",
         ["apitoken.trust-on"] = "Let an API token apply its changes without approval",
         ["apitoken.trust-off"] = "Required approval from an API token again",
         ["apitoken.trusted-apply"] = "Change applied without approval",

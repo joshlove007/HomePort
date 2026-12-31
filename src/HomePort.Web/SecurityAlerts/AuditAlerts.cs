@@ -111,6 +111,13 @@ internal static partial class AuditAlerts
                     entry.Time, "protection-off:token-widened:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
+            case ApiTokens.ApiTokensAdmin.NeverExpiresAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An API token never expires",
+                    $"{By(entry)} made an API token that never expires. It only works from the networks it's limited to, but there until someone revokes it. " +
+                    "Give it an end date or revoke it on the API tokens page if this wasn't planned.",
+                    entry.Time, "protection-off:token-never-expires:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
             case ApiTokens.ApiTokenTrust.AppliedAction:
                 // Fixed words and the token's number only: the entry holds names the token itself chose.
                 scan.Raise(new SecurityAlert(SecurityEvent.TrustedChange, "Rigging made a change without approval",

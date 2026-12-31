@@ -134,7 +134,7 @@
                         <MudText Typo="Typo.caption" Class="mud-text-secondary flex-grow-1" Style="overflow-wrap: anywhere; min-width: 8rem">@context.Url</MudText>
                         <MudText Typo="Typo.body2" Style="width: 10rem" Class="d-none d-md-block">@GroupLabel(context.GroupId, GroupName(context.GroupId))</MudText>
                         <MudTooltip Text="@(context.Enabled ? "Enabled" : "Disabled")">
-                            <MudSwitch T="bool" Value="context.Enabled" ValueChanged="enabled => SetEnabledAsync(context, enabled)" Color="Color.Primary"
+                            <MudSwitch @key="Refusals" T="bool" Value="context.Enabled" ValueChanged="enabled => SetEnabledAsync(context, enabled)" Color="Color.Primary"
                                        aria-label="@($"Enable {context.Name}")" />
                         </MudTooltip>
                         <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Name}")" OnClick="() => EditBookmarkAsync(context)" />
@@ -179,13 +179,28 @@
     {
         try
         {
-            return await ChangeAsync(change, success);
+            var error = await ChangeAsync(change, success);
+            if (error is not null)
+            {
+                await ReloadListsAsync();
+            }
+
+            return error;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             Snackbar.Add("That didn't work. Reload the page and try again.", Severity.Error);
             return new AdminError(StatusCodes.Status500InternalServerError, "Not saved");
         }
+    }
+
+    /// <summary>After a refused change: the lists as they are saved, keeping settings typed but not saved.</summary>
+    private async Task ReloadListsAsync()
+    {
+        var typed = (_pluginEnabled, _header, _showTitle);
+        await LoadAsync();
+        (_pluginEnabled, _header, _showTitle) = typed;
+        StateHasChanged();
     }
 
     /// <summary>Reads something for a dialog; null (after a message) when the database couldn't be read.</summary>

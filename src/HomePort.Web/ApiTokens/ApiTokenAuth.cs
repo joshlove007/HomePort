@@ -127,6 +127,9 @@ internal static partial class ApiTokenAuth
             { } owner when owner.GroupId != GroupLevels.Admin || owner.Locked || owner.Disabled => "owner is locked, disabled or no longer an admin",
             { } fenced when !string.IsNullOrWhiteSpace(fenced.AllowedNetworks) && !AllowedFrom(fenced.AllowedNetworks, AdminApi.ClientAddress.Verified(http)) =>
                 "not allowed from this address",
+            { } endless when endless.Expires == ApiToken.Never &&
+                ApiTokensAdmin.NeverExpiresRefusal(endless.Kind, ApiTokenScopes.Parse(endless.Scopes), endless.AllowedNetworks, endless.TrustedSince is not null) is not null =>
+                "it never expires, which its settings don't allow",
             { OwnerScope: { } limit } when ItemOwners.Parse(limit) is null => "its owner limit isn't one HomePort knows",
             _ => null,
         };

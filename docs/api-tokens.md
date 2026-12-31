@@ -4,14 +4,14 @@ Scoped tokens for scripts that call HomePort's Organizr-compatible API (`/api/v2
 that call HomePort's own [admin API](admin-api.md) (`/api/admin/v1/...`). They're a HomePort extra:
 Organizr only has one install-wide API key, which can do everything an admin can. That key still works exactly as
 before (Admin > Sign-in > Sign-in, "Organizr compatibility"), but **for scripts, use a token**: each one does only
-what its scopes allow, ends on a date you choose, names itself in the audit log and can be revoked on its own.
+what its scopes allow, ends on a date you choose (a service token can be set to [never expire](#tokens-that-never-expire)), names itself in the audit log and can be revoked on its own.
 
 ## Making a token
 
 Admin > Access > **API tokens** (Admins only), **New token**:
 
 - **Name**: what uses it ("NAS secret rotation"). The audit log names the caller `API token: <name>`.
-- **Works for**: 1 to 365 days, 90 by default. Every token ends; make a new one before it does.
+- **Works for**: 1 to 365 days, 90 by default. A token ends then; extend it or make a new one before it does.
 - **Scopes**: one or more of the table below, and of the [admin API's](admin-api.md#scopes) (`read`, `config:apply`, ...)
   for HomePort's own API under `/api/admin/v1`.
 - **Only from** (optional): networks it may be used from, like `192.168.1.0/24`.
@@ -52,6 +52,33 @@ Widening raises a security alert, and narrowing away from `config:plan` and `con
 **Expiry** (on your own tokens) pushes a token's end date out to up to its kind's longest life from today (30 days
 for an agent's, a year otherwise), so whatever uses it needs no new token; an `admin:high` one gets another 24 hours
 after you confirm it's you. **Revoke** stops it at once and asks for confirmation; any Admin can revoke it.
+
+## Tokens that never expire
+
+A service that runs for good, like Rigging, can have a token without an end date, so it never needs rotating. Tick
+**Never expires** when making a service integration's token, or open one and use **Never expire** under *Expiry*. Both ask
+you to [confirm it's you](sso.md#confirming-sensitive-actions). A stolen token like this would work for good, so:
+
+- only a **service token** can have it (not a script's or an AI agent's, and not one with `logbook:write`, which always
+  ends within a year);
+- it must be limited to **Only from** networks. You can change them later but not remove them. Private networks can be any
+  size (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, IPv6 `fc00::/7`, link-local and loopback). Public ones can be at
+  most a `/24` for IPv4 or a `/48` for IPv6, so that even ten of them cover only a few places. Anything else counts as
+  public, `100.64.0.0/10` (carrier NAT, Tailscale) included: list the device's own address there. IPv4 addresses
+  written as IPv6 (`::ffff:203.0.113.0/120`) follow the IPv4 limit;
+- it can't have [Apply without approval](#apply-without-approval) or `admin:high`. While one is on, the other is refused,
+  whichever comes second.
+
+HomePort checks the network rule again each time such a token is used. The list and the token's page show it as never
+expiring, and there's no reminder for it. Making one is audited (`apitoken.never-expires`, next to `apitoken.create` or
+`apitoken.extend`) and raises a security alert.
+
+**Revoke** on its page works at once, without asking again. To give it an end date instead, use **Set end date** under
+*Expiry*. After a [backup restore](backup.md) it ends in 90 days, in case it was revoked after the backup was made; turn
+**Never expire** on again if you still want it.
+
+On the server, `admin create-token --service ... --owns ... --from <networks> --never-expires` makes one
+([admin-cli.md](admin-cli.md)).
 
 ## Apply without approval
 

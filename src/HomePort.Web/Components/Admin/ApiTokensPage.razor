@@ -13,7 +13,7 @@
 <PageTitle>API tokens · Admin · HomePort</PageTitle>
 
 <AdminPageShell Title="API tokens" Wide="true" Docs="api-tokens.md"
-                Description="Tokens for scripts and AI agents that call HomePort's APIs. Each one does only what its scopes allow and stops working on its end date.">
+                Description="Tokens for scripts and AI agents that call HomePort's APIs. Each one does only what its scopes allow and stops working on its end date, unless you let a service token never expire.">
 <Actions>
     <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.SmartToy" OnClick="OpenAgentForm" Disabled="_showForm" id="hp-token-agent">For an AI agent</MudButton>
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="OpenForm" Disabled="_showForm">New token</MudButton>
@@ -33,6 +33,7 @@
     </p>
     <p>
         A token stops working when it ends, when it's revoked, and when the admin who made it is no longer an Admin or is locked or disabled.
+        A service token limited to the networks it's used from can be set to never expire; it can't have Apply without approval then.
         After @ApiTokenAuth.FailureLimit wrong tokens from one address in @((int)ApiTokenAuth.FailureWindow.TotalMinutes) minutes, that
         address is refused for a while.
     </p>
@@ -113,8 +114,15 @@
                     </div>
                 }
                 <MudNumericField T="int" Immediate="true" Value="_form.Days" ValueChanged="days => _form.ChosenDays = days" Label="Works for" Min="1" Max="MaxDays"
-                                 Adornment="Adornment.End" AdornmentText="days" Disabled="High"
+                                 Adornment="Adornment.End" AdornmentText="days" Disabled="@(High || Never)"
                                  HelperText="@ExpiryHint" />
+                @if (CanNeverExpire)
+                {
+                    <MudCheckBox T="bool" @bind-Value="_never" Dense="true" Color="Color.Primary" id="hp-token-never">
+                        <span class="hp-choice-name">Never expires</span>
+                        <span class="hp-choice-hint">For a service that runs for good. Limit it below to the networks it's used from; it can't have Apply without approval.</span>
+                    </MudCheckBox>
+                }
                 @if (!_agent)
                 {
                     <fieldset class="hp-frame-choices hp-scope-choices">
@@ -157,18 +165,26 @@
                         }
                     }
                 </fieldset>
-                <MudTextField T="string" Immediate="true" @bind-Value="_networks" Label="Only from (optional)"
-                              HelperText="Networks it may be used from, like 192.168.1.0/24, separated by spaces. Empty: anywhere." />
+                <MudTextField T="string" Immediate="true" @bind-Value="_networks" Label="@(Never ? "Only from (needed: it never expires)" : "Only from (optional)")"
+                              HelperText="@(Never ? "Networks it may be used from, like 192.168.1.10/32, separated by spaces. " + ApiTokensAdmin.NeverExpiresNetworksHint
+                                  : "Networks it may be used from, like 192.168.1.0/24, separated by spaces. Empty: anywhere.")" />
                 @if (High)
                 {
                     <MudAlert Severity="Severity.Warning" Dense="true">
                         admin:high lets the token make High-risk changes (sign-in, Admins, who gets through the gate) without asking you. It ends after 24 hours.
                     </MudAlert>
-                    <StepUpField @key="_attempt" @bind-Code="_code" @bind-Ready="_highReady" ConfirmLabel="Yes, make an admin:high token" />
+                    <StepUpField @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, make an admin:high token" />
+                }
+                @if (Never)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true">
+                        This token works from those networks until someone revokes it. Making it raises a security alert.
+                    </MudAlert>
+                    <StepUpField @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, make a token that never expires" />
                 }
             </MudStack>
             <MudStack Row="true" Spacing="2" Class="mt-3">
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CreateAsync" Disabled="@(_busy || (High && !_highReady))">Create token</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CreateAsync" Disabled="@(_busy || ((High || Never) && !_confirmReady))">Create token</MudButton>
                 <MudButton Variant="Variant.Text" OnClick="CloseForm" Disabled="_busy">Cancel</MudButton>
             </MudStack>
         </MudPaper>
@@ -215,7 +231,8 @@
     private bool _showForm;
     private string? _name;
     private ApiTokenForm _form = new(ApiTokenRules.DefaultDays, []);
-    private bool _highReady;
+    private bool _never;
+    private bool _confirmReady;
     private int _attempt;
     private bool _agent;
     private string _kind = ApiToken.KindAgent;
@@ -227,11 +244,16 @@
 
     private bool High => _form.High;
 
+    private bool CanNeverExpire => _agent && _kind == ApiToken.KindService && !_form.Scopes.Contains(AgentScopes.LogbookWrite);
+
+    private bool Never => _never && CanNeverExpire;
+
     private int MaxDays => _agent && _kind == ApiToken.KindAgent ? ApiTokensAdmin.AgentMaxDays : ApiTokenRules.MaxDays;
 
     private void KindChanged(string kind)
     {
         _kind = kind;
+        _never = false;
         // A service reads and proposes; applying without a person's approval is an explicit choice.
         _form = kind == ApiToken.KindService
             ? new ApiTokenForm(ApiTokensAdmin.ServiceDefaultDays, AdminTokenCommand.ServiceDefaults)
@@ -269,6 +291,7 @@
 
     private string ExpiryHint =>
         High ? "admin:high tokens end after 24 hours."
+        : Never ? "Never expires."
         : _form.Days >= 1 && _form.Days <= MaxDays
             ? (_agent && _kind == ApiToken.KindAgent
                 ? $"Ends {_now.AddDays(_form.Days):d MMM yyyy}. Default {ApiTokensAdmin.AgentDefaultDays} days, at most {ApiTokensAdmin.AgentMaxDays}."
@@ -317,7 +340,8 @@
         _agentName = null;
         _networks = null;
         _code = null;
-        _highReady = false;
+        _never = false;
+        _confirmReady = false;
         _attempt++;
         _form = agent ? new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentDefaults) : new ApiTokenForm(ApiTokenRules.DefaultDays, []);
         _showForm = true;
@@ -344,6 +368,7 @@
             AgentName = _agentName,
             OwnerScope = _agent && _kind == ApiToken.KindService ? _ownerScope : null,
             AllowedNetworks = _networks,
+            NeverExpires = Never,
             TwoFactorCode = _code,
         };
         // A code works once; the next try needs the next one.
@@ -368,7 +393,7 @@
         {
             _busy = false;
             // A code and a tick each work once.
-            _highReady = false;
+            _confirmReady = false;
             _attempt++;
         }
     }
@@ -444,6 +469,11 @@
                         {
                             <StatusBadge Status="AdminStatus.Off" Label="Expired" />
                             <span class="hp-token-end">@EndDate(token.Expires)</span>
+                        }
+                        else if (token.NeverExpires)
+                        {
+                            <StatusBadge Status="AdminStatus.Ok" Label="Active" />
+                            <span class="hp-token-end">never expires</span>
                         }
                         else
                         {

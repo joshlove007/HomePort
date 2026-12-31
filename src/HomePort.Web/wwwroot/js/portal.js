@@ -416,6 +416,15 @@
     }
   };
 
+  // HomePort itself came back instead of an app: the tab's address is a page of HomePort's, or one it doesn't have.
+  const showsHomePort = frame => {
+    try {
+      return !!frame.contentDocument?.querySelector('.hp-portal, .hp-admin');
+    } catch {
+      return false;
+    }
+  };
+
   // A docked app stays covered until it says which page it's on, for 1.5 seconds at most from its hello or its frame's
   // load, whichever came first, so neither the wrong theme nor its own menu flashes (protocol §7.6). Its hello proves
   // it loaded, so the usual loading timers stop.
@@ -441,6 +450,12 @@
     stopWatch(pane);
     if (leftBlank(frame)) {
       fail(pane, 'blocked');
+      return;
+    }
+    // Emptied, so the HomePort inside doesn't go on running (and loading its own tabs) behind the card.
+    if (showsHomePort(frame)) {
+      fail(pane, 'homeport');
+      frame.src = 'about:blank';
       return;
     }
     // A failure stays: a late page from an app the server called down may well be the browser's error page. A page

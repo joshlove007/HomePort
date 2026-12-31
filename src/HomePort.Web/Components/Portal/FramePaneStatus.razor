@@ -4,7 +4,7 @@
    Without JavaScript neither shows. A browser can't tell HomePort why a cross-origin app didn't show (one that refuses
    to be framed, or the browser's own error page, looks like any other page), so the reasons are the ones it can
    detect: the server saying the app isn't answering (Tabs/TabReachability.cs), an http:// app inside
-   an https:// portal, or a server hint (data-frame-hint="blocked" on the pane). An app on the viewer's own computer
+   an https:// portal, HomePort itself instead of an app, or a server hint (data-frame-hint="blocked" on the pane). An app on the viewer's own computer
    (localhost, 127.x) can't be checked at all, so it gets a placeholder with a choice ("local") instead of the browser's
    white error page. *@
 <div class="hp-pane-loading" role="status">
@@ -20,10 +20,12 @@
         <h2 data-hp-reason="insecure">@Tab.Name didn't load here</h2>
         <h2 data-hp-reason="blocked" hidden>@Tab.Name can't be shown inside HomePort</h2>
         <h2 data-hp-reason="down" hidden>@Tab.Name isn't answering</h2>
+        <h2 data-hp-reason="homeport" hidden>@Tab.Name opens HomePort, not an app</h2>
         <h2 data-hp-reason="local" hidden>Is @Tab.Name running on this computer?</h2>
         <p class="hp-muted" data-hp-reason="down" hidden>HomePort couldn't reach it just now. It may be stopped or restarting.</p>
         <p class="hp-muted" data-hp-reason="insecure" hidden>Its address starts with http://, and browsers don't show an insecure page inside a secure one.</p>
         <p class="hp-muted" data-hp-reason="blocked" hidden>It doesn't allow being shown inside another site, so it only opens in its own window.</p>
+        <p class="hp-muted" data-hp-reason="homeport" hidden>This tab's address leads back to HomePort. It needs the app's own address, such as https://plex.example.com.</p>
         <p class="hp-muted" data-hp-reason="local" hidden>Its address is the computer you're using, which HomePort can't check. If it runs here, show it; if not, you'd only see the browser's error page.</p>
         <div class="hp-pane-actions">
             <a class="hp-button" href="@(Url ?? Tab.Url)" target="_blank" rel="noopener" data-hp-pane-newwindow>
