@@ -7,7 +7,10 @@ using System.Text.Json.Nodes;
 
 namespace HomePort.Web.Auth;
 
-/// <summary>What an Organizr-compatible session token says. <see cref="SessionId"/> names the HomePort session behind it.</summary>
+/// <summary>
+/// What an Organizr-compatible session token says. <see cref="SessionId"/> names the HomePort session behind it, and
+/// <see cref="PlainHost"/> the host it was issued for over plain http (null over https, and in older tokens).
+/// </summary>
 internal sealed record CompatTokenClaims(
     int UserId,
     string Name,
@@ -17,7 +20,8 @@ internal sealed record CompatTokenClaims(
     int GroupId,
     string? SessionId,
     DateTimeOffset IssuedAt,
-    DateTimeOffset Expires);
+    DateTimeOffset Expires,
+    string? PlainHost = null);
 
 /// <summary>
 /// The token in the <c>organizr_token_&lt;uuid&gt;</c> cookie: an HS256 JWT with the claims docs/spec/auth-and-sso.md §3
@@ -53,6 +57,10 @@ internal static class CompatToken
             ["userID"] = claims.UserId,
             ["sid"] = claims.SessionId,
         };
+        if (claims.PlainHost is not null)
+        {
+            payload["http"] = claims.PlainHost;
+        }
 
         var signingInput = Base64Url.EncodeToString(Header) + "." + Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(payload));
         return signingInput + "." + Base64Url.EncodeToString(Sign(signingInput, key));
@@ -108,7 +116,8 @@ internal static class CompatToken
                 (int)(Number(root, "groupID") ?? 0),
                 Text(root, "sid"),
                 issued,
-                expiry);
+                expiry,
+                Text(root, "http"));
         }
         catch (Exception exception) when (exception is JsonException or FormatException or ArgumentOutOfRangeException)
         {

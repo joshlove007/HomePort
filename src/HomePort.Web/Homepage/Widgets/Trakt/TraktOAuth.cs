@@ -46,7 +46,7 @@ internal static partial class TraktOAuth
 
     /// <summary>HomePort's base URL ending in <c>/</c>: the configured public URL, else the one this request came in on.</summary>
     public static string BaseUrl(HttpContext http) =>
-        http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl is { Length: > 0 } publicUrl && !string.IsNullOrWhiteSpace(publicUrl)
+        http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http) is { Length: > 0 } publicUrl && !string.IsNullOrWhiteSpace(publicUrl)
             ? publicUrl.Trim().TrimEnd('/') + "/"
             : $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/";
 
@@ -104,7 +104,7 @@ internal static partial class TraktOAuth
         var state = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var redirectUri = RedirectUri(BaseUrl(http));
         http.RequestServices.GetRequiredService<TraktLinkStates>().Issue(state);
-        http.Response.Cookies.Append(CookieName, Protector(http).Protect($"{caller.Id}\n{state}\n{redirectUri}", LinkLifetime), CookieOptions(http));
+        FlowCookies.Append(http, CookieName, Protector(http).Protect($"{caller.Id}\n{state}\n{redirectUri}", LinkLifetime), CookieOptions(http));
         return Results.Redirect(QueryHelpers.AddQueryString(TraktClient.AuthorizeUrl, new Dictionary<string, string?>
         {
             ["response_type"] = "code",
@@ -182,7 +182,7 @@ internal static partial class TraktOAuth
     /// </summary>
     private static string? OnPublicHost(HttpContext http)
     {
-        var publicUrl = http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl;
+        var publicUrl = http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http);
         if (string.IsNullOrWhiteSpace(publicUrl) || !Uri.TryCreate(publicUrl.Trim(), UriKind.Absolute, out var portal))
         {
             return null;
@@ -209,7 +209,7 @@ internal static partial class TraktOAuth
 
     /// <summary>Whether the request came in on the public URL's host (false when there's no public URL).</summary>
     private static bool IsPublicHost(HttpContext http) =>
-        http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl is { } publicUrl &&
+        http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http) is { } publicUrl &&
         Uri.TryCreate(publicUrl.Trim(), UriKind.Absolute, out var portal) && IsPublicHost(http, portal);
 
     /// <summary>
@@ -237,8 +237,8 @@ internal static partial class TraktOAuth
     /// <summary>The pending link from the cookie, which is deleted: each one is used once.</summary>
     private static (int UserId, string State, string RedirectUri)? TakeLink(HttpContext http)
     {
-        var cookie = http.Request.Cookies[CookieName];
-        http.Response.Cookies.Delete(CookieName, CookieOptions(http));
+        var cookie = FlowCookies.Read(http, CookieName);
+        FlowCookies.Delete(http, CookieName, CookieOptions(http));
         if (string.IsNullOrEmpty(cookie))
         {
             return null;

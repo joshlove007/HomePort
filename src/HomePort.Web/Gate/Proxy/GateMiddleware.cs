@@ -67,7 +67,7 @@ internal static partial class GateMiddleware
             {
                 if (measure is not null)
                 {
-                    accessLog.Finish(context, route, measure, options.GetTrustedProxyNetworks(), failed);
+                    accessLog.Finish(context, route, measure, TrustedProxy.Networks(context, options), failed);
                 }
             }
         });
@@ -109,7 +109,7 @@ internal static partial class GateMiddleware
         // A LAN-only app or path has nothing for anyone else, the gate's own paths (handshake, bar script) included.
         var appPath = route.AppPath(context.Request.Path);
         var lanOnly = GatePathRules.Access(route, appPath).LanOnly;
-        if (lanOnly && !GateRules.IsLan(route, context, options.GetTrustedProxyNetworks()))
+        if (lanOnly && !GateRules.IsLan(route, context, TrustedProxy.Networks(context, options)))
         {
             await RefuseOffLanAsync(context, route);
             return;
@@ -205,7 +205,7 @@ internal static partial class GateMiddleware
 
         var services = http.RequestServices;
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(GateMiddleware).FullName!);
-        var trusted = services.GetRequiredService<HomePortOptions>().GetTrustedProxyNetworks();
+        var trusted = TrustedProxy.Networks(http, services.GetRequiredService<HomePortOptions>());
         var access = GatePathRules.Access(route, route.AppPath(http.Request.Path));
         var lan = (access.LanOnly || access.Need == GateNeed.SignInUnlessLan) && GateRules.IsLan(route, http, trusted);
         if (GateDockCors.IsPreflight(http.Request) && await Dock.DockGate.PairingAsync(http, route) is not null)
