@@ -41,7 +41,10 @@
     console.info(`HomePort connection: ${state}${currentAttempt ? ` (try ${currentAttempt})` : ''}`);
     switch (state) {
       case 'rejected':
-        location.reload();
+        // js/restart.js reloads once the new process is ready.
+        if (!document.querySelector('.hp-restart[data-state]')) {
+          location.reload();
+        }
         break;
       case 'show':
         lost('lost');

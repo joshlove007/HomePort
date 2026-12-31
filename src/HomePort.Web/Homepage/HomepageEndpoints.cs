@@ -45,6 +45,7 @@ internal static partial class HomepageEndpoints
         }
 
         var caller = CurrentUser.From(http);
+        var print = WidgetPrints.Want(http, widget.Type);
         var (context, failure) = await HomepageGate.CheckAsync(http, widget, caller.GroupId);
         if (failure is not null)
         {
@@ -66,11 +67,11 @@ internal static partial class HomepageEndpoints
             // separately, or that skipped its read, says nothing about its app.
             if (CarriesFailure(json))
             {
-                http.RequestServices.GetService<WidgetHealth>()?.Failed(widget.Type);
+                await RecordAsync(http, widget.Type, ok: false, print);
             }
             else if (upstream.Seen)
             {
-                http.RequestServices.GetService<WidgetHealth>()?.Succeeded(widget.Type);
+                await RecordAsync(http, widget.Type, ok: true, print);
             }
 
             return Results.Json(json, options);
@@ -79,7 +80,7 @@ internal static partial class HomepageEndpoints
         {
             // The exception text can carry the upstream URL (and with it a token), so only its type is logged.
             LogLoadFailed(loggers.CreateLogger(typeof(HomepageEndpoints)), widget.Type, exception.GetType().Name);
-            http.RequestServices.GetService<WidgetHealth>()?.Failed(widget.Type);
+            await RecordAsync(http, widget.Type, ok: false, print);
             return Error(StatusCodes.Status502BadGateway, $"{widget.Title} couldn't be reached.");
         }
     }
@@ -116,8 +117,9 @@ internal static partial class HomepageEndpoints
         builder.AddEndpointFilter(async (context, next) =>
         {
             var http = context.HttpContext;
-            var health = IsDataLoad(http.Request.Method, http.GetEndpoint()) ? http.RequestServices.GetService<WidgetHealth>() : null;
-            var upstream = health is null ? null : UpstreamReads.Watch(http);
+            var health = IsDataLoad(http.Request.Method, http.GetEndpoint());
+            var upstream = health ? UpstreamReads.Watch(http) : null;
+            var print = health ? WidgetPrints.Want(http, type) : null;
             try
             {
                 var result = await next(context);
@@ -126,12 +128,16 @@ internal static partial class HomepageEndpoints
                     // The route said it failed (a compat 401/422 from the app, see UpstreamReads.Failed), or it answered
                     // 200 with a failure, or a 5xx.
                     case var _ when upstream?.Failed == true:
-                    case null or < 400 when health is not null && CarriesFailure(result, http):
+                    case null or < 400 when health && CarriesFailure(result, http):
                     case >= 500:
-                        health?.Failed(type);
+                        if (health)
+                        {
+                            await RecordAsync(http, type, ok: false, print);
+                        }
+
                         break;
                     case null or < 400 when upstream?.Seen == true:
-                        health?.Succeeded(type);
+                        await RecordAsync(http, type, ok: true, print);
                         break;
                 }
 
@@ -140,7 +146,11 @@ internal static partial class HomepageEndpoints
             catch (Exception exception) when (IsWidgetFailure(exception, http))
             {
                 LogLoadFailed(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(HomepageEndpoints)), type, exception.GetType().Name);
-                health?.Failed(type);
+                if (health)
+                {
+                    await RecordAsync(http, type, ok: false, print);
+                }
+
                 if (http.Request.Path.StartsWithSegments(CompatEndpoints.BasePath))
                 {
                     return OrganizrResponse.Error(CompatFailureMessage, StatusCodes.Status500InternalServerError);
@@ -150,6 +160,14 @@ internal static partial class HomepageEndpoints
                 return Error(StatusCodes.Status502BadGateway, $"{title} couldn't be reached.");
             }
         });
+
+    private static async Task RecordAsync(HttpContext http, string type, bool ok, WantedPrint? print)
+    {
+        if (http.RequestServices.GetService<WidgetHealth>() is { } health && http.RequestServices.GetService<WidgetPrints>() is { } prints)
+        {
+            health.Loaded(type, ok, await prints.IfCurrentAsync(type, print?.Print, health));
+        }
+    }
 
     // Route words that mark a lookup or a check rather than a card's data.
     private static readonly string[] NotDataLoads = ["test", "search", "metadata", "names"];

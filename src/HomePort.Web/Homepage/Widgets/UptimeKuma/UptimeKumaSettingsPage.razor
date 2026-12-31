@@ -10,6 +10,7 @@
 @inject IServiceScopeFactory ScopeFactory
 @inject IDataProtectionProvider Protection
 @inject ILogger<SecretStore> SecretLogger
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>Uptime Kuma · Homepage · Admin · HomePort</PageTitle>
 
@@ -54,10 +55,7 @@
                 </MudCardActions>
             </MudCard>
 
-            @if (_test is { } test)
-            {
-                <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
-            }
+            <ConnectionResult Result="_test" Test="Connection" />
         }
 
         <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
@@ -81,6 +79,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         (_form, var hasKey) = await ReadAsync(async db =>
             (await new SettingsStore(db, Time).GetAsync<UptimeKumaSettings>(UptimeKumaSettings.Section),
              await Secrets(db).ExistsAsync(UptimeKumaSettings.ApiKeySecret)));
@@ -117,6 +116,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(Snapshot));
         try
         {
             _form!.RefreshMs = _refreshSeconds * 1000;

@@ -7,6 +7,7 @@
 @using HomePort.Integrations.Ombi
 @using HomePort.Web.Admin
 @using Microsoft.EntityFrameworkCore
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>Ombi requests · Homepage · Admin · HomePort</PageTitle>
 
@@ -68,10 +69,7 @@
                 </MudCardActions>
             </MudCard>
 
-            @if (_test is { } test)
-            {
-                <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)">@test.Message</MudAlert>
-            }
+            <ConnectionResult Result="_test" Test="Connection" />
         }
 
         <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
@@ -96,6 +94,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();
@@ -155,6 +154,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(Snapshot));
         try
         {
             _form!.RefreshMs = _refreshSeconds * 1000;

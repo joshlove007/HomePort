@@ -16,7 +16,7 @@ public sealed partial class TraktWidget
     public const string SettingsPagePath = "/admin/homepage/trakt";
 
     internal static readonly UpcomingText Text = new("Trakt", "episodes or movies",
-        "Trakt didn't accept the linked account. Connect it again on the Trakt settings page.", "Connect a Trakt account.", "Trakt calendars");
+        "Trakt didn't accept the linked account. Link it again on the Trakt settings page.", "Link a Trakt account.", "Trakt calendars");
 
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {

@@ -38,6 +38,7 @@
   "AppDown": "(hors ligne)",
   "AppUnknown": "(état inconnu)",
   "AppOff": "(désactivée, en maintenance)",
+  "AppDisabled": "(désactivée)",
   "Off": "Désactivée",
   "InMaintenance": "En maintenance",
   "Theme": "Thème",

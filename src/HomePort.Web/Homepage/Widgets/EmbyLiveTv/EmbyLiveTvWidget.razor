@@ -1,5 +1,5 @@
 @attribute [HomepageWidget(TypeId, "Emby Live TV", Order = 46, RefreshSeconds = 60, EnabledKey = "homepageEmbyLiveTVTrackerEnabled",
-    Icon = "dashboard-icons::emby", SettingsPage = SettingsPagePath, Description = "What Emby's Live TV is recording, what's scheduled and what it recorded last.")]
+    Icon = "dashboard-icons::emby", AlsoReads = [HomePort.Integrations.Emby.EmbySettings.Section], SettingsPage = SettingsPagePath, Description = "What Emby's Live TV is recording, what's scheduled and what it recorded last.")]
 @inherits HomepageWidgetComponent
 
 @* Filled in by homepage.js from EmbyLiveTvCard's JSON. Times are in HomePort's time zone; the API key stays on the server. *@

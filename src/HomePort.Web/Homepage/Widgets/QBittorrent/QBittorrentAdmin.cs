@@ -159,7 +159,7 @@ internal static partial class QBittorrentAdmin
 
         if (connection && (settings.Username?.Length ?? 0) > 200)
         {
-            return AdminError.Invalid("Username");
+            return AdminError.Invalid("User name");
         }
 
         return settings.RefreshMs is 0 or (>= HomepageCards.MinRefreshMs and <= MaxRefreshMs)

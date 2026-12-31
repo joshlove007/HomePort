@@ -51,7 +51,8 @@ public sealed class HomepageAdminTests : IDisposable
             await new SettingsStore(db, TimeProvider.System).SaveAsync("homepage.pihole",
                 new Dictionary<string, System.Text.Json.Nodes.JsonNode?> { ["url"] = "http://pi.hole.test" }, Cancel);
         });
-        _factory.Services.GetRequiredService<WidgetHealth>().Failed("pihole");
+        var print = await _factory.QueryAsync(db => _factory.Services.GetRequiredService<WidgetPrints>().ReadAsync(db, "pihole", Cancel));
+        _factory.Services.GetRequiredService<WidgetHealth>().Loaded("pihole", ok: false, print);
         using var coAdmin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("hp-status", GroupLevels.CoAdmin));
 
         using var response = await coAdmin.GetAsync(new Uri("/admin/homepage", UriKind.Relative), Cancel);

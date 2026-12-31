@@ -6,6 +6,7 @@
 @inject IServiceScopeFactory ScopeFactory
 @inject IDataProtectionProvider Protection
 @inject ILogger<SecretStore> SecretLog
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 @* The settings form of CouchPotato and SickRage: where HomePort reaches the app and its API key, admin-only like the
    Sonarr page. Saved with the unsaved-changes bar; the test button tries what's typed without saving it. *@
@@ -38,10 +39,7 @@
                 <div class="mt-4">
                     <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin">Test connection</MudButton>
                 </div>
-                @if (_test is { } test)
-                {
-                    <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@test.Message</MudAlert>
-                }
+                <ConnectionResult Result="_test" Test="Connection" Class="mt-4" />
             </MudPaper>
             <UnsavedChangesBar Dirty="_isAdmin && _saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
         }
@@ -61,6 +59,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         var (settings, hasToken) = await ReadAsync(async db =>
         {
             var store = new SettingsStore(db, Time);
@@ -92,6 +91,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_isAdmin && _saved.IsDirty(_form));
         try
         {
             // A fresh scope per test; KeyedAppAdmin checks the caller again first, as for every change.

@@ -49,7 +49,7 @@ else
                     <a class="hp-access-provider-name hp-access-provider-link" href="@($"/admin/oidc/{preset.Id}")">@name</a>
                     <div class="hp-access-person-email">@Kind(preset.Id)</div>
                     <div class="hp-access-methods mt-2">
-                        <StatusBadge Status="state.Status" Label="@state.Word" Detail="@state.Detail" />
+                        <StatusBadge Status="state.Status" Label="@state.Word" Detail="@state.Detail" Unknown="Not tried yet" Title="@state.Why" />
                         @if (state.Needs is not null)
                         {
                             <span class="hp-access-needs">@state.Needs</span>
@@ -63,7 +63,7 @@ else
                     </div>
                 </div>
                 <MudIcon Icon="@Icons.Material.Filled.ChevronRight" Class="hp-access-provider-go" aria-hidden="true" />
-                @if (state.Status == AdminStatus.Ok && _config.IsUsable(preset.Id) && !_myLinks.Any(l => l.Provider == preset.Id))
+                @if (state.On && _config.IsUsable(preset.Id) && !_myLinks.Any(l => l.Provider == preset.Id))
                 {
                     <div class="hp-access-provider-actions">
                         <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="() => AccountLinkEndpoints.Open(Navigation, AccountLinkEndpoints.AskLink, preset.Id)" aria-label="@($"Link my account to {name}")">Link my account</MudButton>
@@ -171,6 +171,7 @@ else
     private OidcSettings? _settings;
     private List<GroupMappingRow> _mappingRows = [];
     private IReadOnlyList<OidcExpiryWarning> _expiry = [];
+    private IReadOnlySet<string> _tried = new HashSet<string>();
     private List<Group> _groups = [];
     private List<ExternalLogin> _myLinks = [];
     private CurrentUser _caller = CurrentUser.Guest;
@@ -203,26 +204,33 @@ else
     private string DefaultGroupName => _groups.FirstOrDefault(g => g.IsDefault)?.Name ?? GroupName(GroupLevels.User);
 
     /// <summary>A provider's state on its card, in the single sign-on page's own words with the shared status colours.</summary>
-    internal sealed record ProviderState(AdminStatus Status, string Word, string? Detail = null)
+    internal sealed record ProviderState(AdminStatus? Status, string? Word, string? Detail = null)
     {
+        /// <summary>On the sign-in page, as far as HomePort knows working.</summary>
+        public bool On => Status is null or AdminStatus.Ok;
+
+        /// <summary>Why there's only a dash, on hover.</summary>
+        public string? Why => Status is null ? "HomePort has no sign-in with it on record since its settings were last saved. Sign in with it to find out whether it works." : null;
+
         /// <summary>What a provider that isn't set up still needs, as a line under its status: "Needs a client ID."</summary>
         public string? Needs { get; init; }
     }
 
     /// <summary>
-    /// Not set up (off, and missing what sign-in needs), Off (switched off, or every provider paused), Needs a client ID
-    /// (or whatever else it lacks: on, but sign-in can't start), Error (its client secret or certificate has expired, so
-    /// sign-in fails) or Ready (on the sign-in page).
+    /// Off (switched off, or every provider paused), Needs setup (on, but sign-in can't start without what it lacks),
+    /// Problem (its client secret or certificate has expired, so sign-in fails), OK (somebody signed in with it as it's set
+    /// up now) or, until then, a dash.
     /// </summary>
-    internal static ProviderState StateOf(OidcPreset preset, OidcProviderSettings provider, bool ssoEnabled, bool credentialExpired)
+    internal static ProviderState StateOf(OidcPreset preset, OidcProviderSettings provider, bool ssoEnabled, bool credentialExpired, bool tried)
     {
         var missing = Missing(preset, provider);
         return !provider.Enabled
-            ? missing.Count > 0 ? new(AdminStatus.Off, "Not set up") { Needs = $"Needs {Sentence(missing)}." } : new(AdminStatus.Off, "Off", "set up, turned off")
-            : missing.Count > 0 ? new(AdminStatus.NeedsSetup, "Needs " + Sentence(missing))
+            ? missing.Count > 0 ? new(AdminStatus.Off, "Off") { Needs = $"Needs {Sentence(missing)}." } : new(AdminStatus.Off, "Off", "set up, turned off")
+            : missing.Count > 0 ? new(AdminStatus.NeedsSetup, "Needs setup") { Needs = $"Needs {Sentence(missing)}." }
             : !ssoEnabled ? new(AdminStatus.Off, "Off", "single sign-on is paused")
-            : credentialExpired ? new(AdminStatus.Problem, "Error")
-            : new(AdminStatus.Ok, "Ready");
+            : credentialExpired ? new(AdminStatus.Problem, "Problem", "its secret or certificate has expired")
+            : tried ? new(AdminStatus.Ok, "OK")
+            : new(null, null);
     }
 
     /// <summary>What sign-in with the provider still needs from its page: where the provider is, and HomePort's client ID there.</summary>
@@ -245,7 +253,7 @@ else
     private static string Sentence(List<string> items) => items.Count == 1 ? items[0] : $"{string.Join(", ", items[..^1])} and {items[^1]}";
 
     private ProviderState State(OidcPreset preset, OidcProviderSettings provider) =>
-        StateOf(preset, provider, _settings!.Enabled, _expiry.Any(w => w.ProviderId == preset.Id && w.DaysLeft < 0));
+        StateOf(preset, provider, _settings!.Enabled, _expiry.Any(w => w.ProviderId == preset.Id && w.DaysLeft < 0), _tried.Contains(preset.Id));
 
     /// <summary>The generic entry is "Other OpenID Connect" here until it's given a name: "Single sign-on" is this page's title.</summary>
     internal static string AdminName(OidcPreset preset, OidcProviderSettings provider) =>
@@ -281,6 +289,7 @@ else
         _stored = await ReadStoredAsync();
         _mappingRows = GroupMappingRows.From(_settings.GroupMappings);
         _expiry = OidcExpiry.All(_config, Certificates.Current, Time.GetUtcNow().UtcDateTime);
+        _tried = await OidcTried.ReadAsync(db, CancellationToken.None);
         _groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
         _myLinks = await db.ExternalLogins.AsNoTracking()
             .Where(l => l.UserId == _caller.Id && !ExternalLoginKinds.NotSso.Contains(l.Provider))
@@ -301,9 +310,9 @@ else
     private RenderFragment ShipCard() => __builder =>
     {
         var provider = _ship is null ? null : _config!.GetProvider(_ship.Id);
-        var state = _ship is null ? new ProviderState(AdminStatus.Off, "Not set up") : State(_ship, provider!);
-        var canLink = _ship is not null && state.Status == AdminStatus.Ok && !_myLinks.Any(l => l.Provider == _ship.Id);
-        <ShipSignOnCard ProviderId="@_ship?.Id" Status="state.Status" Word="@state.Word" Needs="@state.Needs" Layout="@_layout" IsAdmin="_isAdmin"
+        var state = _ship is null ? new ProviderState(AdminStatus.Off, "Off") : State(_ship, provider!);
+        var canLink = _ship is not null && state.On && !_myLinks.Any(l => l.Provider == _ship.Id);
+        <ShipSignOnCard ProviderId="@_ship?.Id" Status="state.Status" Word="@state.Word" Why="@state.Why" Needs="@state.Needs" Layout="@_layout" IsAdmin="_isAdmin"
                         Detail="@(_ship is null || _ship.Id == OidcPresets.Ship ? state.Detail : $"through {AdminName(_ship, provider!)}")"
                         CanLink="canLink" />
     };

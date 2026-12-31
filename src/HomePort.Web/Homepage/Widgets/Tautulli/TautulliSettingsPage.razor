@@ -8,6 +8,7 @@
 @using HomePort.Integrations.Tautulli
 @using HomePort.Web.Admin
 @using Microsoft.EntityFrameworkCore
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>Tautulli · Homepage · Admin · HomePort</PageTitle>
 
@@ -123,10 +124,7 @@
                     <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin">Test connection</MudButton>
                 </div>
 
-                @if (_test is { } test)
-                {
-                    <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
-                }
+                <ConnectionResult Result="_test" Test="Connection" />
             </MudStack>
         }
 
@@ -161,6 +159,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();
@@ -233,6 +232,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(Snapshot));
         try
         {
             _form!.RefreshMs = _refreshSeconds * 1000;

@@ -446,7 +446,7 @@ internal static class GateAdmin
 
         if (!Enum.IsDefined(form.Mode))
         {
-            return Fail("Pick a mode.");
+            return Fail("Choose how people sign in.");
         }
 
         if (form.MinGroupId is < GroupLevels.Admin or > GroupLevels.AnySignedIn)
@@ -484,7 +484,7 @@ internal static class GateAdmin
 
         if (form.Mode == GateMode.Paths && prefixes.Count == 0)
         {
-            return Fail("Paths mode needs at least one path prefix, such as /admin.");
+            return Fail("\"Sign-in only on some paths\" needs at least one path, such as /admin.");
         }
 
         var (rules, badRule) = GatePathRules.Parse(form.PathRules);
@@ -497,7 +497,7 @@ internal static class GateAdmin
         if ((form.Mode == GateMode.LanOnly || rules.Any(r => r.Access == GatePathAccess.LanOnly)) && lan.Count == 0 &&
             (await new SettingsStore(db, time).GetAsync<GateSettings>(GateSettings.Section)).LanNetworks.Count == 0)
         {
-            return Fail("LAN only needs LAN networks: list them for this app, or under the gate's LAN networks first.");
+            return Fail((form.Mode == GateMode.LanOnly ? $"\"{GateSummary.ModeLabel(GateMode.LanOnly)}\"" : "A \"LAN only\" path rule") + " needs LAN networks: list them for this app, or under the gate's LAN networks first.");
         }
 
         var (ancestors, badAncestor) = ParseFrameAncestors(form.ExtraFrameAncestors);

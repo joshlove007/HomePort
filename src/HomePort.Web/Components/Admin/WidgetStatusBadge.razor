@@ -1,0 +1,19 @@
+@* A homepage widget's status. OK means its app answered the last time it was asked; before that there's a dash, as
+   for every state nobody knows yet (docs/glossary.md in OwnWaters), never a word of its own. *@
+@if (Status == AdminStatus.Ok && Unchecked)
+{
+    <span class="mud-text-secondary" title="Not checked yet: HomePort hasn't asked this app anything with these settings. The homepage does when somebody opens it, and so does Test connection."><span aria-hidden="true">—</span><span class="hp-visually-hidden">Not checked yet</span></span>
+}
+else
+{
+    <StatusBadge Status="Status" />
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public AdminStatus Status { get; set; }
+
+    /// <summary>Its app hasn't been asked anything with the settings it has now (<see cref="WidgetRow"/>).</summary>
+    [Parameter, EditorRequired]
+    public bool Unchecked { get; set; }
+}

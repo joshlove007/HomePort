@@ -10,6 +10,10 @@
    "Needs setup" follows the page's own settings. *@
 @if (_rows is { Count: > 0 })
 {
+    @if (_rows.Exists(row => row.Enabled))
+    {
+        <HomepageTabNotice Class="mb-4" />
+    }
     <MudPaper Outlined="true" Class="pa-3 mb-6 hp-admin-placement">
         @foreach (var row in _rows)
         {
@@ -17,7 +21,7 @@
                 <span class="hp-list-tile"><TabIconView Icon="@(row.Widget is { } widget ? TabIcons.Known(widget.Icon) : TabIcon.Fallback)" /></span>
                 <div class="hp-admin-card-body" style="min-width: 10rem">
                     <div class="hp-admin-card-title">@row.Title</div>
-                    <StatusBadge Status="row.Status" />
+                    <WidgetStatusBadge Status="row.Status" Unchecked="row.Unchecked" />
                 </div>
                 <WidgetRowControls @key="(row.Type, Refusals)" Title="@row.Title" Enabled="row.Enabled" GroupId="row.GroupId" RefreshSeconds="row.RefreshSeconds"
                                    DefaultRefreshSeconds="row.Widget?.Attribute.RefreshSeconds" ShowRefresh="ShowRefresh" GroupChoices="_groupChoices"

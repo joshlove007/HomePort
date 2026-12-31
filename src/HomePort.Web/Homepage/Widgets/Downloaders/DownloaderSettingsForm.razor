@@ -8,6 +8,7 @@
 @using HomePort.Integrations.RTorrent
 @using HomePort.Integrations.Sabnzbd
 @using HomePort.Web.Admin
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <AdminPageShell Title="@App.Title">
     <DescriptionContent>
@@ -42,7 +43,7 @@
                     }
                     @if (DownloaderAdmin.Username(_form) is not null)
                     {
-                        <MudTextField T="string" Immediate="true" @bind-Value="_username" Label="Username" Class="mt-4" Disabled="!_isAdmin"
+                        <MudTextField T="string" Immediate="true" @bind-Value="_username" Label="User name" Class="mt-4" Disabled="!_isAdmin"
                                       MaxLength="DownloaderAdmin.MaxUsernameLength" autocomplete="off" />
                     }
                     <MudTextField T="string" Immediate="true" @bind-Value="_secret" Label="@App.SecretLabel" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
@@ -97,10 +98,7 @@
                 </MudCardActions>
             </MudCard>
 
-            @if (_test is { } test)
-            {
-                <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
-            }
+            <ConnectionResult Result="_test" Test="Connection" />
         }
 
         <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
@@ -134,6 +132,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();
@@ -176,6 +175,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(Snapshot));
         try
         {
             // A fresh scope per test; the caller is checked again first, as for every change.

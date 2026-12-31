@@ -237,6 +237,7 @@ internal static partial class AuditText
         ["address.reset"] = "Address and network settings back to Compose",
         ["api.refused"] = "Admin API call refused",
         ["api.reads"] = "Read through the admin API",
+        ["system.restart"] = "Restarted HomePort",
         ["setup.complete"] = "Set up HomePort with the setup token",
         ["plan.create"] = "Made an agent plan",
         ["plan.apply"] = "Approved and applied an agent plan",

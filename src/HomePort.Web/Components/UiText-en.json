@@ -38,6 +38,7 @@
   "AppDown": "(down)",
   "AppUnknown": "(not known if it's up)",
   "AppOff": "(off, in maintenance)",
+  "AppDisabled": "(off)",
   "Off": "Off",
   "InMaintenance": "In maintenance",
   "Theme": "Theme",
