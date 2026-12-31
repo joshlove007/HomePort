@@ -25,12 +25,12 @@ public sealed partial class SigninLookTests
 
         var page = await client.GetStringAsync(new Uri(path, UriKind.Relative), Cancel);
 
-        Assert.Contains("class=\"hp-signin-page\"", page, StringComparison.Ordinal);
+        Assert.Contains("class=\"ow-signin-page\"", page, StringComparison.Ordinal);
         Assert.Contains("homeport-logo", page, StringComparison.Ordinal);
-        Assert.Contains("<span class=\"hp-signin-brand-name\">HomePort</span>", page, StringComparison.Ordinal);
-        Assert.Contains("data-hp-theme=\"system\" aria-pressed=\"true\"", page, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"ow-signin-brand-name\">HomePort</span>", page, StringComparison.Ordinal);
+        Assert.Contains("data-ow-theme=\"system\" aria-pressed=\"true\"", page, StringComparison.Ordinal);
         // One box: the theme choice is a text row under the card, never a second control floating over the page.
-        Assert.Matches("</section>\\s*<div class=\"hp-signin-theme\" role=\"group\" aria-label=\"Theme\"><button type=\"button\" data-hp-theme=\"system\"[^>]*>System</button>.*?>Light</button>.*?>Dark</button></div>\\s*</main>", page);
+        Assert.Matches("</section>\\s*<div class=\"ow-signin-theme\" role=\"group\" aria-label=\"Theme\"><button type=\"button\" data-ow-theme=\"system\"[^>]*>System</button>.*?>Light</button>.*?>Dark</button></div>\\s*</main>", page);
         Assert.DoesNotContain("hp-header", page, StringComparison.Ordinal);
         Assert.DoesNotContain("hp-sidebar", page, StringComparison.Ordinal);
         Assert.DoesNotContain("class=\"hp-portal\"", page, StringComparison.Ordinal);
@@ -65,9 +65,9 @@ public sealed partial class SigninLookTests
         using var response = await client.SendAsync(request, Cancel);
 
         var page = await response.Content.ReadAsStringAsync(Cancel);
-        Assert.Contains($"class=\"hp-signin-page\" data-theme=\"{theme}\"", page, StringComparison.Ordinal);
-        Assert.Contains($"data-hp-theme=\"{theme}\" aria-pressed=\"true\"", page, StringComparison.Ordinal);
-        Assert.Contains("data-hp-theme=\"system\" aria-pressed=\"false\"", page, StringComparison.Ordinal);
+        Assert.Contains($"class=\"ow-signin-page\" data-theme=\"{theme}\"", page, StringComparison.Ordinal);
+        Assert.Contains($"data-ow-theme=\"{theme}\" aria-pressed=\"true\"", page, StringComparison.Ordinal);
+        Assert.Contains("data-ow-theme=\"system\" aria-pressed=\"false\"", page, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -132,7 +132,7 @@ public sealed partial class SigninLookTests
         (await factory.SignedInClientAsync(admin)).Dispose();
         using var anonymous = factory.AnonymousClient();
 
-        Assert.DoesNotContain("hp-signin-backdrop", await anonymous.GetStringAsync(new Uri("/signin", UriKind.Relative), Cancel), StringComparison.Ordinal);
+        Assert.DoesNotContain("ow-signin-backdrop", await anonymous.GetStringAsync(new Uri("/signin", UriKind.Relative), Cancel), StringComparison.Ordinal);
 
         Assert.Null(await UploadAsync(factory, admin, TestImages.Jpeg));
         var first = BackgroundUrl(await anonymous.GetStringAsync(new Uri("/signin", UriKind.Relative), Cancel));
@@ -163,7 +163,7 @@ public sealed partial class SigninLookTests
         Assert.Null(await WithScopeAsync(factory, async (db, background) =>
             await SigninSettingsPage.RemoveBackgroundAsync(db, await CallerAsync(db, admin), TimeProvider.System, background, Cancel)));
         Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync(new Uri(second, UriKind.Relative), Cancel)).StatusCode);
-        Assert.DoesNotContain("hp-signin-backdrop", await anonymous.GetStringAsync(new Uri("/signin", UriKind.Relative), Cancel), StringComparison.Ordinal);
+        Assert.DoesNotContain("ow-signin-backdrop", await anonymous.GetStringAsync(new Uri("/signin", UriKind.Relative), Cancel), StringComparison.Ordinal);
         Assert.Empty(Directory.GetFiles(Path.Combine(factory.DataPath, "images", "signin")));
     }
 
@@ -185,8 +185,8 @@ public sealed partial class SigninLookTests
 
         var page = await anonymous.GetStringAsync(new Uri("/signin", UriKind.Relative), Cancel);
 
-        Assert.Contains("hp-signin-page hp-signin-photo", page, StringComparison.Ordinal);
-        Assert.Contains("--hp-signin-dim: 0.80;", page, StringComparison.Ordinal);
+        Assert.Contains("ow-signin-page ow-signin-photo", page, StringComparison.Ordinal);
+        Assert.Contains("--ow-signin-dim: 0.80;", page, StringComparison.Ordinal);
         var audit = await WithScopeAsync(factory, (db, _) => db.AuditLog.Where(a => a.Action == "signin.background").OrderBy(a => a.Id).Select(a => a.Detail).ToListAsync(Cancel));
         Assert.Equal(["Sign-in background uploaded", "Sign-in background dim: 45% -> 80%"], audit);
     }
@@ -277,6 +277,6 @@ public sealed partial class SigninLookTests
     [GeneratedRegex(">\\s*Sign in\\s*</(a|button)>")]
     private static partial Regex SignInButton();
 
-    [GeneratedRegex("class=\"hp-signin-backdrop\" style=\"background-image: url\\((?:'|&#x27;)(/signin/background/[0-9a-z.]+)")]
+    [GeneratedRegex("class=\"ow-signin-backdrop\" style=\"background-image: url\\((?:'|&#x27;)(/signin/background/[0-9a-z.]+)")]
     private static partial Regex BackdropUrl();
 }

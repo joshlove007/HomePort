@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using HomePort.Web.Hosting;
+using OwnWaters.UI.Controls;
 
 namespace HomePort.Web.Backups;
 
@@ -101,7 +102,7 @@ internal static partial class BackupArchive
 
     /// <summary>Why an export that would unpack to <paramref name="bytes"/> is refused.</summary>
     public static BackupArchiveException TooLarge(long bytes, long maxBytes) => new(
-        $"This export would unpack to {Components.Shared.DropZone.FormatSize(bytes)}, but a restore unpacks at most {Components.Shared.DropZone.FormatSize(maxBytes)}. Delete unused images, or old audit entries (shorter audit retention), and try again.");
+        $"This export would unpack to {DropZone.FormatSize(bytes)}, but a restore unpacks at most {DropZone.FormatSize(maxBytes)}. Delete unused images, or old audit entries (shorter audit retention), and try again.");
 
     /// <summary>
     /// Writes the encrypted archive: the database copy, <paramref name="files"/>, then the manifest. Refuses (with

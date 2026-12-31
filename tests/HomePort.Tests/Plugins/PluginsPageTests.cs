@@ -49,8 +49,8 @@ public sealed class PluginsPageTests : IClassFixture<HomePortFactory>
         Assert.Equal(PluginList.All.Count, Regex.Count(html, "class=\"hp-list-title\" href=\"/admin/plugins/"));
         Assert.All(PluginList.All, plugin => Assert.Contains($"href=\"{plugin.Href}\"", html, StringComparison.Ordinal));
         Assert.Contains("aria-label=\"Chat on\"", html, StringComparison.Ordinal);
-        Assert.Matches("hp-status hp-status-ok\"[^>]*>On<span class=\"hp-status-detail\"> · \\d+ messages?</span>", html);
-        Assert.Contains("hp-status hp-status-off", html, StringComparison.Ordinal);
+        Assert.Matches("ow-status ow-status-ok\"[^>]*>On<span class=\"ow-status-detail\"> · \\d+ messages?</span>", html);
+        Assert.Contains("ow-status ow-status-off", html, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -11,4 +11,7 @@ internal static class ThemeCookie
     public const string Name = "homeport_theme";
 
     public static string From(HttpContext http) => ThemeChoice.From(http.Request, Name);
+
+    /// <summary>"light" or "dark" for a <c>data-theme</c> attribute, or null to follow the system.</summary>
+    public static string? Chosen(HttpRequest request) => ThemeChoice.From(request, Name) is not ThemeChoice.System and var choice ? choice : null;
 }

@@ -1,6 +1,6 @@
 /* Dense admin lists (Tabs, Categories, Groups; reusable by any admin list): 48px rows, sticky group headings, one
    visible action per row and the rest in a kebab menu. Colours come from MudBlazor's palette, which follows the
-   shared light/dark choice (HomePortTheme.cs mirrors app.css). */
+   shared light/dark choice (the library's OwnWatersTheme has the same values as app.css). */
 
 
 .hp-list-toolbar {

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.RegularExpressions;
 using HomePort.Data;
+using OwnWaters.UI.Theme;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Components.Layout;
 using HomePort.Web.Homepage;
@@ -343,7 +344,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains($"class=\"hp-admin\" data-theme=\"{theme}\"", html, StringComparison.Ordinal);
-        var palette = theme == "dark" ? HomePortTheme.Theme.PaletteDark : HomePortTheme.Theme.PaletteLight;
+        var palette = theme == "dark" ? OwnWatersTheme.Theme.PaletteDark : OwnWatersTheme.Theme.PaletteLight;
         Assert.Contains($"--mud-palette-background: {palette.Background}", html, StringComparison.Ordinal);
         Assert.DoesNotContain("prefers-color-scheme", html, StringComparison.Ordinal);
     }
@@ -360,7 +361,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         var html = await response.Content.ReadAsStringAsync(Ct);
 
         // docs/branding/tokens.md: primary and the four status colours, white on a fill in light and navy in dark.
-        var palette = theme == "dark" ? HomePortTheme.Theme.PaletteDark : HomePortTheme.Theme.PaletteLight;
+        var palette = theme == "dark" ? OwnWatersTheme.Theme.PaletteDark : OwnWatersTheme.Theme.PaletteLight;
         var (primary, onFill) = theme == "dark" ? ("#60a5fa", "#0f172a") : ("#1d4ed8", "#ffffff");
         Assert.Equal(primary, palette.Primary.ToString(MudBlazor.Utilities.MudColorOutputFormats.Hex));
         foreach (var (name, fill, text) in new[]
@@ -418,7 +419,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
 
         Assert.Contains("class=\"hp-admin\">", html, StringComparison.Ordinal);
         Assert.Contains("@media (prefers-color-scheme: dark)", html, StringComparison.Ordinal);
-        Assert.Contains($"--mud-palette-background: {HomePortTheme.Theme.PaletteDark.Background}", html, StringComparison.Ordinal);
+        Assert.Contains($"--mud-palette-background: {OwnWatersTheme.Theme.PaletteDark.Background}", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -436,7 +437,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
             .ToDictionary(g => g.Key, g => g.First().Groups[2].Value.Trim());
         foreach (var name in new[] { "background", "background-gray", "surface", "primary", "primary-rgb", "primary-text", "error", "error-text", "warning-darken", "action-default-hover", "text-primary", "lines-default", "lines-inputs" })
         {
-            Assert.Contains($"--mud-palette-{name}: {live[name]};", HomePortTheme.SystemDarkCss, StringComparison.Ordinal);
+            Assert.Contains($"--mud-palette-{name}: {live[name]};", OwnWatersTheme.SystemDarkCss, StringComparison.Ordinal);
         }
     }
 

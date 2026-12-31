@@ -1,8 +1,6 @@
 using HomePort.Web.Components.Admin;
-using HomePort.Web.Components.Layout;
-using HomePort.Web.Components.Shared;
+using OwnWaters.UI.Theme;
 using Microsoft.AspNetCore.Components;
-using Microsoft.AspNetCore.Components.Forms;
 using MudBlazor;
 
 namespace HomePort.Tests;
@@ -91,29 +89,9 @@ public sealed class UnsavedDialogsTests
     [Fact]
     public void Calendars_and_lists_lie_over_the_header_and_under_dialogs()
     {
-        var levels = HomePortTheme.Theme.ZIndex;
+        var levels = OwnWatersTheme.Theme.ZIndex;
 
         Assert.InRange(levels.Popover, levels.AppBar + 1, levels.Dialog - 1);
-    }
-
-    [Fact]
-    public async Task A_drop_zone_for_several_files_hands_them_all_on()
-    {
-        var got = new List<int>();
-#pragma warning disable BL0005 // Set like the renderer would, to call the change handler directly.
-        var zone = new DropZone
-        {
-            Id = "images",
-            What = "images",
-            Multiple = true,
-            OnChange = EventCallback.Factory.Create<InputFileChangeEventArgs>(new object(), e => got.Add(e.FileCount)),
-        };
-#pragma warning restore BL0005
-
-        await zone.ChangedAsync(new InputFileChangeEventArgs([new Picture(), new Picture()]));
-        await zone.ChangedAsync(new InputFileChangeEventArgs([]));
-
-        Assert.Equal([2], got);
     }
 
     private sealed class Editor : IUnsavedEdits
@@ -155,18 +133,5 @@ public sealed class UnsavedDialogsTests
         public TestNavigation() => Initialize("http://localhost/", "http://localhost/admin/tabs");
 
         protected override void NavigateToCore(string uri, NavigationOptions options) => Uri = ToAbsoluteUri(uri).ToString();
-    }
-
-    private sealed class Picture : IBrowserFile
-    {
-        public string Name => "a.png";
-
-        public DateTimeOffset LastModified => default;
-
-        public long Size => 1;
-
-        public string ContentType => "image/png";
-
-        public Stream OpenReadStream(long maxAllowedSize = 512000, CancellationToken cancellationToken = default) => Stream.Null;
     }
 }

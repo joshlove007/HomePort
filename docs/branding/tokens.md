@@ -3,8 +3,9 @@
 The colours, fonts, shapes and theme modes that HomePort, SHIP and Rigging share now live in OwnWaters, next to the
 shared library that carries them: [docs/branding/tokens.md](https://github.com/joshlove007/OwnWaters/blob/main/docs/branding/tokens.md).
 
-Change a value there first, then here. HomePort's own copies are in `src/HomePort.Web/wwwroot/app.css` (the portal) and
-`src/HomePort.Web/Components/Layout/HomePortTheme.cs` (the admin theme) until HomePort uses the library.
+HomePort takes the values through that library (`external/OwnWaters`, see [Shared library](../development.md#shared-library)).
+Its own CSS uses them under `--hp-*` names, set in `src/HomePort.Web/wwwroot/app.css`. To change a value, change it in
+OwnWaters.
 
 The headings below are the old page's, so links to them still work.
 
