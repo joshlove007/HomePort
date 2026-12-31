@@ -396,6 +396,7 @@
 
     private void LeavePage()
     {
+        HomePortPages.Leave(Tab);
         if (HomePortPages.All.Any(page => page.Path == Tab.Url) || (string.IsNullOrWhiteSpace(Tab.Url) && _appUrl is not null))
         {
             Tab.Url = _appUrl;

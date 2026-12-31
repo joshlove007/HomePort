@@ -58,7 +58,7 @@ the panel closes it, asking first if something changed; focus goes back to the b
 | Pass the Organizr cookie | Off by default; see [Headers and cookies](#headers-and-cookies). |
 | Send who's signed in to the app (Remote-User headers) | On by default (how the gate always worked). Off sends the app no `Remote-*` headers at all. Under **Advanced**; see [Headers and cookies](#headers-and-cookies). |
 | Cookies the app gets | All the browser sends (default), or only the cookies you name; see [Headers and cookies](#headers-and-cookies). |
-| Showing inside HomePort | Let the app decide (default), Allow HomePort to show it, or Only HomePort may show it; see [below](#showing-inside-homeport). |
+| Showing inside HomePort | Let the app decide (default), Let the app decide, or else only HomePort, Allow HomePort to show it, or Only HomePort may show it; see [below](#showing-inside-homeport). |
 | Other sites allowed to embed it | Extra origins for the two framing choices, such as `https://dash.example.com`. |
 | Fix http:// redirects to https | Off by default (ticked for you when you pick a framing choice); see [below](#fix-http-redirects). |
 | HomePort bar | Off (default for apps added here), Pill or Top bar, and for the top bar **Make room for it**; see [below](#homeport-bar). Apps made from a tab are set up in the tab editor. |
@@ -311,6 +311,7 @@ empty or error frame in the HomePort tab. Each gated app can change that:
 | Choice | What the gate does |
 | --- | --- |
 | **Let the app decide** (default) | Nothing: the app's own framing headers apply. |
+| **Let the app decide, or else only HomePort** | An answer with framing headers of its own keeps them. One that says nothing gets `frame-ancestors 'self' <HomePort>`, so other sites can't embed it. Once the app is [docked through the gate](docking.md#gated-apps-dock-12), the gate adds nothing at all. **Fix it** picks this one when you add an app that can dock. |
 | **Allow HomePort to show it** | When the app limits framing, HomePort's origin (from `HomePort__PublicUrl`) is added to what it allows. An app that allows every site is left alone. |
 | **Only HomePort may show it** | As above, and an app that says nothing gets `frame-ancestors 'self' <HomePort>` too, so other sites (Home Assistant dashboards included) can't embed it unless you list them under **Other sites allowed to embed it**. |
 
@@ -339,8 +340,8 @@ the request, so no cache can hand one variant to another):
 - If HomePort's origin can't be worked out from `HomePort__PublicUrl`, nothing is rewritten; the apps keep working.
 
 **Stored copies follow the settings.** A `304` carries no policy of its own, so a browser revalidating a stored page
-would keep that page's old `frame-ancestors` after you change these settings. So for apps with one of the two framing
-choices the gate adds a tag of the settings to every `ETag` (`"abc"` becomes `"abc-hpf1a2b3c4d"`) and drops
+would keep that page's old `frame-ancestors` after you change these settings. So for apps with one of the framing
+choices that change headers the gate adds a tag of the settings to every `ETag` (`"abc"` becomes `"abc-hpf1a2b3c4d"`) and drops
 `Last-Modified`. On the way in, `If-None-Match` and `If-Range` keep only tags issued under the current settings (with
 the tag removed again, so the app sees its own); `If-Modified-Since` and date `If-Range`s are dropped. A copy from other
 settings, or from before the choice (and, after switching back to **Let the app decide**, any tagged copy), never
@@ -358,7 +359,7 @@ read with **Only HomePort**, the second policy it adds. Up to 20 extra origins; 
 **The risk you accept.** Anyone who can run script on HomePort's own address could then show the app in a frame and
 trick clicks on it (clickjacking), including its sign-in and admin pages. HomePort's own policy (`script-src 'self'`)
 keeps that bar high, but only allow apps you'd trust HomePort with. Apps that send no framing header at all can already
-be framed by any site, a sibling subdomain included; **Only HomePort may show it** closes that for them.
+be framed by any site, a sibling subdomain included; **Only HomePort may show it** and **Let the app decide, or else only HomePort** close that for them.
 
 ### Fix http:// redirects
 
@@ -1211,7 +1212,7 @@ Instead you (or a script you trust) write the few facts the gate needs in this f
       "enabled": true,
       // From format 1.1 on:
       "hostOnlyCookie": true,             // the host-only cookie handshake
-      "framing": "allow-homeport",        // app-decides | allow-homeport | only-homeport
+      "framing": "allow-homeport",        // app-decides | app-or-homeport | allow-homeport | only-homeport
       "extraFrameAncestors": ["https://dash.example.com"],
       "fixHttpRedirects": true,
       "showOnStartPage": false,           // show it on the start page or in the menu; no use for an app made for a tab

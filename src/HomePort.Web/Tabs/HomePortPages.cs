@@ -31,10 +31,17 @@ public static class HomePortPages
 
     /// <summary>
     /// Points <paramref name="tab"/> at <paramref name="page"/>. A name or icon that's empty, or came from another page here,
-    /// becomes the page's; anything the person chose stays.
+    /// becomes the page's; anything the person chose stays. A new tab for the Admin page starts at Admins, not at everyone
+    /// who signs in; another page after it starts at Users again.
     /// </summary>
     public static void Choose(Tab tab, HomePortPage page)
     {
+        Leave(tab);
+        if (page.Kind == TabKind.AdminSettings && tab is { Id: 0, GroupId: GroupLevels.User })
+        {
+            (tab.GroupId, tab.GroupIdMax) = (GroupLevels.Admin, GroupLevels.Admin);
+        }
+
         tab.Url = page.Path;
         if (string.IsNullOrWhiteSpace(tab.Name) || All.Any(other => other.Name == tab.Name))
         {
@@ -44,6 +51,15 @@ public static class HomePortPages
         if (string.IsNullOrWhiteSpace(tab.Image) || All.Any(other => other.Icon == tab.Image))
         {
             tab.Image = page.Icon;
+        }
+    }
+
+    /// <summary>A new tab that no longer shows the Admin page starts at Users again, not at the Admins that page set.</summary>
+    public static void Leave(Tab tab)
+    {
+        if (tab is { Id: 0, GroupId: GroupLevels.Admin } && All.Any(page => page.Kind == TabKind.AdminSettings && page.Path == tab.Url))
+        {
+            tab.GroupId = GroupLevels.User;
         }
     }
 }

@@ -55,6 +55,27 @@ public sealed class TabEditorTests : IClassFixture<HomePortFactory>
         Assert.Equal((homepage.Path, "Our links", "dashboard-icons::plex"), (tab.Url, tab.Name, tab.Image));
     }
 
+    [Fact]
+    public void A_new_tab_for_the_admin_page_starts_at_admins_and_a_chosen_group_stays()
+    {
+        var (homepage, adminPage) = (HomePortPages.All[0], HomePortPages.All.Single(page => page.Kind == TabKind.AdminSettings));
+        var tab = new Tab { Name = string.Empty, Type = TabType.Internal };
+        HomePortPages.Choose(tab, adminPage);
+        Assert.Equal(GroupLevels.Admin, tab.GroupId);
+        HomePortPages.Choose(tab, homepage);
+        Assert.Equal(GroupLevels.User, tab.GroupId);
+
+        tab.GroupId = GroupLevels.CoAdmin;
+        HomePortPages.Choose(tab, adminPage);
+        Assert.Equal(GroupLevels.CoAdmin, tab.GroupId);
+        HomePortPages.Choose(tab, homepage);
+        Assert.Equal(GroupLevels.CoAdmin, tab.GroupId);
+
+        var saved = new Tab { Id = 7, Name = "Start", Type = TabType.Internal, GroupId = GroupLevels.User };
+        HomePortPages.Choose(saved, adminPage);
+        Assert.Equal(GroupLevels.User, saved.GroupId);
+    }
+
     [Theory]
     [InlineData(TabType.Internal, "api/v2/page/homepage", null, "/homepage")]
     [InlineData(TabType.Internal, null, "/bookmarks", "/bookmarks")]

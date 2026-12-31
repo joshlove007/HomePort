@@ -194,7 +194,7 @@ Rigging then shows "Docked in HomePort (proxied)".
   the app** is on.
 - HomePort won't pair, and stops docking the app, until these are set:
   - on the app's gate entry: **Send the public host name** and **Host-only cookie** on; the **HomePort bar** off;
-    **Showing inside HomePort** on **Let the app decide**; **Fix http:// redirects** and **Pass the Organizr cookie**
+    **Showing inside HomePort** on one of the two **Let the app decide** choices; **Fix http:// redirects** and **Pass the Organizr cookie**
     off (picking a framing choice once may have ticked the redirect fix for you);
   - on **Admin > Sign-in**: **Where the Organizr cookie signs people in** on **Only for forward auth** (or
     **Automatic** with a shared cookie domain set), so a sign-in cookie the app's pages plant on the shared domain
@@ -205,6 +205,10 @@ Rigging then shows "Docked in HomePort (proxied)".
   still set another way, each with what changes for people, and **Fix it** changes exactly those after you
   [confirm it's you](sso.md#what-else-asks-for-it). A docked app that's paused because one was changed later gets the
   same list when you open its tab in **Admin > Tabs**.
+
+  **Fix it** picks **Let the app decide, or else only HomePort**: until the app is docked, and after you undock it, only
+  HomePort can show the pages where the app doesn't say who may. So nothing is left open if you stop halfway. While it's
+  docked the gate adds nothing, and the app's own list is the only one that counts.
 - The pairing screen also shows which cookies the gate passes the app, and other gate apps that still read the shared
   sign-in cookie. Naming the cookies in **Cookies the app gets** is recommended; if you do, include the app's own
   cookies or it breaks: Rigging needs `__Host-rigging*`, `rigging_theme` and `.AspNetCore.Antiforgery.*`. That keeps the cookies HomePort sets for other

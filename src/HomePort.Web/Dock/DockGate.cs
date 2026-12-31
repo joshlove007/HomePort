@@ -115,8 +115,11 @@ internal static class DockGate
                 $"Admin > Gate: HomePort tells the app its public name, {found.Host}.");
             Needs(!found.InjectBar, DockGateSetting.InjectBar, "Turn off the HomePort bar for this gate app.",
                 $"Admin > Gate: the HomePort bar on {found.Host} goes off. Inside HomePort it isn't needed; in a window of its own the app no longer has it.");
-            Needs(found.Framing == GateFraming.AppDecides, DockGateSetting.Framing, "Set Showing inside HomePort to Let the app decide for this gate app.",
-                "Admin > Gate: the app itself decides which sites may show it, instead of the gate.");
+            Needs(found.Framing is GateFraming.AppDecides or GateFraming.AppOrHomePort, DockGateSetting.Framing,
+                "Set Showing inside HomePort to Let the app decide, or else only HomePort for this gate app.",
+                "Admin > Gate: the app itself decides which sites may show it, instead of the gate. Until it's docked, only HomePort can show pages where the app doesn't say; " +
+                "once it's docked, the gate leaves those as the app sends them." +
+                (found.ExtraFrameAncestors.Count > 0 ? $" The other sites allowed to embed it ({string.Join(", ", found.ExtraFrameAncestors)}) stop counting wherever the app decides." : string.Empty));
             Needs(!found.FixHttpRedirects, DockGateSetting.FixHttpRedirects, "Turn off Fix http:// redirects for this gate app.",
                 "Admin > Gate: HomePort stops correcting http:// redirects from the app.");
             Needs(!found.PassPortalCookies, DockGateSetting.PassPortalCookies, "Turn off Pass the Organizr cookie for this gate app.",
@@ -310,7 +313,8 @@ internal static class DockGate
                 (await call.Db.Groups.Select(g => g.Id).ToListAsync(cancellationToken)).ToHashSet());
             form.PreserveHost = true;
             form.InjectBar = false;
-            form.Framing = GateFraming.AppDecides;
+            // Not plain "Let the app decide": an app that says nothing would be open to any site, for good if it's never docked.
+            form.Framing = needed.Contains(DockGateSetting.Framing) ? GateFraming.AppOrHomePort : form.Framing;
             form.FixHttpRedirects = false;
             form.PassPortalCookies = false;
             form.HostOnlyCookie = true;

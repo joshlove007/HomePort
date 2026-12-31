@@ -47,7 +47,20 @@ internal static class GateFramingRewrite
         // Several or unknown X-Frame-Options values (ALLOW-FROM too) count as DENY.
         var frameOptions = FrameOptions(headers);
         var frameOptionsAllowSelf = frameOptions.Count == 0 || frameOptions is [var only] && only.Equals("SAMEORIGIN", StringComparison.OrdinalIgnoreCase);
-        if (Parse(headers.ContentSecurityPolicy) is not { } fields)
+        var parsed = Parse(headers.ContentSecurityPolicy);
+        if (framing == GateFraming.AppOrHomePort)
+        {
+            // Browsers skip an X-Frame-Options they don't know, so only these two say anything.
+            if (parsed?.SelectMany(policies => policies).Any(policy => FirstAncestors(policy) is not null) == true ||
+                frameOptions.Any(value => value.Equals("DENY", StringComparison.OrdinalIgnoreCase) || value.Equals("SAMEORIGIN", StringComparison.OrdinalIgnoreCase)))
+            {
+                return FramingOutcome.Unchanged;
+            }
+
+            framing = GateFraming.OnlyHomePort;
+        }
+
+        if (parsed is not { } fields)
         {
             // "Only HomePort" must not leave an unreadable app open to every site. Another policy can only tighten what the
             // app's own (kept as they are) allow, so add one with just frame-ancestors. Fields are present, so this never

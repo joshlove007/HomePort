@@ -290,7 +290,7 @@ public sealed class DockGateTests
             var entry = db.GatedApps.Single();
             (entry.PreserveHost, entry.InjectBar, entry.Framing, entry.FixHttpRedirects, entry.PassPortalCookies, entry.HostOnlyCookie) =
                 (false, true, GateFraming.AllowHomePort, true, true, false);
-            (entry.MinGroupId, entry.AllowLocalBackend) = (GroupLevels.PowerUser, true);
+            (entry.MinGroupId, entry.AllowLocalBackend, entry.ExtraFrameAncestors) = (GroupLevels.PowerUser, true, ["https://dash.example.test"]);
             await db.SaveChangesAsync(Ct);
         });
         await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
@@ -305,6 +305,9 @@ public sealed class DockGateTests
         Assert.Equal(Enum.GetValues<DockGateSetting>(), found.GateFixes!.Changes.Select(fix => fix.Setting));
         Assert.All(found.GateFixes.Changes, fix => Assert.StartsWith("Admin > ", fix.Change, StringComparison.Ordinal));
         DockGateSetting[] shown = [.. found.GateFixes.Changes.Select(fix => fix.Setting)];
+        var framing = found.GateFixes.Changes.Single(fix => fix.Setting == DockGateSetting.Framing).Change;
+        Assert.Contains("Until it's docked, only HomePort can show pages where the app doesn't say", framing, StringComparison.Ordinal);
+        Assert.Contains("https://dash.example.test", framing, StringComparison.Ordinal);
 
         var asked = await DockGate.FixAsync(AdminCall.ForPage(services, caller), App, Host, shown, Ct);
         Assert.True(HomePort.Web.Auth.Oidc.SignInProof.Asks(asked!));
@@ -321,7 +324,7 @@ public sealed class DockGateTests
         var signin = await services.GetRequiredService<SettingsStore>().GetAsync<SigninSettings>(SigninSettings.Section, Ct);
         Assert.True(signin is { RetireLegacySessionCookie: true, OrganizrCookieForwardAuthOnly: true, MaxLoginAttempts: 7 });
         var saved = await db.GatedApps.AsNoTracking().SingleAsync(Ct);
-        Assert.True(saved is { PreserveHost: true, InjectBar: false, Framing: GateFraming.AppDecides, FixHttpRedirects: false, PassPortalCookies: false, HostOnlyCookie: true });
+        Assert.True(saved is { PreserveHost: true, InjectBar: false, Framing: GateFraming.AppOrHomePort, FixHttpRedirects: false, PassPortalCookies: false, HostOnlyCookie: true });
         Assert.True(saved is { MinGroupId: GroupLevels.PowerUser, AllowLocalBackend: true, BackendUrl: "http://127.0.0.1:8181/", Enabled: true });
         var audit = await db.AuditLog.AsNoTracking().Select(entry => entry.Action).ToListAsync(Ct);
         Assert.Contains("signin.settings", audit);

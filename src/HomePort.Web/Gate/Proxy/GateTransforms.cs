@@ -97,8 +97,8 @@ internal sealed partial class GateTransforms : ITransformProvider
             headers.TryAddWithoutValidation(HeaderNames.Cookie, cookies);
         }
 
-        var gated = route is { Framing: Data.GateFraming.AppDecides } && GateValidators.HasGateTag(headers) &&
-            await Dock.DockGate.PairingAsync(http, route) is not null;
+        var gated = route is not null && (route.Framing == Data.GateFraming.AppOrHomePort ? await LeavesFramingAsync(http, route)
+            : route.Framing == Data.GateFraming.AppDecides && GateValidators.HasGateTag(headers) && await Dock.DockGate.PairingAsync(http, route) is not null);
         if (!gated)
         {
             GateValidators.CleanRequest(headers, route?.ValidatorTag, http.Request.Method);
@@ -118,17 +118,36 @@ internal sealed partial class GateTransforms : ITransformProvider
         }
     }
 
-    private static ValueTask TransformResponseAsync(ResponseTransformContext context)
+    /// <summary>
+    /// Whether the gate adds nothing to this <see cref="Data.GateFraming.AppOrHomePort"/> app's answers because it's docked
+    /// through the gate (Dock §13.7). Until then, and once the pairing no longer counts, HomePort stays the only one that may
+    /// show what the app says nothing about. Looked up once per request.
+    /// </summary>
+    private static async ValueTask<bool> LeavesFramingAsync(HttpContext http, GateRoute route)
+    {
+        if (http.Items[LeavesFramingKey] is bool known)
+        {
+            return known;
+        }
+
+        var docked = await Dock.DockGate.PairingAsync(http, route) is { App.GatedChanged: false };
+        http.Items[LeavesFramingKey] = docked;
+        return docked;
+    }
+
+    private static readonly object LeavesFramingKey = new();
+
+    private static async ValueTask TransformResponseAsync(ResponseTransformContext context)
     {
         var response = context.HttpContext.Response;
         if (context.ProxyResponse is null)
         {
-            return ValueTask.CompletedTask;
+            return;
         }
 
         if (GateMiddleware.Route(context.HttpContext) is { } route)
         {
-            HardenResponse(context.HttpContext, route);
+            HardenResponse(context.HttpContext, route, leaveFraming: route.Framing == Data.GateFraming.AppOrHomePort && await LeavesFramingAsync(context.HttpContext, route));
         }
 
         if (GateMiddleware.IsPrivate(context.HttpContext))
@@ -152,8 +171,6 @@ internal sealed partial class GateTransforms : ITransformProvider
         {
             GateHeaderRules.ApplyResponse(context.HttpContext, ruled);
         }
-
-        return ValueTask.CompletedTask;
     }
 
     /// <summary>
@@ -161,7 +178,7 @@ internal sealed partial class GateTransforms : ITransformProvider
     /// the portal session on a shared cookie domain), then, except on <c>101</c>, rewrites the framing headers, fixes http
     /// redirects and notes whether a frame was refused. Counts and logs (at most hourly) what it dropped or couldn't read.
     /// </summary>
-    private static void HardenResponse(HttpContext http, GateRoute route)
+    private static void HardenResponse(HttpContext http, GateRoute route, bool leaveFraming)
     {
         var services = http.RequestServices;
         var issues = services.GetRequiredService<GateResponseIssues>();
@@ -204,7 +221,7 @@ internal sealed partial class GateTransforms : ITransformProvider
         }
 
         Sso.Jellyfin.JellyfinHandoff.Apply(http, route);
-        GateValidators.TagResponse(headers, route.ValidatorTag);
+        GateValidators.TagResponse(headers, leaveFraming ? null : route.ValidatorTag);
 
         // Without a usable HomePort origin there's nothing to allow: the app's own headers stay.
         if (route.PortalOrigin is not { } portal)
@@ -215,7 +232,7 @@ internal sealed partial class GateTransforms : ITransformProvider
         // A 304, a 206 and a HEAD answer can be merged over a stored GET response: adding a policy there would replace
         // the stored page's whole one.
         var full = status is not (StatusCodes.Status304NotModified or StatusCodes.Status206PartialContent) && !HttpMethods.IsHead(http.Request.Method);
-        if (GateFramingRewrite.Apply(headers, route.Framing, portal, route.ExtraFrameOrigins, mayAddPolicy: full) == FramingOutcome.Unreadable &&
+        if (GateFramingRewrite.Apply(headers, leaveFraming ? Data.GateFraming.AppDecides : route.Framing, portal, route.ExtraFrameOrigins, mayAddPolicy: full) == FramingOutcome.Unreadable &&
             issues.Count(route.Id, GateIssue.UnreadablePolicy))
         {
             LogUnreadablePolicy(logger, route.Host);

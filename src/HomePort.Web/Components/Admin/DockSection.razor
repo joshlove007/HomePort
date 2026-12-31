@@ -768,7 +768,12 @@
         if (_dock is not null)
         {
             await LoadAsync();
-            Say(_gatePause is null ? "Changed. The app is shown inside HomePort again." : "Changed. Press Check again to show the app inside HomePort again.", failed: false);
+            Say(_gatePause switch
+            {
+                null => "Changed. The app is shown inside HomePort again.",
+                DockGate.Changed => "Changed. Now pair it again with Change what it may do, to show the app inside HomePort.",
+                _ => "Changed. Press Check again to show the app inside HomePort again.",
+            }, failed: false);
             return;
         }
 
