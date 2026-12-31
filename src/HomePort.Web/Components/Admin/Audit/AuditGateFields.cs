@@ -72,6 +72,7 @@ internal static partial class AuditGateFields
         {
             nameof(GateFraming.AllowHomePort) => "Allow HomePort to show it",
             nameof(GateFraming.OnlyHomePort) => "Only HomePort may show it",
+            nameof(GateFraming.AppOrHomePort) => "Let the app decide, or else only HomePort",
             _ => "Let the app decide",
         },
         nameof(GatedApp.ForwardCookies) => value == nameof(GateCookieForwarding.OnlyNamed) ? "Only the cookies named" : "All the browser sends",

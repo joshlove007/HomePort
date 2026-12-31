@@ -464,7 +464,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
-    public async Task Sending_the_stored_secret_again_writes_nothing()
+    public async Task A_secret_that_is_sent_is_saved_and_audited_whatever_is_stored()
     {
         using var client = _factory.AnonymousClient();
         var apiKey = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GenerateApiKeyAsync(Cancel));
@@ -476,8 +476,10 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
         (await PutWithKeyAsync(client, apiKey, rotation)).AssertSuccess("Config items updated");
 
         var again = await _factory.QueryAsync(db => db.Secrets.AsNoTracking().SingleAsync(s => s.Name == "oidc.synology.clientSecret", Cancel));
-        Assert.Equal((row.ProtectedValue, row.Updated), (again.ProtectedValue, again.Updated));
-        Assert.Equal(audits, (await _factory.AuditAsync("config.update")).Count);
+        Assert.NotEqual(row.ProtectedValue, again.ProtectedValue);
+        var entries = await _factory.AuditAsync("config.update");
+        Assert.Equal(audits + 1, entries.Count);
+        Assert.Contains(entries, entry => entry.Detail == "Config keys: oidcSynologyClientSecret");
     }
 
     [Fact]

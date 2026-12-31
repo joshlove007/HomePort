@@ -140,6 +140,8 @@
                         <MudRadioGroup T="GateFraming" Value="Form.Framing" ValueChanged="SetFraming" aria-labelledby="gate-framing-label">
                             <div class="d-flex flex-column">
                                 <MudRadio T="GateFraming" Value="GateFraming.AppDecides" Color="Color.Primary">Let the app decide (default)</MudRadio>
+                                <MudRadio T="GateFraming" Value="GateFraming.AppOrHomePort" Color="Color.Primary">Let the app decide, or else only HomePort</MudRadio>
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary ml-10 mb-1">Pages where the app doesn't say who may show them can only be shown by HomePort. For apps you're about to dock.</MudText>
                                 <MudRadio T="GateFraming" Value="GateFraming.AllowHomePort" Color="Color.Primary">Allow HomePort to show it</MudRadio>
                                 <MudText Typo="Typo.body2" Class="mud-text-secondary ml-10 mb-1">For apps that refuse to be shown in other sites, such as Grafana or Home Assistant.</MudText>
                                 <MudRadio T="GateFraming" Value="GateFraming.OnlyHomePort" Color="Color.Primary">Only HomePort may show it</MudRadio>
@@ -418,6 +420,7 @@
         {
             GateFraming.AllowHomePort => "HomePort may show it",
             GateFraming.OnlyHomePort => "Only HomePort may show it",
+            GateFraming.AppOrHomePort => "The app decides, or else only HomePort",
             _ => "The app decides",
         }) + Form.Bar switch
         {
@@ -495,10 +498,10 @@
             ? $", and so are the sites that may show HomePort itself (HomePort__FrameAncestors: {string.Join(", ", Config.HomePortFrameAncestors)}), since a frame inside HomePort needs both."
             : ". Sites you add to HomePort__FrameAncestors (allowed to show HomePort itself) are added here too.");
 
-    /// <summary>When the framing choice changes from "Let the app decide", Fix http:// redirects starts ticked.</summary>
+    /// <summary>When the framing choice changes from one that lets the app decide, Fix http:// redirects starts ticked.</summary>
     private void SetFraming(GateFraming value)
     {
-        if (Form.Framing == GateFraming.AppDecides && value != GateFraming.AppDecides)
+        if (Form.Framing is GateFraming.AppDecides or GateFraming.AppOrHomePort && value is GateFraming.AllowHomePort or GateFraming.OnlyHomePort)
         {
             Form.FixHttpRedirects = true;
         }

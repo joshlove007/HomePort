@@ -70,8 +70,10 @@ public sealed class SettingsConfirmTests : IDisposable
         Assert.DoesNotContain("current_password", after, StringComparison.Ordinal);
         Assert.DoesNotContain("123456", after, StringComparison.Ordinal);
 
-        // Sent back as it is, nothing changes and nothing is asked.
-        Assert.Equal(HttpStatusCode.OK, (await PutAsync(client, new() { [key] = value })).Status);
+        // Sent back as it reads, nothing changes and nothing is asked. A secret reads as the mask, so one that's sent asks again.
+        var isSecret = SettingsMap.FindSecret(key) is not null;
+        Assert.Equal(isSecret ? HttpStatusCode.Forbidden : HttpStatusCode.OK, (await PutAsync(client, new() { [key] = value })).Status);
+        Assert.Equal(HttpStatusCode.OK, (await PutAsync(client, new() { [key] = isSecret ? SecretStore.Masked : value })).Status);
     }
 
     [Fact]
