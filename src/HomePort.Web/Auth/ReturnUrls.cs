@@ -41,7 +41,7 @@ internal static class ReturnUrls
         returnUrl = returnUrl.Trim();
         if (IsLocalPath(returnUrl))
         {
-            return returnUrl;
+            return PageOrHome(http.Request, returnUrl);
         }
 
         if (!Uri.TryCreate(returnUrl, UriKind.Absolute, out var uri) ||
@@ -52,13 +52,143 @@ internal static class ReturnUrls
         }
 
         var allowed = new List<string>(settings.ReturnHosts) { http.Request.Host.Host };
-        if (http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl is { Length: > 0 } publicUrl && Uri.TryCreate(publicUrl, UriKind.Absolute, out var portal))
+        var portal = http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl is { Length: > 0 } publicUrl && Uri.TryCreate(publicUrl, UriKind.Absolute, out var parsed) ? parsed : null;
+        if (portal is not null)
         {
             allowed.Add(portal.Host);
         }
 
         allowed.AddRange(await http.RequestServices.GetRequiredService<SignInReturnHosts>().GetAsync(http, cancellationToken));
-        return allowed.Any(pattern => HostMatches(uri.IdnHost, pattern)) ? uri.AbsoluteUri : "/";
+        if (!allowed.Any(pattern => HostMatches(uri.IdnHost, pattern)))
+        {
+            return "/";
+        }
+
+        // HomePort's own address written out is a path on it, whatever its host is reached as.
+        var path = uri.PathAndQuery + uri.Fragment;
+        var own = http.Request.Host;
+        if (IsHost(uri, own.Host) && (own.Port is { } port ? uri.Port == port : uri.IsDefaultPort))
+        {
+            return IsLocalPath(path) ? PageOrHome(http.Request, path) : "/";
+        }
+
+        return (IsHost(uri, own.Host) || IsHost(uri, portal?.Host)) && !IsPage(http.Request, path) ? "/" : uri.AbsoluteUri;
+    }
+
+    /// <summary><paramref name="localPath"/> if it's a page to return to (<see cref="IsPage"/>), else the home page.</summary>
+    public static string PageOrHome(HttpRequest request, string localPath) => IsPage(request, localPath) ? localPath : "/";
+
+    /// <summary>
+    /// Whether <paramref name="localPath"/> is somewhere to go after signing in: a page, or an address that leads to
+    /// another site (<see cref="LeavesHomePort"/>). HomePort's API and downloads aren't pages, however the address is
+    /// written: as the browser reads it, or decoded further on the way.
+    /// </summary>
+    public static bool IsPage(HttpRequest request, string localPath)
+    {
+        if (LeavesHomePort(request, localPath))
+        {
+            return true;
+        }
+
+        var pathBase = PathBaseOf(request);
+        var path = PathOf(localPath);
+        for (var round = 0; round < 5; round++)
+        {
+            if (PassesThroughApi(pathBase, path))
+            {
+                return false;
+            }
+
+            var decoded = Uri.UnescapeDataString(path);
+            if (decoded == path)
+            {
+                return true;
+            }
+
+            path = decoded;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The few addresses on HomePort that send the browser on to another host: the gate's handshakes, a tab that opens
+    /// elsewhere, and the starts of single sign-on, of linking or confirming with it, and of linking Trakt. Written
+    /// plainly only: with dot segments, backslashes or encoded slashes it isn't one.
+    /// </summary>
+    public static bool LeavesHomePort(HttpRequest request, string localPath)
+    {
+        var raw = PathOf(localPath);
+        if (!IsLocalPath(localPath) || raw.Contains('\\', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string[] path = [.. raw.Split('/').Skip(1).Select(Uri.UnescapeDataString)];
+        if (path.Any(segment => segment.Length == 0 || segment.AsSpan().ContainsAny('/', '\\') || Uri.UnescapeDataString(segment) is "." or ".."))
+        {
+            return false;
+        }
+
+        var pathBase = PathBaseOf(request);
+        path = StartsWith(path, pathBase) ? path[pathBase.Length..] : path;
+        return path.Length switch
+        {
+            2 when Is(path, 0, "gate") => Is(path, 1, "handshake") || Is(path, 1, "jellyfin"),
+            2 => Is(path, 0, "tab"),
+            3 when Is(path, 0, "oidc") => Is(path, 2, "link") || Is(path, 2, "confirm"),
+            4 => Is(path, 0, "api") && Is(path, 1, "v2") && Is(path, 2, "oauth") && Is(path, 3, "trakt"),
+            5 => Is(path, 0, "api") && Is(path, 1, "v2") && Is(path, 2, "oidc") && Is(path, 4, "authorize"),
+            _ => false,
+        };
+    }
+
+    // Whether the path is, or on its way through dot segments ever was, in HomePort's API or its audit download.
+    private static bool PassesThroughApi(string[] pathBase, string path)
+    {
+        var segments = new List<string>();
+        foreach (var part in path.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            // Browsers read %2e as a dot here too.
+            var segment = Uri.UnescapeDataString(part);
+            if (segment == "..")
+            {
+                if (segments.Count > 0)
+                {
+                    segments.RemoveAt(segments.Count - 1);
+                }
+            }
+            else if (segment != ".")
+            {
+                segments.Add(segment);
+                string[] here = [.. segments];
+                here = StartsWith(here, pathBase) ? here[pathBase.Length..] : here;
+                if (Is(here, 0, "api") || (Is(here, 0, "admin") && Is(here, 1, "audit") && Is(here, 2, "export")))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static string[] PathBaseOf(HttpRequest request) => (request.PathBase.Value ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries);
+
+    private static bool StartsWith(string[] path, string[] start) =>
+        path.Length >= start.Length && path.Take(start.Length).SequenceEqual(start, StringComparer.OrdinalIgnoreCase);
+
+    private static bool Is(string[] path, int index, string name) =>
+        path.Length > index && string.Equals(path[index], name, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsHost(Uri uri, string? host) =>
+        host is { Length: > 0 } &&
+        (string.Equals(uri.Host, host, StringComparison.OrdinalIgnoreCase) || string.Equals(uri.IdnHost, host, StringComparison.OrdinalIgnoreCase));
+
+    private static string PathOf(string localPath)
+    {
+        var end = localPath.IndexOfAny(['?', '#']);
+        return end < 0 ? localPath : localPath[..end];
     }
 
     /// <summary>A path on this site: starts with one <c>/</c>, not <c>//</c> or <c>/\</c> (which browsers treat as another host).</summary>

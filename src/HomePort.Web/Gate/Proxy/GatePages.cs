@@ -12,9 +12,18 @@ namespace HomePort.Web.Gate.Proxy;
 /// </summary>
 internal static class GatePages
 {
-    public static Task ForbiddenAsync(HttpContext http, string? portal) =>
-        WriteAsync(http, StatusCodes.Status403Forbidden, "No access",
-            "You're signed in, but your account isn't allowed to open this app. Ask an administrator if you need it.", portal, "Back to HomePort");
+    /// <summary>
+    /// The link opens HomePort in the whole window, not inside the tab that shows this page. A docked app's frame may never
+    /// do that (its sandbox), and HomePort's menu is around it, so there the page has no link.
+    /// </summary>
+    public static async Task ForbiddenAsync(HttpContext http, string portal)
+    {
+        var docked = http.Request.Headers["Sec-Fetch-Dest"] == "iframe" && GateMiddleware.Route(http) is { } route &&
+                     await Dock.DockGate.PairingAsync(http, route) is not null;
+        await WriteAsync(http, StatusCodes.Status403Forbidden, "No access",
+            "You're signed in, but your account isn't allowed to open this app. Ask an administrator if you need it.",
+            docked ? null : portal, "Back to HomePort", wholeWindow: true);
+    }
 
     public static Task LanOnlyAsync(HttpContext http) =>
         WriteAsync(http, StatusCodes.Status403Forbidden, "Only on the local network",
@@ -46,7 +55,7 @@ internal static class GatePages
         http.Response.Headers.CacheControl = "no-store";
     }
 
-    private static async Task WriteAsync(HttpContext http, int status, string title, string message, string? link, string? linkText)
+    private static async Task WriteAsync(HttpContext http, int status, string title, string message, string? link, string? linkText, bool wholeWindow = false)
     {
         Clear(http);
         var response = http.Response;
@@ -75,7 +84,7 @@ internal static class GatePages
             .Append("<h1>").Append(html.Encode(title)).Append("</h1><p>").Append(html.Encode(message)).Append("</p>");
         if (link is not null && linkText is not null)
         {
-            body.Append("<p><a href=\"").Append(html.Encode(link)).Append("\">").Append(html.Encode(linkText)).Append("</a></p>");
+            body.Append("<p><a href=\"").Append(html.Encode(link)).Append(wholeWindow ? "\" target=\"_top\">" : "\">").Append(html.Encode(linkText)).Append("</a></p>");
         }
 
         body.Append("<p><small>").Append((int)status).Append(' ').Append(html.Encode(ReasonPhrase(status))).Append("</small></p></main></body></html>");

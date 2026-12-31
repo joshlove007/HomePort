@@ -17,10 +17,13 @@
 </section>
 
 @code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
     [SupplyParameterFromQuery(Name = AuthSetup.ReturnUrlParameter)]
     private string? ReturnUrl { get; set; }
 
     private string _target = "/";
 
-    protected override void OnInitialized() => _target = PlexSso.ContinueTarget(ReturnUrl);
+    protected override void OnInitialized() => _target = PlexSso.ContinueTarget(HttpContext.Request, ReturnUrl);
 }

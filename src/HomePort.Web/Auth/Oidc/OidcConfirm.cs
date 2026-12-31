@@ -27,7 +27,7 @@ internal static partial class OidcConfirm
 
     public static async Task<IResult> StartAsync(HttpContext http, string providerId, string? rd)
     {
-        var returnUrl = OidcFlow.IsLocalPath(rd) ? rd! : (http.Request.PathBase + "/").ToString();
+        var returnUrl = OidcFlow.IsLocalPath(rd) && ReturnUrls.IsPage(http.Request, rd!) ? rd! : (http.Request.PathBase + "/").ToString();
         var caller = CurrentUser.From(http);
         if (caller.Id is not { } userId || caller.SessionId is not { } sessionId || !await MayUseAsync(http, providerId, userId, sessionId))
         {

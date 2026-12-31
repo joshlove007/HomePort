@@ -403,6 +403,8 @@ public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassF
     [InlineData("https://evil.example/")]
     [InlineData("//evil.example/")]
     [InlineData("/sso/plex/continue?rd=%2Fx")]
+    [InlineData("/api/v2/status")]
+    [InlineData("/plex/../api/v2/status")]
     public async Task The_continue_page_only_goes_on_to_a_homeport_path(string returnUrl)
     {
         using var client = await Factory.SignedInClientAsync(await Factory.AddUserAsync("plex-continue-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User));
