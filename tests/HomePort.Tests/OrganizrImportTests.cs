@@ -962,6 +962,185 @@ public sealed class OrganizrImportTests
         });
     }
 
+    // What an Admin may have set up in HomePort before importing, on the ids Organizr's rows have.
+    private static Task AddOwnRowsAsync(HomePortFactory factory) => factory.UpdateAsync(async db =>
+    {
+        db.Categories.Add(new Category { CategoryId = 3, Name = "Tools", Order = 9, IsDefault = true });
+        db.Tabs.Add(new Tab { Id = 2, Name = "Wiki", Url = "https://wiki.example.test", CategoryId = 3, GroupId = GroupLevels.CoAdmin, Enabled = true, IsDefault = true, Order = 7, Image = "fontawesome::book" });
+        db.BookmarkCategories.Add(new BookmarkCategory { CategoryId = 1, Name = "Work", IsDefault = true });
+        db.Bookmarks.Add(new Bookmark { Id = 1, Name = "Payroll", Url = "https://payroll.example.test", CategoryId = 1, GroupId = GroupLevels.Admin });
+        db.Groups.Add(new Group { Id = 5, Name = "Contractors", Image = "fontawesome::user" });
+        (await db.Groups.SingleAsync(g => g.Id == GroupLevels.PowerUser, Cancel)).Name = "Crew";
+        db.ChatMessages.Add(new ChatMessage { Id = 7, Time = DateTime.UtcNow, Username = "ann", Text = "Mine" });
+        await db.SaveChangesAsync(Cancel);
+    });
+
+    private static async Task<string> OwnRowsAsync(HomePortFactory factory)
+    {
+        var rows = string.Empty;
+        await factory.UpdateAsync(async db => rows = System.Text.Json.JsonSerializer.Serialize(new object[]
+        {
+            await db.Categories.SingleAsync(c => c.Name == "Tools", Cancel),
+            await db.Tabs.SingleAsync(t => t.Id == 2, Cancel),
+            await db.BookmarkCategories.SingleAsync(c => c.Name == "Work", Cancel),
+            await db.Bookmarks.SingleAsync(b => b.Id == 1, Cancel),
+            await db.Groups.SingleAsync(g => g.Id == 5, Cancel),
+            await db.Groups.SingleAsync(g => g.Id == GroupLevels.PowerUser, Cancel),
+            await db.ChatMessages.SingleAsync(m => m.Id == 7, Cancel),
+        }));
+        return rows;
+    }
+
+    [Fact]
+    public async Task What_was_made_in_homeport_stays_and_organizrs_rows_get_new_ids_once()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.Execute("CREATE TABLE chatroom (id INTEGER PRIMARY KEY, username TEXT, gravatar TEXT, uid TEXT, date DATETIME, ip TEXT, message TEXT)");
+        organizr.Execute("INSERT INTO chatroom VALUES (7, 'alice', NULL, 'u1', '2026-02-01 10:00:00', '198.51.100.8', 'Hi')");
+        await AddOwnRowsAsync(factory);
+        var before = await OwnRowsAsync(factory);
+
+        var first = await RunAsync(factory, organizr, apply: true);
+
+        Assert.Equal(before, await OwnRowsAsync(factory));
+        Assert.Equal((5, 0, 1), (first.Count("Tabs").Created, first.Count("Tabs").Updated, first.Count("Tabs").Kept));
+        Assert.Equal((1, 0, 1), (first.Count("Bookmarks").Created, first.Count("Bookmarks").Updated, first.Count("Bookmarks").Kept));
+        Assert.Equal((1, 1, 1), (first.Count("Categories").Kept, first.Count("Bookmark categories").Kept, first.Count("Chat messages").Kept));
+        Assert.Equal(2, first.Count("Groups").Kept);
+        Assert.Contains(first.Warnings, w => w.Message.StartsWith("Tabs with a new id, because one made in HomePort has theirs: 'Plex'.", StringComparison.Ordinal));
+        Assert.Contains(first.Warnings, w => w.Message.Contains("'Contractors' (level 5, 'Family' in Organizr)", StringComparison.Ordinal) && w.Message.Contains("'Crew' (level 3", StringComparison.Ordinal));
+        Assert.Contains("  Kept", first.ToText(), StringComparison.Ordinal);
+        var ids = await CheckAsync();
+
+        organizr.Execute("UPDATE tabs SET url = 'https://plex2.example.test' WHERE id = 2");
+        var second = await RunAsync(factory, organizr, apply: true);
+
+        Assert.Equal(before, await OwnRowsAsync(factory));
+        Assert.Equal((0, 5, 1), (second.Count("Tabs").Created, second.Count("Tabs").Updated, second.Count("Tabs").Kept));
+        Assert.Equal((0, 0, 0, 0), (second.Count("Categories").Created, second.Count("Bookmark categories").Created, second.Count("Bookmarks").Created, second.Count("Chat messages").Created));
+        Assert.Equal(ids, await CheckAsync());
+        await factory.UpdateAsync(async db => Assert.Equal("https://plex2.example.test", (await db.Tabs.SingleAsync(t => t.Name == "Plex", Cancel)).Url));
+
+        async Task<(int, int, int, int)> CheckAsync()
+        {
+            (int, int, int, int) found = default;
+            await factory.UpdateAsync(async db =>
+            {
+                var plex = await db.Tabs.SingleAsync(t => t.Name == "Plex", Cancel);
+                var media = await db.Categories.SingleAsync(c => c.Name == "Media & Fun", Cancel);
+                var docs = await db.Bookmarks.SingleAsync(b => b.Name == "Docs", Cancel);
+                var links = await db.BookmarkCategories.SingleAsync(c => c.Name == "Links", Cancel);
+                Assert.Equal((media.CategoryId, links.CategoryId), (plex.CategoryId, docs.CategoryId));
+                Assert.Equal((false, false, false), (plex.IsDefault, media.IsDefault, links.IsDefault));
+                Assert.Equal((6, 3, 2, 2, 2), (await db.Tabs.CountAsync(Cancel), await db.Categories.CountAsync(Cancel), await db.Bookmarks.CountAsync(Cancel),
+                    await db.BookmarkCategories.CountAsync(Cancel), await db.ChatMessages.CountAsync(Cancel)));
+                found = (plex.Id, media.CategoryId, docs.Id, links.CategoryId);
+            });
+            return found;
+        }
+    }
+
+    [Fact]
+    public async Task A_default_group_chosen_in_homeport_stays_and_a_start_up_tab_nobody_chose_is_reported()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            (await db.Groups.SingleAsync(g => g.Id == GroupLevels.User, Cancel)).IsDefault = false;
+            db.Groups.Add(new Group { Id = 600, Name = "Visitors", IsDefault = true });
+            db.Tabs.Add(new Tab { Id = 50, Name = "Wiki", Url = "https://wiki.example.test" });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var first = await RunAsync(factory, organizr, apply: true);
+        var second = await RunAsync(factory, organizr, apply: true);
+
+        foreach (var report in new[] { first, second })
+        {
+            Assert.Contains(report.Warnings, w => w.Message.StartsWith("New accounts still get the group 'Visitors'", StringComparison.Ordinal));
+        }
+
+        Assert.Contains(first.Warnings, w => w.Message.StartsWith("'Plex' opens first now", StringComparison.Ordinal));
+        Assert.DoesNotContain(second.Warnings, w => w.Message.Contains("opens first now", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db => Assert.Equal(600, (await db.Groups.SingleAsync(g => g.IsDefault, Cancel)).Id));
+    }
+
+    [Fact]
+    public async Task Rows_imported_before_there_was_a_record_are_still_recognised_unless_they_became_something_else()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        await factory.UpdateAsync(async db =>
+        {
+            await db.Settings.Where(s => s.Name == OrganizrImport.MadeSection).ExecuteDeleteAsync(Cancel);
+            (await db.Tabs.SingleAsync(t => t.Id == 2, Cancel)).Name = "Movies";
+            var app = await db.Tabs.SingleAsync(t => t.Id == 3, Cancel);
+            (app.Name, app.Url) = ("Notes", "https://notes.example.test");
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.Equal((1, 4, 1), (report.Count("Tabs").Created, report.Count("Tabs").Updated, report.Count("Tabs").Kept));
+        Assert.Equal((0, 0, 0), (report.Count("Categories").Created, report.Count("Bookmarks").Created, report.Count("Groups").Kept));
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.Equal("Plex", (await db.Tabs.SingleAsync(t => t.Id == 2, Cancel)).Name);
+            Assert.Equal("https://notes.example.test", (await db.Tabs.SingleAsync(t => t.Id == 3, Cancel)).Url);
+        });
+    }
+
+    [Fact]
+    public async Task An_imported_tab_the_gate_or_dock_uses_now_stays_as_it_is()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        await factory.UpdateAsync(async db =>
+        {
+            (await db.Tabs.SingleAsync(t => t.Id == 2, Cancel)).Url = "https://plex.portal.example.test";
+            (await db.Tabs.SingleAsync(t => t.Id == 3, Cancel)).Url = "https://app.portal.example.test";
+            db.GatedApps.Add(new GatedApp { Host = "plex.portal.example.test", BackendUrl = "http://192.0.2.1", TabId = 2 });
+            db.Settings.Add(new SettingsSection { Name = "tabs.dock", Json = """{"apps":{"3":{}}}""", Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.Contains(report.Warnings, w => w.Message.Contains("because the gate, Dock or another service uses them now: 'Plex', 'My App'", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db =>
+            Assert.Equal(["https://plex.portal.example.test", "https://app.portal.example.test"], await db.Tabs.Where(t => t.Id == 2 || t.Id == 3).OrderBy(t => t.Id).Select(t => t.Url).ToListAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task The_report_names_the_settings_cards_and_secrets_it_replaces_but_never_their_values()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await SetSecretAsync(factory, "homepage.plex.token", "own-token");
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = "signin", Json = """{"rememberMeDays":14,"maxLoginAttempts":4}""", Updated = DateTime.UtcNow });
+            db.HomepageItems.Add(new HomepageItem { Type = "plex", Enabled = false, Order = 1, RequiredGroupId = GroupLevels.Admin });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var first = await RunAsync(factory, organizr, apply: false);
+        await RunAsync(factory, organizr, apply: true);
+        var again = await RunAsync(factory, organizr, apply: false);
+
+        var text = first.ToText();
+        Assert.Contains("Settings replaced with Organizr's: signin (", text, StringComparison.Ordinal);
+        Assert.Contains("rememberMeDays", text, StringComparison.Ordinal);
+        Assert.Contains("Homepage cards changed to how Organizr has them (on or off, order, group): plex (on now).", text, StringComparison.Ordinal);
+        Assert.Contains("Stored passwords and keys replaced with Organizr's: homepage.plex.token.", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("own-token", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(again.Warnings, w => w.Message.Contains("replaced with", StringComparison.Ordinal) || w.Message.StartsWith("Homepage cards", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Clashing_names_get_the_next_free_number()
     {

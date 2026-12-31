@@ -26,6 +26,9 @@ public sealed class ImportCount(string what)
     public int Updated { get; set; }
 
     public int Skipped { get; set; }
+
+    /// <summary>HomePort's own rows of this kind, which the import leaves as they are.</summary>
+    public int Kept { get; set; }
 }
 
 /// <summary>One line of "what maps where", for example <c>authBackendHost</c> to <c>settings ldap.hosts</c>.</summary>
@@ -80,10 +83,10 @@ public sealed class ImportReport
         var text = new StringBuilder();
         text.AppendLine(Applied ? "Import applied." : "Dry run: nothing was written. Run again with --apply to import.");
         text.AppendLine();
-        text.AppendLine(CultureInfo.InvariantCulture, $"{"What",-22} {"Read",6} {"Create",7} {"Update",7} {"Skip",6}");
+        text.AppendLine(CultureInfo.InvariantCulture, $"{"What",-22} {"Read",6} {"Create",7} {"Update",7} {"Skip",6} {"Kept",6}");
         foreach (var count in Counts)
         {
-            text.AppendLine(CultureInfo.InvariantCulture, $"{count.What,-22} {count.Read,6} {count.Created,7} {count.Updated,7} {count.Skipped,6}");
+            text.AppendLine(CultureInfo.InvariantCulture, $"{count.What,-22} {count.Read,6} {count.Created,7} {count.Updated,7} {count.Skipped,6} {count.Kept,6}");
         }
 
         Section(text, "Warnings", Warnings.Where(w => w.Severity == ImportSeverity.Warning).Select(w => w.Message));

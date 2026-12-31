@@ -18,10 +18,16 @@
     <DescriptionContent>
         Upload a copy of Organizr's database and its <code>config.php</code>. HomePort reads them as data only (the PHP
         file is never run), shows what it would import, and writes nothing until you confirm. Uploaded files are deleted
-        afterwards. Run it again any time; rows are matched by their Organizr ids. Your own account, and any other made in
-        HomePort, stays as it is.
+        afterwards. Run it again any time: it updates what it imported before and adds what's new. Accounts, tabs,
+        categories, bookmarks and groups made in HomePort stay as they are.
     </DescriptionContent>
     <ChildContent>
+        <MudAlert Severity="Severity.Warning" Class="mb-4">
+            <strong>Settings are replaced.</strong> There's only one of each, so sign-in, single sign-on, email, app
+            connections, the portal's look and the homepage cards become what they are in Organizr, defaults included. If
+            you've already set these up in HomePort, look for "Settings replaced" in the check's report before you import,
+            and <MudLink Href="/admin/backups">make a backup</MudLink> first.
+        </MudAlert>
         <MudCard Outlined="true" Class="mb-4">
             <MudCardContent>
                 <MudStack Spacing="3">
@@ -85,11 +91,11 @@
                 <MudCardContent>
                     <MudText Typo="Typo.h6" HtmlTag="h2">@(_report.Applied ? "Imported" : "Dry run: nothing written yet")</MudText>
                     <MudSimpleTable Dense="true" Class="my-3">
-                        <thead><tr><th>What</th><th>Read</th><th>New</th><th>Updated</th><th>Skipped</th></tr></thead>
+                        <thead><tr><th>What</th><th>Read</th><th>New</th><th>Updated</th><th>Skipped</th><th>HomePort's own, kept</th></tr></thead>
                         <tbody>
                             @foreach (var count in _report.Counts)
                             {
-                                <tr><td>@count.What</td><td>@count.Read</td><td>@count.Created</td><td>@count.Updated</td><td>@count.Skipped</td></tr>
+                                <tr><td>@count.What</td><td>@count.Read</td><td>@count.Created</td><td>@count.Updated</td><td>@count.Skipped</td><td>@count.Kept</td></tr>
                             }
                         </tbody>
                     </MudSimpleTable>

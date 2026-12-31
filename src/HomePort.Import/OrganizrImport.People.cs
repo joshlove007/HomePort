@@ -39,10 +39,21 @@ public sealed partial class OrganizrImport
     private async Task ImportGroupsAsync(Run run, CancellationToken cancellationToken)
     {
         var count = run.Report.Count("Groups");
-        run.Report.Mappings.Add(new("groups", "Groups (group_id kept as the id)"));
+        run.Report.Mappings.Add(new("groups", "Groups (group_id kept as the id; HomePort's own keep their names)"));
         var groups = await db.Groups.ToDictionaryAsync(g => g.Id, cancellationToken);
         var importedDefaults = new List<Group>();
-        foreach (var row in run.Snapshot.Read("groups"))
+        var rows = run.Snapshot.Read("groups");
+        // A group's id is its level, so it can't get another one: one made or renamed in HomePort keeps its name and image.
+        // The groups every install starts with take Organizr's until someone changes them.
+        var made = run.Made.Match(MadeGroups, rows, "group_id", groups, groups.GetValueOrDefault, (row, g) => NameIn(row, "group") is { } n && SameName(n, g.Name));
+        var madeLevels = run.Made.Of(MadeGroups);
+        var own = groups.Values.Where(g => !made.ContainsKey(g.Id) && !madeLevels.ContainsKey(g.Id) &&
+            !HomePortDb.DefaultGroups.Any(d => d.Id == g.Id && d.Name == g.Name && g.Image is null)).ToHashSet();
+        count.Kept = own.Count;
+        var ownDefault = groups.Values.FirstOrDefault(g => g.IsDefault && !HomePortDb.DefaultGroups.Any(d => d.IsDefault && d.Id == g.Id) &&
+            run.Made.Of(MadeDefaultGroup).GetValueOrDefault(0, -1) != g.Id);
+        var keptNames = new List<string>();
+        foreach (var row in rows)
         {
             count.Read++;
             var id = Int(row, "group_id");
@@ -51,6 +62,22 @@ public sealed partial class OrganizrImport
             {
                 count.Skipped++;
                 run.Report.Warn($"Skipped a group without a usable name or level (row {Text(row, "id")}).");
+                continue;
+            }
+
+            if (groups.TryGetValue(groupId, out var held) && own.Contains(held))
+            {
+                count.Skipped++;
+                if (!SameName(held.Name, name))
+                {
+                    keptNames.Add($"'{held.Name}' (level {groupId.ToString(CultureInfo.InvariantCulture)}, '{name}' in Organizr)");
+                }
+
+                if (Flag(row, "default"))
+                {
+                    importedDefaults.Add(held);
+                }
+
                 continue;
             }
 
@@ -73,6 +100,7 @@ public sealed partial class OrganizrImport
                 count.Updated++;
             }
 
+            madeLevels[groupId] = groupId;
             group.Name = name;
             group.Image = run.Images.Map(Text(row, "image"), $"group '{name}'");
             if (Flag(row, "default"))
@@ -91,6 +119,21 @@ public sealed partial class OrganizrImport
         {
             chosen = groups.Values.FirstOrDefault(g => g.IsDefault) ?? groups.GetValueOrDefault(GroupLevels.User);
             run.Report.Warn($"Organizr had no default group; new accounts get '{chosen?.Name}'.");
+        }
+
+        WarnList(run, "Groups set up in HomePort keep their name: ", keptNames, ". People and tabs Organizr has at that level belong to them now.");
+        if (ownDefault is not null)
+        {
+            if (chosen is not null && chosen != ownDefault)
+            {
+                run.Report.Info($"New accounts still get the group '{ownDefault.Name}', as chosen in HomePort ('{chosen.Name}' in Organizr).");
+            }
+
+            chosen = ownDefault;
+        }
+        else if (chosen is not null)
+        {
+            run.Made.Of(MadeDefaultGroup)[0] = chosen.Id;
         }
 
         if (chosen is not null)
@@ -120,6 +163,7 @@ public sealed partial class OrganizrImport
             .Where(l => l.Provider == ImportProvenanceProvider && l.Issuer == run.SourceUuid)
             .ToDictionaryAsync(l => l.Subject, l => l.UserId, StringComparer.Ordinal, cancellationToken);
         var knownIds = known.Values.ToHashSet();
+        count.Kept = users.Keys.Count(id => !knownIds.Contains(id) || id == run.Options.ActorUserId);
         // Every other account is someone else's and is never written to. Nor may an imported one take the names it signs
         // in with: an address two accounts share signs in neither.
         var keptIdentifiers = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -142,7 +186,7 @@ public sealed partial class OrganizrImport
         var bcryptCount = 0;
         var lockScreenCount = 0;
         var rows = run.Snapshot.Read("users");
-        var nextId = await FirstUnusedUserIdAsync(users.Keys.Concat(rows.Select(row => Int(row, "id") ?? 0)), cancellationToken);
+        var nextId = await FirstUnusedIdAsync("Users", users.Keys.Concat(rows.Select(row => Int(row, "id") ?? 0)), cancellationToken);
 
         foreach (var row in rows)
         {
@@ -327,19 +371,6 @@ public sealed partial class OrganizrImport
                 }
             }
         }
-    }
-
-    /// <summary>
-    /// The first id no account has or ever had (SQLite remembers the highest one used), beyond <paramref name="taken"/>:
-    /// HomePort's accounts and everyone in Organizr, who keep theirs.
-    /// </summary>
-    private async Task<int> FirstUnusedUserIdAsync(IEnumerable<int> taken, CancellationToken cancellationToken)
-    {
-        var used = await db.Database.SqlQuery<long>($"SELECT seq AS Value FROM sqlite_sequence WHERE name = 'Users'").ToListAsync(cancellationToken);
-        var highest = used.Concat(taken.Select(id => (long)id)).DefaultIfEmpty(0).Max();
-        return highest < int.MaxValue - 1_000_000
-            ? (int)highest + 1
-            : throw new ImportException($"A user id is too high to import next to HomePort's accounts ({highest.ToString(CultureInfo.InvariantCulture)}). Fix it in Organizr first.");
     }
 
     private async Task ImportSessionsAsync(Run run, CancellationToken cancellationToken)

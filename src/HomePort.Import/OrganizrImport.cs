@@ -54,6 +54,7 @@ public sealed partial class OrganizrImport(
         try
         {
             var adminsBefore = await AdminsWhoCanSignInAsync(await ReadDirectoryAsync(cancellationToken), cancellationToken);
+            run.Made = await ReadMadeAsync(run, cancellationToken);
             await ImportGroupsAsync(run, cancellationToken);
             await ImportUsersAsync(run, cancellationToken);
             await ImportSessionsAsync(run, cancellationToken);
@@ -67,6 +68,8 @@ public sealed partial class OrganizrImport(
             await LinkDirectoryAccountsAsync(run, cancellationToken);
             await ImportSecretsAsync(run, cancellationToken);
             await ImportUnmappedAsync(run, cancellationToken);
+            ReportReplaced(run);
+            await SaveMadeAsync(run, cancellationToken);
             images.ReportBundledImages();
             await CheckAnAdminRemainsAsync(run, apply, adminsBefore, cancellationToken);
 
@@ -231,6 +234,19 @@ public sealed partial class OrganizrImport(
         /// this run and the Admin running it, whose account isn't rewritten.
         /// </summary>
         public Dictionary<int, int> People { get; } = [];
+
+        /// <summary>What earlier imports from this install made; this run adds its own.</summary>
+        public Made Made { get; set; } = new([], beforeRecord: false);
+
+        /// <summary>Organizr category id to HomePort's <see cref="Category.CategoryId"/>.</summary>
+        public Dictionary<int, int> Categories { get; } = [];
+
+        /// <summary>Saved settings, homepage cards and secrets this run replaced with something else, by name only.</summary>
+        public List<string> ReplacedSettings { get; } = [];
+
+        public List<string> ReplacedCards { get; } = [];
+
+        public List<string> ReplacedSecrets { get; } = [];
 
         /// <summary>Secrets bound to an address the import kept (<see cref="KeptAddress"/>): neither replaced nor removed.</summary>
         public HashSet<string> HeldSecrets { get; } = new(StringComparer.Ordinal);

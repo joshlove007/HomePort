@@ -51,6 +51,11 @@ public sealed partial class OrganizrImport
                 count.Updated++;
             }
 
+            if (db.Entry(item).State != EntityState.Added && (item.Enabled, item.Order, item.RequiredGroupId) != (enabled, order, groupId))
+            {
+                run.ReplacedCards.Add(item.Enabled == enabled ? widget.Type : $"{widget.Type} ({(enabled ? "on" : "off")} now)");
+            }
+
             item.Enabled = enabled;
             item.Order = order;
             item.RequiredGroupId = groupId;
@@ -226,6 +231,12 @@ public sealed partial class OrganizrImport
             run.KeptOtherDirectory = true;
         }
 
+        var changed = values.Select(v => v.Key).Where(key => saved.ContainsKey(key) && !SameSetting(saved[key], merged[key])).ToList();
+        if (changed.Count > 0 && name != "compat")
+        {
+            run.ReplacedSettings.Add($"{name} ({string.Join(", ", changed)})");
+        }
+
         if (row is null)
         {
             db.Settings.Add(new SettingsSection { Name = name, Json = merged.ToJsonString(), Updated = run.Now });
@@ -238,6 +249,25 @@ public sealed partial class OrganizrImport
 
         await db.SaveChangesAsync(cancellationToken);
         return row is null;
+    }
+
+    private static bool SameSetting(JsonNode? a, JsonNode? b) =>
+        JsonNode.DeepEquals(a, b) || (a?.ToJsonString() ?? "\"\"") == (b?.ToJsonString() ?? "\"\"");
+
+    /// <summary>What was already set up here and isn't any more: settings aren't rows that can stand side by side.</summary>
+    private static void ReportReplaced(Run run)
+    {
+        Report("Settings replaced with Organizr's: ", run.ReplacedSettings, "; ", ".");
+        Report("Homepage cards changed to how Organizr has them (on or off, order, group): ", run.ReplacedCards, ", ", ".");
+        Report("Stored passwords and keys replaced with Organizr's: ", run.ReplacedSecrets, ", ", ".");
+
+        void Report(string before, List<string> items, string between, string after)
+        {
+            if (items.Count > 0)
+            {
+                run.Report.Warn(before + string.Join(between, items) + after);
+            }
+        }
     }
 
     private static JsonObject ParseObject(string json)
@@ -374,6 +404,12 @@ public sealed partial class OrganizrImport
         if (run.Options.SkipSecrets)
         {
             return;
+        }
+
+        // HomePort makes the compat ones up itself until an import brings Organizr's.
+        if (!name.StartsWith("compat.", StringComparison.Ordinal) && await db.Secrets.AnyAsync(s => s.Name == name, cancellationToken) && await secrets.GetAsync(name, cancellationToken) != value)
+        {
+            run.ReplacedSecrets.Add(name);
         }
 
         await secrets.SetAsync(name, value, cancellationToken);

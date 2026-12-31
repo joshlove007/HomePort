@@ -43,6 +43,13 @@ public sealed partial class OrganizrImport
                 invites[hash] = invite;
                 count.Created++;
             }
+            else if (invite.CreatedByUserId is not null)
+            {
+                // Someone made an invite with the same code in HomePort.
+                count.Kept++;
+                count.Skipped++;
+                continue;
+            }
             else
             {
                 count.Updated++;
@@ -87,11 +94,15 @@ public sealed partial class OrganizrImport
 
         var count = run.Report.Count("Chat messages");
         count.Read = rows.Count;
-        run.Report.Mappings.Add(new("chatroom", "Chat messages (ids kept, addresses dropped)"));
+        run.Report.Mappings.Add(new("chatroom", "Chat messages (addresses dropped)"));
         var people = run.People.Values.ToList();
         var imported = await db.Users.Where(u => people.Contains(u.Id)).Select(u => new { u.Id, u.Username }).ToListAsync(cancellationToken);
         var byName = imported.GroupBy(u => FoldAscii(u.Username)).ToDictionary(g => g.Key, g => g.First().Id, StringComparer.Ordinal);
-        var existing = (await db.ChatMessages.Select(m => m.Id).ToListAsync(cancellationToken)).ToHashSet();
+        // The same message is recognised by what it says, not only its id: someone may have chatted in HomePort already.
+        var existing = await db.ChatMessages.AsNoTracking().ToDictionaryAsync(m => m.Id, cancellationToken);
+        var known = existing.Values.Select(m => (m.Time, m.Username, m.Text)).ToHashSet();
+        var nextId = await FirstUnusedIdAsync("ChatMessages", rows.Select(row => Int(row, "id") ?? 0), cancellationToken);
+        var matched = 0;
         foreach (var row in rows)
         {
             var id = Int(row, "id");
@@ -102,23 +113,28 @@ public sealed partial class OrganizrImport
                 continue;
             }
 
-            if (!existing.Add(id.Value))
+            var name = Cut(Decode(Text(row, "username")), 100) ?? "Unknown";
+            text = Cut(text, 2000)!;
+            var time = Loose.Time(row.GetValueOrDefault("date"));
+            if ((existing.TryGetValue(id.Value, out var there) && there.Username == name && there.Text == text) || (time is { } at && known.Contains((at, name, text))))
             {
+                matched++;
                 count.Updated++;
                 continue;
             }
 
-            var name = Cut(Decode(Text(row, "username")), 100) ?? "Unknown";
             db.ChatMessages.Add(new ChatMessage
             {
-                Id = id.Value,
-                Time = Loose.Time(row.GetValueOrDefault("date")) ?? run.Now,
+                Id = there is null ? id.Value : nextId++,
+                Time = time ?? run.Now,
                 UserId = byName.TryGetValue(FoldAscii(name), out var userId) ? userId : null,
                 Username = name,
-                Text = Cut(text, 2000)!,
+                Text = text,
             });
             count.Created++;
         }
+
+        count.Kept = existing.Count - Math.Min(matched, existing.Count);
 
         await db.SaveChangesAsync(cancellationToken);
     }
