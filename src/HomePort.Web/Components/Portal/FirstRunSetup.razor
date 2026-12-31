@@ -73,7 +73,7 @@
                     <label for="firstrun-username">User name</label>
                     <input id="firstrun-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="@HomePort.Web.Users.UserRules.UsernameLimit" @attributes="@FormError.Attributes(_error, "firstrun-username")" />
                     <label for="firstrun-email">Email (optional)</label>
-                    <input id="firstrun-email" name="Email" type="email" value="@Email" autocomplete="email" maxlength="@HomePort.Web.Users.UserRules.EmailLimit" />
+                    <input id="firstrun-email" name="Email" type="email" value="@Email" autocomplete="email" maxlength="@HomePort.Web.Users.UserRules.EmailLimit" @attributes="@FormError.Attributes(_error, "firstrun-email")" />
                     <label for="firstrun-password">Password</label>
                     <div class="hp-signin-password">
                         <input id="firstrun-password" name="Password" type="password" autocomplete="new-password" required minlength="@PasswordDialog.MinimumLength" maxlength="@HomePort.Web.Users.UserRules.PasswordLimit" @attributes="@FormError.Attributes(_error, "firstrun-password", hint: "firstrun-password-hint")" />
@@ -203,7 +203,7 @@
 
             // An Admin made in another tab or on the server since this page was loaded: nothing left to set up here.
             _setUpMeanwhile = error.Code == "setup.closed" && await Db.Users.AnyAsync(u => u.GroupId == GroupLevels.Admin, aborted);
-            _error = _setUpMeanwhile ? null : new FormError(ErrorId, Message(error), Field(error));
+            _error = _setUpMeanwhile ? null : new FormError(ErrorId, Message(error), await FieldAsync(error, aborted));
             _posting = false;
             Refresh();
             return;
@@ -233,11 +233,15 @@
         _ => error.Message,
     };
 
-    private static string? Field(HomePort.Web.Admin.AdminError error) => error.Code switch
+    private async Task<string?> FieldAsync(HomePort.Web.Admin.AdminError error, CancellationToken cancellationToken) => error.Code switch
     {
         SetupEndpoints.TokenRefused => "firstrun-token",
         "setup.invalid-password" => "firstrun-password",
-        "setup.name-taken" or "setup.invalid-admin" or "setup.invalid-username" => "firstrun-username",
+        // The API answers for the user name and email together: it's the email when the user name is fine by itself.
+        "setup.name-taken" or "setup.invalid-admin" or "setup.invalid-username" =>
+            Username?.Trim().Any(char.IsControl) == true || await HomePort.Web.Users.UserRules.CheckUsernameAsync(Db, Username?.Trim(), 0, cancellationToken) is not null
+                ? "firstrun-username"
+                : "firstrun-email",
         _ => null,
     };
 

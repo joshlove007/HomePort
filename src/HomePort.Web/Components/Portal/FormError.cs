@@ -9,6 +9,13 @@ namespace HomePort.Web.Components.Portal;
 internal sealed record FormError(string Id, string Message, string? Field = null)
 {
     /// <summary>
+    /// For the element showing the message, on a page where no field is marked first: when none is to blame, the message
+    /// itself takes focus.
+    /// </summary>
+    public Dictionary<string, object> MessageAttributes() =>
+        Field is null ? new() { ["tabindex"] = "-1", ["autofocus"] = true } : [];
+
+    /// <summary>
     /// What a field gets from the form's error, if there is one. <paramref name="first"/> is the field that takes focus
     /// when none is to blame.
     /// </summary>

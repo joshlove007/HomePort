@@ -11,6 +11,9 @@ namespace HomePort.Web.Users;
 /// </summary>
 internal static class OwnerConfirmation
 {
+    /// <summary>The <see cref="AdminError.Code"/> when the password itself was missing or wrong, not when it couldn't be checked.</summary>
+    public const string PasswordRefused = "account.password-refused";
+
     /// <summary>
     /// The security stamp the password was checked under, which must still hold when saving; else why not.
     /// <paramref name="missing"/> is what to say when no password was given.
@@ -27,7 +30,7 @@ internal static class OwnerConfirmation
 
         if (string.IsNullOrEmpty(password))
         {
-            return Refused(missing);
+            return Refused(missing, PasswordRefused);
         }
 
         var signIn = services.GetRequiredService<PasswordSignIn>();
@@ -39,12 +42,13 @@ internal static class OwnerConfirmation
 
         if (check is not { Status: SignInStatus.Success, User: { } checkedUser } || checkedUser.Id != user.Id)
         {
-            return Refused("Your current password isn't right. Nothing was changed.");
+            return Refused("Your current password isn't right. Nothing was changed.", PasswordRefused);
         }
 
         services.GetRequiredService<SignInThrottle>().RecordSuccess(SignInThrottle.AccountKey(user.Id));
         return (check.Stamp ?? checkedUser.SecurityStamp, null);
     }
 
-    private static (string?, AdminError?) Refused(string message) => (null, new AdminError(StatusCodes.Status403Forbidden, message));
+    private static (string?, AdminError?) Refused(string message, string? code = null) =>
+        (null, new AdminError(StatusCodes.Status403Forbidden, message, Code: code));
 }

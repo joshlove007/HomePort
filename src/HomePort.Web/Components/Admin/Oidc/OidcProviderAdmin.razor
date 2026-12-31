@@ -9,7 +9,7 @@
 @inject IDialogService Dialogs
 @inject NavigationManager Navigation
 
-<PageTitle>@(_preset is { } preset && _provider is { } provider ? OidcAdmin.AdminName(preset, provider) : _preset?.DefaultName ?? "Provider") · Single sign-on · HomePort</PageTitle>
+<PageTitle>@(_preset is { } preset && _provider is { } provider ? OidcAdmin.AdminName(preset, provider) : _preset?.DefaultName ?? "Provider") · Single sign-on · Admin · HomePort</PageTitle>
 @* In the body: a page's HeadContent would replace the layout's (only one shows). *@
 <link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
@@ -170,7 +170,7 @@ else if (_provider is not null)
     {
         <MudSimpleTable Outlined="true">
             <thead>
-                <tr><th>HomePort user</th>@if (_isAdmin) { <th>Identity</th> }<th>Linked</th><th></th></tr>
+                <tr><th>HomePort user</th>@if (_isAdmin) { <th>Identity</th> }<th>Linked</th><th><span class="hp-visually-hidden">Actions</span></th></tr>
             </thead>
             <tbody>
                 @foreach (var link in _links)

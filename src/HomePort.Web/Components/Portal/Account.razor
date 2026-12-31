@@ -83,7 +83,7 @@
             }
             @if (_error is not null)
             {
-                <p class="hp-account-note hp-account-note-warn" role="alert" id="@_error.Id">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_error.Message</span></p>
+                <p class="hp-account-note hp-account-note-warn" role="alert" id="@_error.Id" @attributes="@_error.MessageAttributes()">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_error.Message</span></p>
             }
             <div class="hp-account-form hp-profile-form">
                 <label for="profile-display-name">Display name</label>
@@ -249,8 +249,8 @@
         // Reset links go to the other addresses, so changing them takes the password again. Checked before the write
         // transaction: a directory can be slow to answer.
         var (confirmed, error) = await ConfirmOtherEmailsAsync(id, typed);
-        // A refused password (403) is that field's; "too often" isn't about any of them.
-        var wrongField = error?.Status == StatusCodes.Status403Forbidden ? "profile-current-password" : null;
+        // A missing or wrong password is that field's; "too many" and "too often" aren't about any of them.
+        var wrongField = error?.Code == OwnerConfirmation.PasswordRefused ? "profile-current-password" : null;
         error ??= await AdminWrite.RunAsync(Db, async () =>
         {
             var user = await Db.Users.FirstOrDefaultAsync(u => u.Id == id, aborted);
