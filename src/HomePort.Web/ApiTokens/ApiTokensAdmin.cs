@@ -147,13 +147,20 @@ internal static class ApiTokensAdmin
         }
 
         // The code is checked (and used up) only once everything else is fine, so a typo elsewhere doesn't burn it.
-        if (request.Scopes.Contains(AgentScopes.AdminHigh) && await CheckHighAsync(call, owner, request.TwoFactorCode, cancellationToken) is { } refused)
+        if (request.Scopes.Contains(AgentScopes.AdminHigh) && await CheckOnPageAsync(call, owner, AgentScopes.AdminHigh, request.TwoFactorCode, cancellationToken) is { } refused)
         {
             return (null, refused);
         }
 
-        // The command line has no one to ask: whoever runs it has the server. It's still audited and alerted.
-        if (request.NeverExpires && call.Via.Kind != AdminVia.Cli && await CheckNeverExpiresCodeAsync(call, owner, request.TwoFactorCode, cancellationToken) is { } unconfirmed)
+        var certificates = request.Scopes.Contains(AgentScopes.CertificatesWrite);
+        if (certificates && await CheckOnPageAsync(call, owner, AgentScopes.CertificatesWrite, request.TwoFactorCode, cancellationToken) is { } notHere)
+        {
+            return (null, notHere);
+        }
+
+        // The command line has no one to ask: whoever runs it has the server. It's still audited and alerted. A code works
+        // once, so one confirmation covers both.
+        if (request.NeverExpires && !certificates && call.Via.Kind != AdminVia.Cli && await CheckNeverExpiresCodeAsync(call, owner, request.TwoFactorCode, cancellationToken) is { } unconfirmed)
         {
             return (null, unconfirmed);
         }
@@ -281,7 +288,7 @@ internal static class ApiTokensAdmin
             return Invalid("days", "It already ends later than that.");
         }
 
-        if (high && await CheckHighAsync(call, row.User!, twoFactorCode, cancellationToken) is { } refused)
+        if (high && await CheckOnPageAsync(call, row.User!, AgentScopes.AdminHigh, twoFactorCode, cancellationToken) is { } refused)
         {
             return refused;
         }
@@ -526,6 +533,12 @@ internal static class ApiTokensAdmin
                 return (null, Invalid("ownerScope", "Only Rigging and SHIP send Logbook events so far."));
             }
         }
+
+        if (scopes.Contains(AgentScopes.CertificatesWrite) && !(service && ItemOwners.Parse(ownerScope) == ItemOwner.Rigging))
+        {
+            return (null, Invalid("scopes", "certificates:write is only for Rigging's service token."));
+        }
+
         if (high && service)
         {
             return (null, Invalid("scopes", "A service token never gets admin:high: its High-risk changes wait for a person's approval."));
@@ -600,16 +613,16 @@ internal static class ApiTokensAdmin
     public const string HighExtendAction = "apitoken.extend-high";
 
     /// <summary>
-    /// <see cref="AgentScopes.AdminHigh"/> only from an Admin on the API tokens page, who confirms it's them
+    /// <see cref="AgentScopes.AdminHigh"/> and <see cref="AgentScopes.CertificatesWrite"/> only from an Admin on the API tokens page, who confirms it's them
     /// (<see cref="FreshCode"/>).
     /// </summary>
-    private static async Task<AdminError?> CheckHighAsync(AdminCall call, User owner, string? code, CancellationToken cancellationToken)
+    private static async Task<AdminError?> CheckOnPageAsync(AdminCall call, User owner, string scope, string? code, CancellationToken cancellationToken)
     {
         if (call.Via.Kind != AdminVia.Ui || call.Caller.Id != owner.Id ||
             call.Services.GetService<RequestLimits>() is null || call.Services.GetService<SecretStore>() is null)
         {
             return new AdminError(StatusCodes.Status403Forbidden,
-                "admin:high is only made on the API tokens page, by the Admin it's for, confirming it's them.", Code: "token.high-needs-page");
+                scope + " is only given on the API tokens page, by the Admin the token is for, confirming it's them.", Code: "token.high-needs-page");
         }
 
         return await FreshCode.CheckAsync(call, owner, code, "admin-high-code", cancellationToken) switch
