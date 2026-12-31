@@ -414,7 +414,7 @@
     private string? LookText => _look switch
     {
         { State: DockSection.LookState.Looking or DockSection.LookState.Problem } look => look.Message,
-        _ when _dockFound is { } found && !_dockChosen => $"{found.Name} can be docked, so it's part of HomePort.",
+        _ when _dockFound is { } found && !_dockChosen => $"{found.Name} can be docked: its pages become part of HomePort.",
         _ => null,
     };
 

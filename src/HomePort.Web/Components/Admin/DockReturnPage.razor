@@ -17,7 +17,7 @@
     <div role="status">
         @if (_outcome is { } outcome)
         {
-            <MudAlert Severity="@(outcome.Succeeded ? Severity.Success : Severity.Warning)" Class="mb-3">@outcome.Message</MudAlert>
+            <MudAlert Severity="@(outcome.Succeeded ? Severity.Success : Severity.Warning)" Class="mb-3">@outcome.Message@(outcome.CanRetry ? " What you filled in is still here." : null)</MudAlert>
         }
     </div>
     @if (_outcome is { Succeeded: true } || _turn == DockTurn.Done)
