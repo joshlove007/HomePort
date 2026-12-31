@@ -5,7 +5,7 @@ only driver HomePort must import from (MySQL/PostgreSQL installs use the same ta
 
 ## 1. Where things live
 
-### Docker (official `organizr/organizr` image and Josh's `joshlove007/organizr` image)
+### Docker (official `organizr/organizr` image and the owner's `joshlove007/organizr` image)
 
 | Item | Path inside container | Notes |
 |---|---|---|

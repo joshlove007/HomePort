@@ -1,5 +1,5 @@
 # HomePort on a Synology NAS (DSM 7, Container Manager or `docker compose`), behind DSM's reverse proxy.
-# Copy this file to /volume1/docker/homeport/docker-compose.yml and deploy/.env.example to /volume1/docker/homeport/.env,
+# Copy this file to /path/to/homeport/docker-compose.yml and deploy/.env.example to /path/to/homeport/.env,
 # then fill in .env. The full walk-through is docs/deploy.md.
 #
 # No secrets in this file or in .env. HomePort keeps secrets encrypted in its database (keys in /config/keys);
@@ -30,11 +30,11 @@ services:
       # HomePort's own time zone (calendar days, cron schedules); UTC when empty. The image ships the zone data.
       TZ: ${HOMEPORT_TZ:-}
     volumes:
-      - ${HOMEPORT_CONFIG:-/volume1/docker/homeport/config}:/config
+      - ${HOMEPORT_CONFIG:?set HOMEPORT_CONFIG in .env}:/config
       # Only while importing from Organizr (docs/deploy.md, "Import from Organizr"). Remove it again afterwards.
       # Read-write on purpose: SQLite has to create organizr.db-shm next to a WAL-mode copy even to read it. It holds
       # copies only, owned by 1654 and owner-only; never mount Organizr's live folder here.
-      # - ${HOMEPORT_IMPORT:-/volume1/docker/homeport/import}:/import
+      # - ${HOMEPORT_IMPORT:?set HOMEPORT_IMPORT in .env}:/import
     ports:
       # Localhost only: people reach HomePort through DSM's reverse proxy, never this port directly.
       - "127.0.0.1:${HOMEPORT_PORT:-8090}:8080"

@@ -53,6 +53,20 @@ jobs:
           echo "Code changed: $code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
+  # Runs for documentation too. Pull requests from forks and Dependabot don't get the secret, so there it only warns.
+  private-names:
+    name: Private names
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check for private names
+        env:
+          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
+        run: bash .github/scripts/check-private-names.sh
+
   # The whole solution with the analyzers, so a warning fails the build, and the parity project's tests that run
   # without Docker.
   compile:
@@ -133,22 +147,23 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # The required check: passes only when Compile and every test part passed. It runs even when one of them failed, was
-  # skipped or was cancelled, because a skipped required check would count as passed. Docs-only pull requests skip it,
-  # as before.
+  # The required check: passes only when Private names, Compile and every test part passed. It runs even when one of
+  # them failed, was skipped or was cancelled, because a skipped required check would count as passed. Docs-only pull
+  # requests skip it, as before.
   build:
     name: Build
-    needs: [changes, compile, test]
+    needs: [changes, private-names, compile, test]
     if: ${{ always() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Check Compile and the tests
+      - name: Check Private names, Compile and the tests
         env:
+          NAMES: ${{ needs.private-names.result }}
           COMPILE: ${{ needs.compile.result }}
           TEST: ${{ needs.test.result }}
         run: |
-          echo "Compile: $COMPILE, tests: $TEST"
-          [ "$COMPILE" = "success" ] && [ "$TEST" = "success" ]
+          echo "Private names: $NAMES, Compile: $COMPILE, tests: $TEST"
+          [ "$NAMES" = "success" ] && [ "$COMPILE" = "success" ] && [ "$TEST" = "success" ]
 
   # Runs alongside Build: the image is built from source in its own job, so it doesn't need Build's output. Only
   # publishing waits for both (Publish image below).

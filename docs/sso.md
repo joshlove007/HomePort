@@ -135,7 +135,7 @@ Checked against real servers (Jellyfin 10.8.13 and 12.4.0, December 2026):
 
 ### The HomePort SSO plugin
 
-The plugin is Josh's [jellyfin-plugin-homeport-sso](https://github.com/joshlove007/jellyfin-plugin-homeport-sso). It
+The plugin is the owner's [jellyfin-plugin-homeport-sso](https://github.com/joshlove007/jellyfin-plugin-homeport-sso). It
 was called **Organizr SSO** (repository `jellyfin-plugin-organizr-sso`) until 1.1.0.0, still works with Organizr, and
 kept its GUID `00f007bb-3e0e-4c7b-a3b1-b7f1dd19e0c0`, so Jellyfin offers the renamed version as an update to an
 existing install.

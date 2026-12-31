@@ -16,8 +16,8 @@ Admin > Access > **API tokens** (Admins only), **New token**:
   for HomePort's own API under `/api/admin/v1`.
 - **Only from** (optional): networks it may be used from, like `192.168.1.0/24`.
 
-**For an AI agent** is the same form preset for an agent: say what runs it ("Claude Code on josh-pc") and the token is
-named "Claude Code on josh-pc for <you>"; it gets only admin API scopes, 7 days by default and at most 30. It starts
+**For an AI agent** is the same form preset for an agent: say what runs it ("Claude Code on my-pc") and the token is
+named "Claude Code on my-pc for <you>"; it gets only admin API scopes, 7 days by default and at most 30. It starts
 with `read` and `config:plan` ticked, so it reads and proposes, and every change waits for your approval on Admin > Access > **Agent plans**
 (`admin create-token --agent` and the setup call start from the same two); tick
 `config:apply` ("Make everyday changes without asking") to let it make Normal-risk changes itself. Those three come
@@ -173,8 +173,8 @@ A token with only `config:write`, for the NAS script that renews the Entra app's
 # the token HomePort showed once, and the new client secret the renewal step just wrote.
 set -eu
 umask 077
-HOMEPORT_TOKEN="$(cat /volume1/secrets/homeport-rotation-token)"
-NEW_SECRET="$(cat /volume1/secrets/entra-new-client-secret)"
+HOMEPORT_TOKEN="$(cat /path/to/secrets/homeport-rotation-token)"
+NEW_SECRET="$(cat /path/to/secrets/entra-new-client-secret)"
 EXPIRES="$1"             # its end date, YYYY-MM-DD (not a secret)
 
 BODY="$(mktemp)"

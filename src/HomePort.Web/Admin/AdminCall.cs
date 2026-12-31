@@ -10,7 +10,7 @@ namespace HomePort.Web.Admin;
 /// </summary>
 /// <param name="Kind">One of the constants below.</param>
 /// <param name="TokenId">The API token the change was made with (<see cref="Api"/> and <see cref="Mcp"/>).</param>
-/// <param name="TokenName">That token's name ("Claude Code on josh-pc for josh"), for messages; not stored.</param>
+/// <param name="TokenName">That token's name ("Claude Code on my-pc for alex"), for messages; not stored.</param>
 /// <param name="PlanId">The plan the change belongs to (<see cref="Plan"/>).</param>
 internal sealed record AdminVia(string Kind, int? TokenId = null, string? TokenName = null, string? PlanId = null)
 {

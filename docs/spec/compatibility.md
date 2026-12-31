@@ -5,7 +5,7 @@ unchanged, plus an importer checklist and black-box parity tests.
 
 ## A. organizr-gate (nginx `auth_request`)
 
-Josh's nginx "organizr-gate" protects other apps by sub-requesting Organizr's forward-auth endpoint;
+The owner's nginx "organizr-gate" protects other apps by sub-requesting Organizr's forward-auth endpoint;
 LAN bypass is done in nginx (`satisfy any` / `allow` rules), not by the app. HomePort must provide:
 
 1. **Path**: `/api/v2/auth/{group}` (and the aliases `/api/v2/auth`, `/api/v2/auth/{group}/{type}[/{ips}]`,
@@ -32,14 +32,14 @@ LAN bypass is done in nginx (`satisfy any` / `allow` rules), not by the app. Hom
 10. **Side effects tolerated by nginx**: Organizr may add `Set-Cookie` (fresh `organizr_user_uuid`,
     deletion of an invalid session cookie) to the sub-request response; nginx discards them. HomePort
     should avoid setting cookies on this route.
-11. **Josh's actual gate (read from its config on 2026-12-17)**: only the numeric path form is used, with
+11. **The owner's actual gate (read from its config on 2026-12-17)**: only the numeric path form is used, with
     thresholds `0` (12 hosts), `3` (1 host) and `4` (4 hosts). The sub-request is sent with the browser's
     `Cookie` header, `Host: homepage.<domain>`, `X-Real-IP` and `X-Forwarded-For` set to the client
     address, `X-Forwarded-Proto: https`, and no request body. The gate does **not** read any
     `X-Organizr-*` response header. On `401` it redirects the browser to the portal's root URL. LAN
     clients (`192.168.0.0/24`) are allowed by nginx before the sub-request matters (`satisfy any`).
 
-## B. Jellyfin "Organizr SSO" plugin (Josh's repo, GPL-3.0, separate program)
+## B. Jellyfin "Organizr SSO" plugin (the owner's repo, GPL-3.0, separate program)
 
 The plugin **calls no Organizr endpoint**. Its only inputs are a cookie and Jellyfin's own web page.
 References are to `C:\Repos\jellyfin-plugin-organizr-sso` at commit `49b73d1`.

@@ -6,7 +6,7 @@ using HomePort.Integrations.Jellyfin;
 namespace HomePort.Web.Sso.Jellyfin;
 
 /// <summary>
-/// Checks for and installs Josh's "HomePort SSO" Jellyfin plugin (called "Organizr SSO" before 1.1.0.0), which reads the
+/// Checks for and installs the owner's "HomePort SSO" Jellyfin plugin (called "Organizr SSO" before 1.1.0.0), which reads the
 /// <c>jellyfin_credentials</c> cookie on Jellyfin's own subdomain (docs/spec/api/settings.md, "Jellyfin SSO plugin
 /// management"). It is found by its GUID, which the rename kept, so installs under either name count. Used by the compat
 /// routes and the Jellyfin admin page. Results carry the status and message the compat routes answer with.

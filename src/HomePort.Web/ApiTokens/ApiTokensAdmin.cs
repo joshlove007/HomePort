@@ -61,7 +61,7 @@ internal static class ApiTokensAdmin
         /// <summary><see cref="ApiToken.KindScript"/>, <see cref="ApiToken.KindAgent"/> or <see cref="ApiToken.KindService"/>.</summary>
         public string Kind { get; init; } = ApiToken.KindScript;
 
-        /// <summary>What runs an agent or service token ("Claude Code on josh-pc", "Rigging on nas").</summary>
+        /// <summary>What runs an agent or service token ("Claude Code on my-pc", "Rigging on nas").</summary>
         public string? AgentName { get; init; }
 
         /// <summary>
@@ -476,7 +476,7 @@ internal static class ApiTokensAdmin
             agentName = request.AgentName?.Trim();
             if (string.IsNullOrEmpty(agentName) || agentName.Length > AgentNameLimit || agentName.Any(char.IsControl))
             {
-                return (null, Invalid("agentName", $"Say what runs it, on one line of at most {AgentNameLimit} characters (\"Claude Code on josh-pc\")."));
+                return (null, Invalid("agentName", $"Say what runs it, on one line of at most {AgentNameLimit} characters (\"Claude Code on my-pc\")."));
             }
 
             name = $"{agentName} for {owner.Username}";

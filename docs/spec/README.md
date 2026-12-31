@@ -26,14 +26,14 @@ Apache-2.0 C# homepage portal that is **compatible** with Organizr; it is not a 
 ## Method statement
 
 * **Author:** written by an AI spec-writer (GitHub Copilot) acting as the "dirty-room" side of a light
-  clean-room process for Josh (GitHub `joshlove007`), on **2026-12-17**.
+  clean-room process for the owner (GitHub `joshlove007`), on **2026-12-17**.
 * **Sources studied (read-only):**
-  * `C:\Repos\organizr` – Josh's fork of causefx/Organizr (GPL-3.0). Studied at fork commit
+  * `C:\Repos\organizr` – the owner's fork of causefx/Organizr (GPL-3.0). Studied at fork commit
     **`2853c1385ac6cc0532756faa0af5b47e34636866`** (`origin/v2-master`, 2026-12-16), which contains upstream
     `causefx/Organizr` v2-master **`6b27515ff3bc6f4998ed83aca8c08be0998fd118`** (2026-05-19, product
     version string `2.1.5000`) plus 24 fork commits. Read from a `git archive` snapshot; nothing in the
     repository was modified.
-  * `C:\Repos\jellyfin-plugin-organizr-sso` at `49b73d11fd39bf2a17c997df59e492b4e6e1bb48` (Josh's own
+  * `C:\Repos\jellyfin-plugin-organizr-sso` at `49b73d11fd39bf2a17c997df59e492b4e6e1bb48` (the owner's own
     plugin; cited by file/line where useful).
   * No running Organizr instance, NAS, or container was contacted. Public web docs were not needed.
 * **Clean-room rules applied:**
@@ -91,19 +91,19 @@ Apache-2.0 C# homepage portal that is **compatible** with Organizr; it is not a 
 
 ## Open questions and uncertainties
 
-1. **Plex SSO for Josh**: Organizr only sets the Plex cookie (`mpt`) when the sign-in itself produced a
+1. **Plex SSO for the owner**: Organizr only sets the Plex cookie (`mpt`) when the sign-in itself produced a
    Plex token (Plex backend or Plex OAuth). With LDAP "both" and Entra OIDC there is no Plex token, so
-   Plex SSO is effectively inactive. Does Josh expect HomePort to obtain a Plex token another way (e.g.
+   Plex SSO is effectively inactive. Does the owner expect HomePort to obtain a Plex token another way (e.g.
    stored per-user `plex_token`, or Plex OAuth linking)? Also, Plex Web reads `myPlexAccessToken` from
    *its own* origin's localStorage, so this only works when Plex is served under the portal origin.
-2. **Login layout**: assumed Josh uses `oidcLoginLayout = sso_first` with Entra; confirm (and whether
+2. **Login layout**: assumed the owner uses `oidcLoginLayout = sso_first` with Entra; confirm (and whether
    `oidcAutoRedirect` is on).
 3. **nginx gate config** was not inspected (NAS off-limits): confirm the group numbers used, whether it
    uses `auth_request_set` with `X-Organizr-*` headers, and whether it passes `X-Forwarded-For`.
 4. **Legacy `?group=` form** of forward-auth: the internal URI rewrite makes behaviour with additional
    query parameters unclear (unverified).
 5. **Bookmarks page authorisation** is effectively "anyone if a Bookmarks tab exists" in Organizr (an
-   array is passed to the level check). Spec recommends tightening; confirm Josh is fine with that.
+   array is passed to the level check). Spec recommends tightening; confirm the owner is fine with that.
 6. **Token timestamps** in user objects (`tokenDate`, `tokenExpire`) are serialised date objects; exact
    JSON shape unverified.
 7. **`GET /users/{id}` for an unknown id**: returns null or false with 200 (unverified which).

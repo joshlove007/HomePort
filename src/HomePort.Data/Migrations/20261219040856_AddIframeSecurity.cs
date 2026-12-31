@@ -36,7 +36,7 @@ public partial class _20261219040856_AddIframeSecurity : Migration
             table: "Tabs",
             type: "INTEGER",
             nullable: false,
-            defaultValue: 1); // Existing tabs become Recommended (Josh's decision); 0 is Compatible, so the model sets no default.
+            defaultValue: 1); // Existing tabs become Recommended (the owner's decision); 0 is Compatible, so the model sets no default.
     }
 
     /// <inheritdoc />
