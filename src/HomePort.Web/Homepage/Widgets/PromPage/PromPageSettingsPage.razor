@@ -10,6 +10,7 @@
 @inject IServiceScopeFactory ScopeFactory
 @inject IDataProtectionProvider Protection
 @inject ILogger<SecretStore> SecretLogger
+@inject SecretFileRule FileRule
 @inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>PromPage · Homepage · Admin · HomePort</PageTitle>
@@ -90,7 +91,7 @@
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
     }
 
-    private SecretStore Secrets(HomePortDb db) => new(db, Protection, Time, SecretLogger);
+    private SecretStore Secrets(HomePortDb db) => new(db, Protection, Time, FileRule, SecretLogger);
 
     private void Discard() => _form = _saved.Restore<Form>();
 

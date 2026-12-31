@@ -59,7 +59,7 @@ internal static class ImportCli
             builder.Logging.ClearProviders();
             configure?.Invoke(builder);
             var options = builder.AddHomePortHosting();
-            builder.AddHomePortData(options.ResolvedDataPath);
+            builder.AddHomePortData(options.ResolvedDataPath, options.SecretFileFolder);
             await using var app = builder.Build();
             await app.MigrateHomePortDataAsync();
             var since = AccessGeneration.Current;

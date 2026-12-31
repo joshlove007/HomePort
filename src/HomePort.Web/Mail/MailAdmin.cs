@@ -62,11 +62,6 @@ internal static class MailAdmin
             return ("username", "HomePort doesn't send a mail password over an unencrypted connection. Choose STARTTLS or TLS, or leave the user name empty.");
         }
 
-        if (mail.PasswordFile.Length > 0 && !mail.PasswordFile.StartsWith(SecretStore.FileReferencePrefix, StringComparison.Ordinal))
-        {
-            return ("passwordFile", $"A secret file must look like {SecretStore.FileReferencePrefix}/run/secrets/name.");
-        }
-
         if (mail.Host.Length > 0 && !MailAddresses.IsUsable(mail.FromAddress))
         {
             return ("fromAddress", "Enter the address emails come from, like homeport@example.com.");
@@ -93,6 +88,11 @@ internal static class MailAdmin
         var store = call.Services.GetRequiredService<SettingsStore>();
         var secrets = call.Services.GetRequiredService<SecretStore>();
         var saved = await store.GetAsync<MailSettings>(MailSettings.Section, cancellationToken);
+        if (secrets.Files.ProblemWithChange(saved.PasswordFile, submitted.PasswordFile) is { } fileProblem)
+        {
+            return ApiBody.FieldError("passwordFile", fileProblem);
+        }
+
         // The page's empty field while no password is stored: nothing to remove.
         if (password?.Length == 0 && !await secrets.ExistsAsync(MailSettings.PasswordSecret, cancellationToken))
         {

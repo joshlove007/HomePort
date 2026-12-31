@@ -52,7 +52,7 @@ Four source projects is the most it should need. A feature that is only a page a
 - **What must be stored** (integration API keys and tokens) goes in the `Secrets` table, encrypted with ASP.NET Core
   Data Protection. Keys live in `/config/keys` (mode 700). A stolen database, backup or export is useless on its own.
 - **Or not stored at all:** any secret setting can instead point at a file, e.g. a Docker secret at
-  `/run/secrets/plex_token`.
+  `/run/secrets/plex_token`. Only files in that folder (or the one the server's `HomePort__SecretFileFolder` names) are read.
 - Secret fields are write-only in the UI and API (you can replace a value, never read it back), never logged and never
   included in exports or diagnostics.
 - Honest limit, same as SHIP's docs: root on the host can still read the keys. Encryption protects backups, exports

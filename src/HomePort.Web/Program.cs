@@ -64,7 +64,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 // One line per feature: each feature folder has a <Feature>Setup (services, middleware) and/or <Feature>Endpoints (routes).
 var options = builder.AddHomePortHosting();
-builder.AddHomePortData(options.ResolvedDataPath);
+builder.AddHomePortData(options.ResolvedDataPath, options.SecretFileFolder);
 builder.AddHomePortAuth(options);
 builder.AddHomePortSignin();
 builder.AddHomePortMail();
