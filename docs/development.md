@@ -1480,11 +1480,11 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   first, so decoys can't hide an attack on an admin; a look where every one is about an admin raises no merged alert. A summary only goes out while its event is still switched on.
   In memory.
 - **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin,
-  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, read before everything else; what doesn't fit is
+  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, started before everything else, new or due for a retry (new urgent ones, then urgent retries, then the rest; what has waited longest is passed over at most 8 times in a row); what doesn't fit is
   counted into one "held back" summary sent as soon as there's room (also when deliveries finish), never silently
   dropped. The bound counts every alert not finished: queued, being sent or waiting to retry. A few at a time, each delivery
   with one snapshot of the settings and secrets (`SecurityAlertConfig`) that every retry reuses, so a retry never
-  sends one server's token to another. Two retries with backoff, waited out without holding a worker, through email
+  sends one server's token to another. Two retries with backoff, waited out without holding a worker and then in line with the rest, through email
   (`Mailer`, to each address of each chosen account still in the Admin group separately, so only a refused address is
   retried and audited; each account's further addresses go after everything else without holding a worker; each try first checks the
   account is still an Admin, enabled, unlocked and has that address), a webhook (JSON `POST`, header
