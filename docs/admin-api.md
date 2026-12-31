@@ -13,7 +13,9 @@ as it is for Organizr's scripts and apps.
 This page covers the foundation (authentication, scopes, errors, concurrency, the setup token, tokens, the overview and
 diagnostics), [tabs, categories and groups](#tabs-categories-and-groups), [people](#people-and-groups), the
 [homepage](#homepage), [announcements](#announcements), the [gate](#gate), and [plans](#plans), which an Admin
-[approves](#approving-an-agents-plan). More (settings, ...) are listed in the OpenAPI document as they're added.
+[approves](#approving-an-agents-plan). [Items by your own id, and Rigging's status
+token](#items-by-your-own-id-and-riggings-status-token) and [certificates](#certificates) are agreed but not built yet.
+More (settings, ...) are listed in the OpenAPI document as they're added.
 
 ## Agents
 
@@ -443,7 +445,8 @@ A tab as read (and, without `id`, `order`, `owner`, `gatedAppId` and `docked`, a
 }
 ```
 
-- `ping`: show an up/down dot in the menu, from the gate's own check of the app; a tab the gate doesn't check shows none.
+- `ping`: show an up/down dot in the menu, from the gate's own check of the app; a tab the gate doesn't check shows none. While
+  the app is in maintenance it shows as off, whatever `ping` says.
   `pingUrl` is kept for Organizr-compatible clients, and nothing contacts it.
 - `opens`: `portal` (inside HomePort), `new-window`, `this-window` (with a HomePort bar) or `homeport-page`.
 - `categoryId` is the category's `categoryId` (what tabs point at), not its row `id`; `0` is none (Unsorted).
@@ -482,7 +485,7 @@ hp_curl -s https://homeport.example.com/api/admin/v1/tabs -X POST -H "Content-Ty
   --data '{ "name": "Sonarr", "url": "https://sonarr.example.com/", "image": "plugins/images/tabs/sonarr.png", "group": "Power User" }'
 ```
 
-Every change is audited (`tab.create`, `tab.update`, `tab.delete`, `tab.reorder`, `category.*`) with the token in `Via`.
+Every change is audited (`tab.create`, `tab.update`, `tab.delete`, `tab.reorder`, `category.*`; *Admin > Tabs* also writes `tab.dots` for the dots of all tabs at once) with the token in `Via`.
 The tab editor, the compatibility routes and this API share `TabsAdmin` for tab persistence; their validation and caller limits stay specific to each entry point.
 
 ## People and groups
@@ -684,6 +687,507 @@ plans*.
    `Via plan:<id>`.
 6. **Reject** with an optional reason (say what to change, or ask it to split the plan). The agent reads it in the
    plan's `reason`.
+
+## Items by your own id, and Rigging's status token
+
+> **Agreed, not built yet.** None of the calls, fields, scopes and codes in this section work in this version. It's the
+> contract Rigging builds against, from [#276](https://github.com/joshlove007/HomePort/issues/276) section 8.
+> Everything else on this page stays as it is, except where
+> [What changes for today's calls](#what-changes-for-todays-calls) says so.
+
+For tools that manage their own items, such as Rigging: create or change an item by your own `ownerRef` in one call that's
+safe to repeat, see whether it works, and find out what this HomePort can do.
+
+### Your own ids
+
+- Only a token limited to one owner can use the `by-ref` calls and `GET /gate/apps/status`, and it only sees that
+  owner's items there. Any other caller gets `422` `owner.ref-needs-owner`.
+- An `ownerRef` is **unique per owner and kind** (gated app, tab, category). One wiring may use the same ref once in each
+  kind.
+- In these calls it's 1 to 100 characters of `A-Z a-z 0-9 . _ : -`, and not `.` or `..`, which an address can't hold.
+  Upper and lower case count as different. Anything else is `422` `owner.invalid-ref`.
+- An app with several routes gives each its own ref, `<ref>:<route>`: `wire-ab12:web`. With one route it's just
+  `wire-ab12`.
+- Items without an `ownerRef` never block one, and are never changed to make one fit.
+- All `external` tokens share one owner, so start your refs with your tool's name: `mytool-sonarr`.
+
+**Finding them:** `GET /gate/apps`, `GET /tabs` and `GET /categories` take `?ownerRef=wire-ab12`, which returns only the
+item with exactly that ref. `?ownerRef=wire-ab12&routes=true` also returns every `wire-ab12:...`, and never
+`wire-ab123`. For a token limited to one owner the filter only finds that owner's items. Each item in the three lists
+carries its `etag`.
+
+### Create or change by your own id
+
+| Route | Scope | |
+| --- | --- | --- |
+| `GET /gate/apps/by-ref/{ownerRef}` | `gate:read` | Your app with that ref, as `GET /gate/apps/{id}` answers it, with its `ETag`. `404` when there's none. |
+| `PUT /gate/apps/by-ref/{ownerRef}` | `gate:write` | Create or change it. The body is what `PATCH /gate/apps/{id}` takes. |
+| `PUT /gate/apps/by-ref/{ownerRef}?preview=true` | `gate:write` | What that `PUT` would do. Saves nothing. |
+| `DELETE /gate/apps/by-ref/{ownerRef}` | `gate:write` | As `DELETE /gate/apps/{id}`. Takes `If-Match`. `204`. |
+| `GET`, `PUT`, `DELETE /tabs/by-ref/{ownerRef}`, `/categories/by-ref/{ownerRef}` | `read`, `config:apply` | The same for tabs and categories, preview included, with the bodies `PATCH /tabs/{id}` and `PATCH /categories/{id}` take. |
+
+How `PUT` works:
+
+- **Create:** send `If-None-Match: *`. `201` with the item, `Location` and `ETag`. The check and the save happen
+  together, so two callers can't both create it.
+- **Change:** send the `ETag` you read in `If-Match`. `200` with `message` and the item, as `PATCH` answers. A field you
+  leave out keeps its value, so a timeout an Admin set in HomePort isn't lost.
+- **No change:** a body that changes nothing is `200` with the message "No change", also without `If-Match`.
+- `If-Match: *` counts as not sent. There's no "last one wins".
+- An `ownerRef` in the body must be the one in the address.
+- `PUT` takes no `Idempotency-Key`. After a lost answer, `GET` the ref and compare.
+
+| Answer | When |
+| --- | --- |
+| `409` `conflict` | The host is taken, whoever has it, or a tab or category name is. Nothing changed. |
+| `412` `precondition-failed` | `If-None-Match: *` and the ref exists, or `If-Match` is out of date or names an item that's gone. When there is an item, the answer has its `etag` and `fields`. |
+| `428` `precondition-required` | Your body would change the item, or there is no item yet, and you sent neither header. |
+
+**`fields` in a `412`** lists the names of the fields in your body whose value differs from what HomePort has saved: names
+only, never a value, secrets included. HomePort doesn't know which version you read, so your own new values are in the list
+too. It can be empty: an app's `ETag` also covers its `whoGetsIn` sentence, which changes when a group is renamed or the
+gate's LAN networks change. Read the item again and plan again; never overwrite.
+
+**Everything else is as in `PATCH`, `POST` and `DELETE`:** owners, checks, codes, risk, [Apply without
+approval](#apply-without-approval), audit entries and rate limits. So a new gated app is High risk, path-mode apps are
+`403` `gate.path-mode`, and a High-risk change without approval is `403` `auth.high-risk`.
+
+**Preview** takes the same headers and body, runs the same checks in a transaction it throws away, and refuses what the
+`PUT` would refuse, except for risk: instead of `403` `auth.high-risk` it tells you the risk. It's the risk a
+[plan](#plans) with that step would show, worked out by the same code:
+
+```json
+{ "action": "update", "message": "Updated: ...", "risk": "High", "reasons": ["Changing who gets into an app"] }
+```
+
+`action` is `create`, `update` or `none`. `risk` is `Normal` or `High`. A plan by a token without `config:apply` waits for
+approval either way.
+
+**In plans:** the steps `gate.app.put` (needs `gate:write`), `tab.put` and `category.put` take `ownerRef`, `body`, and
+`ifMatch` or `"ifNoneMatch": "*"`, with the rules above. The ref goes in the step's own `ownerRef` field. Approval,
+preconditions and limits are as for the other steps.
+
+### Status
+
+`GET /gate/apps/by-ref/{ownerRef}/status` for one app, and `GET /gate/apps/status` for all of yours in one call
+(`{ "items": [...] }`). Scope `gate:read`. You can ask every minute.
+
+```json
+{
+  "id": 7, "ownerRef": "wire-ab12:web",
+  "accepted": { "code": "saved", "message": "HomePort saved these settings.", "etag": "\"k3J...\"" },
+  "live": { "code": "maintenance", "message": "The app is in maintenance." },
+  "up": { "code": "down", "message": "The app didn't answer.", "checked": "2026-12-31T06:05:00Z" }
+}
+```
+
+- **`accepted`**: the version HomePort has saved. Compare `etag` with the one your last change got.
+- **`live`**: whether the gate routes that version now: `live`, `pending` (saved, not loaded yet), `gate-off`, `app-off`,
+  `maintenance` or `unusable` (a setting the gate can't use; `message` says which).
+- **`up`**: `up`, `down` or `unknown`, from the same check as `GET /gate/health`, and when it was `checked` (`null` before
+  the first).
+
+Match on `code`; `message` is for people. Status answers have no `ETag`. `GET /gate/health` stays as it is.
+
+### What this HomePort can do
+
+`GET /gate/capabilities`, scope `gate:read`, `certificates:read` or `certificates:write`. Shortened:
+
+```json
+{
+  "families": {
+    "gate": { "features": ["by-ref", "preview", "status"], "modes": ["gate", "open"], "limits": { "ownerRef": 100 } },
+    "tabs": { "features": ["by-ref"] },
+    "categories": { "features": ["by-ref"] },
+    "integrations": { "features": ["rigging-credential"] }
+  }
+}
+```
+
+The families are `gate`, `tabs`, `categories`, `certificates` and `integrations`. One this version doesn't have is left
+out, and so is a feature it doesn't have. `gate` names the access modes, path prefixes, framing choices, identity
+headers, custom headers, health checks and limits; [`certificates`](#what-this-homeport-can-do-with-certificates) the kinds
+of certificate. Ignore names you don't know, and never compare version numbers.
+
+### Rigging's status token
+
+Rigging hands HomePort a token so HomePort can read the status of Rigging's apps (Rigging's contract C18,
+`GET /api/v1/status/apps`).
+
+| Route | |
+| --- | --- |
+| `GET /integrations/rigging/credential` | What's stored, never the token. Always `200` with an `ETag`, also when nothing is. |
+| `PUT /integrations/rigging/credential` | Check a token with Rigging, then store it in place of the old one. Needs `If-Match`, the first time too: `428` without it, `412` when it's out of date. |
+| `DELETE /integrations/rigging/credential` | Delete it. For unpairing. Takes `If-Match`. `204`. |
+
+**Who may call it:** only a service token of the owner `rigging` with the scope `integrations:credential`, which an Admin
+grants in HomePort. The scope covers these three calls and nothing else, and no other scope covers them
+(`secrets:write` and `admin:high` included). Anyone else gets `403` `auth.scope`.
+
+The body of `PUT` is the token and nothing else, so no value in it can be wrong or made up. Another field is refused.
+
+```json
+{ "token": "..." }
+```
+
+`GET`, and the `200` of `PUT`:
+
+```json
+{
+  "state": "ok", "tokenId": "tok_7f3k", "scopes": ["status:read"], "expires": "2027-04-30T00:00:00Z",
+  "stored": "2026-12-31T00:00:00Z", "lastUsed": null, "lastProblem": null,
+  "removedByAdmin": false, "removedAt": null, "connectedAt": "2026-12-31T00:00:00Z"
+}
+```
+
+- **`state`**: `none`, `ok`, `refused` (Rigging answered `401` or `403`) or `expired`.
+- **`tokenId`, `scopes` and `expires`** are what Rigging says about the token, never what the caller says.
+- **`lastProblem`** is a short code, never anything Rigging sent.
+- **`removedAt`**: when an Admin last removed the token. **`connectedAt`**: when an Admin last connected the two in
+  HomePort, or gave a service token of Rigging's the `integrations:credential` scope again. Both by HomePort's clock.
+- The `ETag` covers `tokenId`, `removedByAdmin`, `removedAt` and `connectedAt`. It doesn't cover `state`, `lastUsed` or
+  `lastProblem`, so using the token never makes your `If-Match` out of date.
+
+**The check before storing.** HomePort calls Rigging's status endpoint once with the new token and stores what the
+answer's `caller` says. After any refusal the old token stays.
+
+| Answer | When |
+| --- | --- |
+| `409` `integrations.no-address` | No Admin has confirmed Rigging's address in HomePort yet. |
+| `422` `integrations.token-refused` | Rigging refused the token. |
+| `422` `integrations.token-too-broad` | Its scopes are anything other than exactly `status:read`. |
+| `422` `integrations.token-expiry` | It has no expiry, or one more than 180 days ahead. |
+| `422` `integrations.token-unverified` | The answer has no `caller` (an older Rigging). HomePort never stores a token it couldn't check. |
+| `503` `integrations.unreachable` | Rigging couldn't be reached, or didn't answer in time. Try again later. |
+
+**Where the token goes**
+
+- Only an Admin sets the Rigging address, in HomePort. No token can change it, and no change to a tab or a gated app
+  does, whoever makes it.
+- HomePort follows no redirects, waits 5 seconds at most and reads 1 MiB at most.
+- Over https, certificates are checked as usual, plus the CAs an Admin added in HomePort.
+- Plain http works only for an address on a private network or a container name. HomePort checks the address it actually
+  connects to, each time it connects, and uses that same checked address for the connection. So a name that later points
+  to a public address never gets the token over plain http.
+- **When an Admin changes the address,** HomePort first asks the new address for its `instanceId` with
+  `GET /api/v1/instance`, which needs no token, before any token goes there. If it isn't the one HomePort saw when the
+  two were connected, HomePort refuses the new address and says so, with no way around it: disconnect and connect
+  again instead. If that Rigging doesn't have the call yet, HomePort says it couldn't check the address and saves it only
+  after the Admin confirms that. Once the address has changed, the stored token is deleted, so it never goes to the new
+  place, and Rigging hands over a new one. `removedByAdmin` stays false.
+- That check **catches typing mistakes. It doesn't prove who is answering:** anyone can read and copy an `instanceId`.
+  Over https, the certificate does that.
+
+**Rotation.** Rigging makes the new token, sends the `PUT`, and revokes the old one only once `tokenId` names the new
+one. It revokes an unused new one after a `409`, `422` or `503`. If the `PUT` got no answer at all, it reads `GET` first.
+
+**After a `412`,** `GET` again:
+
+- `none` with `"removedByAdmin": true`: stop, and don't send it again, unless an Admin connected the two again since,
+  in HomePort (`connectedAt` is later than `removedAt`) or with **Reconnect** in Rigging. After a **Reconnect**, keep
+  trying while `removedAt` is the one that Admin chose to override, and stop when it's newer;
+- `tokenId` already names the new token: the lost answer was a `200`, so it's done;
+- anything else: try once more with the fresh `ETag`. If that fails too, revoke the new token.
+
+**When an Admin ends it.** The connection's page in HomePort shows the state, when the token was last used and when it
+expires, with a **Remove** button. **Remove** deletes the token and sets `removedByAdmin` and `removedAt`. HomePort does
+the same, in the same step as the change itself, when an Admin:
+
+- disconnects Rigging in HomePort: always;
+- revokes one of Rigging's service tokens, or takes the `integrations:credential` scope away from it: only when that
+  connection then has no other working token. A working token isn't revoked, hasn't expired and has the scope. So
+  revoking the old service token after replacing it changes nothing here. The check and the change are one transaction,
+  so two revokes at the same moment can't both leave the status token behind.
+
+When the last working service token just **expires**, nothing is deleted: no Admin decided anything, and the status token
+expires by itself within 180 days.
+
+Rigging's own `DELETE` leaves `removedByAdmin` false. Each time the status token is deleted, the audit log says who did
+it, the token or the Admin, and why: removed, disconnected, service token revoked, scope taken away, address changed or
+unpaired by Rigging. Storing a token sets `removedByAdmin` back to false.
+
+**Rigging remembers a removal itself,** so restoring HomePort can't bring the token back without an Admin:
+
+- When Rigging sees `"removedByAdmin": true`, it keeps its own record of that, with `removedAt`. While the record stands
+  it never sends a token by itself, not even after a restore.
+- A `GET` whose `connectedAt` is later than the recorded `removedAt` clears it: an Admin connected the two again in
+  HomePort.
+- An Admin's **Reconnect** in Rigging clears it too, and allows one handover although HomePort still says
+  `"removedByAdmin": true`. Rigging keeps trying until HomePort has stored a token, unless `removedAt` is newer than the one
+  that Admin chose to override: then an Admin removed it again.
+- Saving a new HomePort token in Rigging counts as **Reconnect** there.
+- A `GET` with `none` and no `removedByAdmin` never clears it, because a restore looks exactly like that.
+
+**Being refused can count as a removal too.** Once an Admin has revoked Rigging's service token or taken its scope away,
+Rigging can't read `removedByAdmin` any more, so the refusal tells it.
+
+**Only the connection's own service token counts:** the one with `integrations:credential` that Rigging makes the
+credential calls with now. Refusals of any other token never record a removal: its Logbook token, a separate read token,
+or a service token it has already replaced.
+
+Rigging goes by the problem's `code`, never by the status alone, since a proxy in between can answer `401` or `403` as
+well:
+
+| Answer | On calls with that token | What Rigging does |
+| --- | --- | --- |
+| `401` `auth.token-revoked` | any HomePort call | Records a removal, unless Rigging revoked the token itself when unpairing. |
+| `403` `auth.scope` | the three credential calls only | Records a removal. |
+| `401` `auth.token-expired` | any HomePort call | Shows that a reconnect is needed. Records nothing and keeps the status token. |
+| Anything else: `401` `auth.token-refused`, `429`, `5xx`, no answer | any HomePort call | Records nothing. |
+
+Such a record has no `removedAt`, so it holds the last `connectedAt` Rigging saw. Only a later `connectedAt` or
+**Reconnect** in Rigging clears it. If Rigging never saw one, only **Reconnect** does.
+
+**After a restore of HomePort** the state is `none`: the token itself never comes back. `connectedAt`, `removedAt` and
+`removedByAdmin` go back to what they were in the backup. They have to be part of every backup, because the rule above
+needs an older `connectedAt` to come back with an older backup. If Rigging has no record of a removal, it may hand over a
+new token by itself. The restore page says so.
+
+**What a restore does to API tokens** ([backup.md](backup.md#restore)). They come back as they were in the backup, so
+one that was revoked since works again, and one that lost a scope since has it again. Three things don't come back: a
+restore turns [Apply without approval](#apply-without-approval) off on every token, deletes tokens with `admin:high`, and
+gives a token that never expires an end, 90 days after the restore. Rigging's High-risk changes are then refused until an
+Admin turns **Apply without approval** on again. That isn't a removal.
+
+**So one window stays open.** If an Admin revokes Rigging's service token, or takes `integrations:credential` away from it,
+while Rigging is down, and HomePort is restored before Rigging calls again, Rigging never sees the refusal and may hand
+over a token without an Admin. The same goes for a token whose row was deleted before Rigging called (see
+`auth.token-refused` below). After such a restore, revoke the token or take the scope away again.
+
+**In HomePort** the token is stored encrypted, left out of exports, and never shown, logged or audited.
+
+### What changes for today's calls
+
+- **Two new codes for a refused token,** on every call of this API except the [Logbook routes](logbook-events.md), which
+  keep answering `auth.token-refused` for all of these, as they do now. Today every call does.
+  When several reasons apply, the first in this order wins:
+  1. `401` `auth.token-revoked`: a genuine token that was revoked, also when it has expired since. Disconnecting Rigging
+     revokes its tokens, so that counts.
+  2. `401` `auth.token-expired`: a genuine token that has expired.
+  3. `401` `auth.token-refused`: everything else. An unknown or wrong token, an address the token isn't allowed from, an
+     Admin who can't sign in, or too many refused tokens from one address (then HomePort doesn't look at the token).
+
+  Only someone holding the full token ever sees the first two. Clearing ended tokens deletes their rows, and so does
+  deleting the person they act for, so after that HomePort answers `auth.token-refused`. An older HomePort answers it for
+  everything, so don't depend on the new codes being there.
+- `ownerRef` becomes unique per owner and kind for `POST`, `PATCH`, imports and plans too: a ref that's already used is
+  `409` `owner.ref-taken`. Before that rule starts, HomePort looks for refs used twice. It never deletes or changes an
+  item to make it fit.
+- `GET /gate/apps`, `GET /tabs` and `GET /categories` get the two filters, and an `etag` on each item.
+- `ownerRef` in those calls keeps taking any 100 printable characters. An item whose ref has others than the ones above
+  can't be reached `by-ref` until its owner changes it.
+
+Later, not settled in detail: `PUT /gate/apps/owned`, your whole list of apps in one call, previewed by default.
+
+## Certificates
+
+> **Agreed, not built yet.** None of the calls, scopes and codes in this section work in this version. It's contract C26,
+> which Rigging builds against, from [#261](https://github.com/joshlove007/HomePort/issues/261). Rigging
+> [agreed](https://github.com/joshlove007/HomePort/issues/261#issuecomment-8247189696) and the Suite
+> [signed it off](https://github.com/joshlove007/HomePort/issues/261#issuecomment-8247216025).
+
+For a tool that gets certificates for HomePort, such as Rigging. **HomePort makes the private key and never gives it out.**
+The tool asks for a signing request (CSR), has it signed, and sends back the certificate with its chain. All of that is
+public.
+
+| Route | Scope | |
+| --- | --- | --- |
+| `POST /certificates/requests` | `certificates:write` | [Make a key and its signing request](#ask-for-a-signing-request). Takes `Idempotency-Key`. |
+| `PUT /certificates/requests/{requestId}/chain` | `certificates:write` | [Send the signed certificate](#send-the-chain) with its chain. |
+| `GET /certificates` | `certificates:read` | [All certificates](#read-certificates). |
+| `GET /certificates/{id}` | `certificates:read` | One, with its `ETag`. |
+| `DELETE /certificates/{id}/previous` | `certificates:write` | [Destroy the key](#delete-a-key) of the one before. Needs `If-Match`. |
+| `DELETE /certificates/{id}` | `certificates:write` | Destroy the certificate and all its keys. Needs `If-Match`. |
+
+- **`certificates:write`** is only for a service token of the owner `rigging`. Only an Admin grants it, in HomePort,
+  [confirming it's them](sso.md#confirming-sensitive-actions). Never the setup call, the command line or a token.
+- **`certificates:read`** is for any token an Admin gives it to. The general `read` scope doesn't include it.
+- A token sees all certificates but changes only its owner's. It never turns HTTPS on or off, chooses which certificate an
+  address uses, or uploads a key.
+- **HomePort never requests, renews, replaces or re-keys an id Rigging owns by itself.** That includes the Let's Encrypt
+  client planned for HomePort.
+- **Changes run one at a time,** for all ids together, and an Admin on the page goes through the same queue. Each one
+  reads what's there after the one before it has finished. So a `PUT` for a request whose key a `newKey` call just
+  replaced finds no request and changes nothing.
+- A refused token gets the codes in [What changes for today's calls](#what-changes-for-todays-calls), such as
+  `auth.token-revoked` and `auth.token-expired`.
+
+### Ask for a signing request
+
+`POST /certificates/requests`
+
+```json
+{ "id": "wildcard", "names": ["*.example.com", "example.com"], "newKey": false }
+```
+
+`201` for a new request, `200` when the same one is waiting already:
+
+```json
+{
+  "requestId": "cr_7f3k...", "id": "wildcard", "names": ["*.example.com", "example.com"],
+  "csr": "-----BEGIN CERTIFICATE REQUEST-----\n...", "expires": "2027-01-06T12:00:00Z"
+}
+```
+
+- **`id`** is your name for the certificate: `[a-z0-9][a-z0-9-]{0,62}`.
+- **`names`**: 1 to 100 DNS names, international ones in `xn--` form, with `*` only as the whole first label. Each must
+  equal, or be under, HomePort's app domain, its cookie domain or the host of its public address.
+- **While a request waits,** the same `id` and `names` get that request again. Other `names` are `409`
+  `certificates.request-pending`. `"newKey": true` always makes a new key and deletes the waiting one.
+- **A request whose key is gone isn't waiting any more,** for example after a restore on a new server, because keys aren't
+  in backups. A `POST` for its `id` makes a new one (`201`), also with `"newKey": false` and with other `names`. The old
+  one's `PUT` is `404` `certificates.request-not-found`. So you never get a CSR signed that HomePort can't use.
+- A request expires after 7 days, and its key is deleted.
+- **At most 10 pending requests per token at a time.** One is freed when it completes or expires, and one whose key is gone
+  doesn't count. The refusal says "This
+  token already has 10 pending requests in HomePort", so nobody takes it for Let's Encrypt's limit.
+- **[`Idempotency-Key`](#idempotency)** works as on every other `POST`. After `409` `idempotency.answer-lost`, send the
+  request again with `"newKey": false` and a new `Idempotency-Key`: you get the pending request with its CSR. A restore
+  forgets all keys sent before it, so it never brings back an old answer with a CSR that no longer works.
+
+### Send the chain
+
+`PUT /certificates/requests/{requestId}/chain`
+
+```json
+{ "chain": "-----BEGIN CERTIFICATE-----\n..." }
+```
+
+PEM, the certificate first and each one signed by the next, 64 KiB at most. HomePort checks that the certificate has the
+request's key and exactly its names, that it's valid now, that each certificate really signed the one before it, that
+nothing in the chain is unrelated or there twice, and that it leads to an authority HomePort trusts. If a check fails,
+nothing changes.
+
+`200`, with the certificate's `ETag` in the header:
+
+```json
+{ "applied": true, "routine": true, "certificate": { } }
+```
+
+`certificate` is one item as [below](#read-certificates), read after the change: the certificate it replaced is already in
+`previous`, and the `ETag` is the one after that move. `routine` is `true` for a renewal of the same `id` and names.
+
+**A request is closed after its first success.** What the same `PUT` answers after that:
+
+| Sent again | Answer |
+| --- | --- |
+| Exactly the stored chain | `200`, and nothing changes. No checks run again, so a late retry also gets `200` after the certificate has expired. |
+| The same certificate with another chain, while it's the current one | Every check of the first `PUT`. Passed: `200`, stored as sent, longer or shorter, and the `ETag` changes. Failed: its `422`, and nothing changes. |
+| The same certificate with another chain, once it's the previous one | `409` `certificates.request-used` |
+| Another certificate, also for the same CSR | `409` `certificates.request-used` |
+
+- "The same certificate" means the same DER, so the same `fingerprint`.
+- The key, the certificate and `previous` never change here, and there's no install or renewal alert. The change is in
+  the audit log.
+- `404` `certificates.request-not-found` is for a request that never existed, expired or was replaced, for a waiting one
+  whose key is gone, and for a closed one whose certificate is gone.
+
+### Read certificates
+
+```json
+{ "certificates": [ {
+  "id": "wildcard", "owner": "rigging", "names": ["*.example.com", "example.com"],
+  "issuer": "Example CA R1", "notBefore": "2026-12-30T00:00:00Z", "notAfter": "2027-03-30T00:00:00Z",
+  "fingerprint": "64 lowercase hex digits", "state": "ok", "inUse": true,
+  "usedFor": ["homepage.example.com"],
+  "previous": { "names": [], "issuer": "", "notBefore": "", "notAfter": "", "fingerprint": "" },
+  "pending": { "requestId": "cr_...", "names": [], "created": "", "expires": "" },
+  "lastRefusal": { "code": "certificates.names-mismatch", "message": "...", "time": "" }
+} ] }
+```
+
+- `fingerprint` is the SHA-256 of the certificate's DER.
+- `previous`, `pending` and `lastRefusal` are `null` when there is none. When there is a `previous`, all its fields are
+  there, its `fingerprint` always.
+- `inUse` means HTTPS is listening and at least one address uses it. While HomePort doesn't listen on HTTPS itself, it's
+  always `false`.
+
+**`state`.** An id that has had a certificate is in the first of these that applies, with `pending` filled in under any of
+them:
+
+1. `needs-certificate`: HomePort no longer has a usable key for the current certificate, for example after a restore on a
+   new server.
+2. `expired`: the current certificate has expired.
+3. `ok`.
+
+An id that never had one is in the first of these that applies:
+
+1. `needs-certificate`: HomePort lost the key of its request, for example after a restore. Ask for a new one.
+2. `refused`: its request is still open, and the last chain sent for it was refused.
+3. `pending`: its request is waiting for a chain.
+
+For such an id `names`, `issuer`, `notBefore`, `notAfter`, `fingerprint` and `previous` are `null`, and `usedFor` is empty.
+The names you asked for are in `pending`. `pending` is `null` for any id whose request lost its key, since nothing is
+waiting then.
+
+The state is about the **current** certificate. If the previous one is standing in for a current one that can't be used,
+the state is still `needs-certificate` or `expired`, because it has to be replaced.
+
+**After a restore,** the certificate fields are those of the last known certificate, if the backup had them. Otherwise
+they're `null`.
+
+**The `ETag` covers** the certificate, its chain, `previous` and `pending`. It changes when another chain is stored for
+the same certificate. It doesn't change with `state`, `inUse`, `usedFor` or `lastRefusal`, so the one from the `PUT` stays
+good for a `DELETE` until one of the first four changes.
+
+### Delete a key
+
+`204`, and the key is destroyed.
+
+- **`If-Match` is required** here: without it, or with `*`, it's `428` `precondition-required`. An old one is `412`
+  `precondition-failed`, with the current `ETag`.
+- **For a compromised key:** ask with `"newKey": true`, send the chain, then delete `previous` with the `ETag` from that
+  `PUT`. After a `412`, read it again and delete only if `previous.fingerprint` is still the compromised one.
+- The last certificate can't be deleted while HomePort's HTTPS is on: `409` `certificates.last-one`.
+
+### Codes for certificates
+
+These come on top of the [common ones](#errors).
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `owner.not-yours` | 403 | Someone else's certificate. Never retry. |
+| `certificates.not-found` | 404 | No certificate with that id. |
+| `certificates.no-previous` | 404 | There's no previous certificate to delete, for example because an Admin did it first. |
+| `certificates.request-not-found` | 404 | See [Send the chain](#send-the-chain). |
+| `certificates.request-pending` | 409 | A request with other names is waiting for that id. |
+| `certificates.request-used` | 409 | The request is closed, and this isn't what closed it. |
+| `certificates.too-many-requests` | 409 | The token has 10 pending requests. |
+| `certificates.too-many` | 409 | HomePort has 100 certificates, the most it keeps, and this `id` would be one more. |
+| `certificates.last-one` | 409 | The last certificate, while HTTPS is on. |
+| `request.too-large` | 413 | The chain is over 64 KiB. |
+| `certificates.invalid-id`, `certificates.invalid-names` | 422 | Not an id or name as described above. |
+| `certificates.name-not-allowed` | 422 | A name outside HomePort's own domains. |
+| `certificates.invalid-chain` | 422 | Not readable, out of order, a signature that doesn't fit, or something unrelated or twice in it. |
+| `certificates.key-mismatch` | 422 | Not made from this request's CSR. |
+| `certificates.names-mismatch` | 422 | Its names aren't exactly the request's. |
+| `certificates.not-valid-now` | 422 | Expired, or not valid yet. |
+| `certificates.not-trusted` | 422 | It doesn't lead to an authority HomePort trusts. |
+| `precondition-required` | 428 | A `DELETE` without `If-Match`. |
+
+### Which certificate an address uses
+
+A valid certificate goes before an expired one, even one an Admin chose. The alert then names both certificates. The
+Admin's choice stays stored, so it wins again by itself once its certificate is valid.
+
+### Alerts for certificates
+
+They come from the audit log: `certificate.install` (a new id or new names, always an alert), `certificate.renew` (a
+routine renewal, which an Admin can quiet), `certificate.unusable` and `certificate.expiring`.
+
+### What this HomePort can do with certificates
+
+In [`GET /gate/capabilities`](#what-this-homeport-can-do), which a token with `gate:read`, `certificates:read` or
+`certificates:write` may read:
+
+```json
+{ "families": { "certificates": { "features": ["requests"], "kinds": ["public"] } } }
+```
+
+- `requests`: the calls in this section.
+- `kinds`: which certificates HomePort accepts through them. `public` is one from an authority that the system HomePort
+  runs on trusts. Others may follow, such as one from your own authority.
+- The family is left out when HomePort can't keep certificates, for example because it can't write to its key folder.
 
 ## Overview and diagnostics
 

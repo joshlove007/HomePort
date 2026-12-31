@@ -319,11 +319,12 @@
             _offer = await PasswordChange.OfferAsync(Db, _user, ldap, Aborted);
             _methods = await AccountSignIns.ListAsync(HttpContext.RequestServices, _user, ldap, Aborted);
             var signin = await PasswordSignIn.GetSettingsAsync(Aborted);
-            _resetUrl = SafeLink(signin.ResetUrl);
+            var docks = await DockApps.LoadAsync(Settings, Aborted);
+            _resetUrl = docks.Outside(SafeLink(signin.ResetUrl));
             _resetText = string.IsNullOrWhiteSpace(signin.ResetText) ? "Reset your password" : signin.ResetText.Trim();
             _resetNewTab = signin.NewTab;
             var portal = (await Settings.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, Aborted)).PasswordPortal;
-            _portalChange = portal.ChangeLink;
+            _portalChange = docks.Outside(portal.ChangeLink);
             _portalName = portal.DisplayName;
             if (_offer == PasswordChangeOffer.Directory)
             {

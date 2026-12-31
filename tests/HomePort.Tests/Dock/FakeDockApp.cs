@@ -62,6 +62,7 @@ public sealed class FakeDockApp : IAsyncDisposable
             return Results.Text(Manifest, ManifestContentType);
         });
         _app.MapGet("/dock/icon-192.png", () => Results.Bytes(Png, "image/png"));
+        _app.MapGet("/dock/section/{name}", (string name) => SectionIcons.TryGetValue(name, out var icon) ? Results.Bytes(icon.Bytes, icon.Type) : Results.NotFound());
         _app.MapGet("/signin", (HttpContext http) => Page(http, "Sign in"));
         _app.MapGet("/", (HttpContext http) => RootRedirects > 0 ? Results.Redirect(RedirectTarget) : Page(http, "Home"));
         _app.MapGet("/hop/{n:int}", (int n) => Results.Redirect(n <= 1 ? "/" : $"/hop/{n - 1}"));
@@ -99,6 +100,9 @@ public sealed class FakeDockApp : IAsyncDisposable
     public HttpMessageHandler Handler { get; }
 
     public ConcurrentQueue<FakeDockRequest> Requests { get; } = new();
+
+    /// <summary>What <c>/dock/section/&lt;name&gt;</c> answers; anything else there is a 404.</summary>
+    public ConcurrentDictionary<string, (byte[] Bytes, string Type)> SectionIcons { get; } = new();
 
     public string Manifest { get; set; } = DefaultManifest;
 

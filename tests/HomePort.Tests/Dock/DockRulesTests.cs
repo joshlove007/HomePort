@@ -30,6 +30,36 @@ public sealed class DockRulesTests
     [InlineData("javascript:alert(1)")]
     public void Paths_that_could_leave_the_app_are_refused(string path) => Assert.Null(DockRules.Path(path, App));
 
+    [Theory]
+    [InlineData("https://ship.example.test/me", "https://ship.example.test/me?dock_standalone=1")]
+    [InlineData("https://SHIP.example.test:443/", "https://SHIP.example.test:443/?dock_standalone=1")]
+    [InlineData("https://ship.example.test:8443/", "https://ship.example.test:8443/")]
+    [InlineData("http://ship.example.test/", "http://ship.example.test/")]
+    [InlineData("https://other.example.test/", "https://other.example.test/")]
+    [InlineData("/signin/recover", "/signin/recover")]
+    [InlineData(null, null)]
+    public void Only_a_link_to_a_docked_apps_origin_says_its_outside_the_tab(string? url, string? expected) =>
+        Assert.Equal(expected, new DockApps { Apps = { [1] = new() { Origin = App } } }.Outside(url));
+
+    [Theory]
+    [InlineData("/ship", true)]
+    [InlineData("/ship/", true)]
+    [InlineData("/ship/people?q=a#top", true)]
+    [InlineData("/ship?q=a", true)]
+    [InlineData("/shipping", false)]
+    [InlineData("/files/report.pdf", false)]
+    [InlineData("/ship/../files", false)]
+    [InlineData("/", false)]
+    public void Another_app_on_the_same_origin_isnt_the_docked_one(string path, bool docked)
+    {
+        var apps = new DockApps { Apps = { [1] = new() { Origin = App, ManifestBase = App + "/ship/" } } };
+
+        Assert.Equal(docked, apps.Outside(App + path)!.Contains("dock_standalone=1", StringComparison.Ordinal));
+        // An app at the root has the whole origin.
+        apps.Apps[1].ManifestBase = App + "/";
+        Assert.Contains("dock_standalone=1", apps.Outside(App + path), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Paths_are_limited_to_2048_characters()
     {
@@ -55,6 +85,15 @@ public sealed class DockRulesTests
         Assert.Null(DockRules.Text(new string('x', 41), 40));
         Assert.Equal("😀😀", DockRules.Text("😀😀", 2));
     }
+
+    [Theory]
+    [InlineData("https://ship.example.test/", "https://ship.example.test/?dock_standalone=1")]
+    [InlineData("https://ship.example.test/people?q=ann", "https://ship.example.test/people?q=ann&dock_standalone=1")]
+    [InlineData("https://ship.example.test/people?#top", "https://ship.example.test/people?&dock_standalone=1#top")]
+    [InlineData("https://ship.example.test/#a?b", "https://ship.example.test/?dock_standalone=1#a?b")]
+    [InlineData("https://ship.example.test/?dock_standalone=1", "https://ship.example.test/?dock_standalone=1")]
+    [InlineData("https://ship.example.test/?q=dock_standalone=1", "https://ship.example.test/?q=dock_standalone=1&dock_standalone=1")]
+    public void An_address_opened_outside_the_tab_says_so_once(string url, string expected) => Assert.Equal(expected, DockRules.Standalone(url));
 
     [Theory]
     [InlineData("theme", true)]

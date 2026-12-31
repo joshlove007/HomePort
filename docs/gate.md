@@ -261,7 +261,7 @@ rules run from top to bottom, up to 30 an app:
 - **Set** replaces the header, or adds it if it isn't there; **Add** keeps what's there and adds another; **Remove** takes
   it away.
 - **Add a common one** fills in HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, removing `Server`
-  or `X-Powered-By`, or an API key for the app.
+  or `X-Powered-By`, or an API key for the app. HomePort never adds a `Server` header of its own.
 - A value may use `{client-ip}`, `{host}` (the app's host) and `{scheme}` (`https` or `http`). There are no others.
   Values are one line of plain text.
 - Rules cover every answer of the app: pages, files, errors and redirects. HomePort's own pages on the app's host (sign-in, maintenance, "the app isn't
@@ -269,8 +269,10 @@ rules run from top to bottom, up to 30 an app:
 
 **Secret values.** Tick **Secret** for a key or password the app needs. It's stored encrypted and never shown again: not
 in the editor, the API, an export, a plan, the audit log or *Try a request*. Only headers to the app can be secret, one
-value a header, and placeholders aren't filled in. If the app's address or its certificate check changes, type the
-secret again, so it only ever goes to the app it was meant for. When some of the app opens without signing in, those
+value a header, and placeholders aren't filled in. The app only ever gets such a header from the rule, never the one a
+browser sent, and gets none while the rule has no value: when nobody typed it yet, or when HomePort can't read it any
+more, for example after a restore without the key ring. The editor then shows **Needs setup** on the rule. If the
+app's address or its certificate check changes, type the secret again, so it only ever goes to the app it was meant for. When some of the app opens without signing in, those
 visitors reach it with the secret too; the editor warns about that.
 
 **HSTS is hard to undo.** A browser that saw `Strict-Transport-Security` refuses plain http and any certificate problem on
@@ -365,6 +367,22 @@ blocks the redirect as mixed content and the tab stays blank. With **Fix http://
 `Location: http://<this app's host>/...` (or `:80`) on an https request becomes `https://<host>/...`. Redirects to
 any other host, relative ones and anything on plain http requests are left alone. Fixing the app's own proxy settings
 is still better.
+
+### On the start page
+
+An app added on Admin > Gate has no tab, so nobody finds it unless they know its address. Turn on **Show on the start
+page** (off by default) and it shows without one:
+
+- [Front door only](deploy.md#front-door-only): a tile on the start page and in the app launcher.
+- The full portal has no start page, so there it's in the menu, the sidebar or the app launcher, after the tabs without a
+  category.
+
+It's also in Ctrl K search and in the HomePort bar's app list. Signed-in people see it when the gate would let them open
+its first page from where they are, so an app that only opens on your LAN isn't there for them elsewhere. Guests never see
+it. Its name comes from its address (`home-assistant.example.com` is "Home Assistant"), or its path in path mode; when
+that's the name of something else on the page too, the address shows instead. With the HomePort bar on it opens in the same
+window, without it in a new one. For your own name, icon and category, add a tab for it. Someone who already has a tab for the app
+only sees the tab, and an app HomePort made for a tab doesn't have the setting.
 
 ### Frame hint
 
@@ -1158,6 +1176,7 @@ Instead you (or a script you trust) write the few facts the gate needs in this f
       "framing": "allow-homeport",        // app-decides | allow-homeport | only-homeport
       "extraFrameAncestors": ["https://dash.example.com"],
       "fixHttpRedirects": true,
+      "showOnStartPage": false,           // show it on the start page or in the menu; no use for an app made for a tab
       "injectBar": false,                 // the HomePort bar (keeps the app's bar style)
       "forwardCookies": "only-named",     // all | only-named
       "cookieAllowList": ["SonarrAuth", "app_*"],
