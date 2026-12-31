@@ -94,12 +94,13 @@ internal static class BackupsAdmin
     }
 
     /// <summary>
-    /// After a backup made by hand (this page or <c>POST /api/v2/backup</c>): audits it, applies the retention and saves.
+    /// After a backup made by hand (this page or <c>POST /api/v2/backup</c>): audits it and, once that's saved, applies the retention.
     /// </summary>
     internal static async Task KeepAsync(IServiceProvider services, CurrentUser caller, BackupFile backup, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
         AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "database.backup", $"Backup {backup.Name}");
+        await db.SaveChangesAsync(cancellationToken);
         await PruneAsync(services, caller, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
     }

@@ -334,7 +334,7 @@ internal sealed partial class SecurityAlertSender(
         {
             jobs = await PrepareAsync(open, channel, cancellationToken);
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             LogTryAgain(logger, exception.GetType().Name);
             _ = LaterAsync(retry.Recover, channel, open.Alert, stopping => BeginAsync(open, channel, stopping));
@@ -429,7 +429,7 @@ internal sealed partial class SecurityAlertSender(
             var (result, audit) = job.Outcome!.Value;
             await RecordAsync(scopes, time, job.Channel, job.Open.Alert, result, job.Attempts, audit, job.Target, cancellationToken);
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             LogTryAgain(logger, exception.GetType().Name);
             _ = AgainAsync(retry.Recover, job);
@@ -467,7 +467,7 @@ internal sealed partial class SecurityAlertSender(
         {
             result = await channels.SendAsync(job.Channel, job.Open.Alert, job.Config, job.Recipient?.Address, mail, cancellationToken);
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             // Counted as a failed try, so it's retried like one and, in the end, recorded.
             LogDeliveryCrashed(logger, exception.GetType().Name);

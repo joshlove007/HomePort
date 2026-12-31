@@ -7,7 +7,6 @@ using HomePort.Web.Address;
 using HomePort.Web.Certificates;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
-using Microsoft.Data.Sqlite;
 
 namespace HomePort.Web.Https;
 
@@ -36,12 +35,14 @@ internal sealed partial class EdgeListeners(
 {
     private static readonly TimeSpan LookEvery = TimeSpan.FromSeconds(30);
 
-    // After certificates couldn't be read: soon at first, since one that was removed may still be served.
+    // After certificates couldn't be read: soon at first, since one that was removed may still be served, then twice as long
+    // each time up to the usual look.
     private static readonly TimeSpan ReadAgain = TimeSpan.FromSeconds(2);
-    private const int ReadAgainTimes = 30;
 
     // Closing a port waits up to 5 seconds for its connections before Kestrel opens the next.
     private static readonly TimeSpan OpensWithin = TimeSpan.FromSeconds(10);
+
+    private const string CertificatesUnread = "HomePort couldn't read its certificates, so what changed isn't in use yet. It keeps trying; its log says more.";
 
     private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly ConcurrentDictionary<int, TaskCompletionSource> _probes = new();
@@ -52,6 +53,9 @@ internal sealed partial class EdgeListeners(
     private int _certificatesRead;
     private int _certificatesTried;
     private int _failedReads;
+    // What went wrong last, reading the certificates and in the whole round, so it's logged once and not at every try.
+    private string? _readFailure;
+    private string? _failure;
 
     public string Section => HttpsSettings.Section;
 
@@ -75,8 +79,9 @@ internal sealed partial class EdgeListeners(
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
             Take((await db.Settings.FindAsync([Section], cancellationToken))?.Json);
         }
-        catch (SqliteException exception)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            // AddressChanges reads them again soon.
             LogFailed(logger, exception.GetType().Name);
         }
     }
@@ -156,15 +161,16 @@ internal sealed partial class EdgeListeners(
                 try
                 {
                     await BringInLineAsync(_settings, stoppingToken);
+                    _failure = null;
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
-                    LogFailed(logger, exception.GetType().Name);
+                    LogChanged(ref _failure, exception);
                     Report(_status with { Problem = "Something went wrong while opening the ports. HomePort tries again in a moment; its log says more." });
                 }
 
-                var readAgain = _settings.State != HttpsState.Off && _certificatesRead != Volatile.Read(ref _certificates) && _failedReads < ReadAgainTimes;
-                await _wake.WaitAsync(readAgain ? ReadAgain : LookEvery, stoppingToken);
+                var readAgain = _settings.State != HttpsState.Off && _certificatesRead != Volatile.Read(ref _certificates);
+                await _wake.WaitAsync(readAgain ? ReadAgainAfter(_failedReads) : LookEvery, stoppingToken);
             }
         }
         catch (OperationCanceledException)
@@ -177,6 +183,22 @@ internal sealed partial class EdgeListeners(
         housekeeping.Ran -= CertificatesChanged;
         _wake.Dispose();
         base.Dispose();
+    }
+
+    internal static TimeSpan ReadAgainAfter(int failedReads)
+    {
+        var wait = ReadAgain * Math.Pow(2, Math.Clamp(failedReads - 1, 0, 10));
+        return wait < LookEvery ? wait : LookEvery;
+    }
+
+    private void LogChanged(ref string? last, Exception exception)
+    {
+        var reason = exception.GetType().Name;
+        if (last != reason)
+        {
+            last = reason;
+            LogFailed(logger, reason);
+        }
     }
 
     private void Take(string? json)
@@ -225,16 +247,23 @@ internal sealed partial class EdgeListeners(
         if (!on)
         {
             certificates.Forget();
-            (_certificatesRead, _certificatesTried, _failedReads) = (0, 0, 0);
+            (_certificatesRead, _certificatesTried, _failedReads, _readFailure) = (0, 0, 0, null);
             Report(EdgeStatus.Closed);
             return;
         }
 
         await ReadCertificatesAsync(cancellationToken);
+        if (_readFailure is not null && _certificatesRead == 0)
+        {
+            // None was ever read, so no port opens yet. One that's open stays so.
+            Report(new EdgeStatus(endpoints.Has(EdgeEndpoints.Https, https!), endpoints.Has(EdgeEndpoints.Redirect, redirect!), CertificatesUnread));
+            return;
+        }
+
         networks.Refresh();
         var (httpsOpen, httpsProblem) = await OpenAsync(EdgeEndpoints.Https, https!, settings, settings.Port, cancellationToken);
         var (redirectOpen, redirectProblem) = await OpenAsync(EdgeEndpoints.Redirect, redirect!, settings, settings.RedirectPort, cancellationToken);
-        Report(new EdgeStatus(httpsOpen, redirectOpen, httpsProblem ?? redirectProblem));
+        Report(new EdgeStatus(httpsOpen, redirectOpen, httpsProblem ?? redirectProblem ?? (_readFailure is null ? null : CertificatesUnread)));
     }
 
     // Up to the latest change before the read, so one in between isn't lost. What can't be read or opened is tried again.
@@ -253,16 +282,17 @@ internal sealed partial class EdgeListeners(
 
         try
         {
-            if (await certificates.RefreshAsync(cancellationToken))
+            var complete = await certificates.RefreshAsync(cancellationToken);
+            _readFailure = null;
+            if (complete)
             {
                 (_certificatesRead, _failedReads) = (latest, 0);
                 return;
             }
         }
-        catch (Exception exception) when (exception is not OperationCanceledException && _certificatesRead != 0)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            // The ports are open already and stay so.
-            LogFailed(logger, exception.GetType().Name);
+            LogChanged(ref _readFailure, exception);
         }
 
         _failedReads++;

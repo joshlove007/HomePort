@@ -4,6 +4,7 @@ using HomePort.Web.Address;
 using HomePort.Web.Admin.Audit;
 using HomePort.Web.Backups;
 using HomePort.Web.Certificates;
+using HomePort.Web.Compat;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Health;
@@ -84,6 +85,90 @@ public sealed class BackgroundRoundTests
     }
 
     [Fact]
+    public async Task A_backup_that_cant_be_noted_is_made_once_and_costs_no_older_one()
+    {
+        var failing = new FailingReads("an error") { Only = "INSERT INTO \"AuditLog\"" };
+        using var factory = new HomePortFactory
+        {
+            TestServices = services => services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(failing)),
+        };
+        await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(
+            BackupSettings.Section, new BackupSettings { Schedule = BackupSettings.Daily, KeepLast = 14 }, Ct));
+        var folder = await factory.QueryAsync(db => Task.FromResult(Directory.CreateDirectory(DatabaseBackups.Folder(db)).FullName));
+        var older = Enumerable.Range(1, 14).Select(day => $"homeport-{DateTime.UtcNow.AddDays(-day):yyyyMMddHHmmss}.db").ToList();
+        foreach (var path in older.Select(name => Path.Combine(folder, name)))
+        {
+            await File.WriteAllTextAsync(path, "", Ct);
+            new BackupNote(BackupNote.Scheduled, null, null).Save(path);
+        }
+
+        failing.On = true;
+        for (var tick = 0; tick < 14; tick++)
+        {
+            await Assert.ThrowsAnyAsync<Exception>(RoundAsync);
+        }
+
+        var made = Assert.Single(Backups().Except(older));
+        Assert.Empty(older.Except(Backups()));
+
+        // After a restart the file itself says so.
+        var unnoted = factory.Services.GetRequiredService<UnnotedBackups>().Made;
+        var remembered = unnoted.ToList();
+        unnoted.Clear();
+        Assert.Null(await RoundAsync());
+
+        // Without a restart it's remembered, also when the file doesn't say what it is.
+        unnoted.AddRange(remembered);
+        File.Delete(BackupNote.PathFor(Path.Combine(folder, made)));
+        await Assert.ThrowsAnyAsync<Exception>(RoundAsync);
+        Assert.Equal(15, Backups().Count);
+
+        // Noted once that works again, and only then the oldest one goes.
+        failing.On = false;
+        Assert.Null(await RoundAsync());
+        Assert.Null(await RoundAsync());
+        Assert.Equal([.. older.SkipLast(1).Append(made).Order(StringComparer.Ordinal)], Backups());
+        Assert.Single(await factory.AuditAsync("database.backup"), entry => entry.Detail == $"Backup {made} (scheduled)");
+        Assert.Single(await factory.AuditAsync("database.backup.prune"));
+
+        async Task<string?> RoundAsync()
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            return await BackupScheduler.RunDueAsync(scope.ServiceProvider, Ct);
+        }
+
+        List<string> Backups() => [.. Directory.GetFiles(folder, "homeport-*.db").Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal)];
+    }
+
+    [Fact]
+    public async Task An_alert_is_finished_after_memory_ran_out()
+    {
+        var failing = new FailingReads("no memory");
+        using var factory = new HomePortFactory
+        {
+            TestServices = services =>
+            {
+                services.AddSingleton<TimeProvider>(new HurriedTime());
+                services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(failing));
+            },
+        };
+        var sender = factory.Services.GetRequiredService<SecurityAlertSender>();
+        failing.On = true;
+        var alert = new SecurityAlert(SecurityEvent.ProtectionOff, "Memory check", "Synthetic", DateTime.UtcNow, "memory-check");
+        Assert.True(sender.TryQueue(alert));
+        var until = DateTime.UtcNow.AddSeconds(30);
+        while (!factory.Logs.Entries.Any(entry => entry.Category == typeof(SecurityAlertSender).FullName && entry.Level >= LogLevel.Warning))
+        {
+            Assert.True(DateTime.UtcNow < until, "The failed try isn't in the log.");
+            await Task.Delay(50, Ct);
+        }
+
+        Assert.Contains(sender.Pending(), pending => pending.Id == alert.Id);
+        failing.On = false;
+        await sender.FinishedAsync(alert.Id).WaitAsync(TimeSpan.FromSeconds(30), Ct);
+    }
+
+    [Fact]
     public async Task Stopping_ends_every_background_service_quietly()
     {
         using var factory = new HomePortFactory();
@@ -130,16 +215,22 @@ public sealed class BackgroundRoundTests
         private static TimeSpan Shorter(TimeSpan time) => time > Longest ? Longest : time;
     }
 
-    private sealed class FailingReads(string failure) : DbCommandInterceptor
+    internal sealed class FailingReads(string failure) : DbCommandInterceptor
     {
         public volatile bool On;
 
+        /// <summary>Only commands with this in their text or as a parameter; empty for all.</summary>
+        public string Only { get; init; } = "";
+
         public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result) =>
-            On ? throw Failure() : result;
+            Fails(command) ? throw Failure() : result;
 
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
             DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default) =>
-            On ? throw Failure() : ValueTask.FromResult(result);
+            Fails(command) ? throw Failure() : ValueTask.FromResult(result);
+
+        private bool Fails(DbCommand command) => On &&
+            (command.CommandText.Contains(Only, StringComparison.Ordinal) || command.Parameters.Cast<DbParameter>().Any(parameter => parameter.Value as string == Only));
 
         private Exception Failure() => failure switch
         {

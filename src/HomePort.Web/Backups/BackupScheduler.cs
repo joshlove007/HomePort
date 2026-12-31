@@ -103,24 +103,43 @@ internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeP
         var store = services.GetRequiredService<SettingsStore>();
         var state = await BackupScheduleState.ReadAsync(store, cancellationToken);
 
-        // Kept in settings, so deleting backups (by hand or by the retention) doesn't make the next one due early. Before
-        // the first recorded run, the newest scheduled backup on disk stands in.
+        // The newest of three. The time in settings: deleting backups (by hand or by the retention) doesn't make the next one
+        // due early. The backups on disk and those made since the start: one that couldn't be noted in the database counts too.
         // A time in the future, from a clock that ran ahead, doesn't count: nothing would be backed up until then.
-        var latest = state.LastRun is { } run && !BackupCatalog.IsAhead(run, now) ? run
-            : BackupCatalog.List(db).Where(b => b.Note.Kind == BackupNote.Scheduled && !BackupCatalog.IsAhead(b.Created, now)).Select(b => BackupCatalog.Stamp(b.Name)).Max();
-        if (latest is { } last && now - last < interval - Slack)
+        var unnoted = services.GetRequiredService<UnnotedBackups>().Made;
+        var latest = BackupCatalog.List(db).Where(b => b.Note.Kind == BackupNote.Scheduled).Select(b => BackupCatalog.Stamp(b.Name))
+            .Append(state.LastRun).Concat(unnoted.Select(made => (DateTime?)made.Time))
+            .Where(made => made is { } at && !BackupCatalog.IsAhead(at, now)).Max();
+        string? name = null;
+        if (latest is not { } last || now - last >= interval - Slack)
         {
-            return null;
+            name = (await DatabaseBackups.CreateAsync(DatabaseBackups.DatabasePath(db), time, BackupNote.Scheduled, cancellationToken)).Name;
+            unnoted.Add((name, now));
         }
 
-        var backup = await DatabaseBackups.CreateAsync(DatabaseBackups.DatabasePath(db), time, BackupNote.Scheduled, cancellationToken);
-        db.AuditLog.Add(new AuditEntry { Time = now, Action = "database.backup", Detail = $"Backup {backup.Name} (scheduled)" });
-        await BackupsAdmin.PruneAsync(services, null, cancellationToken);
-        await store.SaveAsync(BackupScheduleState.Section, new BackupScheduleState { LastRun = now }, cancellationToken);
-        await db.SaveChangesAsync(cancellationToken);
-        return backup.Name;
+        if (unnoted.Count > 0)
+        {
+            db.AuditLog.AddRange(unnoted.Select(made => new AuditEntry { Time = made.Time, Action = "database.backup", Detail = $"Backup {made.Name} (scheduled)" }));
+            await store.SaveAsync(BackupScheduleState.Section, new BackupScheduleState { LastRun = unnoted[^1].Time }, cancellationToken);
+            unnoted.Clear();
+
+            // Only now: a round that failed never costs an older backup.
+            await BackupsAdmin.PruneAsync(services, null, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        return name;
     }
 
     [LoggerMessage(EventId = 1910, Level = LogLevel.Warning, Message = "A scheduled backup (or noting a restore in the audit log) failed")]
     private static partial void LogFailed(ILogger logger, Exception exception);
+}
+
+/// <summary>
+/// Scheduled backups made since the start that aren't in the audit log and the settings yet, because writing that failed: the
+/// next round tries that again instead of making another backup. Only the scheduler's rounds use it, one at a time.
+/// </summary>
+internal sealed class UnnotedBackups
+{
+    public List<(string Name, DateTime Time)> Made { get; } = [];
 }
