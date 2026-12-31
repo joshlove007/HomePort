@@ -546,6 +546,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   copy in `backups/` is at most 30 days old, or with automatic backups on at most two rounds old (2 days or 2 weeks), so
   a schedule that fails shows. For an hour after the backup settings were saved the first copy may still be on its way.
   Times in the future (the clock ran ahead) don't count, here, for the schedule and for the retention.
+  `Hosting/ClockAhead.cs` is that rule (more than five minutes ahead), for whatever else waits for a time to pass: logbook
+  and security alerts, plugin schedules, the picture refresh, "last seen" and "last used". Use it for a new one.
 - Admin pages don't use `<HeadContent>`: the live HeadOutlet rebuilds it when it starts, dropping its styles for a
   moment, so the admin stylesheets and scripts are in `App.razor`'s static head. A page that needs its own stylesheet
   links it in its body (as the users, single sign-on and audit pages do with `css/admin-access.css`).
