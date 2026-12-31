@@ -83,6 +83,8 @@ public sealed class GateBackend : IAsyncDisposable
             {
                 ["method"] = context.Request.Method,
                 ["path"] = context.Request.Path.Value,
+                // Exactly as it arrived.
+                ["target"] = context.Features.Get<IHttpRequestFeature>()!.RawTarget,
                 ["query"] = context.Request.QueryString.Value,
                 ["headers"] = context.Request.Headers.ToDictionary(h => h.Key.ToLowerInvariant(), h => h.Value.ToString()),
             });

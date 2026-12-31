@@ -44,6 +44,10 @@ internal static class GatePages
     public static Task NotFoundAsync(HttpContext http) =>
         WriteAsync(http, StatusCodes.Status404NotFound, "Not found", "There's nothing here.", null, null);
 
+    /// <summary>The path may lead out of the app (<see cref="GatePaths.Refuses"/>).</summary>
+    public static Task BadPathAsync(HttpContext http) =>
+        WriteAsync(http, StatusCodes.Status400BadRequest, "This address can't be opened", "Check the address, or open the app from its first page.", null, null);
+
     public static Task ErrorAsync(HttpContext http) =>
         WriteAsync(http, StatusCodes.Status500InternalServerError, "Something went wrong", "HomePort couldn't open this app. Please try again.", "/", "Try again");
 
