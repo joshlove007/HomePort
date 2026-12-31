@@ -28,6 +28,7 @@ internal static partial class ActivityText
         ["user.password-reset"] = "reset a password",
         ["user.2fa.on"] = "turned on two-factor sign-in",
         ["user.2fa.off"] = "turned off two-factor sign-in",
+        [Auth.RecoveryCodes.RenewedAction] = "made new recovery codes",
         ["user.2fa.reset"] = "reset someone's two-factor sign-in",
         ["user.signout-all"] = "signed someone out everywhere",
         ["user.session.revoke"] = "ended someone's session",

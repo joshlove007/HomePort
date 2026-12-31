@@ -51,7 +51,7 @@ else
             <div class="hp-list-columns" aria-hidden="true">
                 <span></span><span></span><span>Name</span><span class="hp-list-col">Tabs</span><span></span>
             </div>
-            <MudDropContainer T="Category" @ref="_container" Items="_categories" ItemsSelector="@((category, _) => Matches(category))"
+            <MudDropContainer T="Category" @ref="_container" ItemDraggingClass="hp-dragging" Items="_categories" ItemsSelector="@((category, _) => Matches(category))"
                               ItemDisabled="_ => Searching" ItemDropped="OnDroppedAsync">
                 <ChildContent>
                     <MudDropZone T="Category" Identifier="categories" AllowReorder="true" Class="hp-list-zone" />

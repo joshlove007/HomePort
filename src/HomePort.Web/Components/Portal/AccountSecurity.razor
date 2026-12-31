@@ -186,23 +186,46 @@
         {
             <p class="hp-account-small hp-muted">@_sensitiveActions</p>
         }
-        @if (!_hasTwoFactor && _error is null && HttpContext.Request.Query.ContainsKey("homeport-2fa") && HttpContext.Request.Query[OidcConfirm.ResultParameter].ToString() is { Length: > 0 } result)
+        @if (_error is null && HttpContext.Request.Query.ContainsKey("homeport-2fa") && HttpContext.Request.Query[OidcConfirm.ResultParameter].ToString() is { Length: > 0 } result)
         {
             <p class="hp-account-note hp-account-note-warn" role="alert">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@OidcConfirm.Words(result)</span></p>
         }
         @if (_recoveryCodes is not null)
         {
-            <p>Two-factor sign-in is on. Keep these recovery codes somewhere safe. Each works once if you lose your phone, and they won't be shown again.</p>
-            <ul class="hp-account-codes">
-                @foreach (var recoveryCode in _recoveryCodes)
-                {
-                    <li>@recoveryCode</li>
-                }
-            </ul>
+            <p role="status" tabindex="-1" autofocus>@(_renewed ? "Your old recovery codes don't work any more." : "Two-factor sign-in is on.") Keep these recovery codes somewhere safe. Each works once if you lose your phone, and they won't be shown again.</p>
+            <RecoveryCodeList Codes="_recoveryCodes" Username="@_user!.Username" />
         }
         else if (_hasTwoFactor)
         {
             <p>You're asked for a code from your authenticator app after your password.</p>
+            <p id="recovery-left"><strong>@RecoveryCodes.LeftWords(CodesLeft)</strong> Each signs you in once if you lose your phone.</p>
+            @if (_canRenew)
+            {
+                <details class="hp-account-more" open="@(_renewFailed || CodesLeft == 0 || _proof.Remembered is not null)">
+                    <summary>Make new codes</summary>
+                    <form method="post" @formname="recovery-new" @onsubmit="RenewCodesAsync" data-enhance="false" class="hp-account-form">
+                        <AntiforgeryToken />
+                        <p>The old codes stop working at once. @(_proof.Confirmed ? "You're confirmed." : "Confirm it's you first.")</p>
+                        @if (_proof.Code)
+                        {
+                            <label for="recovery-code">Two-factor code</label>
+                            <input id="recovery-code" name="RenewCode" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required @attributes="@FormError.Attributes(_error, "recovery-code", hint: "recovery-code-hint")" />
+                            <p class="hp-account-hint" id="recovery-code-hint">The current code from your authenticator app. A recovery code doesn't work here.</p>
+                        }
+                        <div class="hp-account-actions">
+                            <button type="submit" class="hp-account-button">Make new codes</button>
+                            @foreach (var provider in _proof.Providers)
+                            {
+                                <a class="hp-account-link" href="@OidcConfirm.SignInsUrl(provider.Id, HttpContext.Request.PathBase + OidcConfirm.SignInsPage)">Confirm with @provider.Name</a>
+                            }
+                        </div>
+                    </form>
+                </details>
+            }
+            else
+            {
+                <p class="hp-account-small hp-muted">Codes from your authenticator app can't be checked for this account. Ask an Admin to reset two-factor sign-in, then set it up again.</p>
+            }
             @if (_user?.IsLocalAccount == true)
             {
                 <p class="hp-account-small hp-muted">@LocalAccount.KeepsTwoFactor</p>
@@ -313,6 +336,9 @@
     [SupplyParameterFromForm(FormName = "totp-disable")]
     private string? DisableCode { get; set; }
 
+    [SupplyParameterFromForm(FormName = "recovery-new")]
+    private string? RenewCode { get; set; }
+
     [SupplyParameterFromForm(FormName = "password-change")]
     private string? CurrentPassword { get; set; }
 
@@ -366,8 +392,15 @@
     private string? _enrollUri;
     private string? _enrollToken;
     private IReadOnlyList<string>? _recoveryCodes;
+    private bool _renewed;
+    private bool _renewFailed;
+
+    // Not when codes can't be checked: then only a recovery code would be left to go by.
+    private bool _canRenew;
     private string? _message;
     private FormError? _error;
+
+    private int CodesLeft => Totp.RecoveryCodesLeft(_user?.TotpRecoveryCodes);
 
     private CancellationToken Aborted => HttpContext.RequestAborted;
 
@@ -391,7 +424,8 @@
             ShowEnrollment(secret, _user.SecurityStamp);
         }
 
-        if (_user is not null && !_hasTwoFactor)
+        _canRenew = _user is not null && _hasTwoFactor && await PasswordSignIn.CanCheckTotpCodesAsync(_user, Aborted);
+        if (_user is not null && (!_hasTwoFactor || _canRenew))
         {
             _proof = await SignInProof.OfferAsync(HttpContext.RequestServices, CurrentUser.From(HttpContext), Aborted);
         }
@@ -591,6 +625,42 @@
         _hasTwoFactor = true;
     }
 
+    private async Task RenewCodesAsync()
+    {
+        if (_user is null || !_canRenew)
+        {
+            return;
+        }
+
+        var caller = CurrentUser.From(HttpContext);
+        var (stamp, problem) = await SignInProof.CheckAsync(HttpContext, caller, RenewCode, password: null, justNow: false);
+        if (stamp is null)
+        {
+            _renewFailed = true;
+            _error = problem switch
+            {
+                SignInProofProblem.UsedCode => new FormError("security-error", FreshCode.UsedMessage, "recovery-code"),
+                SignInProofProblem.Wait => new FormError("security-error", "Too many wrong codes. Wait a few minutes and try again."),
+                SignInProofProblem.WrongCode => new FormError("security-error", "That code didn't work. Use the current code from your authenticator app. Nothing was changed.", "recovery-code"),
+                _ => new FormError("security-error", "Confirm it's you before you make new recovery codes.", _proof.Code ? "recovery-code" : null),
+            };
+            return;
+        }
+
+        // One serialized write: under the stamp they were confirmed with, and only while two-factor sign-in is still on.
+        await using var transaction = await Db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, Aborted);
+        await Db.Entry(_user).ReloadAsync(Aborted);
+        if (_user.SecurityStamp != stamp || !await PasswordSignIn.HasTwoFactorAsync(_user, Aborted))
+        {
+            _error = new FormError("security-error", "Your account changed meanwhile. Reload the page and try again.");
+            return;
+        }
+
+        var codes = await RecoveryCodes.RenewAsync(HttpContext.RequestServices, caller, _user, Aborted);
+        await transaction.CommitAsync(Aborted);
+        (_recoveryCodes, _renewed) = (codes, true);
+    }
+
     private async Task DisableAsync()
     {
         if (_user is null || !_hasTwoFactor)
@@ -608,9 +678,12 @@
         var status = await PasswordSignIn.CheckTwoFactorAsync(HttpContext, settings, _user, DisableCode, _user.SecurityStamp, Aborted);
         if (status != SignInStatus.Success)
         {
-            _error = status == SignInStatus.LockedOut
-                ? new FormError("security-error", "Too many attempts. Please wait a minute and try again.")
-                : new FormError("security-error", "That code didn't work.", "totp-disable-code");
+            _error = status switch
+            {
+                SignInStatus.LockedOut => new FormError("security-error", "Too many attempts. Please wait a minute and try again."),
+                SignInStatus.CodeUsed => new FormError("security-error", FreshCode.UsedMessage, "totp-disable-code"),
+                _ => new FormError("security-error", "That code didn't work.", "totp-disable-code"),
+            };
             return;
         }
 

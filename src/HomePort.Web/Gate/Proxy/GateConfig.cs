@@ -115,7 +115,7 @@ internal sealed record GateRoute(
 /// config provider (one route and one cluster per app) and keeps the same apps by host for <see cref="GateMiddleware"/>.
 /// Admin changes call <see cref="ReloadAsync"/>; nothing is read from appsettings.
 /// </summary>
-internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryConfigProvider proxy, HomePortOptions options, GateSignInLoops loops, ILogger<GateConfig> logger) : IDisposable
+internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryConfigProvider proxy, HomePortOptions options, GateSignInLoops loops, GateLoad load, ILogger<GateConfig> logger) : IDisposable
 {
     public const string RoutePrefix = "homeport-gate-";
     public const string AppIdMetadata = "homeport.gateAppId";
@@ -186,6 +186,8 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 
     private const string NotServed = "HomePort can't use its settings, so nobody gets in. HomePort's log says why.";
 
+    private const string NothingServed = "HomePort couldn't load the gate's settings, so nobody gets in. Save an app or the gate to try again; HomePort's log says why.";
+
     private readonly SemaphoreSlim _reloading = new(1, 1);
     private long _revision;
     private Snapshot _current = Snapshot.Off;
@@ -248,8 +250,11 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     /// </summary>
     public IReadOnlyList<GateRoute> DisabledRoutes => Volatile.Read(ref _current).Disabled;
 
+    /// <summary>Why nobody gets into any app although the gate is on (<see cref="GateLoad"/>), in words for the admin pages, or null.</summary>
+    public string? LoadProblem => load.Failed && Enabled ? NothingServed : null;
+
     /// <summary>Why nobody gets into this app now although it's on, in words for its admin page, or null.</summary>
-    public string? Refusal(int id) => Volatile.Read(ref _current).Refused.GetValueOrDefault(id);
+    public string? Refusal(int id) => Volatile.Read(ref _current).Refused.GetValueOrDefault(id) ?? (Find(id) is null ? null : LoadProblem);
 
     /// <summary>Another object after every reload, for telling whether the rules may have changed.</summary>
     internal object CurrentRules => Volatile.Read(ref _current);

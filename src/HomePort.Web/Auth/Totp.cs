@@ -77,6 +77,13 @@ internal static class Totp
         return null;
     }
 
+    /// <summary>
+    /// Whether <paramref name="code"/> is the right code for <paramref name="lastUsedStep"/>, the last one used, while it's still
+    /// on the screen: not a wrong one, but it doesn't work twice.
+    /// </summary>
+    public static bool WasUsed(string secret, string? code, DateTimeOffset now, long? lastUsedStep) =>
+        lastUsedStep is { } last && Match(secret, code, now, last - 1) == last;
+
     /// <summary>The <c>otpauth://</c> link authenticator apps read from the QR code.</summary>
     public static string OtpAuthUri(string issuer, string account, string secret) =>
         $"otpauth://totp/{Uri.EscapeDataString(issuer)}:{Uri.EscapeDataString(account)}?secret={secret}&issuer={Uri.EscapeDataString(issuer)}&algorithm=SHA1&digits=6&period={StepSeconds}";
@@ -90,6 +97,9 @@ internal static class Totp
 
     /// <summary>What's stored for a set of recovery codes: their SHA-256 hashes, space separated (the codes are random, so no salt is needed).</summary>
     public static string HashRecoveryCodes(IEnumerable<string> codes) => string.Join(' ', codes.Select(HashRecoveryCode));
+
+    /// <summary>How many recovery codes are left in what's stored.</summary>
+    public static int RecoveryCodesLeft(string? stored) => stored?.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length ?? 0;
 
     /// <summary>
     /// If <paramref name="code"/> is one of the stored recovery codes, returns the stored list without it; otherwise null.

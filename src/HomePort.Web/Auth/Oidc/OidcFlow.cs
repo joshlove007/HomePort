@@ -186,10 +186,10 @@ internal static partial class OidcFlow
                 return OidcShipStep.Refused(http, pending, query["error_description"]);
             }
 
-            if (firstUse && pending is { Retried: true } && query["error"] == "access_denied" &&
+            if (firstUse && pending is { Retried: true, LinkTicket: null } && query["error"] == "access_denied" &&
                 (await ShipMode.ProviderIdsAsync(services.GetRequiredService<HomePortDb>(), cancellationToken)).Contains(providerId))
             {
-                // HomePort asked SHIP for a second step, and this person has none there.
+                // HomePort asked SHIP for a second step (a link is retried for another reason, above), and this person has none there.
                 throw new OidcSignInException(OidcAssurance.NoSecondStepInShip(query["error_description"]));
             }
 

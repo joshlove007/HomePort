@@ -12,6 +12,9 @@ internal enum SignInStatus
     Success,
     Failed,
     LockedOut,
+
+    /// <summary>The right two-factor code, but it was used already. Not a guess, so it doesn't count towards the lockout.</summary>
+    CodeUsed,
 }
 
 /// <summary>The outcome of a password check. <see cref="Created"/> is true for a directory account HomePort just created.</summary>
@@ -315,9 +318,9 @@ internal sealed partial class PasswordSignIn(
             return SignInStatus.LockedOut;
         }
 
-        if (await UseCodeAsync(user, code, expectedStamp, cancellationToken))
+        if (await UseCodeAsync(user, code, expectedStamp, cancellationToken) is var used and not SignInStatus.Failed)
         {
-            return SignInStatus.Success;
+            return used;
         }
 
         var status = (await FailAsync(ip, account, user, settings, cancellationToken)).Status;
@@ -325,10 +328,10 @@ internal sealed partial class PasswordSignIn(
     }
 
     /// <summary>
-    /// Uses up a TOTP or recovery code, as <see cref="CheckTwoFactorAsync"/> describes, without its lockout: false when it
-    /// isn't right. The caller limits how often that may be tried.
+    /// Uses up a TOTP or recovery code, as <see cref="CheckTwoFactorAsync"/> describes, without its lockout: <see cref="SignInStatus.Failed"/>
+    /// when it isn't right. The caller limits how often that may be tried.
     /// </summary>
-    public async Task<bool> UseCodeAsync(User user, string? code, string expectedStamp, CancellationToken cancellationToken)
+    public async Task<SignInStatus> UseCodeAsync(User user, string? code, string expectedStamp, CancellationToken cancellationToken)
     {
         var secret = await secrets.GetAsync(TotpSecretName(user.Id), cancellationToken);
         if (string.IsNullOrEmpty(secret))
@@ -348,17 +351,23 @@ internal sealed partial class PasswordSignIn(
         }
         else if (Totp.Match(secret, code, time.GetUtcNow(), user.TotpLastStep) is { } step && await ConsumeStepAsync(user, step, expectedStamp, cancellationToken))
         {
-            return true;
+            return SignInStatus.Success;
+        }
+        // Read again: another request may have used the same code a moment ago.
+        else if (Totp.WasUsed(secret, code, time.GetUtcNow(), await db.Users.Where(u => u.Id == user.Id && u.SecurityStamp == expectedStamp)
+                     .Select(u => u.TotpLastStep).FirstOrDefaultAsync(cancellationToken)))
+        {
+            return SignInStatus.CodeUsed;
         }
 
         if (await ConsumeRecoveryCodeAsync(user, code, expectedStamp, cancellationToken))
         {
             Audit(user, "signin.recovery-code", null);
             await db.SaveChangesAsync(cancellationToken);
-            return true;
+            return SignInStatus.Success;
         }
 
-        return false;
+        return SignInStatus.Failed;
     }
 
     /// <summary>

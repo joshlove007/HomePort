@@ -387,3 +387,10 @@
 .hp-copy-value {
   overflow-wrap: anywhere;
 }
+
+/* MudBlazor lays an invisible 20px strip over the top of a reorderable list, which takes a drop as "first place" but also
+   every click on the first row. It only counts while something is dragged: every MudDropContainer sets
+   ItemDraggingClass="hp-dragging" (AdminDragTests). */
+.mud-drop-container:not(:has(.hp-dragging)) .mud-drop-item-preview-start {
+  pointer-events: none;
+}
