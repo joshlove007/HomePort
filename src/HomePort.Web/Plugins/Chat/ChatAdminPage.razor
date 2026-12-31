@@ -102,7 +102,7 @@
         _busy = true;
         try
         {
-            await ChangeInScopeAsync((services, caller) => ChatAdmin.SaveAsync(services, caller, edited, CancellationToken.None), "Chat settings saved");
+            await ChangeInScopeAsync((services, caller) => ChatAdmin.SaveAsync(AdminCall.ForPage(services, caller), edited, CancellationToken.None), "Chat settings saved");
         }
         finally
         {

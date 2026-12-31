@@ -84,8 +84,6 @@
     private bool _isAdmin;
     private bool _busy;
 
-    private static readonly AdminError OnlyAdmins = new(StatusCodes.Status403Forbidden, "Only admins can change profile picture settings.");
-
     private string ScheduleHelp =>
         AvatarRefreshService.NextRun(_settings!, Time.GetUtcNow(), Time.LocalTimeZone) is { } next
             ? $"Server time. Next run: {TimeZoneInfo.ConvertTime(next, Time.LocalTimeZone):yyyy-MM-dd HH:mm}"
@@ -104,22 +102,10 @@
         try
         {
             var settings = _settings!;
-            await ChangeAsync(async (db, caller) =>
+            await ChangeInScopeAsync(async (services, caller) =>
             {
-                if (caller.GroupId != GroupLevels.Admin)
-                {
-                    _isAdmin = false;
-                    return OnlyAdmins;
-                }
-
-                if (!CronExpression.TryParse(settings.CronSchedule, out _))
-                {
-                    return new AdminError(StatusCodes.Status422UnprocessableEntity, "The schedule isn't a valid cron expression (minute hour day month weekday).");
-                }
-
-                settings.CronSchedule = string.Join(' ', settings.CronSchedule.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-                await new SettingsStore(db, Time).SaveAsync(AvatarSettings.Section, settings);
-                return null;
+                _isAdmin = caller.GroupId == GroupLevels.Admin;
+                return await AvatarAdmin.SaveAsync(AdminCall.ForPage(services, caller), settings, CancellationToken.None);
             }, "Profile picture settings saved");
         }
         finally

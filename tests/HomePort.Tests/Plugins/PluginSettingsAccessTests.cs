@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Plugins.Chat;
 using HomePort.Web.Plugins.HealthChecks;
@@ -47,7 +48,7 @@ public sealed class PluginSettingsAccessTests : IClassFixture<HomePortFactory>
     {
         await SaveAsync(ChatSettings.Section, new ChatSettings { Enabled = true, GroupId = GroupLevels.Admin });
 
-        var error = await WithScopeAsync(services => ChatAdmin.SaveAsync(services, CoAdmin,
+        var error = await WithScopeAsync(services => ChatAdmin.SaveAsync(AdminCall.ForPage(services, CoAdmin),
             new ChatSettings { Enabled = true, GroupId = GroupLevels.User, RetentionDays = 30 }, Cancel));
         var saved = await ReadAsync<ChatSettings>(ChatSettings.Section);
 
@@ -150,7 +151,7 @@ public sealed class PluginSettingsAccessTests : IClassFixture<HomePortFactory>
         await SaveAsync(HealthChecksPluginSettings.Section, new HealthChecksPluginSettings { Enabled = true, RunGroupId = GroupLevels.Guest });
 
         Assert.Null(await WithScopeAsync(services => InvitesAdmin.SaveAsync(services, CoAdmin, new InvitesSettings { ExpiryDays = 9 }, Cancel)));
-        Assert.Null(await WithScopeAsync(services => ChatAdmin.SaveAsync(services, CoAdmin, new ChatSettings { RetentionDays = 9 }, Cancel)));
+        Assert.Null(await WithScopeAsync(services => ChatAdmin.SaveAsync(AdminCall.ForPage(services, CoAdmin), new ChatSettings { RetentionDays = 9 }, Cancel)));
         Assert.Null(await WithScopeAsync(services => HealthChecksPluginAdmin.SaveAsync(services, CoAdmin, new HealthChecksPluginSettings { ForbiddenIsUp = true }, [], Cancel)));
         Assert.Equal((9, GroupLevels.AnySignedIn), ((await ReadAsync<InvitesSettings>(InvitesSettings.Section)).ExpiryDays, (await ReadAsync<InvitesSettings>(InvitesSettings.Section)).ManageGroupId));
         Assert.Equal(9, (await ReadAsync<ChatSettings>(ChatSettings.Section)).RetentionDays);

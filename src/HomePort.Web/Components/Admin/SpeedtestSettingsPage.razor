@@ -120,18 +120,8 @@
     private Task SaveAsync()
     {
         var settings = _settings!;
-        return ChangeAsync(async (db, caller) =>
-        {
-            if (!await db.Groups.AnyAsync(g => g.Id == settings.MenuGroupId))
-            {
-                return new AdminError(StatusCodes.Status422UnprocessableEntity, "Choose an existing group");
-            }
-
-            // Added first: SaveAsync below writes it together with the settings.
-            AdminAudit.Add(db, caller, Time, "speedtest.settings", "Speed test: enabled, menuGroupId");
-            await new SettingsStore(db, Time).SaveAsync(SpeedtestSettings.Section, settings);
-            return null;
-        }, "Saved the speed test settings");
+        return ChangeInScopeAsync((services, caller) =>
+            SpeedtestAdmin.SaveAsync(AdminCall.ForPage(services, caller), settings, CancellationToken.None), "Saved the speed test settings");
     }
 
     /// <summary>An internal tab pointing at the speed test page, visible to the chosen group.</summary>
