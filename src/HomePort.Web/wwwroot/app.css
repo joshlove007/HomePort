@@ -1376,7 +1376,13 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   position: relative;
 }
 
+/* Hidden outside a menu entry: the quick switcher copies the icon (dock-ui.js), and nothing keeps a copy current. */
 .hp-health {
+  display: none;
+}
+
+[data-health] .hp-health {
+  display: block;
   position: absolute;
   right: -4px;
   bottom: -4px;
