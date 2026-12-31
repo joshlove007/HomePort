@@ -4,7 +4,7 @@ namespace HomePort.Web.Certificates;
 
 /// <summary>
 /// HomePort's own certificates (docs/certificates.md): kept and managed on <c>Components/Admin/CertificatesPage.razor</c>.
-/// Nothing serves them yet.
+/// <see cref="Https.EdgeCertificates"/> serves them.
 /// </summary>
 internal static class CertificatesSetup
 {

@@ -21,6 +21,21 @@
     }
   };
 
+  // The page said that a change just closed its own address ([data-hp-next], HttpsPage.razor): Reload can't work, so this offers
+  // the new address, when the page knows it.
+  const lost = mode => {
+    const next = document.querySelector('[data-hp-next]');
+    const [from, to] = [next?.querySelector('a'), strip.querySelector('[data-hp-moved]')];
+    if (from && to) {
+      to.href = from.href;
+      to.textContent = from.textContent;
+    }
+    if (to) {
+      to.hidden = !from;
+    }
+    show(next ? 'moved' : mode);
+  };
+
   strip.addEventListener('components-reconnect-state-changed', event => {
     const { state, currentAttempt } = event.detail || {};
     console.info(`HomePort connection: ${state}${currentAttempt ? ` (try ${currentAttempt})` : ''}`);
@@ -29,10 +44,10 @@
         location.reload();
         break;
       case 'show':
-        show('lost');
+        lost('lost');
         break;
       case 'retrying':
-        show(currentAttempt > patience ? 'stuck' : 'lost');
+        lost(currentAttempt > patience ? 'stuck' : 'lost');
         break;
       case 'paused':
         show('paused');
