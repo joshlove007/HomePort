@@ -579,6 +579,33 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task The_group_check_ignores_the_organizr_cookie_on_another_sites_request_and_the_organizr_routes_do_not()
+    {
+        var user = await AddUserAsync("crosssite", GroupLevels.User, password: "Correct-horse-1");
+        using var login = await SigninFixture.CompatLoginAsync(fixture.Client, SigninFixture.NewIp(), ("username", user.Username), ("password", "Correct-horse-1"));
+        var (name, token) = SigninFixture.FindCookie(login, CompatKeys.CookiePrefix) ?? throw new InvalidOperationException("No compat cookie");
+        const string evil = "https://elsewhere.example.net";
+        const string app = $"https://{ForwardAuthFixture.ProtectedHost}";
+
+        // Links, forms and frames from other sites, and a WebSocket, where Chromium only sends Origin.
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync("/auth/check?group=4", ("Sec-Fetch-Site", "cross-site")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync("/auth/check", ("Origin", evil)));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync("/auth/check?app=auto&group=4", ("Origin", "null")));
+        Assert.Equal(HttpStatusCode.OK, await CheckAsync("/auth/check?group=4"));
+        Assert.Equal(HttpStatusCode.OK, await CheckAsync("/auth/check?group=4", ("Sec-Fetch-Site", "same-origin"), ("Origin", app)));
+        Assert.Equal(HttpStatusCode.OK, await CheckAsync("/auth/check?group=4", ("Origin", app)));
+        Assert.Equal(HttpStatusCode.OK, await CheckAsync("/auth/check?group=999", ("Sec-Fetch-Site", "cross-site")));
+        Assert.Equal(HttpStatusCode.OK, await CheckAsync("/api/v2/auth/4", ("Sec-Fetch-Site", "cross-site"), ("Origin", evil)));
+
+        async Task<HttpStatusCode> CheckAsync(string path, params (string, string)[] headers)
+        {
+            using var response = await SendAsync(path, $"{name}={token}", headers:
+                [("X-Forwarded-Proto", "https"), ("X-Forwarded-Host", $"{ForwardAuthFixture.ProtectedHost}:443"), .. headers]);
+            return response.StatusCode;
+        }
+    }
+
+    [Fact]
     public async Task A_guest_gets_401_with_a_sign_in_link_back_to_the_page_they_asked_for()
     {
         const string page = "/calendar?week=2&tag=a%20b";
