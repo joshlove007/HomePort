@@ -263,15 +263,20 @@ internal static class ForwardAuthEndpoints
     }
 
     /// <summary>
-    /// Whether the page, in whichever header it came, may climb out of the app's folder on its server
-    /// (<see cref="GatePaths"/>): the gate's rule for <paramref name="route"/>, or for any app whose proxy says
-    /// <c>folder=1</c>. Such a proxy always names the page, so without one the answer is yes.
+    /// Whether the page, in whichever header it came, may lead out of the app's folder on its server, where the gate's rule
+    /// (<see cref="GatePaths"/>) holds: for a <paramref name="route"/> that is a folder, and for any app whose proxy says
+    /// <c>folder=1</c>. So does a page that can't be relied on (<see cref="PagePath"/>), or none from such a proxy.
     /// </summary>
     private static bool LeavesFolder(HttpContext http, GateRoute? route)
     {
-        List<string?> pages = [.. http.Request.Headers["X-Forwarded-Uri"].Concat(http.Request.Headers["X-Original-URI"]).Select(uri => uri?.Split('?')[0])];
-        return http.Request.Query["folder"].ToString() == "1" ? pages.Count == 0 || pages.Any(GatePaths.MayClimb)
-            : route is not null && pages.Any(page => GatePaths.Refuses(route, page));
+        var told = http.Request.Query["folder"].ToString() == "1";
+        if (!told && (route is null || !GatePaths.HasFolder(route)))
+        {
+            return false;
+        }
+
+        List<string?> pages = [.. http.Request.Headers["X-Forwarded-Uri"], .. http.Request.Headers["X-Original-URI"]];
+        return (told && pages.Count == 0) || pages.Any(page => PagePath(page) is null || GatePaths.MayClimb(page!.Split('?')[0]));
     }
 
     /// <summary>
@@ -313,7 +318,7 @@ internal static class ForwardAuthEndpoints
         var end = uri.IndexOf('?');
         var raw = end < 0 ? uri : uri[..end];
         var path = Uri.UnescapeDataString(raw.Replace("%2F", "%252F", StringComparison.OrdinalIgnoreCase));
-        // Kestrel refuses a path with a control character, so the gate never sees one; here it means "not known". The
+        // A path with a control character can be read in more than one way, so here it means "not known" too. The
         // proxy hands the app the path as the browser sent it, so dot segments aren't resolved for it either: /admin/../api
         // may well be under /admin for the app.
         if (path.Any(char.IsControl) || path.Split('/').Any(segment => segment is "." or ".."))

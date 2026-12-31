@@ -15,18 +15,21 @@ internal static partial class GatePaths
     /// app's: the backend address has a path (<c>http://server/books</c>), or the app keeps its prefix. An app that is the
     /// whole server has nothing to climb out of, so its paths go through as they are.
     /// </summary>
-    public static bool Refuses(GateRoute route, string? path) =>
-        (route.Backend.AbsolutePath != "/" || (route.PathPrefix is not null && !route.StripPathPrefix)) && MayClimb(path);
+    public static bool Refuses(GateRoute route, string? path) => HasFolder(route) && MayClimb(path);
+
+    /// <summary>Whether the app is only a part of its server.</summary>
+    internal static bool HasFolder(GateRoute route) =>
+        route.Backend.AbsolutePath != "/" || (route.PathPrefix is not null && !route.StripPathPrefix);
 
     /// <summary>
     /// Whether some server could read a <c>..</c> part in <paramref name="path"/> (decoded or not). Dots inside a name
-    /// (<c>/a..b</c>) aren't one.
+    /// (<c>/a..b</c>) aren't one. Control characters and spaces around them don't count, since servers may drop those.
     /// </summary>
     internal static bool MayClimb(string? path)
     {
         for (var round = 0; path is not null && (path.Contains('.') || path.Contains('%')); round++)
         {
-            if (path.Split('/', '\\').Any(part => part.Split(';')[0].TrimEnd() == ".."))
+            if (path.Split('/', '\\').Any(part => string.Concat(part.Split(';')[0].Where(c => !char.IsControl(c))).Trim() == ".."))
             {
                 return true;
             }

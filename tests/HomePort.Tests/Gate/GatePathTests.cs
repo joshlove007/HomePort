@@ -77,7 +77,9 @@ public sealed class GatePathFixture : IAsyncLifetime
 
             var ruled = App("ruled", root, GateMode.Gate);
             ruled.PathRules = [new GatePathRule { Prefix = "/public", Access = GatePathAccess.Public }];
-            db.GatedApps.AddRange(App("root", root), App("books", root + "/books"), App("member", root + "/books", GateMode.Gate), ruled,
+            var some = App("some", root, GateMode.Paths);
+            some.PathPrefixes = ["/admin"];
+            db.GatedApps.AddRange(some, App("root", root), App("books", root + "/books"), App("member", root + "/books", GateMode.Gate), ruled,
                 Under("/strip", root, strip: true), Under("/keep", root, strip: false), Under("/folder", root + "/books", strip: true));
             await db.SaveChangesAsync();
         });
@@ -155,6 +157,9 @@ public sealed class GatePathTests(GatePathFixture fixture) : IClassFixture<GateP
         Assert.Equal(HttpStatusCode.OK, await CheckAsync("member.example.com", "/a..b?next=/../x"));
         Assert.Equal(HttpStatusCode.Forbidden, await CheckAsync("member.example.com", "/..%2Fadmin"));
         Assert.Equal(HttpStatusCode.Forbidden, await CheckAsync("member.example.com", "/../admin", "X-Original-URI"));
+        Assert.Equal(HttpStatusCode.Forbidden, await CheckAsync("member.example.com", "/a#b"));
+        Assert.Equal(HttpStatusCode.Forbidden, await CheckAsync("member.example.com", "/a%00b"));
+        Assert.Equal(HttpStatusCode.OK, await CheckAsync("root.example.com", "/a#b"));
         Assert.Equal(HttpStatusCode.OK, await CheckAsync("root.example.com", "/..%2Fadmin"));
         // A proxy that knows the app is a folder says so, also for an app HomePort only checks the group of.
         foreach (var query in new[] { "app=root.example.com", "group=4" })
@@ -162,6 +167,7 @@ public sealed class GatePathTests(GatePathFixture fixture) : IClassFixture<GateP
             Assert.Equal(HttpStatusCode.OK, await CheckAsync("", "/..%2Fadmin", query: query));
             Assert.Equal(HttpStatusCode.OK, await CheckAsync("", "/a..b", query: query + "&folder=1"));
             Assert.Equal(HttpStatusCode.Forbidden, await CheckAsync("", "/..%2Fadmin", query: query + "&folder=1"));
+            Assert.Equal(HttpStatusCode.Forbidden, await CheckAsync("", "/a#b", query: query + "&folder=1"));
             Assert.Equal(HttpStatusCode.Forbidden, await CheckAsync("", null, query: query + "&folder=1"));
         }
 
@@ -227,6 +233,21 @@ public sealed class GatePathTests(GatePathFixture fixture) : IClassFixture<GateP
             Assert.Equal((HttpStatusCode.Unauthorized, null), await SendAsync("ruled.example.com", "/public/a%2Fb", http2));
             Assert.Equal((HttpStatusCode.Unauthorized, null), await SendAsync("ruled.example.com", "/public%2F..%2Fadmin", http2));
             Assert.Equal((HttpStatusCode.OK, "/public/a%2Fb"), await SendAsync("ruled.example.com", "/public/a%2Fb", http2, cookie));
+        }
+    }
+
+    [Fact]
+    public async Task A_path_servers_may_read_differently_needs_a_sign_in_where_some_paths_do()
+    {
+        var cookie = await SignInAsync();
+        foreach (var http2 in new[] { false, true })
+        {
+            Assert.Equal((HttpStatusCode.OK, "/a%20b"), await SendAsync("some.example.com", "/a%20b", http2));
+            foreach (var path in new[] { "/a%09b", "/a%2509b", "/a%2Fb" })
+            {
+                Assert.Equal((HttpStatusCode.Unauthorized, null), await SendAsync("some.example.com", path, http2));
+                Assert.Equal((HttpStatusCode.OK, path), await SendAsync("some.example.com", path, http2, cookie));
+            }
         }
     }
 

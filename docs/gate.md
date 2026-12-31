@@ -85,8 +85,8 @@ the panel closes it, asking first if something changed; focus goes back to the b
   `/.homeport/` paths or the maintenance page. The app or the gate needs at least one LAN network.
 - **paths** (Sign-in only on some paths): only the listed path prefixes need sign-in, by whole segments and ignoring case (`/admin` covers
   `/admin/users` and `/ADMIN`, not `/administrator`). Anything a backend might read differently than HomePort (an
-  encoded slash, a backslash, `//`, a `;` parameter, `.` or `..` segments, trailing dots or spaces) counts as
-  protected.
+  encoded slash, a backslash, `//`, a `;` parameter, a control character, `.` or `..` segments, trailing dots or
+  spaces) counts as protected.
 - **open** (Anyone on the internet, no sign-in): everyone reaches the app, signed in or not, on the LAN or off it. For
   apps with a sign-in of their own that you want behind HomePort's address anyway (Jellyfin, Immich, Plex, a camera
   page). The app is never told who someone is: no `Remote-*` headers, even for someone signed in to HomePort. Everything
