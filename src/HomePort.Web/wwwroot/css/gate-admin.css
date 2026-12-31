@@ -296,12 +296,12 @@
   }
 
   /* "Problem · unreachable" may take two lines. */
-  .hp-gate-table .hp-status {
+  .hp-gate-table .ow-status {
     display: inline;
     white-space: normal;
   }
 
-  .hp-gate-table .hp-status::before {
+  .hp-gate-table .ow-status::before {
     display: inline-block;
     margin-right: 6px;
   }

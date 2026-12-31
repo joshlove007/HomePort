@@ -11,6 +11,7 @@ using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Health;
 using HomePort.Web.Homepage;
+using HomePort.Web.Hosting;
 using HomePort.Web.SecurityAlerts;
 using HomePort.Web.Settings;
 using HomePort.Web.Tabs;
@@ -79,7 +80,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         var isAdmin = caller.GroupId == GroupLevels.Admin;
         var databasePath = new SqliteConnectionStringBuilder(db.Database.GetConnectionString()).DataSource;
         var backup = isAdmin
-            ? DatabaseBackups.List(db).Select(file => BackupCatalog.Stamp(file.Name) ?? file.Created).Where(made => !BackupCatalog.IsAhead(made, now)).Select(made => (DateTime?)made).FirstOrDefault()
+            ? DatabaseBackups.List(db).Select(file => BackupCatalog.Stamp(file.Name) ?? file.Created).Where(made => !ClockAhead.IsAhead(made, now)).Select(made => (DateTime?)made).FirstOrDefault()
             : null;
 
         // Only enabled tabs are in the portal's menu (PortalMenu).
@@ -474,9 +475,9 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
     // The same line as the Security alerts page's status strip.
     private static HealthRow AlertsRow(SecurityAlertStatus alerts) => alerts.Status switch
     {
-        Components.Admin.AdminStatus.Ok => new("Security alerts", alerts.Summary, HealthLevel.Ok, alerts.EventsText),
+        AdminStatus.Ok => new("Security alerts", alerts.Summary, HealthLevel.Ok, alerts.EventsText),
         null => new("Security alerts", alerts.Summary, HealthLevel.Neutral, "Send a test to find out whether it works.", "/admin/security-alerts", "Send a test"),
-        Components.Admin.AdminStatus.Off => new("Security alerts", alerts.Summary, HealthLevel.Neutral, Href: "/admin/security-alerts", LinkText: "Security alerts"),
+        AdminStatus.Off => new("Security alerts", alerts.Summary, HealthLevel.Neutral, Href: "/admin/security-alerts", LinkText: "Security alerts"),
         _ => new("Security alerts", alerts.Summary, HealthLevel.Warn, alerts.EventsText, "/admin/security-alerts", alerts.Delivering ? "Check" : "Set up"),
     };
 
@@ -523,7 +524,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
 
         var schedule = settings.Schedule == BackupSettings.Daily ? "Automatic, every day." : "Automatic, every week.";
         return latest >= now - (2 * interval) ? (true, $"{schedule} The last copy was made {last}.")
-            : saved > now - FirstBackup && !BackupCatalog.IsAhead(saved.Value, now) ? (true, $"{schedule} The {(last is null ? "first" : "next")} copy is on its way.")
+            : saved > now - FirstBackup && !ClockAhead.IsAhead(saved.Value, now) ? (true, $"{schedule} The {(last is null ? "first" : "next")} copy is on its way.")
             : (false, $"Automatic backups are on, but {(last is null ? "there's no copy yet" : $"the last copy is from {last}")}. Check Backup & restore.");
     }
 

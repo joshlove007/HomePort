@@ -36,6 +36,7 @@
                         <MudGrid>
                             <MudItem xs="12" md="6">
                                 <MudTextField T="string" Immediate="true" Label="Tautulli URL" @bind-Value="_form.Url" Disabled="!_isAdmin" HelperText="For example http://tautulli.lan:8181" />
+                                <TabAddressButton App="Tautulli" @bind-Value="_form.Url" Disabled="!_isAdmin" />
                             </MudItem>
                             <MudItem xs="12" md="6">
                                 <MudTextField T="string" Immediate="true" Label="API key" @bind-Value="_apiKey" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"

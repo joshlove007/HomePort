@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using HomePort.Data;
+using HomePort.Web.Hosting;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.ApiTokens;
@@ -25,12 +26,12 @@ internal sealed partial class ApiTokenUsage(IServiceScopeFactory scopes, TimePro
     /// </summary>
     public void Note(int id, DateTime? lastUsed, DateTime now, string? from = null)
     {
-        if ((lastUsed is { } used && now - used < Precision) || (_pending.Count >= MaxPending && !_pending.ContainsKey(id)))
+        if ((lastUsed is { } used && !ClockAhead.HasPassed(Precision, used, now)) || (_pending.Count >= MaxPending && !_pending.ContainsKey(id)))
         {
             return;
         }
 
-        _pending.AddOrUpdate(id, (now, from), (_, noted) => noted.Used > now ? noted : (now, from));
+        _pending.AddOrUpdate(id, (now, from), (_, noted) => noted.Used > now && !ClockAhead.IsAhead(noted.Used, now) ? noted : (now, from));
     }
 
     /// <summary>Writes what's noted so far; what fails is noted again for the next round.</summary>
@@ -57,9 +58,9 @@ internal sealed partial class ApiTokenUsage(IServiceScopeFactory scopes, TimePro
                 for (; attempted < batch.Count; attempted++)
                 {
                     var (id, used, from) = batch[attempted];
-                    var stale = used - Precision;
+                    var (stale, ahead) = (used - Precision, used + ClockAhead.Slack);
                     await db.ApiTokens
-                        .Where(t => t.Id == id && (t.LastUsed == null || t.LastUsed <= stale))
+                        .Where(t => t.Id == id && (t.LastUsed == null || t.LastUsed <= stale || t.LastUsed > ahead))
                         .ExecuteUpdateAsync(t => t.SetProperty(x => x.LastUsed, used).SetProperty(x => x.LastUsedFrom, from), cancellationToken);
                 }
             }

@@ -1,13 +1,12 @@
-@* The one status vocabulary of the admin pages (docs/development.md, "Admin page template"): Off, Needs setup, OK or
-   Problem, each with its own colour from the shared status tokens and a dot, so it never depends on colour alone. An
-   optional detail follows in muted text ("OK · 200"). A state nobody knows yet is null and shows a dash, never a word. *@
+@* The shared status chip (Off, Needs setup, OK or Problem; docs/development.md, "Admin page template") on the admin pages,
+   plus the state nobody knows yet: null, which shows a dash, never a word. *@
 @if (Status is null)
 {
     <span class="mud-text-secondary" title="@(Title ?? Unknown)"><span aria-hidden="true">—</span><span class="hp-visually-hidden">@Unknown</span></span>
 }
 else
 {
-    <span class="@($"hp-status hp-status-{Css}")" title="@Title">@Text@if (Detail is not null){<span class="hp-status-detail"> · @Detail</span>}</span>
+    <StatusChip Status="Status.Value" Detail="@Detail" Label="@Label" Title="@Title" />
 }
 
 @code {
@@ -32,22 +31,4 @@ else
     /// <summary>What a screen reader hears for the dash, also shown on hover without a <see cref="Title"/>.</summary>
     [Parameter]
     public string Unknown { get; set; } = "Not checked yet";
-
-    private string Css => Status switch
-    {
-        AdminStatus.Ok => "ok",
-        AdminStatus.NeedsSetup => "setup",
-        AdminStatus.Problem => "problem",
-        _ => "off",
-    };
-
-    internal static string Words(AdminStatus status) => status switch
-    {
-        AdminStatus.Ok => "OK",
-        AdminStatus.NeedsSetup => "Needs setup",
-        AdminStatus.Problem => "Problem",
-        _ => "Off",
-    };
-
-    private string Text => Label ?? Words(Status ?? AdminStatus.Off);
 }
