@@ -16,15 +16,21 @@ internal sealed record OidcSessionInfo(
 {
     private const int MaxClaimLength = 200;
 
-    /// <summary>Read from the ID token's own claims (never userinfo's).</summary>
-    public static OidcSessionInfo From(string providerId, JsonElement idClaims, string? secondFactor, string? protectedIdToken)
+    /// <summary>How far ahead of HomePort's clock <c>auth_time</c> may be (SHIP's docs/suite/sign-in-profile.md).</summary>
+    private static readonly TimeSpan MaxAhead = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Read from the ID token's own claims (never userinfo's). An <c>auth_time</c> in the future counts as none: with the
+    /// provider's clock ahead, an old sign-in would look new.
+    /// </summary>
+    public static OidcSessionInfo From(string providerId, JsonElement idClaims, string? secondFactor, string? protectedIdToken, DateTime now)
     {
         var amr = OidcAssurance.Amr(idClaims);
         return new(
             providerId,
             Cut(amr.Count == 0 ? null : string.Join(' ', amr)),
             Cut(OidcHttp.StringOf(idClaims, "acr")),
-            Time(idClaims, "auth_time"),
+            Time(idClaims, "auth_time") is { } at && at <= now + MaxAhead ? at : null,
             StoredSid(OidcHttp.StringOf(idClaims, "sid")),
             secondFactor,
             protectedIdToken,

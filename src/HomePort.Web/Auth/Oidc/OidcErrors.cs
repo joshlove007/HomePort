@@ -66,8 +66,8 @@ internal static partial class OidcErrors
     /// the sign-in page (Components/Layout/SignInLayout.razor): same theme cookie, background and card.
     /// </summary>
     /// <remarks>"Try again" goes to the sign-in page, or to <paramref name="retry"/> (a path on HomePort) when that's the step to repeat.</remarks>
-    public static IResult Page(HttpContext http, string message, string? retry = null) =>
-        new ChromePage("Sign-in failed", "Sign-in didn't work", message, retry ?? AuthSetup.SignInPath, "Try again", null);
+    public static IResult Page(HttpContext http, string message, string? retry = null, string retryText = "Try again") =>
+        new ChromePage("Sign-in failed", "Sign-in didn't work", message, retry ?? AuthSetup.SignInPath, retryText, null);
 
     /// <summary>
     /// A page in the sign-in page's look that goes on to <paramref name="url"/> by itself (a meta refresh, so it works
