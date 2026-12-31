@@ -253,7 +253,7 @@
     @if (_fixes is { } fixes && IsAdmin)
     {
         <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-1" role="status">
-            <div><strong>@(fixes.Changes.Count == 1 ? "One setting needs" : $"{fixes.Changes.Count} settings need") changing first</strong>, before HomePort can dock @fixes.Name. Fix it changes this:</div>
+            <div><strong>@(fixes.Changes.Count == 1 ? "One setting needs" : $"{fixes.Changes.Count} settings need") changing first</strong>, before HomePort can @(_dock is null ? $"dock {fixes.Name}" : $"show {fixes.Name} docked again"). Fix it changes this:</div>
             <ul class="hp-dock-list" data-hp-dock-fixes>
                 @foreach (var fix in fixes.Changes)
                 {
