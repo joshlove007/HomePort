@@ -60,7 +60,8 @@ public sealed partial class SettingsApiTests
         Assert.All(sent.Except(["changesWhoSignsIn"]), name => Assert.Contains($"{area} {name}", entry.Detail, StringComparison.Ordinal));
         var all = await _factory.QueryAsync(db => db.AuditLog.AsNoTracking().ToListAsync(Cancel));
         Assert.All(all, a => Assert.Equal($"api:{id}", a.Via));
-        Assert.All(all, a => Assert.False(a.Detail!.Contains("made-up", StringComparison.Ordinal) || a.Detail.Contains("example", StringComparison.Ordinal)));
+        Assert.All(all, a => Assert.DoesNotContain("made-up", a.Detail, StringComparison.Ordinal));
+        Assert.DoesNotContain("example", entry.Detail, StringComparison.Ordinal);
 
         using var again = await PatchAsync(area, token, body, newTag);
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
@@ -214,6 +215,45 @@ public sealed partial class SettingsApiTests
         await AssertRefusedAsync(on, HttpStatusCode.Conflict, "signin.changes-who-signs-in");
         using var meant = await PatchAsync(Sso, token, """{"enabled":true,"changesWhoSignsIn":true}""", global);
         Assert.Equal(HttpStatusCode.OK, meant.StatusCode);
+    }
+
+    [Theory]
+    // Straight to another address, by way of none, and with the placeholder a page shows for a stored secret.
+    [InlineData(Generic, """{"discoveryUrl":"https://other.example.com/","changesWhoSignsIn":true}""")]
+    [InlineData(Generic, """{"discoveryUrl":"https://other.example.com/","changesWhoSignsIn":true,"clientSecret":"MASK"}""")]
+    [InlineData(Generic, """{"discoveryUrl":"","changesWhoSignsIn":true}""", """{"discoveryUrl":"https://other.example.com/","changesWhoSignsIn":true}""")]
+    [InlineData("single-sign-on/entra", """{"tenantId":"other","changesWhoSignsIn":true}""")]
+    [InlineData("single-sign-on/entra", """{"tenantId":"","changesWhoSignsIn":true}""", """{"tenantId":"other","changesWhoSignsIn":true}""")]
+    [InlineData("directory", """{"hosts":["ldaps://other.example.com"]}""")]
+    [InlineData("directory", """{"hosts":["ldaps://other.example.com"],"bindPassword":"MASK"}""")]
+    [InlineData("directory", """{"hosts":["ldaps://dc.example.com:3269"]}""")]
+    [InlineData("directory", """{"hosts":["ldaps://dc.example.com","ldaps://other.example.com"]}""")]
+    [InlineData("directory", """{"hosts":[]}""", """{"hosts":["ldaps://other.example.com"]}""")]
+    public async Task A_stored_secret_never_goes_along_to_another_address(string area, string first, string? then = null)
+    {
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """{"clientId":"homeport","clientAuth":"secret","discoveryUrl":"https://id.example.com/"}""");
+        await SaveRawAsync(OidcProviderSettings.SectionFor("entra"), """{"clientId":"homeport","clientAuth":"secret","tenantId":"example"}""");
+        await SaveRawAsync(LdapSettings.Section, """{"hosts":["ldaps://dc.example.com"],"useSsl":true,"bindUsername":"lookup"}""");
+        string[] names = [OidcProviderSettings.SecretName("generic"), OidcProviderSettings.SecretName("entra"), LdapSettings.BindPasswordSecret];
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            foreach (var name in names)
+            {
+                await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(name, "made-up", Cancel);
+            }
+        }
+
+        var (token, _, _) = await SignInTokenAsync(high: true);
+        HttpStatusCode last = default;
+        foreach (var body in new[] { first, then }.OfType<string>())
+        {
+            using var response = await PatchAsync(area, token, body.Replace("MASK", SecretStore.Masked, StringComparison.Ordinal), (await GetAsync(area, token)).ETag);
+            last = response.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, last);
+        var saved = await RawAsync(area == "directory" ? LdapSettings.Section : area.Replace("single-sign-on/", "oidc.", StringComparison.Ordinal));
+        Assert.DoesNotMatch("other\\.example|:\\s*\"other\"", saved!);
     }
 
     [Fact]

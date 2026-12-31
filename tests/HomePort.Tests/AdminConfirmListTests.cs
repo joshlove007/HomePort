@@ -57,12 +57,12 @@ public sealed partial class AdminConfirmListTests
         "POST /api/v2/homepage/sabnzbd/queue/pause", "POST /api/v2/homepage/sabnzbd/queue/resume",
     };
 
-    // The homepage apps' own pages, under /admin/homepage. None asks: a stored credential stays with its address.
+    // The homepage apps' own pages, under /admin/homepage. None of these asks: a stored credential stays with its address.
     private static readonly string[] HomepagePages =
     [
         "adguard", "calendar", "couchpotato", "customhtml", "deluge", "donate", "emby", "embylivetv", "healthchecks", "homeassistant", "immich", "jackett", "jdownloader",
         "jellyfin", "jellystat", "lidarr", "monitorr", "netdata", "nextcloud", "nzbget", "octoprint", "ombi", "overseerr", "pihole", "plex", "prompage", "prowlarr",
-        "qbittorrent", "radarr", "rss", "rtorrent", "sabnzbd", "ship", "sickrage", "sonarr", "speedtest", "tautulli", "trakt", "transmission", "unifi", "uptimekuma",
+        "qbittorrent", "radarr", "rss", "rtorrent", "sabnzbd", "sickrage", "sonarr", "speedtest", "tautulli", "trakt", "transmission", "unifi", "uptimekuma",
         "utorrent", "vaultwarden", "weather",
     ];
 

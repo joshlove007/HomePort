@@ -4,6 +4,7 @@ using HomePort.Integrations;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
+using HomePort.Web.Settings;
 using HomePort.Web.Sso.Jellyfin;
 using HomePort.Web.Sso.Seerr;
 using Microsoft.EntityFrameworkCore;
@@ -65,22 +66,25 @@ internal static class SsoAdmin
             : SaveAndReloadGateAsync(scopes, caller, confirmation, "sso.jellyfin.update", async services =>
             {
                 var saved = await services.GetRequiredService<SettingsStore>().GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken);
-                return services.GetRequiredService<SecretFileRule>().ProblemWithChange(saved.ApiKeyFile, submitted.ApiKeyFile);
+                return services.GetRequiredService<SecretFileRule>().ProblemWithChange(saved.ApiKeyFile, submitted.ApiKeyFile)
+                    ?? await MovedAsync(services, JellyfinSsoSettings.Section, saved, submitted, cancellationToken, (JellyfinSsoSettings.ApiKeySecret, apiKey, "API key"));
             }, async (services, current) =>
             {
                 var store = services.GetRequiredService<SettingsStore>();
+                var saved = await store.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken);
                 // Weaker TLS is audited on its own (no values), for the security alerts.
                 SecurityAlerts.TlsChanges.AuditIfWeakened(services.GetRequiredService<HomePortDb>(), current, services.GetRequiredService<TimeProvider>(),
-                    JellyfinSsoSettings.Section, await store.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken), submitted);
+                    JellyfinSsoSettings.Section, saved, submitted);
                 await store.SaveAsync(JellyfinSsoSettings.Section, submitted, cancellationToken);
                 await services.GetRequiredService<SecretStore>().ApplyAsync(JellyfinSsoSettings.ApiKeySecret, apiKey, cancellationToken);
+                return CredentialBindings.AuditWords(JellyfinSsoSettings.Section, saved, submitted);
             }, cancellationToken);
     }
 
     // The gate knows Jellyfin's host (it hands the session to it, JellyfinHandoff), so it reads the settings again.
     private static async Task<string?> SaveAndReloadGateAsync(
         IServiceScopeFactory scopes, CurrentUser caller, Confirmation confirmation, string action, Func<IServiceProvider, Task<string?>> check,
-        Func<IServiceProvider, CurrentUser, Task> save, CancellationToken cancellationToken)
+        Func<IServiceProvider, CurrentUser, Task<string>> save, CancellationToken cancellationToken)
     {
         if (await SaveAsync(scopes, caller, confirmation, action, check, save, cancellationToken) is { } refused)
         {
@@ -112,17 +116,43 @@ internal static class SsoAdmin
                 var saved = await services.GetRequiredService<SettingsStore>().GetAsync<SeerrSsoSettings>(SeerrSsoSettings.Section, cancellationToken);
                 var files = services.GetRequiredService<SecretFileRule>();
                 return files.ProblemWithChange(saved.ApiKeyFile, submitted.ApiKeyFile)
-                    ?? files.ProblemWithChange(saved.FallbackPasswordFile, submitted.FallbackPasswordFile);
+                    ?? files.ProblemWithChange(saved.FallbackPasswordFile, submitted.FallbackPasswordFile)
+                    ?? await MovedAsync(services, SeerrSsoSettings.Section, saved, submitted, cancellationToken,
+                        (SeerrSsoSettings.ApiKeySecret, apiKey, "API key"), (SeerrSsoSettings.FallbackPasswordSecret, fallbackPassword, "fallback password"));
             }, async (services, current) =>
             {
                 var store = services.GetRequiredService<SettingsStore>();
+                var saved = await store.GetAsync<SeerrSsoSettings>(SeerrSsoSettings.Section, cancellationToken);
                 SecurityAlerts.TlsChanges.AuditIfWeakened(services.GetRequiredService<HomePortDb>(), current, services.GetRequiredService<TimeProvider>(),
-                    SeerrSsoSettings.Section, await store.GetAsync<SeerrSsoSettings>(SeerrSsoSettings.Section, cancellationToken), submitted);
+                    SeerrSsoSettings.Section, saved, submitted);
                 await store.SaveAsync(SeerrSsoSettings.Section, submitted, cancellationToken);
                 var secrets = services.GetRequiredService<SecretStore>();
                 await secrets.ApplyAsync(SeerrSsoSettings.ApiKeySecret, apiKey, cancellationToken);
                 await secrets.ApplyAsync(SeerrSsoSettings.FallbackPasswordSecret, fallbackPassword, cancellationToken);
+                return CredentialBindings.AuditWords(SeerrSsoSettings.Section, saved, submitted);
             }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Why the stored credentials can't go along with <paramref name="submitted"/>, or null when they may: as everywhere
+    /// (<see cref="CredentialBindings"/>), a key or password only goes to the address it was saved for.
+    /// </summary>
+    private static async Task<string?> MovedAsync(
+        IServiceProvider services, string section, object saved, object submitted, CancellationToken cancellationToken, params (string Name, string? Typed, string Words)[] secrets)
+    {
+        if (CredentialBindings.NeedsSecretsAgain(section, saved, submitted))
+        {
+            var store = services.GetRequiredService<SecretStore>();
+            foreach (var (name, typed, words) in secrets)
+            {
+                if (SecretStore.KeepsStored(typed) && await store.ExistsAsync(name, cancellationToken))
+                {
+                    return $"Enter the {words} again, or clear it: with these changes it would go to another address or with a weaker certificate check.";
+                }
+            }
+        }
+
+        return CredentialBindings.FileProblem(section, saved, submitted);
     }
 
     /// <summary>What went wrong talking to <paramref name="app"/>, safe to show: no credentials, no URLs with codes.</summary>
@@ -141,7 +171,7 @@ internal static class SsoAdmin
     // settings is said before a confirmation code is used up.
     private static async Task<string?> SaveAsync(
         IServiceScopeFactory scopes, CurrentUser caller, Confirmation confirmation, string action, Func<IServiceProvider, Task<string?>> check,
-        Func<IServiceProvider, CurrentUser, Task> save, CancellationToken cancellationToken)
+        Func<IServiceProvider, CurrentUser, Task<string>> save, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -168,8 +198,8 @@ internal static class SsoAdmin
             return refused.Message;
         }
 
-        await save(services, current);
-        AdminAudit.Add(db, current, services.GetRequiredService<TimeProvider>(), action, "Settings saved");
+        var details = await save(services, current);
+        AdminAudit.Add(db, current, services.GetRequiredService<TimeProvider>(), action, "Settings saved" + details);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return null;

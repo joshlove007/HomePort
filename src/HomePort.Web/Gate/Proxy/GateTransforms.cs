@@ -66,6 +66,7 @@ internal sealed partial class GateTransforms : ITransformProvider
 
     private static async ValueTask TransformRequestAsync(RequestTransformContext context)
     {
+        GatePaths.KeepEncodedSlashes(context);
         var http = context.HttpContext;
         var headers = context.ProxyRequest.Headers;
         foreach (var name in http.Request.Headers.Keys)

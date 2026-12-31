@@ -71,6 +71,7 @@ internal static partial class ActivityText
         ["config.update"] = "changed settings",
         ["config.apikey"] = "generated a new API key",
         ["config.tls-weakened"] = "saved weaker TLS settings",
+        ["homepage.test"] = "tested a homepage app's connection",
         ["homepage.update"] = "changed the homepage",
         ["homepage.reorder"] = "reordered the homepage",
         ["homepage.customca"] = "changed the homepage's custom CA",

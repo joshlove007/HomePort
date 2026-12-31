@@ -143,6 +143,7 @@ internal static partial class AuditText
         ["group.update"] = "Changed group",
         ["group.delete"] = "Deleted group",
         ["homepage.update"] = "Changed homepage widget",
+        ["homepage.test"] = "Tested homepage app connection",
         ["homepage.reorder"] = "Reordered homepage widgets",
         ["homepage.customca"] = "Changed custom certificate",
         ["homepage.pause"] = "Paused downloads",
