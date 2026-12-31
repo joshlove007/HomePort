@@ -52,7 +52,7 @@ public sealed class SetupTokenTests
 
     private static object Body(string password = Password, object? agentToken = null) => new
     {
-        admin = new { username = "josh", email = "josh@example.test", password },
+        admin = new { username = "alex", email = "alex@example.test", password },
         agentToken,
     };
 
@@ -64,7 +64,7 @@ public sealed class SetupTokenTests
     {
         using var factory = new HomePortFactory { Settings = [SetupOn] };
         var token = await TokenFileAsync(factory);
-        var admin = new { username = "josh", password = Password };
+        var admin = new { username = "alex", password = Password };
 
         using var unknown = await SetupAsync(factory, token, new { admin, portalMode = "kiosk" });
         var nobodyYet = !await factory.QueryAsync(db => db.Users.AnyAsync(Cancel));
@@ -91,14 +91,14 @@ public sealed class SetupTokenTests
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
         var result = JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel));
-        Assert.Equal("josh", result.GetProperty("admin").GetProperty("username").GetString());
+        Assert.Equal("alex", result.GetProperty("admin").GetProperty("username").GetString());
         var agentToken = result.GetProperty("agentToken").GetProperty("token").GetString()!;
-        Assert.Equal("Claude Code on nas for josh", result.GetProperty("agentToken").GetProperty("name").GetString());
+        Assert.Equal("Claude Code on nas for alex", result.GetProperty("agentToken").GetProperty("name").GetString());
         // No scopes named: the agent reads and proposes, and a person approves every change.
         Assert.Equal(["read", "config:plan"], result.GetProperty("agentToken").GetProperty("scopes").EnumerateArray().Select(s => s.GetString()));
         Assert.DoesNotContain(Password, result.ToString(), StringComparison.Ordinal);
 
-        var admin = await factory.QueryAsync(db => db.Users.SingleAsync(u => u.Username == "josh", Cancel));
+        var admin = await factory.QueryAsync(db => db.Users.SingleAsync(u => u.Username == "alex", Cancel));
         Assert.Equal(GroupLevels.Admin, admin.GroupId);
         Assert.Equal("setup", (await factory.QueryAsync(db => db.AuditLog.SingleAsync(a => a.Action == "setup.complete", Cancel))).Via);
         Assert.Equal("setup", (await factory.QueryAsync(db => db.AuditLog.SingleAsync(a => a.Action == "user.create", Cancel))).Via);
@@ -256,15 +256,15 @@ public sealed class SetupTokenTests
         using var factory = new HomePortFactory { Settings = [SetupOn, ("HomePort:Setup:PasswordFileFolder", secrets.Path)] };
         var token = await TokenFileAsync(factory);
 
-        using (var outside = await SetupAsync(factory, token, new { admin = new { username = "josh", passwordFile = Path.Combine(secrets.Path, "..", "elsewhere") } }))
+        using (var outside = await SetupAsync(factory, token, new { admin = new { username = "alex", passwordFile = Path.Combine(secrets.Path, "..", "elsewhere") } }))
         {
             Assert.Equal(HttpStatusCode.UnprocessableEntity, outside.StatusCode);
             Assert.Equal("setup.invalid-passwordfile", (await AdminApiTests.ProblemAsync(outside)).GetProperty("code").GetString());
         }
 
-        using var response = await SetupAsync(factory, token, new { admin = new { username = "josh", passwordFile = Path.Combine(secrets.Path, "admin_pw") } }, address: "127.0.0.1");
+        using var response = await SetupAsync(factory, token, new { admin = new { username = "alex", passwordFile = Path.Combine(secrets.Path, "admin_pw") } }, address: "127.0.0.1");
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        var admin = await factory.QueryAsync(db => db.Users.SingleAsync(u => u.Username == "josh", Cancel));
+        var admin = await factory.QueryAsync(db => db.Users.SingleAsync(u => u.Username == "alex", Cancel));
         Assert.True(HomePort.Web.Auth.LocalPasswords.Verify(admin, Password, out _));
     }
 
@@ -370,7 +370,7 @@ public sealed class SetupTokenTests
         Assert.Equal("/admin", made.Headers.Location?.AbsolutePath);
         Assert.NotNull(SigninFixture.FindCookie(made, HomePort.Web.Auth.AuthSetup.CookieName));
         var admin = await factory.QueryAsync(db => db.Users.SingleAsync(Cancel));
-        Assert.Equal(("josh", GroupLevels.Admin), (admin.Username, admin.GroupId));
+        Assert.Equal(("alex", GroupLevels.Admin), (admin.Username, admin.GroupId));
         Assert.Equal("setup", (await factory.QueryAsync(db => db.AuditLog.SingleAsync(a => a.Action == "setup.complete", Cancel))).Via);
         Assert.False(File.Exists(Path.Combine(factory.DataPath, "setup-token")));
         // From now on, the normal sign-in page.
@@ -392,7 +392,7 @@ public sealed class SetupTokenTests
         using var page = await client.SendAsync(request, Cancel);
         var html = await page.Content.ReadAsStringAsync(Cancel);
         using var posted = await SigninFixture.PostFormAsync(client, "8.8.8.8", new Uri("/signin", UriKind.Relative), html, "setup",
-            ("SetupToken", token), ("Username", "josh"), ("Password", Password), ("Confirm", Password));
+            ("SetupToken", token), ("Username", "alex"), ("Password", Password), ("Confirm", Password));
 
         Assert.Contains("only be set up from the computer it runs on", html, StringComparison.Ordinal);
         Assert.Contains("admin create-admin", html, StringComparison.Ordinal);
@@ -415,7 +415,7 @@ public sealed class SetupTokenTests
         factory.Services.GetRequiredService<SetupToken>().Close();
 
         using var posted = await SigninFixture.PostFormAsync(client, ip, new Uri("/signin", UriKind.Relative), html, "setup",
-            ("SetupToken", token), ("Username", "josh"), ("Password", Password), ("Confirm", Password));
+            ("SetupToken", token), ("Username", "alex"), ("Password", Password), ("Confirm", Password));
         var answer = await posted.Content.ReadAsStringAsync(Cancel);
 
         Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
@@ -438,11 +438,11 @@ public sealed class SetupTokenTests
         await factory.AddUserAsync("made-on-the-server", GroupLevels.Admin);
 
         using var posted = await SigninFixture.PostFormAsync(client, ip, new Uri("/signin", UriKind.Relative), html, "setup",
-            ("SetupToken", token), ("Username", "josh"), ("Password", Password), ("Confirm", Password));
+            ("SetupToken", token), ("Username", "alex"), ("Password", Password), ("Confirm", Password));
 
         Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
         Assert.Contains("Someone finished setting up HomePort meanwhile", await posted.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
-        Assert.False(await factory.QueryAsync(db => db.Users.AnyAsync(u => u.Username == "josh", Cancel)));
+        Assert.False(await factory.QueryAsync(db => db.Users.AnyAsync(u => u.Username == "alex", Cancel)));
     }
 
     [Fact]
@@ -461,17 +461,17 @@ public sealed class SetupTokenTests
     }
 
     private static async Task<HttpResponseMessage> SetupFormAsync(HttpClient client, string ip, string token, string password, string confirm, string mode = PortalMode.Full,
-        string username = "josh", string email = "josh@example.test") =>
+        string username = "alex", string email = "alex@example.test") =>
         await SigninFixture.PostSignInPageAsync(client, ip, string.Empty, "setup",
             ("SetupToken", token), ("Username", username), ("Email", email), ("Password", password), ("Confirm", confirm), ("Mode", mode));
 
     [Theory]
-    [InlineData("josh", "not-an-email", "firstrun-email")]
-    [InlineData("josh", "kid@example.test", "firstrun-email")]
-    [InlineData("kid", "josh@example.test", "firstrun-username")]
-    [InlineData(" ", "josh@example.test", "firstrun-username")]
-    [InlineData("jo\u0007sh", "josh@example.test", "firstrun-username")]
-    [InlineData("josh", "jo\u0007sh@example.test", "firstrun-email")]
+    [InlineData("alex", "not-an-email", "firstrun-email")]
+    [InlineData("alex", "kid@example.test", "firstrun-email")]
+    [InlineData("kid", "alex@example.test", "firstrun-username")]
+    [InlineData(" ", "alex@example.test", "firstrun-username")]
+    [InlineData("jo\u0007sh", "alex@example.test", "firstrun-username")]
+    [InlineData("alex", "jo\u0007sh@example.test", "firstrun-email")]
     public async Task The_first_run_card_marks_the_user_name_or_the_email_whichever_was_refused(string username, string email, string field)
     {
         using var factory = new HomePortFactory { Settings = [SetupOn] };

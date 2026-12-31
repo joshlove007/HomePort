@@ -209,7 +209,7 @@ public sealed class LogbookIntakeTests : IClassFixture<HomePortFactory>
 
     private async Task<Sender> PairAsync(bool approve = true)
     {
-        var owner = await _factory.AddUserAsync("josh-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
+        var owner = await _factory.AddUserAsync("alex-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
         await using var scope = _factory.Services.CreateAsyncScope();
         var page = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null));
         var (created, error) = await ApiTokensAdmin.CreateAsync(page,

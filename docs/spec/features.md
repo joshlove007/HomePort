@@ -1,6 +1,6 @@
 # Feature inventory
 
-Tier: **MVP** = what Josh uses today and HomePort's first release must provide (behaviour-compatible);
+Tier: **MVP** = what the owner uses today and HomePort's first release must provide (behaviour-compatible);
 **Later** = may come after. "Fork" = only in joshlove007/Organizr, not upstream.
 
 ## 1. Portal shell and navigation

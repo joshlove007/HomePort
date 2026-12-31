@@ -204,7 +204,7 @@ public sealed class NeverExpiringTokenTests(HomePortFactory factory) : IClassFix
     /// <summary>An Admin with two-factor sign-in, and their codes: each step (-1, 0, 1) works once, in that order.</summary>
     private async Task<(User Admin, Func<int, string> Code)> AdminAsync()
     {
-        var admin = await factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var admin = await factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
         var secret = Totp.NewSecret();
         await using var scope = factory.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(admin.Id), secret, Cancel);

@@ -6,8 +6,12 @@ reverse proxy, next to an existing Organizr until you switch over. Everything he
 - [`deploy/compose.synology.yml`](../deploy/compose.synology.yml): the container.
 - [`deploy/.env.example`](../deploy/.env.example): the values you change. Placeholders only.
 
-The examples use `homepage.josh-nas.com` for the portal and `homeport-test.josh-nas.com` for the side-by-side test.
+The examples use `homepage.example.com` for the portal and `homeport-test.example.com` for the side-by-side test.
 Use your own names.
+
+**Replace `/path/to/homeport` everywhere** with the full path of a folder on one of the NAS's storage volumes, for
+example inside the `docker` shared folder that Container Manager makes. Run as written, the commands would put HomePort's data on DSM's small system partition,
+which DSM updates can wipe.
 
 ## What the container is
 
@@ -29,9 +33,9 @@ Use your own names.
 Over SSH on the NAS (Control Panel > Terminal & SNMP > Enable SSH, then `ssh <admin user>@<nas>`):
 
 ```bash
-sudo mkdir -p /volume1/docker/homeport/config
-sudo chown 1654:1654 /volume1/docker/homeport/config
-sudo chmod 700 /volume1/docker/homeport/config
+sudo mkdir -p /path/to/homeport/config
+sudo chown 1654:1654 /path/to/homeport/config
+sudo chmod 700 /path/to/homeport/config
 ```
 
 The folder must belong to uid 1654, or HomePort can't create its database and keys and stops at startup. Don't
@@ -43,14 +47,14 @@ Copy the two files into the project folder under these names (`docker-compose.ym
 Manager and `docker compose` look for):
 
 ```text
-/volume1/docker/homeport/
+/path/to/homeport/
 ├── docker-compose.yml   <- deploy/compose.synology.yml
 ├── .env                 <- deploy/.env.example, filled in
 └── config/              <- created above
 ```
 
 ```bash
-sudo chmod 600 /volume1/docker/homeport/.env
+sudo chmod 600 /path/to/homeport/.env
 ```
 
 Edit `.env`:
@@ -58,14 +62,14 @@ Edit `.env`:
 | Variable | Example | What it does |
 | --- | --- | --- |
 | `HOMEPORT_TAG` | `latest` | Image tag. For an exact build, use a digest instead, see [Pinning a version](#pinning-a-version). |
-| `HOMEPORT_PUBLIC_URL` | `https://homeport-test.josh-nas.com` while testing, `https://homepage.josh-nas.com` after the switch | Becomes `HomePort__PublicUrl`: the address people use. Sign-in redirects and the single sign-on redirect URI are built from it. Must be an absolute `http(s)` URL or HomePort won't start. |
-| `HOMEPORT_COOKIE_DOMAIN` | empty while testing, `.josh-nas.com` after the switch | Becomes `HomePort__CookieDomain`. Empty means cookies for HomePort's own host only. Set to the parent domain so apps on sibling subdomains (the nginx gate, Jellyfin and Seerr SSO) see the Organizr-compatible and single sign-on cookies. HomePort's own session cookie always stays on its own host. See [Cutover](#8-cutover). |
+| `HOMEPORT_PUBLIC_URL` | `https://homeport-test.example.com` while testing, `https://homepage.example.com` after the switch | Becomes `HomePort__PublicUrl`: the address people use. Sign-in redirects and the single sign-on redirect URI are built from it. Must be an absolute `http(s)` URL or HomePort won't start. |
+| `HOMEPORT_COOKIE_DOMAIN` | empty while testing, `.example.com` after the switch | Becomes `HomePort__CookieDomain`. Empty means cookies for HomePort's own host only. Set to the parent domain so apps on sibling subdomains (the nginx gate, Jellyfin and Seerr SSO) see the Organizr-compatible and single sign-on cookies. HomePort's own session cookie always stays on its own host. See [Cutover](#8-cutover). |
 | `HOMEPORT_SUBNET` | `10.250.80.0/24` | The subnet of the `homeport` Docker network. |
 | `HOMEPORT_TRUSTED_PROXY` | `10.250.80.1/32` | Required. The network's gateway, the only address whose `X-Forwarded-*` headers count: `HomePort__TrustedProxyNetworks__0`. Change it together with `HOMEPORT_SUBNET`. See [Trusted proxy network](#4-trusted-proxy-network). |
 | `HOMEPORT_PORT` | `8090` | Port on `127.0.0.1` that DSM's reverse proxy forwards to. Any free port. |
-| `HOMEPORT_TZ` | `America/Chicago` | Becomes `TZ`: HomePort's own time zone, an IANA name. The days and times on the homepage widgets (calendars, upcoming, Live TV, JellyStat, SHIP) are in this zone, and cron schedules (profile picture refresh, health checks) run by it. The container doesn't take the NAS's zone, so leaving it empty means UTC. The admin pages (audit log, announcements, account times) use each viewer's browser zone instead. |
-| `HOMEPORT_CONFIG` | `/volume1/docker/homeport/config` | The `/config` folder on the NAS. |
-| `HOMEPORT_IMPORT` | `/volume1/docker/homeport/import` | Only for the import, see [Import from Organizr](#7-import-from-organizr). |
+| `HOMEPORT_TZ` | `Europe/London` | Becomes `TZ`: HomePort's own time zone, an IANA name. The days and times on the homepage widgets (calendars, upcoming, Live TV, JellyStat, SHIP) are in this zone, and cron schedules (profile picture refresh, health checks) run by it. The container doesn't take the NAS's zone, so leaving it empty means UTC. The admin pages (audit log, announcements, account times) use each viewer's browser zone instead. |
+| `HOMEPORT_CONFIG` | `/path/to/homeport/config` | The `/config` folder on the NAS. |
+| `HOMEPORT_IMPORT` | `/path/to/homeport/import` | Only for the import, see [Import from Organizr](#7-import-from-organizr). |
 
 The compose file also sets `HomePort__DataPath=/config` (the image's default, stated so it's visible). Other bootstrap
 settings HomePort reads, not needed here: `HomePort__FrameAncestors__0..n` (sites allowed to show HomePort in a
@@ -86,7 +90,7 @@ explained on the wiki page
 Over SSH:
 
 ```bash
-cd /volume1/docker/homeport
+cd /path/to/homeport
 sudo docker compose pull
 sudo docker compose up -d
 sudo docker compose ps          # STATUS should become "healthy" within about 30 seconds
@@ -94,7 +98,7 @@ curl -fsS http://127.0.0.1:8090/healthz && echo
 sudo docker logs homeport
 ```
 
-Or in Container Manager: *Project > Create*, path `/volume1/docker/homeport`, *Use existing docker-compose.yml*, then
+Or in Container Manager: *Project > Create*, path `/path/to/homeport`, *Use existing docker-compose.yml*, then
 *Next* through to *Done*. Container Manager should read `.env` from the project
 folder like `docker compose` does; if the project fails with "set HOMEPORT_PUBLIC_URL in .env", use the SSH commands
 instead.
@@ -215,7 +219,7 @@ Control Panel > Login Portal > Advanced > **Reverse Proxy** > *Create*:
 | Field | Value |
 | --- | --- |
 | Name | `homeport` |
-| Source: protocol / hostname / port | `HTTPS` / `homeport-test.josh-nas.com` (later `homepage.josh-nas.com`) / `443` |
+| Source: protocol / hostname / port | `HTTPS` / `homeport-test.example.com` (later `homepage.example.com`) / `443` |
 | Destination: protocol / hostname / port | `HTTP` / `localhost` / `8090` |
 
 On the **Custom Header** tab: *Create > WebSocket*. This adds the `Upgrade` and `Connection` headers. The admin pages
@@ -232,9 +236,9 @@ gets `431 Request Header Fields Too Large`; that is a browser with too many cook
 `HomePort__CookieDomain`).
 
 Certificate: Control Panel > Security > Certificate > *Settings*, and pick a certificate that covers the host name
-for the new reverse proxy entry (a wildcard `*.josh-nas.com` certificate covers both names).
+for the new reverse proxy entry (a wildcard `*.example.com` certificate covers both names).
 
-Check from a browser: `https://homeport-test.josh-nas.com/healthz` says `Healthy`, the sign-in page loads, and
+Check from a browser: `https://homeport-test.example.com/healthz` says `Healthy`, the sign-in page loads, and
 `docker logs homeport` has no "Ignored X-Forwarded" warning.
 
 ## 6. Secrets
@@ -254,7 +258,7 @@ Check from a browser: `https://homeport-test.josh-nas.com/healthz` says `Healthy
 - **Docker secret files.** The single sign-on provider page (*Admin > Single sign-on > provider*) can take
   `file:/run/secrets/<name>` instead of a client secret; HomePort then reads the file each time and stores nothing.
   To use it, uncomment the `secrets:` blocks in the compose file, put the secret in
-  `/volume1/docker/homeport/secrets/<name>`, `sudo chown 1654:1654` and `sudo chmod 400` it. The email page's SMTP
+  `/path/to/homeport/secrets/<name>`, `sudo chown 1654:1654` and `sudo chmod 400` it. The email page's SMTP
   password (*Admin > System > Email*, see [email-and-self-service.md](email-and-self-service.md)) takes one too, and
   so do the Jellyfin and Seerr API keys and the Seerr fallback password (*Admin > App sign-on*) and the SHIP card's
   metrics token (*Admin > Homepage > SHIP*). Other settings don't take file references yet.
@@ -288,7 +292,7 @@ Admin with the admin command instead ([A fresh install](#a-fresh-install-without
    Keep Organizr's folder layout so the importer finds the images:
 
    ```text
-   /volume1/docker/homeport/import/
+   /path/to/homeport/import/
    ├── organizr.db
    ├── data/config/config.php
    ├── data/userTabs/...
@@ -296,8 +300,8 @@ Admin with the admin command instead ([A fresh install](#a-fresh-install-without
    ```
 
    ```bash
-   sudo chown -R 1654:1654 /volume1/docker/homeport/import
-   sudo chmod -R u+rwX,go-rwx /volume1/docker/homeport/import
+   sudo chown -R 1654:1654 /path/to/homeport/import
+   sudo chmod -R u+rwX,go-rwx /path/to/homeport/import
    ```
 
    `config.php` holds secrets: keep the folder owner-only and delete it when you're done.
@@ -327,7 +331,7 @@ Admin with the admin command instead ([A fresh install](#a-fresh-install-without
    Options: `--skip-secrets` (enter passwords and API keys again yourself) and `--include-sessions` (carry over
    Organizr's sign-ins; off by default, so everyone signs in once after the switch, which is the safer choice).
 
-5. Comment the `/import` line out again, `sudo docker compose up -d`, and delete `/volume1/docker/homeport/import`.
+5. Comment the `/import` line out again, `sudo docker compose up -d`, and delete `/path/to/homeport/import`.
 
 The import can be repeated: it updates what it imported before instead of duplicating it. Run it once to test, and
 once more right before the switch to pick up changes made in Organizr meanwhile. Later imports can also be done in
@@ -442,7 +446,7 @@ running untouched until then, and going back is one switch. The full runbook, wi
 report, the checks, moving to the built-in gate later, rollback and a checklist, is [cutover.md](cutover.md); the
 steps below are the short version.
 
-1. **Side by side.** HomePort on `homeport-test.josh-nas.com` (steps 1 to 5), with `HOMEPORT_PUBLIC_URL` set to that
+1. **Side by side.** HomePort on `homeport-test.example.com` (steps 1 to 5), with `HOMEPORT_PUBLIC_URL` set to that
    name and **`HOMEPORT_COOKIE_DOMAIN` empty**. After an import, HomePort writes its Organizr-compatible session cookie
    under the same name Organizr uses; with a shared cookie domain the test instance would overwrite Organizr's
    cookie for every app under the domain. Host-only cookies keep the two apart. (This also means the gate and the
@@ -458,7 +462,7 @@ steps below are the short version.
    If AD sign-in uses LDAPS or StartTLS with a certificate from your own CA, HomePort has to trust that CA, and the
    server name in the LDAP settings must match the certificate (not an IP address); on Linux the "don't check the
    certificate" switch has no effect. Put the CA in place **before the first sign-in**: as PEM (certificates only) at
-   `/volume1/docker/homeport/config/certs/ldap-ca.pem`, the folder and file owned by `1654:1654` (folder 700, file 600),
+   `/path/to/homeport/config/certs/ldap-ca.pem`, the folder and file owned by `1654:1654` (folder 700, file 600),
    the same file *Upload CA certificate* on `/admin/signin` writes. HomePort picks it up at the next directory
    connection. With LDAP in `external` mode this is required when no Admin has working single sign-on: that mode never
    checks local passwords, so neither `set-password` nor `/signin?local=1` gets an Admin in to reach the upload page.
@@ -491,10 +495,10 @@ steps below are the short version.
    `127.0.0.1:<port>`) can't join a network: it reaches HomePort at `http://127.0.0.1:8090` instead, and HomePort sees
    it from the trusted network's gateway, which needs nothing more.
 6. **Switch**, in this order and in one go. From here on, stop using the test host name.
-   1. In DSM's reverse proxy, open the existing `homepage.josh-nas.com` rule (the one pointing at Organizr) and
+   1. In DSM's reverse proxy, open the existing `homepage.example.com` rule (the one pointing at Organizr) and
       **write down its current destination protocol, hostname and port**; the rollback needs them.
-   2. In `.env` set `HOMEPORT_PUBLIC_URL=https://homepage.josh-nas.com` and
-      `HOMEPORT_COOKIE_DOMAIN=.josh-nas.com`, then `sudo docker compose up -d`.
+   2. In `.env` set `HOMEPORT_PUBLIC_URL=https://homepage.example.com` and
+      `HOMEPORT_COOKIE_DOMAIN=.example.com`, then `sudo docker compose up -d`.
    3. **Gate:** point the address its `auth_request` location proxies to at `http://homeport:8080` (or
       `http://127.0.0.1:8090` for a gate with host networking). Keep the path
       (`/api/v2/auth/<group>`) and the forwarded `Cookie` header as they are, and restart the gate. HomePort answers
@@ -509,13 +513,13 @@ steps below are the short version.
    and the test reverse proxy rule; keep Organizr stopped but in place for a while.
 
 **Rollback:** if Organizr was stopped (step 7), start it first and check it answers on its original address. Then set
-the `homepage.josh-nas.com` rule's destination back to the protocol, hostname and port you wrote down (all three, not
+the `homepage.example.com` rule's destination back to the protocol, hostname and port you wrote down (all three, not
 just the port), and the gate's upstream back to Organizr, then restart the gate. If HomePort
 keeps running for another try on the test host, put both settings in `.env` back together, then
 `sudo docker compose up -d`:
 
 ```text
-HOMEPORT_PUBLIC_URL=https://homeport-test.josh-nas.com
+HOMEPORT_PUBLIC_URL=https://homeport-test.example.com
 HOMEPORT_COOKIE_DOMAIN=
 ```
 
@@ -533,18 +537,18 @@ The redirect URI to register at the identity provider is
 <HomePort__PublicUrl>/api/v2/oidc/<provider>/callback
 ```
 
-so for Entra after the switch it stays `https://homepage.josh-nas.com/api/v2/oidc/entra/callback`, the same path
+so for Entra after the switch it stays `https://homepage.example.com/api/v2/oidc/entra/callback`, the same path
 Organizr used. For Synology it's `.../api/v2/oidc/synology/callback`. HomePort's provider page shows the exact value
 (*Admin > Single sign-on > provider*, "Redirect URI to register at the provider").
 
-For the side-by-side test, add `https://homeport-test.josh-nas.com/api/v2/oidc/entra/callback` as a second redirect
+For the side-by-side test, add `https://homeport-test.example.com/api/v2/oidc/entra/callback` as a second redirect
 URI in the Entra admin center (App registrations > your app > Authentication > Web > Redirect URIs). Keep it until the
 switch has succeeded (a rollback goes back to the test host), then remove it. The production URI stays registered the
 whole time, so Organizr keeps working.
 
 ## 10. Backups
 
-Everything is in `/volume1/docker/homeport/config`:
+Everything is in `/path/to/homeport/config`:
 
 | Path | What it is | Back up? |
 | --- | --- | --- |
@@ -564,9 +568,9 @@ Without a shell, *Admin › System › Backup & restore* makes scheduled copies 
 The simplest consistent backup: stop the container, copy or Hyper Backup the folder, start it again.
 
 ```bash
-cd /volume1/docker/homeport
+cd /path/to/homeport
 sudo docker compose stop
-sudo sh -c 'umask 077; tar -C /volume1/docker/homeport -czf /path/to/your/backups/homeport-$(date +%Y%m%d).tar.gz config'
+sudo sh -c 'umask 077; tar -C /path/to/homeport -czf /path/to/your/backups/homeport-$(date +%Y%m%d).tar.gz config'
 sudo docker compose start
 ```
 
@@ -575,12 +579,12 @@ the database alone holds password hashes and user data, the keys alone recover t
 they decrypt every stored secret. Keep it off shared folders that others can read, and if you copy it elsewhere,
 `chmod 600` it there too.
 
-**Docker secret files** (`/volume1/docker/homeport/secrets/`, if you use them, see [Secrets](#6-secrets)) are
+**Docker secret files** (`/path/to/homeport/secrets/`, if you use them, see [Secrets](#6-secrets)) are
 outside `/config` and not in the database, so the archive above doesn't have them. Back them up separately, the same
 way:
 
 ```bash
-sudo sh -c 'umask 077; tar -C /volume1/docker/homeport -czf /path/to/your/backups/homeport-secrets-$(date +%Y%m%d).tar.gz secrets'
+sudo sh -c 'umask 077; tar -C /path/to/homeport -czf /path/to/your/backups/homeport-secrets-$(date +%Y%m%d).tar.gz secrets'
 ```
 
 Restore: stop the container, put `config` back and `sudo chown -R 1654:1654 config`. If you use secret files, put
@@ -605,11 +609,15 @@ sudo docker image inspect --format '{{index .RepoDigests 0}}' "$(sudo docker ins
 ```
 
 ```bash
-cd /volume1/docker/homeport
+cd /path/to/homeport
 sudo docker compose pull
 sudo docker compose up -d
 sudo docker logs homeport
 ```
+
+If you also take a newer `compose.synology.yml`: it no longer assumes a data folder, and doesn't start until
+`HOMEPORT_CONFIG` is set in `.env`. Point it at the folder you already use, or HomePort starts empty in a new one.
+`docker inspect homeport` shows the current folder under `Mounts`.
 
 At startup HomePort copies the database to `config/backups/homeport-<yyyyMMddHHmmss>.db` (UTC) before applying
 schema changes, and logs "Backed up the database to ...". Old copies are only removed by the retention set on
@@ -721,7 +729,7 @@ token ([api-tokens.md](api-tokens.md#example-rotating-the-entra-client-secret)).
 | Symptom | Likely cause |
 | --- | --- |
 | No Admin can sign in after the import | Run `admin list-admins` and fix the account, see [First admin sign-in](#first-admin-sign-in). |
-| Container restarts, log mentions access to `/config` denied | `config` isn't owned by uid 1654: `sudo chown -R 1654:1654 /volume1/docker/homeport/config`. |
+| Container restarts, log mentions access to `/config` denied | `config` isn't owned by uid 1654: `sudo chown -R 1654:1654 /path/to/homeport/config`. |
 | `PublicUrl must be an absolute http(s) URL` | Fix `HOMEPORT_PUBLIC_URL` in `.env`. |
 | Admin pages load but buttons do nothing, or "reconnecting" | The reverse proxy rule lacks the WebSocket custom header. |
 | Log says "Ignored X-Forwarded-* headers from ..." | The proxy's address isn't in the trusted network, see [step 4](#4-trusted-proxy-network). |

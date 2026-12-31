@@ -1,6 +1,6 @@
 # HomePort design proposal
 
-Status: **approved by Josh on 2026-12-17.** Nothing beyond the scaffold is built yet.
+Status: **approved by the owner on 2026-12-17.** Nothing beyond the scaffold is built yet.
 
 HomePort is an original homepage portal in C#: tabs, a homepage with widgets, users and groups, single sign-on and a
 forward-auth gate. It's for anyone who wants their web apps in one place (a home server, a family, a small business,
@@ -10,8 +10,8 @@ the behavior spec in [`docs/spec/`](spec) under the clean-room rules in [CONTRIB
 
 ## Goals
 
-1. Replace Josh's Organizr without anyone noticing, other than a nicer UI: same tabs, users, groups, SSO and gate.
-2. Code Josh can read: plain ASP.NET Core, short files, no layers for their own sake.
+1. Replace the owner's Organizr without anyone noticing, other than a nicer UI: same tabs, users, groups, SSO and gate.
+2. Code the owner can read: plain ASP.NET Core, short files, no layers for their own sake.
 3. No plaintext secrets anywhere, and as few stored secrets as possible.
 4. Make `organizr-gate` unnecessary. Work well next to SHIP (shared AD and Entra, links between the two) while each
    app stays complete on its own.
@@ -63,12 +63,12 @@ Four source projects is the most it should need. A feature that is only a page a
 - **Sign-in backends:** local accounts, LDAP/AD (LDAPS, `System.DirectoryServices.Protocols`), "both" (Organizr's
   behavior, as described in the spec), and OpenID Connect (Entra ID, or any OIDC provider) with the
   standard ASP.NET Core OIDC handler. The sign-in page can be **SSO-first** (one big "Sign in with Microsoft" button,
-  password form behind a link), like Josh's fork.
+  password form behind a link), like the owner's fork.
 - **Passwords:** new and changed passwords use ASP.NET Core Identity's `PasswordHasher` (PBKDF2). Imported Organizr
   hashes are verified in their original format on the user's next sign-in and then rehashed.
 - **Session:** a HomePort cookie (ASP.NET Core cookie authentication, encrypted by Data Protection), always host-only
   (`__Host-homeport_session` over https), so no other app under the domain receives it. The configurable cookie domain
-  (`.josh-nas.com`) only carries the compatibility token and the SSO cookies. Server-side session rows allow revocation.
+  (`.example.com`) only carries the compatibility token and the SSO cookies. Server-side session rows allow revocation.
 - **Compatibility token:** where other software reads Organizr's own session cookie (the nginx gate), HomePort also
   issues a cookie with the name, format and claims the spec describes, so it keeps working unchanged. HomePort, unlike
   Organizr, verifies the token's signature on every request, and with a shared cookie domain accepts it only for forward auth. Old Organizr sessions are **not** carried over by
@@ -77,12 +77,12 @@ Four source projects is the most it should need. A feature that is only a page a
   cookies but not browser storage (`localStorage` belongs to one origin):
   - *Cookie-based* apps (Seerr/Overseerr): HomePort gets the app's session through its API and sets the cookie on
     the shared domain.
-  - *Storage-based* apps need a handoff that runs on the app's own origin. Jellyfin already has one: Josh's
+  - *Storage-based* apps need a handoff that runs on the app's own origin. Jellyfin already has one: the owner's
     Jellyfin SSO plugin runs a small script on Jellyfin's origin that reads a parent-domain cookie
     (`jellyfin_credentials`) and signs the web client in. HomePort sets that cookie exactly as the spec describes.
   - Plex Web keeps its token in its own origin's storage and has no such hook, so Plex SSO only works when Plex is
     served under the portal's origin or through Plex's own sign-in. The spec notes it is effectively inactive in
-    Josh's setup today; it stays "best effort" until there's a supported handoff.
+    the owner's setup today; it stays "best effort" until there's a supported handoff.
 - 2FA (TOTP) for local accounts, and rate limiting on every sign-in path.
 
 ## Forward auth and the built-in gate
@@ -166,8 +166,8 @@ Blazor, with the render mode chosen per page:
   itself calls no HomePort endpoint); and the sign-in/session routes behind them. The optional plugin-management
   admin routes come later. The rest of the 264 routes follow in batches, ordered by how likely something external
   calls them.
-- Parity tests run **separate, throwaway Organizr containers** (other ports, seeded with fake users), never Josh's dev
-  container on port 8091 or the NAS. Two baselines: Josh's fork built from the commit the spec pins (`2853c13`), which
+- Parity tests run **separate, throwaway Organizr containers** (other ports, seeded with fake users), never the owner's dev
+  container on port 8091 or the NAS. Two baselines: the owner's fork built from the commit the spec pins (`2853c13`), which
   is the reference for MVP behavior including the fork-only Entra and Seerr/Jellyfin SSO; and the official upstream
   image for upstream-only behavior. The harness builds the fork image from the Git URL without anyone reading its
   source. Each test sends the same request to both apps and compares the observable result.
@@ -214,7 +214,7 @@ off by default. The user guide is the wiki page
 
 ## Decisions
 
-- UI: per-page render modes as above (Josh: "pick whatever is best").
+- UI: per-page render modes as above (the owner said "pick whatever is best").
 - Parity tests may run a separate throwaway Organizr container (approved).
 - Built-in gate: optional, after the forward-auth endpoints; cutover from `organizr-gate` decided later.
 - Product wording: "Homepage Portal", not "Homelab Portal".

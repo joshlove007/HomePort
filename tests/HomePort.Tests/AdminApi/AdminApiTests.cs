@@ -633,12 +633,12 @@ public sealed partial class AdminApiTests : IClassFixture<HomePortFactory>
             return context.HasSucceeded;
         }
 
-        static ApiTokenAuth.Caller Token(params string[] scopes) => new(7, "agent", scopes) { OwnerId = 1, OwnerName = "josh", Kind = ApiToken.KindAgent };
+        static ApiTokenAuth.Caller Token(params string[] scopes) => new(7, "agent", scopes) { OwnerId = 1, OwnerName = "alex", Kind = ApiToken.KindAgent };
 
         Assert.False(await AllowedAsync(AgentAuth.PrincipalFor(Token(AgentScopes.Users))));
         Assert.True(await AllowedAsync(AgentAuth.PrincipalFor(Token(AgentScopes.Users, AgentScopes.AdminHigh))));
         Assert.False(await AllowedAsync(AgentAuth.PrincipalFor(Token(AgentScopes.AdminHigh))));
-        Assert.True(await AllowedAsync(Sessions.CreatePrincipal(1, "josh", GroupLevels.Admin, "s")));
+        Assert.True(await AllowedAsync(Sessions.CreatePrincipal(1, "alex", GroupLevels.Admin, "s")));
         Assert.False(await AllowedAsync(Sessions.CreatePrincipal(2, "bob", GroupLevels.User, "s")));
     }
 

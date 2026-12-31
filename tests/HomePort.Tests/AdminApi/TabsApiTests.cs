@@ -312,7 +312,7 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
     public async Task A_token_limited_to_rigging_changes_only_riggings_tabs_and_categories()
     {
         var (rigging, _) = await ServiceTokenAsync(AgentScopes.Read, AgentScopes.ConfigApply);
-        var (josh, _) = await AgentAsync(AgentScopes.ConfigApply);
+        var (alex, _) = await AgentAsync(AgentScopes.ConfigApply);
         var name = Unique("rigging-app");
 
         using var created = await SendAsync(HttpMethod.Post, "/tabs", rigging, $$"""{ "name": "{{name}}", "url": "https://app.example.com/", "image": "x.png", "ownerRef": "app-9" }""");
@@ -324,7 +324,7 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
         using var category = await SendAsync(HttpMethod.Post, "/categories", rigging, $$"""{ "name": "{{Unique("Rigging")}}", "image": "x.png", "ownerRef": "group-1" }""");
         var mediaId = await Factory.QueryAsync(db => db.Categories.Where(c => c.Name == "Media").Select(c => c.Id).SingleAsync(Cancel));
         using var notYourCategory = await SendAsync(HttpMethod.Patch, $"/categories/{mediaId}", rigging, """{ "image": "y.png" }""");
-        using var homePortRef = await SendAsync(HttpMethod.Post, "/tabs", josh, $$"""{ "name": "{{Unique("ref")}}", "url": "https://x.example.com/", "image": "x.png", "ownerRef": "x" }""");
+        using var homePortRef = await SendAsync(HttpMethod.Post, "/tabs", alex, $$"""{ "name": "{{Unique("ref")}}", "url": "https://x.example.com/", "image": "x.png", "ownerRef": "x" }""");
 
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         Assert.Equal(("rigging", "app-9"), (mine.GetProperty("owner").GetString(), mine.GetProperty("ownerRef").GetString()));

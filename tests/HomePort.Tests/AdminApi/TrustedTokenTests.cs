@@ -34,7 +34,7 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
     [Fact]
     public async Task Only_riggings_tokens_admin_turns_it_on_with_a_fresh_code_and_any_admin_turns_it_off()
     {
-        var owner = await Factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var owner = await Factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
         var other = await Factory.AddUserAsync(Unique("admin"), GroupLevels.Admin);
         var (_, id) = await ServiceTokenAsync(owner, "rigging", AgentScopes.Read, AgentScopes.ConfigPlan);
         var (_, readOnly) = await ServiceTokenAsync(owner, "rigging", AgentScopes.Read);
@@ -223,7 +223,7 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
     {
         var hook = new BeforeWrite();
         await using var factory = new HomePortFactory { TestServices = services => services.ConfigureDbContext<HomePortDb>(o => o.AddInterceptors(hook)) };
-        var owner = await factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var owner = await factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
         var (token, id) = await ServiceTokenAsync(owner, "rigging", factory, AgentScopes.Read, AgentScopes.ConfigPlan, AgentScopes.GateWrite);
         await factory.UpdateAsync(db => db.ApiTokens.Where(t => t.Id == id).ExecuteUpdateAsync(s => s.SetProperty(t => t.TrustedSince, DateTime.UtcNow), Cancel));
         hook.Before = () => factory.UpdateAsync(db => db.ApiTokens.Where(t => t.Id == id)
@@ -300,7 +300,7 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
             gate.AppDomain = "example.com";
             await settings.SaveAsync(GateSettings.Section, gate, Cancel);
         });
-        var owner = await Factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var owner = await Factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
         var made = await ServiceTokenAsync(owner, "rigging", AgentScopes.Read, AgentScopes.ConfigPlan, AgentScopes.GateRead, AgentScopes.GateWrite);
         if (trusted)
         {

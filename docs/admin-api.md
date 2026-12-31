@@ -19,13 +19,13 @@ diagnostics), [tabs, categories and groups](#tabs-categories-and-groups), [peopl
 
 Telling an AI agent "set up HomePort for me" is the point of this API. What keeps it safe:
 
-- **An agent gets its own token**, named after it and you ("Claude Code on josh-pc for josh"), for 7 days by default
+- **An agent gets its own token**, named after it and you ("Claude Code on my-pc for alex"), for 7 days by default
   and at most 30, with only the scopes the job needs. Make it on *Admin > API tokens > For an AI agent*, with
   [`admin create-token`](#on-the-server-admin-create-token) on the server, or with the [setup call](#setup-token).
 - **A token never makes a token.** There is no API route for it, and the code that makes tokens refuses any call made
   with one. A token can revoke itself, nothing more.
 - **A service integration** such as Rigging (the suite's wiring service) gets the same kind of token, "Rigging on nas
-  for josh", limited to its own items: it may only change the tabs and gated apps it owns ([Owners](#owners)).
+  for alex", limited to its own items: it may only change the tabs and gated apps it owns ([Owners](#owners)).
 - **Changes can wait for you.** An agent can [make a plan](#plans) instead of changing things: it applies only when
   you approve it on `/admin/plans/{id}`, seeing every change, and a High-risk plan (anything that shows a tab to more
   people or lets more people through the gate, for example) asks you to
@@ -309,17 +309,17 @@ printf 'header = "Authorization: Bearer %s"\n' "$SETUP_TOKEN" |
   curl --config - -X POST https://homeport.example.com/api/admin/v1/setup \
     -H "Content-Type: application/json" \
     --data '{
-      "admin": { "username": "josh", "email": "josh@example.com", "passwordFile": "/run/secrets/homeport_admin_pw" },
-      "agentToken": { "agentName": "Claude Code on josh-pc", "scopes": ["read", "config:plan"], "days": 1 },
+      "admin": { "username": "alex", "email": "alex@example.com", "passwordFile": "/run/secrets/homeport_admin_pw" },
+      "agentToken": { "agentName": "Claude Code on my-pc", "scopes": ["read", "config:plan"], "days": 1 },
       "portalMode": "full"
     }'
 ```
 
 ```json
 {
-  "admin": { "id": 1, "username": "josh" },
+  "admin": { "id": 1, "username": "alex" },
   "signIn": "https://homeport.example.com/signin?local=1",
-  "agentToken": { "id": 1, "name": "Claude Code on josh-pc for josh", "token": "hp_...", "expires": "2026-12-23T06:00:00Z", "scopes": ["read", "config:plan"] },
+  "agentToken": { "id": 1, "name": "Claude Code on my-pc for alex", "token": "hp_...", "expires": "2026-12-23T06:00:00Z", "scopes": ["read", "config:plan"] },
   "next": ["Sign in and turn on two-factor sign-in at /account/security ...", "..."]
 }
 ```
@@ -351,7 +351,7 @@ standard output while there's no Admin and the token hasn't run out.
 With a shell on the server, an agent token can be made without the API:
 
 ```bash
-(umask 077; set -o noclobber; docker exec homeport dotnet HomePort.Web.dll admin create-token --for josh \
+(umask 077; set -o noclobber; docker exec homeport dotnet HomePort.Web.dll admin create-token --for alex \
   --agent "Claude Code on nas" --scopes read,config:plan --days 1 > ~/.homeport/token)
 ```
 
@@ -399,8 +399,8 @@ A token as listed:
 
 ```json
 {
-  "id": 12, "name": "Claude Code on josh-pc for josh", "kind": "agent", "agentName": "Claude Code on josh-pc",
-  "prefix": "hp_WfR…", "scopes": ["read", "config:plan"], "owner": "josh",
+  "id": 12, "name": "Claude Code on my-pc for alex", "kind": "agent", "agentName": "Claude Code on my-pc",
+  "prefix": "hp_WfR…", "scopes": ["read", "config:plan"], "owner": "alex",
   "created": "2026-12-22T06:00:00Z", "expires": "2026-12-29T06:00:00Z",
   "lastUsed": "2026-12-22T06:05:00Z", "lastUsedFrom": "192.168.1.20", "revoked": null, "allowedNetworks": null, "status": "active"
 }
