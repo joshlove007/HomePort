@@ -45,17 +45,9 @@ internal sealed class ShipSnapshotBuilder
         }
 
         _cursor = cursor;
-        try
+        foreach (var item in items.EnumerateArray())
         {
-            foreach (var item in items.EnumerateArray())
-            {
-                AddItem(item);
-            }
-        }
-        catch (InvalidOperationException)
-        {
-            // Text with half a character in it (a lone surrogate).
-            throw Bad("it has text that can't be read");
+            AddItem(item);
         }
 
         // Counted when the page was made, so only the last page's can match everything that was read. Older SHIPs send none.
