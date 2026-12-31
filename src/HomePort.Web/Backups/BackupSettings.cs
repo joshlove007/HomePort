@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Compat;
 
@@ -19,6 +21,10 @@ internal sealed class BackupSettings
     /// <summary>How many backups to keep, newest first; older ones are deleted after each new backup. 0 keeps them all.</summary>
     public int KeepLast { get; set; } = 14;
 
+    /// <summary>What a newer version wrote, kept when this section is saved again.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Other { get; set; }
+
     public TimeSpan? Interval => Schedule switch
     {
         Daily => TimeSpan.FromDays(1),
@@ -26,10 +32,14 @@ internal sealed class BackupSettings
         _ => null,
     };
 
-    /// <summary>Why these settings can't be saved, or null.</summary>
-    public string? Problem() =>
-        Schedule is not (Off or Daily or Weekly) ? "Pick how often to back up."
-        : KeepLast is < 0 or > MaxKeepLast ? $"Keep between 0 (all) and {MaxKeepLast} backups."
+    /// <summary>Whether there would be fewer backups than with <paramref name="before"/>.</summary>
+    public bool KeepsLessThan(BackupSettings before) =>
+        (Interval ?? TimeSpan.MaxValue) > (before.Interval ?? TimeSpan.MaxValue) || (KeepLast > 0 && (before.KeepLast == 0 || KeepLast < before.KeepLast));
+
+    /// <summary>Why these settings can't be saved and in which field, or null.</summary>
+    public (string Field, string Message)? Problem() =>
+        Schedule is not (Off or Daily or Weekly) ? ("schedule", "Pick how often to back up: off, daily or weekly.")
+        : KeepLast is < 0 or > MaxKeepLast ? ("keepLast", $"Keep between 0 (all) and {MaxKeepLast} backups.")
         : null;
 
     /// <summary>An unreadable section reads as the defaults.</summary>

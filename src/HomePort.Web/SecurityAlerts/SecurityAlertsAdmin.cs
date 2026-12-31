@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.AdminApi;
 using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.SelfService;
@@ -21,6 +22,10 @@ internal static partial class SecurityAlertsAdmin
     public const string TooManyTests = "That's a lot of test alerts. Try again in a few minutes.";
     public const string NeedsSecret = "Generate or enter a signing secret for the webhook.";
     public const string ReenterNtfy = "Enter the ntfy topic and token again (or clear them) when you change the ntfy server.";
+    private const string ChooseAdmin = "Choose at least one admin to email.";
+    private const string HighRefusal =
+        "Switching security alerts off, or sending them somewhere else, is High risk: it needs a token with admin:high, or a person.";
+
     public const int MinSecretLength = 16;
     public const int TestsPerWindow = 10;
 
@@ -31,38 +36,38 @@ internal static partial class SecurityAlertsAdmin
     /// <summary>An ntfy topic: 1 to 64 letters, digits, <c>-</c> and <c>_</c>.</summary>
     public static bool IsTopic([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? topic) => topic is not null && Topic().IsMatch(topic);
 
-    /// <summary>What's wrong with <paramref name="settings"/> apart from its secrets, or null. Trims it first.</summary>
-    public static string? Problem(SecurityAlertSettings settings)
+    /// <summary>What's wrong with <paramref name="settings"/> apart from its secrets and in which field (<c>PATCH /settings/security-alerts</c>), or null. Trims it first.</summary>
+    public static (string Field, string Message)? Problem(SecurityAlertSettings settings)
     {
         settings.Ntfy.Server = settings.Ntfy.Server.Trim();
         if (settings.FailedSignInCount is < 2 or > 1000)
         {
-            return "Alert after between 2 and 1000 failed sign-ins.";
+            return ("failedSignInCount", "Alert after between 2 and 1000 failed sign-ins.");
         }
 
         if (settings.FailedSignInMinutes is < 1 or > 24 * 60)
         {
-            return "Count failed sign-ins over 1 minute to 24 hours.";
+            return ("failedSignInMinutes", "Count failed sign-ins over 1 minute to 24 hours.");
         }
 
         if (settings.Email.Enabled && settings.Email.UserIds.Count == 0)
         {
-            return "Choose at least one admin to email.";
+            return ("emailUserIds", ChooseAdmin);
         }
 
-        return settings.Ntfy.Enabled ? SecurityAlertNetwork.Problem(settings.Ntfy.Server, "ntfy server", settings.Ntfy.AllowLan) : null;
+        return settings.Ntfy.Enabled && SecurityAlertNetwork.Problem(settings.Ntfy.Server, "ntfy server", settings.Ntfy.AllowLan) is { } server ? ("ntfyServer", server) : null;
     }
 
     /// <summary>
-    /// Saves the settings and the channel secrets as an Admin; run inside the page's change scope. Each secret follows
+    /// Saves the settings and the channel secrets as an Admin, for the page and <c>PATCH /settings/security-alerts</c>; run in a transaction. Each secret follows
     /// <see cref="SecretStore.ApplyAsync"/> (masked = unchanged, empty = removed). The webhook address and the ntfy topic
     /// are checked as typed or, when kept, as stored, so a kept address still has to pass "Allow LAN addresses". A channel
     /// that's off keeps what was saved for it, secrets and chosen admins included: the page folds its fields away, so
     /// nothing typed there is checked or saved (<see cref="KeepChannelsThatAreOff"/>).
     /// </summary>
-    public static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser caller, SecurityAlertSettings submitted, SecurityAlertSecrets typed,
-        Func<CancellationToken, Task<AdminError?>> confirm)
+    public static async Task<AdminError?> SaveAsync(AdminCall call, SecurityAlertSettings submitted, SecurityAlertSecrets typed)
     {
+        var (services, caller) = (call.Services, call.Caller);
         if (caller.GroupId != GroupLevels.Admin)
         {
             return new AdminError(StatusCodes.Status403Forbidden, AdminOnly);
@@ -81,23 +86,23 @@ internal static partial class SecurityAlertsAdmin
         };
         if (Problem(submitted) is { } problem)
         {
-            return Invalid(problem);
+            return Invalid(problem.Field, problem.Message);
         }
 
         var url = SecretStore.KeepsStored(typed.WebhookUrl) ? await secrets.GetAsync(SecurityAlertSettings.WebhookUrlName) ?? string.Empty : typed.WebhookUrl.Trim();
         if (submitted.Webhook.Enabled && url.Length > 0 && SecurityAlertNetwork.Problem(url, "webhook address", submitted.Webhook.AllowLan) is { } webhook)
         {
-            return Invalid(webhook);
+            return Invalid("webhookUrl", webhook);
         }
 
         if (submitted.Webhook.Enabled && url.Length == 0)
         {
-            return Invalid("Enter the webhook address.");
+            return Invalid("webhookUrl", "Enter the webhook address.");
         }
 
         if (!SecretStore.KeepsStored(typed.WebhookSecret) && typed.WebhookSecret.Length is > 0 and < MinSecretLength)
         {
-            return Invalid($"Use a signing secret of at least {MinSecretLength} characters.");
+            return Invalid("webhookSecret", $"Use a signing secret of at least {MinSecretLength} characters.");
         }
 
         var hasSecret = SecretStore.KeepsStored(typed.WebhookSecret)
@@ -105,7 +110,7 @@ internal static partial class SecurityAlertsAdmin
             : typed.WebhookSecret.Length > 0;
         if (submitted.Webhook.Enabled && !hasSecret)
         {
-            return Invalid(NeedsSecret);
+            return Invalid("webhookSecret", NeedsSecret);
         }
 
         // The topic (on ntfy.sh, a read credential) and the token go to the server, so they only stay with the server
@@ -115,13 +120,13 @@ internal static partial class SecurityAlertsAdmin
             ((SecretStore.KeepsStored(typed.NtfyToken) && await secrets.ExistsAsync(SecurityAlertSettings.NtfyTokenName)) ||
              (SecretStore.KeepsStored(typed.NtfyTopic) && await secrets.ExistsAsync(SecurityAlertSettings.NtfyTopicName))))
         {
-            return Invalid(ReenterNtfy);
+            return Invalid("ntfyTopic", ReenterNtfy);
         }
 
         var topic = SecretStore.KeepsStored(typed.NtfyTopic) ? await secrets.GetAsync(SecurityAlertSettings.NtfyTopicName) ?? string.Empty : typed.NtfyTopic.Trim();
         if (submitted.Ntfy.Enabled && !IsTopic(topic))
         {
-            return Invalid("The ntfy topic is 1 to 64 letters, digits, - and _.");
+            return Invalid("ntfyTopic", "The ntfy topic is 1 to 64 letters, digits, - and _.");
         }
 
         if (submitted.Email.Enabled)
@@ -131,16 +136,16 @@ internal static partial class SecurityAlertsAdmin
             // Checked again once only Admins are left, so email can't be saved on with nobody to send to.
             if (submitted.Email.UserIds.Count == 0)
             {
-                return Invalid("Choose at least one admin to email.");
+                return Invalid("emailUserIds", ChooseAdmin);
             }
         }
 
         if ((Quiets(saved, submitted) ||
                 (saved.Webhook.Enabled && (await ChangesAsync(SecurityAlertSettings.WebhookUrlName, typed.WebhookUrl) || await ChangesAsync(SecurityAlertSettings.WebhookSecretName, typed.WebhookSecret))) ||
                 (saved.Ntfy.Enabled && (serverChanged || await ChangesAsync(SecurityAlertSettings.NtfyTopicName, typed.NtfyTopic) || await ChangesAsync(SecurityAlertSettings.NtfyTokenName, typed.NtfyToken)))) &&
-            await confirm(CancellationToken.None) is { } unconfirmed)
+            (call.HighRisk("Alerting less, or somewhere else", HighRefusal) ?? await call.ConfirmAsync(CancellationToken.None)) is { } refused)
         {
-            return unconfirmed;
+            return refused;
         }
 
         submitted.Webhook.Host = url.Length == 0 ? string.Empty : SecurityAlertNetwork.HostOf(url);
@@ -149,11 +154,13 @@ internal static partial class SecurityAlertsAdmin
         await secrets.ApplyAsync(SecurityAlertSettings.WebhookSecretName, typed.WebhookSecret);
         await secrets.ApplyAsync(SecurityAlertSettings.NtfyTopicName, SecretStore.KeepsStored(typed.NtfyTopic) ? null : topic);
         await secrets.ApplyAsync(SecurityAlertSettings.NtfyTokenName, typed.NtfyToken);
-        AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "alerts.settings", Describe(submitted, typed));
+        var changed = ChangedFields.Between(saved, submitted);
+        changed.Remove("anyChannel");
+        AdminAudit.Add(call, "alerts.settings", $"Changed: {ChangedFields.Words(changed)}. {Describe(submitted, typed)}");
         // Switching an app's alerts off is a security event of its own: it's emailed (AuditAlerts).
         foreach (var kind in new[] { SecurityEvent.RiggingAlert, SecurityEvent.ShipAlert }.Where(kind => saved.IsOn(kind) && !submitted.IsOn(kind)))
         {
-            AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), SourceOffAction, $"Switched off {SecurityAlert.Words(kind).ToLowerInvariant()}s");
+            AdminAudit.Add(call, SourceOffAction, $"Switched off {SecurityAlert.Words(kind).ToLowerInvariant()}s");
         }
         await db.SaveChangesAsync();
         return null;
@@ -178,25 +185,25 @@ internal static partial class SecurityAlertsAdmin
     {
         if (!submitted.Email.Enabled)
         {
-            submitted.Email = new() { UserIds = saved.Email.UserIds };
+            submitted.Email = new() { UserIds = saved.Email.UserIds, Other = saved.Email.Other };
         }
 
         if (!submitted.Webhook.Enabled)
         {
-            submitted.Webhook = new() { Host = saved.Webhook.Host, AllowLan = saved.Webhook.AllowLan };
+            submitted.Webhook = new() { Host = saved.Webhook.Host, AllowLan = saved.Webhook.AllowLan, Other = saved.Webhook.Other };
             typed = typed with { WebhookUrl = null, WebhookSecret = null };
         }
 
         if (!submitted.Ntfy.Enabled)
         {
-            submitted.Ntfy = new() { Server = saved.Ntfy.Server, AllowLan = saved.Ntfy.AllowLan };
+            submitted.Ntfy = new() { Server = saved.Ntfy.Server, AllowLan = saved.Ntfy.AllowLan, Other = saved.Ntfy.Other };
             typed = typed with { NtfyTopic = null, NtfyToken = null };
         }
 
         return typed;
     }
 
-    private static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message);
+    private static AdminError Invalid(string field, string message) => ApiBody.FieldError(field, message);
 
     // "Events on: new admin, import; channels on: email (2 admins), webhook (hooks.example.com); webhook secret changed".
     private static string Describe(SecurityAlertSettings settings, SecurityAlertSecrets typed)

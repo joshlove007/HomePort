@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.AdminApi;
 using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.SelfService;
@@ -20,11 +21,14 @@ internal static class MailAdmin
         "The mail password is read from a file. To send it to another server (or trust the uploaded CA), clear the file " +
         "reference and save, then set it again.";
 
+    private const string HighRefusal =
+        "Which server HomePort's email goes through and where its links point is High risk: changing it needs a token with admin:high, or a person.";
+
     public const int TestsPerWindow = 5;
     public static readonly TimeSpan TestWindow = TimeSpan.FromMinutes(10);
 
-    /// <summary>What's wrong with <paramref name="mail"/>, or null. Trims it first.</summary>
-    public static string? Problem(MailSettings mail)
+    /// <summary>What's wrong with <paramref name="mail"/> and in which field, or null. Trims it first.</summary>
+    public static (string Field, string Message)? Problem(MailSettings mail)
     {
         mail.Host = mail.Host.Trim();
         mail.Username = mail.Username.Trim();
@@ -34,85 +38,91 @@ internal static class MailAdmin
         mail.PortalUrl = mail.PortalUrl.Trim();
         if (mail.Host.Length > 0 && Uri.CheckHostName(mail.Host) == UriHostNameType.Unknown)
         {
-            return "The mail server must be a host name or IP address, like smtp.example.com.";
+            return ("host", "The mail server must be a host name or IP address, like smtp.example.com.");
         }
 
         if (mail.Port is < 1 or > 65535)
         {
-            return "The port must be between 1 and 65535.";
+            return ("port", "The port must be between 1 and 65535.");
         }
 
         if (mail.Security is not (MailSettings.SecurityNone or MailSettings.SecurityStartTls or MailSettings.SecurityTls))
         {
-            return "Choose how to secure the connection.";
+            return ("security", "Choose how to secure the connection.");
         }
 
-        if (mail.Username.Length > 256 || mail.Username.Any(char.IsControl) || mail.FromName.Length > 100 || mail.FromName.Any(char.IsControl))
+        var badSender = mail.FromName.Length > 100 || mail.FromName.Any(char.IsControl);
+        if (badSender || mail.Username.Length > 256 || mail.Username.Any(char.IsControl))
         {
-            return "The user name or sender name is too long or has characters that can't be used.";
+            return (badSender ? "fromName" : "username", "The user name or sender name is too long or has characters that can't be used.");
         }
 
         if (mail.Username.Length > 0 && mail.Security == MailSettings.SecurityNone)
         {
-            return "HomePort doesn't send a mail password over an unencrypted connection. Choose STARTTLS or TLS, or leave the user name empty.";
+            return ("username", "HomePort doesn't send a mail password over an unencrypted connection. Choose STARTTLS or TLS, or leave the user name empty.");
         }
 
         if (mail.PasswordFile.Length > 0 && !mail.PasswordFile.StartsWith(SecretStore.FileReferencePrefix, StringComparison.Ordinal))
         {
-            return $"A secret file must look like {SecretStore.FileReferencePrefix}/run/secrets/name.";
+            return ("passwordFile", $"A secret file must look like {SecretStore.FileReferencePrefix}/run/secrets/name.");
         }
 
         if (mail.Host.Length > 0 && !MailAddresses.IsUsable(mail.FromAddress))
         {
-            return "Enter the address emails come from, like homeport@example.com.";
+            return ("fromAddress", "Enter the address emails come from, like homeport@example.com.");
         }
 
         return mail.PortalUrl.Length > 0 && MailSettings.ParseBase(mail.PortalUrl) is null
-            ? "The address for links must be an http(s) address like https://homepage.example.com, without a query."
+            ? ("portalUrl", "The address for links must be an http(s) address like https://homepage.example.com, without a query.")
             : null;
     }
 
-    /// <summary>Saves the settings and the password (masked = unchanged, empty = removed) as an Admin; run inside the page's change scope.</summary>
-    public static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser caller, MailSettings submitted, string? password, Func<CancellationToken, Task<AdminError?>> confirm)
+    /// <summary>Saves the settings and the password (masked = unchanged, empty = removed) as an Admin, for the page and <c>PATCH /settings/mail</c>; run in a transaction.</summary>
+    public static async Task<AdminError?> SaveAsync(AdminCall call, MailSettings submitted, string? password, CancellationToken cancellationToken)
     {
-        if (caller.GroupId != GroupLevels.Admin)
+        if (call.Caller.GroupId != GroupLevels.Admin)
         {
             return new AdminError(StatusCodes.Status403Forbidden, AdminOnly);
         }
 
         if (Problem(submitted) is { } problem)
         {
-            return new AdminError(StatusCodes.Status422UnprocessableEntity, problem);
+            return ApiBody.FieldError(problem.Field, problem.Message);
         }
 
-        var store = services.GetRequiredService<SettingsStore>();
-        var secrets = services.GetRequiredService<SecretStore>();
-        var saved = await store.GetAsync<MailSettings>(MailSettings.Section);
+        var store = call.Services.GetRequiredService<SettingsStore>();
+        var secrets = call.Services.GetRequiredService<SecretStore>();
+        var saved = await store.GetAsync<MailSettings>(MailSettings.Section, cancellationToken);
         if (submitted.Host.Length > 0 && MovesCredential(saved, submitted))
         {
             // The stored password, or the file it's read from, would go to another server or with a weaker check.
-            if (SecretStore.KeepsStored(password) && await secrets.ExistsAsync(MailSettings.PasswordSecret))
+            if (SecretStore.KeepsStored(password) && await secrets.ExistsAsync(MailSettings.PasswordSecret, cancellationToken))
             {
-                return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterPassword);
+                return ApiBody.FieldError("password", ReenterPassword);
             }
 
             if (saved.PasswordFile.Length > 0 && string.Equals(saved.PasswordFile, submitted.PasswordFile, StringComparison.Ordinal))
             {
-                return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterPasswordFile);
+                return ApiBody.FieldError("passwordFile", ReenterPasswordFile);
             }
         }
 
-        if ((Moves(saved, submitted) || !SecretStore.KeepsStored(password)) && await confirm(CancellationToken.None) is { } unconfirmed)
+        if ((Moves(saved, submitted) || !SecretStore.KeepsStored(password)) &&
+            (call.HighRisk("Changing the email server or where its links point", HighRefusal) ?? await call.ConfirmAsync(cancellationToken)) is { } refused)
         {
-            return unconfirmed;
+            return refused;
         }
 
-        await store.SaveAsync(MailSettings.Section, submitted);
-        await secrets.ApplyAsync(MailSettings.PasswordSecret, password);
-        var db = services.GetRequiredService<HomePortDb>();
-        AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "mail.update",
-            SecretStore.KeepsStored(password) ? "Email settings saved" : "Email settings saved; password changed");
-        await db.SaveChangesAsync();
+        await store.SaveAsync(MailSettings.Section, submitted, cancellationToken);
+        await secrets.ApplyAsync(MailSettings.PasswordSecret, password, cancellationToken);
+        var changed = ChangedFields.Between(saved, submitted);
+        if (!SecretStore.KeepsStored(password))
+        {
+            changed.Add(password.Length == 0 ? "password removed" : "password changed");
+        }
+
+        AdminAudit.Add(call, "mail.update", $"Email settings: {ChangedFields.Words(changed)}");
+        await call.Db.SaveChangesAsync(cancellationToken);
         return null;
     }
 

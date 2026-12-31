@@ -328,7 +328,7 @@ public sealed partial class AdminConfirmTests : IDisposable
             {
                 var settings = await store.GetAsync<MailSettings>(MailSettings.Section, Ct);
                 edit(settings);
-                return await MailAdmin.SaveAsync(services, current, settings, password, call.ConfirmAsync);
+                return await MailAdmin.SaveAsync(call, settings, password, Ct);
             }
 
             async Task<AdminError?> Recovery(Action<SelfServiceSettings> edit)
@@ -342,7 +342,7 @@ public sealed partial class AdminConfirmTests : IDisposable
             {
                 var settings = await store.GetAsync<SecurityAlertSettings>(SecurityAlertSettings.Section, Ct);
                 edit(settings);
-                return await SecurityAlertsAdmin.SaveAsync(services, current, settings, new SecurityAlertSecrets(webhook, signing, SecretStore.Masked, ntfy), call.ConfirmAsync);
+                return await SecurityAlertsAdmin.SaveAsync(call, settings, new SecurityAlertSecrets(webhook, signing, SecretStore.Masked, ntfy));
             }
 
             Task<AdminError?> Retention(int days) => AuditRetention.SetDaysAsync(call.Db, current, days, TimeProvider.System, call.ConfirmAsync, Ct);

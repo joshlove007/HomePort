@@ -311,7 +311,7 @@
             var settings = FormSnapshot.Copy(_settings!);
             var typed = new SecurityAlertSecrets(_webhookUrl, _webhookSecret, _ntfyTopic, _ntfyToken);
             await ChangeConfirmedAsync("Somebody who gets these alerts now won't get all of them any more.", call =>
-                SecurityAlertsAdmin.SaveAsync(call.Services, call.Caller, FormSnapshot.Copy(settings), typed, call.ConfirmAsync), "Security alerts saved");
+                SecurityAlertsAdmin.SaveAsync(call, FormSnapshot.Copy(settings), typed), "Security alerts saved");
         }
         finally
         {

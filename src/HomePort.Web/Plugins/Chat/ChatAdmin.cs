@@ -29,19 +29,18 @@ internal static class ChatAdmin
             return ApiBody.FieldError("groupId", "Choose an existing group");
         }
 
-        AdminAudit.Add(call, "chat.settings", caller.GroupId == GroupLevels.Admin
-            ? "Chat: enabled, groupId, messageLoadLimit, retentionDays"
-            : "Chat: enabled, messageLoadLimit, retentionDays");
+        AdminAudit.Add(call, "chat.settings", $"Chat: {ChangedFields.Words(ChangedFields.Between(stored, next))}");
         await store.SaveAsync(ChatSettings.Section, next, cancellationToken);
         return null;
     }
 
-    /// <summary><paramref name="submitted"/>, with the stored group unless the caller is an admin.</summary>
+    /// <summary><paramref name="submitted"/>, with the stored group unless the caller is an admin, and what a newer version stored.</summary>
     internal static ChatSettings Effective(ChatSettings submitted, ChatSettings stored, CurrentUser caller) => new()
     {
         Enabled = submitted.Enabled,
         GroupId = caller.GroupId == GroupLevels.Admin ? submitted.GroupId : stored.GroupId,
         MessageLoadLimit = submitted.MessageLoadLimit,
         RetentionDays = submitted.RetentionDays,
+        Other = stored.Other,
     };
 }
