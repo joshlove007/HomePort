@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Hosting;
 using HomePort.Web.Plugins.Chat;
 using HomePort.Web.Plugins.HealthChecks;
 using HomePort.Web.Plugins.ShuckStop;
@@ -76,7 +77,7 @@ internal sealed partial class PluginScheduler(IServiceScopeFactory scopes, TimeP
             }
         }
 
-        if (time.GetUtcNow() - _lastPrune >= PruneInterval)
+        if (ClockAhead.HasPassed(PruneInterval, _lastPrune, time.GetUtcNow()))
         {
             _lastPrune = time.GetUtcNow();
             await using var scope = scopes.CreateAsyncScope();

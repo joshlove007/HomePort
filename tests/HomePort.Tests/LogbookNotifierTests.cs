@@ -58,6 +58,51 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task An_alert_sent_while_the_clock_ran_ahead_holds_nothing_back()
+    {
+        await ChannelAsync();
+        var source = Source();
+        var critical = new List<long>();
+        await AddAsync(source, "host/a");
+        for (var i = 0; i < LogbookNotifier.HourlyLimit - 1; i++)
+        {
+            await AddAsync(source, "host/other" + i);
+        }
+
+        for (var i = 0; i < LogbookNotifier.CriticalHourlyLimit; i++)
+        {
+            await AddAsync(source, "c" + i, critical: "tier0");
+        }
+
+        var reported = await AddAsync(source, "summed", critical: "tier0", state: LogbookNotify.Reported);
+        await DeliverAsync();
+        await NotifiedAsync(Now.AddDays(40));
+
+        var repeat = await AddAsync(source, "host/a");
+        for (var i = 0; i < LogbookNotifier.CriticalHourlyLimit + 1; i++)
+        {
+            critical.Add(await AddAsync(source, "d" + i, critical: "tier0"));
+        }
+
+        var sent = await DeliverAsync();
+
+        // Neither the repeat, nor the hourly limits, nor the hourly summary wait for the clock.
+        Assert.Equal(LogbookNotify.Sent, await StateAsync(repeat));
+        Assert.Equal(LogbookNotify.Sent, await StateAsync(critical[^2]));
+        Assert.Equal(LogbookNotify.Reported, await StateAsync(critical[^1]));
+        Assert.Contains(sent, a => a.ThrottleKey == "logbook:critical-summary:" + source);
+
+        // A few minutes ahead still count.
+        await NotifiedAsync(Now.AddMinutes(3));
+        var held = await AddAsync(source, "host/a");
+        await DeliverAsync();
+        Assert.Equal(LogbookNotify.Held, await StateAsync(held));
+
+        Task NotifiedAsync(DateTime at) => _factory.UpdateAsync(db => db.LogbookEntries.Where(e => e.Source == source && (e.Notified != null || e.Id == reported))
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.Notified, at), Cancel));
+    }
+
+    [Fact]
     public async Task A_kinds_switch_silences_ordinary_alerts_but_never_critical_ones()
     {
         await ChannelAsync(rigging: false);
