@@ -303,7 +303,7 @@
                                 <OutgoingList Title="Can't be reached now" Results="report.Unreachable" />
                                 @if (_checkedServer)
                                 {
-                                    <OutgoingList Title="On this server" Results="report.OnServer" Gateway="report.Gateway?.ToString()" />
+                                    <OutgoingList Title="On this server" Results="report.OnServer" Gateway="@report.Gateway?.ToString()" />
                                     @if (report.OnServer.Count == 0)
                                     {
                                         <MudText Typo="Typo.body2" Class="mt-3">None of them is at the server's addresses you gave, so nothing stops because of that.</MudText>
@@ -325,6 +325,7 @@
                                             else
                                             {
                                                 <strong>HomePort can't tell which address is Docker's gateway.</strong>
+                                                @(report.Elsewhere ? " None of the server's addresses you gave is in a network of this container, so any gateway it knows could be your router's." : null)
                                                 @(report.Tried.Count > 0 ? $" It tried {string.Join(" and ", report.Tried)}, and nothing there shows that it's your server." : null)
                                                 <text> On the server, <code>docker network inspect</code> with the network's name shows it as "Gateway".</text>
                                             }
@@ -506,6 +507,14 @@
         {
             _busy = false;
         }
+    }
+
+    /// <summary>What the button does, with <paramref name="server"/> filled in.</summary>
+    internal async Task CheckAsync(string server)
+    {
+        _server = server;
+        await CheckAsync();
+        StateHasChanged();
     }
 
     private async Task CheckAsync()
