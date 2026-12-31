@@ -4,6 +4,7 @@
 @inject IServiceScopeFactory Scopes
 @inject NavigationManager Navigation
 @inject HomePortOptions Options
+@inject IDialogService Dialogs
 
 @* The tab editor's Dock part (the Dock spec §10): for an app with a Dock manifest, what it asks for in plain
    words, then pairing with it. For a docked tab: what it was granted, Check again, Check for updates and Undock.
@@ -653,6 +654,23 @@
         return false;
     }
 
+    // What the Admin confirmed with, asked for when it's needed; null when they didn't.
+    private async Task<Confirmation?> ConfirmYouAsync(IServiceProvider services)
+    {
+        var caller = await CallerAsync();
+        Confirmation? given = null;
+        var error = await ConfirmYouDialog.TryAsync(Dialogs, $"{_manifest!.Name} becomes part of HomePort's pages for the people who see this tab.", "Connect", confirmation =>
+        {
+            given = confirmation;
+            return DockConnect.ConfirmAsync(services, caller, confirmation, CancellationToken.None);
+        }, refusal =>
+        {
+            Say(refusal.Message, failed: true);
+            return Task.CompletedTask;
+        });
+        return error is null ? given : null;
+    }
+
     private async Task PairAsync()
     {
         if (!Current())
@@ -664,7 +682,12 @@
         try
         {
             await using var scope = Scopes.CreateAsyncScope();
-            var (url, error) = await DockConnect.StartAsync(scope.ServiceProvider, await CallerAsync(), Host, _manifest!, Request, Tab, CancellationToken.None);
+            if (await ConfirmYouAsync(scope.ServiceProvider) is not { } confirmation)
+            {
+                return;
+            }
+
+            var (url, error) = await DockConnect.StartAsync(scope.ServiceProvider, await CallerAsync(), Host, _manifest!, Request, Tab, confirmation, CancellationToken.None);
             if (url is null)
             {
                 Say(error!, failed: true);
@@ -691,7 +714,12 @@
         try
         {
             await using var scope = Scopes.CreateAsyncScope();
-            var outcome = await DockConnect.ConnectManuallyAsync(scope.ServiceProvider, await CallerAsync(), Host, _manifest!, Request, Tab, CancellationToken.None);
+            if (await ConfirmYouAsync(scope.ServiceProvider) is not { } confirmation)
+            {
+                return;
+            }
+
+            var outcome = await DockConnect.ConnectManuallyAsync(scope.ServiceProvider, await CallerAsync(), Host, _manifest!, Request, Tab, confirmation, CancellationToken.None);
             Say(outcome.Message, !outcome.Succeeded);
             if (outcome.Succeeded)
             {
@@ -762,10 +790,17 @@
     private async Task UseUpdateAsync()
     {
         await using var scope = Scopes.CreateAsyncScope();
-        var error = await DockConnect.UseManifestAsync(scope.ServiceProvider, await CallerAsync(), Tab.Id, _fresh!, Host, CancellationToken.None);
-        Say(error?.Message ?? "Updated.", error is not null);
+        var caller = await CallerAsync();
+        var error = await ConfirmYouDialog.TryAsync(Dialogs, $"{_fresh!.Name} opens at another address now.", "Use it",
+            confirmation => DockConnect.UseManifestAsync(scope.ServiceProvider, caller, Tab.Id, _fresh, Host, confirmation, CancellationToken.None),
+            refusal =>
+            {
+                Say(refusal.Message, failed: true);
+                return Task.CompletedTask;
+            });
         if (error is null)
         {
+            Say("Updated.", failed: false);
             _update = null;
             await Saved.InvokeAsync(true);
         }

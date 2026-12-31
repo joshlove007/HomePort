@@ -242,7 +242,7 @@ public sealed class GateSignInTests
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-            Assert.Null(await GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form));
+            Assert.Null(await GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form, Confirmed.Done));
             Assert.Null(await GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, true, null));
         }
 

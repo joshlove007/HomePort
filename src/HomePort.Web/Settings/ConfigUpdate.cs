@@ -176,6 +176,14 @@ internal static class ConfigUpdate
                 return error;
             }
 
+            // The key and admin tokens have nobody to ask. What asks a person is theirs only as far as a config:write token
+            // goes; sent back unchanged, or masked, it's no change.
+            if (!person && !caller.IsScopedToken && plan.Changed.FirstOrDefault(key => NeedsProof(key) && !ScopedTokenMay(key)) is { } key)
+            {
+                return new AdminError(StatusCodes.Status403Forbidden,
+                    $"{key} can't be changed with the API key or an API token. An Admin changes it on HomePort's admin pages, or here signed in, with {PasswordField}.");
+            }
+
             if (person && plan.Changed.Any(NeedsProof) &&
                 (confirmation.Error ?? await SignInProof.StillAsync(db, caller, confirmation.Stamp, cancellationToken)) is { } unconfirmed)
             {

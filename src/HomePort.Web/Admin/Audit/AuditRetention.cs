@@ -77,7 +77,7 @@ internal sealed partial class AuditRetention(IServiceScopeFactory scopes, TimePr
         db.AuditLog.Where(a => a.Time < cutoff).OrderBy(a => a.Time).ThenBy(a => a.Id).Take(BatchSize);
 
     /// <summary>Changes the retention period. Admins only: a co-admin could otherwise erase the record of what they did.</summary>
-    internal static async Task<AdminError?> SetDaysAsync(HomePortDb db, CurrentUser caller, int days, TimeProvider time, CancellationToken cancellationToken)
+    internal static async Task<AdminError?> SetDaysAsync(HomePortDb db, CurrentUser caller, int days, TimeProvider time, Func<CancellationToken, Task<AdminError?>> confirm, CancellationToken cancellationToken)
     {
         if (caller.GroupId != GroupLevels.Admin)
         {
@@ -94,6 +94,12 @@ internal sealed partial class AuditRetention(IServiceScopeFactory scopes, TimePr
         if (settings.RetentionDays == days)
         {
             return null;
+        }
+
+        // 0 keeps everything.
+        if (days != 0 && (settings.RetentionDays == 0 || days < settings.RetentionDays) && await confirm(CancellationToken.None) is { } unconfirmed)
+        {
+            return unconfirmed;
         }
 
         AdminAudit.Add(db, caller, time, "audit.retention", $"{settings.RetentionDays} to {days} day(s)");

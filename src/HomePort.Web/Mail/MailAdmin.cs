@@ -73,7 +73,7 @@ internal static class MailAdmin
     }
 
     /// <summary>Saves the settings and the password (masked = unchanged, empty = removed) as an Admin; run inside the page's change scope.</summary>
-    public static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser caller, MailSettings submitted, string? password)
+    public static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser caller, MailSettings submitted, string? password, Func<CancellationToken, Task<AdminError?>> confirm)
     {
         if (caller.GroupId != GroupLevels.Admin)
         {
@@ -102,6 +102,11 @@ internal static class MailAdmin
             }
         }
 
+        if ((Moves(saved, submitted) || !SecretStore.KeepsStored(password)) && await confirm(CancellationToken.None) is { } unconfirmed)
+        {
+            return unconfirmed;
+        }
+
         await store.SaveAsync(MailSettings.Section, submitted);
         await secrets.ApplyAsync(MailSettings.PasswordSecret, password);
         var db = services.GetRequiredService<HomePortDb>();
@@ -110,6 +115,11 @@ internal static class MailAdmin
         await db.SaveChangesAsync();
         return null;
     }
+
+    // Password reset links go through this server and point at this address. Only the sender's name and address don't matter.
+    private static bool Moves(MailSettings before, MailSettings after) =>
+        MovesCredential(before, after) || before.UseCustomCertificate != after.UseCustomCertificate || before.Username != after.Username ||
+        before.PasswordFile != after.PasswordFile || before.PortalUrl.Trim() != after.PortalUrl;
 
     /// <summary>
     /// The credential-binding rule (<see cref="Settings.CredentialBindings"/>) for the mail server: the stored password

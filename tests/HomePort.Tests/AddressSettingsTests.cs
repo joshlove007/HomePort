@@ -46,7 +46,7 @@ public sealed class AddressSettingsTests : IDisposable
     {
         var user = await factory.AddUserAsync("address-admin-" + Guid.NewGuid().ToString("N")[..6], group);
         await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = stepUp }, Ct));
-        return new CurrentUser(user.Id, user.Username, group, null);
+        return stepUp ? new CurrentUser(user.Id, user.Username, group, "address-page") : Confirmed.Caller(factory.Services, user, group);
     }
 
     private static async Task<(AdminError? Error, AddressCheck? Check)> SaveAsync(HomePortFactory factory, CurrentUser admin, AddressEdit edit, string host = "old.example.com")
@@ -267,7 +267,7 @@ public sealed class AddressSettingsTests : IDisposable
         client.DefaultRequestHeaders.Add("Accept", "text/html");
         var token = System.Text.RegularExpressions.Regex.Match(await client.GetStringAsync(new Uri("/admin/address", UriKind.Relative), Ct),
             """name="__RequestVerificationToken" value="([^"]+)""").Groups[1].Value;
-        Assert.Null((await SaveAsync(factory, new CurrentUser(user.Id, user.Username, GroupLevels.Admin, null), Set(new AddressValues { PublicUrl = wrong }), "localhost")).Error);
+        Assert.Null((await SaveAsync(factory, Confirmed.Caller(factory.Services, user), Set(new AddressValues { PublicUrl = wrong }), "localhost")).Error);
         var pending = (await RowAsync(factory)).Pending!;
 
         using var page = await client.GetAsync(new Uri("/admin/address", UriKind.Relative), Ct);
@@ -592,7 +592,7 @@ public sealed class AddressSettingsTests : IDisposable
         await AdminAsync(factory);
         using var client = await factory.SignedInClientAsync(user);
         client.DefaultRequestHeaders.Add("Origin", "http://localhost");
-        await SaveAsync(factory, new CurrentUser(user.Id, user.Username, GroupLevels.Admin, null), Set(new AddressValues { PublicUrl = "http://localhost" }), "localhost");
+        await SaveAsync(factory, Confirmed.Caller(factory.Services, user), Set(new AddressValues { PublicUrl = "http://localhost" }), "localhost");
         var id = (await RowAsync(factory)).Pending!.Id;
 
         var page = await client.GetStringAsync(new Uri("/admin/address", UriKind.Relative), Ct);
@@ -713,8 +713,16 @@ public sealed class AddressSettingsTests : IDisposable
         var edit = Set(new AddressValues { PublicUrl = New });
 
         Assert.Equal("stepup.needs-2fa", (await SaveAsync(factory, admin, edit)).Error!.Code);
+        // A password alone doesn't do while a second factor is asked for.
+        Confirmed.Again(factory.Services, admin);
+        Assert.Equal("stepup.needs-2fa", (await SaveAsync(factory, admin, edit)).Error!.Code);
         Assert.Equal(403, (await SaveAsync(factory, await AdminAsync(factory, group: GroupLevels.CoAdmin), edit)).Error!.Status);
+
+        // Without one it's needed.
+        var confirmed = await AdminAsync(factory);
+        Assert.Equal("stepup.needs-2fa", (await SaveAsync(factory, confirmed with { SessionId = "another-session" }, edit)).Error!.Code);
         Assert.Equal(Old, Options(factory).PublicUrl);
+        Assert.Null((await SaveAsync(factory, confirmed, edit)).Error);
     }
 
     [Fact]

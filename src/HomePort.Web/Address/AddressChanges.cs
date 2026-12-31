@@ -95,7 +95,7 @@ internal sealed partial class AddressChanges(
         }
 
         // Last, since a code works once.
-        if (!call.IsToken && await FreshCode.RequireAsync(call, code, "address-code", cancellationToken) is { } notThem)
+        if (await call.ConfirmSecondStepAsync(code, cancellationToken) is { } notThem)
         {
             return (notThem, check);
         }
@@ -143,7 +143,7 @@ internal sealed partial class AddressChanges(
             return refused;
         }
 
-        if (!call.IsToken && await FreshCode.RequireAsync(call, code, "address-code", cancellationToken) is { } notThem)
+        if (await call.ConfirmSecondStepAsync(code, cancellationToken) is { } notThem)
         {
             return notThem;
         }

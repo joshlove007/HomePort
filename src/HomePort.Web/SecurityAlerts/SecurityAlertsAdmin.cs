@@ -60,7 +60,8 @@ internal static partial class SecurityAlertsAdmin
     /// that's off keeps what was saved for it, secrets and chosen admins included: the page folds its fields away, so
     /// nothing typed there is checked or saved (<see cref="KeepChannelsThatAreOff"/>).
     /// </summary>
-    public static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser caller, SecurityAlertSettings submitted, SecurityAlertSecrets typed)
+    public static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser caller, SecurityAlertSettings submitted, SecurityAlertSecrets typed,
+        Func<CancellationToken, Task<AdminError?>> confirm)
     {
         if (caller.GroupId != GroupLevels.Admin)
         {
@@ -128,6 +129,13 @@ internal static partial class SecurityAlertsAdmin
             }
         }
 
+        if ((Quiets(saved, submitted) || (saved.Webhook.Enabled && !SecretStore.KeepsStored(typed.WebhookUrl) && url != await secrets.GetAsync(SecurityAlertSettings.WebhookUrlName)) ||
+                (saved.Ntfy.Enabled && (serverChanged || (!SecretStore.KeepsStored(typed.NtfyTopic) && topic != await secrets.GetAsync(SecurityAlertSettings.NtfyTopicName))))) &&
+            await confirm(CancellationToken.None) is { } unconfirmed)
+        {
+            return unconfirmed;
+        }
+
         submitted.Webhook.Host = url.Length == 0 ? string.Empty : SecurityAlertNetwork.HostOf(url);
         await store.SaveAsync(SecurityAlertSettings.Section, submitted);
         await secrets.ApplyAsync(SecurityAlertSettings.WebhookUrlName, SecretStore.KeepsStored(typed.WebhookUrl) ? null : url);
@@ -143,6 +151,13 @@ internal static partial class SecurityAlertsAdmin
         await db.SaveChangesAsync();
         return null;
     }
+
+    // Whether somebody who heard about something wouldn't any more. A channel's other address counts too (SaveAsync).
+    private static bool Quiets(SecurityAlertSettings before, SecurityAlertSettings after) =>
+        Enum.GetValues<SecurityEvent>().Any(kind => kind != SecurityEvent.Test && before.IsOn(kind) && !after.IsOn(kind)) ||
+        after.FailedSignInCount > before.FailedSignInCount || after.FailedSignInMinutes < before.FailedSignInMinutes ||
+        (before.Email.Enabled && (!after.Email.Enabled || before.Email.UserIds.Except(after.Email.UserIds).Any())) ||
+        (before.Webhook.Enabled && !after.Webhook.Enabled) || (before.Ntfy.Enabled && !after.Ntfy.Enabled);
 
     /// <summary>
     /// Puts back the saved channel, but for being off, when it's off, and keeps its secrets as stored: email its chosen

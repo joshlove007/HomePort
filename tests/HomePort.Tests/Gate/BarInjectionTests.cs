@@ -926,13 +926,13 @@ public sealed class BarSettingsTests : IClassFixture<HomePortFactory>
         var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
         var options = new HomePort.Web.Hosting.HomePortOptions { PublicUrl = "https://portal.example.com" };
         var form = new GateAppForm { Host = "button.example.com", BackendUrl = "http://192.168.1.10:8989" };
-        Assert.Null(await ChangeAsync(db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form)));
+        Assert.Null(await ChangeAsync(db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form, Confirmed.Done)));
         var id = await QueryAsync(db => db.GatedApps.Where(a => a.Host == "button.example.com").Select(a => a.Id).SingleAsync(Cancel));
         Assert.False(await QueryAsync(db => db.GatedApps.Where(a => a.Id == id).Select(a => a.InjectBar).SingleAsync(Cancel)));
 
         form.Id = id;
         form.InjectBar = true;
-        Assert.Null(await ChangeAsync(db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form)));
+        Assert.Null(await ChangeAsync(db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form, Confirmed.Done)));
 
         var audit = await QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Action == "gate.app.update").OrderBy(a => a.Id).Select(a => a.Detail).ToListAsync(Cancel));
         Assert.Contains("InjectBar", audit[^1], StringComparison.Ordinal);
@@ -947,12 +947,12 @@ public sealed class BarSettingsTests : IClassFixture<HomePortFactory>
         var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
         var options = new HomePort.Web.Hosting.HomePortOptions { PublicUrl = "https://portal.example.com" };
         var form = new GateAppForm { Host = "style.example.com", BackendUrl = "http://192.168.1.10:8989", Bar = GateBarChoice.Pill };
-        Assert.Null(await ChangeAsync(db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form)));
+        Assert.Null(await ChangeAsync(db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form, Confirmed.Done)));
         form.Id = await QueryAsync(db => db.GatedApps.Where(a => a.Host == "style.example.com").Select(a => a.Id).SingleAsync(Cancel));
 
         form.Bar = GateBarChoice.TopBar;
         form.BarPushDown = false;
-        Assert.Null(await ChangeAsync(db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form)));
+        Assert.Null(await ChangeAsync(db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form, Confirmed.Done)));
 
         var app = await QueryAsync(db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Id == form.Id, Cancel));
         var audit = await QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Action == "gate.app.update").OrderBy(a => a.Id).Select(a => a.Detail).ToListAsync(Cancel));
@@ -993,7 +993,7 @@ public sealed class BarSettingsTests : IClassFixture<HomePortFactory>
         });
         const string file = """{ "format": "homeport-gate/1", "apps": [ { "host": "import-bar.example.com", "upstream": "http://192.168.1.12:80", "mode": "lan" } ] }""";
 
-        var error = await ChangeAsync(async db => (await GateImport.ImportAsync(db, caller, TimeProvider.System, options, file)).Error);
+        var error = await ChangeAsync(async db => (await GateImport.ImportAsync(db, caller, TimeProvider.System, options, file, Confirmed.Done)).Error);
 
         Assert.Null(error);
         var app = await QueryAsync(db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Host == "import-bar.example.com", Cancel));

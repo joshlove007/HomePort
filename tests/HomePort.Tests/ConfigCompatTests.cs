@@ -469,7 +469,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
     {
         using var client = _factory.AnonymousClient();
         var apiKey = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GenerateApiKeyAsync(Cancel));
-        var rotation = new { oidcSynologyClientSecret = "synthetic-same-secret", oidcSynologyClientSecretExpires = "2028-02-29" };
+        var rotation = new { oidcSynologyClientSecret = "synthetic-same-secret", oidcEntraClientSecretExpires = "2028-02-29" };
         (await PutWithKeyAsync(client, apiKey, rotation)).AssertSuccess("Config items updated");
         var row = await _factory.QueryAsync(db => db.Secrets.AsNoTracking().SingleAsync(s => s.Name == "oidc.synology.clientSecret", Cancel));
         var audits = (await _factory.AuditAsync("config.update")).Count;

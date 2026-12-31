@@ -125,7 +125,7 @@
                         {
                             <MudCheckBox T="bool" @bind-Value="_accepted" Color="Color.Primary" Label="I understand, change it anyway" />
                         }
-                        <StepUpField @ref="_stepUp" @bind-Code="_code" @bind-Ready="_ready" ConfirmLabel="Yes, try these settings" />
+                        <StepUpField SecondStep="true" ForSettings="true" @ref="_stepUp" @bind-Code="_code" @bind-Ready="_ready" ConfirmLabel="Yes, try these settings" />
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="SaveAsync" id="hp-address-save"
                                    Disabled="@(_busy || !_ready || (_check.Warnings.Count > 0 && !_accepted))">Try for two minutes</MudButton>
                     }

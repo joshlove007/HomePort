@@ -265,11 +265,17 @@
         _busy = true;
         try
         {
-            return await ChangeInScopeAsync(async (services, caller) =>
+            return await ChangeConfirmedAsync("The portal may then show these sites inside its pages.", async call =>
             {
+                var (services, caller) = (call.Services, call.Caller);
                 var store = services.GetRequiredService<SettingsStore>();
                 var stored = await store.GetAsync<Dictionary<string, System.Text.Json.Nodes.JsonNode?>>(PortalSettings.Section);
                 var before = await store.GetAsync<PortalSettings>(PortalSettings.Section);
+                if (AllowsMoreFrames(before, edited) && await call.ConfirmAsync(CancellationToken.None) is { } unconfirmed)
+                {
+                    return unconfirmed;
+                }
+
                 stored["navigationStyle"] = PortalNavigation.Resolve(edited.NavigationStyle, null);
                 stored["unsortedTabs"] = edited.UnsortedAtBottom ? "bottom" : "top";
                 stored["expandCategoriesByDefault"] = edited.ExpandCategoriesByDefault;
@@ -291,6 +297,11 @@
             _busy = false;
         }
     }
+
+    /// <summary>Whether a site is new on the list, or any site may be framed again.</summary>
+    internal static bool AllowsMoreFrames(PortalSettings before, PortalSettings after) =>
+        (before.LimitsFrameSources && !after.LimitsFrameSources) ||
+        after.ExtraFrameSources().Except(before.ExtraFrameSources(), StringComparer.OrdinalIgnoreCase).Any();
 
     /// <summary>The frame sources part of the audit entry: what the setting went from and to, and the list when it changed.</summary>
     internal static string FrameSourcesAudit(PortalSettings before, string frameSources, IReadOnlyList<string> extra)

@@ -161,7 +161,8 @@ else
         _busy = true;
         try
         {
-            await ChangeInScopeAsync((services, caller) => SaveAsync(services, caller, Time, changed), "User attributes saved");
+            await ChangeConfirmedAsync("These decide which names and email addresses people get. Password reset links go to those addresses.",
+                call => SaveAsync(call.Services, call.Caller, Time, changed, call.ConfirmAsync), "User attributes saved");
         }
         finally
         {
@@ -216,11 +217,16 @@ else
     };
 
     /// <summary>Saves the checked mappings (<see cref="Problem"/>) together; Admins only.</summary>
-    internal static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser caller, TimeProvider time, IReadOnlyList<SourceMapping> changed)
+    internal static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser caller, TimeProvider time, IReadOnlyList<SourceMapping> changed, Func<CancellationToken, Task<AdminError?>> confirm)
     {
         if (caller.GroupId != GroupLevels.Admin)
         {
             return OnlyAdmins;
+        }
+
+        if (await confirm(CancellationToken.None) is { } unconfirmed)
+        {
+            return unconfirmed;
         }
 
         var store = services.GetRequiredService<SettingsStore>();

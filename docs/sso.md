@@ -515,9 +515,8 @@ Some actions ask a signed-in Admin to confirm it's them, however old their sessi
 loosening these settings, and the sign-in changes [below](#what-else-asks-for-it). **Admin > Sign-in > Confirming
 sensitive actions** (Admins only) sets how:
 
-- **Ask for a second factor** (on by default). Off: approving a plan, HomePort's certificates and its address only ask you
-  to tick a box, so one stray click does nothing. What changes who can sign in still asks who you are, without a second
-  step: see [below](#what-else-asks-for-it).
+- **Ask for a second factor** (on by default). Off: approving a High-risk plan, HomePort's address, its https and its
+  certificates take your password or a fresh sign-in instead of a second step, like everything [below](#what-else-asks-for-it).
 - **Accept single sign-on MFA instead of a HomePort code** (on by default), and how long it **counts for**: 15 minutes,
   1 hour (default), 12 hours or the whole session.
 
@@ -562,9 +561,11 @@ What changes who can sign in asks for this whether **Ask for a second factor** i
   HomePort code at Account › Security within 10 minutes, or use the [`admin` command](admin-cli.md) on the server. While
   **Ask for a second factor** is off, a sign-in of the last 10 minutes is enough for the sign-in settings.
 
-While HomePort follows SHIP, only SHIP counts, not a password.
+While HomePort follows SHIP, only SHIP counts, not a password. The [Local account](#the-local-account) uses its HomePort
+code. When the directory that checks your password doesn't answer, HomePort says so: a HomePort code or a sign-in at a
+linked provider still works, and so does the [`admin` command](admin-cli.md) on the server.
 
-**The sign-in settings.** Single sign-on counts for as long as you set above, and one confirmation covers every save within
+**The settings.** Single sign-on counts for as long as you set above, and one confirmation covers every save within
 its 10 minutes:
 
 - **Saving a sign-in provider**: any change to its settings or client secret, SHIP setup included. Saving it unchanged
@@ -579,6 +580,16 @@ its 10 minutes:
   last and which hosts people may return to. What the sign-in page says and links to doesn't ask. `PUT /api/v2/config`
   with a session asks for the same as `current_password` or `code`, and for every key but the portal's and the homepage's.
 - **Admin › App sign-on** for Jellyfin and Seerr, which get people's passwords when they sign in.
+- **Where things go that people type or send**: a new gate app, another host or address for one (also through its tab's app
+  address, an import of gate rules and an agent's plan), passing the Organizr-compatible cookie or more cookies to it, sending
+  it the identity headers, accepting any certificate from it. Its name, icon, order and who gets in don't ask, nor does turning something off.
+- **Connecting an app through the Dock**, and **Approve again**, before the app is asked; and taking an update that moves
+  the app's page. **Check for updates** doesn't ask.
+- **The email server** when it moves or its password changes, **User attributes**, a new host or sign-in address for
+  **Forward auth**, a **CA certificate** for the homepage apps, and **another site the portal may show in a frame**.
+- **Recovery & sign-up** when it lets more people do something, and **Admin or Co-Admin as the group new accounts start in**.
+- **What's written down**: a shorter time to keep the audit log, turning off a security alert or where alerts go, and
+  sending them to another webhook or ntfy address.
 - **Linking a sign-in to an Admin or Co-Admin account.** The page checks it. Every link carries a one-time ticket for this
   session and provider, good for 5 minutes. If the provider can't be reached, the ticket isn't used up: **Try again**
   on the error page repeats the link.
