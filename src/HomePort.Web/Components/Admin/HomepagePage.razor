@@ -60,7 +60,7 @@
                             }
                             else
                             {
-                                <WidgetRowControls Title="@context.Title" Enabled="context.Enabled" GroupId="context.GroupId" RefreshSeconds="context.RefreshSeconds" DefaultRefreshSeconds="context.Widget?.Attribute.RefreshSeconds" GroupChoices="_groupChoices" EnabledChanged="enabled => SetEnabledAsync(context, enabled)"
+                                <WidgetRowControls @key="Refusals" Title="@context.Title" Enabled="context.Enabled" GroupId="context.GroupId" RefreshSeconds="context.RefreshSeconds" DefaultRefreshSeconds="context.Widget?.Attribute.RefreshSeconds" GroupChoices="_groupChoices" EnabledChanged="enabled => SetEnabledAsync(context, enabled)"
                                                    GroupChanged="groupId => SetGroupAsync(context, groupId)" RefreshChanged="seconds => SetRefreshAsync(context, seconds)" />
                             }
                             @* Always there, so the controls of a widget without settings (Welcome) line up with the others. *@
@@ -209,6 +209,8 @@
 
     // The widget's own logo (the one its homepage card shows); the generic icon when dashboard-icons doesn't have it.
     private static TabIcon Logo(WidgetRow row) => row.Widget is { } widget ? TabIcons.Known(widget.Icon) : TabIcon.Fallback;
+
+    private protected override bool ReloadsWhenRefused => true;
 
     private protected override async Task LoadAsync()
     {

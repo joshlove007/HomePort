@@ -98,6 +98,27 @@ internal static partial class TabUrls
     private static partial Regex Variable();
 
     /// <summary>
+    /// Whether <paramref name="url"/> is an address to save on a tab: http(s) with a host, or a path on this site
+    /// (<c>/app</c>). Anything else a browser would look for under HomePort's own address, and show HomePort again.
+    /// Variables may stand for any part of it but the start.
+    /// </summary>
+    public static bool IsAddress(string url)
+    {
+        url = Variable().Replace(url.Trim(), "x");
+        if (Safe(url) is null)
+        {
+            return false;
+        }
+
+        var absolute = url.StartsWith("//", StringComparison.Ordinal) ? "https:" + url : url;
+        return absolute.StartsWith('/') ||
+               (SchemeAndHost().IsMatch(absolute) && Uri.TryCreate(absolute, UriKind.Absolute, out var parsed) && parsed.Host.Length > 0);
+    }
+
+    [GeneratedRegex(@"^https?://[^/?#\s]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SchemeAndHost();
+
+    /// <summary>
     /// The URL if a browser may be sent there: http(s) or relative. Anything else (<c>javascript:</c>, <c>data:</c>,
     /// control characters) gives null, so a bad tab is left out instead of becoming a script link.
     /// </summary>

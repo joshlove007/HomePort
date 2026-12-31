@@ -135,7 +135,7 @@ else
                         <span class="hp-list-col hp-col-who" title="@Who(context)">@Who(context)</span>
                         <span @onclick:stopPropagation="true">
                             <MudTooltip Text="@(context.Enabled ? "In the menu" : "Hidden from everyone")">
-                                <MudSwitch T="bool" Value="context.Enabled" ValueChanged="enabled => SetEnabledAsync(context, enabled)" Color="Color.Primary"
+                                <MudSwitch @key="Refusals" T="bool" Value="context.Enabled" ValueChanged="enabled => SetEnabledAsync(context, enabled)" Color="Color.Primary"
                                            aria-label="@($"{context.Name} enabled")" />
                             </MudTooltip>
                         </span>
@@ -234,6 +234,8 @@ else
     private Task AddCategoryAsync() => _categoriesSection?.AddAsync() ?? Task.CompletedTask;
 
     public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+
+    private protected override bool ReloadsWhenRefused => true;
 
     private protected override async Task LoadAsync()
     {
@@ -359,6 +361,13 @@ else
         await OpenDialogAsync(copy, isNew: false);
     }
 
+    // For the dialog: the page has to be drawn again as well, since what happens in a dialog isn't one of its own events.
+    private async Task ReloadAsync()
+    {
+        await LoadAsync();
+        StateHasChanged();
+    }
+
     private async Task OpenDialogAsync(Tab tab, bool isNew)
     {
         var address = new AppAddressState();
@@ -371,7 +380,7 @@ else
             { d => d.Address, address },
             { d => d.IsAdmin, Caller.GroupId == GroupLevels.Admin },
             { d => d.Save, async () => await SaveAsync(tab, isNew, address) is null },
-            { d => d.Reload, LoadAsync },
+            { d => d.Reload, ReloadAsync },
         };
         await Dialogs.ShowAsync<TabDialog>(isNew ? "Add tab" : $"Edit {tab.Name}", parameters,
             new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseButton = true });

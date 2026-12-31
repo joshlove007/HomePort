@@ -207,7 +207,7 @@
             }
             else
             {
-                Snackbar.Add(error.Message, Severity.Error);
+                await ShowRefusalAsync(error);
             }
         }
         catch (Exception)

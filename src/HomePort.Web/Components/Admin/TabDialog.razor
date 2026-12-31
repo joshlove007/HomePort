@@ -164,7 +164,7 @@
                             </MudItem>
                             <MudItem xs="12" sm="6">
                                 <MudTextField @bind-Value="Tab.LocalUrl" Label="Address on the local network" Variant="Variant.Outlined" Margin="Margin.Dense"
-                                              HelperText="Used instead of the address above at home (optional)" />
+                                              Error="LocalUrlError is not null" ErrorText="@LocalUrlError" HelperText="Used instead of the address above at home (optional)" />
                             </MudItem>
                             <MudItem xs="12" sm="6" Class="d-flex flex-column justify-center">
                                 <MudSwitch T="bool" Value="Tab.IsDefault && OpensInPortal" ValueChanged="on => Tab.IsDefault = on" Disabled="!OpensInPortal"
@@ -418,7 +418,13 @@
 
     private string? NameError => Shows(nameof(Tab.Name)) && string.IsNullOrWhiteSpace(Tab.Name) ? "Give the tab a name" : null;
 
-    private string? UrlError => Shows(nameof(Tab.Url)) && TabRules.CheckUrls(Tab) is not null ? "Add the app's address" : null;
+    private string? UrlError => Shows(nameof(Tab.Url)) && TabRules.CheckUrls(Tab) is not null
+        ? string.IsNullOrWhiteSpace(Tab.Url) && string.IsNullOrWhiteSpace(Tab.LocalUrl) ? "Add the app's address"
+            : TabRules.IsAddressOrEmpty(Tab.Url) ? null : TabRules.AddressMessage
+        : null;
+
+    private string? LocalUrlError => Shows(nameof(Tab.LocalUrl)) && Tab.Type != TabType.Internal && !TabRules.IsAddressOrEmpty(Tab.LocalUrl)
+        ? TabRules.AddressMessage : null;
 
     private string? IconError => _submitted && TabRules.CheckImage(Tab.Image) is not null ? "Choose an icon" : null;
 
@@ -631,7 +637,9 @@
     private async Task SaveAsync()
     {
         _submitted = true;
-        if (NameError is not null || UrlError is not null || IconError is not null || NotPairedYet)
+        // Its message has to be seen.
+        _advancedOpen |= LocalUrlError is not null;
+        if (NameError is not null || UrlError is not null || LocalUrlError is not null || IconError is not null || NotPairedYet)
         {
             return;
         }

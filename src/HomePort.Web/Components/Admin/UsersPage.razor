@@ -87,7 +87,7 @@
                         }
                     </div>
                     @* The user name under the display name: what people sign in with and other apps see. *@
-                    <div class="hp-access-person-email">
+                    <div class="hp-access-person-email" title="@context.User.Email">
                         <span class="hp-access-person-username">@context.User.Username</span>
                         <span aria-hidden="true"> · </span>
                         <span>@(string.IsNullOrEmpty(context.User.Email) ? "No email" : context.User.Email)</span>

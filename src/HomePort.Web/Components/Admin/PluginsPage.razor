@@ -40,7 +40,7 @@
                         </div>
                         <span class="hp-list-col"><StatusBadge Status="state.Status" Label="@state.Label" Detail="@state.Detail" /></span>
                         <span @onclick:stopPropagation="true">
-                            <MudSwitch T="bool" Value="state.Enabled" ValueChanged="on => SetEnabledAsync(item, plugin, on)" Disabled="_busy" Color="Color.Primary"
+                            <MudSwitch @key="Refusals" T="bool" Value="state.Enabled" ValueChanged="on => SetEnabledAsync(item, plugin, on)" Disabled="_busy" Color="Color.Primary"
                                        aria-label="@($"{item.Title} on")" />
                         </span>
                         <span class="hp-list-actions">

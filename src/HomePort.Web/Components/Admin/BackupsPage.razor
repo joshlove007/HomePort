@@ -384,7 +384,7 @@
     private Task BackUpNowAsync() => RunAsync(async () =>
     {
         var (backup, error) = await InScopeAsync(services => BackupsAdmin.CreateBackupAsync(services, Caller, CancellationToken.None));
-        Report(error, backup is null ? null : "Backup made");
+        await ReportAsync(error, backup is null ? null : "Backup made");
         await RefreshAsync();
     });
 
@@ -399,7 +399,7 @@
         }
 
         var error = await InScopeAsync(services => BackupsAdmin.DeleteBackupAsync(services, Caller, row.Name, CancellationToken.None));
-        Report(error, "Backup deleted");
+        await ReportAsync(error, "Backup deleted");
         await RefreshAsync();
     });
 
@@ -407,7 +407,7 @@
     {
         var submitted = _form.Submit();
         var error = await InScopeAsync(services => BackupsAdmin.SaveSettingsAsync(services, Caller, submitted, CancellationToken.None));
-        Report(error, "Backup settings saved");
+        await ReportAsync(error, "Backup settings saved");
         if (error is null)
         {
             _form.Saved(submitted);
@@ -504,7 +504,7 @@
         }
 
         var (_, error) = await InScopeAsync(services => BackupsAdmin.StageAsync(services, Caller, _upload!, CancellationToken.None));
-        Report(error, "Restore staged: restart HomePort to finish");
+        await ReportAsync(error, "Restore staged: restart HomePort to finish");
         if (error is null)
         {
             _upload?.Dispose();
@@ -519,13 +519,17 @@
     private Task CancelStagedAsync() => RunAsync(async () =>
     {
         var error = await InScopeAsync(services => BackupsAdmin.CancelStagedAsync(services, Caller, CancellationToken.None));
-        Report(error, "Staged restore cancelled");
+        await ReportAsync(error, "Staged restore cancelled");
         await RefreshAsync();
     });
 
-    private void Report(AdminError? error, string? success)
+    private async Task ReportAsync(AdminError? error, string? success)
     {
-        if (error is not null)
+        if (error == AdminError.NotAuthorized)
+        {
+            await ShowRefusalAsync(error);
+        }
+        else if (error is not null)
         {
             Snackbar.Add(error.Message, Severity.Warning);
         }

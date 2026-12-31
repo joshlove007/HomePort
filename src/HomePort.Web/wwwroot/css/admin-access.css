@@ -175,6 +175,49 @@
   white-space: nowrap;
 }
 
+/* The hidden "Actions" heading is positioned against this, so it can't make the page itself scroll sideways. */
+.hp-access-table .mud-table-container {
+  position: relative;
+}
+
+/* A table wider than its card scrolls sideways under its last column, so a row's actions are always in reach. (Below 960px
+   the rows are cards.) */
+@media (min-width: 960px) {
+  .hp-access-table .mud-table-cell:last-child {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    background: var(--mud-palette-surface);
+  }
+
+  .hp-access-table .mud-table-body .mud-table-row:hover > .mud-table-cell:last-child {
+    background: linear-gradient(var(--mud-palette-table-hover), var(--mud-palette-table-hover)) var(--mud-palette-surface);
+  }
+}
+
+/* In a card, a long address is cut short instead of making the card, and its buttons, wider than the screen. */
+@media (max-width: 959.98px) {
+  .hp-access-table .mud-table-cell[data-label="Person"] .hp-access-person-email {
+    max-width: min(60vw, 20rem);
+  }
+}
+
+/* Next to the admin menu on a small laptop: closer columns, and a long address is cut short (its title has it all). */
+@media (min-width: 960px) and (max-width: 1279.98px) {
+  .hp-access-table .mud-table-cell {
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+
+  .hp-access-table .mud-table-cell[data-label="Person"] .hp-access-person-email {
+    max-width: 10rem;
+  }
+
+  .hp-access-table .hp-access-time {
+    white-space: normal;
+  }
+}
+
 .hp-access-actions-inner {
   display: inline-flex;
   align-items: center;

@@ -1633,7 +1633,8 @@ html[data-hp-install-hint] .hp-usermenu-hint {
 
 .hp-link-button[hidden],
 .hp-pane-failed .hp-button-outlined[hidden],
-.hp-pane[data-reason="insecure"] [data-hp-retry] {
+.hp-pane[data-reason="insecure"] [data-hp-retry],
+.hp-pane[data-reason="homeport"] .hp-pane-card [data-hp-pane-newwindow] {
   display: none;
 }
 

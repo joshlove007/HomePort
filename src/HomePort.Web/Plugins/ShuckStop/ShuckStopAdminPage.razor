@@ -147,7 +147,7 @@
             var db = services.GetRequiredService<HomePortDb>();
             if (await AdminPage.ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is not { } caller)
             {
-                Snackbar.Add(AdminError.NotAuthorized.Message, Severity.Error);
+                await ShowRefusalAsync(AdminError.NotAuthorized);
                 return;
             }
 
@@ -155,7 +155,7 @@
                 services.GetRequiredService<RequestLimits>(), db, Time, CancellationToken.None);
             if (error is not null)
             {
-                Snackbar.Add(error.Message, Severity.Error);
+                await ShowRefusalAsync(error);
                 return;
             }
 
